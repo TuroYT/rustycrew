@@ -1,0 +1,164 @@
+use super::*;
+
+#[tokio::test]
+async fn adds_and_removes_but_keeps_the_branch() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let path = sandbox.outside("trees/proj/feat x");
+    let tree = repo.worktree_add(&path, "feat/x", "main").await.unwrap();
+    assert_eq!(tree.root(), path);
+    assert_eq!(
+        tree.current_branch().await.unwrap().as_deref(),
+        Some("feat/x")
+    );
+    let branches = repo.branches().await.unwrap();
+    let branch = branches.iter().find(|b| b.name == "feat/x").unwrap();
+    assert_eq!(branch.checked_out_at.as_deref(), path.to_str());
+
+    // Itself, from inside.
+    tree.worktree_remove(&path, false).await.unwrap();
+    assert!(!path.exists());
+    assert!(
+        repo.branches()
+            .await
+            .unwrap()
+            .iter()
+            .any(|b| b.name == "feat/x")
+    );
+}
+
+#[tokio::test]
+async fn refuses_bad_requests() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let path = sandbox.outside("w");
+    assert!(refused(repo.worktree_add(&path, "main", "main").await).contains("already exists"));
+    assert!(refused(repo.worktree_add(&path, "x", "nope").await).contains("does not exist"));
+    assert!(refused(repo.worktree_add(&path, "-x", "main").await).contains("not a valid"));
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("mine"), "x").unwrap();
+    assert!(repo.worktree_add(&path, "x", "main").await.is_err());
+    assert!(path.join("mine").exists());
+    // The branch made for the failed worktree does not stay.
+    assert_eq!(repo.branches().await.unwrap().len(), 1);
+
+    assert!(refused(repo.worktree_remove(&path, true).await).contains("not a worktree"));
+    assert!(refused(repo.worktree_remove(&sandbox.path, true).await).contains("main folder"));
+    assert!(
+        refused(repo.worktree_remove(&sandbox.path.join("dir"), true).await)
+            .contains("not a worktree")
+    );
+    assert!(sandbox.has("a.txt"));
+
+    let unborn = Sandbox::unborn();
+    let message = refused(unborn.repo().await.worktree_add(&path, "x", "main").await);
+    assert!(message.contains("no commit yet"), "{message}");
+}
+
+#[tokio::test]
+async fn removal_protects_work() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let path = sandbox.outside("w");
+    let add = async |branch: &str| {
+        repo.worktree_add(&path, branch, "main").await.unwrap();
+    };
+    add("one").await;
+    fs::write(path.join("new"), "x").unwrap();
+    let message = refused(repo.worktree_remove(&path, false).await);
+    assert!(message.contains("in 1 file."), "{message}");
+    assert!(path.join("new").exists());
+    assert!(
+        refused(repo.worktree_remove(&path.join("dir"), true).await).contains("not a worktree")
+    );
+    repo.worktree_remove(&path, true).await.unwrap();
+    assert!(!path.exists());
+
+    // A repository created inside does not show in the status, and is protected too.
+    add("two").await;
+    git(&path, ["init", "-q", "nested"]);
+    assert!(refused(repo.worktree_remove(&path, false).await).contains("uncommitted"));
+    fs::remove_dir_all(path.join("nested")).unwrap();
+
+    git(&path, ["checkout", "-q", "--detach"]);
+    git(&path, ["commit", "-q", "--allow-empty", "-m", "lost"]);
+    assert!(refused(repo.worktree_remove(&path, false).await).contains("on no branch"));
+    git(&path, ["branch", "saved"]);
+    git(&sandbox.path, ["worktree", "lock", path.to_str().unwrap()]);
+    assert!(refused(repo.worktree_remove(&path, true).await).contains("locked"));
+    git(
+        &sandbox.path,
+        ["worktree", "unlock", path.to_str().unwrap()],
+    );
+    repo.worktree_remove(&path, false).await.unwrap();
+
+    // The user already deleted the folder.
+    add("three").await;
+    fs::remove_dir_all(&path).unwrap();
+    repo.worktree_remove(&path, false).await.unwrap();
+    assert_eq!(sandbox.git(["worktree", "list"]).lines().count(), 1);
+}
+
+#[tokio::test]
+async fn an_unfinished_merge_is_protected() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let path = sandbox.outside("w");
+    repo.worktree_add(&path, "x", "main").await.unwrap();
+    git(&path, ["commit", "-q", "--allow-empty", "-m", "x"]);
+    sandbox.git(["commit", "-q", "--allow-empty", "-m", "y"]);
+    git(&path, ["merge", "-q", "--no-commit", "--no-ff", "main"]);
+    let message = refused(repo.worktree_remove(&path, false).await);
+    assert!(message.contains("merge is in progress"), "{message}");
+}
+
+#[tokio::test]
+async fn a_subfolder_project_gets_the_same_subfolder() {
+    let sandbox = Sandbox::new();
+    let repo = open(&sandbox.path.join("dir")).await;
+    let path = sandbox.outside("w");
+    let tree = repo.worktree_add(&path, "x", "main").await.unwrap();
+    assert_eq!(tree.root(), path.join("dir"));
+    assert_eq!(tree.files().await.unwrap(), ["b.txt"]);
+    repo.worktree_remove(tree.root(), false).await.unwrap();
+    assert!(!path.exists());
+
+    // It did not exist yet at that commit.
+    sandbox.write("late/x", "x");
+    sandbox.commit_all("late");
+    let repo = open(&sandbox.path.join("late")).await;
+    let tree = repo.worktree_add(&path, "y", "HEAD~1").await.unwrap();
+    assert!(tree.root().is_dir() && tree.files().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failing_checkout_hook_does_not_lose_the_worktree() {
+    let sandbox = Sandbox::new();
+    script(&sandbox.path.join(".git/hooks/post-checkout"), "exit 1");
+    let repo = sandbox.repo().await;
+    let tree = repo
+        .worktree_add(&sandbox.outside("w"), "x", "main")
+        .await
+        .unwrap();
+    assert_eq!(tree.files().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn several_at_once() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let (a, b, c) = (
+        sandbox.outside("a"),
+        sandbox.outside("b"),
+        sandbox.outside("c"),
+    );
+    let added = tokio::join!(
+        repo.worktree_add(&a, "a", "main"),
+        repo.worktree_add(&b, "b", "main"),
+        repo.worktree_add(&c, "c", "main"),
+    );
+    added.0.unwrap();
+    added.1.unwrap();
+    added.2.unwrap();
+    assert_eq!(sandbox.git(["worktree", "list"]).lines().count(), 4);
+}

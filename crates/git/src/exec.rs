@@ -1,0 +1,413 @@
+//! Runs `git`, `gh` and `ssh` with a timeout, bounded output and no way to prompt.
+
+use crate::text;
+use crate::{GitError, Result};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, Command};
+use tokio::time::{Instant, sleep_until, timeout};
+
+pub(crate) const QUICK: Duration = Duration::from_secs(60);
+pub(crate) const SLOW: Duration = Duration::from_secs(10 * 60);
+pub(crate) const CLONE: Duration = Duration::from_secs(60 * 60);
+
+const STDOUT_LIMIT: usize = 512 * 1024 * 1024;
+const STDERR_KEPT: usize = 64 * 1024;
+/// A hook may leave a daemon behind that keeps the pipes open after git has exited.
+const PIPE_GRACE: Duration = Duration::from_millis(500);
+const STOP_GRACE: Duration = Duration::from_secs(3);
+
+/// Set when the server is started from a hook, an alias or an editor terminal. They would
+/// point git at another repository, change its output, or make `gh` print its tokens.
+const UNSET: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_QUARANTINE_PATH",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_DIFF_OPTS",
+    "GIT_ATTR_SOURCE",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_DATE",
+    "GH_REPO",
+    "GH_DEBUG",
+    "GH_FORCE_TTY",
+    "CLICOLOR_FORCE",
+];
+
+pub(crate) struct Run {
+    program: OsString,
+    args: Vec<OsString>,
+    env: Vec<(OsString, OsString)>,
+    dir: PathBuf,
+    stdin: Vec<u8>,
+    timeout: Duration,
+    limit: usize,
+}
+
+pub(crate) struct Output {
+    /// `None` when a signal ended the process.
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    /// stdout went over the limit and the process was stopped.
+    pub truncated: bool,
+}
+
+impl Output {
+    pub fn ok(&self) -> bool {
+        self.code == Some(0)
+    }
+}
+
+impl Run {
+    pub fn new(program: impl Into<OsString>, dir: &Path) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            dir: dir.to_owned(),
+            stdin: Vec::new(),
+            timeout: QUICK,
+            limit: STDOUT_LIMIT,
+        }
+    }
+
+    pub fn git(dir: &Path) -> Self {
+        Self::new("git", dir)
+    }
+
+    pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+
+    pub fn args<A: Into<OsString>>(mut self, args: impl IntoIterator<Item = A>) -> Self {
+        self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    pub fn stdin(mut self, input: impl Into<Vec<u8>>) -> Self {
+        self.stdin = input.into();
+        self
+    }
+
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    pub fn limit(mut self, bytes: usize) -> Self {
+        self.limit = bytes;
+        self
+    }
+
+    /// stdout of a run that must succeed.
+    pub async fn stdout(self) -> Result<Vec<u8>> {
+        let command = self.describe();
+        let output = self.output().await?;
+        if output.ok() {
+            Ok(output.stdout)
+        } else {
+            Err(failure(command, &output))
+        }
+    }
+
+    /// stdout as one line of text.
+    pub async fn line(self) -> Result<String> {
+        let stdout = self.stdout().await?;
+        Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
+    }
+
+    /// One line of text, or `None` when git exits with 1, its way to say "no".
+    pub async fn maybe_line(self) -> Result<Option<String>> {
+        let command = self.describe();
+        let output = self.output().await?;
+        match output.code {
+            Some(0) => Ok(Some(
+                String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+            )),
+            Some(1) => Ok(None),
+            _ => Err(failure(command, &output)),
+        }
+    }
+
+    /// Whatever the exit code is.
+    pub async fn output(self) -> Result<Output> {
+        let mut child = self.spawn().await?;
+        match timeout(self.timeout, pump(&mut child, &self.stdin, self.limit)).await {
+            Ok(Ok(mut output)) => {
+                if output.truncated {
+                    stop(&mut child).await;
+                }
+                output.stderr = text::redact(&output.stderr);
+                Ok(output)
+            }
+            Ok(Err(error)) => {
+                stop(&mut child).await;
+                Err(error.into())
+            }
+            Err(_) => {
+                stop(&mut child).await;
+                Err(GitError::Timeout(self.describe()))
+            }
+        }
+    }
+
+    async fn spawn(&self) -> Result<Child> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .current_dir(&self.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        for key in UNSET {
+            command.env_remove(key);
+        }
+        no_prompts(&mut command);
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(test)]
+        command
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        command.envs(self.env.iter().map(|(key, value)| (key, value)));
+
+        match command.spawn() {
+            Ok(child) => Ok(child),
+            // A missing working directory gives the same error as a missing program.
+            Err(_) if !tokio::fs::try_exists(&self.dir).await.unwrap_or(true) => {
+                Err(GitError::Invalid(format!(
+                    "The folder {} no longer exists.",
+                    self.dir.display()
+                )))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && self.program == "git" => {
+                Err(GitError::NoGit)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The command for messages and logs, without its `-c` settings.
+    pub fn describe(&self) -> String {
+        let mut words = vec![self.program.to_string_lossy()];
+        let mut args = self.args.iter();
+        while let Some(arg) = args.next() {
+            if arg == "-c" && self.program == "git" {
+                args.next();
+            } else {
+                words.push(arg.to_string_lossy());
+            }
+        }
+        text::cut(&text::redact(&words.join(" ")), 300).to_owned()
+    }
+}
+
+pub(crate) fn failure(command: String, output: &Output) -> GitError {
+    let mut message = text::useful(&output.stderr);
+    if message.is_empty() {
+        message = text::useful(&text::redact(&String::from_utf8_lossy(&output.stdout)));
+    }
+    if message.is_empty() {
+        message = match output.code {
+            Some(code) => format!("`{command}` failed with exit code {code}."),
+            None => format!("`{command}` was killed."),
+        };
+    }
+    GitError::Failed { command, message }
+}
+
+fn no_prompts(command: &mut Command) {
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_EDITOR", ":")
+        // English messages without touching the character set hooks run with.
+        .env("LANGUAGE", "en")
+        .env("GCM_INTERACTIVE", "never")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_PAGER", "cat")
+        .env("NO_COLOR", "1");
+    // Lets a headless machine keep a helper that answers by itself.
+    if std::env::var_os("RUSTYCREW_KEEP_ASKPASS").is_none_or(|value| value.is_empty()) {
+        // ssh would otherwise ask on the terminal the server was started from.
+        command
+            .env("GIT_ASKPASS", "")
+            .env("SSH_ASKPASS", "false")
+            .env("SSH_ASKPASS_REQUIRE", "force");
+    }
+}
+
+/// Feeds stdin and drains both outputs together, so that no pipe can fill up and block.
+async fn pump(child: &mut Child, input: &[u8], limit: usize) -> std::io::Result<Output> {
+    let mut stdin = child.stdin.take();
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let mut written = 0;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut out_chunk = vec![0; 64 * 1024];
+    let mut err_chunk = vec![0; 8 * 1024];
+    let mut code = None;
+    let mut deadline = None;
+    let mut truncated = false;
+
+    while deadline.is_none() || stdout.is_some() || stderr.is_some() {
+        if written == input.len() {
+            stdin = None;
+        }
+        tokio::select! {
+            // Pipes come first: what the child wrote before exiting is always collected.
+            biased;
+            count = read_some(&mut stdout, &mut out_chunk), if stdout.is_some() => match count? {
+                0 => stdout = None,
+                count => {
+                    let room = limit - out.len();
+                    out.extend_from_slice(&out_chunk[..count.min(room)]);
+                    if count > room {
+                        truncated = true;
+                        break;
+                    }
+                }
+            },
+            count = read_some(&mut stderr, &mut err_chunk), if stderr.is_some() => match count? {
+                0 => stderr = None,
+                count => {
+                    err.extend_from_slice(&err_chunk[..count]);
+                    if err.len() > 2 * STDERR_KEPT {
+                        err.drain(..err.len() - STDERR_KEPT);
+                    }
+                }
+            },
+            result = write_some(&mut stdin, &input[written..]), if stdin.is_some() => match result {
+                Ok(count) => written += count,
+                // The child stopped reading; its exit code tells whether that is a problem.
+                Err(_) => stdin = None,
+            },
+            status = child.wait(), if deadline.is_none() => {
+                code = status?.code();
+                stdin = None;
+                written = input.len();
+                deadline = Some(Instant::now() + PIPE_GRACE);
+            }
+            () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => break,
+        }
+    }
+    Ok(Output {
+        code,
+        stdout: out,
+        stderr: String::from_utf8_lossy(&err).into_owned(),
+        truncated,
+    })
+}
+
+async fn write_some(
+    pipe: &mut Option<tokio::process::ChildStdin>,
+    bytes: &[u8],
+) -> std::io::Result<usize> {
+    match pipe {
+        Some(pipe) => pipe.write(bytes).await,
+        None => Ok(0),
+    }
+}
+
+async fn read_some<R: AsyncReadExt + Unpin>(
+    pipe: &mut Option<R>,
+    chunk: &mut [u8],
+) -> std::io::Result<usize> {
+    match pipe {
+        Some(pipe) => pipe.read(chunk).await,
+        None => Ok(0),
+    }
+}
+
+/// SIGTERM first: git then removes its lock files. Hooks and helpers are in the same group.
+async fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    if let Some(group) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        use rustix::process::{Signal, kill_process_group};
+        // An error means the group is already gone.
+        let _ = kill_process_group(group, Signal::TERM);
+        if timeout(STOP_GRACE, child.wait()).await.is_ok() {
+            let _ = kill_process_group(group, Signal::KILL);
+            return;
+        }
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+    if let Err(error) = child.kill().await {
+        tracing::warn!(%error, "could not stop a child process");
+    }
+}
+
+/// Runs to the end even when the caller goes away, so that a closed browser tab cannot
+/// leave a restore or a commit half done.
+pub(crate) async fn finish<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    match tokio::spawn(work).await {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(_) => Err(GitError::Invalid("The server is shutting down.".into())),
+    }
+}
+
+/// Runs file system work off the async threads.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(_) => Err(GitError::Invalid("The server is shutting down.".into())),
+    }
+}
+
+/// Prefix for commands that must leave no trace: no hook, no maintenance, no reflog, and
+/// none of the settings that make git trust stale information about files.
+pub(crate) fn silent(dir: &Path) -> Run {
+    const SETTINGS: &[&str] = &[
+        "core.hooksPath=/dev/null",
+        "hook.post-index-change.enabled=false",
+        "hook.reference-transaction.enabled=false",
+        "gc.auto=0",
+        "maintenance.auto=false",
+        "core.logAllRefUpdates=false",
+        "core.fsmonitor=false",
+        "core.splitIndex=false",
+        "core.sparseCheckout=false",
+        "index.sparse=false",
+        "core.fileMode=true",
+        "core.checkStat=default",
+        "core.trustctime=true",
+        "core.ignoreStat=false",
+        "core.safecrlf=false",
+    ];
+    SETTINGS.iter().fold(Run::git(dir), |run, setting| {
+        run.arg(OsStr::new("-c")).arg(*setting)
+    })
+}

@@ -1,0 +1,255 @@
+//! Worktrees: one folder per thread, each on its own branch.
+
+use crate::exec::{SLOW, finish};
+use crate::files::{lossy, path_of};
+use crate::{GitError, Repo, Result, invalid};
+use std::path::{Path, PathBuf};
+
+/// One block of `git worktree list --porcelain`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Listed {
+    path: PathBuf,
+    head: Option<String>,
+    detached: bool,
+    locked: bool,
+}
+
+impl Repo {
+    /// Creates `branch` from `base` in a new worktree at `path`.
+    ///
+    /// The result is rooted at the same subfolder as this one, if it is not the whole
+    /// repository. The new branch follows no remote branch until it is pushed.
+    pub async fn worktree_add(&self, path: &Path, branch: &str, base: &str) -> Result<Self> {
+        let (repo, path) = (self.clone(), self.root.join(path));
+        let (branch, base) = (branch.to_owned(), base.to_owned());
+        finish(async move { repo.add(&path, &branch, &base).await }).await
+    }
+
+    async fn add(&self, path: &Path, branch: &str, base: &str) -> Result<Self> {
+        self.check_branch_name(branch).await?;
+        if self.has_branch(branch).await? {
+            return invalid(format!("The branch `{branch}` already exists."));
+        }
+        if self.head().await?.is_none() && self.commit_id(base).await?.is_none() {
+            return invalid(
+                "This repository has no commit yet. A worktree needs one to start from.",
+            );
+        }
+        let start = self.base_commit(base).await?;
+        let added = self
+            .git()
+            .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
+            .arg("--")
+            .arg(path)
+            .arg(&start)
+            .timeout(SLOW)
+            .stdout()
+            .await;
+        if let Err(error) = added {
+            // A failing post-checkout hook comes after a complete checkout.
+            if !self.is_listed(path).await {
+                self.remove_new_branch(branch, &start).await;
+                return Err(error);
+            }
+            tracing::warn!(%error, "the worktree was created but a hook failed");
+        }
+        let root = path.join(path_of(&self.prefix));
+        // The folder may not exist at that commit.
+        tokio::fs::create_dir_all(&root).await?;
+        let mut repo = Self::open(&root).await?;
+        repo.gh.clone_from(&self.gh);
+        Ok(repo)
+    }
+
+    /// Resolves a branch name, local first, or any other revision.
+    async fn base_commit(&self, base: &str) -> Result<String> {
+        let mut names = vec![format!("refs/heads/{base}"), base.to_owned()];
+        if let Some(remote) = self.main_remote().await? {
+            names.push(format!("refs/remotes/{remote}/{base}"));
+        }
+        for name in names {
+            if let Some(id) = self.commit_id(&name).await? {
+                return Ok(id);
+            }
+        }
+        invalid(format!("The branch `{base}` does not exist."))
+    }
+
+    async fn is_listed(&self, path: &Path) -> bool {
+        match self.find_worktree(path).await {
+            Ok((_, found)) => found.is_some(),
+            Err(_) => false,
+        }
+    }
+
+    /// Git creates the branch before the folder. It is ours as long as nobody moved it.
+    async fn remove_new_branch(&self, branch: &str, start: &str) {
+        let removed = self
+            .git()
+            .args(["update-ref", "-d"])
+            .arg(format!("refs/heads/{branch}"))
+            .arg(start)
+            .output()
+            .await;
+        if let Err(error) = removed {
+            tracing::warn!(%error, branch, "could not remove the branch of a failed worktree");
+        }
+    }
+
+    /// Refuses when it holds uncommitted changes, unless `force`. Keeps the branch.
+    ///
+    /// Also refuses commits that are on no branch and an unfinished merge or rebase. A locked
+    /// worktree and the main folder are never removed.
+    pub async fn worktree_remove(&self, path: &Path, force: bool) -> Result<()> {
+        let (repo, path) = (self.clone(), self.root.join(path));
+        finish(async move { repo.remove(&path, force).await }).await
+    }
+
+    async fn remove(&self, path: &Path, force: bool) -> Result<()> {
+        let (main, found) = self.find_worktree(path).await?;
+        let Some(worktree) = found else {
+            return invalid(format!(
+                "{} is not a worktree of this project.",
+                path.display()
+            ));
+        };
+        if worktree.path == main {
+            return invalid("This is the main folder of the project, not a worktree.");
+        }
+        if worktree.locked {
+            return invalid("This worktree is locked. Run `git worktree unlock` first.");
+        }
+        let lock = crate::checkpoint::tree_lock(&resolve(&worktree.path));
+        let _alone = lock.write().await;
+        if !force && worktree.path.exists() {
+            self.refuse_loss(&worktree).await?;
+        }
+        // Not from our own folder: it may be the one that goes away.
+        let mut run = crate::exec::Run::git(&main).args(["worktree", "remove"]);
+        if force {
+            run = run.arg("--force");
+        }
+        let removed = run.arg("--").arg(&worktree.path).timeout(SLOW).stdout();
+        match removed.await {
+            Err(GitError::Failed { message, .. }) if message.contains("use --force") => {
+                invalid("This worktree has uncommitted changes.")
+            }
+            result => result.map(drop),
+        }
+    }
+
+    async fn refuse_loss(&self, worktree: &Listed) -> Result<()> {
+        let repo = Self::open(&worktree.path).await?;
+        if let Some(name) = repo.unfinished().await {
+            return invalid(format!("A {name} is in progress in this worktree."));
+        }
+        let changed = repo.changes().await?.entries.len();
+        if changed > 0 {
+            return invalid(format!(
+                "This worktree has uncommitted changes in {changed} file{}.",
+                if changed == 1 { "" } else { "s" }
+            ));
+        }
+        let Some(head) = worktree.head.as_deref().filter(|_| worktree.detached) else {
+            return Ok(());
+        };
+        let holders = repo
+            .git()
+            .args(["for-each-ref", "--count=1", "--contains", head])
+            .args(["refs/heads/", "refs/remotes/", "refs/tags/"])
+            .stdout()
+            .await?;
+        if holders.is_empty() {
+            return invalid("This worktree has commits that are on no branch.");
+        }
+        Ok(())
+    }
+
+    /// The main folder, and the worktree at `path`, whose folder may be gone.
+    async fn find_worktree(&self, path: &Path) -> Result<(PathBuf, Option<Listed>)> {
+        let list = |options: &'static [&'static str]| {
+            self.git()
+                .args(["worktree", "list", "--porcelain"])
+                .args(options.iter().copied())
+        };
+        let output = list(&["-z"]).output().await?;
+        let listed = if output.ok() {
+            parse(&output.stdout, 0)
+        } else {
+            // Git before 2.36. A path with a newline is then not found, and so refused.
+            parse(&list(&[]).stdout().await?, b'\n')
+        };
+        let main = listed
+            .first()
+            .map_or_else(|| self.top.clone(), |main| main.path.clone());
+        let path = resolve(path);
+        // Only a worktree itself, or our folder in it: any other path inside is a mistake.
+        let found = listed.into_iter().find(|worktree| {
+            let top = resolve(&worktree.path);
+            path == top || path == top.join(path_of(&self.prefix))
+        });
+        Ok((main, found))
+    }
+}
+
+/// Follows symlinks in the part of the path that exists.
+fn resolve(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => resolve(parent).join(name),
+        _ => path.to_owned(),
+    }
+}
+
+fn parse(output: &[u8], end: u8) -> Vec<Listed> {
+    let mut listed: Vec<Listed> = Vec::new();
+    for line in output.split(|byte| *byte == end) {
+        if let Some(path) = line.strip_prefix(b"worktree ") {
+            listed.push(Listed {
+                path: path_of(path),
+                ..Listed::default()
+            });
+            continue;
+        }
+        let Some(current) = listed.last_mut() else {
+            continue;
+        };
+        if let Some(head) = line.strip_prefix(b"HEAD ") {
+            current.head = Some(lossy(head));
+        } else if line == b"detached" {
+            current.detached = true;
+        } else if line == b"locked" || line.starts_with(b"locked ") {
+            current.locked = true;
+        }
+    }
+    listed
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn listing() {
+        let output = b"worktree /a\nb\0HEAD 12\0branch refs/heads/x\0\0worktree /c\0HEAD 34\0detached\0locked why\0\0";
+        assert_eq!(
+            parse(output, 0),
+            [
+                Listed {
+                    path: "/a\nb".into(),
+                    head: Some("12".into()),
+                    ..Listed::default()
+                },
+                Listed {
+                    path: "/c".into(),
+                    head: Some("34".into()),
+                    detached: true,
+                    locked: true,
+                },
+            ]
+        );
+        assert!(parse(b"", 0).is_empty());
+    }
+}

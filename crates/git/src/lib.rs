@@ -1,6 +1,32 @@
 //! Git through the user's own `git` and `gh` executables.
+//!
+//! A [`Repo`] is scoped to its folder. When that folder is only a part of the repository,
+//! every path is relative to it and nothing outside of it is listed, committed, restored
+//! or discarded.
 
+mod changes;
+mod checkpoint;
+mod diff;
+mod exec;
+mod files;
+mod github;
+mod history;
+mod patch;
+mod remote;
+mod restore;
+mod status;
+mod text;
+mod worktree;
+
+#[cfg(test)]
+mod tests;
+
+pub use text::slug;
+
+use exec::Run;
+use files::path_of;
 use rustycrew_proto::*;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -20,10 +46,21 @@ pub enum GitError {
 
 pub type Result<T> = std::result::Result<T, GitError>;
 
+pub(crate) fn invalid<T>(message: impl Into<String>) -> Result<T> {
+    Err(GitError::Invalid(message.into()))
+}
+
 /// A working tree: the project folder or one of its worktrees.
 #[derive(Clone, Debug)]
 pub struct Repo {
     root: PathBuf,
+    /// Top folder of the working tree; `root` or one of its parents.
+    top: PathBuf,
+    /// `root` relative to `top` as git writes it: empty, or ending with `/`.
+    prefix: Vec<u8>,
+    /// Own to each worktree.
+    git_dir: PathBuf,
+    gh: OsString,
 }
 
 /// What a diff compares. Turn scopes are resolved to checkpoint names by the caller.
@@ -43,116 +80,141 @@ pub enum Compare {
     },
 }
 
-#[allow(unused_variables, clippy::todo)]
 impl Repo {
     /// `None` when `path` is not inside a working tree.
     pub async fn discover(path: &Path) -> Result<Option<Self>> {
-        todo!()
+        let Ok(root) = tokio::fs::canonicalize(path).await else {
+            return Ok(None);
+        };
+        if !root.is_dir() {
+            return Ok(None);
+        }
+        let run = Run::git(&root).args(["rev-parse", "--is-inside-work-tree"]);
+        let command = run.describe();
+        let output = run.output().await?;
+        if !output.ok() {
+            if output.stderr.contains("not a git repository") {
+                return Ok(None);
+            }
+            return Err(exec::failure(command, &output));
+        }
+        // "false" inside a bare repository or a `.git` folder.
+        if output.stdout.trim_ascii() != b"true" {
+            return Ok(None);
+        }
+        let ask = |question: &'static str| {
+            let run = Run::git(&root).args(["rev-parse", question]);
+            async move { Ok::<_, GitError>(without_newline(run.stdout().await?)) }
+        };
+        Ok(Some(Self {
+            top: path_of(&ask("--show-toplevel").await?),
+            prefix: ask("--show-prefix").await?,
+            git_dir: path_of(&ask("--absolute-git-dir").await?),
+            gh: "gh".into(),
+            root,
+        }))
     }
+
     /// `git init`, a README and a first commit.
     pub async fn create(path: &Path) -> Result<Self> {
-        todo!()
+        let path = path.to_owned();
+        exec::finish(async move { history::create(&path).await }).await
     }
+
     /// Clones into `parent/<name from url>`.
     pub async fn clone(url: &str, parent: &Path) -> Result<Self> {
-        todo!()
+        let (url, parent) = (url.trim().to_owned(), parent.to_owned());
+        exec::finish(async move { remote::clone(&url, &parent).await }).await
     }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    pub async fn default_branch(&self) -> Result<Option<String>> {
-        todo!()
-    }
-    pub async fn current_branch(&self) -> Result<Option<String>> {
-        todo!()
-    }
-    /// Local first, then remote ones without a local twin, newest commit first.
-    pub async fn branches(&self) -> Result<Vec<Branch>> {
-        todo!()
-    }
-    pub async fn status(&self) -> Result<GitStatus> {
-        todo!()
-    }
-    pub async fn commits(&self, limit: u32) -> Result<Vec<Commit>> {
-        todo!()
-    }
-    pub async fn diff(&self, compare: &Compare, ignore_whitespace: bool) -> Result<Diff> {
-        todo!()
-    }
-    /// The same diff as text for a model, cut to `max_bytes` on a line boundary.
-    pub async fn diff_text(&self, compare: &Compare, max_bytes: usize) -> Result<String> {
-        todo!()
+    fn git(&self) -> Run {
+        Run::git(&self.root)
     }
 
-    pub async fn switch(&self, branch: &str, create: bool) -> Result<()> {
-        todo!()
-    }
-    /// `None` stages everything. Runs the user's hooks.
-    pub async fn commit(&self, message: &str, paths: Option<&[String]>) -> Result<Commit> {
-        todo!()
-    }
-    /// Sets the upstream on first push. Never forces.
-    pub async fn push(&self) -> Result<()> {
-        todo!()
-    }
-    /// Fast-forward only.
-    pub async fn pull(&self) -> Result<()> {
-        todo!()
-    }
-    pub async fn discard(&self, paths: &[String]) -> Result<()> {
-        todo!()
+    /// See [`exec::silent`].
+    fn silent(&self) -> Run {
+        exec::silent(&self.root)
     }
 
-    /// Creates `branch` from `base` in a new worktree at `path`.
-    pub async fn worktree_add(&self, path: &Path, branch: &str, base: &str) -> Result<Self> {
-        todo!()
-    }
-    /// Refuses when it holds uncommitted changes, unless `force`. Keeps the branch.
-    pub async fn worktree_remove(&self, path: &Path, force: bool) -> Result<()> {
-        todo!()
+    async fn open(path: &Path) -> Result<Self> {
+        match Self::discover(path).await? {
+            Some(repo) => Ok(repo),
+            None => invalid(format!("{} is not a git repository.", path.display())),
+        }
     }
 
-    /// Snapshots the working tree (untracked files included, ignored ones not) under
-    /// `refs/rustycrew/<thread>/<name>` without touching the index, HEAD or any branch.
-    pub async fn checkpoint(&self, thread: &ThreadId, name: &str) -> Result<()> {
-        todo!()
-    }
-    pub async fn has_checkpoint(&self, thread: &ThreadId, name: &str) -> Result<bool> {
-        todo!()
-    }
-    /// Makes the working tree match a checkpoint: restores, and deletes files created since.
-    /// Ignored files stay. HEAD and the index stay.
-    pub async fn restore(&self, thread: &ThreadId, name: &str) -> Result<()> {
-        todo!()
-    }
-    pub async fn drop_checkpoints(&self, thread: &ThreadId) -> Result<()> {
-        todo!()
+    /// The commit a revision points to, `None` when it does not exist.
+    async fn commit_id(&self, revision: &str) -> Result<Option<String>> {
+        // `--end-of-options` keeps a revision starting with a dash from being an option.
+        let output = self
+            .git()
+            .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
+            .arg(format!("{revision}^{{commit}}"))
+            .output()
+            .await?;
+        let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Ok((output.ok() && !id.is_empty()).then_some(id))
     }
 
-    /// Tracked and untracked files, ignored ones left out, relative paths with `/`.
-    pub async fn files(&self) -> Result<Vec<String>> {
-        todo!()
+    /// `None` before the first commit.
+    async fn head(&self) -> Result<Option<String>> {
+        self.commit_id("HEAD").await
     }
 
-    /// The pull request whose head is the current branch, through `gh`.
-    pub async fn pull_request(&self) -> Result<Option<PullRequest>> {
-        todo!()
+    async fn empty_tree(&self) -> Result<String> {
+        self.silent()
+            .args(["hash-object", "-t", "tree", "--stdin"])
+            .line()
+            .await
     }
-    /// Pushes if needed, then opens it against `base`.
-    pub async fn pull_request_create(
-        &self,
-        title: &str,
-        body: &str,
-        base: &str,
-        draft: bool,
-    ) -> Result<PullRequest> {
-        todo!()
+
+    /// Something git is in the middle of, in words.
+    async fn unfinished(&self) -> Option<&'static str> {
+        const MARKS: &[(&str, &str)] = &[
+            ("rebase-merge", "rebase"),
+            ("rebase-apply", "rebase"),
+            ("MERGE_HEAD", "merge"),
+            ("CHERRY_PICK_HEAD", "cherry-pick"),
+            ("REVERT_HEAD", "revert"),
+        ];
+        for (file, name) in MARKS {
+            if self.has_mark(file).await {
+                return Some(name);
+            }
+        }
+        None
+    }
+
+    /// Like [`Repo::unfinished`], when git refuses to commit only some files.
+    async fn whole_commit_only(&self) -> Option<&'static str> {
+        if self.has_mark("MERGE_HEAD").await || self.has_mark("CHERRY_PICK_HEAD").await {
+            self.unfinished().await
+        } else {
+            None
+        }
+    }
+
+    async fn has_mark(&self, file: &str) -> bool {
+        tokio::fs::symlink_metadata(self.git_dir.join(file))
+            .await
+            .is_ok()
+    }
+
+    #[cfg(test)]
+    fn with_gh(mut self, program: &Path) -> Self {
+        self.gh = program.into();
+        self
     }
 }
 
-/// Turns free text into a valid, short branch name part: `Fix the login!` to `fix-the-login`.
-#[allow(clippy::todo)]
-pub fn slug(_text: &str) -> String {
-    todo!()
+/// Only the newline git adds: a folder name may end with one too.
+fn without_newline(mut line: Vec<u8>) -> Vec<u8> {
+    if line.last() == Some(&b'\n') {
+        line.pop();
+    }
+    line
 }
