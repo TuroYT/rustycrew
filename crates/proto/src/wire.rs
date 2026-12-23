@@ -1,0 +1,196 @@
+use crate::*;
+use serde::{Deserialize, Serialize};
+
+/// Sent by the client as a JSON text frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientFrame {
+    /// Chosen by the client, echoed in the reply.
+    pub id: u64,
+    pub call: rpc::Call,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Invalid,
+    NotFound,
+    /// The device is read-only.
+    Forbidden,
+    /// The state changed or does not allow this now.
+    Conflict,
+    /// An external program (agent, git, gh) failed.
+    External,
+    Internal,
+}
+
+/// An error whose `message` can be shown to the user as is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RpcError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl RpcError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for RpcError {}
+
+/// Sent by the server as a JSON text frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerFrame {
+    /// Always the first frame.
+    Hello(Box<Hello>),
+    Reply {
+        id: u64,
+        #[serde(flatten)]
+        outcome: Outcome,
+    },
+    Shell {
+        change: ShellChange,
+    },
+    Thread {
+        thread_id: ThreadId,
+        /// Increases by one per change of this thread. On a gap, subscribe again.
+        seq: u64,
+        change: ThreadChange,
+    },
+    Terminal {
+        terminal_id: TerminalId,
+        event: TerminalEvent,
+    },
+    /// The client fell too far behind and missed frames. Subscribe again to everything.
+    Lagged,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Ok(serde_json::Value),
+    Err(RpcError),
+}
+
+/// State shared by every screen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: u32,
+    pub server_name: String,
+    pub server_version: String,
+    /// Changes when the server restarts.
+    pub boot_id: String,
+    pub home: String,
+    pub access: Access,
+    pub projects: Vec<Project>,
+    /// Every thread that is not archived.
+    pub threads: Vec<Thread>,
+    pub agents: Vec<AgentInfo>,
+    pub settings: Settings,
+    pub schedules: Vec<Schedule>,
+    pub terminals: Vec<TerminalInfo>,
+}
+
+/// Replaces or removes whole entities, so applying one twice is harmless.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ShellChange {
+    Project {
+        project: Project,
+    },
+    ProjectRemoved {
+        id: ProjectId,
+    },
+    /// Also sent for archived threads, with `archived_at` set.
+    Thread {
+        thread: Thread,
+    },
+    ThreadRemoved {
+        id: ThreadId,
+    },
+    Agents {
+        agents: Vec<AgentInfo>,
+    },
+    Settings {
+        settings: Settings,
+    },
+    Schedules {
+        schedules: Vec<Schedule>,
+    },
+    Terminal {
+        terminal: TerminalInfo,
+    },
+    TerminalRemoved {
+        id: TerminalId,
+    },
+}
+
+/// Sent to clients subscribed to a thread.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ThreadChange {
+    Turn {
+        turn: Turn,
+    },
+    /// Insert, or replace by id.
+    Item {
+        item: Item,
+    },
+    /// Append to the text of an assistant or reasoning item, or to the output of a tool.
+    Append {
+        item_id: ItemId,
+        text: String,
+    },
+    ItemsRemoved {
+        ids: Vec<ItemId>,
+    },
+    TurnsRemoved {
+        ids: Vec<TurnId>,
+    },
+    Request {
+        request: Request,
+    },
+    RequestClosed {
+        id: RequestId,
+    },
+    Queue {
+        queue: Vec<QueuedMessage>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalInfo {
+    pub id: TerminalId,
+    pub project_id: ProjectId,
+    /// `None` for a terminal opened from the project itself.
+    pub thread_id: Option<ThreadId>,
+    pub title: String,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+    /// Set once the shell exited.
+    pub exit_code: Option<i32>,
+    pub created_at: Millis,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TerminalEvent {
+    /// Base64 bytes. `offset` counts every byte since the terminal started.
+    Output {
+        offset: u64,
+        data: String,
+    },
+    Exited {
+        code: i32,
+    },
+}

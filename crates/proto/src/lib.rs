@@ -1,0 +1,42 @@
+//! The contract between the RustyCrew server and its clients.
+//!
+//! Everything here is plain data that compiles for the host and for `wasm32`.
+//! Wire format: JSON text frames over one WebSocket (see [`wire`]), plus a few
+//! HTTP routes for pairing and uploads (see [`auth`]).
+
+pub mod agent;
+pub mod auth;
+pub mod git;
+pub mod ids;
+pub mod model;
+pub mod request;
+pub mod rpc;
+pub mod schedule;
+pub mod settings;
+pub mod usage;
+pub mod wire;
+
+pub use agent::*;
+pub use auth::*;
+pub use git::*;
+pub use ids::*;
+pub use model::*;
+pub use request::*;
+pub use schedule::*;
+pub use settings::*;
+pub use usage::*;
+pub use wire::*;
+
+/// Product name shown in every user-facing place.
+pub const PRODUCT: &str = "RustyCrew";
+/// Bumped when a client and a server can no longer talk to each other.
+pub const PROTOCOL_VERSION: u32 = 1;
+/// Longest message a user can send, in characters.
+pub const MAX_MESSAGE_CHARS: usize = 120_000;
+/// Largest single upload, in bytes.
+pub const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+/// Most files attached to one message.
+pub const MAX_ATTACHMENTS: usize = 20;
+
+/// Milliseconds since the Unix epoch, UTC.
+pub type Millis = i64;
