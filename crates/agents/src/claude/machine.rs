@@ -1,0 +1,1329 @@
+//! The state of one Claude Code conversation, without any I/O.
+//!
+//! Commands and frames go in, events and frames come out of [`Machine::take`]. The
+//! process around it can be replaced: see [`Machine::wants_restart`].
+
+use crate::{
+    claude::{
+        tasks::{self, Tasks},
+        text::plain,
+        tools::{self, Root},
+        usage::{self, Spending},
+    },
+    *,
+};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use serde_json::{Value, json};
+use std::{collections::HashMap, path::Path};
+
+/// Model name of messages Claude Code writes itself.
+const SYNTHETIC: &str = "<synthetic>";
+
+/// The settings a turn runs with.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Config {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: PermissionMode,
+    pub plan: bool,
+}
+
+impl Config {
+    pub fn new(
+        model: Option<String>,
+        effort: Option<String>,
+        mode: PermissionMode,
+        plan: bool,
+    ) -> Self {
+        // `default` is how Claude Code lists "no choice". It is not a value to send.
+        let chosen = |value: Option<String>| value.filter(|v| !v.is_empty() && v != "default");
+        Self {
+            model: chosen(model),
+            effort: chosen(effort),
+            mode,
+            plan,
+        }
+    }
+
+    pub fn native_mode(&self) -> &'static str {
+        if self.plan {
+            "plan"
+        } else {
+            native_mode(self.mode)
+        }
+    }
+}
+
+fn native_mode(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Supervised => "default",
+        PermissionMode::AcceptEdits => "acceptEdits",
+        PermissionMode::Auto => "auto",
+        PermissionMode::FullAccess => "bypassPermissions",
+    }
+}
+
+/// A control request waiting for Claude Code's answer.
+#[derive(Debug)]
+enum Control {
+    Initialize,
+    Mode(&'static str),
+    Model,
+    Effort,
+    Context,
+    /// The answer changes nothing.
+    Other,
+}
+
+/// A question from Claude Code waiting for the user.
+#[derive(Debug)]
+struct Ask {
+    tool: String,
+    tool_use_id: String,
+    input: Value,
+    suggestions: Vec<Value>,
+}
+
+#[derive(Debug, Default)]
+struct Turn {
+    /// A prompt was written, or the agent started by itself. False while prompts are held.
+    live: bool,
+    interrupting: bool,
+    usage: Option<TokenUsage>,
+    model: Option<String>,
+    api_error: Option<String>,
+}
+
+#[derive(Debug)]
+struct ToolRow {
+    call: ToolCall,
+    parent: Option<String>,
+    /// The call returned, its work goes on.
+    background: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum BlockKind {
+    Text,
+    Thinking,
+    Tool,
+}
+
+/// A content block of the message being streamed.
+#[derive(Debug)]
+struct Block {
+    index: u64,
+    kind: BlockKind,
+    key: String,
+    text: String,
+    /// The row was sent with `streaming: false`.
+    closed: bool,
+    /// The complete block arrived.
+    confirmed: bool,
+}
+
+#[derive(Debug, Default)]
+struct Stream {
+    message: String,
+    blocks: Vec<Block>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Effects {
+    pub events: Vec<AgentEvent>,
+    pub frames: Vec<Value>,
+}
+
+#[derive(Debug)]
+pub(super) struct Machine {
+    root: Root,
+    config: Config,
+    native_id: Option<String>,
+    controls: HashMap<String, Control>,
+    last_control: u64,
+    turn: Option<Turn>,
+    turns: u64,
+    held: Vec<Prompt>,
+    restart: bool,
+    /// Why the process is about to end, when it said so.
+    fatal: Option<String>,
+    streams: HashMap<Option<String>, Stream>,
+    rows: HashMap<String, ToolRow>,
+    /// Calls that have no row of their own, by id, until their result.
+    quiet: HashMap<String, (String, Value)>,
+    asks: HashMap<String, Ask>,
+    /// Calls the user refused.
+    denied: Vec<String>,
+    tasks: Tasks,
+    /// The last plan file written: a request to leave plan mode may not repeat it.
+    plan: Option<String>,
+    spending: Spending,
+    commands: Vec<SlashCommand>,
+    notices: u64,
+    effects: Effects,
+}
+
+impl Machine {
+    pub fn new(cwd: &Path, config: Config, resumed: bool) -> Self {
+        Self {
+            root: Root::new(cwd),
+            config,
+            native_id: None,
+            controls: HashMap::new(),
+            last_control: 0,
+            turn: None,
+            turns: 0,
+            held: Vec::new(),
+            restart: false,
+            fatal: None,
+            streams: HashMap::new(),
+            rows: HashMap::new(),
+            quiet: HashMap::new(),
+            asks: HashMap::new(),
+            denied: Vec::new(),
+            tasks: Tasks::default(),
+            plan: None,
+            spending: Spending::new(resumed),
+            commands: Vec::new(),
+            notices: 0,
+            effects: Effects::default(),
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn native_id(&self) -> Option<&str> {
+        self.native_id.as_deref()
+    }
+
+    /// What to send and publish since the last call.
+    pub fn take(&mut self) -> Effects {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// The configuration needs a new process and nothing runs in this one.
+    pub fn wants_restart(&self) -> bool {
+        self.restart && !self.is_working()
+    }
+
+    /// Initialized, or failed to be.
+    pub fn is_initialized(&self) -> bool {
+        !self
+            .controls
+            .values()
+            .any(|control| matches!(control, Control::Initialize))
+    }
+
+    /// Claude Code gave up at start, which leaves nothing to wait for.
+    pub fn is_refused(&self) -> bool {
+        self.fatal.is_some()
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.turn.as_ref().is_some_and(|turn| turn.live)
+    }
+
+    /// Greets a new process.
+    pub fn connect(&mut self) {
+        self.restart = false;
+        self.controls.clear();
+        self.streams.clear();
+        self.quiet.clear();
+        self.stop_background();
+        self.control(
+            Control::Initialize,
+            json!({ "subtype": "initialize", "hooks": null, "forwardSubagentText": true }),
+        );
+        // Otherwise thinking blocks arrive empty.
+        self.control(
+            Control::Other,
+            json!({ "subtype": "set_max_thinking_tokens", "thinking_display": "summarized" }),
+        );
+        self.release_prompts();
+    }
+
+    pub fn command(&mut self, command: AgentCommand) {
+        match command {
+            AgentCommand::Prompt(prompt) => self.prompt(prompt),
+            AgentCommand::Interrupt => self.interrupt(),
+            AgentCommand::Respond { request_id, answer } => self.respond(&request_id, answer),
+            AgentCommand::Configure {
+                model,
+                effort,
+                mode,
+                plan,
+            } => self.configure(Config::new(model, effort, mode, plan)),
+            // Ending the process is the caller's work.
+            AgentCommand::Shutdown => {
+                if self.is_working() {
+                    self.interrupt();
+                }
+            }
+        }
+    }
+
+    /// Settles everything after the process ended. `error` is `None` when that was asked for.
+    pub fn end(&mut self, error: Option<String>) {
+        let error = error.map(|error| self.fatal.take().unwrap_or(error));
+        if let Some(turn) = &self.turn {
+            let interrupted = turn.interrupting || error.is_none();
+            let status = if interrupted {
+                TurnStatus::Interrupted
+            } else {
+                TurnStatus::Failed
+            };
+            self.finish_turn(status, error.clone().filter(|_| !interrupted));
+        }
+        self.stop_background();
+        self.emit(AgentEvent::Exited { error });
+    }
+
+    /// Closes the rows of background tasks, which end with their process.
+    fn stop_background(&mut self) {
+        let open: Vec<String> = self.rows.keys().cloned().collect();
+        for id in open {
+            self.stop_row(&id);
+        }
+    }
+
+    fn emit(&mut self, event: AgentEvent) {
+        self.effects.events.push(event);
+    }
+
+    fn item(&mut self, key: &str, parent: Option<String>, body: ItemBody) {
+        self.emit(AgentEvent::Item {
+            key: key.to_owned(),
+            parent,
+            body,
+        });
+    }
+
+    fn notice(&mut self, level: NoticeLevel, text: impl Into<String>) {
+        self.notices += 1;
+        let key = format!("notice:{}", self.notices);
+        let text = text.into();
+        self.item(&key, None, ItemBody::Notice { level, text });
+    }
+
+    fn control(&mut self, control: Control, request: Value) {
+        self.last_control += 1;
+        let id = format!("crew-{}", self.last_control);
+        self.effects.frames.push(json!({
+            "type": "control_request",
+            "request_id": id,
+            "request": request,
+        }));
+        self.controls.insert(id, control);
+    }
+
+    fn answer(&mut self, request_id: &str, response: Value) {
+        self.effects.frames.push(json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": request_id, "response": response },
+        }));
+    }
+}
+
+/// Commands.
+impl Machine {
+    fn prompt(&mut self, prompt: Prompt) {
+        if self.turn.is_none() {
+            self.start_turn(false);
+        }
+        self.held.push(prompt);
+        self.release_prompts();
+    }
+
+    fn start_turn(&mut self, live: bool) {
+        self.turns += 1;
+        self.tasks.clear_finished();
+        self.turn = Some(Turn {
+            live,
+            ..Turn::default()
+        });
+    }
+
+    /// Prompts wait while the process may have to be replaced, unless it is already
+    /// working: then they steer it.
+    fn release_prompts(&mut self) {
+        let undecided = self.restart
+            || self
+                .controls
+                .values()
+                .any(|control| matches!(control, Control::Effort));
+        if self.held.is_empty() || (undecided && !self.is_working()) {
+            return;
+        }
+        for prompt in std::mem::take(&mut self.held) {
+            self.effects.frames.push(user_frame(&prompt));
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.live = true;
+        }
+    }
+
+    fn interrupt(&mut self) {
+        self.held.clear();
+        let Some(turn) = &mut self.turn else { return };
+        turn.interrupting = true;
+        if !turn.live {
+            return self.finish_turn(TurnStatus::Interrupted, None);
+        }
+        self.cancel_asks();
+        self.control(
+            Control::Other,
+            json!({ "subtype": "interrupt", "cancel_queued": true }),
+        );
+    }
+
+    fn configure(&mut self, config: Config) {
+        let old = std::mem::replace(&mut self.config, config);
+        if old.model != self.config.model {
+            let request = json!({ "subtype": "set_model", "model": self.config.model });
+            self.control(Control::Model, request);
+        }
+        if old.native_mode() != self.config.native_mode() {
+            self.set_mode();
+        }
+        if old.effort != self.config.effort {
+            let settings = json!({ "effortLevel": self.config.effort });
+            let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
+            self.control(Control::Effort, request);
+        }
+    }
+
+    fn set_mode(&mut self) {
+        let mode = self.config.native_mode();
+        let request = json!({ "subtype": "set_permission_mode", "mode": mode });
+        self.control(Control::Mode(mode), request);
+    }
+
+    fn respond(&mut self, request_id: &str, answer: RequestAnswer) {
+        // The agent may have stopped waiting meanwhile.
+        let Some(ask) = self.asks.remove(request_id) else {
+            return;
+        };
+        let allow = |input: Value, permissions: Vec<Value>| {
+            let mut response = json!({ "behavior": "allow", "updatedInput": input });
+            if !permissions.is_empty() {
+                response["updatedPermissions"] = permissions.into();
+            }
+            response
+        };
+        let deny = |message: String| json!({ "behavior": "deny", "message": message });
+        let response = match (answer, ask.tool.as_str()) {
+            (RequestAnswer::Allow { session }, _) => {
+                let permissions = if session {
+                    session_scope(&ask.suggestions)
+                } else {
+                    Vec::new()
+                };
+                allow(ask.input, permissions)
+            }
+            (RequestAnswer::Answers { answers }, "AskUserQuestion") => {
+                allow(with_answers(ask.input, &answers), Vec::new())
+            }
+            (RequestAnswer::ApprovePlan { mode }, "ExitPlanMode") => {
+                self.config.mode = mode;
+                self.config.plan = false;
+                let mode = native_mode(mode);
+                let update = json!({ "type": "setMode", "mode": mode, "destination": "session" });
+                allow(ask.input, vec![update])
+            }
+            (RequestAnswer::RejectPlan { feedback }, _) => {
+                deny(refusal("The user did not approve the plan", Some(feedback)))
+            }
+            (RequestAnswer::Deny { feedback }, tool) => {
+                let what = match tool {
+                    "AskUserQuestion" => "The user dismissed the questions",
+                    _ => "The user declined this action",
+                };
+                deny(refusal(what, feedback))
+            }
+            (RequestAnswer::Answers { .. } | RequestAnswer::ApprovePlan { .. }, _) => {
+                deny("The user's answer did not fit this request".to_owned())
+            }
+        };
+        if response["behavior"] == "deny" {
+            self.denied.push(ask.tool_use_id);
+        }
+        self.answer(request_id, response);
+    }
+
+    fn cancel_asks(&mut self) {
+        for (id, _) in std::mem::take(&mut self.asks) {
+            self.emit(AgentEvent::RequestCancelled { id });
+        }
+    }
+}
+
+/// Frames.
+impl Machine {
+    pub fn frame(&mut self, line: &str) {
+        let Ok(frame) = serde_json::from_str::<Value>(line) else {
+            tracing::debug!(bytes = line.len(), "skipped a line that is not JSON");
+            return;
+        };
+        match frame["type"].as_str().unwrap_or_default() {
+            "system" => self.system(&frame),
+            "stream_event" => self.stream_event(&frame),
+            "assistant" => self.assistant(&frame),
+            "user" => self.user(&frame),
+            "result" => self.result(&frame),
+            "control_request" => self.control_request(&frame),
+            "control_response" => self.control_response(&frame["response"]),
+            "control_cancel_request" => self.control_cancelled(&frame),
+            "rate_limit_event" => {
+                let limits = usage::limits(&frame["rate_limit_info"], usage::now());
+                if !limits.is_empty() {
+                    self.emit(AgentEvent::Limits { limits });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn system(&mut self, frame: &Value) {
+        let text = |key: &str| frame[key].as_str().unwrap_or_default();
+        match text("subtype") {
+            "init" => self.init(frame),
+            "commands_changed" => self.set_commands(&frame["commands"]),
+            "compact_boundary" => {
+                let key = format!("compact:{}", text("uuid"));
+                self.item(&key, None, ItemBody::Compacted);
+                self.ask_context();
+            }
+            "status" if frame["compact_result"] == "failed" => {
+                let reason = text("compact_error");
+                self.notice(
+                    NoticeLevel::Warning,
+                    format!("The conversation could not be compacted. {reason}").trim_end(),
+                );
+            }
+            "api_retry" => self.api_retry(frame),
+            "informational" if text("level") == "warning" => {
+                self.notice(NoticeLevel::Warning, plain(text("content")));
+            }
+            "model_refusal_fallback" => {
+                self.notice(NoticeLevel::Warning, plain(text("content")));
+            }
+            "local_command_output" => {
+                let key = format!("local:{}", text("uuid"));
+                let text = text("content").to_owned();
+                let streaming = false;
+                self.item(&key, None, ItemBody::Assistant { text, streaming });
+            }
+            "permission_denied" => self.denied.push(text("tool_use_id").to_owned()),
+            "task_notification" => self.background_done(frame),
+            _ => {}
+        }
+    }
+
+    fn init(&mut self, frame: &Value) {
+        if let Some(id) = frame["session_id"].as_str()
+            && self.native_id.as_deref() != Some(id)
+        {
+            self.native_id = Some(id.to_owned());
+            self.emit(AgentEvent::SessionReady {
+                native_id: id.to_owned(),
+            });
+        }
+        // Some commands only make sense inside Claude Code's own terminal interface.
+        let terminal = frame["terminal_slash_commands"].as_array();
+        let before = self.commands.len();
+        self.commands.retain(|command| {
+            !terminal
+                .into_iter()
+                .flatten()
+                .any(|name| *name == command.name.as_str())
+        });
+        if self.commands.len() != before {
+            let commands = self.commands.clone();
+            self.emit(AgentEvent::Commands { commands });
+        }
+    }
+
+    fn set_commands(&mut self, list: &Value) {
+        let commands = commands(list);
+        if commands != self.commands {
+            self.commands.clone_from(&commands);
+            self.emit(AgentEvent::Commands { commands });
+        }
+    }
+
+    fn api_retry(&mut self, frame: &Value) {
+        let number = |key: &str| frame[key].as_u64().unwrap_or_default();
+        let text = format!(
+            "The Claude API did not answer ({}). Trying again, {} of {}.",
+            frame["error"]
+                .as_str()
+                .unwrap_or("unknown")
+                .replace('_', " "),
+            number("attempt"),
+            number("max_retries"),
+        );
+        let level = NoticeLevel::Warning;
+        let key = format!("retry:{}", self.turns);
+        self.item(&key, None, ItemBody::Notice { level, text });
+    }
+
+    /// The agent works on something nobody asked for just now, such as the result of
+    /// a background task.
+    fn note_activity(&mut self, parent: Option<&str>) {
+        if parent.is_none() && self.turn.is_none() {
+            self.start_turn(true);
+            self.emit(AgentEvent::TurnStarted);
+        }
+    }
+
+    fn stream_event(&mut self, frame: &Value) {
+        let parent = frame["parent_tool_use_id"].as_str();
+        let event = &frame["event"];
+        let index = event["index"].as_u64().unwrap_or_default();
+        match event["type"].as_str().unwrap_or_default() {
+            "message_start" => {
+                self.note_activity(parent);
+                self.close_stream(parent);
+                let message = &event["message"];
+                self.note_model(message, parent);
+                let stream = Stream {
+                    message: message["id"].as_str().unwrap_or_default().to_owned(),
+                    blocks: Vec::new(),
+                };
+                self.streams.insert(parent.map(str::to_owned), stream);
+            }
+            "content_block_start" => self.block_started(parent, index, &event["content_block"]),
+            "content_block_delta" => {
+                let delta = &event["delta"];
+                let text = delta["text"].as_str().or(delta["thinking"].as_str());
+                self.append(parent, index, text.unwrap_or_default());
+            }
+            "content_block_stop" => {
+                let stream = self.streams.get_mut(&parent.map(str::to_owned));
+                let block = stream
+                    .and_then(|stream| stream.blocks.iter_mut().find(|block| block.index == index));
+                let event = block.and_then(|block| close_block(block, parent));
+                self.effects.events.extend(event);
+            }
+            _ => {}
+        }
+    }
+
+    fn block_started(&mut self, parent: Option<&str>, index: u64, content: &Value) {
+        let kind = match content["type"].as_str() {
+            Some("text") => BlockKind::Text,
+            Some("thinking") => BlockKind::Thinking,
+            Some("tool_use") => BlockKind::Tool,
+            _ => return,
+        };
+        let stream = self.streams.entry(parent.map(str::to_owned)).or_default();
+        let key = match content["id"].as_str() {
+            Some(id) => id.to_owned(),
+            None => format!("{}:{index}", stream.message),
+        };
+        stream.blocks.push(Block {
+            index,
+            kind,
+            key: key.clone(),
+            text: String::new(),
+            closed: false,
+            confirmed: false,
+        });
+        if kind == BlockKind::Tool {
+            // The input is still being written, which takes a while for a large file.
+            let name = content["name"].as_str().unwrap_or_default();
+            if !is_quiet(name) {
+                self.open_row(&key, name, Value::Null, parent);
+            }
+        } else {
+            let text = content["text"].as_str().or(content["thinking"].as_str());
+            self.append(parent, index, text.unwrap_or_default());
+        }
+    }
+
+    fn append(&mut self, parent: Option<&str>, index: u64, text: &str) {
+        let Some(stream) = self.streams.get_mut(&parent.map(str::to_owned)) else {
+            return;
+        };
+        let block = stream.blocks.iter_mut().find(|block| block.index == index);
+        let Some(block) = block.filter(|block| !text.is_empty() && !block.closed) else {
+            return;
+        };
+        let first = block.text.is_empty();
+        block.text.push_str(text);
+        let event = if first {
+            row(block, parent, true)
+        } else {
+            AgentEvent::Append {
+                key: block.key.clone(),
+                text: text.to_owned(),
+            }
+        };
+        self.emit(event);
+    }
+
+    fn close_stream(&mut self, parent: Option<&str>) {
+        if let Some(mut stream) = self.streams.remove(&parent.map(str::to_owned)) {
+            let closed = stream.blocks.iter_mut();
+            let events = closed.filter_map(|block| close_block(block, parent));
+            self.effects.events.extend(events);
+        }
+    }
+
+    fn note_model(&mut self, message: &Value, parent: Option<&str>) {
+        if let (Some(model), None, Some(turn)) = (message["model"].as_str(), parent, &mut self.turn)
+            && model != SYNTHETIC
+        {
+            turn.model = Some(model.to_owned());
+        }
+    }
+
+    /// Complete blocks, usually one per frame, each after its stream events.
+    fn assistant(&mut self, frame: &Value) {
+        let parent = frame["parent_tool_use_id"].as_str();
+        let message = &frame["message"];
+        let blocks = message["content"].as_array().into_iter().flatten();
+        if let Some(error) = frame["error"].as_str() {
+            // The message is about the failure, and the result that follows repeats it.
+            let text = tools::output(&message["content"]);
+            if let Some(turn) = self.turn.as_mut().filter(|_| parent.is_none()) {
+                turn.api_error = Some(api_error(error, &text));
+            }
+            return;
+        }
+        if message["model"] != SYNTHETIC {
+            self.note_activity(parent);
+            self.note_model(message, parent);
+        }
+        for (position, block) in blocks.enumerate() {
+            match block["type"].as_str().unwrap_or_default() {
+                "text" => self.complete_text(frame, position, BlockKind::Text, &block["text"]),
+                "thinking" => {
+                    self.complete_text(frame, position, BlockKind::Thinking, &block["thinking"]);
+                }
+                "tool_use" => self.tool_use(block, parent),
+                _ => {}
+            }
+        }
+    }
+
+    fn complete_text(&mut self, frame: &Value, position: usize, kind: BlockKind, text: &Value) {
+        let parent = frame["parent_tool_use_id"].as_str();
+        let message = frame["message"]["id"].as_str().unwrap_or_default();
+        let text = text.as_str().unwrap_or_default();
+        let streamed = self
+            .streams
+            .get_mut(&parent.map(str::to_owned))
+            .filter(|stream| stream.message == message)
+            .and_then(|stream| {
+                let mut blocks = stream.blocks.iter_mut();
+                blocks.find(|block| block.kind == kind && !block.confirmed)
+            });
+        let mut unstreamed = Block {
+            index: 0,
+            kind,
+            key: format!(
+                "{message}:{}:{position}",
+                frame["uuid"].as_str().unwrap_or_default()
+            ),
+            text: String::new(),
+            closed: false,
+            confirmed: false,
+        };
+        let block = streamed.unwrap_or(&mut unstreamed);
+        block.confirmed = true;
+        // The complete text wins over the pieces, unless it was withheld.
+        if !text.is_empty() && block.text != text {
+            text.clone_into(&mut block.text);
+            block.closed = false;
+        }
+        let event = close_block(block, parent);
+        self.effects.events.extend(event);
+    }
+
+    fn tool_use(&mut self, block: &Value, parent: Option<&str>) {
+        let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else {
+            return;
+        };
+        let input = block["input"].clone();
+        if is_quiet(name) {
+            match name {
+                "TodoWrite" => self.todo(parent, tasks::todo_steps(&input)),
+                "ExitPlanMode" => {
+                    self.show_plan(id, &input);
+                }
+                _ => {}
+            }
+            self.quiet.insert(id.to_owned(), (name.to_owned(), input));
+            return;
+        }
+        let path = input["file_path"].as_str().unwrap_or_default();
+        if name == "Write" && path.contains("/plans/") {
+            self.plan = input["content"].as_str().map(str::to_owned);
+        }
+        self.open_row(id, name, input, parent);
+    }
+
+    fn open_row(&mut self, id: &str, name: &str, input: Value, parent: Option<&str>) {
+        let call = ToolCall {
+            name: name.to_owned(),
+            kind: tools::kind(name),
+            title: tools::title(name, &input, &self.root),
+            status: ToolStatus::Running,
+            changes: tools::proposed(name, &input, &self.root),
+            input,
+            output: String::new(),
+            output_truncated: false,
+            exit_code: None,
+            ended_at: None,
+        };
+        let parent = parent.map(str::to_owned);
+        self.item(id, parent.clone(), ItemBody::Tool(call.clone()));
+        let row = ToolRow {
+            call,
+            parent,
+            background: false,
+        };
+        self.rows.insert(id.to_owned(), row);
+    }
+
+    fn todo(&mut self, parent: Option<&str>, steps: Vec<PlanStep>) {
+        let owner = parent.map(|parent| format!(":{parent}"));
+        let key = format!("todo:{}{}", self.turns, owner.unwrap_or_default());
+        self.item(&key, parent.map(str::to_owned), ItemBody::Todo { steps });
+    }
+
+    fn show_plan(&mut self, id: &str, input: &Value) -> Option<String> {
+        let plan = input["plan"].as_str().filter(|plan| !plan.is_empty())?;
+        let markdown = plan.to_owned();
+        self.item(id, None, ItemBody::Plan { markdown });
+        Some(plan.to_owned())
+    }
+
+    /// Tool results, and messages Claude Code writes in the user's name.
+    fn user(&mut self, frame: &Value) {
+        let Some(blocks) = frame["message"]["content"].as_array() else {
+            return;
+        };
+        for block in blocks {
+            if block["type"] == "tool_result"
+                && let Some(id) = block["tool_use_id"].as_str()
+            {
+                self.tool_result(id, block, &frame["tool_use_result"]);
+            }
+        }
+    }
+
+    fn tool_result(&mut self, id: &str, block: &Value, result: &Value) {
+        let failed = block["is_error"].as_bool().unwrap_or(false);
+        let denied = self.take_denied(id);
+        if let Some((name, input)) = self.quiet.remove(id) {
+            if !failed && self.tasks.apply(&name, &input, result) {
+                let steps = self.tasks.steps();
+                self.todo(None, steps);
+            }
+            return;
+        }
+        let interrupting = self.turn.as_ref().is_some_and(|turn| turn.interrupting);
+        let Some(row) = self.rows.get_mut(id) else {
+            return;
+        };
+        let call = &mut row.call;
+        call.output = tools::output(&block["content"]);
+        call.status = match (failed, denied || interrupting) {
+            (false, _) => ToolStatus::Completed,
+            (true, true) => ToolStatus::Cancelled,
+            (true, false) => ToolStatus::Failed,
+        };
+        match call.kind {
+            ToolKind::Command => {
+                if let Some((code, rest)) = tools::exit_code(&call.output).filter(|_| failed) {
+                    let rest = rest.to_owned();
+                    call.exit_code = Some(code);
+                    call.output = rest;
+                } else if !failed && result["returnCodeInterpretation"].is_null() {
+                    // A code with a meaning, such as grep's 1, is not given.
+                    call.exit_code = Some(0);
+                }
+                if call.output == tools::NO_OUTPUT {
+                    call.output.clear();
+                }
+            }
+            ToolKind::Edit if !failed => {
+                if let Some(change) = tools::applied(result, &self.root) {
+                    call.changes = vec![change];
+                }
+            }
+            ToolKind::Subagent if !failed => {
+                if let Some(report) = tools::report(result) {
+                    call.output = report;
+                }
+            }
+            _ => {}
+        }
+        row.background = !failed && tools::in_background(result);
+        if row.background {
+            call.exit_code = None;
+        }
+        self.settle_row(id);
+    }
+
+    /// Publishes a finished row. It is forgotten unless a background task still owns it.
+    fn settle_row(&mut self, id: &str) {
+        let Some(row) = self.rows.get_mut(id) else {
+            return;
+        };
+        row.call.ended_at = Some(usage::now());
+        let (parent, call) = (row.parent.clone(), row.call.clone());
+        if !row.background {
+            self.rows.remove(id);
+            self.streams.remove(&Some(id.to_owned()));
+        }
+        self.item(id, parent, ItemBody::Tool(call));
+    }
+
+    fn stop_row(&mut self, id: &str) {
+        if let Some(row) = self.rows.get_mut(id) {
+            row.background = false;
+            row.call.status = ToolStatus::Cancelled;
+        }
+        self.settle_row(id);
+    }
+
+    fn background_done(&mut self, frame: &Value) {
+        let Some(id) = frame["tool_use_id"].as_str() else {
+            return;
+        };
+        let Some(row) = self.rows.get_mut(id).filter(|row| row.background) else {
+            return;
+        };
+        row.background = false;
+        row.call.status = match frame["status"].as_str() {
+            Some("failed") => ToolStatus::Failed,
+            Some("stopped") => ToolStatus::Cancelled,
+            _ => ToolStatus::Completed,
+        };
+        if let Some(summary) = frame["summary"].as_str().filter(|text| !text.is_empty()) {
+            row.call.output = summary.to_owned();
+        }
+        self.settle_row(id);
+    }
+
+    fn take_denied(&mut self, id: &str) -> bool {
+        let position = self.denied.iter().position(|denied| denied == id);
+        position.map(|at| self.denied.swap_remove(at)).is_some()
+    }
+
+    fn result(&mut self, frame: &Value) {
+        let errors = result_errors(frame);
+        if frame["startup_failure_reason"].is_string() {
+            // The process ends by itself right after this.
+            self.fatal = Some(errors.unwrap_or_else(|| "Claude Code could not start".into()));
+            return;
+        }
+        let spent = self.spending.turn(frame);
+        let Some(turn) = &mut self.turn else { return };
+        turn.usage
+            .get_or_insert_with(TokenUsage::default)
+            .add(&spent);
+        let failed = frame["is_error"].as_bool().unwrap_or(false);
+        let aborted = frame["terminal_reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("aborted"));
+        let error = turn.api_error.take().or(errors).filter(|_| failed);
+        if turn.interrupting || aborted {
+            return self.finish_turn(TurnStatus::Interrupted, None);
+        }
+        if frame["queued_turn_count"].as_u64().unwrap_or_default() > 0 {
+            // A message sent meanwhile was not read yet: the work goes on with it.
+            if let Some(error) = error {
+                self.notice(NoticeLevel::Error, error);
+            }
+            return;
+        }
+        match failed {
+            true => {
+                let error = error.unwrap_or_else(|| "Claude Code reported an error".into());
+                self.finish_turn(TurnStatus::Failed, Some(error));
+            }
+            false => self.finish_turn(TurnStatus::Completed, None),
+        }
+    }
+
+    fn finish_turn(&mut self, status: TurnStatus, error: Option<String>) {
+        let Some(turn) = self.turn.take() else {
+            return;
+        };
+        self.cancel_asks();
+        let parents: Vec<Option<String>> = self.streams.keys().cloned().collect();
+        for parent in parents {
+            if !self.is_background(parent.as_deref()) {
+                self.close_stream(parent.as_deref());
+            }
+        }
+        let open: Vec<String> = self
+            .rows
+            .keys()
+            .filter(|id| !self.is_background(Some(id)))
+            .cloned()
+            .collect();
+        for id in open {
+            self.stop_row(&id);
+        }
+        self.quiet.clear();
+        self.denied.clear();
+        self.emit(AgentEvent::TurnEnded {
+            status,
+            error,
+            usage: turn.usage,
+            model: turn.model,
+        });
+        if turn.live {
+            self.ask_context();
+        }
+    }
+
+    /// Whether a row, or the row it belongs to, outlives the turn.
+    fn is_background(&self, id: Option<&str>) -> bool {
+        let mut id = id;
+        // A chain is as long as subagents are nested. The bound only guards against a loop.
+        for _ in 0..16 {
+            let Some(row) = id.and_then(|id| self.rows.get(id)) else {
+                return false;
+            };
+            if row.background {
+                return true;
+            }
+            id = row.parent.as_deref();
+        }
+        false
+    }
+
+    fn ask_context(&mut self) {
+        self.control(Control::Context, json!({ "subtype": "get_context_usage" }));
+    }
+
+    fn control_request(&mut self, frame: &Value) {
+        let Some(id) = frame["request_id"].as_str() else {
+            return;
+        };
+        let request = &frame["request"];
+        match request["subtype"].as_str().unwrap_or_default() {
+            "can_use_tool" => self.ask(id, request),
+            "elicitation" => self.answer(id, json!({ "action": "cancel" })),
+            other => self.effects.frames.push(json!({
+                "type": "control_response",
+                "response": {
+                    "subtype": "error",
+                    "request_id": id,
+                    "error": format!("{other} is not supported by {PRODUCT}"),
+                },
+            })),
+        }
+    }
+
+    fn ask(&mut self, id: &str, request: &Value) {
+        let text = |key: &str| request[key].as_str().unwrap_or_default().to_owned();
+        let (tool, tool_use_id) = (text("tool_name"), text("tool_use_id"));
+        let input = request["input"].clone();
+        let suggestions = request["permission_suggestions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut item_key = self
+            .rows
+            .contains_key(&tool_use_id)
+            .then(|| tool_use_id.clone());
+        let body = match tool.as_str() {
+            "AskUserQuestion" => RequestBody::Questions {
+                questions: tools::questions(&input),
+            },
+            "ExitPlanMode" => {
+                let shown = self.show_plan(&tool_use_id, &input).or_else(|| {
+                    let plan = json!({ "plan": self.plan });
+                    self.show_plan(&tool_use_id, &plan)
+                });
+                item_key = shown.is_some().then(|| tool_use_id.clone());
+                RequestBody::Plan {
+                    markdown: shown.unwrap_or_default(),
+                }
+            }
+            _ => {
+                let title = tools::title(&tool, &input, &self.root);
+                RequestBody::Approval {
+                    kind: tools::kind(&tool),
+                    reason: reason(request).filter(|reason| *reason != title),
+                    changes: tools::proposed(&tool, &input, &self.root),
+                    can_allow_session: !suggestions.is_empty()
+                        && request["suppress_always_allow_rule"] != true,
+                    title,
+                    tool: tool.clone(),
+                    input: input.clone(),
+                }
+            }
+        };
+        let ask = Ask {
+            tool,
+            tool_use_id,
+            input,
+            suggestions,
+        };
+        self.asks.insert(id.to_owned(), ask);
+        self.emit(AgentEvent::Request {
+            id: id.to_owned(),
+            item_key,
+            body,
+        });
+    }
+
+    fn control_cancelled(&mut self, frame: &Value) {
+        let id = frame["request_id"].as_str().unwrap_or_default();
+        if self.asks.remove(id).is_some() {
+            self.emit(AgentEvent::RequestCancelled { id: id.to_owned() });
+        }
+    }
+
+    fn control_response(&mut self, response: &Value) {
+        let id = response["request_id"].as_str().unwrap_or_default();
+        let Some(control) = self.controls.remove(id) else {
+            return;
+        };
+        let error = (response["subtype"] == "error").then(|| {
+            let error = response["error"].as_str().unwrap_or("unknown error");
+            plain(error)
+        });
+        let answer = &response["response"];
+        match (control, error) {
+            (Control::Initialize, None) => {
+                let models = models(&answer["models"]);
+                let current = current_model(&self.config, &answer["models"]);
+                self.emit(AgentEvent::Models { models, current });
+                self.set_commands(&answer["commands"]);
+            }
+            (Control::Initialize, Some(error)) => {
+                self.fatal = Some(format!("Claude Code refused to start: {error}"));
+            }
+            (Control::Mode(wanted), error) => self.mode_answered(wanted, answer, error),
+            (Control::Model, Some(error)) => {
+                let text = format!("The model was not changed: {error}");
+                self.notice(NoticeLevel::Warning, text);
+            }
+            (Control::Effort, error) => {
+                // Older versions only take the effort when they start.
+                self.restart |= error.is_some();
+                self.release_prompts();
+            }
+            (Control::Context, None) => {
+                if let Some(used) = answer["totalTokens"].as_u64() {
+                    let window = answer["maxTokens"].as_u64();
+                    self.emit(AgentEvent::Context(ContextUsage { used, window }));
+                }
+            }
+            (Control::Model, None) | (Control::Context, Some(_)) | (Control::Other, _) => {}
+        }
+    }
+
+    fn mode_answered(&mut self, wanted: &str, answer: &Value, error: Option<String>) {
+        let superseded = self
+            .controls
+            .values()
+            .any(|control| matches!(control, Control::Mode(_)));
+        let actual = answer["mode"].as_str().unwrap_or(wanted);
+        let reason = match error {
+            Some(error) => error,
+            None if actual != wanted => format!("{wanted} mode is not available here"),
+            None => return,
+        };
+        if !superseded {
+            let text = format!("The permission mode was not changed: {reason}");
+            self.notice(NoticeLevel::Warning, text);
+        }
+    }
+}
+
+/// Tools whose calls appear as something else than a tool row.
+fn is_quiet(name: &str) -> bool {
+    name == "ExitPlanMode" || tasks::is_task_tool(name)
+}
+
+fn row(block: &Block, parent: Option<&str>, streaming: bool) -> AgentEvent {
+    let text = block.text.clone();
+    AgentEvent::Item {
+        key: block.key.clone(),
+        parent: parent.map(str::to_owned),
+        body: match block.kind {
+            BlockKind::Thinking => ItemBody::Reasoning { text, streaming },
+            BlockKind::Text | BlockKind::Tool => ItemBody::Assistant { text, streaming },
+        },
+    }
+}
+
+/// The final row of a text block, once. Blocks without text have none.
+fn close_block(block: &mut Block, parent: Option<&str>) -> Option<AgentEvent> {
+    if block.closed || block.kind == BlockKind::Tool || block.text.is_empty() {
+        return None;
+    }
+    block.closed = true;
+    Some(row(block, parent, false))
+}
+
+fn user_frame(prompt: &Prompt) -> Value {
+    let mut content: Vec<Value> = prompt
+        .images
+        .iter()
+        .map(|image| {
+            let data = BASE64_STANDARD.encode(&image.data);
+            let source = json!({ "type": "base64", "media_type": image.mime, "data": data });
+            json!({ "type": "image", "source": source })
+        })
+        .collect();
+    if !prompt.text.is_empty() || content.is_empty() {
+        content.push(json!({ "type": "text", "text": prompt.text }));
+    }
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": content },
+        "parent_tool_use_id": null,
+        "session_id": "",
+        // Lets Claude Code cancel it from its queue when the user presses Stop.
+        "uuid": uuid::Uuid::new_v4(),
+    })
+}
+
+/// The agent's proposals may be written to settings files. An answer never reaches that far.
+fn session_scope(suggestions: &[Value]) -> Vec<Value> {
+    let mut suggestions = suggestions.to_vec();
+    for suggestion in &mut suggestions {
+        if suggestion.is_object() {
+            suggestion["destination"] = "session".into();
+        }
+    }
+    suggestions
+}
+
+fn with_answers(
+    mut input: Value,
+    answers: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Value {
+    let mut by_text = serde_json::Map::new();
+    for question in tools::questions(&input) {
+        if let Some(chosen) = answers
+            .get(&question.id)
+            .filter(|chosen| !chosen.is_empty())
+        {
+            by_text.insert(question.text, chosen.join(", ").into());
+        }
+    }
+    if input.is_object() {
+        input["answers"] = by_text.into();
+    }
+    input
+}
+
+fn refusal(what: &str, feedback: Option<String>) -> String {
+    match feedback.filter(|text| !text.trim().is_empty()) {
+        Some(feedback) => format!("{what} and said: {feedback}"),
+        None => format!("{what}. Stop and wait for their next message."),
+    }
+}
+
+fn reason(request: &Value) -> Option<String> {
+    let given = request["decision_reason"]
+        .as_str()
+        .or(request["input"]["description"].as_str())?;
+    let reason = plain(given).trim().to_owned();
+    (!reason.is_empty()).then_some(reason)
+}
+
+fn api_error(kind: &str, text: &str) -> String {
+    match kind {
+        "authentication_failed" => {
+            "Claude Code is signed out. Run `claude auth login` in a terminal, then try again."
+                .to_owned()
+        }
+        _ if text.is_empty() => format!("The Claude API failed: {}", kind.replace('_', " ")),
+        _ => plain(text),
+    }
+}
+
+fn result_errors(frame: &Value) -> Option<String> {
+    let known = match frame["subtype"].as_str() {
+        Some("error_max_turns") => Some("The agent reached its limit of steps for one turn"),
+        Some("error_max_budget_usd") => Some("The agent reached its spending limit"),
+        _ => None,
+    };
+    let errors: Vec<&str> = frame["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        // Diagnostics for Claude Code's own developers.
+        .filter(|error| !error.starts_with("[ede_diagnostic]"))
+        .collect();
+    let text = known
+        .map(str::to_owned)
+        .or_else(|| (!errors.is_empty()).then(|| errors.join("\n")))
+        .or_else(|| frame["result"].as_str().map(str::to_owned))?;
+    let text = plain(&text).trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+fn models(list: &Value) -> Vec<ModelInfo> {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|model| model["value"] != "default")
+        .filter_map(|model| {
+            let id = text(&model["value"])?;
+            Some(ModelInfo {
+                name: text(&model["displayName"]).unwrap_or_else(|| id.clone()),
+                description: text(&model["description"]),
+                efforts: model["supportedEffortLevels"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(text)
+                    .collect(),
+                context_window: None,
+                id,
+            })
+        })
+        .collect()
+}
+
+/// The chosen model, else the listed one that Claude Code's default stands for.
+fn current_model(config: &Config, list: &Value) -> Option<String> {
+    if config.model.is_some() {
+        return config.model.clone();
+    }
+    let list = list.as_array()?;
+    let default = list.iter().find(|model| model["value"] == "default")?;
+    list.iter().find(|model| {
+        model["value"] != "default" && model["resolvedModel"] == default["resolvedModel"]
+    })?["value"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn commands(list: &Value) -> Vec<SlashCommand> {
+    let list = list.as_array().into_iter().flatten();
+    list.filter_map(|command| {
+        let text = |key: &str| command[key].as_str().unwrap_or_default().to_owned();
+        let name = command["name"].as_str()?;
+        // Names starting like this are internal.
+        (!name.starts_with("__")).then(|| SlashCommand {
+            name: name.trim_start_matches('/').to_owned(),
+            description: text("description"),
+            argument_hint: text("argumentHint"),
+        })
+    })
+    .collect()
+}

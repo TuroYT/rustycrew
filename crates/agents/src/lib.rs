@@ -9,6 +9,7 @@ pub mod claude;
 pub mod codex;
 pub mod probe;
 mod process;
+pub mod rpc;
 
 use rustycrew_proto::*;
 use std::{collections::BTreeMap, path::PathBuf};

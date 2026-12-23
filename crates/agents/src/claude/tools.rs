@@ -1,0 +1,538 @@
+//! Turns Claude Code's tool inputs and results into what a timeline row shows.
+
+use crate::claude::text::{cut, one_line};
+use rustycrew_proto::*;
+use serde_json::Value;
+use similar::TextDiff;
+use std::{
+    fmt::Write,
+    io::Read,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const TITLE_CHARS: usize = 200;
+/// Files past this size are not read to draw a diff.
+const MAX_DIFFED: u64 = 1024 * 1024;
+/// Patches past this size are left out: the change itself is still listed.
+const MAX_PATCH: usize = 512 * 1024;
+const DIFF_TIME: Duration = Duration::from_millis(200);
+
+pub(super) fn kind(name: &str) -> ToolKind {
+    match name {
+        "Bash" | "PowerShell" | "BashOutput" | "KillShell" | "Monitor" => ToolKind::Command,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
+        "Read" => ToolKind::Read,
+        "Grep" | "Glob" | "LS" | "LSP" | "ToolSearch" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        "Agent" | "Task" => ToolKind::Subagent,
+        "ListMcpResourcesTool" | "ReadMcpResourceTool" | "ReadMcpResourceDirTool" => ToolKind::Mcp,
+        _ if name.starts_with("mcp__") => ToolKind::Mcp,
+        _ => ToolKind::Other,
+    }
+}
+
+/// The working folder, used to shorten paths and to find files.
+#[derive(Clone, Debug)]
+pub(super) struct Root {
+    path: PathBuf,
+    /// Agents report paths with symbolic links resolved.
+    real: Option<PathBuf>,
+}
+
+impl Root {
+    pub fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            real: path.canonicalize().ok().filter(|real| real != path),
+        }
+    }
+
+    /// Relative inside the working folder, untouched outside.
+    pub fn shorten(&self, path: &str) -> String {
+        let inside = std::iter::once(&self.path)
+            .chain(&self.real)
+            .find_map(|root| Path::new(path).strip_prefix(root).ok());
+        match inside {
+            Some(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
+            Some(inside) => inside.to_string_lossy().into_owned(),
+            None => path.to_owned(),
+        }
+    }
+
+    fn read(&self, path: &str) -> Current {
+        let Ok(file) = std::fs::File::open(self.path.join(path)) else {
+            return Current::Missing;
+        };
+        let small = file
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_DIFFED);
+        let mut text = String::new();
+        if small && file.take(MAX_DIFFED).read_to_string(&mut text).is_ok() {
+            Current::Text(text)
+        } else {
+            Current::Unreadable
+        }
+    }
+}
+
+enum Current {
+    Missing,
+    Text(String),
+    /// Too large, binary, or not a file.
+    Unreadable,
+}
+
+/// One line that says what the call does.
+pub(super) fn title(name: &str, input: &Value, root: &Root) -> String {
+    let field = |key: &str| input[key].as_str().filter(|text| !text.trim().is_empty());
+    let path = |key: &str| field(key).map(|path| root.shorten(path));
+    let title = match name {
+        "Bash" | "PowerShell" | "Monitor" => field("command").map(str::to_owned),
+        "Edit" | "Write" | "MultiEdit" | "Read" => path("file_path"),
+        "NotebookEdit" => path("notebook_path"),
+        "Grep" | "Glob" => field("pattern").map(|pattern| match path("path") {
+            Some(path) => format!("{pattern} in {path}"),
+            None => pattern.to_owned(),
+        }),
+        "LS" => path("path"),
+        "ToolSearch" | "WebSearch" => field("query").map(str::to_owned),
+        "WebFetch" => field("url").map(str::to_owned),
+        "Agent" | "Task" => field("description").or(field("prompt")).map(str::to_owned),
+        "Skill" => field("skill").map(|skill| format!("Skill {skill}")),
+        "AskUserQuestion" => input["questions"][0]["question"]
+            .as_str()
+            .map(str::to_owned),
+        "EnterPlanMode" => Some("Switch to plan mode".to_owned()),
+        "ExitPlanMode" => Some("Start working on the plan".to_owned()),
+        _ => mcp_title(name),
+    };
+    let title = title
+        .or_else(|| field("description").map(str::to_owned))
+        .unwrap_or_else(|| name.to_owned());
+    one_line(&title, TITLE_CHARS)
+}
+
+/// `mcp__github__list_issues` reads better as `github: list_issues`.
+fn mcp_title(name: &str) -> Option<String> {
+    let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
+    Some(format!("{server}: {tool}"))
+}
+
+/// What an edit is about to do, compared with the files as they are now.
+pub(super) fn proposed(name: &str, input: &Value, root: &Root) -> Vec<FileChange> {
+    let text = |key: &str| input[key].as_str().unwrap_or_default();
+    let change = match name {
+        "Write" => proposed_write(text("file_path"), text("content"), root),
+        "Edit" => proposed_edits(text("file_path"), std::slice::from_ref(input), root),
+        "MultiEdit" => {
+            let edits = input["edits"].as_array().map_or(&[][..], Vec::as_slice);
+            proposed_edits(text("file_path"), edits, root)
+        }
+        "NotebookEdit" => FileChange {
+            path: root.shorten(text("notebook_path")),
+            kind: ChangeKind::Modified,
+            patch: None,
+        },
+        _ => return Vec::new(),
+    };
+    if change.path.is_empty() {
+        return Vec::new();
+    }
+    vec![change]
+}
+
+fn proposed_write(path: &str, content: &str, root: &Root) -> FileChange {
+    let short = root.shorten(path);
+    let (kind, patch) = match root.read(path) {
+        Current::Missing => (ChangeKind::Added, patch(&short, None, content)),
+        Current::Text(old) => (ChangeKind::Modified, patch(&short, Some(&old), content)),
+        Current::Unreadable => (ChangeKind::Modified, None),
+    };
+    FileChange {
+        path: short,
+        kind,
+        patch,
+    }
+}
+
+fn proposed_edits(path: &str, edits: &[Value], root: &Root) -> FileChange {
+    let short = root.shorten(path);
+    let (kind, patch) = match root.read(path) {
+        Current::Missing => {
+            let created = edits
+                .iter()
+                .all(|edit| edit["old_string"].as_str().unwrap_or_default().is_empty());
+            if created {
+                let content: String = edits
+                    .iter()
+                    .filter_map(|edit| edit["new_string"].as_str())
+                    .collect();
+                (ChangeKind::Added, patch(&short, None, &content))
+            } else {
+                (ChangeKind::Modified, fragments(&short, edits))
+            }
+        }
+        Current::Text(old) => {
+            let patch = match apply(&old, edits) {
+                Some(new) => patch(&short, Some(&old), &new),
+                // Already applied, or about to fail: show the requested text by itself.
+                None => fragments(&short, edits),
+            };
+            (ChangeKind::Modified, patch)
+        }
+        Current::Unreadable => (ChangeKind::Modified, fragments(&short, edits)),
+    };
+    FileChange {
+        path: short,
+        kind,
+        patch,
+    }
+}
+
+fn apply(content: &str, edits: &[Value]) -> Option<String> {
+    let mut content = content.to_owned();
+    for edit in edits {
+        let old = edit["old_string"].as_str().filter(|old| !old.is_empty())?;
+        let new = edit["new_string"].as_str()?;
+        if !content.contains(old) {
+            return None;
+        }
+        content = if edit["replace_all"].as_bool().unwrap_or(false) {
+            content.replace(old, new)
+        } else {
+            content.replacen(old, new, 1)
+        };
+    }
+    Some(content)
+}
+
+/// Hunks made from the replaced strings alone. Their line numbers are relative.
+fn fragments(path: &str, edits: &[Value]) -> Option<String> {
+    let mut text = headers(path, false);
+    let empty = text.len();
+    for edit in edits {
+        let old = edit["old_string"].as_str().unwrap_or_default();
+        let new = edit["new_string"].as_str().unwrap_or_default();
+        text.push_str(&hunks(old, new));
+    }
+    (text.len() > empty && text.len() <= MAX_PATCH).then_some(text)
+}
+
+fn patch(path: &str, old: Option<&str>, new: &str) -> Option<String> {
+    let mut text = headers(path, old.is_none());
+    text.push_str(&hunks(old.unwrap_or_default(), new));
+    (text.len() <= MAX_PATCH).then_some(text)
+}
+
+fn headers(path: &str, added: bool) -> String {
+    if added {
+        format!("--- /dev/null\n+++ b/{path}\n")
+    } else {
+        format!("--- a/{path}\n+++ b/{path}\n")
+    }
+}
+
+fn hunks(old: &str, new: &str) -> String {
+    TextDiff::configure()
+        .timeout(DIFF_TIME)
+        .diff_lines(old, new)
+        .unified_diff()
+        .context_radius(3)
+        .to_string()
+}
+
+/// The change as Claude Code made it, from the structured result of an edit tool.
+pub(super) fn applied(result: &Value, root: &Root) -> Option<FileChange> {
+    let path = root.shorten(result["filePath"].as_str()?);
+    if result["type"] == "create" {
+        let patch = patch(&path, None, result["content"].as_str().unwrap_or_default());
+        return Some(FileChange {
+            path,
+            kind: ChangeKind::Added,
+            patch,
+        });
+    }
+    let hunks = result["structuredPatch"].as_array()?;
+    if hunks.is_empty() {
+        return None;
+    }
+    let mut patch = headers(&path, false);
+    for hunk in hunks {
+        let at = |key: &str| hunk[key].as_u64().unwrap_or_default();
+        // Writing to a String cannot fail.
+        let _ = writeln!(
+            patch,
+            "@@ -{},{} +{},{} @@",
+            at("oldStart"),
+            at("oldLines"),
+            at("newStart"),
+            at("newLines")
+        );
+        for line in hunk["lines"].as_array().into_iter().flatten() {
+            patch.push_str(line.as_str().unwrap_or_default());
+            patch.push('\n');
+        }
+    }
+    Some(FileChange {
+        path,
+        kind: ChangeKind::Modified,
+        patch: (patch.len() <= MAX_PATCH).then_some(patch),
+    })
+}
+
+/// What the model is told when a command printed nothing.
+pub(super) const NO_OUTPUT: &str = "(Bash completed with no output)";
+
+/// The text of a tool result, which is a string or a list of blocks. Images are left out.
+pub(super) fn output(content: &Value) -> String {
+    let text = match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    match text
+        .strip_prefix("<tool_use_error>")
+        .and_then(|text| text.strip_suffix("</tool_use_error>"))
+    {
+        Some(error) => error.to_owned(),
+        None => text,
+    }
+}
+
+/// Splits the `Exit code N` line Claude Code puts before the output of a failed command.
+pub(super) fn exit_code(output: &str) -> Option<(i32, &str)> {
+    let rest = output.strip_prefix("Exit code ")?;
+    let (code, rest) = rest.split_once('\n').unwrap_or((rest, ""));
+    Some((code.trim().parse().ok()?, rest))
+}
+
+/// The final report of a subagent, without the bookkeeping meant for the model.
+pub(super) fn report(result: &Value) -> Option<String> {
+    let report = output(result.get("content").filter(|content| content.is_array())?);
+    (!report.is_empty()).then_some(report)
+}
+
+/// A finished call whose work goes on in the background.
+pub(super) fn in_background(result: &Value) -> bool {
+    matches!(
+        result["status"].as_str(),
+        Some("async_launched" | "remote_launched")
+    ) || result["backgroundTaskId"].is_string()
+}
+
+pub(super) fn questions(input: &Value) -> Vec<Question> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    list(&input["questions"])
+        .iter()
+        .enumerate()
+        .map(|(index, question)| Question {
+            id: index.to_string(),
+            header: cut(&text(&question["header"]), 60).to_owned(),
+            text: text(&question["question"]),
+            options: list(&question["options"])
+                .iter()
+                .map(|option| QuestionOption {
+                    label: text(&option["label"]),
+                    description: text(&option["description"]),
+                })
+                .collect(),
+            multiple: question["multiSelect"].as_bool().unwrap_or(false),
+            allow_other: true,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn root() -> (tempfile::TempDir, Root) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path());
+        (dir, root)
+    }
+
+    fn patch_of(changes: &[FileChange]) -> &str {
+        changes[0].patch.as_deref().unwrap()
+    }
+
+    #[test]
+    fn titles() {
+        let root = Root::new(Path::new("/work"));
+        for (name, input, expected) in [
+            ("Bash", json!({"command": "ls -la\npwd"}), "ls -la pwd"),
+            ("Edit", json!({"file_path": "/work/src/a.rs"}), "src/a.rs"),
+            ("Read", json!({"file_path": "/etc/hosts"}), "/etc/hosts"),
+            (
+                "Grep",
+                json!({"pattern": "fn", "path": "/work/src"}),
+                "fn in src",
+            ),
+            ("Glob", json!({"pattern": "*.rs"}), "*.rs"),
+            ("LS", json!({"path": "/work"}), "."),
+            (
+                "Agent",
+                json!({"description": "Look around"}),
+                "Look around",
+            ),
+            ("mcp__git__log", json!({}), "git: log"),
+            ("mcp__odd", json!({}), "mcp__odd"),
+            ("Bash", json!({}), "Bash"),
+            ("Bash", Value::Null, "Bash"),
+            ("Brand", json!({"description": "New tool"}), "New tool"),
+        ] {
+            assert_eq!(title(name, &input, &root), expected);
+        }
+    }
+
+    #[test]
+    fn title_is_cut_between_characters() {
+        let command = format!("x{}", "é".repeat(TITLE_CHARS));
+        let title = title(
+            "Bash",
+            &json!({ "command": command }),
+            &Root::new(Path::new("/")),
+        );
+        assert_eq!(title.chars().count(), TITLE_CHARS);
+        assert!(title.ends_with("é…"));
+    }
+
+    #[test]
+    fn write_new_file() {
+        let (_dir, root) = root();
+        let changes = proposed(
+            "Write",
+            &json!({"file_path": "a.txt", "content": "hi\n"}),
+            &root,
+        );
+        assert_eq!(changes[0].kind, ChangeKind::Added);
+        assert_eq!(
+            patch_of(&changes),
+            "--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+hi\n"
+        );
+        let empty = proposed(
+            "Write",
+            &json!({"file_path": "a.txt", "content": ""}),
+            &root,
+        );
+        assert_eq!(patch_of(&empty), "--- /dev/null\n+++ b/a.txt\n");
+    }
+
+    #[test]
+    fn edit_shows_real_line_numbers() {
+        let (dir, root) = root();
+        let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(dir.path().join("a.txt"), lines).unwrap();
+        let path = dir.path().join("a.txt");
+        let input = json!({"file_path": path, "old_string": "line 10\n", "new_string": "é\n"});
+        let changes = proposed("Edit", &input, &root);
+        assert_eq!(changes[0].path, "a.txt");
+        assert!(patch_of(&changes).contains("@@ -7,7 +7,7 @@"));
+        assert!(patch_of(&changes).contains("-line 10\n+é\n"));
+    }
+
+    #[test]
+    fn edit_that_does_not_match_still_shows_the_request() {
+        let (dir, root) = root();
+        std::fs::write(dir.path().join("a.txt"), "other").unwrap();
+        let input = json!({"file_path": "a.txt", "old_string": "x", "new_string": "y"});
+        assert!(patch_of(&proposed("Edit", &input, &root)).contains("-x"));
+        let missing = json!({"file_path": "b.txt", "old_string": "x", "new_string": "y"});
+        assert!(patch_of(&proposed("Edit", &missing, &root)).contains("+y"));
+        assert!(proposed("Edit", &json!({}), &root).is_empty());
+        assert!(proposed("Bash", &json!({"command": "ls"}), &root).is_empty());
+    }
+
+    #[test]
+    fn multi_edit_applies_in_order() {
+        let (dir, root) = root();
+        std::fs::write(dir.path().join("a.txt"), "a a\n").unwrap();
+        let input = json!({"file_path": "a.txt", "edits": [
+            {"old_string": "a", "new_string": "b", "replace_all": true},
+            {"old_string": "b", "new_string": "c"},
+        ]});
+        assert!(patch_of(&proposed("MultiEdit", &input, &root)).contains("+c b"));
+    }
+
+    #[test]
+    fn large_and_binary_files_are_not_diffed() {
+        let (dir, root) = root();
+        let path = dir.path().join("a");
+        let edit = json!({"file_path": "a", "old_string": "a\n", "new_string": "b\n"});
+        let limit = usize::try_from(MAX_DIFFED).unwrap();
+        for (size, header) in [(limit, "@@ -1,4 +1,4 @@"), (limit + 2, "@@ -1 +1 @@")] {
+            std::fs::write(&path, "a\n".repeat(size / 2)).unwrap();
+            let changes = proposed("Edit", &edit, &root);
+            assert!(patch_of(&changes).contains(header), "{size}");
+        }
+        for content in [vec![b'a'; limit + 1], vec![0xff, 0xfe]] {
+            std::fs::write(&path, content).unwrap();
+            let changes = proposed("Write", &json!({"file_path": "a", "content": "x"}), &root);
+            assert_eq!(
+                (changes[0].kind, &changes[0].patch),
+                (ChangeKind::Modified, &None)
+            );
+        }
+    }
+
+    #[test]
+    fn huge_patches_are_left_out() {
+        let (_dir, root) = root();
+        let content = "é".repeat(MAX_PATCH / 2);
+        let changes = proposed(
+            "Write",
+            &json!({"file_path": "a", "content": content}),
+            &root,
+        );
+        assert_eq!(
+            (changes[0].kind, &changes[0].patch),
+            (ChangeKind::Added, &None)
+        );
+    }
+
+    #[test]
+    fn applied_changes_come_from_the_result() {
+        let root = Root::new(Path::new("/work"));
+        let result = json!({"filePath": "/work/a", "structuredPatch": [
+            {"oldStart": 3, "oldLines": 1, "newStart": 3, "newLines": 2,
+             "lines": ["-a", "+b", "+c", "\\ No newline at end of file"]}]});
+        let change = applied(&result, &root).unwrap();
+        assert_eq!(
+            change.patch.unwrap(),
+            "--- a/a\n+++ b/a\n@@ -3,1 +3,2 @@\n-a\n+b\n+c\n\\ No newline at end of file\n"
+        );
+        let created = json!({"type": "create", "filePath": "/work/b", "content": "x\n",
+            "structuredPatch": []});
+        assert_eq!(applied(&created, &root).unwrap().kind, ChangeKind::Added);
+        assert_eq!(applied(&json!({"stdout": ""}), &root), None);
+        assert_eq!(applied(&json!("Error: no"), &root), None);
+    }
+
+    #[test]
+    fn outputs() {
+        let blocks = json!([
+            {"type": "text", "text": "a"},
+            {"type": "image", "source": {"data": "AAAA"}},
+            {"type": "text", "text": "b"},
+        ]);
+        assert_eq!(output(&blocks), "a\nb");
+        assert_eq!(output(&json!([])), "");
+        assert_eq!(output(&Value::Null), "");
+        assert_eq!(
+            output(&json!("<tool_use_error>No such tool</tool_use_error>")),
+            "No such tool"
+        );
+        assert_eq!(exit_code("Exit code 2\nboom"), Some((2, "boom")));
+        assert_eq!(exit_code("Exit code 127"), Some((127, "")));
+        assert_eq!(exit_code("Exit code unknown\nx"), None);
+        assert_eq!(exit_code("hi"), None);
+    }
+}

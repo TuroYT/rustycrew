@@ -1,0 +1,752 @@
+//! Feeds a recorded session, and single frames, through the state machine.
+
+use super::machine::{Config, Machine};
+use crate::*;
+use serde_json::{Value, json};
+use std::{collections::HashMap, path::Path};
+
+/// Lines starting with `>` were sent to Claude Code 2.1.352, lines with `<` received.
+/// Identifiers, paths and account data were replaced.
+const SESSION: &str = include_str!("../../tests/fixtures/claude.jsonl");
+
+fn machine() -> Machine {
+    let config = Config::new(None, None, PermissionMode::Supervised, false);
+    Machine::new(Path::new("/work"), config, false)
+}
+
+/// A machine whose greeting was sent and forgotten.
+fn connected() -> Machine {
+    let mut machine = machine();
+    machine.connect();
+    machine.take();
+    machine
+}
+
+fn events(machine: &mut Machine, frame: Value) -> Vec<AgentEvent> {
+    machine.frame(&frame.to_string());
+    machine.take().events
+}
+
+fn prompt(machine: &mut Machine, text: &str) -> Vec<Value> {
+    machine.command(AgentCommand::Prompt(Prompt {
+        text: text.into(),
+        images: Vec::new(),
+    }));
+    machine.take().frames
+}
+
+/// Acts like the recorded client. Its control requests get the ids this machine chose.
+fn replay() -> Vec<AgentEvent> {
+    let mut machine = machine();
+    let mut events = Vec::new();
+    let mut ids = HashMap::new();
+    let mut recorded = HashMap::new();
+    machine.connect();
+    let mut collect = |machine: &mut Machine, ids: &mut HashMap<String, Value>| {
+        let effects = machine.take();
+        for sent in effects.frames {
+            if let Some(subtype) = sent["request"]["subtype"].as_str() {
+                ids.insert(subtype.to_owned(), sent["request_id"].clone());
+            }
+        }
+        events.extend(effects.events);
+    };
+    collect(&mut machine, &mut ids);
+    for line in SESSION.lines() {
+        let (direction, text) = line.split_at(2);
+        let mut frame: Value = serde_json::from_str(text).unwrap();
+        if direction == "> " {
+            client(&mut machine, &frame, &mut recorded);
+        } else {
+            let id = frame["response"]["request_id"].as_str().unwrap_or_default();
+            if let Some(subtype) = recorded.get(id) {
+                frame["response"]["request_id"] = ids[subtype].clone();
+            }
+            machine.frame(&frame.to_string());
+        }
+        collect(&mut machine, &mut ids);
+    }
+    events
+}
+
+fn client(machine: &mut Machine, frame: &Value, recorded: &mut HashMap<String, String>) {
+    let request = &frame["request"];
+    let subtype = request["subtype"].as_str().unwrap_or_default();
+    if let Some(id) = frame["request_id"].as_str() {
+        recorded.insert(id.into(), subtype.into());
+    }
+    match (frame["type"].as_str().unwrap(), subtype) {
+        ("user", _) => {
+            let content = &frame["message"]["content"][0]["text"];
+            machine.command(AgentCommand::Prompt(Prompt {
+                text: content.as_str().unwrap().into(),
+                images: Vec::new(),
+            }));
+        }
+        ("control_response", _) => machine.command(AgentCommand::Respond {
+            request_id: frame["response"]["request_id"].as_str().unwrap().into(),
+            answer: RequestAnswer::Allow { session: false },
+        }),
+        (_, "interrupt") => machine.command(AgentCommand::Interrupt),
+        (_, "set_permission_mode") => machine.command(AgentCommand::Configure {
+            model: None,
+            effort: None,
+            mode: PermissionMode::Supervised,
+            plan: true,
+        }),
+        _ => {}
+    }
+}
+
+/// The last body of every row, in order of appearance, with appended text applied.
+fn rows(events: &[AgentEvent]) -> Vec<(String, ItemBody)> {
+    let mut rows: Vec<(String, ItemBody)> = Vec::new();
+    for event in events {
+        match event {
+            AgentEvent::Item { key, body, .. } => {
+                match rows.iter_mut().find(|(known, _)| known == key) {
+                    Some((_, known)) => *known = body.clone(),
+                    None => rows.push((key.clone(), body.clone())),
+                }
+            }
+            AgentEvent::Append { key, text } => {
+                let row = rows.iter_mut().find(|(known, _)| known == key).unwrap();
+                match &mut row.1 {
+                    ItemBody::Assistant { text: known, .. }
+                    | ItemBody::Reasoning { text: known, .. } => known.push_str(text),
+                    body => panic!("appended to {body:?}"),
+                }
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
+fn tool(body: &ItemBody) -> &ToolCall {
+    match body {
+        ItemBody::Tool(call) => call,
+        body => panic!("not a tool: {body:?}"),
+    }
+}
+
+#[test]
+fn recorded_session_rows() {
+    let events = replay();
+    let rows = rows(&events);
+    assert_eq!(rows.len(), 5, "{rows:#?}");
+
+    let write = tool(&rows[0].1);
+    assert_eq!(
+        (write.title.as_str(), write.kind, write.status),
+        ("hello.txt", ToolKind::Edit, ToolStatus::Completed)
+    );
+    assert_eq!(write.changes[0].kind, ChangeKind::Added);
+    assert!(write.changes[0].patch.as_ref().unwrap().ends_with("+hi\n"));
+
+    let bash = tool(&rows[1].1);
+    assert_eq!(
+        (bash.title.as_str(), bash.output.as_str(), bash.exit_code),
+        ("cat hello.txt", "hi", Some(0))
+    );
+    assert_eq!(
+        rows[2].1,
+        ItemBody::Assistant {
+            text: "I created `hello.txt` containing `hi`, and `cat hello.txt` printed `hi`.".into(),
+            streaming: false,
+        }
+    );
+    // The thinking block was withheld by the API, so it has no row.
+    assert_eq!(tool(&rows[3].1).name, "Write");
+    assert_eq!(tool(&rows[4].1).title, "select:ExitPlanMode");
+}
+
+#[test]
+fn recorded_session_events() {
+    let events = replay();
+    let models = events.iter().find_map(|event| match event {
+        AgentEvent::Models { models, current } => Some((models, current)),
+        _ => None,
+    });
+    let (models, current) = models.unwrap();
+    assert_eq!(current.as_deref(), Some("opus"));
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["opus", "haiku", "claude-haiku-4-5-20251001"]);
+    assert_eq!(models[0].efforts.len(), 5);
+    assert!(models[2].efforts.is_empty());
+
+    let commands: Vec<Vec<&str>> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Commands { commands } => {
+                Some(commands.iter().map(|c| c.name.as_str()).collect())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(commands, [vec!["compact", "doctor"], vec!["compact"]]);
+
+    let ready = |event: &&AgentEvent| matches!(event, AgentEvent::SessionReady { .. });
+    assert_eq!(events.iter().filter(ready).count(), 1);
+    assert!(events.iter().any(|event| {
+        matches!(event, AgentEvent::Request { item_key: Some(key), body: RequestBody::Approval {
+            can_allow_session: true, title, .. }, .. } if title == "hello.txt" && key.starts_with("toolu"))
+    }));
+    assert!(events.contains(&AgentEvent::Context(ContextUsage {
+        used: 23227,
+        window: Some(400_000),
+    })));
+    let limits = events.iter().find_map(|event| match event {
+        AgentEvent::Limits { limits } => Some(limits.len()),
+        _ => None,
+    });
+    assert_eq!(limits, Some(2));
+    assert!(!events.contains(&AgentEvent::TurnStarted));
+}
+
+#[test]
+fn recorded_session_turns() {
+    let turns: Vec<_> = replay()
+        .into_iter()
+        .filter_map(|event| match event {
+            AgentEvent::TurnEnded {
+                status,
+                error,
+                usage,
+                model,
+            } => Some((status, error, usage.unwrap(), model.unwrap())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turns.len(), 2);
+    let (status, error, usage, model) = &turns[0];
+    assert_eq!((status, error), (&TurnStatus::Completed, &None));
+    assert_eq!((usage.input, usage.output), (4, 262));
+    assert_eq!((usage.cache_read, usage.cache_write), (21_613, 22_022));
+    assert_eq!(model, "claude-haiku-5-5");
+
+    let (status, error, usage, model) = &turns[1];
+    assert_eq!((status, error), (&TurnStatus::Interrupted, &None));
+    assert_eq!(usage.output, 666);
+    let cost = usage.cost_usd.unwrap();
+    assert!((cost - 0.099_392).abs() < 1e-6, "not the total: {cost}");
+    assert_eq!(model, "claude-sonnet-5-5", "the model that answered");
+}
+
+#[test]
+fn unknown_and_broken_frames_are_ignored() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    for line in [
+        "",
+        "Debugger attached",
+        "null",
+        "[]",
+        "{}",
+        r#"{"type":"tomorrow"}"#,
+        r#"{"type":"system"}"#,
+        r#"{"type":"system","subtype":"tomorrow"}"#,
+        r#"{"type":"assistant"}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"tomorrow"},{"type":"tool_use"}]}}"#,
+        r#"{"type":"user","message":{"content":"text"}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x"}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":7}}"#,
+        r#"{"type":"control_response","response":{"request_id":"nobody"}}"#,
+        r#"{"type":"control_cancel_request"}"#,
+        r#"{"type":"control_request"}"#,
+        r#"{"type":"rate_limit_event"}"#,
+    ] {
+        machine.frame(line);
+        let effects = machine.take();
+        assert!(
+            effects.events.is_empty() && effects.frames.is_empty(),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_requests_are_answered() {
+    let mut machine = connected();
+    let request = |subtype: &str| json!({"type": "control_request", "request_id": "r", "request": {"subtype": subtype}});
+    machine.frame(&request("hook_callback").to_string());
+    let frames = machine.take().frames;
+    assert_eq!(frames[0]["response"]["subtype"], "error");
+    machine.frame(&request("elicitation").to_string());
+    let frames = machine.take().frames;
+    assert_eq!(frames[0]["response"]["response"]["action"], "cancel");
+}
+
+fn result(more: Value) -> Value {
+    let mut result = json!({"type": "result", "subtype": "success", "is_error": false});
+    for (key, value) in more.as_object().unwrap() {
+        result[key] = value.clone();
+    }
+    result
+}
+
+fn ended(events: &[AgentEvent]) -> Option<(TurnStatus, Option<&str>)> {
+    events.iter().find_map(|event| match event {
+        AgentEvent::TurnEnded { status, error, .. } => Some((*status, error.as_deref())),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_message_still_queued_keeps_the_turn_open() {
+    let mut machine = connected();
+    prompt(&mut machine, "one");
+    prompt(&mut machine, "two");
+    let one = json!({"m": {"outputTokens": 1}});
+    let two = json!({"m": {"outputTokens": 2}});
+    let first = events(
+        &mut machine,
+        result(json!({"queued_turn_count": 1, "model_usage_since_last_result": one})),
+    );
+    assert_eq!(first, []);
+    let second = events(
+        &mut machine,
+        result(json!({"queued_turn_count": 0, "model_usage_since_last_result": two})),
+    );
+    let Some(AgentEvent::TurnEnded { usage, .. }) = second.first() else {
+        panic!("{second:?}");
+    };
+    assert_eq!(usage.unwrap().output, 3);
+}
+
+#[test]
+fn results_become_statuses() {
+    use TurnStatus::*;
+    for (more, expected) in [
+        (json!({}), (Completed, None)),
+        (
+            json!({"is_error": true, "result": "API Error: \u{1b}[31mno\u{1b}[0m"}),
+            (Failed, Some("API Error: no")),
+        ),
+        (
+            json!({"is_error": true, "subtype": "error_max_turns"}),
+            (
+                Failed,
+                Some("The agent reached its limit of steps for one turn"),
+            ),
+        ),
+        (
+            json!({"is_error": true, "subtype": "error_during_execution",
+                "errors": ["[ede_diagnostic] x", "boom"]}),
+            (Failed, Some("boom")),
+        ),
+        (
+            json!({"is_error": true, "errors": ["[ede_diagnostic] x"]}),
+            (Failed, Some("Claude Code reported an error")),
+        ),
+        (
+            json!({"is_error": true, "terminal_reason": "aborted_tools"}),
+            (Interrupted, None),
+        ),
+    ] {
+        let mut machine = connected();
+        prompt(&mut machine, "hi");
+        let events = events(&mut machine, result(more.clone()));
+        assert_eq!(ended(&events), Some(expected), "{more}");
+    }
+}
+
+#[test]
+fn signing_out_is_explained() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let message = json!({"id": "m", "model": "<synthetic>",
+        "content": [{"type": "text", "text": "Invalid API key"}]});
+    let frame = json!({"type": "assistant", "error": "authentication_failed", "message": message});
+    assert_eq!(events(&mut machine, frame), [], "said once, as the error");
+    let failed = result(json!({"is_error": true, "result": "Invalid API key"}));
+    let events = events(&mut machine, failed);
+    let (status, error) = ended(&events).unwrap();
+    assert_eq!(status, TurnStatus::Failed);
+    assert!(error.unwrap().contains("claude auth login"));
+}
+
+fn assistant(id: &str, parent: Option<&str>, block: Value) -> Value {
+    json!({"type": "assistant", "uuid": format!("u-{id}"), "parent_tool_use_id": parent,
+        "message": {"id": id, "model": "m", "content": [block]}})
+}
+
+fn tool_use(id: &str, name: &str, input: Value) -> Value {
+    json!({"type": "tool_use", "id": id, "name": name, "input": input})
+}
+
+fn tool_result(id: &str, content: Value, failed: bool, result: Value) -> Value {
+    json!({"type": "user", "tool_use_result": result, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed}]}})
+}
+
+#[test]
+fn background_work_outlives_the_turn() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let agent = tool_use("a", "Agent", json!({"description": "Dig"}));
+    events(&mut machine, assistant("1", None, agent));
+    let launched = json!({"status": "async_launched", "agentId": "x"});
+    events(
+        &mut machine,
+        tool_result("a", json!("Launched"), false, launched),
+    );
+    let child = tool_use("b", "Bash", json!({"command": "ls"}));
+    events(&mut machine, assistant("2", Some("a"), child));
+    let slow = tool_use("c", "Bash", json!({"command": "sleep"}));
+    events(&mut machine, assistant("3", None, slow));
+
+    let end = events(&mut machine, result(json!({})));
+    let closed: Vec<_> = rows(&end).into_iter().map(|(key, _)| key).collect();
+    assert_eq!(closed, ["c"], "only the foreground row is closed");
+
+    // The subagent goes on without starting a turn.
+    let more = events(&mut machine, tool_result("b", json!("x"), false, json!({})));
+    assert_eq!(tool(&rows(&more)[0].1).status, ToolStatus::Completed);
+    let done = json!({"type": "system", "subtype": "task_notification", "tool_use_id": "a",
+        "status": "completed", "summary": "Found it"});
+    let done = events(&mut machine, done);
+    let rows = rows(&done);
+    assert_eq!(tool(&rows[0].1).output, "Found it");
+
+    let answer = assistant("4", None, json!({"type": "text", "text": "It is done"}));
+    let answer = events(&mut machine, answer);
+    assert_eq!(answer[0], AgentEvent::TurnStarted);
+    assert!(ended(&events(&mut machine, result(json!({})))).is_some());
+}
+
+#[test]
+fn background_rows_close_with_the_process() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let bash = tool_use("a", "Bash", json!({"command": "serve"}));
+    events(&mut machine, assistant("1", None, bash));
+    let started = json!({"backgroundTaskId": "x"});
+    let row = events(&mut machine, tool_result("a", json!("ok"), false, started));
+    assert_eq!(tool(&rows(&row)[0].1).exit_code, None);
+    events(&mut machine, result(json!({})));
+    machine.end(Some("gone".into()));
+    let events = machine.take().events;
+    assert_eq!(tool(&rows(&events)[0].1).status, ToolStatus::Cancelled);
+    let exited = AgentEvent::Exited {
+        error: Some("gone".into()),
+    };
+    assert_eq!(events.last(), Some(&exited));
+    assert_eq!(ended(&events), None, "no turn was running");
+}
+
+#[test]
+fn blocks_that_were_not_streamed_get_their_own_rows() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let content = json!([{"type": "text", "text": "a"}, {"type": "text", "text": "b"},
+        {"type": "text", "text": ""}]);
+    let frame =
+        json!({"type": "assistant", "uuid": "u", "message": {"id": "m", "content": content}});
+    let events = events(&mut machine, frame);
+    assert_eq!(rows(&events).len(), 2);
+}
+
+#[test]
+fn a_stop_before_the_complete_block_sends_one_final_row() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let mut stream = |event: Value| {
+        events(
+            &mut machine,
+            json!({"type": "stream_event", "event": event}),
+        )
+    };
+    stream(json!({"type": "message_start", "message": {"id": "m", "model": "x"}}));
+    let text = json!({"type": "text", "text": "é"});
+    stream(json!({"type": "content_block_start", "index": 0, "content_block": text}));
+    let delta = json!({"type": "text_delta", "text": "à"});
+    let appended = stream(json!({"type": "content_block_delta", "index": 0, "delta": delta}));
+    assert!(matches!(&appended[..], [AgentEvent::Append { text, .. }] if text == "à"));
+    let stopped = stream(json!({"type": "content_block_stop", "index": 0}));
+    assert_eq!(stopped.len(), 1);
+    let complete = assistant("m", None, json!({"type": "text", "text": "éà"}));
+    assert_eq!(events(&mut machine, complete), []);
+    let second = assistant("m", None, json!({"type": "text", "text": "other"}));
+    assert_eq!(events(&mut machine, second).len(), 1, "not the same block");
+}
+
+fn ask(machine: &mut Machine, tool: &str, input: Value, more: Value) -> Vec<AgentEvent> {
+    let mut request = json!({"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "t",
+        "input": input});
+    for (key, value) in more.as_object().unwrap() {
+        request[key] = value.clone();
+    }
+    events(
+        machine,
+        json!({"type": "control_request", "request_id": "r", "request": request}),
+    )
+}
+
+fn respond(machine: &mut Machine, answer: RequestAnswer) -> Value {
+    machine.command(AgentCommand::Respond {
+        request_id: "r".into(),
+        answer,
+    });
+    let frames = machine.take().frames;
+    frames
+        .first()
+        .map_or(Value::Null, |frame| frame["response"]["response"].clone())
+}
+
+#[test]
+fn session_permissions_never_reach_settings_files() {
+    let mut machine = connected();
+    let rule = json!({"type": "addRules", "destination": "localSettings", "rules": []});
+    let input = json!({"command": "ls"});
+    let hint = json!({"permission_suggestions": [rule]});
+    ask(&mut machine, "Bash", input.clone(), hint.clone());
+    let once = respond(&mut machine, RequestAnswer::Allow { session: false });
+    assert_eq!(once, json!({"behavior": "allow", "updatedInput": input}));
+    ask(&mut machine, "Bash", input, hint);
+    let always = respond(&mut machine, RequestAnswer::Allow { session: true });
+    assert_eq!(always["updatedPermissions"][0]["destination"], "session");
+    // Answered already.
+    let again = respond(&mut machine, RequestAnswer::Allow { session: true });
+    assert_eq!(again, Value::Null);
+}
+
+#[test]
+fn approvals_say_whether_they_can_last() {
+    let suggestion = json!([{"type": "setMode"}]);
+    for (more, expected) in [
+        (json!({}), false),
+        (json!({"permission_suggestions": []}), false),
+        (json!({"permission_suggestions": suggestion}), true),
+        (
+            json!({"permission_suggestions": suggestion, "suppress_always_allow_rule": true}),
+            false,
+        ),
+    ] {
+        let events = ask(&mut connected(), "Bash", json!({"command": "ls"}), more);
+        let AgentEvent::Request {
+            item_key: None,
+            body,
+            ..
+        } = &events[0]
+        else {
+            panic!("{events:?}");
+        };
+        assert!(
+            matches!(body, RequestBody::Approval { can_allow_session, .. } if *can_allow_session == expected)
+        );
+    }
+}
+
+#[test]
+fn answers_must_fit_their_request() {
+    let mut machine = connected();
+    ask(&mut machine, "Bash", json!({"command": "rm"}), json!({}));
+    let mode = PermissionMode::FullAccess;
+    let response = respond(&mut machine, RequestAnswer::ApprovePlan { mode });
+    assert_eq!(response["behavior"], "deny");
+    assert_eq!(machine.config().mode, PermissionMode::Supervised);
+    ask(&mut machine, "Bash", json!({"command": "rm"}), json!({}));
+    let feedback = Some(" ".to_owned());
+    let response = respond(&mut machine, RequestAnswer::Deny { feedback });
+    assert_eq!(
+        response["message"],
+        "The user declined this action. Stop and wait for their next message."
+    );
+}
+
+#[test]
+fn question_answers_are_keyed_by_text() {
+    let mut machine = connected();
+    let input = json!({"questions": [
+        {"question": "Which?", "header": "Pick", "options": [{"label": "A"}], "multiSelect": true},
+        {"question": "Why?", "header": "Reason", "options": []},
+    ]});
+    let events = ask(&mut machine, "AskUserQuestion", input, json!({}));
+    let AgentEvent::Request {
+        body: RequestBody::Questions { questions },
+        ..
+    } = &events[0]
+    else {
+        panic!("{events:?}");
+    };
+    assert!(questions[0].multiple && !questions[1].multiple);
+    let answers = [(questions[0].id.clone(), vec!["A".into(), "é".into()])];
+    let response = respond(
+        &mut machine,
+        RequestAnswer::Answers {
+            answers: answers.into(),
+        },
+    );
+    assert_eq!(
+        response["updatedInput"]["answers"],
+        json!({"Which?": "A, é"})
+    );
+    assert_eq!(response["updatedInput"]["questions"][1]["question"], "Why?");
+}
+
+#[test]
+fn a_plan_missing_from_the_request_comes_from_its_file() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let file = json!({"file_path": "/home/user/.claude/plans/x.md", "content": "# Plan"});
+    events(
+        &mut machine,
+        assistant("1", None, tool_use("w", "Write", file)),
+    );
+    let events = ask(&mut machine, "ExitPlanMode", json!({}), json!({}));
+    let markdown = "# Plan".to_owned();
+    assert_eq!(
+        rows(&events)[0].1,
+        ItemBody::Plan {
+            markdown: markdown.clone()
+        }
+    );
+    assert!(
+        matches!(&events[1], AgentEvent::Request { body: RequestBody::Plan { markdown: m }, .. } if *m == markdown)
+    );
+    let mode = PermissionMode::AcceptEdits;
+    let response = respond(&mut machine, RequestAnswer::ApprovePlan { mode });
+    assert_eq!(response["updatedPermissions"][0]["mode"], "acceptEdits");
+}
+
+#[test]
+fn withdrawn_requests_are_cancelled() {
+    let mut machine = connected();
+    ask(&mut machine, "Bash", json!({}), json!({}));
+    let cancel = json!({"type": "control_cancel_request", "request_id": "r"});
+    let cancelled = AgentEvent::RequestCancelled { id: "r".into() };
+    assert_eq!(events(&mut machine, cancel.clone()), [cancelled]);
+    assert_eq!(events(&mut machine, cancel), [], "once");
+}
+
+fn configure(machine: &mut Machine, effort: Option<&str>, mode: PermissionMode) -> Vec<Value> {
+    machine.command(AgentCommand::Configure {
+        model: None,
+        effort: effort.map(str::to_owned),
+        mode,
+        plan: false,
+    });
+    machine.take().frames
+}
+
+fn answer(id: &Value, response: Value) -> Value {
+    let mut response = response;
+    response["request_id"] = id.clone();
+    json!({"type": "control_response", "response": response})
+}
+
+#[test]
+fn only_changes_are_sent() {
+    let mut machine = connected();
+    assert!(configure(&mut machine, None, PermissionMode::Supervised).is_empty());
+    assert!(configure(&mut machine, Some("default"), PermissionMode::Supervised).is_empty());
+    let frames = configure(&mut machine, Some("low"), PermissionMode::Auto);
+    assert_eq!(frames[0]["request"]["mode"], "auto");
+    assert_eq!(frames[1]["request"]["settings"]["effortLevel"], "low");
+}
+
+#[test]
+fn a_mode_that_did_not_apply_is_reported() {
+    let mut machine = connected();
+    let auto = configure(&mut machine, None, PermissionMode::Auto);
+    let id = &auto[0]["request_id"];
+    let kept = json!({"subtype": "success", "response": {"mode": "default"}});
+    let events_of_kept = events(&mut machine, answer(id, kept));
+    let [(_, ItemBody::Notice { level, text })] = &rows(&events_of_kept)[..] else {
+        panic!("{events_of_kept:?}");
+    };
+    assert_eq!(*level, NoticeLevel::Warning);
+    assert!(text.contains("auto mode is not available"));
+
+    // The same answer to a request that was overtaken means nothing.
+    let edits = configure(&mut machine, None, PermissionMode::AcceptEdits);
+    let ask = configure(&mut machine, None, PermissionMode::Supervised);
+    let late = json!({"subtype": "success", "response": {"mode": "default"}});
+    let late = answer(&edits[0]["request_id"], late);
+    assert_eq!(events(&mut machine, late), []);
+    assert_eq!(ask.len(), 1);
+}
+
+#[test]
+fn prompts_wait_for_the_effort() {
+    let mut machine = connected();
+    let frames = configure(&mut machine, Some("low"), PermissionMode::Supervised);
+    assert!(prompt(&mut machine, "held").is_empty());
+    machine.frame(&answer(&frames[0]["request_id"], json!({"subtype": "success"})).to_string());
+    let effects = machine.take();
+    assert_eq!(effects.frames[0]["type"], "user");
+    assert!(!machine.wants_restart());
+}
+
+#[test]
+fn refused_effort_asks_for_a_new_process() {
+    let mut machine = connected();
+    let frames = configure(&mut machine, Some("low"), PermissionMode::Supervised);
+    prompt(&mut machine, "held");
+    let refused = json!({"subtype": "error", "error": "Unsupported"});
+    machine.frame(&answer(&frames[0]["request_id"], refused).to_string());
+    assert!(machine.wants_restart());
+    assert!(
+        machine.take().frames.is_empty(),
+        "not sent to the old process"
+    );
+    machine.connect();
+    let frames = machine.take().frames;
+    assert_eq!(frames.last().unwrap()["type"], "user");
+    assert!(!machine.wants_restart());
+}
+
+#[test]
+fn a_held_prompt_can_be_interrupted() {
+    let mut machine = connected();
+    configure(&mut machine, Some("low"), PermissionMode::Supervised);
+    prompt(&mut machine, "held");
+    machine.command(AgentCommand::Interrupt);
+    let effects = machine.take();
+    assert_eq!(
+        ended(&effects.events),
+        Some((TurnStatus::Interrupted, None))
+    );
+    assert!(effects.frames.is_empty());
+    machine.command(AgentCommand::Interrupt);
+    assert!(machine.take().events.is_empty(), "nothing left to stop");
+}
+
+#[test]
+fn images_come_before_the_text() {
+    let mut machine = connected();
+    let image = PromptImage {
+        mime: "image/png".into(),
+        data: vec![1, 2, 3],
+    };
+    for (text, blocks) in [("", 1), ("look", 2)] {
+        machine.command(AgentCommand::Prompt(Prompt {
+            text: text.into(),
+            images: vec![image.clone()],
+        }));
+        let frames = machine.take().frames;
+        let content = frames[0]["message"]["content"].as_array().unwrap();
+        assert_eq!(content.len(), blocks);
+        assert_eq!(content[0]["source"]["data"], "AQID");
+    }
+}
+
+#[test]
+fn todo_write_updates_one_row_per_turn() {
+    let mut machine = connected();
+    let write = |status: &str| {
+        let todos = json!([{"content": "a", "status": status}]);
+        tool_use("t", "TodoWrite", json!({ "todos": todos }))
+    };
+    prompt(&mut machine, "hi");
+    let mut seen = events(&mut machine, assistant("1", None, write("pending")));
+    seen.extend(events(
+        &mut machine,
+        assistant("2", None, write("completed")),
+    ));
+    events(&mut machine, result(json!({})));
+    prompt(&mut machine, "again");
+    seen.extend(events(&mut machine, assistant("3", None, write("pending"))));
+    assert_eq!(rows(&seen).len(), 2);
+}
