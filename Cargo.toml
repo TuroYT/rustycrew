@@ -1,0 +1,75 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The web client targets wasm32 and the desktop shell needs WebKitGTK, so both are opt-in.
+default-members = [
+    "crates/proto",
+    "crates/store",
+    "crates/agents",
+    "crates/git",
+    "crates/term",
+    "crates/server",
+    "crates/cli",
+    "crates/fake-agent",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+authors = ["Romain Pinsolle"]
+description = "Run a crew of coding agents from any browser. One Rust binary."
+
+[workspace.dependencies]
+rustycrew-proto = { path = "crates/proto" }
+rustycrew-store = { path = "crates/store" }
+rustycrew-agents = { path = "crates/agents" }
+rustycrew-git = { path = "crates/git" }
+rustycrew-term = { path = "crates/term" }
+rustycrew-server = { path = "crates/server" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8.9", features = ["ws", "multipart", "macros"] }
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+portable-pty = "0.9"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1.55", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+
+# Used by Trunk for the browser bundle.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+codegen-units = 1
+panic = "abort"

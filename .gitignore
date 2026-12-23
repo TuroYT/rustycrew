@@ -1,0 +1,6 @@
+/target
+/crates/web/dist
+*.sqlite
+*.sqlite-*
+.env
+graphify-out/
