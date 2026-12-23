@@ -6,6 +6,7 @@
 //! - `POST /api/logout`.
 //! - `POST /api/attachments?name=…` with the raw bytes, returns [`crate::Attachment`].
 //! - `GET /api/attachments/{id}` returns the bytes.
+//! - `POST /api/call` with one [`crate::rpc::Call`], returns its [`crate::Outcome`]. Bearer token only.
 //! - `GET /ws` upgrades to the WebSocket.
 //! - `GET /healthz` returns 200 without authentication.
 //!

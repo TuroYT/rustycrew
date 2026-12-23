@@ -1,40 +1,743 @@
 //! Device sessions, pairing codes, and checks on `Host` and `Origin`.
+//!
+//! Tokens and codes reach the store only as SHA-256 hashes. Looking a hash up leaks
+//! nothing useful through timing, because the caller does not choose the hash.
 
-use crate::Shared;
-use axum::http::HeaderMap;
+use crate::{
+    Shared,
+    hub::ClientId,
+    util::{first_chars, internal, new_id, now, random_bytes, random_token, sha256_hex},
+};
+use axum::http::{HeaderMap, header};
+use qrcodegen::{QrCode, QrCodeEcc};
 use rustycrew_proto::*;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    net::{IpAddr, Ipv6Addr},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
-pub struct Auth {}
+const PAIRING_TTL: Millis = 15 * 60 * 1000;
+/// 60 bits: short enough to type, and rate limits make guessing hopeless.
+const CODE_CHARS: usize = 12;
+/// Crockford's base 32, without the letters that look like digits.
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const MAX_DEVICE_NAME: usize = 64;
 
-#[allow(unused_variables, clippy::todo)]
+const FAILURE_WINDOW: Duration = Duration::from_secs(5 * 60);
+const FAILURES_PER_ADDRESS: usize = 10;
+const FAILURES_IN_TOTAL: usize = 100;
+
+pub struct Auth {
+    /// Full access for the command line on this machine, through a private file.
+    local_token: String,
+    sockets: Mutex<HashMap<DeviceId, HashSet<ClientId>>>,
+    mcp: Mutex<McpTokens>,
+    failures: Mutex<Failures>,
+}
+
+#[derive(Default)]
+struct McpTokens {
+    tokens: HashMap<ThreadId, String>,
+    threads_by_hash: HashMap<String, ThreadId>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PairError {
+    TooManyAttempts {
+        retry_after: Duration,
+    },
+    /// Unknown, used or expired. Which one is not told.
+    WrongCode,
+    Failed(RpcError),
+}
+
+pub struct NewDevice {
+    pub device: Device,
+    /// The only copy there will ever be.
+    pub token: String,
+}
+
+impl Default for Auth {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Auth {
     pub fn new() -> Self {
-        todo!()
+        Self {
+            local_token: random_token(),
+            sockets: Mutex::default(),
+            mcp: Mutex::default(),
+            failures: Mutex::default(),
+        }
     }
+
+    pub fn local_token(&self) -> &str {
+        &self.local_token
+    }
+
+    /// `origin` must be an address this server answers to, else the new device would be refused.
     pub async fn create_pairing(
         app: &Shared,
         origin: &str,
         access: Access,
     ) -> Result<Pairing, RpcError> {
-        todo!()
+        let origin = origin.trim_end_matches('/');
+        let Some((_, host)) = split_origin(origin) else {
+            return Err(RpcError::new(
+                ErrorCode::Invalid,
+                "The address must look like http://192.168.1.4:4577.",
+            ));
+        };
+        if !host_allowed(host, &app.config.allowed_hosts) {
+            return Err(RpcError::new(
+                ErrorCode::Invalid,
+                format!("{host} is not an accepted host name. Start RustyCrew with --allow-host."),
+            ));
+        }
+        let code = new_code();
+        let expires_at = now() + PAIRING_TTL;
+        app.store
+            .pairing_add(&sha256_hex(canonical_code(&code)), access, expires_at)
+            .await
+            .map_err(internal)?;
+        let url = format!("{origin}/#pair={code}");
+        let qr = qr_matrix(&url)?;
+        Ok(Pairing {
+            code,
+            url,
+            expires_at,
+            qr,
+        })
     }
+
+    /// Exchanges a pairing code for a device session.
+    pub async fn pair(
+        app: &Shared,
+        code: &str,
+        device_name: &str,
+        address: IpAddr,
+    ) -> Result<NewDevice, PairError> {
+        // Counted before the code is checked, so parallel guesses cannot slip past the limit.
+        let attempt = lock(&app.auth.failures)
+            .attempt(address, Instant::now())
+            .map_err(|retry_after| PairError::TooManyAttempts { retry_after })?;
+        let failed = |error| PairError::Failed(internal(error));
+        let access = app
+            .store
+            .pairing_take(&sha256_hex(canonical_code(code)), now())
+            .await
+            .map_err(failed)?
+            .ok_or(PairError::WrongCode)?;
+        lock(&app.auth.failures).forgive(attempt);
+
+        let at = now();
+        let device = Device {
+            id: DeviceId::new(new_id("dev")),
+            name: clean_device_name(device_name),
+            access,
+            created_at: at,
+            last_seen_at: at,
+            current: true,
+        };
+        let token = random_token();
+        app.store
+            .device_add(&device, &sha256_hex(&token))
+            .await
+            .map_err(failed)?;
+        tracing::info!(device = %device.id, "device paired");
+        Ok(NewDevice { device, token })
+    }
+
     /// From the session cookie or the `Authorization: Bearer` header.
     pub async fn device(app: &Shared, headers: &HeaderMap) -> Option<Device> {
-        todo!()
+        let token = if headers.contains_key(header::AUTHORIZATION) {
+            bearer(headers)?
+        } else {
+            cookie(headers, &cookie_name(app.config.bind.port()))?
+        };
+        let hash = sha256_hex(token);
+        if constant_time_eq(&hash, &sha256_hex(&app.auth.local_token)) {
+            return Some(local_device());
+        }
+        match app.store.device_by_token(&hash, now()).await {
+            Ok(device) => device.map(|device| Device {
+                current: true,
+                ..device
+            }),
+            Err(error) => {
+                tracing::error!("could not check a session: {error}");
+                None
+            }
+        }
     }
+
     /// Drops the device and closes its sockets.
     pub async fn revoke(app: &Shared, id: &DeviceId) -> Result<(), RpcError> {
-        todo!()
+        let known = app.store.devices().await.map_err(internal)?;
+        if !known.iter().any(|device| device.id == *id) {
+            return Err(RpcError::new(
+                ErrorCode::NotFound,
+                "This device is no longer paired.",
+            ));
+        }
+        app.store.device_delete(id).await.map_err(internal)?;
+        let sockets = lock(&app.auth.sockets).remove(id).unwrap_or_default();
+        app.hub
+            .disconnect_all_of(&sockets.into_iter().collect::<Vec<_>>());
+        tracing::info!(device = %id, "device revoked");
+        Ok(())
+    }
+
+    /// Remembers which device a socket belongs to, so revoking can close it. Check the
+    /// session again afterwards: it may have been revoked just before.
+    pub(crate) fn socket_opened(&self, device: &DeviceId, client: ClientId) {
+        lock(&self.sockets)
+            .entry(device.clone())
+            .or_default()
+            .insert(client);
+    }
+
+    pub(crate) fn socket_closed(&self, device: &DeviceId, client: ClientId) {
+        let mut sockets = lock(&self.sockets);
+        if let Some(clients) = sockets.get_mut(device) {
+            clients.remove(&client);
+            if clients.is_empty() {
+                sockets.remove(device);
+            }
+        }
     }
 
     /// A token that lets one thread's agent call `/mcp`. Valid until revoked or restart.
     pub fn mcp_token(&self, thread: &ThreadId) -> String {
-        todo!()
+        let mut mcp = lock(&self.mcp);
+        if let Some(token) = mcp.tokens.get(thread) {
+            return token.clone();
+        }
+        let token = random_token();
+        mcp.threads_by_hash
+            .insert(sha256_hex(&token), thread.clone());
+        mcp.tokens.insert(thread.clone(), token.clone());
+        token
     }
+
     pub fn mcp_thread(&self, token: &str) -> Option<ThreadId> {
-        todo!()
+        lock(&self.mcp)
+            .threads_by_hash
+            .get(&sha256_hex(token))
+            .cloned()
     }
+
     pub fn mcp_revoke(&self, thread: &ThreadId) {
-        todo!()
+        let mut mcp = lock(&self.mcp);
+        if let Some(token) = mcp.tokens.remove(thread) {
+            mcp.threads_by_hash.remove(&sha256_hex(token));
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn local_device() -> Device {
+    let at = now();
+    Device {
+        id: "local".into(),
+        name: "Command line on this machine".into(),
+        access: Access::Full,
+        created_at: at,
+        last_seen_at: at,
+        current: true,
+    }
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let differences = a
+        .bytes()
+        .zip(b.bytes())
+        .fold(0, |all, (a, b)| all | (a ^ b));
+    a.len() == b.len() && std::hint::black_box(differences) == 0
+}
+
+/// Three groups of four, e.g. `7K2M-9QXD-0HTR`.
+fn new_code() -> String {
+    let mut code = String::with_capacity(CODE_CHARS + 2);
+    for (index, byte) in random_bytes::<CODE_CHARS>().into_iter().enumerate() {
+        if index > 0 && index % 4 == 0 {
+            code.push('-');
+        }
+        // 256 is a multiple of 32, so every character is as likely.
+        code.push(char::from(CODE_ALPHABET[usize::from(byte % 32)]));
+    }
+    code
+}
+
+/// Forgives case, separators, and letters typed for the digits they look like.
+fn canonical_code(typed: &str) -> String {
+    typed
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(CODE_CHARS + 1)
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect()
+}
+
+fn clean_device_name(name: &str) -> String {
+    let printable: String = name.chars().filter(|c| !c.is_control()).collect();
+    match first_chars(printable.trim(), MAX_DEVICE_NAME).trim_end() {
+        "" => "Unnamed device".into(),
+        name => name.into(),
+    }
+}
+
+fn qr_matrix(text: &str) -> Result<Vec<Vec<bool>>, RpcError> {
+    let code = QrCode::encode_text(text, QrCodeEcc::Medium)
+        .map_err(|_| RpcError::new(ErrorCode::Invalid, "This address is too long."))?;
+    let side = 0..code.size();
+    Ok(side
+        .clone()
+        .map(|y| side.clone().map(|x| code.get_module(x, y)).collect())
+        .collect())
+}
+
+/// Wrong pairing codes of the last minutes, oldest first.
+#[derive(Default)]
+struct Failures {
+    last: u64,
+    recent: VecDeque<(u64, Instant, IpAddr)>,
+}
+
+impl Failures {
+    /// Records an attempt, or tells how long to wait.
+    fn attempt(&mut self, address: IpAddr, at: Instant) -> Result<u64, Duration> {
+        while let Some((_, oldest, _)) = self.recent.front()
+            && at.duration_since(*oldest) >= FAILURE_WINDOW
+        {
+            self.recent.pop_front();
+        }
+        let network = network_of(address);
+        let mut same = self.recent.iter().filter(|(_, _, other)| *other == network);
+        let blocked_since = if self.recent.len() >= FAILURES_IN_TOTAL {
+            self.recent.front()
+        } else if same.clone().count() >= FAILURES_PER_ADDRESS {
+            same.next()
+        } else {
+            None
+        };
+        if let Some((_, since, _)) = blocked_since {
+            return Err(FAILURE_WINDOW - at.duration_since(*since));
+        }
+        self.last += 1;
+        self.recent.push_back((self.last, at, network));
+        Ok(self.last)
+    }
+
+    fn forgive(&mut self, attempt: u64) {
+        self.recent.retain(|(id, _, _)| *id != attempt);
+    }
+}
+
+/// One IPv6 customer owns at least a /64, so its addresses count as one.
+fn network_of(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(ip) => Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64)).into(),
+        ip => ip,
+    }
+}
+
+/// Browsers share cookies between ports of a host, so each server uses its own name.
+fn cookie_name(port: u16) -> String {
+    format!("rustycrew_{port}")
+}
+
+/// Browsers cap cookies at 400 days; the store forgets idle devices much earlier.
+const COOKIE_SECONDS: u32 = 400 * 24 * 60 * 60;
+
+pub(crate) fn session_cookie(port: u16, token: &str, secure: bool) -> String {
+    cookie_header(port, token, COOKIE_SECONDS, secure)
+}
+
+pub(crate) fn expired_cookie(port: u16, secure: bool) -> String {
+    cookie_header(port, "", 0, secure)
+}
+
+fn cookie_header(port: u16, value: &str, seconds: u32, secure: bool) -> String {
+    let name = cookie_name(port);
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}")
+}
+
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
+}
+
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(key, value)| *key == name && !value.is_empty())
+        .map(|(_, value)| value)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Host {
+    Ip(IpAddr),
+    /// Lowercase, without a trailing dot.
+    Name(String),
+}
+
+fn parse_authority(text: &str) -> Option<(Host, Option<u16>)> {
+    let (host, port) = if let Some(rest) = text.strip_prefix('[') {
+        let (ip, rest) = rest.split_once(']')?;
+        (Host::Ip(IpAddr::V6(ip.parse().ok()?)), rest)
+    } else {
+        let end = text.find(':').unwrap_or(text.len());
+        let (name, rest) = text.split_at(end);
+        (parse_host_name(name)?, rest)
+    };
+    let port = match port {
+        "" => None,
+        port => {
+            let digits = port.strip_prefix(':')?;
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(digits.parse().ok()?)
+        }
+    };
+    Some((host, port))
+}
+
+fn parse_host_name(name: &str) -> Option<Host> {
+    let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+    if let Ok(ip) = name.parse() {
+        return Some(Host::Ip(IpAddr::V4(ip)));
+    }
+    let valid_label = |label: &str| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    name.split('.').all(valid_label).then_some(Host::Name(name))
+}
+
+/// The scheme and authority of an `Origin`, when it is one a page of ours can have.
+fn split_origin(origin: &str) -> Option<(&str, &str)> {
+    let (scheme, authority) = origin.split_once("://")?;
+    let known = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+    (known && parse_authority(authority).is_some()).then_some((scheme, authority))
+}
+
+/// The form in which an extra host name is stored in [`crate::Config::allowed_hosts`].
+/// `None` when it is not a host name.
+pub fn normalize_host(host: &str) -> Option<String> {
+    match parse_authority(host)? {
+        (Host::Name(name), None) => Some(name),
+        (Host::Ip(ip), None) => Some(ip.to_string()),
+        _ => None,
+    }
+}
+
+/// Whether a `Host` header names this server. An attacker's page can make its own name
+/// resolve to 127.0.0.1, but cannot make a browser send another name than that one.
+pub fn host_allowed(host: &str, allowed: &[String]) -> bool {
+    match parse_authority(host) {
+        Some((Host::Ip(_), _)) => true,
+        Some((Host::Name(name), _)) => {
+            name == "localhost"
+                || name.ends_with(".localhost")
+                || allowed
+                    .iter()
+                    .any(|entry| normalize_host(entry).is_some_and(|entry| entry == name))
+        }
+        None => false,
+    }
+}
+
+/// Whether a page at `origin` was served by the server addressed as `host`.
+pub fn origin_matches(origin: &str, host: &str) -> bool {
+    let Some((scheme, authority)) = split_origin(origin) else {
+        return false;
+    };
+    let default_port = if is_https(scheme) { 443 } else { 80 };
+    let effective = |text| {
+        let (host, port) = parse_authority(text)?;
+        Some((host, port.unwrap_or(default_port)))
+    };
+    let page = effective(authority);
+    page.is_some() && page == effective(host)
+}
+
+/// Whether an origin, or its scheme alone, is encrypted.
+pub(crate) fn is_https(origin: &str) -> bool {
+    let scheme = origin.split("://").next().unwrap_or_default();
+    scheme.eq_ignore_ascii_case("https")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_host_names_are_accepted() {
+        let allowed = ["Crew.Example.com.".to_owned()];
+        for (host, expected) in [
+            ("127.0.0.1", true),
+            ("127.0.0.1:4577", true),
+            ("192.168.1.4:4577", true),
+            ("[::1]", true),
+            ("[::1]:4577", true),
+            ("[fe80::1]:4577", true),
+            ("localhost", true),
+            ("LocalHost:4577", true),
+            ("localhost.:4577", true),
+            ("app.localhost:4577", true),
+            ("crew.example.com", true),
+            ("CREW.example.com.:443", true),
+            // Rebinding and look-alike names
+            ("evil.example", false),
+            ("localhost.evil.example", false),
+            ("notlocalhost", false),
+            ("127.0.0.1.evil.example", false),
+            ("127.0.0.1.nip.io:4577", false),
+            ("sub.crew.example.com", false),
+            ("example.com", false),
+            // Not a host at all
+            ("", false),
+            (":4577", false),
+            (".", false),
+            ("localhost..", false),
+            ("null", false),
+            ("::1", false),
+            ("[::1", false),
+            ("[::1]4577", false),
+            ("[localhost]:4577", false),
+            ("localhost:", false),
+            ("localhost:+80", false),
+            ("localhost:99999", false),
+            ("localhost:4577:1", false),
+            ("user@localhost", false),
+            ("localhost/", false),
+            ("localhost evil", false),
+            ("localhost,evil.example", false),
+            ("löcalhost", false),
+        ] {
+            assert_eq!(host_allowed(host, &allowed), expected, "{host:?}");
+        }
+    }
+
+    #[test]
+    fn origins_must_equal_the_host() {
+        for (origin, host, expected) in [
+            ("http://127.0.0.1:4577", "127.0.0.1:4577", true),
+            ("http://localhost:4577", "LOCALHOST:4577", true),
+            ("http://localhost.:4577", "localhost:4577", true),
+            ("HTTP://localhost", "localhost:80", true),
+            ("http://[::1]:4577", "[::1]:4577", true),
+            ("http://[0:0::1]:4577", "[::1]:4577", true),
+            ("https://crew.example.com", "crew.example.com", true),
+            ("https://crew.example.com:443", "crew.example.com", true),
+            ("https://crew.example.com", "crew.example.com:80", false),
+            ("http://localhost:4578", "localhost:4577", false),
+            ("http://localhost", "localhost:4577", false),
+            ("http://127.0.0.1:4577", "localhost:4577", false),
+            ("http://evil.example", "localhost:4577", false),
+            (
+                "http://localhost:4577.evil.example",
+                "localhost:4577",
+                false,
+            ),
+            ("http://localhost:4577/", "localhost:4577", false),
+            ("http://a@localhost:4577", "localhost:4577", false),
+            ("null", "localhost:4577", false),
+            ("null", "null", false),
+            ("", "localhost:4577", false),
+            ("", "", false),
+            ("http://", "", false),
+            ("localhost:4577", "localhost:4577", false),
+            ("file://", "localhost:4577", false),
+            ("chrome-extension://localhost:4577", "localhost:4577", false),
+        ] {
+            assert_eq!(
+                origin_matches(origin, host),
+                expected,
+                "{origin:?} {host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn allowed_hosts_are_plain_names() {
+        assert_eq!(
+            normalize_host("Crew.Example.").as_deref(),
+            Some("crew.example")
+        );
+        assert_eq!(normalize_host("10.0.0.1").as_deref(), Some("10.0.0.1"));
+        for wrong in ["", "https://crew.example", "crew.example:443", "*", "a b"] {
+            assert_eq!(normalize_host(wrong), None, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn codes_are_typed_forgivingly() {
+        let code = new_code();
+        assert_eq!(code.len(), 14);
+        assert_ne!(code, new_code());
+        let plain = canonical_code(&code);
+        assert_eq!(plain.len(), CODE_CHARS);
+        assert_eq!(canonical_code(&code.to_lowercase()), plain);
+        assert_eq!(
+            canonical_code(&format!("  {} ", code.replace('-', " "))),
+            plain
+        );
+        assert_eq!(canonical_code("oil0-é"), "0110");
+        assert_eq!(canonical_code(""), "");
+        // A longer text never equals a valid code by being cut.
+        assert_ne!(canonical_code(&format!("{code}Z")), plain);
+        assert_eq!(canonical_code(&"A".repeat(1_000_000)).len(), CODE_CHARS + 1);
+    }
+
+    #[test]
+    fn device_names_are_cleaned() {
+        assert_eq!(
+            clean_device_name(" Firefox\n on\u{1b} Android "),
+            "Firefox on Android"
+        );
+        assert_eq!(clean_device_name(" \t "), "Unnamed device");
+        assert_eq!(clean_device_name(&"é".repeat(65)), "é".repeat(64));
+        assert_eq!(clean_device_name(&"é".repeat(64)), "é".repeat(64));
+    }
+
+    #[test]
+    fn guessing_is_limited_per_address() {
+        let mut failures = Failures::default();
+        let start = Instant::now();
+        let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
+        for _ in 0..FAILURES_PER_ADDRESS {
+            failures.attempt(ip(1), start).unwrap();
+        }
+        let later = start + Duration::from_secs(60);
+        assert_eq!(
+            failures.attempt(ip(1), later),
+            Err(FAILURE_WINDOW - Duration::from_secs(60))
+        );
+        failures.attempt(ip(2), later).unwrap();
+        failures.attempt(ip(1), start + FAILURE_WINDOW).unwrap();
+    }
+
+    #[test]
+    fn guessing_is_limited_in_total() {
+        let mut failures = Failures::default();
+        let start = Instant::now();
+        let address = |n: usize| IpAddr::from([10, 0, 1, n as u8]);
+        for n in 0..FAILURES_IN_TOTAL {
+            failures.attempt(address(n), start).unwrap();
+        }
+        assert!(failures.attempt(address(200), start).is_err());
+        assert_eq!(failures.recent.len(), FAILURES_IN_TOTAL);
+        failures
+            .attempt(address(200), start + FAILURE_WINDOW)
+            .unwrap();
+        assert_eq!(failures.recent.len(), 1);
+    }
+
+    #[test]
+    fn successful_attempts_do_not_count() {
+        let mut failures = Failures::default();
+        let at = Instant::now();
+        for _ in 0..FAILURES_PER_ADDRESS * 2 {
+            let attempt = failures.attempt([10, 0, 0, 1].into(), at).unwrap();
+            failures.forgive(attempt);
+        }
+    }
+
+    #[test]
+    fn addresses_of_one_network_count_together() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        assert_eq!(
+            network_of(ip("2001:db8::1")),
+            network_of(ip("2001:db8::ffff:1"))
+        );
+        assert_ne!(
+            network_of(ip("2001:db8::1")),
+            network_of(ip("2001:db8:0:1::1"))
+        );
+        assert_eq!(network_of(ip("::ffff:10.0.0.1")), ip("10.0.0.1"));
+        assert_ne!(network_of(ip("10.0.0.1")), network_of(ip("10.0.0.2")));
+    }
+
+    #[test]
+    fn mcp_tokens_name_one_thread_until_revoked() {
+        let auth = Auth::new();
+        let (a, b) = ("a".into(), "b".into());
+        let token = auth.mcp_token(&a);
+        assert_eq!(auth.mcp_token(&a), token);
+        assert_ne!(auth.mcp_token(&b), token);
+        assert_eq!(auth.mcp_thread(&token), Some(a.clone()));
+        assert_eq!(auth.mcp_thread(""), None);
+        auth.mcp_revoke(&a);
+        assert_eq!(auth.mcp_thread(&token), None);
+        assert_ne!(auth.mcp_token(&a), token);
+        auth.mcp_revoke(&"unknown".into());
+    }
+
+    #[test]
+    fn credentials_are_read_from_headers() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(bearer(&headers), None);
+        headers.insert(header::AUTHORIZATION, "bearer  abc ".parse().unwrap());
+        assert_eq!(bearer(&headers), Some("abc"));
+        for wrong in ["Basic abc", "Bearer", "Bearer  "] {
+            headers.insert(header::AUTHORIZATION, wrong.parse().unwrap());
+            assert_eq!(bearer(&headers), None, "{wrong:?}");
+        }
+        headers.append(header::COOKIE, "a=1; rustycrew_1=x".parse().unwrap());
+        headers.append(header::COOKIE, "rustycrew_2=y".parse().unwrap());
+        assert_eq!(cookie(&headers, "rustycrew_2"), Some("y"));
+        assert_eq!(cookie(&headers, "rustycrew_1"), Some("x"));
+        assert_eq!(cookie(&headers, "rustycrew"), None);
+    }
+
+    #[test]
+    fn cookies_are_locked_down() {
+        let cookie = session_cookie(4577, "tok", true);
+        assert!(cookie.starts_with("rustycrew_4577=tok; Path=/; "));
+        for attribute in ["; HttpOnly", "; SameSite=Strict", "; Secure"] {
+            assert!(cookie.contains(attribute), "{cookie}");
+        }
+        assert!(!session_cookie(4577, "tok", false).contains("Secure"));
+        assert!(expired_cookie(4577, false).contains("Max-Age=0"));
+    }
+
+    #[test]
+    fn hashes_compare_whole() {
+        assert!(constant_time_eq("ab", "ab"));
+        assert!(!constant_time_eq("ab", "ac"));
+        assert!(!constant_time_eq("ab", "a"));
+        assert!(!constant_time_eq("", "a"));
+    }
+
+    #[test]
+    fn qr_codes_are_square_with_finder_corners() {
+        let matrix = qr_matrix("http://192.168.1.4:4577/#pair=7K2M-9QXD-0HTR").unwrap();
+        assert!(matrix.iter().all(|row| row.len() == matrix.len()));
+        assert!(matrix[0][..7].iter().all(|dark| *dark));
+        assert!(!matrix[0][7]);
+        assert!(qr_matrix(&"x".repeat(10_000)).is_err());
     }
 }

@@ -1,4 +1,15 @@
-use std::{net::SocketAddr, path::PathBuf};
+//! Where a server keeps its data, how it is reached, and who runs it.
+
+use rustycrew_proto::AttachmentId;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{self, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::{Path, PathBuf},
+};
+
+pub const DEFAULT_PORT: u16 = 4577;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -14,13 +25,211 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn new(home: PathBuf, bind: SocketAddr) -> Self {
+        Self {
+            home,
+            bind,
+            allowed_hosts: Vec::new(),
+            server_name: gethostname::gethostname().to_string_lossy().into_owned(),
+            local_url: String::new(),
+        }
+    }
+
+    /// `$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`.
+    pub fn default_home() -> Option<PathBuf> {
+        let folder = |name| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        };
+        folder("RUSTYCREW_HOME")
+            .or_else(|| Some(folder("XDG_DATA_HOME")?.join("rustycrew")))
+            .or_else(|| Some(std::env::home_dir()?.join(".local/share/rustycrew")))
+    }
+
     pub fn database(&self) -> PathBuf {
         self.home.join("rustycrew.sqlite")
     }
     pub fn attachments(&self) -> PathBuf {
         self.home.join("attachments")
     }
+    /// The bytes of one upload.
+    pub fn attachment(&self, id: &AttachmentId) -> PathBuf {
+        self.attachments().join(id.as_str())
+    }
     pub fn worktrees(&self) -> PathBuf {
         self.home.join("worktrees")
+    }
+}
+
+/// The address a program on this machine reaches a server bound to `bind` at.
+pub fn local_url(bind: SocketAddr) -> String {
+    let ip = match bind.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    format!("http://{}", SocketAddr::new(ip, bind.port()))
+}
+
+/// How the command line reaches the server that runs on a data folder.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Running {
+    pub url: String,
+    pub pid: u32,
+    /// Bearer token with full access. The file holding it is readable by its owner only.
+    pub token: String,
+}
+
+impl Running {
+    fn path(home: &Path) -> PathBuf {
+        home.join("server.json")
+    }
+
+    /// What the last server wrote. It may have crashed since: see [`HomeLock`].
+    pub fn read(home: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(Self::path(home)).ok()?).ok()
+    }
+
+    pub fn write(&self, home: &Path) -> io::Result<()> {
+        let path = Self::path(home);
+        let partial = path.with_extension("json.new");
+        // Recreated rather than reused, so its permissions are ours from the first byte.
+        match fs::remove_file(&partial) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        private_file(&partial)?.write_all(&serde_json::to_vec(self)?)?;
+        fs::rename(partial, path)
+    }
+
+    pub fn remove(home: &Path) {
+        let _ = fs::remove_file(Self::path(home));
+    }
+}
+
+/// Held by the one server using a data folder. The system releases it if the process dies.
+pub struct HomeLock {
+    _file: File,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LockError {
+    #[error("RustyCrew is already running on this data folder{}", at(.url))]
+    AlreadyRunning { url: Option<String> },
+    #[error("cannot use the data folder {}: {source}", .path.display())]
+    Io { path: PathBuf, source: io::Error },
+}
+
+fn at(url: &Option<String>) -> String {
+    url.as_ref()
+        .map_or(String::new(), |url| format!(", at {url}"))
+}
+
+impl HomeLock {
+    /// Creates the folder, readable by its owner only, if needed.
+    pub fn acquire(home: &Path) -> Result<Self, LockError> {
+        let failed = |source| LockError::Io {
+            path: home.to_owned(),
+            source,
+        };
+        create_private_dir(home).map_err(failed)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(home.join("lock"))
+            .map_err(failed)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning {
+                url: Running::read(home).map(|running| running.url),
+            }),
+            Err(TryLockError::Error(source)) => Err(failed(source)),
+        }
+    }
+}
+
+/// Creates a folder and its parents, readable by their owner only.
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
+
+/// A new file only its owner can read.
+fn private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_urls_point_at_an_address_that_answers() {
+        for (bind, url) in [
+            ("127.0.0.1:4577", "http://127.0.0.1:4577"),
+            ("0.0.0.0:80", "http://127.0.0.1:80"),
+            ("192.168.1.4:4577", "http://192.168.1.4:4577"),
+            ("[::]:4577", "http://[::1]:4577"),
+            ("[::1]:4577", "http://[::1]:4577"),
+        ] {
+            assert_eq!(local_url(bind.parse().unwrap()), url);
+        }
+    }
+
+    #[test]
+    fn one_server_per_folder_and_the_second_learns_where_the_first_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("a/b");
+        let lock = HomeLock::acquire(&home).unwrap();
+        assert!(matches!(
+            HomeLock::acquire(&home),
+            Err(LockError::AlreadyRunning { url: None })
+        ));
+        let running = Running {
+            url: "http://127.0.0.1:4577".into(),
+            pid: 1,
+            token: "t".into(),
+        };
+        running.write(&home).unwrap();
+        running.write(&home).unwrap();
+        let error = HomeLock::acquire(&home).err().unwrap().to_string();
+        assert!(error.ends_with("at http://127.0.0.1:4577"), "{error}");
+        drop(lock);
+        HomeLock::acquire(&home).unwrap();
+        Running::remove(&home);
+        assert!(Running::read(&home).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_token_file_is_private_even_over_a_leftover() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("server.json.new"), "left by a crash").unwrap();
+        let running = Running {
+            url: String::new(),
+            pid: 1,
+            token: "t".into(),
+        };
+        running.write(dir.path()).unwrap();
+        let mode = fs::metadata(dir.path().join("server.json")).unwrap();
+        assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+        assert_eq!(Running::read(dir.path()).unwrap().token, "t");
+    }
+
+    #[test]
+    fn a_data_folder_that_cannot_exist_is_named_in_the_error() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let error = HomeLock::acquire(&file.path().join("x")).err().unwrap();
+        assert!(error.to_string().contains(file.path().to_str().unwrap()));
     }
 }
