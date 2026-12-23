@@ -3,8 +3,14 @@
 //! Output is kept in a ring of [`RETAINED_BYTES`], addressed by the count of all bytes
 //! ever produced, so a client can attach late, or again, without losing or repeating any.
 
-use std::{collections::BTreeMap, path::PathBuf};
+mod procs;
+mod ring;
+mod session;
+
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use tokio::sync::broadcast;
+
+use session::Inner;
 
 pub const RETAINED_BYTES: usize = 2 * 1024 * 1024;
 
@@ -32,50 +38,57 @@ pub struct TermSpec {
 
 #[derive(Clone, Debug)]
 pub enum TermEvent {
-    Output {
-        offset: u64,
-        data: std::sync::Arc<[u8]>,
-    },
-    Exited {
-        code: i32,
-    },
+    Output { offset: u64, data: Arc<[u8]> },
+    Exited { code: i32 },
 }
 
 pub struct Attachment {
     /// Offset of the first byte of `retained`.
     pub offset: u64,
     pub retained: Vec<u8>,
-    /// Continues exactly where `retained` ends.
+    /// Continues exactly where `retained` ends. A receiver that reports
+    /// [`broadcast::error::RecvError::Lagged`] recovers by calling [`Terminal::attach`] again.
     pub events: broadcast::Receiver<TermEvent>,
     pub exit_code: Option<i32>,
 }
 
 /// Dropping the last clone kills the shell and its process group.
 #[derive(Clone)]
-pub struct Terminal {}
+pub struct Terminal {
+    inner: Arc<Inner>,
+}
 
-#[allow(unused_variables, clippy::todo)]
 impl Terminal {
     /// A login shell with `TERM=xterm-256color` and `COLORTERM=truecolor`.
     pub fn open(spec: TermSpec) -> Result<Self, TermError> {
-        todo!()
+        Ok(Self {
+            inner: Arc::new(Inner::start(spec)?),
+        })
     }
+
+    /// Takes the retained output and subscribes to what follows in one step, so the two
+    /// meet exactly: no byte is missing and none is delivered twice.
     pub fn attach(&self) -> Attachment {
-        todo!()
+        self.inner.shared.attach()
     }
-    /// Never blocks the caller, even when the shell does not read.
+
+    /// Never blocks the caller, even when the shell does not read. Fails with
+    /// [`std::io::ErrorKind::WouldBlock`] once more than a few MiB wait unread.
     pub fn write(&self, data: Vec<u8>) -> Result<(), TermError> {
-        todo!()
+        self.inner.write(data)
     }
+
     /// Sizes are clamped to 2..=1000 columns and 1..=1000 rows.
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), TermError> {
-        todo!()
+        self.inner.resize(cols, rows)
     }
+
     pub fn exit_code(&self) -> Option<i32> {
-        todo!()
+        self.inner.shared.exit_code()
     }
+
     /// Hangs up, then kills after two seconds.
     pub fn close(&self) {
-        todo!()
+        self.inner.close();
     }
 }
