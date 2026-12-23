@@ -1,0 +1,55 @@
+//! Server settings and schedules.
+
+use crate::Result;
+use crate::codec::{from_json, to_json};
+use rusqlite::{Connection, OptionalExtension, params};
+use rustycrew_proto::{Schedule, ScheduleId, Settings};
+
+const SETTINGS_KEY: &str = "settings";
+
+/// The stored settings, or the defaults before the first save.
+pub(crate) fn get(conn: &Connection) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached("SELECT value FROM kv WHERE key = ?1")?
+        .query_row([SETTINGS_KEY], |row| row.get(0))
+        .optional()?)
+}
+
+pub(crate) fn decode(stored: Option<String>) -> Result<Settings> {
+    match stored {
+        Some(json) => from_json(&json),
+        None => Ok(Settings::default()),
+    }
+}
+
+pub(crate) fn save(conn: &Connection, settings: &Settings) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO kv (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )?
+    .execute(params![SETTINGS_KEY, to_json(settings)?])?;
+    Ok(())
+}
+
+/// Schedules in the order they were first saved.
+pub(crate) fn schedules(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached("SELECT data FROM schedules ORDER BY seq")?;
+    Ok(stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn schedule_save(conn: &Connection, schedule: &Schedule) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO schedules (id, data) VALUES (?1, ?2)
+         ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+    )?
+    .execute(params![schedule.id.as_str(), to_json(schedule)?])?;
+    Ok(())
+}
+
+pub(crate) fn schedule_delete(conn: &Connection, id: &ScheduleId) -> Result<()> {
+    conn.prepare_cached("DELETE FROM schedules WHERE id = ?1")?
+        .execute([id.as_str()])?;
+    Ok(())
+}

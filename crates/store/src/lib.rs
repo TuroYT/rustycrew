@@ -2,9 +2,36 @@
 //!
 //! [`Store`] is a cheap handle to one writer thread that owns the connection
 //! (WAL, foreign keys on). Every method is one transaction.
+//!
+//! JSON is encoded before a job is sent to that thread and decoded after its rows come
+//! back, so the thread only runs SQL. Dropping the last handle lets queued jobs finish,
+//! checkpoints the WAL and closes the file.
 
+mod access;
+mod attachments;
+mod codec;
+mod db;
+mod history;
+mod items;
+mod keys;
+mod open;
+#[cfg(test)]
+mod plans;
+mod projects;
+mod queue;
+mod recovery;
+mod requests;
+mod schema;
+mod search;
+mod settings;
+mod threads;
+mod turns;
+mod usage;
+
+use db::Db;
 use rustycrew_proto::*;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -36,66 +63,101 @@ pub struct Recovery {
 }
 
 #[derive(Clone)]
-pub struct Store {}
+pub struct Store {
+    db: Arc<Db>,
+}
 
-#[allow(unused_variables, clippy::todo)]
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Store").finish_non_exhaustive()
+    }
+}
+
+fn decode_all<R, T>(rows: Vec<R>, decode: fn(R) -> Result<T>) -> Result<Vec<T>> {
+    rows.into_iter().map(decode).collect()
+}
+
 impl Store {
-    /// Opens or creates the database and migrates it.
+    /// Opens or creates the database and migrates it. The file and, if it has to be
+    /// created, its folder are private to the current user.
     pub fn open(path: &Path) -> Result<Self> {
-        todo!()
+        let conn = open::connect(path)?;
+        Ok(Self {
+            db: Arc::new(Db::spawn(conn)?),
+        })
     }
 
     /// To call once at startup: running turns become `Interrupted`, running tools
     /// `Cancelled`, streaming text is closed, requests are dropped, threads that were
-    /// busy become idle, and non-empty queues are paused.
+    /// busy become idle, and non-empty queues are paused. A turn whose end snapshot was
+    /// still pending is marked `Unavailable`, as the snapshot will not come.
     pub async fn recover(&self, now: Millis) -> Result<Recovery> {
-        todo!()
+        self.db.run(move |c| recovery::recover(c, now)).await
     }
 
     // Projects, ordered by position
     pub async fn projects(&self) -> Result<Vec<Project>> {
-        todo!()
+        let rows = self.db.run(|c| projects::all(c)).await?;
+        decode_all(rows, projects::ProjectRow::decode)
     }
     pub async fn project(&self, id: &ProjectId) -> Result<Option<Project>> {
-        todo!()
+        let id = id.clone();
+        let row = self.db.run(move |c| projects::by_id(c, &id)).await?;
+        row.map(projects::ProjectRow::decode).transpose()
     }
     pub async fn project_by_path(&self, path: &str) -> Result<Option<Project>> {
-        todo!()
+        let path = path.to_owned();
+        let row = self.db.run(move |c| projects::by_path(c, &path)).await?;
+        row.map(projects::ProjectRow::decode).transpose()
     }
     pub async fn project_save(&self, project: &Project) -> Result<()> {
-        todo!()
+        let row = projects::ProjectRow::encode(project)?;
+        self.db.run(move |c| projects::save(c, &row)).await
     }
     /// Also deletes its threads. Returns their ids.
     pub async fn project_delete(&self, id: &ProjectId) -> Result<Vec<ThreadId>> {
-        todo!()
+        let id = id.clone();
+        self.db.run(move |c| projects::delete(c, &id)).await
     }
 
     // Threads, most recent activity first
     pub async fn threads(&self, archived: bool) -> Result<Vec<Thread>> {
-        todo!()
+        let rows = self.db.run(move |c| threads::list(c, archived)).await?;
+        decode_all(rows, threads::ThreadRow::decode)
     }
     pub async fn thread(&self, id: &ThreadId) -> Result<Option<Thread>> {
-        todo!()
+        let id = id.clone();
+        let row = self.db.run(move |c| threads::get(c, &id)).await?;
+        row.map(threads::ThreadRow::decode).transpose()
     }
     pub async fn thread_save(&self, thread: &Thread) -> Result<()> {
-        todo!()
+        let row = threads::ThreadRow::encode(thread)?;
+        self.db.run(move |c| threads::save(c, &row)).await
     }
     pub async fn thread_delete(&self, id: &ThreadId) -> Result<()> {
-        todo!()
+        let id = id.clone();
+        self.db.run(move |c| threads::delete(c, &id)).await
     }
     pub async fn session(&self, id: &ThreadId) -> Result<Option<NativeSession>> {
-        todo!()
+        let id = id.clone();
+        self.db.run(move |c| threads::session(c, &id)).await
     }
     pub async fn session_set(&self, id: &ThreadId, session: Option<NativeSession>) -> Result<()> {
-        todo!()
+        let id = id.clone();
+        self.db
+            .run(move |c| threads::session_set(c, &id, session.as_ref()))
+            .await
     }
 
     // Timeline
     pub async fn turns(&self, thread: &ThreadId) -> Result<Vec<Turn>> {
-        todo!()
+        let thread = thread.clone();
+        let rows = self.db.run(move |c| turns::list(c, &thread)).await?;
+        decode_all(rows, turns::TurnRow::decode)
     }
     pub async fn turn_save(&self, turn: &Turn) -> Result<()> {
-        todo!()
+        let row = turns::TurnRow::encode(turn)?;
+        self.db.run(move |c| turns::save(c, &row)).await
     }
     /// The newest `limit` items older than `before`, returned oldest first, and whether older ones remain.
     pub async fn items_before(
@@ -104,90 +166,146 @@ impl Store {
         before: Option<i64>,
         limit: u32,
     ) -> Result<(Vec<Item>, bool)> {
-        todo!()
+        let thread = thread.clone();
+        let (rows, has_older) = self
+            .db
+            .run(move |c| items::before(c, &thread, before, limit))
+            .await?;
+        Ok((decode_all(rows, items::StoredItem::decode)?, has_older))
     }
     /// User and assistant items only, oldest first, for transcripts and exports.
     pub async fn messages(&self, thread: &ThreadId) -> Result<Vec<Item>> {
-        todo!()
+        let thread = thread.clone();
+        let rows = self.db.run(move |c| items::messages(c, &thread)).await?;
+        decode_all(rows, items::StoredItem::decode)
     }
     /// Insert or replace, all in one transaction. Keeps the search index current.
+    ///
+    /// Saving a streaming item again and again is cheap: while text streams it is not
+    /// indexed, and a save that leaves the item where it is rewrites three columns.
     pub async fn items_save(&self, thread: &ThreadId, items: Vec<Item>) -> Result<()> {
-        todo!()
+        let thread = thread.clone();
+        let rows = items
+            .iter()
+            .map(items::NewItem::encode)
+            .collect::<Result<Vec<_>>>()?;
+        self.db
+            .run(move |c| items::save_all(c, &thread, &rows))
+            .await
     }
     /// Highest item ordinal used, 0 when empty.
     pub async fn last_ordinal(&self, thread: &ThreadId) -> Result<i64> {
-        todo!()
+        let thread = thread.clone();
+        self.db.run(move |c| items::last_ordinal(c, &thread)).await
     }
     /// Deletes the turn with this ordinal, every later turn, and their items.
+    ///
+    /// Requests waiting on those turns go too. Items outside any turn go when they sit
+    /// after the first removed item.
     pub async fn truncate(
         &self,
         thread: &ThreadId,
         turn_ordinal: u32,
     ) -> Result<(Vec<TurnId>, Vec<ItemId>)> {
-        todo!()
+        let thread = thread.clone();
+        self.db
+            .run(move |c| history::truncate(c, &thread, turn_ordinal))
+            .await
     }
     /// Copies turns up to `turn_ordinal` and their items into `to`, under fresh ids.
+    ///
+    /// Rows are copied as they are, state included: close them first if they are live.
     pub async fn copy_history(
         &self,
         from: &ThreadId,
         to: &ThreadId,
         turn_ordinal: u32,
     ) -> Result<()> {
-        todo!()
+        let (from, to) = (from.clone(), to.clone());
+        self.db
+            .run(move |c| history::copy(c, &from, &to, turn_ordinal))
+            .await
     }
 
     // Pending requests
     pub async fn requests(&self, thread: &ThreadId) -> Result<Vec<Request>> {
-        todo!()
+        let thread = thread.clone();
+        let rows = self.db.run(move |c| requests::list(c, &thread)).await?;
+        decode_all(rows, requests::RequestRow::decode)
     }
     pub async fn request_save(&self, request: &Request) -> Result<()> {
-        todo!()
+        let row = requests::RequestRow::encode(request)?;
+        self.db.run(move |c| requests::save(c, &row)).await
     }
     pub async fn request_delete(&self, id: &RequestId) -> Result<()> {
-        todo!()
+        let id = id.clone();
+        self.db.run(move |c| requests::delete(c, &id)).await
     }
 
     // Queue, in order
     pub async fn queue(&self, thread: &ThreadId) -> Result<Vec<QueuedMessage>> {
-        todo!()
+        let thread = thread.clone();
+        let rows = self.db.run(move |c| queue::list(c, &thread)).await?;
+        decode_all(rows, queue::QueuedRow::decode)
     }
     pub async fn queue_set(&self, thread: &ThreadId, queue: Vec<QueuedMessage>) -> Result<()> {
-        todo!()
+        let thread = thread.clone();
+        let rows = queue
+            .iter()
+            .map(queue::QueuedRow::encode)
+            .collect::<Result<Vec<_>>>()?;
+        self.db.run(move |c| queue::set(c, &thread, &rows)).await
     }
 
     /// True the first time a key is seen for a thread. Keys are kept for 7 days.
     pub async fn claim_key(&self, thread: &ThreadId, key: &str, now: Millis) -> Result<bool> {
-        todo!()
+        let (thread, key) = (thread.clone(), key.to_owned());
+        self.db
+            .run(move |c| keys::claim(c, &thread, &key, now))
+            .await
     }
 
     // Attachments (metadata; bytes live on disk)
     pub async fn attachment_add(&self, attachment: &Attachment, now: Millis) -> Result<()> {
-        todo!()
+        let attachment = attachment.clone();
+        self.db
+            .run(move |c| attachments::add(c, &attachment, now))
+            .await
     }
     /// In the order asked. Unknown ids are left out.
     pub async fn attachments(&self, ids: &[AttachmentId]) -> Result<Vec<Attachment>> {
-        todo!()
+        let ids = ids.to_vec();
+        self.db.run(move |c| attachments::get(c, &ids)).await
     }
     /// Deletes and returns uploads older than `before` that no item or queued message uses.
     pub async fn attachments_prune(&self, before: Millis) -> Result<Vec<AttachmentId>> {
-        todo!()
+        self.db.run(move |c| attachments::prune(c, before)).await
     }
 
     pub async fn settings(&self) -> Result<Settings> {
-        todo!()
+        let stored = self.db.run(|c| settings::get(c)).await?;
+        settings::decode(stored)
     }
     pub async fn settings_save(&self, settings: &Settings) -> Result<()> {
-        todo!()
+        let settings = settings.clone();
+        self.db.run(move |c| settings::save(c, &settings)).await
     }
 
     pub async fn schedules(&self) -> Result<Vec<Schedule>> {
-        todo!()
+        let rows = self.db.run(|c| settings::schedules(c)).await?;
+        rows.iter().map(|json| codec::from_json(json)).collect()
     }
     pub async fn schedule_save(&self, schedule: &Schedule) -> Result<()> {
-        todo!()
+        let schedule = schedule.clone();
+        self.db
+            .run(move |c| settings::schedule_save(c, &schedule))
+            .await
     }
     pub async fn schedule_delete(&self, id: &ScheduleId) -> Result<()> {
-        todo!()
+        let id = id.clone();
+        self.db
+            .run(move |c| settings::schedule_delete(c, &id))
+            .await
     }
 
     // Devices. Hashes are hex SHA-256 computed by the caller.
@@ -197,29 +315,47 @@ impl Store {
         access: Access,
         expires_at: Millis,
     ) -> Result<()> {
-        todo!()
+        let code_hash = code_hash.to_owned();
+        self.db
+            .run(move |c| access::pairing_add(c, &code_hash, access, expires_at))
+            .await
     }
     /// Consumes the code. `None` when unknown, used or expired.
     pub async fn pairing_take(&self, code_hash: &str, now: Millis) -> Result<Option<Access>> {
-        todo!()
+        let code_hash = code_hash.to_owned();
+        self.db
+            .run(move |c| access::pairing_take(c, &code_hash, now))
+            .await
     }
     pub async fn device_add(&self, device: &Device, token_hash: &str) -> Result<()> {
-        todo!()
+        let (device, token_hash) = (device.clone(), token_hash.to_owned());
+        self.db
+            .run(move |c| access::device_add(c, &device, &token_hash))
+            .await
     }
     /// Finds the device and updates `last_seen_at`. `None` when idle for more than 30 days.
     pub async fn device_by_token(&self, token_hash: &str, now: Millis) -> Result<Option<Device>> {
-        todo!()
+        let token_hash = token_hash.to_owned();
+        let row = self
+            .db
+            .run(move |c| access::device_by_token(c, &token_hash, now))
+            .await?;
+        row.map(access::DeviceRow::decode).transpose()
     }
     pub async fn devices(&self) -> Result<Vec<Device>> {
-        todo!()
+        let rows = self.db.run(|c| access::devices(c)).await?;
+        decode_all(rows, access::DeviceRow::decode)
     }
     pub async fn device_delete(&self, id: &DeviceId) -> Result<()> {
-        todo!()
+        let id = id.clone();
+        self.db.run(move |c| access::device_delete(c, &id)).await
     }
 
     /// Ended turns grouped by day, agent and model. Revert and delete keep past usage.
     pub async fn usage(&self, since: Millis, utc_offset_minutes: i32) -> Result<Vec<UsageRow>> {
-        todo!()
+        self.db
+            .run(move |c| usage::by_day(c, since, utc_offset_minutes))
+            .await
     }
     pub async fn usage_add(
         &self,
@@ -228,20 +364,31 @@ impl Store {
         model: &str,
         usage: &TokenUsage,
     ) -> Result<()> {
-        todo!()
+        let (agent, model, usage) = (agent.clone(), model.to_owned(), *usage);
+        self.db
+            .run(move |c| usage::add(c, at, &agent, &model, &usage))
+            .await
     }
     pub async fn limits(&self) -> Result<Vec<LimitWindow>> {
-        todo!()
+        self.db.run(|c| usage::limits(c)).await
     }
     /// Replaces every window of the agents present in `limits`.
     pub async fn limits_save(&self, limits: Vec<LimitWindow>) -> Result<()> {
-        todo!()
+        self.db.run(move |c| usage::limits_save(c, &limits)).await
     }
 
     /// Case-insensitive, every word must match, `"quoted"` for a phrase. User text is
     /// escaped, so no input is a syntax error. One hit per thread, best first.
+    ///
+    /// Titles and branches are searched too, and come before message text. A word must
+    /// be found whole, in one title or one message. Archived threads are left out.
     pub async fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>> {
-        todo!()
+        let Some(expression) = search::match_expression(query).filter(|_| limit > 0) else {
+            return Ok(Vec::new());
+        };
+        self.db
+            .run(move |c| search::run(c, &expression, limit))
+            .await
     }
 }
 

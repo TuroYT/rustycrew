@@ -1,0 +1,352 @@
+//! The schema and its migrations, versioned with `PRAGMA user_version`.
+//!
+//! Columns exist for whatever is filtered, joined or sorted on; the rest of an entity
+//! sits in a JSON `data` column. Every `*_fts` table is an external-content index kept
+//! current by triggers: it holds the tokens only and reads text back from its content
+//! table. Message text is stored twice there (`items.body` for display, `items.search_text`
+//! for the index), a copy the index would otherwise need anyway.
+
+use crate::{Result, StoreError};
+use rusqlite::{Connection, TransactionBehavior};
+
+/// One script per schema version. Append, never edit a released one.
+///
+/// A script runs inside a transaction with foreign keys on, together with the version
+/// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
+/// firing, e.g. by copying into a new table before dropping the old one.
+pub(crate) const MIGRATIONS: &[&str] = &[V1];
+
+const V1: &str = r#"
+CREATE TABLE projects (
+    id             TEXT PRIMARY KEY,
+    name           TEXT NOT NULL,
+    path           TEXT NOT NULL UNIQUE,
+    is_git         INTEGER NOT NULL,
+    default_branch TEXT,
+    missing        INTEGER NOT NULL,
+    position       INTEGER NOT NULL,
+    created_at     INTEGER NOT NULL,
+    data           TEXT NOT NULL
+);
+CREATE INDEX projects_order ON projects (position, created_at, id);
+
+-- `seq` is the rowid the search index refers to. A TEXT primary key would not do:
+-- VACUUM may renumber the rowids of such tables and silently break external content.
+CREATE TABLE threads (
+    seq              INTEGER PRIMARY KEY,
+    id               TEXT NOT NULL UNIQUE,
+    project_id       TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    title            TEXT NOT NULL,
+    branch           TEXT,
+    status           TEXT NOT NULL,
+    pinned           INTEGER NOT NULL,
+    settled_at       INTEGER,
+    archived_at      INTEGER,
+    archived         INTEGER AS (archived_at IS NOT NULL) VIRTUAL,
+    unread           INTEGER NOT NULL,
+    created_at       INTEGER NOT NULL,
+    last_activity_at INTEGER NOT NULL,
+    queue_paused     INTEGER NOT NULL,
+    data             TEXT NOT NULL
+);
+CREATE INDEX threads_recent ON threads (archived, last_activity_at DESC, id);
+CREATE INDEX threads_project ON threads (project_id);
+CREATE INDEX threads_busy ON threads (status) WHERE status NOT IN ('idle', 'failed');
+
+CREATE TABLE sessions (
+    thread_id TEXT PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
+    agent     TEXT NOT NULL,
+    native_id TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE turns (
+    seq        INTEGER PRIMARY KEY,
+    id         TEXT NOT NULL,
+    thread_id  TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    ordinal    INTEGER NOT NULL,
+    status     TEXT NOT NULL,
+    error      TEXT,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER,
+    checkpoint TEXT NOT NULL,
+    files      INTEGER,
+    additions  INTEGER,
+    deletions  INTEGER,
+    data       TEXT NOT NULL,
+    UNIQUE (thread_id, id),
+    UNIQUE (thread_id, ordinal)
+);
+CREATE INDEX turns_running ON turns (thread_id) WHERE status = 'running';
+CREATE INDEX turns_pending ON turns (thread_id) WHERE checkpoint = 'pending';
+
+-- `live` marks a row still being written by an agent: streaming text, running tool.
+-- `search_text` stays NULL while text streams, so a streaming save never touches the
+-- search index; the row is indexed once, when it completes.
+CREATE TABLE items (
+    seq         INTEGER PRIMARY KEY,
+    id          TEXT NOT NULL,
+    thread_id   TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    turn_id     TEXT,
+    parent_id   TEXT,
+    ordinal     INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    live        INTEGER NOT NULL,
+    search_text TEXT,
+    body        TEXT NOT NULL,
+    UNIQUE (thread_id, id),
+    UNIQUE (thread_id, ordinal)
+);
+CREATE INDEX items_turn ON items (thread_id, turn_id) WHERE turn_id IS NOT NULL;
+CREATE INDEX items_live ON items (seq) WHERE live = 1;
+CREATE INDEX items_messages ON items (thread_id, ordinal) WHERE kind IN ('user', 'assistant');
+
+CREATE TABLE requests (
+    seq        INTEGER PRIMARY KEY,
+    id         TEXT NOT NULL UNIQUE,
+    thread_id  TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    turn_id    TEXT NOT NULL,
+    item_id    TEXT,
+    created_at INTEGER NOT NULL,
+    body       TEXT NOT NULL
+);
+CREATE INDEX requests_thread ON requests (thread_id, seq);
+CREATE INDEX requests_turn ON requests (thread_id, turn_id);
+
+CREATE TABLE queue (
+    seq        INTEGER PRIMARY KEY,
+    id         TEXT NOT NULL,
+    thread_id  TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    data       TEXT NOT NULL,
+    UNIQUE (thread_id, id),
+    UNIQUE (thread_id, position)
+);
+
+CREATE TABLE claims (
+    thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    key       TEXT NOT NULL,
+    at        INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, key)
+) WITHOUT ROWID;
+CREATE INDEX claims_age ON claims (at);
+
+CREATE TABLE attachments (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    mime       TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX attachments_age ON attachments (created_at);
+
+-- Who uses an upload, so that pruning never scans message bodies.
+CREATE TABLE item_attachments (
+    item_seq      INTEGER NOT NULL REFERENCES items (seq) ON DELETE CASCADE,
+    attachment_id TEXT NOT NULL,
+    PRIMARY KEY (item_seq, attachment_id)
+) WITHOUT ROWID;
+CREATE INDEX item_attachments_by_attachment ON item_attachments (attachment_id);
+
+CREATE TABLE queue_attachments (
+    queue_seq     INTEGER NOT NULL REFERENCES queue (seq) ON DELETE CASCADE,
+    attachment_id TEXT NOT NULL,
+    PRIMARY KEY (queue_seq, attachment_id)
+) WITHOUT ROWID;
+CREATE INDEX queue_attachments_by_attachment ON queue_attachments (attachment_id);
+
+CREATE TABLE kv (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE schedules (
+    seq  INTEGER PRIMARY KEY,
+    id   TEXT NOT NULL UNIQUE,
+    data TEXT NOT NULL
+);
+
+CREATE TABLE pairings (
+    code_hash  TEXT PRIMARY KEY,
+    access     TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX pairings_expiry ON pairings (expires_at);
+
+CREATE TABLE devices (
+    seq          INTEGER PRIMARY KEY,
+    id           TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL,
+    access       TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE usage (
+    at          INTEGER NOT NULL,
+    agent       TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    input       INTEGER NOT NULL,
+    output      INTEGER NOT NULL,
+    cache_read  INTEGER NOT NULL,
+    cache_write INTEGER NOT NULL,
+    cost_usd    REAL
+);
+CREATE INDEX usage_at ON usage (at);
+
+CREATE TABLE limits (
+    seq        INTEGER PRIMARY KEY,
+    agent      TEXT NOT NULL,
+    label      TEXT NOT NULL,
+    used       REAL NOT NULL,
+    resets_at  INTEGER,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (agent, label)
+);
+
+CREATE VIRTUAL TABLE items_fts USING fts5(
+    search_text, content = 'items', content_rowid = 'seq',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE VIRTUAL TABLE threads_fts USING fts5(
+    title, branch, content = 'threads', content_rowid = 'seq',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER items_fts_insert AFTER INSERT ON items
+WHEN new.search_text IS NOT NULL BEGIN
+    INSERT INTO items_fts (rowid, search_text) VALUES (new.seq, new.search_text);
+END;
+CREATE TRIGGER items_fts_delete AFTER DELETE ON items
+WHEN old.search_text IS NOT NULL BEGIN
+    INSERT INTO items_fts (items_fts, rowid, search_text) VALUES ('delete', old.seq, old.search_text);
+END;
+CREATE TRIGGER items_fts_update AFTER UPDATE OF search_text ON items
+WHEN old.search_text IS NOT new.search_text BEGIN
+    INSERT INTO items_fts (items_fts, rowid, search_text)
+        SELECT 'delete', old.seq, old.search_text WHERE old.search_text IS NOT NULL;
+    INSERT INTO items_fts (rowid, search_text)
+        SELECT new.seq, new.search_text WHERE new.search_text IS NOT NULL;
+END;
+
+CREATE TRIGGER threads_fts_insert AFTER INSERT ON threads BEGIN
+    INSERT INTO threads_fts (rowid, title, branch) VALUES (new.seq, new.title, new.branch);
+END;
+CREATE TRIGGER threads_fts_delete AFTER DELETE ON threads BEGIN
+    INSERT INTO threads_fts (threads_fts, rowid, title, branch)
+        VALUES ('delete', old.seq, old.title, old.branch);
+END;
+CREATE TRIGGER threads_fts_update AFTER UPDATE OF title, branch ON threads
+WHEN old.title IS NOT new.title OR old.branch IS NOT new.branch BEGIN
+    INSERT INTO threads_fts (threads_fts, rowid, title, branch)
+        VALUES ('delete', old.seq, old.title, old.branch);
+    INSERT INTO threads_fts (rowid, title, branch) VALUES (new.seq, new.title, new.branch);
+END;
+"#;
+
+/// Brings the database to the last version of `steps`.
+///
+/// Another process may open the same file at the same time, so the version is read
+/// again once the write lock is held.
+pub(crate) fn migrate(conn: &mut Connection, steps: &[&str]) -> Result<()> {
+    let supported = steps.len() as i64;
+    if version(conn)? == supported {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let found = version(&tx)?;
+    if found > supported {
+        return Err(StoreError::TooNew { found, supported });
+    }
+    for (index, script) in steps.iter().enumerate() {
+        if index as i64 >= found {
+            tx.execute_batch(script)?;
+        }
+    }
+    tx.pragma_update(None, "user_version", supported)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn memory() -> Connection {
+        Connection::open_in_memory().expect("in-memory database")
+    }
+
+    fn user_version(conn: &Connection) -> i64 {
+        version(conn).expect("user_version")
+    }
+
+    #[test]
+    fn a_fresh_database_gets_every_step() {
+        let mut conn = memory();
+        migrate(&mut conn, &["CREATE TABLE a (x)", "CREATE TABLE b (y)"]).expect("migrate");
+        assert_eq!(user_version(&conn), 2);
+        conn.execute("INSERT INTO b VALUES (1)", [])
+            .expect("table b exists");
+    }
+
+    #[test]
+    fn an_old_database_only_gets_the_new_steps() {
+        let mut conn = memory();
+        migrate(&mut conn, &["CREATE TABLE a (x)"]).expect("v1");
+        conn.execute("INSERT INTO a VALUES (7)", [])
+            .expect("insert");
+        migrate(
+            &mut conn,
+            &[
+                "CREATE TABLE a (x)",
+                "ALTER TABLE a ADD COLUMN y DEFAULT 'new'",
+            ],
+        )
+        .expect("v2");
+        let row: (i64, String) = conn
+            .query_row("SELECT x, y FROM a", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .expect("row");
+        assert_eq!(row, (7, "new".into()));
+        assert_eq!(user_version(&conn), 2);
+    }
+
+    #[test]
+    fn a_failing_step_changes_nothing() {
+        let mut conn = memory();
+        migrate(&mut conn, &["CREATE TABLE a (x)"]).expect("v1");
+        let steps = [
+            "CREATE TABLE a (x)",
+            "CREATE TABLE b (y); SELECT nope FROM missing;",
+        ];
+        assert!(migrate(&mut conn, &steps).is_err());
+        assert_eq!(user_version(&conn), 1);
+        assert!(
+            conn.execute("INSERT INTO b VALUES (1)", []).is_err(),
+            "b was rolled back"
+        );
+    }
+
+    #[test]
+    fn a_newer_database_is_refused() {
+        let mut conn = memory();
+        conn.pragma_update(None, "user_version", 9).expect("set");
+        let err = migrate(&mut conn, &["CREATE TABLE a (x)"]).expect_err("too new");
+        assert!(
+            matches!(
+                err,
+                StoreError::TooNew {
+                    found: 9,
+                    supported: 1
+                }
+            ),
+            "{err}"
+        );
+        assert!(err.to_string().contains("newer RustyCrew"));
+    }
+}

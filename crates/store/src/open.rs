@@ -1,0 +1,283 @@
+//! Creating the file, tuning the connection, migrating.
+
+use crate::{Result, schema};
+use rusqlite::{Connection, OpenFlags, ffi};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long a statement waits for a lock held by another process.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Most prepared statements kept per connection. The store uses about sixty.
+const STATEMENT_CACHE: usize = 128;
+/// The WAL file is cut back to this size after a checkpoint.
+const WAL_SIZE_LIMIT: i64 = 64 * 1024 * 1024;
+
+/// Opens the database for the writer thread.
+pub(crate) fn connect(path: &Path) -> Result<Connection> {
+    prepare_file(path)?;
+    let mut conn = Connection::open_with_flags(
+        path,
+        // No URI flag: a path is a path, even one that starts with `file:`.
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    tune(&conn)?;
+    schema::migrate(&mut conn, schema::MIGRATIONS)?;
+    Ok(conn)
+}
+
+fn tune(conn: &Connection) -> Result<()> {
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    let mode: String =
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        tracing::warn!("the database cannot use WAL here, it runs in {mode} mode");
+    }
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
+    conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
+    Ok(())
+}
+
+/// Creates the folder and the file so that only the owner can read them. SQLite gives
+/// `-wal` and `-shm` the mode of the main file.
+fn prepare_file(path: &Path) -> Result<()> {
+    let context = |what: &str| format!("cannot {what} {}", path.display());
+    if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        private::create_dir(folder).map_err(|e| io_error(&context("create the folder of"), &e))?;
+    }
+    private::create_file(path).map_err(|e| io_error(&context("create"), &e))?;
+    for suffix in ["-wal", "-shm"] {
+        private::restrict_if_exists(&sibling(path, suffix))
+            .map_err(|e| io_error(&context("restrict"), &e))?;
+    }
+    Ok(())
+}
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// An I/O failure around the database file, shown like any other database error.
+pub(crate) fn io_error(message: &str, err: &std::io::Error) -> crate::StoreError {
+    crate::StoreError::Sqlite(rusqlite::Error::SqliteFailure(
+        ffi::Error::new(ffi::SQLITE_CANTOPEN),
+        Some(format!("{message}: {err}")),
+    ))
+}
+
+#[cfg(unix)]
+mod private {
+    use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+    use std::io;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::path::Path;
+
+    const FILE_MODE: u32 = 0o600;
+    const DIR_MODE: u32 = 0o700;
+
+    /// Folders that do not exist yet are private. Existing ones are left alone.
+    pub fn create_dir(folder: &Path) -> io::Result<()> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(DIR_MODE)
+            .create(folder)
+    }
+
+    pub fn create_file(path: &Path) -> io::Result<()> {
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(FILE_MODE)
+            .open(path)?;
+        restrict(path)
+    }
+
+    pub fn restrict_if_exists(path: &Path) -> io::Result<()> {
+        match restrict(path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    }
+
+    fn restrict(path: &Path) -> io::Result<()> {
+        let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+        if mode == FILE_MODE {
+            return Ok(());
+        }
+        fs::set_permissions(path, Permissions::from_mode(FILE_MODE))
+    }
+}
+
+#[cfg(not(unix))]
+mod private {
+    use std::{fs, io, path::Path};
+
+    pub fn create_dir(folder: &Path) -> io::Result<()> {
+        fs::create_dir_all(folder)
+    }
+
+    pub fn create_file(path: &Path) -> io::Result<()> {
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .map(drop)
+    }
+
+    pub fn restrict_if_exists(_: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Store, StoreError};
+    use rustycrew_proto::ThreadId;
+
+    /// A file as the first release wrote it: the v1 script, then data through plain SQL.
+    fn write_v1_file(path: &Path) {
+        let conn = Connection::open(path).expect("create");
+        conn.execute_batch(schema::MIGRATIONS[0])
+            .expect("v1 schema");
+        conn.pragma_update(None, "user_version", 1)
+            .expect("version");
+        conn.execute_batch(
+            r#"
+            INSERT INTO projects VALUES ('p', 'Old project', '/old', 1, 'main', 0, 0, 100, '{"default_config":null,"default_workspace":null,"actions":[]}');
+            INSERT INTO threads (id, project_id, title, branch, status, pinned, unread, created_at, last_activity_at, queue_paused, data)
+              VALUES ('t', 'p', 'Legacy thread', NULL, 'idle', 0, 0, 100, 200, 0,
+                '{"config":{"agent":"claude","model":null,"effort":null,"mode":"supervised","plan":false},"workspace":{"kind":"local","path":"/old","branch":null,"base_branch":null},"origin":null,"pull_request":null,"context":null}');
+            INSERT INTO items (id, thread_id, ordinal, created_at, kind, live, search_text, body)
+              VALUES ('i1', 't', 1, 100, 'user', 0, 'remember the milk',
+                '{"type":"user","text":"remember the milk","attachments":[],"comments":[],"steered":false}');
+            "#,
+        )
+        .expect("rows");
+    }
+
+    #[test]
+    fn the_connection_is_tuned() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let conn = connect(&dir.path().join("tuned.sqlite")).expect("open");
+        let number = |pragma: &str| -> i64 {
+            conn.query_row(&format!("PRAGMA {pragma}"), [], |r| r.get(0))
+                .expect(pragma)
+        };
+        let journal: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .expect("journal_mode");
+        assert_eq!(journal, "wal");
+        assert_eq!(number("synchronous"), 1, "NORMAL");
+        assert_eq!(number("foreign_keys"), 1);
+        assert_eq!(number("busy_timeout"), 5_000);
+        assert_eq!(number("temp_store"), 2, "memory");
+        assert_eq!(number("journal_size_limit"), WAL_SIZE_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn a_v1_file_opens_with_its_data_intact_and_searchable() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("v1.sqlite");
+        write_v1_file(&path);
+
+        let store = Store::open(&path).expect("open a v1 file");
+        let thread: ThreadId = "t".into();
+        assert_eq!(
+            store
+                .thread(&thread)
+                .await
+                .expect("thread")
+                .expect("exists")
+                .title,
+            "Legacy thread"
+        );
+        let (items, more) = store.items_before(&thread, None, 10).await.expect("items");
+        assert_eq!((items.len(), more), (1, false));
+        let hits = store.search("milk", 5).await.expect("search");
+        assert_eq!(
+            hits.len(),
+            1,
+            "the index built by the v1 triggers is readable"
+        );
+        assert_eq!(
+            store
+                .project_by_path("/old")
+                .await
+                .expect("project")
+                .expect("exists")
+                .name,
+            "Old project"
+        );
+
+        drop(store);
+        let conn = Connection::open(&path).expect("reopen");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("version");
+        assert_eq!(
+            version,
+            schema::MIGRATIONS.len() as i64,
+            "the file is at the latest version"
+        );
+    }
+
+    #[test]
+    fn a_file_from_the_future_is_refused_and_left_alone() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("future.sqlite");
+        {
+            let conn = Connection::open(&path).expect("create");
+            conn.pragma_update(None, "user_version", 99)
+                .expect("version");
+        }
+        let err = Store::open(&path).expect_err("too new");
+        assert!(
+            matches!(err, StoreError::TooNew { found: 99, supported } if supported >= 1),
+            "{err}"
+        );
+        let conn = Connection::open(&path).expect("reopen");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("version");
+        assert_eq!(version, 99);
+        let tables: i64 = conn
+            .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
+            .expect("tables");
+        assert_eq!(tables, 0, "nothing was created in it");
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_database_gives_a_clear_error() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("notes.sqlite");
+        std::fs::write(
+            &path,
+            "this is just text, long enough to look like a header ".repeat(40),
+        )
+        .expect("write");
+        let err = Store::open(&path).expect_err("not a database");
+        assert!(err.to_string().contains("not a database"), "{err}");
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_created_is_named_in_the_error() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "x").expect("write");
+        let err = Store::open(&file.join("inside").join("db.sqlite")).expect_err("no folder");
+        let message = err.to_string();
+        assert!(
+            message.contains("cannot create the folder of") && message.contains("a-file"),
+            "{message}"
+        );
+    }
+}
