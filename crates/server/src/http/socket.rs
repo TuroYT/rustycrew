@@ -27,14 +27,11 @@ use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
     panic::AssertUnwindSafe,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
     time::{MissedTickBehavior, interval, timeout},
 };
 
@@ -150,13 +147,16 @@ async fn serve(web: Web, device: Device, headers: HeaderMap, socket: WebSocket) 
         device: device.id.clone(),
         client,
     };
-    web.app.auth.socket_opened(&device.id, client);
+    let revoked = web.app.auth.socket_opened(&device.id, client);
     let (mut sink, stream) = socket.split();
 
     let end = match Auth::device(&web.app, &headers).await {
         // Revoked between the check of the upgrade and its registration
         None => End::Revoked,
-        Some(_) => talk(&web, client, device, &headers, frames, &mut sink, stream).await,
+        Some(_) => {
+            let calls = Calls::new(&web, client, device, revoked);
+            talk(calls, &headers, frames, &mut sink, stream).await
+        }
     };
     tracing::debug!(client = client.0, ?end, "client disconnected");
     if let Some(frame) = end.close_frame() {
@@ -166,25 +166,13 @@ async fn serve(web: Web, device: Device, headers: HeaderMap, socket: WebSocket) 
 }
 
 async fn talk(
-    web: &Web,
-    client: ClientId,
-    device: Device,
+    (calls, replies): (Arc<Calls>, mpsc::UnboundedReceiver<Reply>),
     headers: &HeaderMap,
     frames: mpsc::Receiver<ServerFrame>,
     sink: &mut SplitSink<WebSocket, Message>,
     stream: SplitStream<WebSocket>,
 ) -> End {
-    let (replies, waiting_replies) = mpsc::unbounded_channel();
-    let calls = Arc::new(Calls {
-        web: web.clone(),
-        client,
-        device,
-        replies,
-        slots: Arc::new(Semaphore::new(MAX_CALLS)),
-        lanes: Mutex::default(),
-        held: Mutex::default(),
-        revoked: AtomicBool::new(false),
-    });
+    let web = &calls.web;
     let mut writer = Writer {
         web,
         headers,
@@ -192,15 +180,15 @@ async fn talk(
         sink,
     };
     let mut stopping = web.stopping.clone();
-    let end = tokio::select! {
-        end = writer.run(frames, waiting_replies) => end,
-        end = read(&calls, stream, web.timing.silence) => end,
+    let mut revoked = calls.revoked.clone();
+    tokio::select! {
+        // Revocation first: neither a blocked write nor waiting messages may delay it.
+        biased;
+        _ = revoked.wait_for(|revoked| *revoked) => End::Revoked,
         _ = stopping.wait_for(|stopping| *stopping) => End::Stopping,
-    };
-    if end == End::Revoked {
-        calls.revoked.store(true, Ordering::Release);
+        end = writer.run(frames, replies) => end,
+        end = read(&calls, stream, web.timing.silence) => end,
     }
-    end
 }
 
 async fn read(calls: &Arc<Calls>, mut stream: SplitStream<WebSocket>, silence: Duration) -> End {
@@ -314,7 +302,8 @@ struct Job {
     _slot: OwnedSemaphorePermit,
 }
 
-/// The calls of one client. They run to their end even if it disconnects.
+/// The calls of one client. They run to their end even if it disconnects, but none
+/// starts once its device is revoked.
 struct Calls {
     web: Web,
     client: ClientId,
@@ -325,10 +314,30 @@ struct Calls {
     lanes: Mutex<HashMap<Lane, VecDeque<Job>>>,
     /// Frames of subscriptions whose reply was not written yet.
     held: Mutex<HashMap<Source, Vec<ServerFrame>>>,
-    revoked: AtomicBool,
+    revoked: watch::Receiver<bool>,
 }
 
 impl Calls {
+    fn new(
+        web: &Web,
+        client: ClientId,
+        device: Device,
+        revoked: watch::Receiver<bool>,
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<Reply>) {
+        let (replies, waiting_replies) = mpsc::unbounded_channel();
+        let calls = Self {
+            web: web.clone(),
+            client,
+            device,
+            replies,
+            slots: Arc::new(Semaphore::new(MAX_CALLS)),
+            lanes: Mutex::default(),
+            held: Mutex::default(),
+            revoked,
+        };
+        (Arc::new(calls), waiting_replies)
+    }
+
     fn accept(self: &Arc<Self>, frame: ClientFrame, slot: OwnedSemaphorePermit) {
         let lane = lane(&frame.call);
         let job = Job { frame, _slot: slot };
@@ -365,7 +374,7 @@ impl Calls {
     }
 
     async fn run(&self, job: Job) {
-        if self.revoked.load(Ordering::Acquire) {
+        if *self.revoked.borrow() {
             return;
         }
         let ClientFrame { id, call } = job.frame;

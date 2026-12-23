@@ -710,6 +710,43 @@ async fn revoking_a_device_closes_its_sockets_only() {
 }
 
 #[tokio::test]
+async fn revoking_stops_the_calls_of_a_client_that_no_longer_reads() {
+    let server = TestServer::start().await;
+    let mut socket = server.socket(Access::Full).await;
+    let client = ClientId(1);
+    // More than the network buffers hold, so the server is stuck writing.
+    for _ in 0..crate::hub::CLIENT_BUFFER {
+        server.app.hub.shell(ShellChange::ThreadRemoved {
+            id: "x".repeat(20_000).as_str().into(),
+        });
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(server.app.hub.waiting(client).unwrap() > 0);
+
+    // Each one publishes three changes. They wait for each other.
+    let thread = ThreadId::new("t");
+    let seq = async || server.app.hub.gate(&thread).await.seq();
+    for id in 1..=4 {
+        let id_of_thread = thread.clone();
+        socket.call(id, ThreadSubscribe { id: id_of_thread }).await;
+    }
+    while seq().await == 0 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let devices = server.app.store.devices().await.unwrap();
+    Auth::revoke(&server.app, &devices[0].id).await.unwrap();
+    let before = seq().await;
+    assert!(before < 12, "every call had already run");
+
+    let call = ThreadSubscribe { id: thread.clone() }.into_call();
+    let text = serde_json::to_string(&ClientFrame { id: 9, call }).unwrap();
+    // Fails when the server has already closed the connection, which is as good.
+    let _ = socket.0.send(Message::text(text)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(seq().await, before);
+}
+
+#[tokio::test]
 async fn a_client_that_lagged_gets_a_new_hello() {
     let server = TestServer::start().await;
     let mut socket = server.socket(Access::Full).await;

@@ -12,11 +12,12 @@ use axum::http::{HeaderMap, header};
 use qrcodegen::{QrCode, QrCodeEcc};
 use rustycrew_proto::*;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     net::{IpAddr, Ipv6Addr},
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
+use tokio::sync::watch;
 
 const PAIRING_TTL: Millis = 15 * 60 * 1000;
 /// 60 bits: short enough to type, and rate limits make guessing hopeless.
@@ -32,7 +33,8 @@ const FAILURES_IN_TOTAL: usize = 100;
 pub struct Auth {
     /// Full access for the command line on this machine, through a private file.
     local_token: String,
-    sockets: Mutex<HashMap<DeviceId, HashSet<ClientId>>>,
+    /// Open sockets of each device, with what tells them it was revoked.
+    sockets: Mutex<HashMap<DeviceId, HashMap<ClientId, watch::Sender<bool>>>>,
     mcp: Mutex<McpTokens>,
     failures: Mutex<Failures>,
 }
@@ -186,19 +188,32 @@ impl Auth {
         }
         app.store.device_delete(id).await.map_err(internal)?;
         let sockets = lock(&app.auth.sockets).remove(id).unwrap_or_default();
+        // Told directly: a socket whose client stopped reading does not notice that the
+        // hub let it go, and would keep running its calls.
+        for revoked in sockets.values() {
+            revoked.send_replace(true);
+        }
         app.hub
-            .disconnect_all_of(&sockets.into_iter().collect::<Vec<_>>());
+            .disconnect_all_of(&sockets.into_keys().collect::<Vec<_>>());
         tracing::info!(device = %id, "device revoked");
         Ok(())
     }
 
     /// Remembers which device a socket belongs to, so revoking can close it. Check the
     /// session again afterwards: it may have been revoked just before.
-    pub(crate) fn socket_opened(&self, device: &DeviceId, client: ClientId) {
+    ///
+    /// The receiver holds `true` once the device is revoked.
+    pub(crate) fn socket_opened(
+        &self,
+        device: &DeviceId,
+        client: ClientId,
+    ) -> watch::Receiver<bool> {
+        let (revoked, receiver) = watch::channel(false);
         lock(&self.sockets)
             .entry(device.clone())
             .or_default()
-            .insert(client);
+            .insert(client, revoked);
+        receiver
     }
 
     pub(crate) fn socket_closed(&self, device: &DeviceId, client: ClientId) {
