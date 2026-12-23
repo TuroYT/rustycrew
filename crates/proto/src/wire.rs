@@ -95,6 +95,7 @@ pub struct Hello {
     /// Every thread that is not archived.
     pub threads: Vec<Thread>,
     pub agents: Vec<AgentInfo>,
+    /// Always [`Settings::for_client`].
     pub settings: Settings,
     pub schedules: Vec<Schedule>,
     pub terminals: Vec<TerminalInfo>,

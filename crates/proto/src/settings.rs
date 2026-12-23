@@ -2,8 +2,14 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Stands for a stored value the server does not reveal.
+pub const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
+
 /// Settings stored on the server and shared by every client.
 /// Per-device preferences (theme, panel sizes) live in the browser.
+///
+/// Agent environment variables often hold API keys, so they are write-only: clients
+/// only ever receive [`Settings::for_client`], and saves go through [`Settings::keep_hidden`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -53,6 +59,41 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// The copy to send to a client. Read-only devices do not see launch arguments either.
+    pub fn for_client(&self, access: Access) -> Self {
+        let mut shown = self.clone();
+        for agent in shown.agents.values_mut() {
+            agent.env.values_mut().for_each(|v| *v = HIDDEN.into());
+            if access == Access::ReadOnly {
+                agent.args.iter_mut().for_each(|v| *v = HIDDEN.into());
+            }
+        }
+        shown
+    }
+
+    /// Puts back the stored values a client sent unchanged as [`HIDDEN`].
+    /// A hidden variable that is not stored is dropped.
+    pub fn keep_hidden(mut self, stored: &Self) -> Self {
+        for (id, agent) in &mut self.agents {
+            let known = stored.agents.get(id);
+            agent.env.retain(|name, value| {
+                if value != HIDDEN {
+                    return true;
+                }
+                match known.and_then(|a| a.env.get(name)) {
+                    Some(real) => {
+                        value.clone_from(real);
+                        true
+                    }
+                    None => false,
+                }
+            });
+        }
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriterConfig {
     pub agent: AgentId,
@@ -87,5 +128,49 @@ impl Default for AgentSettings {
             env: BTreeMap::new(),
             extra_models: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_env(value: &str) -> Settings {
+        let agent = AgentSettings {
+            args: vec!["--key=abc".into()],
+            env: [("API_KEY".to_owned(), value.to_owned())].into(),
+            ..Default::default()
+        };
+        Settings {
+            agents: [(AgentId::new("claude"), agent)].into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn clients_never_see_secrets() {
+        for access in [Access::Full, Access::ReadOnly] {
+            let json = serde_json::to_string(&with_env("s3cret").for_client(access)).unwrap();
+            assert!(
+                json.contains("API_KEY") && !json.contains("s3cret"),
+                "{json}"
+            );
+            assert_eq!(json.contains("--key=abc"), access == Access::Full);
+        }
+    }
+
+    #[test]
+    fn saving_what_was_received_changes_nothing() {
+        let stored = with_env("s3cret");
+        let sent = stored.for_client(Access::Full);
+        assert_eq!(sent.keep_hidden(&stored), stored);
+    }
+
+    #[test]
+    fn new_values_win_and_unknown_hidden_ones_are_dropped() {
+        let stored = with_env("old");
+        assert_eq!(with_env("new").keep_hidden(&stored), with_env("new"));
+        let orphan = with_env(HIDDEN).keep_hidden(&Settings::default());
+        assert!(orphan.agents[&AgentId::new("claude")].env.is_empty());
     }
 }

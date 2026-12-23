@@ -80,6 +80,9 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 - The WebSocket upgrade and cookie-authenticated writes require an `Origin` equal to
   the `Host`, and `Host` must be a loopback name, an IP address or an allowed host
   name (DNS rebinding).
+- Read-only devices follow conversations and diffs. They cannot change anything, open a
+  terminal, or browse files, folders and devices.
+- Agent environment variables are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`
   unless they are images.

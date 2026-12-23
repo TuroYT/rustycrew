@@ -5,7 +5,7 @@
 //! ```
 //! use rustycrew_proto::rpc::{Rpc, TurnInterrupt};
 //! let call = TurnInterrupt { thread_id: "t1".into() }.into_call();
-//! assert!(call.mutates());
+//! assert!(call.needs_full_access());
 //! assert_eq!(call.name(), "turn_interrupt");
 //! ```
 
@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub trait Rpc: Serialize + Send + 'static {
     type Output: Serialize + DeserializeOwned + Send + 'static;
-    /// Refused for read-only devices.
-    const MUTATES: bool;
+    /// Refused for [`Access::ReadOnly`] devices.
+    const FULL_ACCESS: bool;
     fn into_call(self) -> Call;
 }
 
@@ -31,7 +31,7 @@ macro_rules! rpcs {
 
             impl Rpc for $name {
                 type Output = $out;
-                const MUTATES: bool = rpcs!(@mutates $access);
+                const FULL_ACCESS: bool = rpcs!(@full_access $access);
                 fn into_call(self) -> Call { Call::$name(self) }
             }
         )+
@@ -41,16 +41,20 @@ macro_rules! rpcs {
         pub enum Call { $($name($name)),+ }
 
         impl Call {
-            pub fn mutates(&self) -> bool {
-                match self { $(Self::$name(_) => <$name as Rpc>::MUTATES),+ }
+            /// Changes something, or reveals more of the machine than the conversations.
+            pub fn needs_full_access(&self) -> bool {
+                match self { $(Self::$name(_) => <$name as Rpc>::FULL_ACCESS),+ }
             }
             pub fn name(&self) -> String {
                 snake(match self { $(Self::$name(_) => stringify!($name)),+ })
             }
         }
     };
-    (@mutates read) => { false };
-    (@mutates write) => { true };
+    // Follows conversations.
+    (@full_access read) => { false };
+    // Changes nothing, but shows files or devices.
+    (@full_access private) => { true };
+    (@full_access write) => { true };
 }
 
 fn snake(name: &str) -> String {
@@ -70,7 +74,7 @@ rpcs! {
 
     // Projects
     /// Lists folders of the server to pick a project. `None` starts at the home folder.
-    read FoldersBrowse { path: Option<String> } -> FolderListing;
+    private FoldersBrowse { path: Option<String> } -> FolderListing;
     /// Registers an existing folder. Adding a known path returns the existing project.
     write ProjectAdd { path: String } -> Project;
     /// Creates a folder with `git init` and a first commit.
@@ -145,10 +149,10 @@ rpcs! {
     read PrRefresh { thread_id: ThreadId } -> Option<PullRequest>;
 
     // Files, relative to the thread's workspace
-    read FilesList { thread_id: ThreadId, path: String } -> Vec<DirEntry>;
+    private FilesList { thread_id: ThreadId, path: String } -> Vec<DirEntry>;
     /// Fuzzy file names for `@` mentions. `thread_id: None` needs `project_id`.
-    read FilesSearch { project_id: ProjectId, thread_id: Option<ThreadId>, query: String, limit: u32 } -> Vec<String>;
-    read FileRead { thread_id: ThreadId, path: String } -> FileContent;
+    private FilesSearch { project_id: ProjectId, thread_id: Option<ThreadId>, query: String, limit: u32 } -> Vec<String>;
+    private FileRead { thread_id: ThreadId, path: String } -> FileContent;
     /// Fails with `Conflict` when the file no longer matches `version`. `None` creates it.
     write FileWrite { thread_id: ThreadId, path: String, text: String, version: Option<String> } -> String;
 
@@ -179,12 +183,12 @@ rpcs! {
     write AgentsRefresh {} -> Vec<AgentInfo>;
     /// `utc_offset_minutes` is east-positive and sets where days begin.
     read UsageGet { since: Millis, utc_offset_minutes: i32 } -> UsageReport;
-    read DevicesList {} -> Vec<Device>;
+    private DevicesList {} -> Vec<Device>;
     write DeviceRevoke { id: DeviceId } -> ();
     /// `origin` is the address the new device will open, e.g. `http://192.168.1.4:4577`.
     write PairingCreate { origin: String, access: Access } -> Pairing;
     /// Addresses other devices may reach this server at.
-    read ServerAddresses {} -> Vec<String>;
+    private ServerAddresses {} -> Vec<String>;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +274,7 @@ mod tests {
         let json = serde_json::to_string(&frame).unwrap();
         assert!(json.contains(r#""method":"message_send""#), "{json}");
         assert_eq!(serde_json::from_str::<ClientFrame>(&json).unwrap(), frame);
-        assert!(frame.call.mutates());
+        assert!(frame.call.needs_full_access());
         assert_eq!(frame.call.name(), "message_send");
     }
 
@@ -278,7 +282,27 @@ mod tests {
     fn calls_without_fields_round_trip() {
         let json = serde_json::to_string(&Ping {}.into_call()).unwrap();
         assert_eq!(json, r#"{"method":"ping","params":{}}"#);
-        assert!(!serde_json::from_str::<Call>(&json).unwrap().mutates());
+        assert!(
+            !serde_json::from_str::<Call>(&json)
+                .unwrap()
+                .needs_full_access()
+        );
+    }
+
+    #[test]
+    fn read_only_devices_cannot_look_around_the_machine() {
+        let id = ThreadId::new("t");
+        let path = String::from(".env");
+        assert!(FoldersBrowse { path: None }.into_call().needs_full_access());
+        assert!(
+            FileRead {
+                thread_id: id.clone(),
+                path
+            }
+            .into_call()
+            .needs_full_access()
+        );
+        assert!(!ThreadSubscribe { id }.into_call().needs_full_access());
     }
 
     #[test]
