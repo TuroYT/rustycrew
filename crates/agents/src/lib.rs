@@ -1,0 +1,171 @@
+//! Drivers that run coding agents as child processes and translate their
+//! protocols into one stream of [`AgentEvent`]s.
+//!
+//! A driver knows nothing about threads, storage or clients. The server owns
+//! one [`Session`] per live thread, sends [`AgentCommand`]s and records events.
+
+pub mod acp;
+pub mod claude;
+pub mod codex;
+pub mod probe;
+mod process;
+
+use rustycrew_proto::*;
+use std::{collections::BTreeMap, path::PathBuf};
+use tokio::sync::mpsc;
+
+/// How to launch an agent.
+#[derive(Clone, Debug)]
+pub struct Launch {
+    pub driver: Driver,
+    /// Executable name or path.
+    pub command: String,
+    /// Added after the driver's own arguments.
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+/// RustyCrew's own MCP server, offered to the agent over streamable HTTP.
+#[derive(Clone, Debug)]
+pub struct McpEndpoint {
+    pub url: String,
+    pub bearer: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionSpec {
+    pub launch: Launch,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: PermissionMode,
+    pub plan: bool,
+    /// Native conversation id to continue.
+    pub resume: Option<String>,
+    /// With `resume`: branch the conversation instead of continuing it.
+    pub fork: bool,
+    pub mcp: Option<McpEndpoint>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PromptImage {
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Prompt {
+    pub text: String,
+    pub images: Vec<PromptImage>,
+}
+
+#[derive(Clone, Debug)]
+pub enum AgentCommand {
+    /// Starts a turn, or steers the running one when the driver supports it.
+    Prompt(Prompt),
+    /// Asks the agent to stop. `TurnEnded` follows with `Interrupted`.
+    Interrupt,
+    Respond {
+        request_id: String,
+        answer: RequestAnswer,
+    },
+    /// Applied live when possible, otherwise from the next prompt.
+    Configure {
+        model: Option<String>,
+        effort: Option<String>,
+        mode: PermissionMode,
+        plan: bool,
+    },
+    /// Ends the process politely, then kills it after a grace period.
+    Shutdown,
+}
+
+/// `key` is stable for the lifetime of the session and chosen by the driver.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AgentEvent {
+    /// The native conversation id. Sent again whenever it changes.
+    SessionReady {
+        native_id: String,
+    },
+    Models {
+        models: Vec<ModelInfo>,
+        current: Option<String>,
+    },
+    Commands {
+        commands: Vec<SlashCommand>,
+    },
+    /// Insert or replace a timeline row. The body carries the full text so far.
+    Item {
+        key: String,
+        parent: Option<String>,
+        body: ItemBody,
+    },
+    /// Append to the text of an assistant or reasoning row, or to a tool's output.
+    Append {
+        key: String,
+        text: String,
+    },
+    Request {
+        id: String,
+        item_key: Option<String>,
+        body: RequestBody,
+    },
+    /// The agent no longer waits for this answer.
+    RequestCancelled {
+        id: String,
+    },
+    Context(ContextUsage),
+    Limits {
+        limits: Vec<LimitWindow>,
+    },
+    /// The agent started working on its own, e.g. a background task finished.
+    TurnStarted,
+    TurnEnded {
+        status: TurnStatus,
+        error: Option<String>,
+        usage: Option<TokenUsage>,
+        model: Option<String>,
+    },
+    /// Always the last event. `error` is set unless the shutdown was requested.
+    Exited {
+        error: Option<String>,
+    },
+}
+
+/// A live agent process. Dropping it kills the process and its children.
+pub struct Session {
+    pub commands: mpsc::Sender<AgentCommand>,
+    pub events: mpsc::Receiver<AgentEvent>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AgentError {
+    #[error("{0} is not installed or not on PATH")]
+    NotFound(String),
+    #[error("could not start {command}: {source}")]
+    Spawn {
+        command: String,
+        source: std::io::Error,
+    },
+    #[error("{0}")]
+    Protocol(String),
+}
+
+/// Starts the process and its protocol. Returns once the process is spawned;
+/// handshake failures arrive as [`AgentEvent::Exited`].
+pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
+    match spec.launch.driver {
+        Driver::Claude => claude::start(spec).await,
+        Driver::Codex => codex::start(spec).await,
+        Driver::Acp => acp::start(spec).await,
+    }
+}
+
+/// What each driver supports.
+pub fn capabilities(driver: Driver) -> Capabilities {
+    match driver {
+        Driver::Claude => claude::capabilities(),
+        Driver::Codex => codex::capabilities(),
+        Driver::Acp => acp::capabilities(),
+    }
+}
