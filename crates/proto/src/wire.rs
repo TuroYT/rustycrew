@@ -50,7 +50,7 @@ impl std::error::Error for RpcError {}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerFrame {
-    /// Always the first frame.
+    /// Always the first frame. Sent again after [`Self::Lagged`]: replace the shell state with it.
     Hello(Box<Hello>),
     Reply {
         id: u64,

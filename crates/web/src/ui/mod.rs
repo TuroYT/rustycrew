@@ -1,0 +1,200 @@
+//! Building blocks shared by every screen.
+
+pub mod button;
+pub mod confirm;
+pub mod dialog;
+pub mod field;
+pub mod float;
+pub mod icon;
+pub mod menu;
+pub mod select;
+pub mod splitter;
+pub mod status;
+pub mod toast;
+pub mod tooltip;
+
+pub use button::{Button, IconButton, Kind};
+pub use confirm::{Choice, Question};
+pub use dialog::Dialog;
+pub use field::{Segmented, Switch, TextField};
+pub use icon::{Glyph, Icon};
+pub use menu::{MenuButton, MenuEntry, MenuRequest};
+pub use select::{Select, SelectOption};
+pub use splitter::{Axis, Splitter};
+pub use status::StatusMark;
+
+use float::Anchor;
+use leptos::prelude::*;
+use rustycrew_proto::{ProjectId, TerminalId, ThreadId};
+use wasm_bindgen::{JsCast, JsValue};
+
+/// Dialogs any part of the app can open, one at a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Overlay {
+    Palette,
+    AddProject,
+    ProjectActions(ProjectId),
+}
+
+/// The sidebar entry whose name is being edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Renaming {
+    Thread(ThreadId),
+    Project(ProjectId),
+}
+
+/// State of the interface that belongs to no screen in particular.
+#[derive(Clone, Copy)]
+pub struct Ui {
+    pub toasts: toast::Toasts,
+    pub overlay: RwSignal<Option<Overlay>>,
+    /// The context menu.
+    pub menu: RwSignal<Option<MenuRequest>>,
+    pub question: RwSignal<Option<confirm::Asked>>,
+    /// On a small screen, whether the sidebar covers everything.
+    pub nav_open: RwSignal<bool>,
+    pub renaming: RwSignal<Option<Renaming>>,
+    /// Terminal to show in the drawer or the panel.
+    pub terminal: RwSignal<Option<TerminalId>>,
+    /// Thread marked unread by hand while it was open.
+    pub kept_unread: RwSignal<Option<ThreadId>>,
+}
+
+impl Ui {
+    pub fn new() -> Self {
+        Self {
+            toasts: toast::Toasts::new(),
+            overlay: RwSignal::new(None),
+            menu: RwSignal::new(None),
+            question: RwSignal::new(None),
+            nav_open: RwSignal::new(false),
+            renaming: RwSignal::new(None),
+            terminal: RwSignal::new(None),
+            kept_unread: RwSignal::new(None),
+        }
+    }
+
+    pub fn show(&self, overlay: Overlay) {
+        self.overlay.set(Some(overlay));
+    }
+
+    pub fn close_overlay(&self) {
+        self.overlay.set(None);
+    }
+
+    /// Opens a context menu for a `contextmenu` event, at the pointer, or at the
+    /// element when it came from the keyboard. Not for use inside a dialog: put a
+    /// [`MenuButton`] there.
+    pub fn context_menu(&self, event: &web_sys::MouseEvent, entries: Vec<MenuEntry>) {
+        event.prevent_default();
+        event.stop_propagation();
+        let from_keyboard = event.client_x() == 0 && event.client_y() == 0;
+        let anchor = if from_keyboard {
+            document().active_element().map(|e| Anchor::of(&e))
+        } else {
+            None
+        };
+        let point = Anchor::point(event.client_x().into(), event.client_y().into());
+        self.menu.set(Some(MenuRequest {
+            anchor: anchor.unwrap_or(point),
+            entries,
+        }));
+    }
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Everything that floats above the page. Mounted once by the root component.
+#[component]
+pub fn Hosts() -> impl IntoView {
+    let ui = crate::app::use_app().ui;
+    view! {
+        {move || ui.overlay.get().map(|overlay| match overlay {
+            Overlay::Palette => view! { <crate::palette::Palette/> }.into_any(),
+            Overlay::AddProject => view! { <crate::sidebar::add_project::AddProject/> }.into_any(),
+            Overlay::ProjectActions(id) => {
+                view! { <crate::sidebar::project_actions::ProjectActions id/> }.into_any()
+            }
+        })}
+        <confirm::QuestionHost/>
+        <menu::MenuHost/>
+        <toast::ToastHost/>
+        <tooltip::TooltipHost/>
+    }
+}
+
+/// The element that has the focus, to give it back later.
+pub fn focused() -> Option<web_sys::HtmlElement> {
+    document().active_element()?.dyn_into().ok()
+}
+
+/// Gives the focus back to an element that may have left the page.
+pub fn refocus(element: Option<&web_sys::HtmlElement>) {
+    if let Some(element) = element.filter(|element| element.is_connected()) {
+        let _ = element.focus();
+    }
+}
+
+/// Copies text and says so. Works without HTTPS too, unlike the browser's clipboard API.
+pub fn copy(app: crate::app::App, text: String, what: &'static str) {
+    leptos::task::spawn_local(async move {
+        if write_clipboard(&text).await {
+            app.ui.toasts.info(format!("{what} copied"));
+        } else {
+            app.ui
+                .toasts
+                .error("The browser refused to copy.".to_owned());
+        }
+    });
+}
+
+async fn write_clipboard(text: &str) -> bool {
+    let navigator = window().navigator();
+    let has_api = js_sys::Reflect::get(&navigator, &JsValue::from_str("clipboard"))
+        .is_ok_and(|clipboard| !clipboard.is_undefined());
+    if has_api {
+        let written = navigator.clipboard().write_text(text);
+        if wasm_bindgen_futures::JsFuture::from(written).await.is_ok() {
+            return true;
+        }
+    }
+    copy_through_selection(text).unwrap_or(false)
+}
+
+fn copy_through_selection(text: &str) -> Option<bool> {
+    let before = focused();
+    // Inside an open dialog the rest of the page cannot be selected.
+    let host = document()
+        .query_selector("dialog:modal")
+        .ok()
+        .flatten()
+        .or_else(|| document().body().map(Into::into))?;
+    let area: web_sys::HtmlTextAreaElement = document()
+        .create_element("textarea")
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    area.set_value(text);
+    area.set_class_name("offscreen");
+    host.append_child(&area).ok()?;
+    area.select();
+    let copied = document()
+        .dyn_into::<web_sys::HtmlDocument>()
+        .ok()?
+        .exec_command("copy")
+        .unwrap_or(false);
+    area.remove();
+    refocus(before.as_ref());
+    Some(copied)
+}
+
+/// A number no other element of the page uses, to build ids.
+pub fn unique() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}

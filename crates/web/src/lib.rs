@@ -1,0 +1,37 @@
+//! The RustyCrew web client. See `docs/WEB.md`.
+//!
+//! A library, so that its logic can be tested on the host; `main.rs` mounts it.
+
+pub mod app;
+pub mod clock;
+pub mod commands;
+pub mod composer;
+mod connection;
+#[cfg(debug_assertions)]
+mod demo;
+pub mod fuzzy;
+pub mod highlight;
+pub mod keys;
+pub mod layout;
+pub mod net;
+mod new_thread;
+pub mod notify;
+mod pairing;
+mod palette;
+pub mod panel;
+pub mod prefs;
+pub mod router;
+mod schedules;
+pub mod settings;
+mod sidebar;
+pub mod state;
+pub mod thread;
+pub mod thread_actions;
+pub mod ui;
+mod usage;
+
+/// Takes over the page.
+pub fn mount() {
+    console_error_panic_hook::set_once();
+    leptos::mount::mount_to_body(app::Root);
+}

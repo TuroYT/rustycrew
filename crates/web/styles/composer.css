@@ -1,0 +1,18 @@
+/* src/composer and src/new_thread.rs */
+
+.composer {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  width: min(800px, 100%);
+  margin: 0 auto;
+  padding: 8px 20px calc(16px + env(safe-area-inset-bottom));
+}
+.composer-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.composer-bar > .select {
+  margin-inline-end: auto;
+}

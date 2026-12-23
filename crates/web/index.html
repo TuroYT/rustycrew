@@ -4,10 +4,35 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>RustyCrew</title>
-    <link data-trunk rel="rust" data-wasm-opt="s" />
+    <meta name="theme-color" content="#f3f6f5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101716" media="(prefers-color-scheme: dark)" />
+    <script>
+      // The only script of the page: the theme must be known before the first paint.
+      // Same key and values as src/prefs.rs.
+      try {
+        const theme = JSON.parse(localStorage.getItem("rustycrew.prefs")).theme;
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link data-trunk rel="rust" data-bin="rustycrew-web" data-wasm-opt="s" />
     <link data-trunk rel="css" href="styles/tokens.css" />
     <link data-trunk rel="css" href="styles/base.css" />
+    <link data-trunk rel="css" href="styles/ui.css" />
+    <link data-trunk rel="css" href="styles/layout.css" />
+    <link data-trunk rel="css" href="styles/sidebar.css" />
+    <link data-trunk rel="css" href="styles/thread.css" />
+    <link data-trunk rel="css" href="styles/composer.css" />
+    <link data-trunk rel="css" href="styles/diff.css" />
+    <link data-trunk rel="css" href="styles/files.css" />
+    <link data-trunk rel="css" href="styles/terminal.css" />
+    <link data-trunk rel="css" href="styles/git.css" />
+    <link data-trunk rel="css" href="styles/settings.css" />
+    <link data-trunk rel="css" href="styles/usage.css" />
+    <link data-trunk rel="css" href="styles/schedules.css" />
     <link data-trunk rel="copy-dir" href="public/fonts" />
+    <link data-trunk rel="copy-file" href="public/icon.svg" />
   </head>
   <body></body>
 </html>

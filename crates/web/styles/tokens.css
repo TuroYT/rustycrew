@@ -1,1 +1,111 @@
+/* Roles from DESIGN.md. Components use these and never a raw colour. */
 
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/fonts/schibsted-grotesk-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/fonts/schibsted-grotesk-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/fonts/schibsted-grotesk-latin-wght-italic.woff2") format("woff2");
+  font-weight: 400 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Commit Mono";
+  src: url("/fonts/commit-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Commit Mono";
+  src: url("/fonts/commit-mono-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Colour */
+  --bg: light-dark(#f3f6f5, #101716);
+  --surface: light-dark(#ffffff, #172120);
+  --sunken: light-dark(#e8edec, #0b100f);
+  --line: light-dark(#d3dbd9, #283533);
+  --ink: light-dark(#12211f, #e3ebe9);
+  --ink-2: light-dark(#4b5d5a, #9fb0ad);
+  --accent: light-dark(#0b6b66, #5cc4ba);
+  /* Waiting for the user, and nothing else. */
+  --attention: light-dark(#a8401c, #f0895f);
+  --ok: light-dark(#2f6b3a, #7cc48a);
+  --bad: light-dark(#a3243b, #f08a9b);
+
+  /* Derived */
+  --hover: color-mix(in srgb, var(--ink) 7%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 16%, transparent);
+  --ok-tint: color-mix(in srgb, var(--ok) 13%, transparent);
+  --bad-tint: color-mix(in srgb, var(--bad) 12%, transparent);
+  --backdrop: light-dark(rgb(18 33 31 / 0.28), rgb(0 0 0 / 0.55));
+  --shadow: 0 1px 2px light-dark(rgb(18 33 31 / 0.08), rgb(0 0 0 / 0.4)),
+    0 8px 28px light-dark(rgb(18 33 31 / 0.16), rgb(0 0 0 / 0.5));
+
+  /* Syntax */
+  --syntax-keyword: light-dark(#7a3e8c, #cfa3de);
+  --syntax-string: light-dark(#3b6a1e, #a6cc84);
+  --syntax-number: light-dark(#8a5200, #deb06c);
+  --syntax-comment: var(--ink-2);
+  --syntax-function: light-dark(#1d5c9c, #8cbcf0);
+  --syntax-type: light-dark(#0b6b66, #5cc4ba);
+
+  /* Type */
+  --sans: "Schibsted Grotesk", system-ui, sans-serif;
+  --mono: "Commit Mono", ui-monospace, monospace;
+  --text-small: 0.75rem; /* 12px */
+  --text-code: 0.78125rem; /* 12.5px */
+  --text-ui: 0.84375rem; /* 13.5px */
+  --text-prose: 0.9375rem; /* 15px */
+  --text-title: 1.25rem; /* 20px */
+
+  /* Shape */
+  --radius: 4px;
+  --radius-layer: 8px;
+  --control: 30px; /* Height of buttons, fields and rows. 44px on touch, see base.css. */
+  --bar: 44px; /* Height of the bars at the top of each column. */
+
+  /* Motion */
+  --fast: 120ms ease-out;
+  --slow: 180ms ease-out;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control: 44px;
+    --bar: 52px;
+  }
+}
+
+.syntax-keyword { color: var(--syntax-keyword); }
+.syntax-string { color: var(--syntax-string); }
+.syntax-number { color: var(--syntax-number); }
+.syntax-comment { color: var(--syntax-comment); }
+.syntax-function { color: var(--syntax-function); }
+.syntax-type { color: var(--syntax-type); }

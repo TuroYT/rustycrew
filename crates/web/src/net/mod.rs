@@ -1,0 +1,516 @@
+//! The connection to the server: one WebSocket, typed calls, reconnection.
+//!
+//! ```ignore
+//! let project = app.net.call(ProjectAdd { path }).await?;
+//! ```
+
+mod backoff;
+pub mod http;
+
+use crate::app::App;
+use crate::clock::{document_visible, now};
+use crate::router::Route;
+use crate::state::put;
+use futures_channel::{mpsc, oneshot};
+use futures_util::future::{Either, select};
+use futures_util::{FutureExt, Stream, StreamExt};
+use gloo_net::websocket::{Message, futures::WebSocket};
+use gloo_timers::future::TimeoutFuture;
+use http::SessionError;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use rustycrew_proto::rpc::{Ping, Rpc};
+use rustycrew_proto::*;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// Silence after which the server is asked for a sign of life.
+const QUIET_MS: i64 = 20_000;
+/// Time it has to answer.
+const PROBE_MS: i64 = 8_000;
+const HELLO_MS: u32 = 10_000;
+/// A connection that lasted this long was healthy: the next wait is short again.
+const HEALTHY_MS: i64 = 10_000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Connection {
+    /// Reaching the server for the first time.
+    Connecting,
+    Live,
+    /// Lost, or never reached. The next attempt starts at `retry_at`.
+    Waiting {
+        retry_at: Millis,
+    },
+    /// Lost, and trying again right now.
+    Retrying,
+    /// The browser has no network.
+    Offline,
+    /// This device has no session: show the pairing screen.
+    Unpaired,
+    /// The page and the server speak different versions.
+    Incompatible {
+        server: u32,
+    },
+}
+
+type Reply = Result<serde_json::Value, RpcError>;
+type Waiter = Box<dyn FnOnce(Reply)>;
+
+#[derive(Default)]
+enum Transport {
+    #[default]
+    None,
+    Socket(web_sys::WebSocket),
+    #[cfg(debug_assertions)]
+    Demo(Rc<dyn Fn(rpc::Call, Waiter)>),
+}
+
+struct Inner {
+    transport: RefCell<Transport>,
+    pending: RefCell<HashMap<u64, Waiter>>,
+    last_id: Cell<u64>,
+    wake: mpsc::UnboundedSender<()>,
+}
+
+/// `Copy`, like everything reachable from [`App`].
+#[derive(Clone, Copy)]
+pub struct Net {
+    pub status: RwSignal<Connection>,
+    access: StoredValue<Access>,
+    inner: StoredValue<Rc<Inner>, LocalStorage>,
+}
+
+fn not_connected() -> RpcError {
+    RpcError::new(
+        ErrorCode::External,
+        "Not connected to the server. Try again once the connection is back.",
+    )
+}
+
+fn dropped() -> RpcError {
+    RpcError::new(
+        ErrorCode::External,
+        "The connection dropped before the server answered. Check whether it was done before trying again.",
+    )
+}
+
+fn unreadable() -> RpcError {
+    RpcError::new(
+        ErrorCode::Internal,
+        "The server sent an answer this page does not understand. Reload the page.",
+    )
+}
+
+/// Reads a reply as the call's output.
+fn decode<R: Rpc>(reply: Reply) -> Result<R::Output, RpcError> {
+    serde_json::from_value(reply?).map_err(|_| unreadable())
+}
+
+impl Net {
+    pub fn new() -> (Self, mpsc::UnboundedReceiver<()>) {
+        let (wake, woken) = mpsc::unbounded();
+        let net = Self {
+            status: RwSignal::new(Connection::Connecting),
+            access: StoredValue::new(Access::Full),
+            inner: StoredValue::new_local(Rc::new(Inner {
+                transport: RefCell::default(),
+                pending: RefCell::default(),
+                last_id: Cell::new(0),
+                wake,
+            })),
+        };
+        (net, woken)
+    }
+
+    fn inner(&self) -> Rc<Inner> {
+        self.inner.get_value()
+    }
+
+    /// Whether calls can be sent now. Not tracked; read [`Net::status`] in views.
+    pub fn is_live(&self) -> bool {
+        self.status
+            .try_with_untracked(|status| *status == Connection::Live)
+            .unwrap_or(false)
+    }
+
+    fn is_unpaired(&self) -> bool {
+        self.status
+            .with_untracked(|status| *status == Connection::Unpaired)
+    }
+
+    /// Asks the server for something. The call is sent at once, awaited or not.
+    ///
+    /// Fails with a readable error when the connection is down or drops meanwhile, and
+    /// when a read-only device calls something that needs full access.
+    pub fn call<R: Rpc>(
+        &self,
+        call: R,
+    ) -> impl Future<Output = Result<R::Output, RpcError>> + use<R> {
+        let (tx, rx) = oneshot::channel();
+        self.call_then(call, move |reply| {
+            // The caller may have been unmounted.
+            let _ = tx.send(reply);
+        });
+        async move { rx.await.unwrap_or_else(|_| Err(dropped())) }
+    }
+
+    /// Same as [`Net::call`], but `then` runs before the next frame is read. Needed
+    /// where a reply must be applied before the changes that follow it.
+    pub fn call_then<R: Rpc>(
+        &self,
+        call: R,
+        then: impl FnOnce(Result<R::Output, RpcError>) + 'static,
+    ) {
+        if R::FULL_ACCESS && self.access.get_value() == Access::ReadOnly {
+            let message = "This device is read-only. Pair it again with full access to do that.";
+            return then(Err(RpcError::new(ErrorCode::Forbidden, message)));
+        }
+        self.send(
+            call.into_call(),
+            Box::new(move |reply| then(decode::<R>(reply))),
+        );
+    }
+
+    fn send(&self, call: rpc::Call, waiter: Waiter) {
+        let inner = self.inner();
+        let socket = match &*inner.transport.borrow() {
+            Transport::Socket(socket) => socket.clone(),
+            Transport::None => return waiter(Err(not_connected())),
+            #[cfg(debug_assertions)]
+            Transport::Demo(answer) => return answer(call, waiter),
+        };
+        let id = inner.last_id.get() + 1;
+        inner.last_id.set(id);
+        let sent = serde_json::to_string(&ClientFrame { id, call })
+            .ok()
+            .is_some_and(|text| socket.send_with_str(&text).is_ok());
+        if sent {
+            inner.pending.borrow_mut().insert(id, waiter);
+        } else {
+            waiter(Err(not_connected()));
+        }
+    }
+
+    fn settle(&self, id: u64, outcome: Outcome) {
+        // Taken out before it runs, since it may send another call.
+        let waiter = self.inner().pending.borrow_mut().remove(&id);
+        if let Some(waiter) = waiter {
+            waiter(match outcome {
+                Outcome::Ok(value) => Ok(value),
+                Outcome::Err(error) => Err(error),
+            });
+        }
+    }
+
+    /// Forgets the socket and fails every call still waiting.
+    fn hang_up(&self, next: Connection) {
+        let inner = self.inner();
+        if let Transport::Socket(socket) = inner.transport.take() {
+            let _ = socket.close();
+        }
+        put(&self.status, next);
+        let pending = std::mem::take(&mut *inner.pending.borrow_mut());
+        for waiter in pending.into_values() {
+            waiter(Err(dropped()));
+        }
+    }
+
+    /// Tries again now: a button, the network coming back, the page becoming visible.
+    pub fn wake(&self) {
+        let _ = self.inner().wake.unbounded_send(());
+    }
+
+    /// Pairs this browser, then connects.
+    pub async fn pair(&self, code: &str) -> Result<(), RpcError> {
+        http::pair(code).await?;
+        self.wake();
+        Ok(())
+    }
+
+    /// Forgets this browser's session. The pairing screen follows.
+    pub async fn log_out(&self) -> Result<(), RpcError> {
+        http::logout().await?;
+        self.hang_up(Connection::Unpaired);
+        Ok(())
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn start_demo(&self, answer: impl Fn(rpc::Call, Waiter) + 'static) {
+        self.inner()
+            .transport
+            .replace(Transport::Demo(Rc::new(answer)));
+        self.status.set(Connection::Live);
+    }
+}
+
+/// Connects, and stays connected until the page closes.
+pub fn start(app: App, woken: mpsc::UnboundedReceiver<()>) {
+    let net = app.net;
+    window_event_listener(leptos::ev::online, move |_| net.wake());
+    window_event_listener(leptos::ev::offline, move |_| net.wake());
+    document_visible(move || net.wake());
+    spawn_local(stay_connected(app, woken));
+}
+
+/// Why a connection ended.
+enum End {
+    Unpaired,
+    Incompatible(u32),
+    /// Could not connect, or lost it after `lived` milliseconds.
+    Lost {
+        lived: i64,
+    },
+}
+
+async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
+    let net = app.net;
+    let mut attempt = 0;
+    loop {
+        match connect(app, &mut woken).await {
+            End::Incompatible(server) => {
+                net.hang_up(Connection::Incompatible { server });
+                woken.next().await;
+            }
+            End::Unpaired => {
+                net.hang_up(Connection::Unpaired);
+                // `online` and `visible` wake us too. Asking the server again is harmless.
+                woken.next().await;
+                attempt = 0;
+            }
+            End::Lost { lived } => {
+                attempt = if lived >= HEALTHY_MS { 0 } else { attempt + 1 };
+                let wait = backoff::delay_ms(attempt, js_sys::Math::random());
+                net.hang_up(if window().navigator().on_line() {
+                    Connection::Waiting {
+                        retry_at: now() + wait as Millis,
+                    }
+                } else {
+                    Connection::Offline
+                });
+                select(TimeoutFuture::new(wait as u32), woken.next()).await;
+                net.status.set(Connection::Retrying);
+            }
+        }
+        // One wake-up is enough for however many arrived.
+        while woken.next().now_or_never().flatten().is_some() {}
+    }
+}
+
+async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
+    let net = app.net;
+    match http::session().await {
+        Err(SessionError::Unpaired) => return End::Unpaired,
+        Err(SessionError::Unreachable) => return End::Lost { lived: 0 },
+        Ok(session) if session.protocol != PROTOCOL_VERSION => {
+            return End::Incompatible(session.protocol);
+        }
+        Ok(_) => {}
+    }
+    let Some((socket, mut frames)) = open_socket() else {
+        return End::Lost { lived: 0 };
+    };
+    let hello = select(frames.next(), TimeoutFuture::new(HELLO_MS)).await;
+    let Either::Left((Some(ServerFrame::Hello(hello)), _)) = hello else {
+        let _ = socket.close();
+        return End::Lost { lived: 0 };
+    };
+    if hello.protocol != PROTOCOL_VERSION {
+        let _ = socket.close();
+        return End::Incompatible(hello.protocol);
+    }
+    net.inner().transport.replace(Transport::Socket(socket));
+    greet(app, *hello);
+    pump(app, &mut frames, woken).await
+}
+
+/// Applies a `Hello`, the first one or one after a lag, and subscribes again to what is
+/// on screen.
+pub fn greet(app: App, hello: Hello) {
+    let previous = app
+        .shell
+        .server
+        .with_untracked(|server| server.as_ref().map(|s| s.version.clone()));
+    if previous.is_some_and(|version| version != hello.server_version) {
+        app.ui.toasts.updated(&hello.server_version);
+    }
+    app.net.access.set_value(hello.access);
+    app.shell.hello(hello);
+    app.net.status.set(Connection::Live);
+    app.open.resume();
+    app.terminals.resume();
+}
+
+fn open_socket() -> Option<(web_sys::WebSocket, impl Stream<Item = ServerFrame> + Unpin)> {
+    let location = location();
+    let scheme = match location.protocol().ok()?.as_str() {
+        "https:" => "wss",
+        _ => "ws",
+    };
+    let url = format!("{scheme}://{}/ws", location.host().ok()?);
+    let socket = web_sys::WebSocket::new(&url).ok()?;
+    let stream = WebSocket::try_from(socket.clone()).ok()?;
+    // Ends at the first error or close. A frame we cannot read is treated as an end
+    // too: carrying on would leave the screen silently out of date.
+    let frames = stream
+        .map(|message| match message {
+            Ok(Message::Text(text)) => match serde_json::from_str(&text) {
+                Ok(frame) => Some(frame),
+                Err(error) => {
+                    leptos::logging::error!("unreadable frame: {error}");
+                    None
+                }
+            },
+            _ => None,
+        })
+        .take_while(|frame| std::future::ready(frame.is_some()))
+        .filter_map(std::future::ready);
+    Some((socket, frames))
+}
+
+/// Reads frames until the connection ends, probing it when it is silent.
+async fn pump(
+    app: App,
+    frames: &mut (impl Stream<Item = ServerFrame> + Unpin),
+    woken: &mut mpsc::UnboundedReceiver<()>,
+) -> End {
+    let started = now();
+    let lost = || End::Lost {
+        lived: now() - started,
+    };
+    let mut probing = false;
+    let mut due = started + QUIET_MS;
+    loop {
+        let wait = (due - now()).clamp(0, QUIET_MS) as u32;
+        let interruption = select(TimeoutFuture::new(wait), woken.next());
+        match select(frames.next(), interruption).await {
+            // `log_out` hangs up from outside this loop.
+            Either::Left((None, _)) if app.net.is_unpaired() => return End::Unpaired,
+            Either::Left((None, _)) => return lost(),
+            Either::Left((Some(frame), _)) => {
+                probing = false;
+                due = now() + QUIET_MS;
+                receive(app, frame);
+            }
+            Either::Right((Either::Left(_), _)) if probing => return lost(),
+            // Silence, or the page came back after a sleep: is anyone there?
+            Either::Right(_) => {
+                probing = true;
+                due = now() + PROBE_MS;
+                app.net.call_then(Ping {}, |_| {});
+            }
+        }
+    }
+}
+
+/// Applies one frame.
+pub fn receive(app: App, frame: ServerFrame) {
+    match frame {
+        ServerFrame::Reply { id, outcome } => app.net.settle(id, outcome),
+        ServerFrame::Shell { change } => {
+            let gone = match &change {
+                ShellChange::ThreadRemoved { id } => Some(id.clone()),
+                _ => None,
+            };
+            app.shell.apply(change);
+            if gone.is_some() && app.router.thread_untracked() == gone {
+                app.router.replace(Route::New { project: None });
+            }
+        }
+        ServerFrame::Thread {
+            thread_id,
+            seq,
+            change,
+        } => app.open.change(&thread_id, seq, change),
+        ServerFrame::Terminal { terminal_id, event } => app.terminals.event(&terminal_id, event),
+        // We missed frames, but no reply. Another `Hello` follows, which starts afresh.
+        ServerFrame::Lagged => {}
+        ServerFrame::Hello(hello) => greet(app, *hello),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustycrew_proto::rpc::{GitDraftMessage, TurnInterrupt};
+    use std::rc::Rc;
+
+    type Slot<T> = Rc<RefCell<Option<Result<T, RpcError>>>>;
+
+    fn capture<R: Rpc>(net: Net, call: R) -> Slot<R::Output> {
+        let slot = Rc::new(RefCell::new(None));
+        let filled = slot.clone();
+        net.call_then(call, move |reply| {
+            filled.replace(Some(reply));
+        });
+        slot
+    }
+
+    fn with_net(test: impl FnOnce(Net)) {
+        Owner::new().with(|| test(Net::new().0));
+    }
+
+    #[test]
+    fn calls_without_a_connection_fail_at_once() {
+        with_net(|net| {
+            let reply = capture(net, Ping {});
+            assert_eq!(reply.take(), Some(Err(not_connected())));
+        });
+    }
+
+    #[test]
+    fn read_only_devices_are_refused_before_asking_the_server() {
+        with_net(|net| {
+            net.access.set_value(Access::ReadOnly);
+            let call = TurnInterrupt {
+                thread_id: "t".into(),
+            };
+            let reply = capture(net, call).take().unwrap().unwrap_err();
+            assert_eq!(reply.code, ErrorCode::Forbidden);
+        });
+    }
+
+    #[test]
+    fn hanging_up_fails_every_waiting_call_after_the_status_changed() {
+        with_net(|net| {
+            net.status.set(Connection::Live);
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            for id in 1..=2 {
+                let seen = seen.clone();
+                net.inner().pending.borrow_mut().insert(
+                    id,
+                    Box::new(move |reply| {
+                        seen.borrow_mut().push((net.is_live(), reply.unwrap_err()));
+                    }),
+                );
+            }
+            net.hang_up(Connection::Retrying);
+            assert_eq!(*seen.borrow(), [(false, dropped()), (false, dropped())]);
+            assert!(net.inner().pending.borrow().is_empty());
+            net.settle(1, Outcome::Ok(serde_json::Value::Null));
+        });
+    }
+
+    #[test]
+    fn a_reply_may_send_another_call() {
+        with_net(|net| {
+            let again = Rc::new(Cell::new(false));
+            let called = again.clone();
+            net.inner().pending.borrow_mut().insert(
+                1,
+                Box::new(move |_| net.call_then(Ping {}, move |_| called.set(true))),
+            );
+            net.settle(1, Outcome::Ok(serde_json::Value::Null));
+            assert!(again.get());
+        });
+    }
+
+    #[test]
+    fn replies_of_another_shape_are_an_error_not_a_panic() {
+        let ok = decode::<GitDraftMessage>(Ok(serde_json::json!("fix: x")));
+        assert_eq!(ok, Ok("fix: x".to_owned()));
+        let bad = decode::<GitDraftMessage>(Ok(serde_json::json!({ "a": 1 })));
+        assert_eq!(bad, Err(unreadable()));
+        assert_eq!(decode::<Ping>(Ok(serde_json::Value::Null)), Ok(()));
+    }
+}

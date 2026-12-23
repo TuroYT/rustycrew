@@ -1,0 +1,59 @@
+/* src/settings */
+
+.settings {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.settings-nav {
+  flex: none;
+  display: grid;
+  align-content: start;
+  width: 168px;
+  padding: 16px 8px;
+  overflow-y: auto;
+}
+.settings-nav a {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 10px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.settings-nav a:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.settings-nav a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 700;
+}
+.settings-body {
+  flex: 1;
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  justify-items: start;
+  min-width: 0;
+  max-width: 760px;
+  padding: 20px;
+  overflow-y: auto;
+}
+.settings-body > h2 {
+  font-size: var(--text-title);
+}
+@media (max-width: 899px) {
+  .settings {
+    flex-direction: column;
+  }
+  .settings-nav {
+    display: flex;
+    width: auto;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+}

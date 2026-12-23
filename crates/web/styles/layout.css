@@ -1,0 +1,206 @@
+/* The frame around every screen. See src/layout.rs. */
+
+.app {
+  position: relative;
+  display: flex;
+  height: var(--app-height, 100dvh);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.main {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 340px;
+  background: var(--surface);
+}
+
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--bar);
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+/* A button before the title brings its own room. */
+.topbar:has(> .icon-button, > .only-wide) {
+  padding-inline-start: 8px;
+}
+.topbar-title {
+  flex: 0 1 auto;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-subtitle {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.panel {
+  flex: 0 1 var(--panel-width);
+  display: flex;
+  flex-direction: column;
+  min-width: 320px;
+  background: var(--surface);
+}
+.panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--bar);
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: color var(--fast);
+}
+.tab:hover {
+  color: var(--ink);
+}
+.tab[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 550;
+  box-shadow: inset 0 -2px var(--ink);
+}
+.tab:focus-visible {
+  outline-offset: -3px;
+}
+.panel-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.drawer {
+  flex: none;
+  max-height: 70%;
+  overflow: hidden;
+  background: var(--sunken);
+}
+
+/* Connection */
+
+.banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 2px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+.banner .button {
+  margin-inline-start: auto;
+  font-weight: 550;
+}
+
+.splash {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  justify-items: start;
+  width: min(460px, 100%);
+  height: 100dvh;
+  margin: 0 auto;
+  padding: min(22vh, 200px) 20px 40px;
+  overflow: auto;
+}
+.splash h1 {
+  font-size: var(--text-title);
+  line-height: 1.25;
+}
+.splash p {
+  color: var(--ink-2);
+}
+.command {
+  max-width: 100%;
+  padding: 7px 11px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  user-select: all;
+}
+.pairing {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  width: 100%;
+  padding-top: 10px;
+}
+.pairing .field {
+  width: 100%;
+}
+
+/* A screen with little to show. */
+.empty {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 32px 20px;
+  color: var(--ink-2);
+}
+
+@media (max-width: 899px) {
+  .app > .panel {
+    position: absolute;
+    inset: env(safe-area-inset-top) 0 0 calc(var(--sidebar-width) + 1px);
+    z-index: 2;
+  }
+  .app.sidebar-closed > .panel {
+    left: 0;
+  }
+  /* The one between the conversation and the panel. */
+  .main + .splitter {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .app > .panel {
+    left: 0;
+  }
+  .main {
+    min-width: 0;
+  }
+  .topbar {
+    padding-inline-start: 4px;
+  }
+  .topbar-subtitle {
+    display: none;
+  }
+  .nav-open > .main,
+  .nav-open > .panel {
+    display: none;
+  }
+}

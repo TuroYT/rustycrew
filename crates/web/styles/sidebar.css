@@ -1,0 +1,333 @@
+/* src/sidebar */
+
+.sidebar {
+  flex: 0 0 var(--sidebar-width);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+.sidebar-closed > .sidebar,
+.sidebar-closed > .sidebar + .splitter {
+  display: none;
+}
+
+.sidebar-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--bar);
+  padding: 0 8px 0 16px;
+}
+.wordmark {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  margin-inline-end: auto;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+.sidebar-tools {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 2px 8px 8px 12px;
+}
+
+.threads {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.section {
+  padding-top: 10px;
+}
+.section-title {
+  padding: 4px 8px;
+  font-weight: 550;
+  color: var(--ink-2);
+}
+.section-needs-you .section-title {
+  color: var(--ink);
+  font-weight: 700;
+}
+.section-empty {
+  padding: 2px 8px 4px 28px;
+  color: var(--ink-2);
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+  transition: background-color var(--fast);
+}
+.row:hover,
+.row:focus-within {
+  background: var(--hover);
+}
+.row.current {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.row-link {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--control);
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  text-decoration: none;
+}
+.row-link:focus-visible {
+  outline-offset: -2px;
+}
+.row-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.row-title,
+.row-context {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-context {
+  display: flex;
+  gap: 8px;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+.row-wants {
+  color: var(--ink);
+  font-weight: 550;
+}
+.row-link.unread .row-title,
+.row.current .row-title {
+  font-weight: 550;
+}
+.row-time {
+  flex: none;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.row-heading .row-title {
+  font-weight: 700;
+}
+.chevron {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  width: 10px;
+  color: var(--ink-2);
+  transition: transform var(--fast);
+}
+.chevron .icon {
+  width: 12px;
+  height: 12px;
+}
+[aria-expanded="true"] > .chevron {
+  transform: rotate(90deg);
+}
+.row-warning {
+  flex: none;
+  font-size: var(--text-small);
+  color: var(--bad);
+}
+.row-fold {
+  color: var(--ink-2);
+}
+.settled .row-title {
+  color: var(--ink-2);
+}
+.row-add {
+  width: 100%;
+  margin-top: 10px;
+  color: var(--ink-2);
+}
+.row-add .icon {
+  width: 10px;
+}
+.row-add:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* The buttons of a row appear in place of its time. They stay reachable with Tab. */
+.row-more,
+.row-new {
+  width: 26px;
+  height: 26px;
+  margin-inline-end: 2px;
+}
+.row:not(:hover, :focus-within, :has([aria-expanded="true"].row-more)) > :is(.row-more, .row-new) {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.row:is(:hover, :focus-within, :has([aria-expanded="true"].row-more)) .row-time {
+  display: none;
+}
+@media (hover: none) {
+  .row > :is(.row-more, .row-new) {
+    position: static !important;
+    width: var(--control);
+    height: var(--control);
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+  .row .row-time {
+    display: inline !important;
+  }
+}
+
+.row-rename {
+  margin: 1px 0;
+  padding-inline: 25px 8px;
+}
+
+.sidebar-empty {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 14px 8px;
+  color: var(--ink-2);
+}
+
+.sidebar-foot {
+  flex: none;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+.sidebar-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 8px 4px;
+  font-size: var(--text-small);
+}
+.sidebar-server {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.sidebar-server.offline {
+  color: var(--bad);
+}
+.sidebar-status a {
+  flex: none;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+@media (pointer: coarse) {
+  .sidebar-status,
+  .sidebar-status a {
+    min-height: var(--control);
+    align-content: center;
+    align-items: center;
+  }
+}
+.sidebar-status a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.sidebar-status a.problem {
+  color: var(--bad);
+}
+.sidebar-links {
+  display: flex;
+}
+.sidebar-links a {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  text-decoration: none;
+}
+.sidebar-links a:hover {
+  background: var(--hover);
+}
+.sidebar-links a[aria-current="page"] {
+  font-weight: 700;
+}
+
+/* Dialogs opened from the sidebar */
+
+.folders {
+  height: 230px;
+  overflow: auto;
+  padding: 4px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--control);
+  padding: 0 8px;
+  border-radius: var(--radius);
+}
+.folder .icon {
+  color: var(--ink-2);
+}
+.folder:hover {
+  background: var(--hover);
+}
+.folder:focus-visible {
+  outline-offset: -2px;
+}
+.folder-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.action-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 4px 10px;
+  align-items: end;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.action-draft .switch {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 639px) {
+  .app > .sidebar,
+  .sidebar + .splitter {
+    display: none;
+  }
+  .app.nav-open > .sidebar {
+    flex: 1;
+    display: flex;
+  }
+  .action-draft {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .action-draft .field:nth-child(2) {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+}
