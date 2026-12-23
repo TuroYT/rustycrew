@@ -1,0 +1,90 @@
+# Architecture
+
+RustyCrew is one binary. It serves a web client, runs coding agents as child
+processes and keeps every conversation in SQLite. The browser only renders state
+and sends calls.
+
+```
+browser (crates/web, Leptos, wasm)
+   |  WebSocket /ws: ClientFrame -> ServerFrame   (crates/proto)
+crates/server   http, auth, hub, engine, mcp, scheduler
+   |-- crates/store    SQLite, one writer thread
+   |-- crates/agents   Claude Code, Codex and ACP drivers
+   |-- crates/git      worktrees, checkpoints, diffs, commits, pull requests
+   `-- crates/term     pseudo-terminals with replay
+crates/cli      the `rustycrew` command
+crates/desktop  optional native window around the same page
+crates/fake-agent  scripted agent speaking all three protocols, for tests
+```
+
+`proto` is the contract. Libraries (`store`, `agents`, `git`, `term`) never
+depend on each other or on `server`.
+
+## Rules
+
+1. The server owns side effects. A client never decides from its own clock or files.
+2. UI and engine read `Capabilities`, never agent names.
+3. A reply to a mutating call means "recorded", not "finished". Progress arrives as changes.
+4. Changes carry whole entities and are idempotent. Only `Append` is a delta, and
+   `seq` protects it: on a gap the client subscribes again.
+5. Commit to the store first, then publish.
+6. Never delete a worktree, branch or folder the user did not ask to delete.
+7. Text is truncated on `char` boundaries.
+8. Secrets (pairing codes, tokens) are stored hashed and never logged.
+
+## Engine
+
+One actor (tokio task) per active thread, reached through an `mpsc` mailbox. It
+owns the `agents::Session`, so everything about a thread is serialized. Calls to
+different threads never wait for each other. The registry starts an actor on
+demand and stops it after 15 idle minutes, which also ends the agent process.
+
+A turn:
+
+1. `MessageSend` is deduplicated by `client_key`, stored, answered.
+2. Worktree creation if the thread needs one (`Starting`).
+3. Baseline checkpoint `before turn N` as a hidden ref.
+4. Agent spawned or reused, `Configure` if the config changed, `Prompt`.
+5. Events become items. Text deltas are published at once and written to the store
+   at most every 500 ms and when the row completes.
+6. `TurnEnded`: open tool rows are closed, open requests are cancelled, the turn
+   gets its status, usage and end time. The UI stops showing work here.
+7. End checkpoint and change counts. The next queued message waits for it.
+8. The next queued message starts, unless the queue is paused.
+
+Stop pauses the queue. If the agent does not confirm within 10 seconds its process
+is killed. After a server restart, running turns become `Interrupted`, their
+requests are dropped and queues are paused.
+
+Revert first refuses while a turn runs. Files are restored from the checkpoint
+only if asked. The native conversation cannot be rewound by every agent, so the
+next prompt starts a fresh native session carrying a bounded transcript of the
+turns that remain. Switching agent and forking without native support use the same
+transcript handoff.
+
+## Git
+
+The `git` executable, never libgit2, so the user's config, hooks and credentials
+apply. Every call has a timeout, `GIT_TERMINAL_PROMPT=0` and
+`GIT_OPTIONAL_LOCKS=0`. Checkpoints are commits made with a temporary index and
+kept under `refs/rustycrew/<thread>/<name>`; the user's index, HEAD and branches
+are never touched.
+
+## Security
+
+RustyCrew runs commands as the user, so access to it is access to the machine.
+
+- Binds to 127.0.0.1 unless asked otherwise.
+- Every route but `/healthz`, `/api/pair` and static files needs a device session.
+- Pairing codes work once and expire after 15 minutes. Failed attempts are rate limited.
+- The WebSocket upgrade and cookie-authenticated writes require an `Origin` equal to
+  the `Host`, and `Host` must be a loopback name, an IP address or an allowed host
+  name (DNS rebinding).
+- File calls resolve symlinks and refuse to leave the workspace.
+- Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`
+  unless they are images.
+
+## Data folder
+
+`$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`:
+`rustycrew.sqlite`, `attachments/`, `worktrees/<project>/<branch>/`, `logs/`.
