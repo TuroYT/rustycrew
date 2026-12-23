@@ -14,13 +14,11 @@ use std::{
 };
 
 use nix::{sys::signal::Signal, unistd::Pid};
-use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::broadcast;
 
 use crate::{
-    Attachment, RETAINED_BYTES, TermError, TermEvent, TermSpec,
-    procs::{session_alive, signal_session},
-    ring::Ring,
+    Attachment, RETAINED_BYTES, TermError, TermEvent, TermSpec, procs::Leader, ring::Ring,
 };
 
 /// Events a receiver may fall behind by before it has to attach again.
@@ -106,8 +104,7 @@ pub(crate) struct Inner {
     input: mpsc::Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
     master: Mutex<Box<dyn MasterPty + Send>>,
-    /// The shell is a session leader, so its pid is also its session and group id.
-    leader: Pid,
+    leader: Arc<Leader>,
     closing: AtomicBool,
 }
 
@@ -135,6 +132,7 @@ impl Inner {
             .and_then(|pid| i32::try_from(pid).ok())
             .map(Pid::from_raw)
             .ok_or_else(|| TermError::Spawn(format!("{shell} has no process id")))?;
+        let leader = Arc::new(Leader::new(leader, child));
 
         let (input, queue) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
@@ -147,7 +145,7 @@ impl Inner {
             input,
             queued: Arc::clone(&queued),
             master: Mutex::new(pair.master),
-            leader,
+            leader: Arc::clone(&leader),
             closing: AtomicBool::new(false),
         };
         let (reader, writer) = (reader?, writer?);
@@ -155,7 +153,7 @@ impl Inner {
         let (reader_done, drained) = mpsc::channel();
         let output = Arc::clone(&shared);
         spawn_thread("term-read", move || read_loop(reader, &output, reader_done))?;
-        spawn_thread("term-wait", move || wait_loop(child, &shared, &drained))?;
+        spawn_thread("term-wait", move || wait_loop(&leader, &shared, &drained))?;
         spawn_thread("term-write", move || write_loop(writer, &queue, &queued))?;
 
         if let Some(command) = &spec.command {
@@ -198,31 +196,31 @@ impl Inner {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
-        signal_session(self.leader, Signal::SIGHUP);
-        let leader = self.leader;
+        self.leader.signal_session(Signal::SIGHUP);
+        let leader = Arc::clone(&self.leader);
         // Without the thread the grace period cannot be honoured, so do not wait at all.
-        if spawn_thread("term-kill", move || kill_after_delay(leader)).is_err() {
-            signal_session(leader, Signal::SIGKILL);
+        if spawn_thread("term-kill", move || kill_after_delay(&leader)).is_err() {
+            self.leader.signal_session(Signal::SIGKILL);
         }
     }
 }
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        signal_session(self.leader, Signal::SIGKILL);
+        self.leader.signal_session(Signal::SIGKILL);
     }
 }
 
 /// Gives the session time to leave on its own, then kills what remains.
-fn kill_after_delay(leader: Pid) {
+fn kill_after_delay(leader: &Leader) {
     let deadline = Instant::now() + KILL_DELAY;
     while Instant::now() < deadline {
-        if !session_alive(leader) {
+        if !leader.session_alive() {
             return;
         }
         thread::sleep(KILL_POLL);
     }
-    signal_session(leader, Signal::SIGKILL);
+    leader.signal_session(Signal::SIGKILL);
 }
 
 fn spawn_thread(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), TermError> {
@@ -249,18 +247,11 @@ fn read_loop(mut reader: Box<dyn Read + Send>, shared: &Shared, _done: mpsc::Sen
 
 /// Publishes the exit as soon as the shell is gone, even if a background job still holds the
 /// pty open and the reader never sees the end of the stream.
-fn wait_loop(
-    mut child: Box<dyn Child + Send + Sync>,
-    shared: &Shared,
-    drained: &mpsc::Receiver<()>,
-) {
-    let code = match child.wait() {
-        Ok(status) => exit_code(&status),
-        Err(err) => {
-            tracing::warn!("could not wait for the shell: {err}");
-            1
-        }
-    };
+fn wait_loop(leader: &Leader, shared: &Shared, drained: &mpsc::Receiver<()>) {
+    let code = leader.wait_exit().unwrap_or_else(|err| {
+        tracing::warn!("could not wait for the shell: {err}");
+        1
+    });
     // Disconnected means the reader reached the end of the stream: everything is read.
     let _ = drained.recv_timeout(DRAIN_GRACE);
     shared.finish(code);
@@ -279,19 +270,6 @@ fn write_loop(
             break;
         }
     }
-}
-
-fn exit_code(status: &ExitStatus) -> i32 {
-    // The pty crate reports a signal death as code 1 plus the signal's description.
-    let by_signal = match status.signal() {
-        Some("Hangup") => Some(129),
-        Some("Interrupt") => Some(130),
-        Some("Quit") => Some(131),
-        Some("Killed") => Some(137),
-        Some("Terminated") => Some(143),
-        _ => None,
-    };
-    by_signal.unwrap_or_else(|| i32::try_from(status.exit_code()).unwrap_or(1))
 }
 
 fn pty_size(cols: u16, rows: u16) -> PtySize {

@@ -11,7 +11,7 @@ description = "Pseudo-terminals with replayable scrollback"
 workspace = true
 
 [dependencies]
-nix = { version = "0.32", default-features = false, features = ["signal"] }
+nix = { version = "0.32", default-features = false, features = ["process", "signal"] }
 portable-pty.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
