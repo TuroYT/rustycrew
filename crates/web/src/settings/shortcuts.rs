@@ -341,7 +341,8 @@ mod tests {
         let all = lines(&settings(list.clone()));
         assert!(all.iter().all(|l| l.source.command != "palette.open"));
         let mut own = vec![rule("mod+9", "palette.open", "")];
-        remove(&mut own, &own[0].clone(), true);
+        let mine = own[0].clone();
+        remove(&mut own, &mine, true);
         assert!(own.is_empty());
     }
 

@@ -6,16 +6,17 @@ use crate::app::{App, use_app};
 use crate::clock::{Ago, full_date, now, until};
 use crate::router::Route;
 use crate::settings::config::ConfigPicker;
+use crate::settings::controls::{Block, locked};
 use crate::ui::{
-    Button, Choice, Dialog, Icon, Kind, Question, Segmented, Select, SelectOption, Size, Switch,
-    TextField,
+    Badge, BadgeKind, Button, Choice, Combobox, Dialog, Glyph, Icon, Kind, MenuButton, MenuEntry,
+    Question, Segmented, Select, SelectOption, Size, TextField, button_classes,
 };
-use data::{Form, Unit, When, Where};
+use data::{Defaults, Form, TEMPLATES, Template, Unit, When, Where};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{ScheduleDelete, ScheduleRunNow, ScheduleSave};
 use rustycrew_proto::{
-    Millis, Recurrence, RunConfig, Schedule, ScheduleId, ScheduleTarget, WorkspaceKind,
+    Millis, RunConfig, RunStatus, Schedule, ScheduleId, ScheduleTarget, WorkspaceKind,
 };
 
 /// A date-time field's text, read in the browser's time zone.
@@ -45,46 +46,122 @@ fn local_input(at: Millis) -> String {
     )
 }
 
+/// The IANA name of the browser's time zone, if it says one.
+fn browser_zone() -> Option<String> {
+    static ZONE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ZONE.get_or_init(|| {
+        let options =
+            js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new())
+                .resolved_options();
+        js_sys::Reflect::get(&options, &"timeZone".into())
+            .ok()?
+            .as_string()
+            .filter(|zone| !zone.is_empty())
+    })
+    .clone()
+}
+
+/// What the editor starts from.
+#[derive(Clone)]
+enum Draft {
+    Blank,
+    Template(&'static Template),
+    Edit(Box<Schedule>),
+}
+
 /// Prompts that run on their own. Data: `Shell::schedules`, `ScheduleSave`.
 #[component]
 pub fn Schedules() -> impl IntoView {
     let app = use_app();
-    let editing = RwSignal::new(None::<Option<Schedule>>);
+    let editing = RwSignal::new(None::<Draft>);
+    let locked = locked();
     let ids = Memo::new(move |_| {
         let mut all = app.shell.schedules.get();
         data::order(&mut all);
         all.into_iter().map(|s| s.id).collect::<Vec<_>>()
     });
-    let full = move || app.shell.full_access();
+    let none = move || ids.with(Vec::is_empty);
     view! {
-        <div class="schedules">
-            <Show when=move || full() && !ids.with(Vec::is_empty)>
-                <Button icon=Icon::Plus size=Size::Sm on:click=move |_| editing.set(Some(None))>"New schedule"</Button>
-            </Show>
-            <Show
-                when=move || !ids.with(Vec::is_empty)
-                fallback=move || view! {
-                    <div class="empty">
-                        <p>"No schedule yet."</p>
-                        <p class="note">
-                            "A schedule sends a prompt to an agent on its own: every morning, every hour, or once at a time you pick."
-                        </p>
-                        <Show when=full>
-                            <Button kind=Kind::Primary on:click=move |_| editing.set(Some(None))>"Create a schedule"</Button>
-                        </Show>
-                    </div>
+        <Show
+            when=move || !none()
+            fallback=move || view! { <Empty editing locked/> }
+        >
+            <Block
+                title="Scheduled tasks"
+                description="Each task sends its prompt to an agent on its own, and shows up in the sidebar as a thread when it runs."
+                actions=move || view! {
+                    <Button
+                        size=Size::Sm icon=Icon::Plus disabled=locked
+                        on:click=move |_| editing.set(Some(Draft::Blank))
+                    >
+                        "New task"
+                    </Button>
                 }
             >
-                <ul class="schedule-list">
-                    <For each=move || ids.get() key=|id| id.clone() let:id>
-                        <Item id editing/>
-                    </For>
-                </ul>
-            </Show>
-        </div>
-        {move || editing.get().map(|existing| view! {
-            <Editor existing on_close=move || editing.set(None)/>
+                <For each=move || ids.get() key=|id| id.clone() let:id>
+                    <Item id editing locked/>
+                </For>
+            </Block>
+        </Show>
+        {move || editing.get().map(|draft| view! {
+            <Editor draft on_close=move || editing.set(None)/>
         })}
+    }
+}
+
+#[component]
+fn Empty(editing: RwSignal<Option<Draft>>, locked: Signal<bool>) -> impl IntoView {
+    let templates = TEMPLATES
+        .iter()
+        .map(|template| {
+            view! {
+                <li>
+                    <div>
+                        <strong>{template.name}</strong>
+                        <span>{template.detail}</span>
+                    </div>
+                    <Button
+                        size=Size::Xs kind=Kind::Outline disabled=locked
+                        attr:aria-label=format!("Use the template {}", template.name)
+                        on:click=move |_| editing.set(Some(Draft::Template(template)))
+                    >
+                        "Use template"
+                    </Button>
+                </li>
+            }
+        })
+        .collect_view();
+    view! {
+        <div class="schedule-empty">
+            <span class="schedule-empty-icon"><Glyph icon=Icon::CalendarClock/></span>
+            <h2>"No scheduled tasks yet"</h2>
+            <p>
+                "A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs."
+            </p>
+            <Button
+                kind=Kind::Primary icon=Icon::Plus disabled=locked
+                on:click=move |_| editing.set(Some(Draft::Blank))
+            >
+                "New task"
+            </Button>
+            <div class="schedule-tiles">
+                <section aria-labelledby="schedule-examples">
+                    <h3 id="schedule-examples">"Start from an example"</h3>
+                    <ul class="schedule-examples">{templates}</ul>
+                </section>
+                <section aria-labelledby="schedule-how">
+                    <h3 id="schedule-how">"How a run works"</h3>
+                    <dl>
+                        <dt>"On schedule"</dt>
+                        <dd>"The task starts at its time as long as RustyCrew is running."</dd>
+                        <dt>"In its workspace"</dt>
+                        <dd>"A project checkout or a fresh worktree, with the model you chose."</dd>
+                        <dt>"As a thread"</dt>
+                        <dd>"It lands in the sidebar as a thread, like any other run."</dd>
+                    </dl>
+                </section>
+            </div>
+        </div>
     }
 }
 
@@ -95,20 +172,29 @@ fn target_text(app: App, target: &ScheduleTarget) -> String {
                 .shell
                 .project(project_id)
                 .map_or_else(|| "a removed project".to_owned(), |p| p.name);
-            format!("Starts a new thread in {name}")
+            format!("New thread in {name}")
         }
         ScheduleTarget::Thread { thread_id } => {
             let title = app
                 .shell
                 .thread(thread_id)
                 .map_or_else(|| "a thread that no longer exists".to_owned(), |t| t.title);
-            format!("Sends to the thread {title}")
+            format!("Continues {title}")
         }
     }
 }
 
+fn badge_kind(status: RunStatus) -> BadgeKind {
+    match status {
+        RunStatus::Never | RunStatus::Queued => BadgeKind::Outline,
+        RunStatus::Running => BadgeKind::Info,
+        RunStatus::Succeeded => BadgeKind::Success,
+        RunStatus::Failed => BadgeKind::Error,
+    }
+}
+
 #[component]
-fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl IntoView {
+fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) -> impl IntoView {
     let app = use_app();
     let schedule = {
         let id = id.clone();
@@ -118,9 +204,10 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl Int
                 .with(|all| all.iter().find(|s| s.id == id).cloned())
         })
     };
+    // Redraws the switch where the server has it, after a save that failed.
     let bump = RwSignal::new(0u32);
+    let saving = RwSignal::new(false);
     let running = RwSignal::new(false);
-    let full = move || app.shell.full_access();
     let toggle = {
         let id = id.clone();
         move |enabled: bool| {
@@ -129,6 +216,7 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl Int
                 return;
             };
             spec.enabled = enabled;
+            saving.set(true);
             let reply = app.net.call(ScheduleSave {
                 id: Some(id.clone()),
                 spec,
@@ -136,15 +224,23 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl Int
             spawn_local(async move {
                 if let Err(error) = reply.await {
                     app.ui.toasts.error(error.message);
-                    // Puts the switch back where the server has it.
                     let _ = bump.try_update(|n| *n += 1);
                 }
+                let _ = saving.try_set(false);
             });
         }
     };
+    let edit = Callback::new(move |()| {
+        if let Some(current) = schedule.get_untracked() {
+            editing.set(Some(Draft::Edit(Box::new(current))));
+        }
+    });
     let run_now = {
         let id = id.clone();
-        move |_| {
+        Callback::new(move |()| {
+            if running.get_untracked() {
+                return;
+            }
             running.set(true);
             let reply = app.net.call(ScheduleRunNow { id: id.clone() });
             spawn_local(async move {
@@ -154,11 +250,11 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl Int
                 }
                 let _ = running.try_set(false);
             });
-        }
+        })
     };
     let remove = {
         let id = id.clone();
-        move |_| {
+        Callback::new(move |()| {
             let id = id.clone();
             let name = schedule
                 .get_untracked()
@@ -167,187 +263,194 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl Int
             app.ui.ask(
                 Question::new(
                     format!("Delete \"{name}\"?"),
-                    "It stops running. Threads it already started are kept.",
+                    "This cannot be undone. Threads it already started are kept.",
                 ),
-                vec![Choice::danger("Delete schedule", move || {
+                vec![Choice::danger("Delete task", move || {
                     app.run(ScheduleDelete { id: id.clone() })
                 })],
             );
-        }
+        })
     };
-    let edit = move |_| editing.set(Some(schedule.get_untracked()));
     move || {
         let current = schedule.get()?;
-        let spec = current.spec.clone();
+        let spec = current.spec;
         let enabled = spec.enabled;
-        let clock = app.clock.now;
-        let when = data::recurrence_text(&spec.recurrence, |at| {
+        let name = spec.name.clone();
+        let zone = data::zone_suffix(spec.time_zone.as_deref(), browser_zone().as_deref());
+        let when = data::recurrence_text(&spec.recurrence, &zone, |at| {
             full_date(at, app.prefs.with(|p| p.time_format))
         });
-        let next = move || match (enabled, current.next_run_at) {
-            (false, _) => "Paused".to_owned(),
-            (true, Some(at)) => format!(
-                "Next run {} ({})",
-                full_date(at, app.prefs.with(|p| p.time_format)),
-                until(clock.get(), at)
-            ),
-            (true, None) => "No run is planned".to_owned(),
+        let next_run_at = current.next_run_at;
+        let state = move || {
+            data::state_text(enabled, next_run_at, |at| {
+                until(app.clock.now.get(), at)
+            })
         };
-        let last = current.last_run_at.map(|at| {
-            let thread = current.last_thread_id.clone();
+        let status = current.last_status;
+        let badge = data::run_label(status)
+            .map(|label| view! { <Badge kind=badge_kind(status) small=true>{label}</Badge> });
+        let thread = current.last_thread_id.map(|id| {
             view! {
-                <p class="note">
-                    "Last run " <Ago at/>
-                    {thread.map(|id| view! {
-                        ". " <a href=app.router.href(Route::Thread(id))>"Open its thread"</a>
-                    })}
-                </p>
+                <a href=app.router.href(Route::Thread(id))>"Open thread"</a>
             }
         });
-        let failed = current.last_error.clone().map(|error| view! {
-            <p class="note-error" role="status" dir="auto">{format!("The last run failed: {error}")}</p>
-        });
-        let target = target_text(app, &spec.target);
-        let name = spec.name.clone();
+        let last = current.last_run_at.map(|at| view! { <span>"Ran " <Ago at/></span> });
+        let failed = (status == RunStatus::Failed)
+            .then(|| current.last_error)
+            .flatten()
+            .map(|error| view! { <span class="schedule-error" role="status" dir="auto">{error}</span> });
         let toggle = toggle.clone();
+        let menu_name = name.clone();
+        let switch_name = name.clone();
         Some(view! {
-            <li class="schedule" class:schedule-paused=!enabled>
-                <div class="schedule-main">
-                    <h2 dir="auto">{spec.name}</h2>
-                    <p>{when}</p>
-                    <p class="note" dir="auto">{target}</p>
-                    <p class="schedule-next">{next}</p>
-                    {last}
-                    {failed}
+            <div class="srow schedule-row" class:schedule-paused=!enabled>
+                <div class="srow-text">
+                    <h3 dir="auto">{name}</h3>
+                    <p class="srow-hint schedule-prompt" dir="auto">{spec.prompt}</p>
+                    <p class="srow-note schedule-line">
+                        <span>{when}</span>
+                        <span>{state}</span>
+                        <span dir="auto">{target_text(app, &spec.target)}</span>
+                        {badge}
+                        {last}
+                        {thread}
+                        {failed}
+                    </p>
                 </div>
-                <div class="schedule-actions">
+                <div class="srow-control">
                     {move || {
                         bump.track();
+                        let toggle = toggle.clone();
                         view! {
-                            <Switch
-                                label=format!("Run {name} automatically") checked=enabled
-                                on_change=toggle.clone() disabled=Signal::derive(move || !full())
+                            <input
+                                type="checkbox" role="switch" class="toggle"
+                                aria-label=format!("Enable {switch_name}")
+                                prop:checked=enabled
+                                disabled=move || locked.get() || saving.get()
+                                on:change=move |event| toggle(event_target_checked(&event))
                             />
                         }
                     }}
-                    <Button icon=Icon::Play busy=running disabled=Signal::derive(move || !full()) on:click=run_now.clone()>"Run now"</Button>
-                    <Button icon=Icon::Pencil disabled=Signal::derive(move || !full()) on:click=edit>"Edit"</Button>
-                    <Button icon=Icon::Trash2 kind=Kind::DestructiveOutline disabled=Signal::derive(move || !full()) on:click=remove.clone()>
-                        "Delete"
-                    </Button>
+                    <MenuButton
+                        label=format!("More for {menu_name}") disabled=locked
+                        entries=move || vec![
+                            MenuEntry::item("Edit", move || edit.run(())).icon(Icon::Pencil).into(),
+                            MenuEntry::item("Run now", move || run_now.run(())).icon(Icon::Play).into(),
+                            MenuEntry::Separator,
+                            MenuEntry::item("Delete", move || remove.run(()))
+                                .icon(Icon::Trash2)
+                                .danger()
+                                .into(),
+                        ]
+                    >
+                        <Glyph icon=Icon::Ellipsis/>
+                    </MenuButton>
                 </div>
-            </li>
+            </div>
         })
     }
 }
 
-/// The dialog that creates or edits a schedule.
+/// Everything the dialog edits, as signals.
+#[derive(Clone, Copy)]
+struct Fields {
+    name: RwSignal<String>,
+    prompt: RwSignal<String>,
+    enabled: RwSignal<bool>,
+    when: RwSignal<When>,
+    once: RwSignal<String>,
+    every_value: RwSignal<String>,
+    every_unit: RwSignal<Unit>,
+    time: RwSignal<String>,
+    weekdays: RwSignal<Vec<u8>>,
+    target: RwSignal<Where>,
+    project: RwSignal<Option<rustycrew_proto::ProjectId>>,
+    config: RwSignal<RunConfig>,
+    workspace: RwSignal<WorkspaceKind>,
+    thread: RwSignal<Option<rustycrew_proto::ThreadId>>,
+    /// Empty is the server's own.
+    zone: RwSignal<String>,
+}
+
+impl Fields {
+    fn new(form: Form) -> Self {
+        Self {
+            name: RwSignal::new(form.name),
+            prompt: RwSignal::new(form.prompt),
+            enabled: RwSignal::new(form.enabled),
+            when: RwSignal::new(form.when),
+            once: RwSignal::new(form.once),
+            every_value: RwSignal::new(form.every_value),
+            every_unit: RwSignal::new(form.every_unit),
+            time: RwSignal::new(form.time),
+            weekdays: RwSignal::new(form.weekdays),
+            target: RwSignal::new(form.target),
+            project: RwSignal::new(form.project),
+            config: RwSignal::new(form.config),
+            workspace: RwSignal::new(form.workspace),
+            thread: RwSignal::new(form.thread),
+            zone: RwSignal::new(form.time_zone.unwrap_or_default()),
+        }
+    }
+
+    fn form(self) -> Form {
+        let zone = self.zone.get_untracked();
+        Form {
+            name: self.name.get_untracked(),
+            prompt: self.prompt.get_untracked(),
+            enabled: self.enabled.get_untracked(),
+            when: self.when.get_untracked(),
+            once: self.once.get_untracked(),
+            every_value: self.every_value.get_untracked(),
+            every_unit: self.every_unit.get_untracked(),
+            time: self.time.get_untracked(),
+            weekdays: self.weekdays.get_untracked(),
+            target: self.target.get_untracked(),
+            project: self.project.get_untracked(),
+            config: self.config.get_untracked(),
+            workspace: self.workspace.get_untracked(),
+            thread: self.thread.get_untracked(),
+            time_zone: (!zone.is_empty()).then_some(zone),
+        }
+    }
+}
+
+/// The dialog that creates or edits a task.
 #[component]
-fn Editor(existing: Option<Schedule>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
+fn Editor(draft: Draft, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let app = use_app();
-    let id = existing.as_ref().map(|s| s.id.clone());
+    let (id, spec, template) = match &draft {
+        Draft::Blank => (None, None, None),
+        Draft::Template(template) => (None, None, Some(*template)),
+        Draft::Edit(schedule) => (Some(schedule.id.clone()), Some(schedule.spec.clone()), None),
+    };
     let general = app
         .shell
         .settings
         .with_untracked(|s| (s.default_config.clone(), s.default_workspace));
-    let spec = existing.map(|s| s.spec);
-    let (every_value, every_unit) = match spec.as_ref().map(|s| &s.recurrence) {
-        Some(Recurrence::Every { minutes }) => {
-            let (n, unit) = data::split_minutes(*minutes);
-            (n.to_string(), unit)
-        }
-        _ => ("1".to_owned(), Unit::Hours),
+    let project = untrack(|| app.current_project()).or_else(|| {
+        app.shell
+            .projects
+            .with_untracked(|p| p.first().map(|p| p.id.clone()))
+    });
+    let browser = browser_zone();
+    let defaults = Defaults {
+        config: general.0,
+        workspace: general.1,
+        project,
+        zone: browser.clone(),
     };
-    let (when, once, time, weekdays) = match spec.as_ref().map(|s| &s.recurrence) {
-        Some(Recurrence::Once { at }) => (When::Once, local_input(*at), "09:00".to_owned(), vec![]),
-        Some(Recurrence::Every { .. }) => (When::Every, String::new(), "09:00".to_owned(), vec![]),
-        Some(Recurrence::Daily {
-            hour,
-            minute,
-            weekdays,
-        }) => (
-            When::Daily,
-            String::new(),
-            data::clock_text(*hour, *minute),
-            weekdays.clone(),
-        ),
-        None => (When::Daily, String::new(), "09:00".to_owned(), vec![]),
-    };
-    let (target, project, config, workspace, thread) = match spec.as_ref().map(|s| &s.target) {
-        Some(ScheduleTarget::NewThread {
-            project_id,
-            config,
-            workspace,
-        }) => (
-            Where::NewThread,
-            Some(project_id.clone()),
-            config.clone(),
-            *workspace,
-            None,
-        ),
-        Some(ScheduleTarget::Thread { thread_id }) => (
-            Where::Thread,
-            None,
-            general.0.clone(),
-            general.1,
-            Some(thread_id.clone()),
-        ),
-        None => {
-            let project = untrack(|| app.current_project()).or_else(|| {
-                app.shell
-                    .projects
-                    .with_untracked(|p| p.first().map(|p| p.id.clone()))
-            });
-            (
-                Where::NewThread,
-                project,
-                general.0.clone(),
-                general.1,
-                None,
-            )
-        }
-    };
-    let time_zone = StoredValue::new(spec.as_ref().and_then(|s| s.time_zone.clone()));
-    let name = RwSignal::new(spec.as_ref().map(|s| s.name.clone()).unwrap_or_default());
-    let prompt = RwSignal::new(spec.as_ref().map(|s| s.prompt.clone()).unwrap_or_default());
-    let enabled = RwSignal::new(spec.as_ref().is_none_or(|s| s.enabled));
-    let when = RwSignal::new(when);
-    let once = RwSignal::new(once);
-    let every_value = RwSignal::new(every_value);
-    let every_unit = RwSignal::new(every_unit);
-    let time = RwSignal::new(time);
-    let weekdays = RwSignal::new(weekdays);
-    let target = RwSignal::new(target);
-    let project = RwSignal::new(project);
-    let config = RwSignal::new(config);
-    let workspace = RwSignal::new(workspace);
-    let thread = RwSignal::new(thread);
+    let fields = Fields::new(data::initial(
+        spec.as_ref(),
+        template,
+        &defaults,
+        local_input,
+    ));
     let problem = RwSignal::new(None::<String>);
     let saving = RwSignal::new(false);
-    let title = if id.is_some() {
-        "Edit schedule"
-    } else {
-        "New schedule"
-    };
+    let title = if id.is_some() { "Edit task" } else { "New task" };
     let save = move || {
-        let form = Form {
-            name: name.get_untracked(),
-            prompt: prompt.get_untracked(),
-            enabled: enabled.get_untracked(),
-            when: when.get_untracked(),
-            once: once.get_untracked(),
-            every_value: every_value.get_untracked(),
-            every_unit: every_unit.get_untracked(),
-            time: time.get_untracked(),
-            weekdays: weekdays.get_untracked(),
-            target: target.get_untracked(),
-            project: project.get_untracked(),
-            config: config.get_untracked(),
-            workspace: workspace.get_untracked(),
-            thread: thread.get_untracked(),
-            time_zone: time_zone.get_value(),
-        };
-        let spec = match data::build(&form, now(), local_millis) {
+        let spec = match data::build(&fields.form(), now(), local_millis) {
             Ok(spec) => spec,
             Err(text) => return problem.set(Some(text)),
         };
@@ -367,13 +470,55 @@ fn Editor(existing: Option<Schedule>, #[prop(into)] on_close: Callback<()>) -> i
             let _ = saving.try_set(false);
         });
     };
+    let create = spec.is_none();
     let footer = move || {
         view! {
             <Button on:click=move |_| on_close.run(())>"Cancel"</Button>
-            <Button kind=Kind::Primary busy=saving on:click=move |_| save()>"Save schedule"</Button>
+            <Button kind=Kind::Primary busy=saving on:click=move |_| save()>
+                {if create { "Create task" } else { "Save task" }}
+            </Button>
         }
         .into_any()
     };
+    view! {
+        <Dialog title=title size="large" on_close=move |()| on_close.run(()) footer=Box::new(footer)>
+            <TextField
+                label="Name" value=fields.name placeholder="e.g. Check the tests every morning"
+                autofocus=true
+            />
+            <div class="field">
+                <span class="setting-label">"Project"</span>
+                <ProjectPick fields/>
+            </div>
+            <div class="field">
+                <label for="schedule-prompt">"Prompt"</label>
+                <textarea
+                    id="schedule-prompt" class="input" rows="4" bind:value=fields.prompt
+                    placeholder="What should the agent do each time this runs?"
+                ></textarea>
+            </div>
+            <Destination fields/>
+            <Timing fields browser/>
+            <label class="schedule-enabled">
+                <input
+                    type="checkbox" role="switch" class="toggle"
+                    prop:checked=fields.enabled
+                    on:change=move |event| fields.enabled.set(event_target_checked(&event))
+                />
+                <span>
+                    <strong>"Enabled"</strong>
+                    <small>"Disabled tasks stay saved but do not run."</small>
+                </span>
+            </label>
+            {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
+        </Dialog>
+    }
+}
+
+/// The project a new thread starts in. A task that continues a thread needs none.
+#[component]
+fn ProjectPick(fields: Fields) -> impl IntoView {
+    let app = use_app();
     let projects = Signal::derive(move || {
         app.shell.projects.with(|list| {
             list.iter()
@@ -381,6 +526,20 @@ fn Editor(existing: Option<Schedule>, #[prop(into)] on_close: Callback<()>) -> i
                 .collect::<Vec<_>>()
         })
     });
+    view! {
+        <Select
+            options=projects label="Project" placeholder="Select a project"
+            disabled=Signal::derive(move || fields.target.get() == Where::Thread)
+            value=Signal::derive(move || fields.project.get().map(|p| p.to_string()).unwrap_or_default())
+            on_change=move |p: String| fields.project.set(Some(p.into()))
+        />
+    }
+}
+
+/// Where a run lands: a new thread each time or one that goes on, and how it works.
+#[component]
+fn Destination(fields: Fields) -> impl IntoView {
+    let app = use_app();
     let threads = Signal::derive(move || {
         let all: Vec<_> = app
             .shell
@@ -392,113 +551,143 @@ fn Editor(existing: Option<Schedule>, #[prop(into)] on_close: Callback<()>) -> i
                 .map(|p| p.name)
                 .unwrap_or_default()
         };
-        data::thread_choices(&all, name, thread.get().as_ref())
+        data::thread_choices(&all, name, fields.thread.get().as_ref())
             .into_iter()
             .map(|(id, label)| SelectOption::new(id.as_str(), label))
             .collect::<Vec<_>>()
     });
+    let picked = Memo::new(move |_| {
+        let current = fields.thread.get()?;
+        threads.with(|all| {
+            all.iter()
+                .find(|option| option.value == current.as_str())
+                .map(|option| option.label.clone())
+        })
+    });
+    view! {
+        <fieldset class="schedule-field">
+            <legend>"Destination"</legend>
+            <Segmented
+                label="Destination"
+                options=vec![
+                    (Where::NewThread, "New thread each run"),
+                    (Where::Thread, "One thread, continuing the conversation"),
+                ]
+                value=fields.target on_change=move |t| fields.target.set(t)
+            />
+            {move || match fields.target.get() {
+                Where::NewThread => view! {
+                    <div class="field">
+                        <span class="setting-label">"Workspace"</span>
+                        <Segmented
+                            label="Workspace"
+                            options=vec![
+                                (WorkspaceKind::Worktree, "Create a new worktree"),
+                                (WorkspaceKind::Local, "Use the project checkout"),
+                            ]
+                            value=fields.workspace on_change=move |w| fields.workspace.set(w)
+                        />
+                    </div>
+                    <ConfigPicker value=fields.config on_change=move |next: RunConfig| fields.config.set(next)/>
+                }.into_any(),
+                Where::Thread => view! {
+                    <div class="field">
+                        <span class="setting-label">"Thread"</span>
+                        <Combobox
+                            options=threads value=Signal::derive(move || fields.thread.get().map(|t| t.to_string()).unwrap_or_default())
+                            on_change=move |t: String| fields.thread.set(Some(t.into()))
+                            label="Thread" search="Search all threads..." empty="No thread matches"
+                            class=format!("{} select", button_classes(Kind::Outline, Size::Normal))
+                        >
+                            <span class="select-value truncate" dir="auto">
+                                {move || picked.get().unwrap_or_else(|| "Choose a thread".to_owned())}
+                            </span>
+                            <Glyph icon=Icon::ChevronDown/>
+                        </Combobox>
+                        <p class="note">"An archived thread refuses messages, so a task cannot continue one."</p>
+                    </div>
+                }.into_any(),
+            }}
+        </fieldset>
+    }
+}
+
+/// When it runs: once, every so often, or at a time of day on some days.
+#[component]
+fn Timing(fields: Fields, browser: Option<String>) -> impl IntoView {
     let units: Vec<(Unit, &'static str)> = Unit::ALL.iter().map(|u| (*u, u.label())).collect();
     let weekday_buttons = (0u8..7)
         .map(|day| {
             view! {
                 <button
-                    type="button" class="chip" aria-pressed=move || weekdays.with(|d| d.contains(&day)).to_string()
-                    on:click=move |_| weekdays.update(|d| *d = data::toggle_weekday(d, day))
+                    type="button" class="chip"
+                    aria-pressed=move || fields.weekdays.with(|d| d.contains(&day)).to_string()
+                    on:click=move |_| fields.weekdays.update(|d| *d = data::toggle_weekday(d, day))
                 >
                     {data::WEEKDAYS[usize::from(day)]}
                 </button>
             }
         })
         .collect_view();
+    let zones = Signal::derive(move || {
+        data::zone_options(browser.as_deref(), &fields.zone.get())
+            .into_iter()
+            .map(|(value, label)| SelectOption::new(value, label))
+            .collect::<Vec<_>>()
+    });
     view! {
-        <Dialog title=title size="large" on_close=move |()| on_close.run(()) footer=Box::new(footer)>
-            <TextField label="Name" value=name placeholder="Morning check" autofocus=true/>
-            <div class="field">
-                <label for="schedule-prompt">"Prompt"</label>
-                <textarea id="schedule-prompt" class="input" rows="4" bind:value=prompt placeholder="Run the tests and tell me what broke."></textarea>
-                <p class="note">"Sent as a message each time the schedule runs."</p>
-            </div>
-            <fieldset class="schedule-field">
-                <legend>"When"</legend>
-                <Segmented
-                    label="When" options=vec![(When::Daily, "Every day"), (When::Every, "Every so often"), (When::Once, "Once")]
-                    value=when on_change=move |w| when.set(w)
-                />
-                {move || match when.get() {
-                    When::Once => view! {
+        <fieldset class="schedule-field">
+            <legend>"Schedule"</legend>
+            <Segmented
+                label="Schedule"
+                options=vec![(When::Daily, "On days"), (When::Every, "At intervals"), (When::Once, "Once")]
+                value=fields.when on_change=move |w| fields.when.set(w)
+            />
+            {move || match fields.when.get() {
+                When::Once => view! {
+                    <div class="field">
+                        <label for="schedule-once">"Run at"</label>
+                        <input id="schedule-once" class="input" type="datetime-local" bind:value=fields.once/>
+                        <p class="note">"In this browser's time zone."</p>
+                    </div>
+                }.into_any(),
+                When::Every => view! {
+                    <div class="schedule-every">
                         <div class="field">
-                            <label for="schedule-once">"Date and time"</label>
-                            <input id="schedule-once" class="input" type="datetime-local" bind:value=once/>
-                            <p class="note">"In this browser's time zone."</p>
-                        </div>
-                    }.into_any(),
-                    When::Every => view! {
-                        <div class="schedule-every">
-                            <div class="field">
-                                <label for="schedule-every">"Run every"</label>
-                                <input id="schedule-every" class="input" type="text" inputmode="numeric" autocomplete="off" bind:value=every_value/>
-                            </div>
-                            <Segmented
-                                label="Unit" options=units.clone()
-                                value=every_unit on_change=move |u| every_unit.set(u)
+                            <label for="schedule-every">"Run every"</label>
+                            <input
+                                id="schedule-every" class="input" type="text" inputmode="numeric"
+                                autocomplete="off" bind:value=fields.every_value
                             />
                         </div>
-                    }.into_any(),
-                    When::Daily => view! {
+                        <Segmented
+                            label="Unit" options=units.clone()
+                            value=fields.every_unit on_change=move |u| fields.every_unit.set(u)
+                        />
+                    </div>
+                    <p class="note">"Runs must be at least five minutes apart."</p>
+                }.into_any(),
+                When::Daily => view! {
+                    <div class="schedule-every">
                         <div class="field">
-                            <label for="schedule-time">"Time of day"</label>
-                            <input id="schedule-time" class="input" type="time" bind:value=time/>
-                            <p class="note">"On the server's clock, not this browser's."</p>
+                            <label for="schedule-time">"Run at"</label>
+                            <input id="schedule-time" class="input" type="time" bind:value=fields.time/>
                         </div>
-                        <div class="field" role="group" aria-labelledby="schedule-days">
-                            <span class="setting-label" id="schedule-days">"On these days"</span>
-                            <div class="chips">{weekday_buttons.clone()}</div>
-                            <p class="note">"None selected means every day."</p>
-                        </div>
-                    }.into_any(),
-                }}
-            </fieldset>
-            <fieldset class="schedule-field">
-                <legend>"Where it runs"</legend>
-                <Segmented
-                    label="Where it runs" options=vec![(Where::NewThread, "A new thread each time"), (Where::Thread, "An existing thread")]
-                    value=target on_change=move |t| target.set(t)
-                />
-                {move || match target.get() {
-                    Where::NewThread => view! {
                         <div class="field">
-                            <span class="setting-label">"Project"</span>
+                            <span class="setting-label">"Time zone"</span>
                             <Select
-                                options=projects label="Project" placeholder="Choose a project"
-                                value=Signal::derive(move || project.get().map(|p| p.to_string()).unwrap_or_default())
-                                on_change=move |p: String| project.set(Some(p.into()))
+                                options=zones label="Time zone"
+                                value=fields.zone on_change=move |zone: String| fields.zone.set(zone)
                             />
                         </div>
-                        <ConfigPicker value=config on_change=move |next: RunConfig| config.set(next)/>
-                        <div class="field">
-                            <span class="setting-label">"Where it works"</span>
-                            <Segmented
-                                label="Where it works"
-                                options=vec![(WorkspaceKind::Local, "Project folder"), (WorkspaceKind::Worktree, "Worktree")]
-                                value=workspace on_change=move |w| workspace.set(w)
-                            />
-                        </div>
-                    }.into_any(),
-                    Where::Thread => view! {
-                        <div class="field">
-                            <span class="setting-label">"Thread"</span>
-                            <Select
-                                options=threads label="Thread" placeholder="Choose a thread"
-                                value=Signal::derive(move || thread.get().map(|t| t.to_string()).unwrap_or_default())
-                                on_change=move |t: String| thread.set(Some(t.into()))
-                            />
-                            <p class="note">"An archived thread refuses messages, so schedules cannot send to one."</p>
-                        </div>
-                    }.into_any(),
-                }}
-            </fieldset>
-            <Switch label="Run automatically" checked=enabled on_change=move |on| enabled.set(on) hint="Turn it off to keep the schedule without running it."/>
-            {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
-        </Dialog>
+                    </div>
+                    <div class="field" role="group" aria-labelledby="schedule-days">
+                        <span class="setting-label" id="schedule-days">"Days to run"</span>
+                        <div class="chips">{weekday_buttons.clone()}</div>
+                        <p class="note">"None selected means every day."</p>
+                    </div>
+                }.into_any(),
+            }}
+        </fieldset>
     }
 }

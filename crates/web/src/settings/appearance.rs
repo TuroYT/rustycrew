@@ -253,6 +253,7 @@ pub fn Diffs() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::controls::Binding;
 
     #[test]
     fn the_terminal_size_is_stored_whole_and_never_wraps() {

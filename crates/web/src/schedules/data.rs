@@ -2,8 +2,8 @@
 //! `ScheduleSpec`. Nothing here touches the browser, so all of it is tested on the host.
 
 use rustycrew_proto::{
-    Millis, ProjectId, Recurrence, RunConfig, Schedule, ScheduleSpec, ScheduleTarget, Thread,
-    ThreadId, WorkspaceKind,
+    Millis, ProjectId, Recurrence, RunConfig, RunStatus, Schedule, ScheduleSpec, ScheduleTarget,
+    Thread, ThreadId, WorkspaceKind,
 };
 
 pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -89,16 +89,24 @@ pub fn toggle_weekday(days: &[u8], day: u8) -> Vec<u8> {
 
 fn weekdays_text(days: &[u8]) -> String {
     match normalize_weekdays(days).as_slice() {
-        [] => "every day".to_owned(),
-        [0, 1, 2, 3, 4] => "on weekdays".to_owned(),
-        [5, 6] => "on weekends".to_owned(),
-        list => format!(
-            "on {}",
-            list.iter()
-                .map(|d| WEEKDAYS[usize::from(*d)])
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        [] => "Daily".to_owned(),
+        [0, 1, 2, 3, 4] => "Weekdays".to_owned(),
+        [5, 6] => "Weekends".to_owned(),
+        list => list
+            .iter()
+            .map(|d| WEEKDAYS[usize::from(*d)])
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// Whose clock a daily time follows, written after the time, when it is not the user's own:
+/// ` (Europe/Paris)` for a zone other than the browser's, ` (server time)` for none.
+pub fn zone_suffix(zone: Option<&str>, browser: Option<&str>) -> String {
+    match zone.map(str::trim).filter(|zone| !zone.is_empty()) {
+        Some(zone) if Some(zone) == browser => String::new(),
+        Some(zone) => format!(" ({zone})"),
+        None => " (server time)".to_owned(),
     }
 }
 
@@ -117,8 +125,13 @@ pub fn parse_clock(text: &str) -> Option<(u8, u8)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-/// How a recurrence reads in the list. `date` writes an instant in the user's own time.
-pub fn recurrence_text(recurrence: &Recurrence, date: impl Fn(Millis) -> String) -> String {
+/// How a recurrence reads in the list. `date` writes an instant in the user's own time and
+/// `zone` is what [`zone_suffix`] gave.
+pub fn recurrence_text(
+    recurrence: &Recurrence,
+    zone: &str,
+    date: impl Fn(Millis) -> String,
+) -> String {
     match recurrence {
         Recurrence::Once { at } => format!("Once, {}", date(*at)),
         Recurrence::Every { minutes } => every_text(*minutes),
@@ -126,15 +139,80 @@ pub fn recurrence_text(recurrence: &Recurrence, date: impl Fn(Millis) -> String)
             hour,
             minute,
             weekdays,
-        } => {
-            let at = clock_text(*hour, *minute);
-            match weekdays_text(weekdays).as_str() {
-                "every day" => format!("Every day at {at}, server time"),
-                days => format!("At {at} {days}, server time"),
-            }
-        }
+        } => format!(
+            "{} at {}{zone}",
+            weekdays_text(weekdays),
+            clock_text(*hour, *minute)
+        ),
     }
 }
+
+/// What the status line says about the next run: `Paused`, `Next run in 5m`,
+/// `Not scheduled` (an enabled schedule that has no run left, such as a one-time run that
+/// is done). `relative` writes how far ahead an instant is.
+pub fn state_text(
+    enabled: bool,
+    next_run_at: Option<Millis>,
+    relative: impl Fn(Millis) -> String,
+) -> String {
+    match (enabled, next_run_at) {
+        (false, _) => "Paused".to_owned(),
+        (true, Some(at)) => format!("Next run {}", relative(at)),
+        (true, None) => "Not scheduled".to_owned(),
+    }
+}
+
+/// The word of the badge that says how the latest run ended, `None` before the first run.
+pub fn run_label(status: RunStatus) -> Option<&'static str> {
+    match status {
+        RunStatus::Never => None,
+        RunStatus::Queued => Some("Queued"),
+        RunStatus::Running => Some("Running"),
+        RunStatus::Succeeded => Some("Succeeded"),
+        RunStatus::Failed => Some("Failed"),
+    }
+}
+
+/// A prompt people often schedule, to start the form from.
+pub struct Template {
+    pub name: &'static str,
+    pub detail: &'static str,
+    pub prompt: &'static str,
+    pub when: When,
+    pub time: &'static str,
+    pub weekdays: &'static [u8],
+    pub every_minutes: u32,
+}
+
+pub const TEMPLATES: [Template; 3] = [
+    Template {
+        name: "Morning check",
+        detail: "Run the tests every weekday morning.",
+        prompt: "Run the test suite and tell me what fails and why. Do not change any file.",
+        when: When::Daily,
+        time: "09:00",
+        weekdays: &[0, 1, 2, 3, 4],
+        every_minutes: 0,
+    },
+    Template {
+        name: "Outdated dependencies",
+        detail: "A weekly look at what needs an update.",
+        prompt: "List the dependencies that have a newer version, say which updates are risky, and propose the order to do them in. Do not change any file.",
+        when: When::Daily,
+        time: "08:30",
+        weekdays: &[0],
+        every_minutes: 0,
+    },
+    Template {
+        name: "Open to-dos",
+        detail: "Every day, the notes left in the code.",
+        prompt: "Find the TODO and FIXME comments added since yesterday and list them with their file and line.",
+        when: When::Every,
+        time: "09:00",
+        weekdays: &[],
+        every_minutes: 1440,
+    },
+];
 
 /// `2026-12-24T09:30` as a date-time field gives it: year, month, day, hour, minute.
 pub fn split_local(text: &str) -> Option<(i32, u32, u32, u32, u32)> {
@@ -275,6 +353,116 @@ pub fn build(
     })
 }
 
+/// What a new schedule starts from when nothing else says otherwise.
+pub struct Defaults {
+    pub config: RunConfig,
+    pub workspace: WorkspaceKind,
+    pub project: Option<ProjectId>,
+    /// The browser's zone, which new schedules read their times in.
+    pub zone: Option<String>,
+}
+
+/// The form for a schedule being edited, for one started from a template, or for a blank one.
+/// `local_input` writes an instant as a date-time field's text.
+pub fn initial(
+    existing: Option<&ScheduleSpec>,
+    template: Option<&Template>,
+    defaults: &Defaults,
+    local_input: impl Fn(Millis) -> String,
+) -> Form {
+    let (every_value, every_unit) = match existing.map(|s| &s.recurrence) {
+        Some(Recurrence::Every { minutes }) => split_minutes(*minutes),
+        None if template.is_some_and(|t| t.every_minutes > 0) => {
+            split_minutes(template.map_or(0, |t| t.every_minutes))
+        }
+        _ => (1, Unit::Hours),
+    };
+    let (when, once, time, weekdays) = match existing.map(|s| &s.recurrence) {
+        Some(Recurrence::Once { at }) => (When::Once, local_input(*at), "09:00".to_owned(), vec![]),
+        Some(Recurrence::Every { .. }) => (When::Every, String::new(), "09:00".to_owned(), vec![]),
+        Some(Recurrence::Daily {
+            hour,
+            minute,
+            weekdays,
+        }) => (
+            When::Daily,
+            String::new(),
+            clock_text(*hour, *minute),
+            weekdays.clone(),
+        ),
+        None => match template {
+            Some(t) => (t.when, String::new(), t.time.to_owned(), t.weekdays.to_vec()),
+            None => (When::Daily, String::new(), "09:00".to_owned(), vec![]),
+        },
+    };
+    let (target, project, config, workspace, thread) = match existing.map(|s| &s.target) {
+        Some(ScheduleTarget::NewThread {
+            project_id,
+            config,
+            workspace,
+        }) => (
+            Where::NewThread,
+            Some(project_id.clone()),
+            config.clone(),
+            *workspace,
+            None,
+        ),
+        Some(ScheduleTarget::Thread { thread_id }) => (
+            Where::Thread,
+            None,
+            defaults.config.clone(),
+            defaults.workspace,
+            Some(thread_id.clone()),
+        ),
+        None => (
+            Where::NewThread,
+            defaults.project.clone(),
+            defaults.config.clone(),
+            defaults.workspace,
+            None,
+        ),
+    };
+    Form {
+        name: existing
+            .map(|s| s.name.clone())
+            .or_else(|| template.map(|t| t.name.to_owned()))
+            .unwrap_or_default(),
+        prompt: existing
+            .map(|s| s.prompt.clone())
+            .or_else(|| template.map(|t| t.prompt.to_owned()))
+            .unwrap_or_default(),
+        enabled: existing.is_none_or(|s| s.enabled),
+        when,
+        once,
+        every_value: every_value.to_string(),
+        every_unit,
+        time,
+        weekdays,
+        target,
+        project,
+        config,
+        workspace,
+        thread,
+        time_zone: match existing {
+            Some(spec) => spec.time_zone.clone(),
+            None => defaults.zone.clone(),
+        },
+    }
+}
+
+/// The zones a schedule can read its daily time in: the server's (empty value), the
+/// browser's, and the one it already has, so that editing never changes it silently.
+pub fn zone_options(browser: Option<&str>, current: &str) -> Vec<(String, String)> {
+    let mut options = vec![(String::new(), "Server time".to_owned())];
+    if let Some(browser) = browser {
+        options.push((browser.to_owned(), format!("This browser ({browser})")));
+    }
+    if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
+        options.push((current.to_owned(), current.to_owned()));
+    }
+    options
+}
+
 /// Schedules that will run soonest come first, paused ones last, by name.
 pub fn order(schedules: &mut [Schedule]) {
     schedules.sort_by(|a, b| {
@@ -385,29 +573,181 @@ mod tests {
         assert_eq!(normalize_weekdays(&[6, 6, 9, 1]), [1, 6]);
     }
 
+    fn defaults() -> Defaults {
+        Defaults {
+            config: config(),
+            workspace: WorkspaceKind::Worktree,
+            project: Some("p".into()),
+            zone: Some("Europe/Paris".into()),
+        }
+    }
+
+    fn at(millis: Millis) -> String {
+        format!("@{millis}")
+    }
+
     #[test]
-    fn daily_runs_say_whose_clock_they_follow() {
+    fn a_blank_form_starts_daily_in_the_browsers_zone() {
+        let f = initial(None, None, &defaults(), at);
+        assert_eq!((f.when, f.time.as_str()), (When::Daily, "09:00"));
+        assert_eq!(f.time_zone.as_deref(), Some("Europe/Paris"));
+        assert_eq!(f.project, Some("p".into()));
+        assert!(f.enabled && f.name.is_empty() && f.prompt.is_empty());
+        assert_eq!((f.every_value.as_str(), f.every_unit), ("1", Unit::Hours));
+    }
+
+    #[test]
+    fn a_template_fills_the_name_prompt_and_time() {
+        let f = initial(None, Some(&TEMPLATES[0]), &defaults(), at);
+        assert_eq!(f.name, "Morning check");
+        assert_eq!((f.when, f.weekdays.as_slice()), (When::Daily, &[0, 1, 2, 3, 4][..]));
+        let every = initial(None, Some(&TEMPLATES[2]), &defaults(), at);
+        assert_eq!(every.when, When::Every);
+        assert_eq!((every.every_value.as_str(), every.every_unit), ("1", Unit::Days));
+    }
+
+    #[test]
+    fn editing_gives_back_what_was_saved() {
+        let paris = |weekdays: Vec<u8>| {
+            let mut f = form();
+            f.weekdays = weekdays;
+            build(&f, 0, never).unwrap()
+        };
+        for spec in [paris(vec![]), paris(vec![1, 3])] {
+            let f = initial(Some(&spec), None, &defaults(), at);
+            assert_eq!(build(&f, 0, never).unwrap(), spec);
+        }
+        let mut every = form();
+        every.when = When::Every;
+        every.every_value = "90".into();
+        let spec = build(&every, 0, never).unwrap();
+        let f = initial(Some(&spec), None, &defaults(), at);
+        assert_eq!((f.every_value.as_str(), f.every_unit), ("90", Unit::Minutes));
+        assert_eq!(build(&f, 0, never).unwrap(), spec);
+        let mut once = form();
+        once.when = When::Once;
+        let spec = build(&once, 0, |_| Some(900)).unwrap();
+        let f = initial(Some(&spec), None, &defaults(), at);
+        assert_eq!(f.once, "@900");
+        assert_eq!(build(&f, 0, |_| Some(900)).unwrap(), spec);
+    }
+
+    #[test]
+    fn a_schedule_keeps_the_server_zone_when_it_had_none() {
+        let mut f = form();
+        f.time_zone = None;
+        let spec = build(&f, 0, never).unwrap();
+        let again = initial(Some(&spec), None, &defaults(), at);
+        assert_eq!(again.time_zone, None);
+    }
+
+    #[test]
+    fn a_schedule_on_a_thread_keeps_its_thread() {
+        let mut f = form();
+        f.target = Where::Thread;
+        f.thread = Some("t".into());
+        let spec = build(&f, 0, never).unwrap();
+        let again = initial(Some(&spec), None, &defaults(), at);
+        assert_eq!(
+            (again.target, again.thread.clone()),
+            (Where::Thread, Some("t".into()))
+        );
+        assert_eq!(build(&again, 0, never).unwrap().target, spec.target);
+    }
+
+    #[test]
+    fn the_zone_menu_keeps_the_current_zone_once() {
+        let names = |options: Vec<(String, String)>| {
+            options.into_iter().map(|(value, _)| value).collect::<Vec<_>>()
+        };
+        assert_eq!(names(zone_options(None, "")), [""]);
+        assert_eq!(names(zone_options(Some("Europe/Paris"), "")), ["", "Europe/Paris"]);
+        assert_eq!(
+            names(zone_options(Some("Europe/Paris"), "Europe/Paris")),
+            ["", "Europe/Paris"]
+        );
+        assert_eq!(
+            names(zone_options(Some("Europe/Paris"), "Asia/Tokyo")),
+            ["", "Europe/Paris", "Asia/Tokyo"]
+        );
+        assert_eq!(names(zone_options(None, "Asia/Tokyo")), ["", "Asia/Tokyo"]);
+    }
+
+    #[test]
+    fn recurrences_read_aloud() {
         let daily = |weekdays: Vec<u8>| Recurrence::Daily {
             hour: 9,
             minute: 5,
             weekdays,
         };
-        let text = |r: &Recurrence| recurrence_text(r, |at| format!("@{at}"));
-        assert_eq!(text(&daily(vec![])), "Every day at 09:05, server time");
-        assert_eq!(
-            text(&daily(vec![0, 1, 2, 3, 4])),
-            "At 09:05 on weekdays, server time"
-        );
-        assert_eq!(
-            text(&daily(vec![6, 5])),
-            "At 09:05 on weekends, server time"
-        );
-        assert_eq!(
-            text(&daily(vec![0, 2])),
-            "At 09:05 on Mon, Wed, server time"
-        );
+        let text = |r: &Recurrence| recurrence_text(r, "", |at| format!("@{at}"));
+        assert_eq!(text(&daily(vec![])), "Daily at 09:05");
+        assert_eq!(text(&daily(vec![0, 1, 2, 3, 4])), "Weekdays at 09:05");
+        assert_eq!(text(&daily(vec![6, 5])), "Weekends at 09:05");
+        assert_eq!(text(&daily(vec![0, 2])), "Mon, Wed at 09:05");
+        assert_eq!(text(&daily(vec![0, 1, 2, 3, 4, 5, 6])), "Daily at 09:05");
         assert_eq!(text(&Recurrence::Once { at: 7 }), "Once, @7");
         assert_eq!(text(&Recurrence::Every { minutes: 15 }), "Every 15 minutes");
+        // The zone follows a daily time only.
+        assert_eq!(
+            recurrence_text(&daily(vec![]), " (Asia/Tokyo)", |_| String::new()),
+            "Daily at 09:05 (Asia/Tokyo)"
+        );
+        assert_eq!(
+            recurrence_text(&Recurrence::Every { minutes: 5 }, " (Asia/Tokyo)", |_| String::new()),
+            "Every 5 minutes"
+        );
+    }
+
+    #[test]
+    fn a_zone_is_named_only_when_it_is_not_the_users() {
+        let paris = Some("Europe/Paris");
+        assert_eq!(zone_suffix(paris, paris), "");
+        assert_eq!(zone_suffix(Some(" Europe/Paris "), paris), "");
+        assert_eq!(zone_suffix(Some("Asia/Tokyo"), paris), " (Asia/Tokyo)");
+        assert_eq!(zone_suffix(Some("Asia/Tokyo"), None), " (Asia/Tokyo)");
+        assert_eq!(zone_suffix(None, paris), " (server time)");
+        assert_eq!(zone_suffix(Some("  "), paris), " (server time)");
+    }
+
+    #[test]
+    fn the_status_line_names_the_next_run() {
+        let relative = |at: Millis| format!("in {at}m");
+        assert_eq!(state_text(false, Some(5), relative), "Paused");
+        assert_eq!(state_text(false, None, relative), "Paused");
+        assert_eq!(state_text(true, Some(5), relative), "Next run in 5m");
+        assert_eq!(state_text(true, None, relative), "Not scheduled");
+    }
+
+    #[test]
+    fn only_a_run_that_happened_has_a_badge() {
+        assert_eq!(run_label(RunStatus::Never), None);
+        for status in [
+            RunStatus::Queued,
+            RunStatus::Running,
+            RunStatus::Succeeded,
+            RunStatus::Failed,
+        ] {
+            assert!(run_label(status).is_some());
+        }
+    }
+
+    #[test]
+    fn every_template_makes_a_valid_schedule() {
+        for template in &TEMPLATES {
+            let mut f = form();
+            f.name = template.name.into();
+            f.prompt = template.prompt.into();
+            f.when = template.when;
+            f.time = template.time.into();
+            f.weekdays = template.weekdays.to_vec();
+            let (value, unit) = split_minutes(template.every_minutes.max(MIN_EVERY_MINUTES));
+            f.every_value = value.to_string();
+            f.every_unit = unit;
+            assert!(build(&f, 0, never).is_ok(), "{}", template.name);
+            assert!(template.name.chars().count() <= MAX_NAME_CHARS);
+            assert!(!template.detail.is_empty());
+        }
     }
 
     #[test]
