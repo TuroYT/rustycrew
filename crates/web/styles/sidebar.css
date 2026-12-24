@@ -307,32 +307,32 @@
 .thread-box > * :is(button, input) {
   pointer-events: auto;
 }
-.thread:hover > .thread-box,
-.thread:has([aria-expanded="true"]) > .thread-box {
+.thread:hover .thread-box,
+.thread:has([aria-expanded="true"]) .thread-box {
   background: var(--sidebar-row-hover);
 }
-.thread.selected > .thread-box {
+.thread.selected .thread-box {
   background: var(--sidebar-row-selected);
 }
-.thread.current > .thread-box {
+.thread.current .thread-box {
   background: var(--sidebar-row-active);
   box-shadow: 0 0 0 1px light-dark(color-mix(in srgb, var(--border) 70%, transparent), transparent);
 }
-.thread.selected.current > .thread-box {
+.thread.selected.current .thread-box {
   background: var(--sidebar-row-active);
 }
-.selecting .thread.selected > .thread-box {
+.selecting .thread.selected .thread-box {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 45%, transparent);
 }
-.thread.unsent > .thread-box {
+.thread.unsent .thread-box {
   background: color-mix(in srgb, var(--warning) 4%, transparent);
 }
-.thread.unsent:hover > .thread-box {
+.thread.unsent:hover .thread-box {
   background: color-mix(in srgb, var(--warning) 8%, transparent);
 }
 
 /* A card: 78 pixels, or 60 without its last line. */
-.thread.card > .thread-box {
+.thread.card .thread-box {
   padding: 0.5rem 0.625rem;
 }
 .card-top,
@@ -618,7 +618,7 @@
 .thread.dragged {
   z-index: 2;
 }
-.thread.dragged > .thread-box {
+.thread.dragged .thread-box {
   background: var(--accent);
   box-shadow: var(--shadow-menu);
 }
@@ -825,7 +825,7 @@
   color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
   font-size: var(--text-xs);
 }
-.thread.in-folder > .thread-box > .slim-body {
+.thread.in-folder .thread-box > .slim-body {
   padding-inline-start: 2.25rem;
 }
 

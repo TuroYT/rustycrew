@@ -432,13 +432,13 @@ pub const CATALOG: &[Spec] = &[
         "composer.send_other",
         "Message",
         "Send the other way: queue instead of steer, or the reverse",
-        &[("mod+enter", "composerFocus && turnRunning")],
+        &[("mod+enter", "composerFocus && threadOpen && turnRunning")],
     ),
     spec(
         "composer.send_background",
         "Message",
         "Start the thread and stay here",
-        &[("mod+enter", "composerFocus && draftThreadRoute")],
+        &[("mod+enter", "composerFocus && draftThreadRoute && !threadOpen")],
     ),
     spec(
         "composer.send_and_new",

@@ -5,6 +5,7 @@ use super::score::{Match, Query, STRONG, find, use_factor};
 use crate::app::App;
 use crate::clock;
 use crate::commands::{CATALOG, Commands, Spec};
+use crate::new_thread::project_of;
 use crate::prefs::{Palette, PrefsData, Theme};
 use crate::settings::index::{self, Entry};
 use crate::state::sidebar::folders;
@@ -535,7 +536,8 @@ impl Sources {
             thread.map(|thread| (thread.project_id.clone(), thread.last_activity_at))
         };
         let open = app.current_thread();
-        let project = app.current_project();
+        // The new thread on screen has a project, even when its address names none.
+        let project = project_of(app, app.current_project().as_ref()).map(|project| project.id);
         let full_access = app.shell.full_access();
         let now = clock::now();
         app.prefs.with(|prefs| {
@@ -883,7 +885,7 @@ mod tests {
     #[test]
     fn the_group_of_the_best_match_comes_first_and_messages_last() {
         let hits = [hit("x", Some("m1")), hit("login", None)];
-        let found = sources().list(&Page::Root, "login", &hits);
+        let found = sources().list(&Page::Root, "login form", &hits);
         assert_eq!(
             names(&found),
             [
@@ -914,7 +916,7 @@ mod tests {
     fn a_submenu_without_a_match_searches_everything() {
         let themes = sources().list(&Page::Themes, "ocean", &[]);
         assert_eq!(names(&themes), [("Change theme", vec!["Ocean"])]);
-        let other = sources().list(&Page::Themes, "login", &[]);
+        let other = sources().list(&Page::Themes, "login form", &[]);
         assert_eq!(names(&other), [("Threads", vec!["Rename the login form"])]);
     }
 

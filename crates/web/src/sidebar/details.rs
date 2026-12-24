@@ -49,7 +49,7 @@ fn model_name(thread: Signal<Thread>) -> Memo<String> {
 pub fn ThreadDetails(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
     let app = use_app();
     let shown = thread.get_untracked();
-    let project = app.shell.project(&shown.project_id).map(|p| p.name);
+    let project = untrack(|| app.shell.project(&shown.project_id)).map(|p| p.name);
     let processes = running_terminals(thread);
     let model = model_name(thread);
     let agent = {

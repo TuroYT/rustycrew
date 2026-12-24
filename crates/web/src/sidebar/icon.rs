@@ -61,8 +61,8 @@ fn initials(name: &str) -> String {
     }
     let digit = word.chars().skip(1).find(char::is_ascii_digit);
     let second = digit
-        .or_else(|| words.last().and_then(|word| word.chars().next()))
-        .or_else(|| word.chars().last())
+        .or_else(|| words.next_back().and_then(|word| word.chars().next()))
+        .or_else(|| word.chars().next_back())
         .unwrap_or(first);
     [upper(first), upper(second)].iter().collect()
 }
