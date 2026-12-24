@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The web client targets wasm32 and the desktop shell needs WebKitGTK, so both are opt-in.
+# The web client targets wasm32, so it is built on its own.
 default-members = [
+    "crates/peer",
     "crates/proto",
     "crates/store",
     "crates/agents",

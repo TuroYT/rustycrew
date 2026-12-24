@@ -1,6 +1,6 @@
 # RustyCrew Connect
 
-Status: designed, not written yet.
+Status: `crates/peer` is written. The rest is designed only.
 
 Connect is an optional server that you host yourself. It lets a phone or another
 computer reach your machines from anywhere. It is one container, one domain name and one
@@ -96,6 +96,11 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - Binary frames: `type u8 | circuit u32 | payload`, 16 KiB of payload at most plus the
   encryption overhead.
 - Types: `HELLO`, `WELCOME`, `OPEN`, `DATA`, `CREDIT`, `CLOSE(code)`, `PING`, `PONG`.
+- The end that dials says `HELLO`, the other answers `WELCOME`. The client's `OPEN` says its
+  versions, the purpose and the machine it wants. The machine answers with an `OPEN` that says its
+  own versions. This costs one round trip, because both offers must be known before the first
+  Noise message.
+- A `PING` may announce how often its sender wants to be pinged.
 - Credit is granted by the far end: 256 KiB per circuit and direction. Connect closes a circuit
   that exceeds it. A slow phone never blocks the reading of a machine's socket.
 - Relay buffers have a total budget (128 MiB) and a share per account (32 MiB). When one is
@@ -114,10 +119,13 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
   session instead of a cookie. Only the five requests above are accepted. `/mcp`,
   `/api/pair` and `/api/call` are refused.
 - Such a client is never "on this machine", so `EditorOpen` stays unavailable.
-- The sender picks `terminals` first, then `main`, then the `http` streams in turn. After 8
-  frames of the first two, one `http` frame goes out so that downloads still progress.
-- Only `http` has a window of its own: 128 KiB shared by all requests of a circuit. It is fixed
-  until the flow test below shows that it must adapt.
+- The sender picks `terminals` first, then `main` and `watch`, then the `http` streams in turn. After 8
+  such frames, one `http` frame goes out so that downloads still progress.
+- Only `http` has a window of its own: 128 KiB shared by all requests of a circuit. It stays
+  fixed, see the measures below. A request that is neither read nor given up ends up stopping
+  the others.
+- The machine accepts or refuses the device inside the session. A relay cannot claim that a
+  device was revoked; it can only close the circuit.
 - When a client stops reading, the credit runs out and the hub's `Lagged` path takes over.
 - No compression inside the session: it would mix secrets with text an attacker may choose.
 
@@ -159,8 +167,9 @@ client for machines of several ages, so this becomes a range:
   sent back. An unknown item shows "Update to see this step".
 - `SettingsSave` sends only the fields that changed. Today it sends the whole struct, and an
   older client would reset every field it does not know to its default.
-- The versions offered by both sides, the machine's key and the purpose (pairing or
-  connection) are in the Noise prologue. If Connect changes the offer to force an old
+- The versions offered by both sides, the purpose (pairing or connection) and, for a
+  connection, the machine's key are in the Noise prologue. A device that pairs does not know
+  that key yet: it receives it encrypted under the code. If Connect changes the offer to force an old
   version, the handshake fails.
 
 ## The web client under one origin
@@ -350,8 +359,9 @@ volumes:
 
 | Crate | Reason |
 |---|---|
-| `snow` | Noise, with pure Rust primitives. Its use on wasm32 is the first thing C2 proves |
+| `snow` | Noise, with pure Rust primitives, also on wasm32. It does not erase its keys, so `peer` wraps its primitives to do it |
 | `p256` | Verifies device signatures |
+| `hkdf` with `sha2` | The pairing key, from the code |
 | `tokio-tungstenite` with `rustls` and `rustls-platform-verifier` | The outbound socket. Uses the system's certificates, so a private authority works |
 | `argon2` | Passwords |
 
@@ -363,6 +373,15 @@ volumes:
 - A hostile relay that swaps keys, replays the first message or joins two sessions: each fails.
 - Flow: a 20 MiB download on a simulated 5 Mbit/s, 80 ms link while typing. The 95th percentile
   of terminal echo stays under 400 ms. A client that stops reading does not slow another.
+
+  | Simulated, 5 Mbit/s behind a relay | Echo, median | Echo, 95th | Download |
+  |---|---|---|---|
+  | 80 ms round trip, nothing else | 101 ms | 101 ms | |
+  | 80 ms round trip, 20 MiB download | 194 ms | 216 ms | 4.8 Mbit/s |
+  | 80 ms each way, 20 MiB download | 206 ms | 235 ms | 4.3 Mbit/s |
+  | 80 ms round trip, one 8 MiB message on `main` | 345 ms | 402 ms | |
+
+  The last line is the cost of giving `main` no window: an echo waits behind the circuit's credit.
 - Link: Connect killed during a turn, half-open socket, sleep (paused clock), a machine
   that reconnects ten times in a row, two copies of one identity, 200 machines returning together.
 - Memory: readers that never read, on every circuit of one account. Other accounts keep working.
@@ -422,5 +441,6 @@ What can be written in parallel:
 | Publishing hashes of the page | The server can send another page to one chosen visitor |
 | Recovery codes, audit page, stored notices, adaptive window, daily key change | More to keep than they bring; `reset-owner`, log lines and new keys at each connection do |
 
-Not verified: nothing here was built or measured. `snow` on wasm32 and the flow figures are the
-first to check.
+Verified: the whole test suite of `peer` passes on the host and in wasm32 under Node. It only
+type-checks for Android. The flow figures come from a simulation, not from a real network.
+Nothing else here was built or measured.
