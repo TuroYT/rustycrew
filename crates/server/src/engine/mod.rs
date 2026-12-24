@@ -31,6 +31,7 @@ use actor::Actor;
 use checkpoint::Revert;
 use futures_util::future::{BoxFuture, join_all};
 use queue::Sender;
+use rustix::process::Pid;
 use rustycrew_agents::capabilities;
 use rustycrew_git::GitError;
 use rustycrew_proto::{rpc::*, *};
@@ -42,8 +43,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, RwLock, mpsc, oneshot},
-    time::{Instant, timeout_at},
+    sync::{Mutex as AsyncMutex, Notify, OwnedRwLockWriteGuard, RwLock, mpsc, oneshot},
+    time::{Instant, timeout, timeout_at},
 };
 
 /// Items in the first page of a thread.
@@ -65,6 +66,8 @@ pub struct Engine {
     ordering: AsyncMutex<()>,
     /// Turns share their folder, a restore needs it alone. By path.
     folders: Keyed<RwLock<()>>,
+    /// Process groups of setup commands, which may leave servers running. By folder.
+    leftovers: Mutex<HashMap<String, Vec<Pid>>>,
     /// Held while a name is chosen and its worktree created. By project path.
     worktrees: Keyed<AsyncMutex<()>>,
     /// Forked threads that may still branch the native conversation of their source.
@@ -76,6 +79,9 @@ struct Actors {
     mailboxes: HashMap<ThreadId, mpsc::UnboundedSender<Op>>,
     stopped: bool,
 }
+
+/// A folder no turn works in.
+pub type FolderAlone = OwnedRwLockWriteGuard<()>;
 
 /// Shorter in tests.
 #[derive(Clone, Copy, Debug)]
@@ -153,9 +159,17 @@ impl Engine {
             alarm: Arc::default(),
             ordering: AsyncMutex::default(),
             folders: Keyed::default(),
+            leftovers: Mutex::default(),
             worktrees: Keyed::default(),
             forks: Mutex::default(),
         }
+    }
+
+    /// Keeps turns out of a folder until the guard is dropped. `None` when one still holds
+    /// it after `patience`.
+    pub async fn folder_alone(&self, path: &str, patience: Duration) -> Option<FolderAlone> {
+        let folder = self.folders.get(path).write_owned();
+        timeout(patience, folder).await.ok()
     }
 
     /// Recovers from the previous run, then starts housekeeping (idle sessions, auto-settle, uploads).

@@ -147,6 +147,7 @@ pub async fn open(app: &Shared, client: ClientId, call: EditorOpen) -> Reply<()>
         ));
     }
     let located = workspace::locate(app, &call.thread_id).await?;
+    located.refuse_if_pending()?;
     let root = located.root.clone();
     let wanted = call.path.filter(|path| !path.trim().is_empty());
     let line = call.line.filter(|line| *line > 0);
@@ -164,7 +165,11 @@ pub async fn open(app: &Shared, client: ClientId, call: EditorOpen) -> Reply<()>
         };
         let path = std::env::var_os("PATH").unwrap_or_default();
         let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        plan(&editor, &dirs, &root, target.as_deref(), line)
+        let launch = plan(&editor, &dirs, &root, target.as_deref(), line)?;
+        Ok(match in_own_scope() {
+            true => launch.scoped(&dirs),
+            false => launch,
+        })
     })
     .await
     .map_err(internal)??;
@@ -227,6 +232,33 @@ fn arguments(style: Style, folder: &Path, file: Option<&Path>, line: Option<u32>
     }
 }
 
+impl Launch {
+    /// The same program outside the service this server runs as. Left as it is without
+    /// `systemd-run`.
+    fn scoped(self, dirs: &[PathBuf]) -> Self {
+        let Some(systemd_run) = find_program(&["systemd-run"], dirs) else {
+            return self;
+        };
+        let options = ["--user", "--scope", "--collect", "--quiet", "--"];
+        let mut args: Vec<OsString> = options.map(Into::into).into();
+        args.push(self.program.into());
+        args.extend(self.args);
+        Self {
+            program: systemd_run,
+            args,
+            folder: self.folder,
+        }
+    }
+}
+
+/// Whether editors need a systemd scope of their own: when a service is stopped, systemd
+/// ends everything it started. Only the user's running service manager can make one.
+fn in_own_scope() -> bool {
+    let manager = std::env::var_os("XDG_RUNTIME_DIR")
+        .is_some_and(|dir| Path::new(&dir).join("systemd/private").exists());
+    std::env::var_os("INVOCATION_ID").is_some() && manager
+}
+
 async fn start(launch: Launch) -> Reply<()> {
     let mut command = Command::new(&launch.program);
     command
@@ -234,7 +266,9 @@ async fn start(launch: Launch) -> Reply<()> {
         .current_dir(&launch.folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        // Ctrl+C in the terminal of the server is not for the editor.
+        .process_group(0);
     let mut child = command.spawn().map_err(|error| {
         invalid(format!(
             "{} could not be started: {error}",
@@ -322,6 +356,58 @@ mod tests {
         for style in [Style::Goto, Style::Suffix, Style::Jetbrains, Style::Folder] {
             assert_eq!(args(style, None, Some(3)), ["/work"]);
         }
+    }
+
+    #[test]
+    fn a_service_starts_editors_outside_of_itself_when_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        program(dir.path(), "code", 0o755);
+        let dirs = [dir.path().to_owned()];
+        let launch = || plan("vscode", &dirs, Path::new("/work"), None, None).unwrap();
+        assert_eq!(launch().scoped(&dirs), launch(), "no systemd-run");
+        program(dir.path(), "systemd-run", 0o755);
+        let scoped = launch().scoped(&dirs);
+        assert_eq!(scoped.program, dir.path().join("systemd-run"));
+        assert_eq!(scoped.folder, Path::new("/work"));
+        let code = dir.path().join("code").to_string_lossy().into_owned();
+        assert_eq!(
+            os(&scoped.args),
+            [
+                "--user",
+                "--scope",
+                "--collect",
+                "--quiet",
+                "--",
+                &code,
+                "/work"
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_editor_leads_a_process_group_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("editor");
+        let script = "#!/bin/sh\ncut -d' ' -f1,5 /proc/$$/stat > new && mv new stat\n";
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let launch = Launch {
+            program: path,
+            args: Vec::new(),
+            folder: dir.path().to_owned(),
+        };
+        start(launch).await.unwrap();
+        let mut seen = String::new();
+        for _ in 0..500 {
+            seen = std::fs::read_to_string(dir.path().join("stat")).unwrap_or_default();
+            if !seen.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let (pid, group) = seen.trim().split_once(' ').expect("the editor ran");
+        assert_eq!(pid, group);
     }
 
     #[test]

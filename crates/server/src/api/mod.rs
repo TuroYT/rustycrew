@@ -28,6 +28,7 @@ mod tests;
 mod workspace_tests;
 
 pub use watch::watch_pull_requests;
+pub(crate) use workspace::is_pending;
 
 use crate::{Shared, hub::ClientId, util::internal};
 use rustycrew_git::GitError;

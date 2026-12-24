@@ -4,13 +4,14 @@
 //! commit or a branch switch would end up half in and half out.
 
 use super::{
-    Reply, drafts, git_error, invalid,
+    Reply, conflict, drafts, git_error, invalid,
     operations::Running,
     workspace::{self, Located},
 };
-use crate::{Shared, util::internal};
+use crate::{Shared, engine::FolderAlone, util::internal};
 use rustycrew_git::{Compare, Repo};
 use rustycrew_proto::{rpc::*, *};
+use std::time::Duration;
 
 /// Everything a change needs: the thread's folder, quiet, and a repository in it.
 async fn quiet(app: &Shared, thread: &ThreadId) -> Reply<(Located, Repo)> {
@@ -19,6 +20,22 @@ async fn quiet(app: &Shared, thread: &ThreadId) -> Reply<(Located, Repo)> {
     let repo = repository(&located).await?;
     workspace::refuse_while_working(app, &located).await?;
     Ok((located, repo))
+}
+
+/// How long a change waits for the last turn in its folder to be measured.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The same for a call that changes files: a turn that starts meanwhile waits until the
+/// returned guard is dropped.
+async fn alone(app: &Shared, thread: &ThreadId) -> Reply<(Located, Repo, FolderAlone)> {
+    let (located, repo) = quiet(app, thread).await?;
+    let folder = app.engine.folder_alone(located.path(), PATIENCE).await;
+    // A turn may have begun before the folder was ours.
+    workspace::refuse_while_working(app, &located).await?;
+    let folder = folder.ok_or_else(|| {
+        conflict("Something is still using the files of this folder. Try again in a moment.")
+    })?;
+    Ok((located, repo, folder))
 }
 
 async fn repository(located: &Located) -> Reply<Repo> {
@@ -53,7 +70,7 @@ pub async fn switch(app: &Shared, call: GitSwitch) -> Reply<GitStatus> {
     if branch.starts_with('-') || branch.contains(['\0', '\n']) {
         return Err(invalid(format!("“{branch}” is not a branch name.")));
     }
-    let (located, repo) = quiet(app, &call.thread_id).await?;
+    let (located, repo, _folder) = alone(app, &call.thread_id).await?;
     repo.switch(branch, call.create).await.map_err(git_error)?;
     let status = repo.status().await.map_err(git_error)?;
     sync_threads(app, &located, &repo, Some(status.branch.clone())).await;
@@ -70,7 +87,7 @@ pub async fn commit(app: &Shared, call: GitCommit) -> Reply<Commit> {
     {
         return Err(invalid("Choose the files to commit."));
     }
-    let (_, repo) = quiet(app, &call.thread_id).await?;
+    let (_, repo, _folder) = alone(app, &call.thread_id).await?;
     repo.commit(message, call.paths.as_deref())
         .await
         .map_err(git_error)
@@ -87,7 +104,7 @@ pub async fn push(app: &Shared, call: GitPush) -> Reply<GitStatus> {
 }
 
 pub async fn pull(app: &Shared, call: GitPull) -> Reply<GitStatus> {
-    let (_, repo) = quiet(app, &call.thread_id).await?;
+    let (_, repo, _folder) = alone(app, &call.thread_id).await?;
     let running = begin(app, &call.thread_id, GitOperation::Pull)?;
     let repo = repo.watched(running.watch());
     running.end(repo.pull().await).map_err(git_error)?;
@@ -98,7 +115,7 @@ pub async fn discard(app: &Shared, call: GitDiscard) -> Reply<GitStatus> {
     if call.paths.is_empty() {
         return Err(invalid("Choose the files to discard."));
     }
-    let (_, repo) = quiet(app, &call.thread_id).await?;
+    let (_, repo, _folder) = alone(app, &call.thread_id).await?;
     repo.discard(&call.paths).await.map_err(git_error)?;
     repo.status().await.map_err(git_error)
 }

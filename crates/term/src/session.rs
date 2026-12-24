@@ -204,6 +204,10 @@ impl Inner {
         Some(procs::name_of(group).unwrap_or_default())
     }
 
+    pub(crate) fn is_over(&self) -> bool {
+        !self.leader.session_alive()
+    }
+
     pub(crate) fn close(&self) {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;

@@ -2,6 +2,7 @@
 
 use crate::{
     Shared,
+    api::is_pending,
     hub::{ClientId, Hub},
     util::{first_chars, internal, new_id, now},
 };
@@ -300,16 +301,25 @@ impl Terminals {
         Ok(())
     }
 
-    /// Closes terminals of a deleted thread or project.
-    pub fn close_for(&self, app: &Shared, thread: Option<&ThreadId>, project: Option<&ProjectId>) {
+    /// Closes terminals of a deleted thread or project. Their programs end now, or within
+    /// two seconds for a caller that keeps what is returned and waits for [`ended`].
+    pub fn close_for(
+        &self,
+        app: &Shared,
+        thread: Option<&ThreadId>,
+        project: Option<&ProjectId>,
+    ) -> Vec<Terminal> {
+        let mut closed = Vec::new();
         self.entries().retain(|_, entry| {
             let of_thread = thread.is_some() && entry.info.thread_id.as_ref() == thread;
             let of_project = project == Some(&entry.info.project_id);
             if of_thread || of_project {
                 end(app, entry);
+                closed.push(entry.terminal.clone());
             }
             !(of_thread || of_project)
         });
+        closed
     }
 
     /// Closes everything and waits for the programs to end.
@@ -318,14 +328,19 @@ impl Terminals {
         for entry in entries.values() {
             entry.terminal.close();
         }
-        let ended = async {
-            while entries.values().any(|e| e.terminal.exit_code().is_none()) {
-                tokio::time::sleep(WAITING_POLL).await;
-            }
-        };
-        if tokio::time::timeout(SHUTDOWN_WAIT, ended).await.is_err() {
-            tracing::warn!("some terminals did not end in time");
+        ended(entries.values().map(|e| e.terminal.clone()).collect()).await;
+    }
+}
+
+/// Waits until no program of these closed terminals runs any more.
+pub async fn ended(closed: Vec<Terminal>) {
+    let gone = async {
+        while !closed.iter().all(Terminal::is_over) {
+            tokio::time::sleep(WAITING_POLL).await;
         }
+    };
+    if tokio::time::timeout(SHUTDOWN_WAIT, gone).await.is_err() {
+        tracing::warn!("some terminals did not end in time");
     }
 }
 
@@ -476,29 +491,28 @@ async fn folder(
             format!("This {what} no longer exists."),
         )
     };
+    let project = app.store.project(project).await.map_err(internal)?;
+    let project = project.ok_or_else(|| missing("project"))?;
     let path = match thread {
         Some(id) => {
             let thread = app.store.thread(id).await.map_err(internal)?;
             let thread = thread.ok_or_else(|| missing("thread"))?;
-            if thread.project_id != *project {
+            if thread.project_id != project.id {
                 return Err(RpcError::new(
                     ErrorCode::Invalid,
                     "This thread belongs to another project.",
                 ));
             }
+            if is_pending(&thread.workspace, &project) {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "The worktree of this thread is created with its first message.",
+                ));
+            }
             thread.workspace.path
         }
-        None => {
-            let project = app.store.project(project).await.map_err(internal)?;
-            project.ok_or_else(|| missing("project"))?.path
-        }
+        None => project.path,
     };
-    if path.is_empty() {
-        return Err(RpcError::new(
-            ErrorCode::Conflict,
-            "The worktree of this thread is created with its first message.",
-        ));
-    }
     Ok(path.into())
 }
 

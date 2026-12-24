@@ -18,6 +18,7 @@ use super::{
 use crate::{
     Shared,
     hub::Gate,
+    terminals,
     util::{first_chars, internal, now},
 };
 use futures_util::future::BoxFuture;
@@ -651,12 +652,18 @@ impl Actor {
             return;
         };
         self.deleting = true;
-        self.app
-            .terminals
-            .close_for(&self.app, Some(&self.id), None);
+        let app = self.app.clone();
+        let terminals = app.terminals.close_for(&app, Some(&self.id), None);
         let closing = self.closing.clone();
         self.run_job(JobKind::Delete, async move {
             wait(closing).await;
+            if cleanup.worktree.is_some() {
+                // A program that still writes there would bring the folder back.
+                terminals::ended(terminals).await;
+            }
+            if let Some(folder) = &cleanup.unused {
+                app.engine.end_leftovers(folder);
+            }
             let result = cleanup.run().await;
             Done::Deleted { reply, result }
         });
@@ -680,14 +687,16 @@ impl Actor {
             .is_none_or(|project| !is_missing(workspace, project));
         let worktree = (worktree && created && workspace.kind == WorkspaceKind::Worktree)
             .then(|| workspace.path.clone());
+        let neighbour = self.app.engine.neighbour(&self.app, &self.thread).await?;
         if worktree.is_some()
-            && let Some(other) = self.app.engine.neighbour(&self.app, &self.thread).await?
+            && let Some(other) = &neighbour
         {
             return conflict(format!(
                 "“{}” works in the same worktree. Delete that thread first, or keep the worktree.",
                 other.title
             ));
         }
+        let unused = neighbour.is_none().then(|| workspace.path.clone());
         if self.open.is_some() {
             self.pause_queue();
             self.urgent.clear();
@@ -698,6 +707,7 @@ impl Actor {
             project,
             thread: self.id.clone(),
             worktree,
+            unused,
         }))
     }
 

@@ -1,7 +1,7 @@
 //! What happens in a new worktree before the agent starts, shown as one row of steps.
 
 use super::{limits, workspace};
-use crate::util::now;
+use crate::{Shared, util::now};
 use rustycrew_agents::AgentEvent;
 use rustycrew_proto::*;
 use std::path::PathBuf;
@@ -118,6 +118,7 @@ impl Progress {
 /// Runs the project's commands one after the other. A failure is told and does not stop
 /// the next one.
 pub(super) async fn run_commands(
+    app: &Shared,
     mut progress: Progress,
     commands: Vec<ProjectAction>,
     shell: String,
@@ -132,7 +133,15 @@ pub(super) async fn run_commands(
         }
         progress.show().await;
         progress.print(format!("$ {}\n", action.command)).await;
-        let ended = workspace::run(&action.command, &shell, &folder, &mut progress).await;
+        let ended = workspace::run(
+            &action.command,
+            &shell,
+            &folder,
+            workspace::SETUP_LIMIT,
+            &mut progress,
+            |group| app.engine.set_up_by(&folder, group),
+        )
+        .await;
         let problem = match ended {
             Ok(0) => continue,
             Ok(code) => format!("ended with code {code}"),

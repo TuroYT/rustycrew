@@ -93,7 +93,12 @@ impl Terminal {
         self.inner.shared.exit_code()
     }
 
-    /// Hangs up, then kills after two seconds.
+    /// Whether nothing the shell started runs any more. A program may outlive its shell.
+    pub fn is_over(&self) -> bool {
+        self.inner.is_over()
+    }
+
+    /// Hangs up, then kills after two seconds. Dropping the last handle kills at once.
     pub fn close(&self) {
         self.inner.close();
     }

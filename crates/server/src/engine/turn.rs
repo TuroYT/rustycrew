@@ -240,8 +240,9 @@ impl Actor {
         let settings = self.app.store.settings().await.map_err(internal)?;
         let shell = workspace::shell(&settings);
         let folder = self.thread.workspace.path.clone().into();
+        let app = self.app.clone();
         self.run_job(JobKind::SetUp, async move {
-            Done::SetUp(setup::run_commands(progress, commands, shell, folder).await)
+            Done::SetUp(setup::run_commands(&app, progress, commands, shell, folder).await)
         });
         Ok(())
     }

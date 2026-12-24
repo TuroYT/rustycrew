@@ -23,7 +23,7 @@ use tokio::{
 };
 
 /// Installing dependencies takes minutes on a slow connection.
-const SETUP_LIMIT: Duration = Duration::from_secs(20 * 60);
+pub(super) const SETUP_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// How long output may still arrive once a setup command has ended.
 const DRAIN: Duration = Duration::from_millis(500);
 /// More threads with the same title than this is a mistake somewhere.
@@ -228,12 +228,15 @@ impl Drop for Group {
     }
 }
 
-/// Returns the exit code, or what went wrong.
+/// Returns the exit code, or what went wrong. `started` gets the process group, which may
+/// outlive the command.
 pub(super) async fn run(
     command: &str,
     shell: &str,
     folder: &Path,
+    limit: Duration,
     progress: &mut Progress,
+    started: impl FnOnce(Pid),
 ) -> Result<i32, String> {
     let mut child = Command::new(shell)
         .args(["-l", "-c", command])
@@ -247,6 +250,9 @@ pub(super) async fn run(
         .map_err(|error| format!("could not start ({shell}: {error})"))?;
     let pid = child.id().and_then(|id| i32::try_from(id).ok());
     let mut group = Group(pid.and_then(Pid::from_raw));
+    if let Some(pid) = group.0 {
+        started(pid);
+    }
     let (pieces, mut output) = mpsc::channel(64);
     if let Some(pipe) = child.stdout.take() {
         tokio::spawn(read_text(pipe, pieces.clone()));
@@ -255,32 +261,57 @@ pub(super) async fn run(
         tokio::spawn(read_text(pipe, pieces));
     }
 
-    let mut deadline = Instant::now() + SETUP_LIMIT;
+    let mut deadline = Instant::now() + limit;
     let mut status = None;
     loop {
         tokio::select! {
+            // Output comes last: a command that never stops printing would hide the others.
             biased;
-            piece = output.recv() => match piece {
-                Some(text) => progress.print(text).await,
-                None => break,
-            },
+            () = tokio::time::sleep_until(deadline) => break,
             ended = child.wait(), if status.is_none() => {
                 status = Some(ended);
                 // A process left in the background may hold the pipes open.
                 deadline = Instant::now() + DRAIN;
             }
-            () = tokio::time::sleep_until(deadline) => break,
+            piece = output.recv() => match piece {
+                Some(text) => progress.print(text).await,
+                None => break,
+            },
         }
     }
     let ended = match status {
         Some(ended) => ended,
         None => timeout_at(deadline, child.wait())
             .await
-            .map_err(|_| format!("was stopped after {} minutes", SETUP_LIMIT.as_secs() / 60))?,
+            .map_err(|_| format!("was stopped after {} minutes", limit.as_secs() / 60))?,
     };
     group.0 = None;
     let ended = ended.map_err(|error| format!("could not be waited for ({error})"))?;
     ended.code().ok_or_else(|| "was killed".to_owned())
+}
+
+/// Kills what is left of a setup command. Its number may belong to somebody else by now, so
+/// one of its processes has to be at work in `folder`.
+fn end_group(group: Pid, folder: &Path) {
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    let ours = processes.flatten().any(|process| {
+        let process = process.path();
+        group_of(&process) == Some(group.as_raw_nonzero().get())
+            && std::fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd.starts_with(folder))
+    });
+    if ours {
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+}
+
+fn group_of(process: &Path) -> Option<i32> {
+    let stat = std::fs::read_to_string(process.join("stat")).ok()?;
+    // The name of the program comes first and may hold anything: state, parent and group
+    // follow its last bracket.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(2)?.parse().ok()
 }
 
 /// Sends text as it comes, holding back a character whose last bytes have not arrived.
@@ -359,6 +390,21 @@ impl Engine {
         threads.sort_by_key(|other| !other.status.is_busy());
         Ok(threads.into_iter().next())
     }
+
+    /// Remembers what a setup command may leave running in its folder.
+    pub(super) fn set_up_by(&self, folder: &Path, group: Pid) {
+        let folder = folder.to_string_lossy().into_owned();
+        let mut leftovers = super::lock(&self.leftovers);
+        leftovers.entry(folder).or_default().push(group);
+    }
+
+    /// Ends what setup commands left running in a folder nobody works in any more.
+    pub(super) fn end_leftovers(&self, folder: &str) {
+        let groups = super::lock(&self.leftovers).remove(folder);
+        for group in groups.unwrap_or_default() {
+            end_group(group, Path::new(folder));
+        }
+    }
 }
 
 /// Removes what a deleted thread leaves in its repository.
@@ -367,6 +413,8 @@ pub(super) struct Cleanup {
     pub thread: ThreadId,
     /// The worktree to remove with its uncommitted changes, as the user asked.
     pub worktree: Option<String>,
+    /// Its folder, when no other thread works there.
+    pub unused: Option<String>,
 }
 
 impl Cleanup {
@@ -443,6 +491,66 @@ mod tests {
         let mixed = [b"\xff", &crab[..3]].concat();
         assert_eq!(pieces(&[&mixed, &crab[3..]]).await, ["\u{fffd}", "🦀"]);
         assert!(pieces(&[]).await.is_empty());
+    }
+
+    /// Runs a command and forgets what it prints.
+    async fn command(command: &str, folder: &Path, limit: Duration) -> (Result<i32, String>, Pid) {
+        let (rows, mut seen) = mpsc::channel(64);
+        let reader = tokio::spawn(async move { while seen.recv().await.is_some() {} });
+        let mut progress = Progress::new(&"t".into(), rows);
+        let mut group = None;
+        let started = |pid| group = Some(pid);
+        let ended = run(command, "/bin/sh", folder, limit, &mut progress, started).await;
+        drop(progress);
+        reader.await.unwrap();
+        (ended, group.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_command_that_never_stops_printing_still_meets_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let ended = |script, limit| {
+            let run = command(script, dir.path(), limit);
+            async { timeout(Duration::from_secs(20), run).await.expect("ends").0 }
+        };
+        let short = Duration::from_millis(300);
+        let stopped = ended("yes", short).await.unwrap_err();
+        assert!(stopped.contains("was stopped"), "{stopped}");
+        // The end of the command is seen through the noise of what it leaves behind.
+        let long = Duration::from_secs(600);
+        assert_eq!(ended("yes & sleep 0.1; exit 3", long).await, Ok(3));
+        assert_eq!(ended("true", long).await, Ok(0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn only_a_group_at_work_in_the_folder_is_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        let limit = Duration::from_secs(60);
+        let script = "sleep 50 >/dev/null 2>&1 & exit 0";
+        let (ended, group) = command(script, &folder, limit).await;
+        assert_eq!(ended, Ok(0));
+        let alive = || {
+            let mut all = std::fs::read_dir("/proc").unwrap().flatten();
+            let stat = |path: PathBuf| std::fs::read_to_string(path.join("stat"));
+            all.any(|process| {
+                group_of(&process.path()) == Some(group.as_raw_nonzero().get())
+                    && !stat(process.path()).unwrap_or_default().contains(") Z ")
+            })
+        };
+        assert!(alive());
+        end_group(group, &folder.join("elsewhere"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(alive(), "a group of somebody else");
+        end_group(group, &folder);
+        for _ in 0..200 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the group still runs");
     }
 
     #[test]

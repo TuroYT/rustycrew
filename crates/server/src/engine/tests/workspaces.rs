@@ -245,6 +245,65 @@ async fn a_working_thread_can_be_deleted() {
     assert_eq!(world.app.store.threads(false).await.unwrap(), []);
 }
 
+/// What still writes in a worktree when its thread is deleted would bring it back.
+#[tokio::test]
+async fn programs_left_in_a_worktree_end_before_it_is_removed() {
+    let mut world = World::new().await;
+    let writer =
+        |name: &str| format!("while :; do mkdir -p $PWD/out; date > $PWD/out/{name}; done");
+    let server = format!("({}) >/dev/null 2>&1 &", writer("server"));
+    world.set_actions(&[&server]).await;
+    let id = world.in_worktree("edit").await;
+    let view = world.settled(&id).await;
+    let folder = PathBuf::from(&view.thread.workspace.path);
+    // Ignores the hangup of its terminal.
+    let open = TerminalOpen {
+        project_id: world.project.id.clone(),
+        thread_id: Some(id.clone()),
+        cols: 80,
+        rows: 24,
+        command: Some(format!("sh -c \"trap '' HUP; {}\"", writer("terminal"))),
+    };
+    let app = &world.app;
+    app.terminals.open(app, open).await.unwrap();
+    let written = |name: &str| folder.join("out").join(name).exists();
+    let deadline = Instant::now() + PATIENCE;
+    while !(written("server") && written("terminal")) {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    world.delete(&id, true).await.unwrap();
+    assert!(!folder.exists());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn a_folder_taken_for_a_change_keeps_turns_waiting() {
+    let world = World::new().await;
+    let engine = &world.app.engine;
+    let path = &world.project.path;
+    let short = Duration::from_millis(50);
+    let alone = engine.folder_alone(path, short).await.unwrap();
+    let id = world.start("edit").await;
+    world
+        .until(&id, |view| view.thread.status == ThreadStatus::Starting)
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(world.view(&id).await.thread.status, ThreadStatus::Starting);
+    assert_eq!(world.file("notes.md"), None);
+    drop(alone);
+    world.settled(&id).await;
+    assert!(world.file("notes.md").is_some());
+
+    let id = world.start("long").await;
+    world.until(&id, |view| !said(view).is_empty()).await;
+    assert!(engine.folder_alone(path, short).await.is_none());
+    world.settled(&id).await;
+    // The turn after a refusal is not held up, and the folder is free again.
+    assert!(engine.folder_alone(path, short).await.is_some());
+}
+
 #[tokio::test]
 async fn a_delegated_thread_never_has_more_rights_than_its_parent() {
     let mut world = World::new().await;

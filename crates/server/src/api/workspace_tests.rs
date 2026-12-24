@@ -429,6 +429,75 @@ async fn editors_are_for_the_machine_of_the_server_only() {
 }
 
 #[tokio::test]
+async fn a_worktree_to_come_opens_neither_a_terminal_nor_an_editor() {
+    let world = World::new().await;
+    let mut thread = world.thread(PermissionMode::FullAccess, None).await;
+    let open = |thread: &Thread| TerminalOpen {
+        project_id: world.project.id.clone(),
+        thread_id: Some(thread.id.clone()),
+        cols: 80,
+        rows: 24,
+        command: None,
+    };
+    let made = world.call(open(&thread)).await.unwrap();
+    assert_eq!(made.cwd, world.project.path);
+    thread.workspace.kind = WorkspaceKind::Worktree;
+    thread.workspace.branch = None;
+    world.app.store.thread_save(&thread).await.unwrap();
+    assert_eq!(
+        refused(world.call(open(&thread)).await),
+        ErrorCode::Conflict
+    );
+    let (client, _frames) = world.app.hub.connect();
+    world.app.hub.mark_local(client);
+    let editor = EditorOpen {
+        thread_id: thread.id.clone(),
+        editor: "vscode".into(),
+        path: None,
+        line: None,
+    };
+    let full = device(Access::Full);
+    let editor = world.call_from(client, &full, editor).await;
+    assert_eq!(refused(editor), ErrorCode::Conflict);
+}
+
+#[tokio::test]
+async fn a_commit_keeps_the_folder_to_itself_until_its_end() {
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    let hook = world.folder().join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\ntouch .git/begun\nwhile ! [ -e .git/go ]; do sleep 0.02; done\n";
+    fs::write(&hook, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    put(world.folder(), "new.txt", "new\n");
+    let commit = GitCommit {
+        thread_id: id.clone(),
+        message: "work".into(),
+        paths: None,
+    };
+    let free = async || {
+        let engine = &world.app.engine;
+        let folder = engine.folder_alone(&world.project.path, std::time::Duration::ZERO);
+        folder.await.is_some()
+    };
+    assert!(free().await);
+    let during = async {
+        while !world.folder().join(".git/begun").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let held = !free().await;
+        put(world.folder(), ".git/go", "");
+        held
+    };
+    let (made, held) = tokio::join!(world.call(commit), during);
+    made.unwrap();
+    assert!(held, "no turn may start under a commit");
+    assert!(free().await);
+}
+
+#[tokio::test]
 async fn skills_and_scans_name_only_known_projects() {
     let world = World::new().await;
     let gone = SkillsList {
