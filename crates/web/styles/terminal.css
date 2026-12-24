@@ -1,1 +1,228 @@
-/* src/panel/terminal.rs */
+/* Terminals. The canvas is painted from these colours: src/panel/terminal/view/size.rs reads them. */
+
+:root {
+  --terminal-text: var(--ink);
+  --terminal-background: var(--sunken);
+  --terminal-selection: color-mix(in srgb, var(--accent) 30%, var(--sunken));
+
+  /* The 16 colours programs call by number: 8 plain ones, then 8 bright ones. */
+  --ansi-0: light-dark(#12211f, #1f2a28);
+  --ansi-1: var(--bad);
+  --ansi-2: var(--ok);
+  --ansi-3: var(--syntax-number);
+  --ansi-4: var(--syntax-function);
+  --ansi-5: var(--syntax-keyword);
+  --ansi-6: var(--accent);
+  --ansi-7: light-dark(#b9c4c1, #c3cfcc);
+  --ansi-8: light-dark(#5f706d, #7f908d);
+  --ansi-9: light-dark(#bd2c47, #ffabb8);
+  --ansi-10: light-dark(#337a41, #9edba9);
+  --ansi-11: light-dark(#8f5a08, #f0cc90);
+  --ansi-12: light-dark(#2467ae, #b0d3fa);
+  --ansi-13: light-dark(#8c499f, #e2c1ee);
+  --ansi-14: light-dark(#0c736d, #86dcd3);
+  --ansi-15: light-dark(#ffffff, #f2f7f6);
+}
+
+.terminal-deck {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--terminal-background);
+}
+
+.terminal-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.terminal-tabs {
+  flex: 0 1 auto;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.terminal-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+}
+.terminal-tab:hover {
+  background: var(--hover);
+}
+.terminal-tab.chosen {
+  background: var(--selected);
+  color: var(--ink);
+}
+.terminal-tab-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  min-height: var(--control);
+  padding-inline: 10px 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.terminal-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.terminal-tab-name small {
+  font-family: var(--sans);
+}
+.terminal-tab-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: var(--control);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+}
+.terminal-tab-close:hover {
+  color: var(--ink);
+}
+.terminal-actions {
+  display: flex;
+  min-width: 0;
+  margin-inline-start: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.terminal-hide {
+  margin-inline-start: auto;
+}
+.terminal-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.terminal {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.terminal-probe {
+  position: absolute;
+  visibility: hidden;
+  font-family: var(--mono);
+}
+.terminal-screen {
+  position: absolute;
+  inset: 6px 8px 4px 12px;
+  overflow: hidden;
+  cursor: text;
+  touch-action: none;
+  user-select: none;
+}
+.terminal-screen canvas {
+  display: block;
+}
+/* Holds text only while an input method is composing it. */
+.terminal-keyboard {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: auto;
+  min-width: 1px;
+  max-width: 100%;
+  height: 1.4em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--terminal-text);
+  caret-color: transparent;
+  font-family: var(--mono);
+  line-height: 1.4;
+  white-space: pre;
+  overflow: hidden;
+  field-sizing: content;
+  pointer-events: none;
+}
+.terminal-keyboard:focus {
+  outline: none;
+}
+.terminal-keyboard.composing {
+  background: var(--terminal-background);
+  text-decoration: underline;
+}
+
+.terminal-thumb {
+  position: absolute;
+  right: 2px;
+  width: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink-2) 45%, transparent);
+  pointer-events: none;
+}
+.terminal-end {
+  position: absolute;
+  right: 16px;
+  bottom: 10px;
+}
+.terminal-problem {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  justify-items: start;
+  padding: 24px 20px;
+  background: var(--terminal-background);
+}
+.terminal-exit {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.terminal-exit p {
+  flex: 1;
+  min-width: 0;
+}
+
+.terminal-keys {
+  display: none;
+}
+@media (pointer: coarse) {
+  .terminal-keys {
+    flex: none;
+    display: flex;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    touch-action: manipulation;
+  }
+  .terminal-tab-close {
+    width: 36px;
+  }
+}
+.terminal-key {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  text-align: center;
+  user-select: none;
+}
+.terminal-key:active {
+  background: var(--hover);
+}
+.terminal-key[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 550;
+}

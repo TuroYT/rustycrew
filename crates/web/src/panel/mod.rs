@@ -1,6 +1,143 @@
 //! The tabs of the right panel. `layout::Panel` mounts the one that is open.
 
+mod code;
 pub mod diff;
+mod drafts;
 pub mod files;
 pub mod git;
+mod lazy;
+mod notes;
 pub mod terminal;
+
+use crate::app::App;
+use crate::net::Connection;
+use crate::ui::{Icon, MenuEntry, copy};
+use leptos::prelude::*;
+use rustycrew_proto::{Checkpoint, RpcError, ThreadId, TurnStatus};
+
+/// Something asked from the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Load<T> {
+    Waiting,
+    Ready(T),
+    Failed(RpcError),
+}
+
+impl<T> From<Result<T, RpcError>> for Load<T> {
+    fn from(reply: Result<T, RpcError>) -> Self {
+        match reply {
+            Ok(value) => Self::Ready(value),
+            Err(error) => Self::Failed(error),
+        }
+    }
+}
+
+/// Tells the answer to the last question from late answers to earlier ones.
+#[derive(Clone, Copy)]
+struct Latest(StoredValue<u64>);
+
+impl Latest {
+    fn new() -> Self {
+        Self(StoredValue::new(0))
+    }
+
+    /// The ticket of a new question.
+    fn next(self) -> u64 {
+        self.0.update_value(|last| *last += 1);
+        self.0.get_value()
+    }
+
+    /// False too once the component is gone.
+    fn is(self, ticket: u64) -> bool {
+        self.0.try_get_value() == Some(ticket)
+    }
+}
+
+/// Changes whenever files of the workspace probably did: a turn ended or was measured,
+/// the page was shown again, the connection came back. Zero while disconnected.
+fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
+    let turns = RwSignal::from(app.open.open(thread_id).turns);
+    let shown = RwSignal::new(0u64);
+    let listener = window_event_listener(leptos::ev::visibilitychange, move |_| {
+        if !document().hidden() {
+            shown.update(|times| *times += 1);
+        }
+    });
+    on_cleanup(move || listener.remove());
+    let settled = Memo::new(move |_| {
+        turns.with(|turns| {
+            let last = turns.last().map(|turn| turn.id.clone());
+            let ended = turns
+                .iter()
+                .filter(|turn| turn.status != TurnStatus::Running)
+                .count();
+            let measured = turns
+                .iter()
+                .filter(|turn| turn.checkpoint != Checkpoint::Pending)
+                .count();
+            (last, ended, measured)
+        })
+    });
+    let live = Memo::new(move |_| app.net.status.get() == Connection::Live);
+    let count = StoredValue::new(0u64);
+    Memo::new(move |_| {
+        settled.track();
+        shown.track();
+        if !live.get() {
+            return 0;
+        }
+        count.update_value(|count| *count += 1);
+        count.get_value()
+    })
+}
+
+/// `src/panel/` and `mod.rs`.
+fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('/')
+        .map_or(("", path), |(folder, _)| path.split_at(folder.len() + 1))
+}
+
+/// A path whose folders give way first when room is short.
+#[component]
+fn Path(#[prop(into)] path: String) -> impl IntoView {
+    let (folder, name) = split_path(&path);
+    view! {
+        <span class="path mono">
+            <span class="path-folder">{folder.to_owned()}</span>
+            <span class="path-name">{name.to_owned()}</span>
+        </span>
+    }
+}
+
+/// `1 file`, `3 files`.
+fn count(number: usize, one: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {one}{plural}")
+}
+
+fn copy_path(app: App, path: &str) -> MenuEntry {
+    let path = path.to_owned();
+    MenuEntry::item("Copy path", move || copy(app, path.clone(), "Path"))
+        .icon(Icon::Copy)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_split_before_the_name() {
+        assert_eq!(split_path("src/é/a.rs"), ("src/é/", "a.rs"));
+        assert_eq!(split_path("a.rs"), ("", "a.rs"));
+        assert_eq!(split_path("dir/"), ("dir/", ""));
+        assert_eq!(split_path(""), ("", ""));
+    }
+
+    #[test]
+    fn counts_agree_with_their_noun() {
+        assert_eq!(count(0, "file"), "0 files");
+        assert_eq!(count(1, "file"), "1 file");
+        assert_eq!(count(2, "file"), "2 files");
+    }
+}

@@ -1,1 +1,209 @@
-/* src/panel/files.rs */
+/* The Files tab. The tree and the file are side by side where the panel has room for both. */
+
+.files {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  container-type: inline-size;
+}
+.files-side,
+.files-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.files-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.files-back {
+  display: contents;
+}
+.files-main .path {
+  padding-inline-start: 6px;
+}
+@container (max-width: 619px) {
+  .files.has-file:not(.browsing) .files-side,
+  .files:not(.has-file) .files-main,
+  .files.browsing .files-main {
+    display: none;
+  }
+}
+@container (min-width: 620px) {
+  .files-side {
+    flex: 0 0 min(260px, 36%);
+    border-inline-end: 1px solid var(--line);
+  }
+  .files-back {
+    display: none;
+  }
+}
+
+.tree {
+  padding: 6px;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+}
+.tree-row > .icon {
+  color: var(--ink-2);
+}
+.tree-row:hover {
+  background: var(--hover);
+}
+.tree-row[aria-selected="true"],
+.tree-row.current {
+  background: var(--selected);
+}
+.tree-row:focus-visible {
+  outline-offset: -2px;
+}
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The end of a path says more than its start. */
+.found .tree-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tree-more {
+  color: var(--accent);
+}
+.tree-edited {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: var(--text-small);
+  color: var(--accent);
+}
+.tree-note {
+  padding: 4px 14px;
+  color: var(--ink-2);
+}
+.tree-note.panel-failure {
+  color: var(--bad);
+}
+@media (pointer: coarse) {
+  .tree-row {
+    min-height: var(--control);
+  }
+}
+
+.files-source {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 0;
+  overflow: auto;
+}
+.files-source:focus {
+  outline: none;
+}
+.files-source .ln {
+  width: 3.5rem;
+  padding-inline-end: 14px;
+}
+.files-preview {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 20px 32px;
+  overflow: auto;
+}
+.files-preview > * {
+  max-width: 760px;
+}
+.files-image {
+  flex: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+  justify-items: center;
+  min-height: 0;
+  padding: 16px;
+}
+.files-image img {
+  align-self: center;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  /* Shows where the image is transparent. */
+  background: repeating-conic-gradient(var(--sunken) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px;
+}
+.files-image figcaption {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.editor-field {
+  flex: 1;
+  min-height: 80px;
+  padding: 8px 14px;
+  border: 0;
+  background: var(--surface);
+  line-height: 20px;
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+}
+.editor-field:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.editor-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border-top: 1px solid var(--line);
+}
+.editor-foot .note {
+  flex: 1;
+}
+.editor-problem {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.conflict {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 10px 14px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+.conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.conflict-diff {
+  max-height: 40dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.conflict-diff > .note {
+  padding: 6px 14px;
+}
+@media (pointer: coarse) {
+  .editor-foot .note {
+    visibility: hidden;
+  }
+}

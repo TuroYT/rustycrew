@@ -5,6 +5,7 @@
 //! dependency and are tested on the host.
 
 pub mod open;
+pub mod review;
 pub mod shell;
 pub mod sidebar;
 pub mod terminals;

@@ -1,1 +1,347 @@
-/* src/panel/diff.rs */
+/* The Changes tab, and what the other tabs of the panel share with it. */
+
+.panel-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--bar);
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.panel-bar > .select {
+  min-width: 0;
+}
+.panel-bar-end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+.panel-bar .button[aria-pressed="true"] {
+  background: var(--selected);
+}
+
+/* The folder gives way first, from its start, and the name stays whole. */
+.path {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.path-folder {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+.path-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-counts {
+  flex: none;
+  display: inline-flex;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-small);
+}
+.diff-counts-added {
+  color: var(--ok);
+}
+.diff-counts-removed {
+  color: var(--bad);
+}
+.kind {
+  flex: none;
+  width: 1.2em;
+  text-align: center;
+  font-size: var(--text-small);
+  font-weight: 700;
+  color: var(--accent);
+}
+.kind-added {
+  color: var(--ok);
+}
+.kind-deleted {
+  color: var(--bad);
+}
+.panel-failure {
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+pre.panel-failure {
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+
+/* The tab */
+
+.changes {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.changes-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 14px 3px 8px;
+}
+.changes-summary-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control);
+  padding-inline-end: 6px;
+  border-radius: var(--radius);
+  font-weight: 550;
+}
+.changes-summary-toggle .diff-counts {
+  font-weight: 400;
+}
+.changes-seen {
+  margin-inline-start: auto;
+  color: var(--ink-2);
+}
+.file-list {
+  padding: 0 8px 8px;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 6px 2px 22px;
+  border-radius: var(--radius);
+}
+.file-row:hover {
+  background: var(--hover);
+}
+.file-row .diff-counts {
+  margin-inline-start: auto;
+}
+.file-row.viewed .path-name {
+  color: var(--ink-2);
+}
+
+.diff-file {
+  border-top: 1px solid var(--line);
+}
+.diff-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 8px;
+  background: var(--surface);
+}
+.diff-file-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--control);
+  padding-inline-end: 6px;
+  border-radius: var(--radius);
+}
+.diff-file-name {
+  flex: 0 1 auto;
+  display: grid;
+  min-width: 0;
+}
+.diff-file-old {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-file-viewed {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control);
+  padding: 0 6px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.diff-file-viewed input,
+.git-section input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.no-lines {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 8px 14px 14px 30px;
+  color: var(--ink-2);
+}
+
+/* Lines. `--code-line` is LINE_HEIGHT of src/panel/code.rs. */
+
+.hunks {
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+}
+.hunks-lines {
+  --code-line: 20px;
+  min-width: max(100%, var(--code-width));
+  font: 400 var(--text-code) / var(--code-line) var(--mono);
+  font-variant-ligatures: none;
+  tab-size: 4;
+}
+.wrap > .hunks-lines {
+  min-width: 0;
+}
+.hunks-lines .code-line {
+  display: flex;
+  min-height: var(--code-line);
+  color: var(--ink);
+  white-space: pre;
+}
+.hunks-lines .code-line code {
+  flex: 1;
+  min-width: 0;
+  padding-inline-end: 12px;
+  font: inherit;
+}
+.wrap .hunks-lines .code-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hunks-lines .ln {
+  flex: none;
+  width: 3rem;
+  padding-inline-end: 8px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+.hunks-lines .ln:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.hunks-lines .sign {
+  flex: none;
+  width: 1.1rem;
+  text-align: center;
+  user-select: none;
+}
+.hunks-lines .added {
+  background: var(--ok-tint);
+}
+.hunks-lines .added .sign {
+  color: var(--ok);
+}
+.hunks-lines .removed {
+  background: var(--bad-tint);
+}
+.hunks-lines .removed .sign {
+  color: var(--bad);
+}
+.hunks-lines .nothing {
+  background: color-mix(in srgb, var(--sunken) 55%, transparent);
+}
+/* In ink: the syntax colours are too faint on this second tint. */
+.hunks-lines .word {
+  border-radius: 2px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+}
+.hunks-lines .removed .word {
+  background: color-mix(in srgb, var(--bad) 20%, transparent);
+}
+.hunks-lines .picked,
+.hunks-lines .aimed {
+  background: var(--selected);
+}
+.hunks-lines .picked .ln {
+  color: var(--accent);
+}
+.hunks-lines .cut {
+  color: var(--ink-2);
+}
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.pair > :last-child {
+  border-inline-start: 1px solid var(--line);
+}
+
+/* HUNK_HEIGHT of src/panel/diff/body.rs. */
+.hunk {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 28px;
+  padding: 0 14px;
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+.hunk-place {
+  flex: none;
+  font-family: var(--sans);
+}
+.hunk-header {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: inherit;
+}
+.hunk-comment {
+  padding: 2px 6px;
+  border-radius: var(--radius);
+  font-family: var(--sans);
+  color: var(--accent);
+  opacity: 0;
+  transition: opacity var(--fast);
+}
+.hunk:hover .hunk-comment,
+.hunk-comment:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .hunk-comment {
+    opacity: 1;
+  }
+}
+
+.comment-box {
+  position: sticky;
+  left: 0;
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+  padding: 10px 14px 12px;
+  font: 400 var(--text-ui) / 1.45 var(--sans);
+  white-space: normal;
+}
+.comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (pointer: coarse) {
+  .diff-file-viewed input,
+  .git-section input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+  .file-row {
+    min-height: var(--control);
+  }
+}
