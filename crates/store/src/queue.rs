@@ -10,6 +10,7 @@ struct DataOut<'a> {
     text: &'a str,
     attachments: &'a [rustycrew_proto::Attachment],
     comments: &'a [rustycrew_proto::ReviewComment],
+    fresh: bool,
 }
 
 #[derive(Deserialize)]
@@ -17,6 +18,8 @@ struct DataIn {
     text: String,
     attachments: Vec<rustycrew_proto::Attachment>,
     comments: Vec<rustycrew_proto::ReviewComment>,
+    #[serde(default)]
+    fresh: bool,
 }
 
 /// A queued message as stored, JSON not yet decoded.
@@ -36,6 +39,7 @@ impl QueuedRow {
                 text: &message.text,
                 attachments: &message.attachments,
                 comments: &message.comments,
+                fresh: message.fresh,
             })?,
             attachments: message
                 .attachments
@@ -52,6 +56,7 @@ impl QueuedRow {
             text: data.text,
             attachments: data.attachments,
             comments: data.comments,
+            fresh: data.fresh,
             created_at: self.created_at,
         })
     }

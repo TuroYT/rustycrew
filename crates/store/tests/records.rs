@@ -33,6 +33,7 @@ fn queued(id: &str, text: &str, attachments: Vec<Attachment>) -> QueuedMessage {
         text: text.into(),
         attachments,
         comments: vec![],
+        fresh: true,
         created_at: 5,
     }
 }
@@ -178,6 +179,7 @@ async fn attachments_keep_their_order_and_are_pruned_when_unused() {
         text: "see".into(),
         attachments: vec![attachment("a")],
         comments: vec![],
+        fresh: false,
         state: MessageState::Sent,
     };
     s.items_save(&t, vec![item("m", Some("u1"), 1, body)])
@@ -236,6 +238,7 @@ async fn attachments_freed_by_a_revert_live_as_long_as_a_new_upload() {
             text: "look".into(),
             attachments: vec![attachment(id)],
             comments: vec![],
+            fresh: false,
             state: MessageState::Sent,
         };
         let message = item(id, Some(&turn_id), i64::from(ordinal), body);

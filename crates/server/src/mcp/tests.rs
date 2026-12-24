@@ -381,6 +381,7 @@ fn user(text: &str) -> ItemBody {
         text: text.into(),
         attachments: Vec::new(),
         comments: Vec::new(),
+        fresh: false,
         state: MessageState::Sent,
     }
 }

@@ -196,7 +196,7 @@ fn normalize(spec: &mut ScheduleSpec) -> Reply<()> {
     let invalid = |message: &str| Err(RpcError::new(ErrorCode::Invalid, message));
     spec.name = spec.name.trim().to_owned();
     if spec.name.is_empty() {
-        return invalid("Give the schedule a name.");
+        return invalid("Give the task a name.");
     }
     if spec.name.chars().count() > MAX_NAME_CHARS {
         return invalid(&format!(

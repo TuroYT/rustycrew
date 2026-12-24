@@ -342,14 +342,6 @@ async fn numbers_are_per_thread_and_come_back_when_a_terminal_closes() {
     );
     terminals.close(app, &a1.id).unwrap();
     assert_eq!(open(Some("a")).await.unwrap().title, "Terminal 1");
-    let of_a: Vec<_> = terminals
-        .list_for(Some(&"a".into()))
-        .into_iter()
-        .map(|info| info.title)
-        .collect();
-    assert_eq!(of_a.len(), 2);
-    assert_eq!(terminals.list_for(None).len(), 4);
-    assert!(terminals.list_for(Some(&"none".into())).is_empty());
     terminals.shutdown().await;
 }
 

@@ -6,7 +6,7 @@
 
 use super::{Reply, files, invalid, workspace};
 use crate::{Shared, hub::ClientId, util::internal};
-use rustycrew_proto::{Editor, rpc::EditorOpen};
+use rustycrew_proto::{Editor, FolderRef, rpc::EditorOpen};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -140,15 +140,24 @@ fn is_executable(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
+async fn root_of(app: &Shared, folder: &FolderRef) -> Reply<PathBuf> {
+    match folder {
+        FolderRef::Thread(id) => {
+            let located = workspace::locate(app, id).await?;
+            located.refuse_if_pending()?;
+            Ok(located.root)
+        }
+        FolderRef::Project(id) => super::search::search_root(app, id, None).await,
+    }
+}
+
 pub async fn open(app: &Shared, client: ClientId, call: EditorOpen) -> Reply<()> {
     if !app.hub.is_local(client) {
         return Err(invalid(
             "Files can only be opened in an editor from a browser on the server's own machine.",
         ));
     }
-    let located = workspace::locate(app, &call.thread_id).await?;
-    located.refuse_if_pending()?;
-    let root = located.root.clone();
+    let root = root_of(app, &call.folder).await?;
     let wanted = call.path.filter(|path| !path.trim().is_empty());
     let line = call.line.filter(|line| *line > 0);
     let editor = call.editor;

@@ -233,6 +233,20 @@ impl World {
         self.settled(id).await
     }
 
+    /// The same in a new session of the agent.
+    async fn fresh_turn(&self, id: &ThreadId, message: &str) -> ThreadView {
+        let message = MessageInput {
+            fresh: true,
+            ..text(message)
+        };
+        let engine = &self.app.engine;
+        let sent = engine
+            .send(&self.app, id, &new_id("key"), message, Delivery::Steer)
+            .await;
+        sent.unwrap();
+        self.settled(id).await
+    }
+
     async fn view(&self, id: &ThreadId) -> ThreadView {
         self.app.engine.view(&self.app, id, None).await.unwrap()
     }

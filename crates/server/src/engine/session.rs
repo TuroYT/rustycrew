@@ -119,6 +119,8 @@ impl Actor {
         };
         let config = open.turn.config.clone();
         let turn = open.turn.id.clone();
+        let clears = open.message.as_ref().is_some_and(|message| message.fresh);
+        let fresh = fresh || clears;
         let Some(start) = self.how_to_start(&config.agent).await? else {
             let error = format!(
                 "The agent {} is turned off or not set up. Check it in the settings, or choose another one.",
@@ -137,6 +139,11 @@ impl Actor {
             return self.prompt().await;
         }
         self.retire().await?;
+        if clears {
+            // Now, so that a turn that fails to start does not bring the old one back.
+            let forgotten = self.app.store.session_set(&self.id, None).await;
+            forgotten.map_err(internal)?;
+        }
         let native = if fresh {
             None
         } else {
@@ -146,6 +153,7 @@ impl Actor {
         let (resume, fork) = native.unzip();
         let earlier = match &resume {
             Some(_) => None,
+            None if clears => None,
             None => transcript::before(&self.app, &self.id, &turn).await?,
         };
         let spec = SessionSpec {

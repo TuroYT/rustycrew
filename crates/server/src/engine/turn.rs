@@ -66,6 +66,7 @@ impl Actor {
                 attachments: message.attachments.clone(),
                 comments: message.comments.clone(),
                 state: MessageState::Sent,
+                fresh: message.fresh,
             },
         );
         self.thread.status = ThreadStatus::Starting;

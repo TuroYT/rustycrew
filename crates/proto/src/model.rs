@@ -149,6 +149,9 @@ pub struct MessageInput {
     pub attachments: Vec<AttachmentId>,
     #[serde(default)]
     pub comments: Vec<ReviewComment>,
+    /// The agent starts a new session for it and is told nothing of what was said before.
+    #[serde(default)]
+    pub fresh: bool,
 }
 
 impl MessageInput {
@@ -163,6 +166,9 @@ pub struct QueuedMessage {
     pub text: String,
     pub attachments: Vec<Attachment>,
     pub comments: Vec<ReviewComment>,
+    /// See [`MessageInput::fresh`].
+    #[serde(default)]
+    pub fresh: bool,
     pub created_at: Millis,
 }
 
@@ -172,6 +178,7 @@ impl From<&QueuedMessage> for MessageInput {
             text: queued.text.clone(),
             attachments: queued.attachments.iter().map(|a| a.id.clone()).collect(),
             comments: queued.comments.clone(),
+            fresh: queued.fresh,
         }
     }
 }
@@ -359,6 +366,9 @@ pub enum ItemBody {
         comments: Vec<ReviewComment>,
         #[serde(default)]
         state: MessageState,
+        /// See [`MessageInput::fresh`].
+        #[serde(default)]
+        fresh: bool,
     },
     Assistant {
         text: String,
@@ -485,6 +495,7 @@ impl Item {
             attachments,
             comments,
             state: state @ MessageState::Pending,
+            fresh,
         } = &mut self.body
         else {
             return None;
@@ -495,6 +506,7 @@ impl Item {
             text: text.clone(),
             attachments: attachments.clone(),
             comments: comments.clone(),
+            fresh: *fresh,
             created_at: self.created_at,
         })
     }

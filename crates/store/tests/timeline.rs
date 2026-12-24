@@ -272,6 +272,7 @@ async fn every_kind_of_item_round_trips() {
                 excerpt: "x".into(),
                 text: "y".into(),
             }],
+            fresh: false,
             state: MessageState::Read,
         },
         ItemBody::Assistant {
@@ -676,6 +677,7 @@ async fn files_of_a_removed_message_live_as_long_as_a_new_upload() {
             text: "see".into(),
             attachments: vec![attachment(file)],
             comments: vec![],
+            fresh: false,
             state: MessageState::Sent,
         };
         let row = item(file, Some(&turn_id), i64::from(n), body);
@@ -703,6 +705,7 @@ async fn copied_user_messages_keep_their_attachments_alive() {
         text: "see".into(),
         attachments: vec![attachment("pic")],
         comments: vec![],
+        fresh: false,
         state: MessageState::Sent,
     };
     fx.store
@@ -852,6 +855,7 @@ async fn recover_closes_what_a_crash_left_open() {
         text: "later".into(),
         attachments: vec![],
         comments: vec![],
+        fresh: false,
         created_at: 1,
     };
     s.queue_set(&"queued".into(), vec![queued("q1")])
@@ -982,6 +986,7 @@ async fn recover_queues_what_the_agent_had_not_read() {
             text: format!("text of {id}"),
             attachments: vec![],
             comments: vec![],
+            fresh: false,
             state,
         };
         item(id, Some(turn), ordinal, body)
@@ -1007,6 +1012,7 @@ async fn recover_queues_what_the_agent_had_not_read() {
             text: "later".into(),
             attachments: vec![],
             comments: vec![],
+            fresh: false,
             created_at: 1,
         };
         s.queue_set(&id.into(), vec![waiting]).await.unwrap();

@@ -68,15 +68,6 @@ impl Terminals {
         self.entries().values().map(|e| e.info.clone()).collect()
     }
 
-    /// The terminals of one thread, or all of them. Oldest first.
-    pub fn list_for(&self, thread: Option<&ThreadId>) -> Vec<TerminalInfo> {
-        let mut found = self.list();
-        if let Some(thread) = thread {
-            found.retain(|info| info.thread_id.as_ref() == Some(thread));
-        }
-        found
-    }
-
     pub async fn open(&self, app: &Shared, call: TerminalOpen) -> Result<TerminalInfo, RpcError> {
         self.check_room()?;
         let cwd = folder(app, &call.project_id, call.thread_id.as_ref()).await?;

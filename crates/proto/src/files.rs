@@ -1,7 +1,7 @@
 //! What a client asks about the files of a workspace and the machine around it: text search,
 //! editors, skills and repositories worth adding.
 
-use crate::{AgentId, Millis};
+use crate::{AgentId, Millis, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 /// One line of a file that matches.
@@ -27,6 +27,16 @@ pub struct GrepResult {
     pub truncated: bool,
     /// Files that were read.
     pub files: u32,
+}
+
+/// A folder work happens in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "id", rename_all = "snake_case")]
+pub enum FolderRef {
+    /// The workspace of a thread.
+    Thread(ThreadId),
+    /// The folder of a project, for a thread that does not exist yet.
+    Project(ProjectId),
 }
 
 /// A program the server can open files with.

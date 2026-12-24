@@ -122,6 +122,7 @@ pub fn user(id: &str, turn: Option<&str>, ordinal: i64, text: &str) -> Item {
             text: text.into(),
             attachments: Vec::new(),
             comments: Vec::new(),
+            fresh: false,
             state: MessageState::Sent,
         },
     )

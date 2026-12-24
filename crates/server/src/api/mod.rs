@@ -170,7 +170,6 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::SkillsList(call) => done(skills::list(app, call).await),
         Call::ProjectsScan(_) => done(scan::scan(app).await),
 
-        Call::TerminalList(call) => done(Ok(app.terminals.list_for(call.thread_id.as_ref()))),
         Call::TerminalOpen(call) => done(app.terminals.open(app, call).await),
         Call::TerminalAttach(call) => done(app.terminals.attach(app, client, &call.id)),
         Call::TerminalDetach(call) => {

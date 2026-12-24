@@ -312,6 +312,7 @@ async fn attachments_and_comments_reach_the_agent() {
             excerpt: "let a = 1;".into(),
             text: "Why?".into(),
         }],
+        fresh: false,
     };
     let mut new = world.options(FullAccess, None);
     new.message = Some(message);

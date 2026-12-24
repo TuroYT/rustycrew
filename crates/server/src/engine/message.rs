@@ -38,6 +38,7 @@ pub(super) async fn check(app: &Shared, message: MessageInput) -> Reply<QueuedMe
         text: message.text,
         attachments,
         comments: message.comments,
+        fresh: message.fresh,
         created_at: now(),
     })
 }
@@ -153,6 +154,7 @@ mod tests {
             text: text.into(),
             attachments: Vec::new(),
             comments: Vec::new(),
+            fresh: false,
             created_at: 0,
         }
     }

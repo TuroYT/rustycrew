@@ -21,7 +21,14 @@ pub(super) async fn before(
 ) -> Reply<Option<String>> {
     let mut messages = app.store.messages(thread).await.map_err(internal)?;
     messages.retain(|item| item.turn_id.as_ref() != Some(turn) && item.parent_id.is_none());
-    Ok(render(&messages, BUDGET))
+    Ok(render(session(&messages), BUDGET))
+}
+
+/// The messages since the user last asked for a new session.
+fn session(messages: &[Item]) -> &[Item] {
+    let starts = |item: &Item| matches!(item.body, ItemBody::User { fresh: true, .. });
+    let first = messages.iter().rposition(starts).unwrap_or(0);
+    &messages[first..]
 }
 
 fn render(messages: &[Item], budget: usize) -> Option<String> {
@@ -101,6 +108,7 @@ mod tests {
                     attachments: Vec::new(),
                     comments: Vec::new(),
                     state: MessageState::Sent,
+                    fresh: false,
                 }
             } else {
                 ItemBody::Assistant {
@@ -109,6 +117,29 @@ mod tests {
                 }
             },
         }
+    }
+
+    #[test]
+    fn a_new_session_knows_nothing_of_the_one_before() {
+        let fresh = |text| {
+            let mut item = item(true, text);
+            if let ItemBody::User { fresh, .. } = &mut item.body {
+                *fresh = true;
+            }
+            item
+        };
+        let first = |messages: &[Item]| {
+            let kept = session(messages);
+            (kept.len(), kept.first().and_then(message))
+        };
+        assert_eq!(first(&[]), (0, None));
+        let old = [item(true, "a"), item(false, "b")];
+        assert_eq!(first(&old), (2, Some("User: a".into())));
+        let [a, b] = old;
+        let all = [a, fresh("c"), b, fresh("d"), item(false, "e")];
+        assert_eq!(first(&all), (2, Some("User: d".into())));
+        assert_eq!(first(&all[..1]), (1, Some("User: a".into())));
+        assert_eq!(first(&all[..2]), (1, Some("User: c".into())));
     }
 
     #[test]

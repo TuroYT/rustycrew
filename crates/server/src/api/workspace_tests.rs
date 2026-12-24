@@ -185,7 +185,6 @@ async fn lines_between_hunks_come_from_the_file_and_stay_inside_the_folder() {
         full::<ProjectsScan>(),
         full::<EditorsList>(),
         full::<EditorOpen>(),
-        full::<TerminalList>(),
         full::<GitCancel>(),
     ] {
         assert!(full);
@@ -392,7 +391,7 @@ async fn editors_are_for_the_machine_of_the_server_only() {
     // The test client is not marked local, as one behind a proxy or on the network is not.
     assert!(world.call(EditorsList {}).await.unwrap().is_empty());
     let open = EditorOpen {
-        thread_id: id.clone(),
+        folder: FolderRef::Thread(id.clone()),
         editor: "vscode".into(),
         path: Some("README.md".into()),
         line: Some(1),
@@ -405,7 +404,7 @@ async fn editors_are_for_the_machine_of_the_server_only() {
     let full = device(Access::Full);
     let as_local = |call: EditorOpen| world.call_from(client, &full, call);
     let call = |editor: &str, path: Option<&str>| EditorOpen {
-        thread_id: id.clone(),
+        folder: FolderRef::Thread(id.clone()),
         editor: editor.into(),
         path: path.map(Into::into),
         line: None,
@@ -425,6 +424,19 @@ async fn editors_are_for_the_machine_of_the_server_only() {
         .await
         .unwrap_err();
     assert!(gone.message.contains("does not exist") || gone.message.contains("not found"));
+    // A project has a folder before it has a thread.
+    let of_project = |id: &str, path: &str| EditorOpen {
+        folder: FolderRef::Project(id.into()),
+        ..call("vscode", Some(path))
+    };
+    let own = world.project.id.as_str();
+    let outside = as_local(of_project(own, "../../etc/passwd")).await;
+    assert_eq!(
+        refused(outside),
+        refused(as_local(call("vscode", Some("../../etc/passwd"))).await)
+    );
+    let gone = as_local(of_project("gone", "README.md")).await;
+    assert_eq!(refused(gone), ErrorCode::NotFound);
     world.app.hub.disconnect(client);
 }
 
@@ -451,7 +463,7 @@ async fn a_worktree_to_come_opens_neither_a_terminal_nor_an_editor() {
     let (client, _frames) = world.app.hub.connect();
     world.app.hub.mark_local(client);
     let editor = EditorOpen {
-        thread_id: thread.id.clone(),
+        folder: FolderRef::Thread(thread.id.clone()),
         editor: "vscode".into(),
         path: None,
         line: None,

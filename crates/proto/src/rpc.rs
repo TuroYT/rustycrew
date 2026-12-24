@@ -216,16 +216,14 @@ rpcs! {
     } -> GrepResult;
     /// Editors that can open files on the server's machine. Empty for a browser on another one.
     private EditorsList {} -> Vec<Editor>;
-    /// Opens a file of the thread's workspace, or the workspace itself, in `editor`.
-    write EditorOpen { thread_id: ThreadId, editor: String, path: Option<String>, line: Option<u32> } -> ();
+    /// Opens a file of the folder, or the folder itself, in `editor`.
+    write EditorOpen { folder: FolderRef, editor: String, path: Option<String>, line: Option<u32> } -> ();
     /// Skills the agent offers in this project, and the user's own.
     private SkillsList { project_id: ProjectId, agent: Option<AgentId> } -> Vec<Skill>;
     /// Repositories on the machine that are not projects yet. Reads, never changes.
     private ProjectsScan {} -> Vec<RepoCandidate>;
 
     // Terminals
-    /// The terminals of a thread, or of every thread and project with `None`.
-    private TerminalList { thread_id: Option<ThreadId> } -> Vec<TerminalInfo>;
     write TerminalOpen {
         project_id: ProjectId,
         thread_id: Option<ThreadId>,

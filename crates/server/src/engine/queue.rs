@@ -72,7 +72,7 @@ impl Actor {
         if self.is_idle() {
             return self.begin_turn(message).await;
         }
-        if delivery == Delivery::Steer && self.can_steer() {
+        if delivery == Delivery::Steer && self.can_steer(&message) {
             return self.steer(message).await;
         }
         if !self.is_working() {
@@ -84,13 +84,14 @@ impl Actor {
         self.save_queue().await
     }
 
-    /// The agent takes messages now.
-    fn can_steer(&self) -> bool {
+    /// The agent takes this message now. One for a new session waits for the next turn.
+    fn can_steer(&self, message: &QueuedMessage) -> bool {
         let ready = self
             .open
             .as_ref()
             .is_some_and(|open| open.prompted && !open.interrupted);
         ready
+            && !message.fresh
             && self
                 .live
                 .as_ref()
@@ -119,6 +120,7 @@ impl Actor {
                 attachments: message.attachments.clone(),
                 comments: message.comments.clone(),
                 state: MessageState::Pending,
+                fresh: message.fresh,
             },
         );
         open.steers.push(Steer {
@@ -158,6 +160,8 @@ impl Actor {
         *message = QueuedMessage {
             id: message.id.clone(),
             created_at: message.created_at,
+            // Said once, before the message was queued: an edit is about the words.
+            fresh: message.fresh || new.fresh,
             ..new
         };
         self.save_queue().await
@@ -197,7 +201,7 @@ impl Actor {
         if self.is_idle() {
             return self.begin_turn(message).await;
         }
-        if self.can_steer() {
+        if self.can_steer(&message) {
             return self.steer(message).await;
         }
         self.queue.retain(|queued| queued.id != *id);

@@ -204,6 +204,35 @@ async fn another_agent_gets_the_transcript() {
 }
 
 #[tokio::test]
+async fn a_new_session_is_told_nothing_of_the_one_before() {
+    let mut world = World::new().await;
+    let id = world.start("first").await;
+    world.settled(&id).await;
+    let view = world.fresh_turn(&id, "history").await;
+    assert_eq!(statuses(&view), [TurnStatus::Completed; 2]);
+    let last = |view: &ThreadView| (*said(view).last().unwrap()).to_owned();
+    assert!(!last(&view).contains("first"), "{}", last(&view));
+
+    // The one after goes on with it, also after a restart.
+    world.restart().await;
+    let answer = last(&world.turn(&id, "history").await);
+    assert!(answer.contains("\n2. "), "one conversation: {answer}");
+    assert!(!answer.contains("first"), "{answer}");
+
+    // Another agent hears of it from there on only.
+    let mut other = config(FullAccess);
+    other.agent = "other".into();
+    let patch = ThreadPatch {
+        config: Some(other),
+        ..ThreadPatch::default()
+    };
+    world.update(&id, patch).await.unwrap();
+    let answer = last(&world.turn(&id, "history").await);
+    assert!(answer.contains("history"), "{answer}");
+    assert!(!answer.contains("first"), "{answer}");
+}
+
+#[tokio::test]
 async fn an_unknown_agent_is_refused() {
     let world = World::new().await;
     let mut new = world.options(FullAccess, Some("hello"));
