@@ -114,6 +114,12 @@ impl TestServer {
             auth: Auth::new(),
             config,
         });
+        // The login shell of whoever runs the tests may take seconds to start.
+        let settings = Settings {
+            shell: "/bin/sh".into(),
+            ..Settings::default()
+        };
+        app.store.settings_save(&settings).await.unwrap();
         let (stop, stopping) = watch::channel(false);
         let web = Web {
             app: app.clone(),
@@ -723,20 +729,20 @@ async fn revoking_stops_the_calls_of_a_client_that_no_longer_reads() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(server.app.hub.waiting(client).unwrap() > 0);
 
-    // Each one publishes three changes. They wait for each other.
+    let devices = server.app.store.devices().await.unwrap();
+    // Each one publishes three changes, then waits 50 ms before the next may start.
     let thread = ThreadId::new("t");
     let seq = async || server.app.hub.gate(&thread).await.seq();
-    for id in 1..=4 {
+    for id in 1..=20 {
         let id_of_thread = thread.clone();
         socket.call(id, ThreadSubscribe { id: id_of_thread }).await;
     }
     while seq().await == 0 {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    let devices = server.app.store.devices().await.unwrap();
     Auth::revoke(&server.app, &devices[0].id).await.unwrap();
     let before = seq().await;
-    assert!(before < 12, "every call had already run");
+    assert!(before < 60, "every call had already run");
 
     let call = ThreadSubscribe { id: thread.clone() }.into_call();
     let text = serde_json::to_string(&ClientFrame { id: 9, call }).unwrap();
@@ -744,6 +750,37 @@ async fn revoking_stops_the_calls_of_a_client_that_no_longer_reads() {
     let _ = socket.0.send(Message::text(text)).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(seq().await, before);
+}
+
+#[tokio::test]
+async fn revoking_stops_the_calls_a_closed_socket_left_behind() {
+    let server = TestServer::start().await;
+    let mut socket = server.socket(Access::Full).await;
+    let thread = ThreadId::new("t");
+    let seq = async || server.app.hub.gate(&thread).await.seq();
+    let devices = server.app.store.devices().await.unwrap();
+    // Each one publishes three changes, then waits 50 ms before the next may start.
+    for id in 1..=20 {
+        let id_of_thread = thread.clone();
+        socket.call(id, ThreadSubscribe { id: id_of_thread }).await;
+    }
+    while seq().await == 0 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    drop(socket);
+    until_true(|| server.app.hub.waiting(ClientId(1)).is_none()).await;
+    // They go on without their socket…
+    let closed_at = seq().await;
+    while seq().await == closed_at {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    // …but not without their device.
+    Auth::revoke(&server.app, &devices[0].id).await.unwrap();
+    let before = seq().await;
+    assert!(before < 60, "every call had already run");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(seq().await, before);
+    assert!(server.app.auth.no_open_sockets());
 }
 
 #[tokio::test]

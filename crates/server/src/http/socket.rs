@@ -9,7 +9,12 @@
 //! N+1 before the snapshot at N.
 
 use super::{Failure, READ_ONLY, Web, origin, same_origin};
-use crate::{Shared, auth::Auth, hub::ClientId, util::internal};
+use crate::{
+    Shared,
+    auth::{Auth, Session},
+    hub::ClientId,
+    util::internal,
+};
 use axum::{
     extract::{
         State,
@@ -31,7 +36,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
     time::{MissedTickBehavior, interval, timeout},
 };
 
@@ -127,7 +132,6 @@ pub(super) async fn upgrade(
 /// Undoes everything a connection registered.
 struct Registration {
     app: Shared,
-    device: DeviceId,
     client: ClientId,
 }
 
@@ -136,7 +140,6 @@ impl Drop for Registration {
         // In this order: terminals check that a client is connected before they add it.
         self.app.hub.disconnect(self.client);
         self.app.terminals.detach_all(self.client);
-        self.app.auth.socket_closed(&self.device, self.client);
     }
 }
 
@@ -144,17 +147,16 @@ async fn serve(web: Web, device: Device, headers: HeaderMap, socket: WebSocket) 
     let (client, frames) = web.app.hub.connect();
     let _registration = Registration {
         app: web.app.clone(),
-        device: device.id.clone(),
         client,
     };
-    let revoked = web.app.auth.socket_opened(&device.id, client);
+    let session = Auth::socket_opened(&web.app, &device.id, client);
     let (mut sink, stream) = socket.split();
 
     let end = match Auth::device(&web.app, &headers).await {
         // Revoked between the check of the upgrade and its registration
         None => End::Revoked,
         Some(_) => {
-            let calls = Calls::new(&web, client, device, revoked);
+            let calls = Calls::new(&web, client, device, session);
             talk(calls, &headers, frames, &mut sink, stream).await
         }
     };
@@ -180,11 +182,10 @@ async fn talk(
         sink,
     };
     let mut stopping = web.stopping.clone();
-    let mut revoked = calls.revoked.clone();
     tokio::select! {
         // Revocation first: neither a blocked write nor waiting messages may delay it.
         biased;
-        _ = revoked.wait_for(|revoked| *revoked) => End::Revoked,
+        () = calls.session.revoked() => End::Revoked,
         _ = stopping.wait_for(|stopping| *stopping) => End::Stopping,
         end = writer.run(frames, replies) => end,
         end = read(&calls, stream, web.timing.silence) => end,
@@ -314,7 +315,7 @@ struct Calls {
     lanes: Mutex<HashMap<Lane, VecDeque<Job>>>,
     /// Frames of subscriptions whose reply was not written yet.
     held: Mutex<HashMap<Source, Vec<ServerFrame>>>,
-    revoked: watch::Receiver<bool>,
+    session: Session,
 }
 
 impl Calls {
@@ -322,7 +323,7 @@ impl Calls {
         web: &Web,
         client: ClientId,
         device: Device,
-        revoked: watch::Receiver<bool>,
+        session: Session,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<Reply>) {
         let (replies, waiting_replies) = mpsc::unbounded_channel();
         let calls = Self {
@@ -333,7 +334,7 @@ impl Calls {
             slots: Arc::new(Semaphore::new(MAX_CALLS)),
             lanes: Mutex::default(),
             held: Mutex::default(),
-            revoked,
+            session,
         };
         (Arc::new(calls), waiting_replies)
     }
@@ -374,7 +375,7 @@ impl Calls {
     }
 
     async fn run(&self, job: Job) {
-        if *self.revoked.borrow() {
+        if self.session.is_revoked() {
             return;
         }
         let ClientFrame { id, call } = job.frame;

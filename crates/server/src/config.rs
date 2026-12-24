@@ -110,7 +110,15 @@ impl Running {
 
 /// Held by the one server using a data folder. The system releases it if the process dies.
 pub struct HomeLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for HomeLock {
+    /// Closing the file is not enough: a program being started at this very moment holds a
+    /// copy of it until it runs.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -141,7 +149,7 @@ impl HomeLock {
             .open(home.join("lock"))
             .map_err(failed)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning {
                 url: Running::read(home).map(|running| running.url),
             }),

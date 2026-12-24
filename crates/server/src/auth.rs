@@ -55,6 +55,32 @@ pub enum PairError {
     Failed(RpcError),
 }
 
+/// What one socket does in the name of its device. Its calls may outlive it, so keep
+/// this until the last one ends: a session that was let go cannot be told it is revoked.
+pub(crate) struct Session {
+    app: Shared,
+    device: DeviceId,
+    client: ClientId,
+    revoked: watch::Receiver<bool>,
+}
+
+impl Session {
+    pub(crate) fn is_revoked(&self) -> bool {
+        *self.revoked.borrow()
+    }
+
+    pub(crate) async fn revoked(&self) {
+        // The sender lives in `Auth` until it sends or this session is dropped.
+        let _ = self.revoked.clone().wait_for(|revoked| *revoked).await;
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.app.auth.forget_socket(&self.device, self.client);
+    }
+}
+
 pub struct NewDevice {
     pub device: Device,
     /// The only copy there will ever be.
@@ -201,22 +227,26 @@ impl Auth {
 
     /// Remembers which device a socket belongs to, so revoking can close it. Check the
     /// session again afterwards: it may have been revoked just before.
-    ///
-    /// The receiver holds `true` once the device is revoked.
-    pub(crate) fn socket_opened(
-        &self,
-        device: &DeviceId,
-        client: ClientId,
-    ) -> watch::Receiver<bool> {
+    pub(crate) fn socket_opened(app: &Shared, device: &DeviceId, client: ClientId) -> Session {
         let (revoked, receiver) = watch::channel(false);
-        lock(&self.sockets)
+        lock(&app.auth.sockets)
             .entry(device.clone())
             .or_default()
             .insert(client, revoked);
-        receiver
+        Session {
+            app: app.clone(),
+            device: device.clone(),
+            client,
+            revoked: receiver,
+        }
     }
 
-    pub(crate) fn socket_closed(&self, device: &DeviceId, client: ClientId) {
+    #[cfg(test)]
+    pub(crate) fn no_open_sockets(&self) -> bool {
+        lock(&self.sockets).is_empty()
+    }
+
+    fn forget_socket(&self, device: &DeviceId, client: ClientId) {
         let mut sockets = lock(&self.sockets);
         if let Some(clients) = sockets.get_mut(device) {
             clients.remove(&client);
