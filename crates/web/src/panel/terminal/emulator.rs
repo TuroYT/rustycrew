@@ -9,6 +9,39 @@ use vt100::{Callbacks, CursorStyle, Parser, Screen};
 /// Lines kept above the screen, as on the server.
 const HISTORY: usize = 5_000;
 
+/// Places a search finds at most.
+const FOUND: usize = 5_000;
+
+/// The columns that `text` covers in a row of cells, without regard to case. The second
+/// half of a wide character is an empty cell.
+fn occurrences<'a>(cells: impl Iterator<Item = &'a str>, text: &str) -> Vec<(u16, u16)> {
+    let folded = |c: char| c.to_lowercase();
+    let wanted: Vec<char> = text.chars().flat_map(folded).collect();
+    let mut letters: Vec<(char, u16)> = Vec::new();
+    let mut end = 0;
+    for (col, cell) in (0u16..).zip(cells) {
+        letters.extend(cell.chars().flat_map(folded).map(|c| (c, col)));
+        end = col + 1;
+    }
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + wanted.len() <= letters.len() {
+        let here = &letters[at..at + wanted.len()];
+        if here.iter().map(|(c, _)| c).eq(&wanted) {
+            // Up to the next character, which skips the second half of a wide one.
+            let after = letters.get(at + wanted.len()).map_or(end, |(_, col)| *col);
+            found.push((here[0].1, after.max(here[0].1 + 1)));
+            at += wanted.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
 /// Answers the questions programs ask their terminal.
 #[derive(Debug, Default)]
 struct Host {
@@ -311,6 +344,45 @@ impl Emulator {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
+    /// Where a text is, whatever its case, from the oldest line kept to the last.
+    pub fn find(&mut self, text: &str) -> Vec<(Point, Point)> {
+        let (cols, rows) = self.size();
+        let first = self.parser.callbacks().lost;
+        let mut found = Vec::new();
+        for line in first..self.screen_line() + u64::from(rows) {
+            let cells = self.with_line(line, |screen, row| {
+                let cell = |col| match screen.cell(row, col) {
+                    Some(cell) if cell.is_wide_continuation() => "",
+                    Some(cell) if cell.has_contents() => cell.contents(),
+                    _ => " ",
+                };
+                occurrences((0..cols).map(cell), text)
+            });
+            let point = |col| Point { line, col };
+            let columns = cells.unwrap_or_default().into_iter();
+            found.extend(columns.map(|(start, end)| (point(start), point(end))));
+            if found.len() >= FOUND {
+                found.truncate(FOUND);
+                break;
+            }
+        }
+        found
+    }
+
+    /// Selects a place that [`Emulator::find`] gave, and brings it in view.
+    pub fn reveal(&mut self, place: (Point, Point)) {
+        self.selection = Some(Selection::new(Unit::Cell, place));
+        let rows = u64::from(self.size().1);
+        let first = self.line_at(0);
+        if (first..first + rows).contains(&place.0.line) {
+            return;
+        }
+        // In the middle of the view, as far as there is something above and below.
+        let above = self.screen_line() + rows / 2;
+        let above = above.saturating_sub(place.0.line) as usize;
+        self.parser.screen_mut().set_scrollback(above);
+    }
+
     /// Every row in view.
     pub fn picture(&self, palette: &Palette, focused: bool, show_cursor: bool) -> Vec<RowPicture> {
         let (cols, rows) = self.size();
@@ -416,6 +488,43 @@ mod tests {
         emulator.select(Unit::Cell, from.0, from.1, from.1);
         emulator.extend_selection(to.0, to.1, to.1);
         emulator.selected_text()
+    }
+
+    #[test]
+    fn a_text_is_found_whatever_its_case() {
+        let found = |cells: &str, text| {
+            let cells: Vec<String> = cells.chars().map(|c| c.to_string()).collect();
+            occurrences(cells.iter().map(String::as_str), text)
+        };
+        assert_eq!(found("an Error, errors", "error"), [(3, 8), (10, 15)]);
+        assert_eq!(found("aaaa", "aa"), [(0, 2), (2, 4)]);
+        assert_eq!(found("été", "É"), [(0, 1), (2, 3)]);
+        assert_eq!(found("abc", "abc"), [(0, 3)]);
+        assert_eq!(found("abc", "abcd"), []);
+        assert_eq!(found("abc", ""), []);
+        assert_eq!(found("", "a"), []);
+        // A wide character covers two cells, the second one empty.
+        let wide = ["日", "", "本", "", " "];
+        assert_eq!(occurrences(wide.into_iter(), "日"), [(0, 2)]);
+        assert_eq!(occurrences(wide.into_iter(), "本"), [(2, 4)]);
+        assert_eq!(occurrences(wide[..4].iter().copied(), "本"), [(2, 4)]);
+    }
+
+    #[test]
+    fn a_match_far_above_comes_in_view() {
+        let lines: String = (0..50).map(|n| format!("line {n}\r\n")).collect();
+        let mut emulator = printed(20, 10, &lines);
+        let places = emulator.find("line 4");
+        assert_eq!(places.len(), 11);
+        emulator.reveal(places[0]);
+        assert_eq!(emulator.selected_text().as_deref(), Some("line 4"));
+        let first = emulator.line_at(0);
+        assert!((first..first + 10).contains(&4));
+        // Already in view: nothing moves.
+        emulator.scroll_to_end();
+        let end = emulator.line_at(0);
+        emulator.reveal(places[10]);
+        assert_eq!(emulator.line_at(0), end);
     }
 
     #[test]

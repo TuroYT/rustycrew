@@ -1,5 +1,6 @@
 //! One terminal on screen: its canvas, and the hidden field that receives the keys.
 
+mod find;
 mod keyboard;
 mod pointer;
 mod size;
@@ -70,6 +71,10 @@ struct View {
     ctrl: RwSignal<bool>,
     position: RwSignal<Position>,
     problem: RwSignal<Option<RpcError>>,
+    /// The find bar shows.
+    finding: RwSignal<bool>,
+    /// Times the find bar was asked for.
+    find_asked: RwSignal<u32>,
 }
 
 impl View {
@@ -301,6 +306,8 @@ pub fn Terminal(
         ctrl: RwSignal::new(false),
         position: RwSignal::new(Position::default()),
         problem: RwSignal::new(None),
+        finding: RwSignal::new(false),
+        find_asked: RwSignal::new(0),
     };
     follow_look(view);
     follow_size(view);
@@ -311,10 +318,15 @@ pub fn Terminal(
         };
         view.with(|live| live.painter = Painter::new(canvas));
         view.read_colours();
-        view.focus();
         view.measure();
         if let Some(id) = view.id.try_get_value() {
             attached.try_set_value(Some(app.terminals.attach(&id, move |feed| view.feed(feed))));
+        }
+    });
+    Effect::new(move || {
+        let mounted = view.keyboard.get().is_some();
+        if mounted && view.id.with_value(|id| app.terminals.takes_focus(id)) {
+            view.focus();
         }
     });
     on_cleanup(move || {
@@ -336,6 +348,7 @@ pub fn Terminal(
             <span class="terminal-probe" node_ref=view.probe aria-hidden="true"></span>
             <Screen view name=Signal::derive(name)/>
             <ScrollMark view/>
+            <Show when=move || view.finding.get()><find::Find view/></Show>
             {move || view.problem.get().map(|error| view! { <Problem view error attached/> })}
         </div>
         {move || exit.get().map(|code| view! { <Exit code on_restart on_close/> })}

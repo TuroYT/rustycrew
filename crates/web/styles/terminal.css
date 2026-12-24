@@ -22,86 +22,154 @@
 
 .terminal-deck {
   flex: 1;
+  position: relative;
   display: flex;
-  flex-direction: column;
+  gap: 0.375rem;
   height: 100%;
   min-height: 0;
   background: var(--terminal-background);
 }
 
-.terminal-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-bottom: 1px solid var(--border);
-  background: var(--background);
-}
-.terminal-tabs {
-  flex: 0 1 auto;
-  display: flex;
-  gap: 2px;
+/* The terminals of the group on screen, up to four. */
+.terminal-panes {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--panes), minmax(0, 1fr));
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  min-height: 0;
+  overflow: hidden;
 }
-.terminal-tab {
-  flex: none;
+.terminal-panes.stacked {
+  grid-template-columns: none;
+  grid-template-rows: repeat(var(--panes), minmax(0, 1fr));
+}
+.terminal-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.terminal-pane + .terminal-pane {
+  border: 0 solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-inline-start-width: 1px;
+}
+.stacked > .terminal-pane + .terminal-pane {
+  border-inline-start-width: 0;
+  border-top-width: 1px;
+}
+.terminal-pane + .terminal-pane.active {
+  border-color: var(--border);
+}
+
+/* The buttons, over the corner of a terminal alone or above the list of several. */
+.terminal-toolbar {
+  position: absolute;
+  inset: 0.5rem 0.5rem auto auto;
+  z-index: 20;
   display: flex;
   align-items: center;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: var(--radius-md);
-  color: var(--muted-foreground);
+  background: var(--background);
+  box-shadow: var(--shadow-xs);
 }
-.terminal-tab:hover {
-  background: var(--accent);
-}
-.terminal-tab.chosen {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.terminal-tab-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 200px;
-  min-height: var(--control-height-sm);
-  padding-inline: 10px 4px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.terminal-tab-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.terminal-tab-name small {
-  font-family: var(--font-sans);
-}
-.terminal-tab-close {
+.terminal-tool {
+  --icon: 0.8125rem;
+  position: relative;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: var(--control-height-sm);
-  border-radius: var(--radius-md);
-  color: var(--muted-foreground);
+  padding: 0.25rem;
+  color: color-mix(in srgb, var(--foreground) 90%, transparent);
 }
-.terminal-tab-close:hover {
+.terminal-tool:hover {
+  background: var(--accent);
+}
+.terminal-tool:focus-visible {
+  outline-offset: -2px;
+}
+.terminal-tool[aria-disabled="true"] {
+  background: none;
+  opacity: 0.64;
+  cursor: not-allowed;
+}
+.terminal-toolbar > .terminal-tool + .terminal-tool::before {
+  content: "";
+  position: absolute;
+  inset: 0.125rem auto 0.125rem 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--border) 80%, transparent);
+}
+.terminal-list {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 9rem;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+}
+.terminal-list-tools {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  height: 1.375rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.terminal-list-tools > .terminal-tool + .terminal-tool {
+  border-inline-start: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.terminal-groups {
+  flex: 1;
+  min-height: 0;
+  padding: 0.25rem;
+  overflow-y: auto;
+}
+.terminal-group {
+  display: grid;
+  gap: 0.125rem;
+  padding-bottom: 0.125rem;
+}
+.terminal-group-name {
+  --icon: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.375rem;
+  padding-inline: 0.375rem;
+  border-radius: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+}
+.terminal-group-name:hover {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--foreground);
 }
-.terminal-actions {
-  display: flex;
-  min-width: 0;
-  margin-inline-start: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
+.terminal-group-name.active {
+  background: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--foreground);
 }
-.terminal-hide {
-  margin-inline-start: auto;
+.terminal-group-name > .truncate {
+  flex: 1;
+  text-align: start;
 }
-.terminal-start {
+.terminal-group-name > .tabular {
+  color: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+  font-size: var(--text-3xs);
+}
+.terminal-list .panel-tab {
+  max-width: none;
+}
+.terminal-none {
+  flex: 1;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1.5rem 1rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 
 .terminal {
@@ -203,8 +271,17 @@
     background: var(--background);
     touch-action: manipulation;
   }
-  .terminal-tab-close {
-    width: 36px;
+  .terminal-list {
+    width: 11rem;
+  }
+  .terminal-list-tools {
+    height: 2.25rem;
+  }
+  .terminal-tool {
+    padding: 0.625rem;
+  }
+  .terminal-list .panel-tab {
+    height: 2.25rem;
   }
 }
 .terminal-key {

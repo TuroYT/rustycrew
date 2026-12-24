@@ -3,7 +3,10 @@
 mod code;
 pub mod diff;
 mod drafts;
+mod drag;
+mod file_icon;
 pub mod files;
+mod find;
 pub mod git;
 mod lazy;
 mod notes;
@@ -11,6 +14,7 @@ mod state;
 pub mod tabs;
 pub mod terminal;
 
+pub use file_icon::FileIcon;
 pub use state::{Panels, Surface, Tab, ThreadPanel};
 
 use crate::app::App;
@@ -161,6 +165,17 @@ fn Path(#[prop(into)] path: String) -> impl IntoView {
     }
 }
 
+/// The fence of a block of code that holds `text`: longer than any inside.
+fn fence(text: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for letter in text.chars() {
+        run = if letter == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    "`".repeat(longest.max(2) + 1)
+}
+
 /// `1 file`, `3 files`.
 fn count(number: usize, one: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
@@ -184,6 +199,14 @@ mod tests {
         assert_eq!(split_path("a.rs"), ("", "a.rs"));
         assert_eq!(split_path("dir/"), ("dir/", ""));
         assert_eq!(split_path(""), ("", ""));
+    }
+
+    #[test]
+    fn a_fence_is_longer_than_those_inside() {
+        assert_eq!(fence(""), "```");
+        assert_eq!(fence("a `b` ``c``"), "```");
+        assert_eq!(fence("```"), "````");
+        assert_eq!(fence("x`````"), "``````");
     }
 
     #[test]

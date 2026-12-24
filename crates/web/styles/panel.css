@@ -8,14 +8,66 @@
   gap: 0.25rem;
   min-width: 0;
   height: 100%;
+}
+.panel-scroll {
+  --before: 0;
+  --after: 0;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-behavior: smooth;
   scrollbar-width: none;
 }
-.panel-strip::-webkit-scrollbar {
+.panel-scroll:is(.more-before, .more-after) {
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / calc(1 - var(--before))),
+    #000 1.25rem calc(100% - 1.25rem),
+    rgb(0 0 0 / calc(1 - var(--after)))
+  );
+}
+.panel-scroll.more-before {
+  --before: 1;
+}
+.panel-scroll.more-after {
+  --after: 1;
+}
+.panel-scroll::-webkit-scrollbar {
   display: none;
+}
+.panel-scrolled {
+  width: max-content;
+  min-width: 100%;
+  height: 100%;
+}
+.panel-tab-list {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 100%;
+}
+.panel-tab-list.dragging {
+  user-select: none;
+}
+.panel-tab-list.dragging .panel-tab {
+  transition: transform 200ms ease;
+}
+.panel-tab-list.dragging .panel-tab:is(:active, .selected) {
+  z-index: 1;
+  transition: none;
+}
+.panel-arrows {
+  flex: none;
+  display: flex;
+}
+.panel-add {
+  --icon: 0.875rem;
 }
 .panel-tab {
   --icon: 0.75rem;
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
@@ -35,6 +87,20 @@
   background: var(--accent);
   color: var(--foreground);
 }
+.panel-tab.selected {
+  background: color-mix(in srgb, var(--primary) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 50%, transparent);
+  color: var(--foreground);
+}
+.panel-tab.selected:hover {
+  background: color-mix(in srgb, var(--primary) 20%, transparent);
+}
+@media (forced-colors: active) {
+  .panel-tab:is(.chosen, .selected) {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
+}
 .panel-tab-close {
   flex: none;
   display: grid;
@@ -47,17 +113,19 @@
   background: var(--muted);
 }
 /* The icon of the tab turns into the button that closes it. */
-.panel-tab-close > .icon:last-child,
-.panel-tab:hover .panel-tab-close > .icon:first-child,
-.panel-tab:focus-within .panel-tab-close > .icon:first-child {
+.panel-tab-close > :last-child,
+.panel-tab:hover .panel-tab-close > :first-child,
+.panel-tab:focus-within .panel-tab-close > :first-child {
   display: none;
 }
-.panel-tab:hover .panel-tab-close > .icon:last-child,
-.panel-tab:focus-within .panel-tab-close > .icon:last-child {
+.panel-tab:hover .panel-tab-close > :last-child,
+.panel-tab:focus-within .panel-tab-close > :last-child {
   display: block;
 }
 .panel-tab-title {
+  flex: 1;
   line-height: 1.5rem;
+  text-align: start;
 }
 .panel-tab-title.preview {
   font-style: italic;
@@ -100,4 +168,83 @@
 .launcher-row[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
+}
+
+/* The bar that finds text in a terminal or in changes. */
+.find-bar {
+  position: absolute;
+  inset: 0.5rem 0.5rem auto auto;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  width: min(22rem, calc(100% - 1rem));
+  height: 2.25rem;
+  padding-inline: 0.625rem 0.25rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  box-shadow: var(--shadow-popup);
+}
+.find-bar:focus-within {
+  border-color: var(--ring);
+}
+.find-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-sm);
+}
+.find-bar input:focus {
+  outline: none;
+}
+.find-bar input::-webkit-search-cancel-button {
+  display: none;
+}
+.find-count {
+  min-width: 2.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+.find-count.none {
+  color: var(--destructive);
+}
+
+/* The coloured mark of a file: src/panel/file_icon.rs. */
+.file-icon {
+  flex: none;
+  display: inline-grid;
+  color: light-dark(#84848a, #adadb1);
+}
+.file-icon text {
+  fill: currentcolor;
+  stroke: none;
+  font: 700 9.5px var(--font-sans);
+  letter-spacing: -0.04em;
+}
+.file-blue {
+  color: light-dark(#1a85d4, #69b1ff);
+}
+.file-cyan {
+  color: light-dark(#1ca1c7, #68cdf2);
+}
+.file-green {
+  color: light-dark(#199f43, #5ecc71);
+}
+.file-orange {
+  color: light-dark(#d47628, #ffa359);
+}
+.file-pink {
+  color: light-dark(#d32a61, #ff678d);
+}
+.file-purple {
+  color: light-dark(#693acf, #9d6afb);
+}
+.file-red {
+  color: light-dark(#d52c36, #ff6762);
+}
+.file-yellow {
+  color: light-dark(#d5a910, #ffd452);
 }

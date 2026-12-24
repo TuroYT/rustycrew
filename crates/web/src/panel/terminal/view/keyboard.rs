@@ -56,6 +56,7 @@ impl View {
         match name.to_lowercase().as_str() {
             "c" if main => self.copy(),
             "a" if main => self.select_all(),
+            "f" if main => self.open_find(),
             "pageup" if shift && !ctrl => self.scroll(-page),
             "pagedown" if shift && !ctrl => self.scroll(page),
             "home" if main => self.scroll(isize::MIN),
@@ -63,6 +64,12 @@ impl View {
             _ => return false,
         }
         true
+    }
+
+    /// Shows the find bar, or goes back to its field.
+    pub(super) fn open_find(self) {
+        self.finding.set(true);
+        self.find_asked.update(|times| *times += 1);
     }
 
     pub(super) fn key_down(self, event: &KeyboardEvent) {

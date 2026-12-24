@@ -51,6 +51,8 @@ pub struct MenuItem {
     hint: Option<String>,
     detail: Option<String>,
     shortcut: Option<String>,
+    /// Pressing it in the open menu chooses the entry at once.
+    letter: Option<char>,
     tip: Option<String>,
     destructive: bool,
     disabled: bool,
@@ -71,6 +73,7 @@ impl MenuEntry {
             hint: None,
             detail: None,
             shortcut: None,
+            letter: None,
             tip: None,
             destructive: false,
             disabled: false,
@@ -132,6 +135,12 @@ impl MenuItem {
     /// Keys on the right, from `Commands::shortcut`.
     pub fn shortcut(mut self, shortcut: Option<String>) -> Self {
         self.shortcut = shortcut;
+        self
+    }
+    /// A letter on the right that chooses the entry when pressed.
+    pub fn letter(mut self, letter: char) -> Self {
+        self.letter = Some(letter.to_ascii_lowercase());
+        self.shortcut = Some(letter.to_ascii_uppercase().to_string());
         self
     }
     /// Shown on hover, for instance why the entry is disabled.
@@ -216,6 +225,14 @@ fn starting_with(labels: &[Option<&str>], from: Option<usize>, typed: &str) -> O
     (0..len)
         .map(|n| (start + n) % len)
         .find(|&at| labels[at].is_some_and(|label| label.to_lowercase().starts_with(&prefix)))
+}
+
+/// The enabled entry that a letter chooses at once.
+fn with_letter(entries: &[MenuEntry], typed: char) -> Option<usize> {
+    entries.iter().position(|entry| {
+        matches!(entry, MenuEntry::Item(item)
+            if !item.disabled && item.letter == Some(typed.to_ascii_lowercase()))
+    })
 }
 
 /// The entries left by a search, without the headings and lines between them.
@@ -554,7 +571,14 @@ fn Menu(
             key => {
                 let mut letters = key.chars();
                 match (letters.next(), letters.next()) {
-                    (Some(letter), None) => type_to(letter),
+                    (Some(letter), None) => {
+                        let direct = shown.with_untracked(|shown| with_letter(shown, letter));
+                        if let Some(at) = direct {
+                            event.prevent_default();
+                            return choose(at);
+                        }
+                        type_to(letter)
+                    }
                     _ => None,
                 }
             }
@@ -798,6 +822,22 @@ mod tests {
         assert_eq!(starting_with(&labels, None, "x"), None);
         assert_eq!(starting_with(&labels, None, ""), None);
         assert_eq!(starting_with(&[], None, "x"), None);
+    }
+
+    #[test]
+    fn a_letter_chooses_its_entry_unless_it_is_disabled() {
+        let entries: Vec<MenuEntry> = vec![
+            MenuEntry::Separator,
+            MenuEntry::item("Terminal", || {}).letter('t').into(),
+            MenuEntry::item("Files", || {})
+                .letter('F')
+                .disabled(true)
+                .into(),
+        ];
+        assert_eq!(with_letter(&entries, 'T'), Some(1));
+        assert_eq!(with_letter(&entries, 't'), Some(1));
+        assert_eq!(with_letter(&entries, 'f'), None);
+        assert_eq!(with_letter(&[], 't'), None);
     }
 
     #[test]

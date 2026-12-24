@@ -1,15 +1,18 @@
 //! Output of attached terminals.
 //!
 //! A view attaches with a callback and gets a replay, then every new byte exactly
-//! once and in order, also across reconnections.
+//! once and in order, also across reconnections. Also remembers on this device how
+//! terminals are grouped in the drawer and in each tab of the panel.
 
 use crate::net::Net;
+use crate::panel::terminal::groups::Layout;
+use crate::prefs::storage;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{TerminalAttach, TerminalDetach, TerminalReplay};
 use rustycrew_proto::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 /// What a terminal view receives.
@@ -69,10 +72,22 @@ pub struct FeedKey {
     key: u64,
 }
 
+const LAYOUTS: &str = "rustycrew:terminal-layouts:v1";
+
+/// The layouts with a terminal that still exists, and that of `changed`.
+fn prune(layouts: &mut BTreeMap<String, Layout>, live: &[TerminalId], changed: &str) {
+    layouts.retain(|view, layout| {
+        view == changed || layout.order().iter().any(|id| live.contains(id))
+    });
+}
+
 #[derive(Clone, Copy)]
 pub struct Terminals {
     net: Net,
     inner: StoredValue<Rc<RefCell<Inner>>, LocalStorage>,
+    layouts: RwSignal<BTreeMap<String, Layout>>,
+    /// The terminal that takes the focus as soon as it shows: the user asked for it.
+    wanted: RwSignal<Option<TerminalId>>,
 }
 
 impl Terminals {
@@ -80,7 +95,38 @@ impl Terminals {
         Self {
             net,
             inner: StoredValue::new_local(Rc::default()),
+            layouts: RwSignal::new(storage::get_json(LAYOUTS).unwrap_or_default()),
+            wanted: RwSignal::new(None),
         }
+    }
+
+    /// How the terminals of a view were arranged, some of them maybe gone. Tracked.
+    pub fn layout(&self, view: &str) -> Option<Layout> {
+        self.layouts.with(|layouts| layouts.get(view).cloned())
+    }
+
+    /// Remembers an arrangement. `live` is every terminal there is.
+    pub fn arrange(&self, view: &str, layout: Layout, live: &[TerminalId]) {
+        self.layouts.update(|layouts| {
+            layouts.insert(view.to_owned(), layout);
+            prune(layouts, live, view);
+        });
+        self.layouts
+            .with_untracked(|layouts| storage::set(LAYOUTS, layouts));
+    }
+
+    /// Gives the focus to a terminal, once it shows.
+    pub fn focus(&self, id: TerminalId) {
+        self.wanted.set(Some(id));
+    }
+
+    /// Whether this terminal is to take the focus. Tracked, and true once.
+    pub fn takes_focus(&self, id: &TerminalId) -> bool {
+        let wanted = self.wanted.with(|wanted| wanted.as_ref() == Some(id));
+        if wanted {
+            self.wanted.set(None);
+        }
+        wanted
     }
 
     fn inner(&self) -> Rc<RefCell<Inner>> {
@@ -221,6 +267,22 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::terminal::groups::Group;
+
+    #[test]
+    fn layouts_without_a_terminal_are_forgotten() {
+        let layout = |id: &str| Layout {
+            groups: vec![Group::single(id.into())],
+            active: None,
+        };
+        let mut layouts = BTreeMap::from([
+            ("kept".to_owned(), layout("a")),
+            ("gone".to_owned(), layout("b")),
+            ("new".to_owned(), Layout::default()),
+        ]);
+        prune(&mut layouts, &["a".into()], "new");
+        assert_eq!(layouts.keys().collect::<Vec<_>>(), ["kept", "new"]);
+    }
 
     #[test]
     fn bytes_are_used_once_and_gaps_are_noticed() {

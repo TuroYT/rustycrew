@@ -3,7 +3,7 @@
 use super::{View, held_keys};
 use crate::panel::terminal::keys::{Key, Pointer, mouse};
 use crate::panel::terminal::selection::Unit;
-use crate::ui::{Icon, MenuEntry};
+use crate::ui::MenuEntry;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsValue;
@@ -235,27 +235,44 @@ impl View {
             event.prevent_default();
             return;
         }
-        let selected = self.selected().is_some();
-        let mac = self.app.commands.is_mac();
         let keys = |key: &str| {
-            if mac {
-                format!("⌘{key}")
+            let prefix = if self.app.commands.is_mac() {
+                "⌘"
             } else {
-                format!("Ctrl+Shift+{key}")
-            }
+                "Ctrl+Shift+"
+            };
+            Some(format!("{prefix}{key}"))
         };
-        let entries: Vec<MenuEntry> = vec![
-            MenuEntry::item("Copy", move || self.copy())
-                .icon(Icon::Copy)
-                .hint(keys("C"))
-                .disabled(!selected)
-                .into(),
+        let mut entries: Vec<MenuEntry> = Vec::new();
+        if let Some(text) = self.selected() {
+            entries.extend([
+                MenuEntry::item("Add to chat", move || self.add_to_chat(&text)).into(),
+                MenuEntry::item("Copy", move || self.copy())
+                    .shortcut(keys("C"))
+                    .into(),
+            ]);
+        }
+        let running = self.info().is_some_and(|info| info.exit_code.is_none());
+        entries.extend([
             MenuEntry::item("Paste", move || self.paste_from_menu())
-                .hint(keys("V"))
+                .shortcut(keys("V"))
+                .disabled(!running)
                 .into(),
-            MenuEntry::item("Select all", move || self.select_all()).into(),
-        ];
+            MenuEntry::item("Select all", move || self.select_all())
+                .shortcut(keys("A"))
+                .into(),
+            MenuEntry::item("Jump to latest", move || self.scroll_to_end()).into(),
+            MenuEntry::item("Find", move || self.open_find())
+                .shortcut(keys("F"))
+                .into(),
+        ]);
         self.app.ui.context_menu(event, entries);
+    }
+
+    /// Quotes the selection in the message being written.
+    fn add_to_chat(self, text: &str) {
+        let title = self.info().map(|info| info.title).unwrap_or_default();
+        crate::composer::insert(self.app, &quote(&title, text));
     }
 
     pub(super) fn paste_from_menu(self) {
@@ -284,6 +301,12 @@ impl View {
             }
         });
     }
+}
+
+/// Terminal output as a block of code, under the name of the terminal.
+fn quote(title: &str, text: &str) -> String {
+    let fence = crate::panel::fence(text);
+    format!("From the terminal \"{title}\":\n{fence}\n{text}\n{fence}\n")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -336,6 +359,15 @@ mod tests {
         assert_eq!(find(12.0, 16.0), at(1, 1, 2, 0));
         assert_eq!(find(-5.0, -1.0), at(0, 0, 0, -1));
         assert_eq!(find(9999.0, 24.0 * 16.0), at(79, 23, 80, 1));
+    }
+
+    #[test]
+    fn output_is_quoted_whatever_it_holds() {
+        assert_eq!(
+            quote("zsh", "a\nb"),
+            "From the terminal \"zsh\":\n```\na\nb\n```\n"
+        );
+        assert!(quote("x", "```").contains("\n````\n```\n````\n"));
     }
 
     #[test]

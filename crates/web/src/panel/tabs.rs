@@ -1,12 +1,18 @@
 //! The tabs of the right panel, what opens in them, and the launcher of an empty panel.
 //! The frame around them is `layout::panel`. Styles: `styles/panel.css`.
 
+use super::FileIcon;
+use super::drag::{Move, Slot};
 use super::state::{Surface, Tab, ThreadPanel};
 use crate::app::{App, use_app};
-use crate::ui::{Glyph, Icon, Kbd, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
+use crate::ui::float::on_resize;
+use crate::ui::{
+    Glyph, Icon, IconButton, Kbd, Kind, MenuButton, MenuEntry, PrMark, Size, button_classes, copy,
+};
+use leptos::html;
 use leptos::prelude::*;
-use rustycrew_proto::rpc::{TerminalClose, TerminalOpen};
-use rustycrew_proto::{TerminalId, ThreadId};
+use rustycrew_proto::rpc::TerminalOpen;
+use rustycrew_proto::{PrState, TerminalId, ThreadId};
 use wasm_bindgen::JsCast;
 
 /// What the `+` menu and the launcher offer.
@@ -29,12 +35,12 @@ impl Offer {
             Self::PullRequest => "Pull request",
         }
     }
-    fn letter(self) -> &'static str {
+    fn letter(self) -> char {
         match self {
-            Self::Terminal => "T",
-            Self::Files => "F",
-            Self::Diff => "D",
-            Self::PullRequest => "P",
+            Self::Terminal => 'T',
+            Self::Files => 'F',
+            Self::Diff => 'D',
+            Self::PullRequest => 'P',
         }
     }
     fn icon(self) -> Icon {
@@ -49,7 +55,7 @@ impl Offer {
     /// Why it cannot open now. Tracked.
     fn missing(self, app: App) -> Option<&'static str> {
         let Some(thread) = app.current_thread() else {
-            return Some("Available when a thread is open.");
+            return Some("Available when a project is open.");
         };
         let is_git = app
             .shell
@@ -93,6 +99,7 @@ impl Offer {
                     command: None,
                 };
                 app.run_then(call, move |terminal| {
+                    app.terminals.focus(terminal.id.clone());
                     super::open(app, Surface::Terminal(terminal.id));
                 });
             }
@@ -105,38 +112,59 @@ pub fn title(app: App, surface: &Surface) -> String {
     let Surface::Terminal(id) = surface else {
         return surface.title();
     };
-    app.shell.terminals.with(|terminals| {
-        let terminal = terminals.iter().find(|terminal| terminal.id == *id);
-        terminal.map_or_else(|| surface.title(), |terminal| terminal.title.clone())
-    })
+    let terminals = super::terminal::in_tab(app, id);
+    let first = terminals.into_iter().next();
+    first.map_or_else(|| surface.title(), |terminal| terminal.title)
 }
 
 fn change(app: App, change: impl FnOnce(&mut ThreadPanel)) {
     app.panels.update_current(change);
 }
 
-/// Closes a tab, and the terminal in it.
-pub fn close(app: App, tab: &Tab) {
-    if let Surface::Terminal(id) = &tab.surface {
-        app.run(TerminalClose { id: id.clone() });
-    }
-    change(app, |panel| panel.close(&[tab.id()]));
+fn tabs(app: App) -> Vec<Tab> {
+    let tabs = app
+        .panels
+        .current
+        .with_untracked(|panel| panel.as_ref().map(|panel| panel.tabs.clone()));
+    tabs.unwrap_or_default()
 }
 
-fn tab_menu(app: App, tab: &Tab) -> Vec<MenuEntry> {
-    let id = tab.id();
-    let (at, count) = app.panels.current.with_untracked(|panel| {
-        let tabs = panel.as_ref().map_or(&[][..], |panel| &panel.tabs);
-        let at = tabs.iter().position(|other| other.id() == id);
-        (at.unwrap_or(0), tabs.len())
-    });
-    let with_id = |label: &str, run: fn(&mut ThreadPanel, &str)| {
-        let id = id.clone();
-        MenuEntry::item(label, move || change(app, |panel| run(panel, &id)))
+/// Closes tabs, and the terminals in them. Asks first when something runs there.
+fn close(app: App, ids: Vec<String>) {
+    let Some(thread) = app.router.thread_untracked() else {
+        return;
     };
+    let mut terminals = Vec::new();
+    for tab in tabs(app).iter().filter(|tab| ids.contains(&tab.id())) {
+        if let Surface::Terminal(id) = &tab.surface {
+            terminals.extend(untrack(|| super::terminal::in_tab(app, id)));
+        }
+    }
+    super::terminal::close(app, terminals, move || {
+        app.panels.update(&thread, |panel| panel.close(&ids));
+    });
+}
+
+/// Shows a tab. The terminal in it takes the keyboard.
+fn activate(app: App, id: &str) {
+    change(app, |panel| panel.activate(id));
+    let tab = tabs(app).into_iter().find(|tab| tab.id() == id);
+    if let Some(Surface::Terminal(id)) = tab.map(|tab| tab.surface)
+        && let Some(terminal) = untrack(|| super::terminal::in_tab(app, &id)).first()
+    {
+        app.terminals.focus(terminal.id.clone());
+    }
+}
+
+fn tab_menu(app: App, tab: &Tab, selected: Vec<String>) -> Vec<MenuEntry> {
+    let id = tab.id();
+    let all: Vec<String> = tabs(app).iter().map(Tab::id).collect();
+    let at = all.iter().position(|other| *other == id).unwrap_or(0);
     let mut entries = Vec::new();
     if tab.preview {
-        entries.push(with_id("Keep open", |panel, id| panel.keep(id)).into());
+        let id = id.clone();
+        let keep = move || change(app, |panel| panel.keep(&id));
+        entries.push(MenuEntry::item("Keep open", keep).into());
     }
     if let Surface::File { path, .. } = &tab.surface {
         let path = path.clone();
@@ -145,122 +173,463 @@ fn tab_menu(app: App, tab: &Tab) -> Vec<MenuEntry> {
     if !entries.is_empty() {
         entries.push(MenuEntry::Separator);
     }
-    let own = tab.clone();
+    let closing = |label: &str, ids: Vec<String>| {
+        let nothing = ids.is_empty();
+        MenuEntry::item(label, move || close(app, ids.clone()))
+            .disabled(nothing)
+            .into()
+    };
+    let others = all.iter().filter(|other| **other != id).cloned().collect();
+    let right = all[at.saturating_add(1).min(all.len())..].to_vec();
     entries.extend([
-        MenuEntry::item("Close", move || close(app, &own)).into(),
-        with_id("Close others", |panel, id| panel.close_others(id))
-            .disabled(count < 2)
-            .into(),
-        with_id("Close to the right", |panel, id| panel.close_right(id))
-            .disabled(at + 1 >= count)
-            .into(),
-        MenuEntry::item("Close all", move || change(app, ThreadPanel::close_all)).into(),
+        if selected.contains(&id) {
+            closing("Close selected tabs", selected)
+        } else {
+            closing("Close", vec![id])
+        },
+        closing("Close others", others),
+        closing("Close to the right", right),
+        closing("Close all", all),
     ]);
     entries
+}
+
+/// Pixels the pointer goes before a press becomes a drag.
+const DRAG: f64 = 6.0;
+
+/// A press on a tab, which may turn into a drag.
+#[derive(Clone)]
+struct Press {
+    id: String,
+    from: f64,
+    /// Every tab in order, and the drag once it began.
+    drag: Option<(Vec<String>, Move)>,
+}
+
+/// State shared by the tabs of the strip.
+#[derive(Clone, Copy)]
+struct Strip {
+    app: App,
+    list: NodeRef<html::Div>,
+    active: Memo<Option<String>>,
+    /// The thread, and the ends of the tabs picked with Shift.
+    range: RwSignal<Option<(ThreadId, String, String)>>,
+    selected: Memo<Vec<String>>,
+    press: RwSignal<Option<Press>>,
+}
+
+/// The tabs from one to the other, both included, whichever comes first.
+fn between(all: &[String], from: &str, to: &str) -> Vec<String> {
+    let at = |id: &str| all.iter().position(|other| other == id);
+    match (at(from), at(to)) {
+        (Some(from), Some(to)) => all[from.min(to)..=from.max(to)].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+impl Strip {
+    fn click(self, id: &str, shift: bool) {
+        let active = self.active.get_untracked();
+        let thread = self.app.router.thread_untracked();
+        match (thread, active) {
+            (Some(thread), Some(active)) if shift => {
+                let range = (active != id).then(|| (thread, active, id.to_owned()));
+                self.range.set(range);
+            }
+            _ => {
+                self.range.set(None);
+                activate(self.app, id);
+            }
+        }
+    }
+
+    /// Tabs that a drag of `id` moves, and every tab.
+    fn moved_with(self, id: &str) -> (Vec<String>, Vec<String>) {
+        let all = tabs(self.app).iter().map(Tab::id).collect();
+        let selected = self.selected.get_untracked();
+        if selected.iter().any(|other| other == id) {
+            (selected, all)
+        } else {
+            (vec![id.to_owned()], all)
+        }
+    }
+
+    fn begin(self, id: &str) -> Option<(Vec<String>, Move)> {
+        let (moved, all) = self.moved_with(id);
+        let at = |id: &String| all.iter().position(|other| other == id);
+        let ends = (at(moved.first()?)?, at(moved.last()?)?);
+        let held = at(&id.to_owned())?;
+        let nodes = self
+            .list
+            .get_untracked()?
+            .query_selector_all(".panel-tab")
+            .ok()?;
+        let slots: Vec<Slot> = (0..nodes.length())
+            .filter_map(|at| nodes.item(at)?.dyn_into::<web_sys::Element>().ok())
+            .map(|tab| {
+                let bounds = tab.get_bounding_client_rect();
+                Slot {
+                    left: bounds.left(),
+                    width: bounds.width(),
+                }
+            })
+            .collect();
+        if slots.len() != all.len() {
+            return None;
+        }
+        if moved.len() == 1 {
+            self.range.set(None);
+        }
+        let drag = Move {
+            slots,
+            moved: ends,
+            held,
+            distance: 0.0,
+        };
+        Some((all, drag))
+    }
+
+    fn pointer_moved(self, event: &web_sys::PointerEvent) {
+        let Some(mut press) = self.press.get_untracked() else {
+            return;
+        };
+        if event.buttons() & 1 == 0 {
+            // Released somewhere else.
+            return self.press.set(None);
+        }
+        let distance = f64::from(event.client_x()) - press.from;
+        if press.drag.is_none() {
+            if distance.abs() < DRAG {
+                return;
+            }
+            press.drag = self.begin(&press.id);
+            if let Some(tab) = event.current_target() {
+                let tab: web_sys::Element = tab.unchecked_into();
+                let _ = tab.set_pointer_capture(event.pointer_id());
+            }
+        }
+        if let Some((_, drag)) = &mut press.drag {
+            drag.go(distance);
+        }
+        self.press.set(Some(press));
+    }
+
+    fn release(self) {
+        let press = self.press.try_update(Option::take).flatten();
+        let Some((all, drag)) = press.and_then(|press| press.drag) else {
+            return;
+        };
+        if let Some(before) = drag.target() {
+            let moved = &all[drag.moved.0..=drag.moved.1];
+            let before = before.map(|at| all[at].as_str());
+            change(self.app, |panel| panel.move_before(moved, before));
+        }
+    }
+
+    /// How far a tab is from its place, while some are dragged. Tracked.
+    fn offset(self, id: &str) -> Option<f64> {
+        self.press.with(|press| {
+            let (all, drag) = press.as_ref()?.drag.as_ref()?;
+            Some(drag.offset(all.iter().position(|other| other == id)?))
+        })
+    }
+
+    fn step(self, step: isize) {
+        let all = tabs(self.app);
+        let active = self.active.get_untracked();
+        let Some(at) = all.iter().position(|tab| Some(tab.id()) == active) else {
+            return;
+        };
+        let id = all[(at as isize + step).rem_euclid(all.len() as isize) as usize].id();
+        change(self.app, |panel| panel.activate(&id));
+        let tab = document().get_element_by_id(&format!("tab-{id}"));
+        crate::ui::refocus(tab.map(JsCast::unchecked_into).as_ref());
+    }
+
+    fn key(self, event: &web_sys::KeyboardEvent) {
+        let busy = self.press.with_untracked(Option::is_some)
+            || self.range.with_untracked(Option::is_some);
+        match event.key().as_str() {
+            "ArrowRight" => self.step(1),
+            "ArrowLeft" => self.step(-1),
+            "Escape" if busy => {
+                self.press.set(None);
+                self.range.set(None);
+                event.stop_propagation();
+            }
+            _ => return,
+        }
+        event.prevent_default();
+    }
 }
 
 /// The tabs and the button that adds one.
 #[component]
 pub fn TabStrip() -> impl IntoView {
     let app = use_app();
-    let tabs = Memo::new(move |_| app.panels.read(|panel| panel.tabs.clone()));
+    let all = Memo::new(move |_| app.panels.read(|panel| panel.tabs.clone()));
     let active = Memo::new(move |_| app.panels.read(|panel| panel.active.clone()));
+    let range = RwSignal::new(None::<(ThreadId, String, String)>);
+    let selected = Memo::new(move |_| {
+        let Some((thread, from, to)) = range.get() else {
+            return Vec::new();
+        };
+        if app.router.thread().as_ref() != Some(&thread) {
+            return Vec::new();
+        }
+        let ids: Vec<String> = all.with(|all| all.iter().map(Tab::id).collect());
+        between(&ids, &from, &to)
+    });
+    let strip = Strip {
+        app,
+        list: NodeRef::new(),
+        active,
+        range,
+        selected,
+        press: RwSignal::new(None),
+    };
     let adding = RwSignal::new(false);
     app.commands.on("panel.new", move || adding.set(true));
-    app.commands.on("panel.close", move || {
-        let tab = app
-            .panels
-            .current
-            .with_untracked(|panel| panel.as_ref()?.active().cloned());
-        match tab {
-            Some(tab) => close(app, &tab),
+    app.commands
+        .on("panel.close", move || match active.get_untracked() {
+            Some(id) => close(app, vec![id]),
             None => change(app, |panel| panel.open = false),
-        }
-    });
-    let on_key = move |event: web_sys::KeyboardEvent| {
-        let step = match event.key().as_str() {
-            "ArrowRight" => 1,
-            "ArrowLeft" => -1,
-            _ => return,
-        };
-        event.prevent_default();
-        let next = tabs.with_untracked(|tabs| {
-            let at = tabs
-                .iter()
-                .position(|tab| Some(tab.id()) == active.get_untracked())?;
-            let at = (at as isize + step).rem_euclid(tabs.len() as isize);
-            Some(tabs[at as usize].id())
         });
-        if let Some(id) = next {
-            change(app, |panel| panel.activate(&id));
-            let tab = document().get_element_by_id(&format!("tab-{id}"));
-            crate::ui::refocus(tab.map(JsCast::unchecked_into).as_ref());
-        }
+    let dragging = move || {
+        strip
+            .press
+            .with(|press| press.as_ref().is_some_and(|press| press.drag.is_some()))
     };
     view! {
-        <div class="panel-strip" role="tablist" aria-label="Panel tabs" on:keydown=on_key>
-            <For each=move || tabs.get() key=|tab| (tab.id(), tab.preview) let:tab>
-                <TabButton tab active/>
-            </For>
-            <MenuButton
-                label="Add panel surface" command="panel.new" opener=adding
-                class=format!("{} button-icon", button_classes(Kind::GhostMuted, Size::Xs))
-                entries=move || Offer::ALL.map(|offer| {
-                    let missing = untrack(|| offer.missing(app));
-                    let item = MenuEntry::item(offer.label(), move || offer.open(app))
-                        .icon(offer.icon())
-                        .shortcut(Some(offer.letter().to_owned()))
-                        .disabled(missing.is_some());
-                    match missing {
-                        Some(reason) => item.tip(reason).into(),
-                        None => item.into(),
-                    }
-                }).to_vec()
+        <Scroller>
+            <div
+                class="panel-tab-list" class:dragging=dragging node_ref=strip.list
+                role="tablist" aria-label="Panel tabs"
+                on:keydown=move |event| strip.key(&event)
             >
-                <Glyph icon=Icon::Plus/>
-            </MenuButton>
+                <For each=move || all.get() key=|tab| (tab.id(), tab.preview) let:tab>
+                    <TabButton tab strip/>
+                </For>
+                <MenuButton
+                    label="Add panel surface" command="panel.new" opener=adding
+                    class=format!("{} button-icon panel-add", button_classes(Kind::GhostMuted, Size::Xs))
+                    entries=move || Offer::ALL.map(|offer| {
+                        let missing = untrack(|| offer.missing(app));
+                        let item = MenuEntry::item(offer.label(), move || offer.open(app))
+                            .letter(offer.letter())
+                            .disabled(missing.is_some());
+                        let item = match untrack(|| request_state(app)) {
+                            Some(state) if offer == Offer::PullRequest => {
+                                item.mark(move || view! { <PrMark state/> })
+                            }
+                            _ => item.icon(offer.icon()),
+                        };
+                        match missing {
+                            Some(reason) => item.tip(reason).into(),
+                            None => item.into(),
+                        }
+                    }).to_vec()
+                >
+                    <Glyph icon=Icon::Plus/>
+                </MenuButton>
+            </div>
+        </Scroller>
+    }
+}
+
+/// Pixels that do not count as something left to scroll to.
+const SLACK: i32 = 1;
+
+/// The pixels a wheel asks to scroll by. `None` leaves the event to the browser: it
+/// zooms, or scrolls sideways already.
+fn sideways(event: &web_sys::WheelEvent, width: f64) -> Option<f64> {
+    if event.ctrl_key() || event.delta_x().abs() >= event.delta_y().abs() {
+        return None;
+    }
+    Some(match event.delta_mode() {
+        web_sys::WheelEvent::DOM_DELTA_LINE => event.delta_y() * 16.0,
+        web_sys::WheelEvent::DOM_DELTA_PAGE => event.delta_y() * width,
+        _ => event.delta_y(),
+    })
+}
+
+/// A row that scrolls sideways without a bar. Its ends fade and arrows show while there
+/// is more.
+#[component]
+fn Scroller(children: Children) -> impl IntoView {
+    let outer = NodeRef::<html::Div>::new();
+    let node = NodeRef::<html::Div>::new();
+    let inner = NodeRef::<html::Div>::new();
+    // Whether there is more to the left and to the right.
+    let more = RwSignal::new((false, false));
+    let overflows = RwSignal::new(false);
+    let look = move || {
+        let Some(Some(node)) = node.try_get_untracked() else {
+            return;
+        };
+        // Against the room without the arrows, which would else keep themselves there.
+        if let (Some(Some(outer)), Some(Some(inner))) =
+            (outer.try_get_untracked(), inner.try_get_untracked())
+        {
+            let now = inner.offset_width() > outer.client_width() + SLACK;
+            if overflows
+                .try_get_untracked()
+                .is_some_and(|before| before != now)
+            {
+                overflows.set(now);
+            }
+        }
+        let (left, width) = (node.scroll_left(), node.client_width());
+        let now = (left > SLACK, left + width + SLACK < node.scroll_width());
+        if more.try_get_untracked().is_some_and(|before| before != now) {
+            more.set(now);
+        }
+    };
+    on_resize(outer, look);
+    on_resize(node, look);
+    on_resize(inner, look);
+    let on_wheel = move |event: web_sys::WheelEvent| {
+        let Some(node) = node.get_untracked() else {
+            return;
+        };
+        if let Some(distance) = sideways(&event, f64::from(node.client_width())) {
+            let before = node.scroll_left();
+            node.set_scroll_left(before + distance as i32);
+            if node.scroll_left() != before {
+                event.prevent_default();
+            }
+        }
+    };
+    let go = move |forward: bool| {
+        let Some(node) = node.get_untracked() else {
+            return;
+        };
+        let distance = (f64::from(node.client_width()) * 0.75).max(120.0);
+        let options = web_sys::ScrollToOptions::new();
+        options.set_left(if forward { distance } else { -distance });
+        // The styles make it jump when motion is reduced.
+        node.scroll_by_with_scroll_to_options(&options);
+    };
+    view! {
+        <div class="panel-strip" node_ref=outer>
+            <div
+                class="panel-scroll" node_ref=node
+                class:more-before=move || more.get().0
+                class:more-after=move || more.get().1
+                on:scroll=move |_| look()
+                on:wheel=on_wheel
+            >
+                <div class="panel-scrolled" node_ref=inner>{children()}</div>
+            </div>
+            <Show when=move || overflows.get()>
+                <div class="panel-arrows" role="group" aria-label="Scroll panel tabs">
+                    <IconButton
+                        icon=Icon::ChevronLeft label="Scroll tabs left" size=Size::Xs
+                        disabled=Signal::derive(move || !more.get().0)
+                        on:click=move |_| go(false)
+                    />
+                    <IconButton
+                        icon=Icon::ChevronRight label="Scroll tabs right" size=Size::Xs
+                        disabled=Signal::derive(move || !more.get().1)
+                        on:click=move |_| go(true)
+                    />
+                </div>
+            </Show>
         </div>
     }
 }
 
+/// The state of the thread's pull request. Tracked.
+fn request_state(app: App) -> Option<PrState> {
+    Some(app.current_thread()?.pull_request?.state)
+}
+
+/// The icon of a tab: the mark of the file, the state of the pull request.
 #[component]
-fn TabButton(tab: Tab, active: Memo<Option<String>>) -> impl IntoView {
+fn TabIcon(surface: Surface) -> impl IntoView {
     let app = use_app();
+    match surface {
+        Surface::File { path, .. } => view! { <FileIcon path=&path/> }.into_any(),
+        Surface::PullRequest(number) => {
+            let state = Memo::new(move |_| {
+                let request = app.current_thread()?.pull_request?;
+                (request.number == number).then_some(request.state)
+            });
+            let icon = Offer::PullRequest.icon();
+            (move || match state.get() {
+                Some(state) => view! { <PrMark state/> }.into_any(),
+                None => view! { <Glyph icon/> }.into_any(),
+            })
+            .into_any()
+        }
+        other => view! { <Glyph icon=other.icon()/> }.into_any(),
+    }
+}
+
+#[component]
+fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
+    let app = strip.app;
     let id = StoredValue::new(tab.id());
-    let icon = tab.surface.icon();
+    let surface = tab.surface.clone();
     let preview = tab.preview;
     let tab = StoredValue::new(tab);
     let title = Memo::new(move |_| tab.with_value(|tab| title(app, &tab.surface)));
-    let chosen = move || active.with(|active| id.with_value(|id| active.as_ref() == Some(id)));
-    let node = NodeRef::<leptos::html::Div>::new();
+    let chosen = move || {
+        let active = strip.active;
+        active.with(|active| id.with_value(|id| active.as_ref() == Some(id)))
+    };
+    let selected = move || {
+        let selected = strip.selected;
+        selected.with(|all| id.with_value(|id| all.contains(id)))
+    };
+    let node = NodeRef::<html::Div>::new();
     Effect::new(move || {
         if let Some(node) = node.get().filter(|_| chosen()) {
             crate::ui::scroll_to(&node);
         }
     });
-    let close = move || tab.with_value(|tab| close(app, tab));
+    let shut = move || close(app, vec![id.get_value()]);
+    let offset = Memo::new(move |_| id.with_value(|id| strip.offset(id)));
     view! {
         <div
             class="panel-tab"
             class:chosen=chosen
+            class:selected=selected
+            style:transform=move || offset.get().map(|x| format!("translateX({x}px)"))
             node_ref=node
             on:contextmenu=move |event| {
-                app.ui.context_menu(&event, tab.with_value(|tab| tab_menu(app, tab)));
+                let selected = strip.selected.get_untracked();
+                app.ui.context_menu(&event, tab.with_value(|tab| tab_menu(app, tab, selected)));
             }
             on:auxclick=move |event| {
                 if event.button() == 1 {
                     event.prevent_default();
-                    close();
+                    shut();
                 }
             }
+            // Else the middle button also pastes on Linux.
+            on:mouseup=|event| if event.button() == 1 { event.prevent_default() }
             on:dblclick=move |_| id.with_value(|id| change(app, |panel| panel.keep(id)))
+            on:pointerdown=move |event| {
+                // A finger scrolls the strip.
+                if event.button() == 0 && event.pointer_type() != "touch" {
+                    strip.press.set(Some(Press {
+                        id: id.get_value(),
+                        from: event.client_x().into(),
+                        drag: None,
+                    }));
+                }
+            }
+            on:pointermove=move |event| strip.pointer_moved(&event)
+            on:pointerup=move |_| strip.release()
+            on:pointercancel=move |_| strip.press.set(None)
         >
             <button
                 type="button" class="panel-tab-close" tabindex="-1"
                 aria-label=move || format!("Close {}", title.get())
-                on:click=move |_| close()
+                on:click=move |_| shut()
             >
-                <Glyph icon/>
+                <TabIcon surface/>
                 <Glyph icon=Icon::X/>
             </button>
             <button
@@ -271,7 +640,7 @@ fn TabButton(tab: Tab, active: Memo<Option<String>>) -> impl IntoView {
                 aria-selected=move || if chosen() { "true" } else { "false" }
                 tabindex=move || if chosen() { "0" } else { "-1" }
                 dir="auto"
-                on:click=move |_| id.with_value(|id| change(app, |panel| panel.activate(id)))
+                on:click=move |event| id.with_value(|id| strip.click(id, event.shift_key()))
             >
                 {title}
             </button>
@@ -303,7 +672,7 @@ pub fn PanelBody(thread_id: ThreadId) -> impl IntoView {
                 super::aim(app, &thread_id, &surface);
                 view! { <super::files::FilesPanel thread_id/> }.into_any()
             }
-            Some(Surface::Terminal(id)) => view! { <OneTerminal id/> }.into_any(),
+            Some(Surface::Terminal(id)) => view! { <TerminalSurface id/> }.into_any(),
             Some(Surface::PullRequest(_)) => {
                 view! { <super::git::PullRequestPanel thread_id/> }.into_any()
             }
@@ -312,29 +681,21 @@ pub fn PanelBody(thread_id: ThreadId) -> impl IntoView {
 }
 
 #[component]
-fn OneTerminal(id: TerminalId) -> impl IntoView {
+fn TerminalSurface(id: TerminalId) -> impl IntoView {
     let app = use_app();
-    let known = {
-        let id = id.clone();
-        Memo::new(move |_| {
-            app.shell
-                .terminals
-                .with(|terminals| terminals.iter().any(|terminal| terminal.id == id))
-        })
-    };
-    let tab = StoredValue::new(Surface::Terminal(id.clone()).id());
-    let close = move || {
-        tab.with_value(|tab| change(app, |panel| panel.close(std::slice::from_ref(tab))));
-    };
+    let tab = StoredValue::new(id.clone());
+    let any =
+        Memo::new(move |_| tab.with_value(|tab| !super::terminal::in_tab(app, tab).is_empty()));
+    let close = move |_| close(app, vec![Surface::Terminal(tab.get_value()).id()]);
     move || {
         let id = id.clone();
-        if known.get() {
-            view! { <super::terminal::SingleTerminal id on_close=move |()| close()/> }.into_any()
+        if any.get() {
+            view! { <super::terminal::TerminalTab id/> }.into_any()
         } else {
             view! {
                 <div class="empty">
                     <p>"This terminal is closed."</p>
-                    <crate::ui::Button size=Size::Sm on:click=move |_| close()>"Close the tab"</crate::ui::Button>
+                    <crate::ui::Button size=Size::Sm on:click=close>"Close the tab"</crate::ui::Button>
                 </div>
             }
             .into_any()
@@ -353,7 +714,8 @@ fn Launcher() -> impl IntoView {
             return;
         }
         let key = event.key().to_uppercase();
-        if let Some(offer) = Offer::ALL.into_iter().find(|offer| offer.letter() == key) {
+        let named = |offer: &Offer| key.chars().eq([offer.letter()]);
+        if let Some(offer) = Offer::ALL.into_iter().find(named) {
             event.prevent_default();
             offer.open(app);
         }
@@ -379,7 +741,7 @@ fn Launcher() -> impl IntoView {
             >
                 <Glyph icon=offer.icon()/>
                 <span class="truncate">{offer.label()}</span>
-                <Kbd keys=offer.letter()/>
+                <Kbd keys=offer.letter().to_string()/>
             </button>
         }
     });
@@ -390,5 +752,20 @@ fn Launcher() -> impl IntoView {
                 {rows.into_iter().collect_view()}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_picks_the_tabs_in_between() {
+        let all = ["a", "b", "c", "d"].map(String::from);
+        assert_eq!(between(&all, "b", "d"), ["b", "c", "d"]);
+        assert_eq!(between(&all, "c", "a"), ["a", "b", "c"]);
+        assert_eq!(between(&all, "b", "b"), ["b"]);
+        assert!(between(&all, "gone", "b").is_empty());
+        assert!(between(&[], "a", "b").is_empty());
     }
 }
