@@ -574,7 +574,7 @@ fn Destination(fields: Fields) -> impl IntoView {
                 label="Destination"
                 options=vec![
                     (Where::NewThread, "New thread each run"),
-                    (Where::Thread, "One thread, continuing the conversation"),
+                    (Where::Thread, "Same thread each run"),
                 ]
                 value=fields.target on_change=move |t| fields.target.set(t)
             />

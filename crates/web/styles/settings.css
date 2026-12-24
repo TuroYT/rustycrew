@@ -211,11 +211,16 @@
 }
 .sblock-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
   min-height: 1.75rem;
   padding-inline: 0.75rem;
+}
+.sblock-head > :first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
 }
 .sblock-actions {
   display: flex;
@@ -282,6 +287,11 @@
   display: grid;
   gap: 0.125rem;
   min-width: 0;
+}
+.srow-text .badge {
+  min-width: 1rem;
+  height: 1rem;
+  font-size: var(--text-3xs);
 }
 .srow-text h3 {
   display: flex;

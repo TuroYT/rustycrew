@@ -437,8 +437,13 @@ pub fn ask_delete(app: App, ids: &[ThreadId]) {
             } else {
                 "\n\nTheir worktrees can go too, along with any change that is not committed there. The branches stay.".to_owned()
             });
+            let conversation_only = if one {
+                "Delete thread"
+            } else {
+                "Delete threads"
+            };
             vec![
-                Choice::secondary("Delete, keep worktree", run(false)),
+                Choice::secondary(conversation_only, run(false)),
                 Choice::danger("Delete with worktree", run(true)),
             ]
         }
