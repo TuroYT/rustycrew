@@ -623,3 +623,120 @@ async fn shortcuts_are_saved_as_rules_and_the_old_map_moves_into_them() {
         ErrorCode::Invalid
     );
 }
+
+/// Every progress frame that is waiting, as `(target, phase, text)`.
+fn progress_of(
+    frames: &mut tokio::sync::mpsc::Receiver<ServerFrame>,
+) -> Vec<(GitTarget, ProgressPhase, String)> {
+    let mut seen = Vec::new();
+    while let Ok(frame) = frames.try_recv() {
+        if let ServerFrame::GitProgress { progress } = frame {
+            let text = format!("{} {}", progress.label, progress.detail.unwrap_or_default());
+            seen.push((progress.target, progress.phase, text));
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_clone_reports_under_its_address_and_never_with_its_password() {
+    let world = World::new().await;
+    let parent = tempfile::tempdir().unwrap();
+    let parent_path = parent.path().canonicalize().unwrap();
+    let (_client, mut frames) = world.app.hub.connect();
+
+    let local = world.folder().to_str().unwrap().to_owned();
+    let call = |url: &str| ProjectClone {
+        url: url.into(),
+        parent: parent_path.to_str().unwrap().into(),
+    };
+    world.call(call(&local)).await.unwrap();
+    let seen = progress_of(&mut frames);
+    let target = GitTarget::Clone { url: local };
+    assert!(seen.iter().all(|(found, _, _)| *found == target));
+    assert_eq!(
+        seen.first().map(|seen| seen.1),
+        Some(ProgressPhase::Running)
+    );
+    assert_eq!(seen.last().map(|seen| seen.1), Some(ProgressPhase::Done));
+
+    // Nothing listens there: it fails, and the password is nowhere in what everyone hears.
+    let secret = "https://user:hunter2@127.0.0.1:1/some/repo.git";
+    let failed = world.call(call(secret)).await.unwrap_err();
+    assert!(!failed.message.contains("hunter2"), "{}", failed.message);
+    let seen = progress_of(&mut frames);
+    let announced = GitTarget::Clone {
+        url: "https://127.0.0.1:1/some/repo.git".into(),
+    };
+    assert!(!seen.is_empty());
+    for (found, _, text) in &seen {
+        assert_eq!(*found, announced);
+        assert!(
+            !text.contains("hunter2") && !text.contains("user:"),
+            "{text}"
+        );
+    }
+    assert_eq!(seen.last().map(|seen| seen.1), Some(ProgressPhase::Failed));
+    // The same address, with or without its password, finds nothing running.
+    for url in [secret, "https://127.0.0.1:1/some/repo.git"] {
+        let stop = GitCancel {
+            target: GitTarget::Clone { url: url.into() },
+        };
+        assert!(!world.call(stop).await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_stops_a_push_that_hangs_and_everyone_hears_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    let remote = world.dir.path().join("origin.git");
+    git(
+        world.dir.path(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git(
+        world.folder(),
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    let hook = world.folder().join(".git/hooks/pre-push");
+    fs::write(&hook, "#!/bin/sh\nsleep 60\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let (_client, mut frames) = world.app.hub.connect();
+
+    let started = std::time::Instant::now();
+    let push = world.call(GitPush {
+        thread_id: id.clone(),
+    });
+    let stop = async {
+        let target = GitTarget::Thread {
+            thread_id: id.clone(),
+        };
+        // Cancelling before the push began finds nothing; asking again finds it.
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if world
+                .call(GitCancel {
+                    target: target.clone(),
+                })
+                .await
+                .unwrap()
+            {
+                return;
+            }
+        }
+    };
+    let (pushed, ()) = tokio::join!(push, stop);
+    let error = pushed.unwrap_err();
+    assert_eq!(error.message, "Cancelled.");
+    assert!(started.elapsed() < PATIENCE, "the hook was not waited for");
+    let seen = progress_of(&mut frames);
+    assert_eq!(
+        seen.last().map(|seen| seen.1),
+        Some(ProgressPhase::Cancelled)
+    );
+    // The thread can push again: nothing is left registered.
+    fs::remove_file(&hook).unwrap();
+    world.call(GitPush { thread_id: id }).await.unwrap();
+}
