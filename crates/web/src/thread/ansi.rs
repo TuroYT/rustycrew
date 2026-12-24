@@ -233,7 +233,9 @@ fn css(style: Style) -> String {
             _ if index == 15 => "var(--foreground)".to_owned(),
             _ => "var(--muted-foreground)".to_owned(),
         },
-        Colour::Rgb(r, g, b) => format!("color-mix(in srgb, rgb({r} {g} {b}) 45%, var(--foreground))"),
+        Colour::Rgb(r, g, b) => {
+            format!("color-mix(in srgb, rgb({r} {g} {b}) 45%, var(--foreground))")
+        }
     };
     let mut out = String::new();
     let mut add = |rule: &str| {
@@ -402,7 +404,10 @@ mod tests {
             bold: true,
             ..Style::default()
         };
-        assert_eq!(css(red), "color:var(--destructive-foreground);font-weight:700;");
+        assert_eq!(
+            css(red),
+            "color:var(--destructive-foreground);font-weight:700;"
+        );
         let swapped = Style {
             inverse: true,
             ..Style::default()

@@ -109,7 +109,11 @@ Files go through `net::http::upload`, which returns an `Attachment` for `Message
 ## Read state
 
 Inside `view!`, a `Memo` or an `Effect`, reads are tracked and rerun when the value
-changes. In event handlers use `get_untracked` and `with_untracked`.
+changes. In event handlers use `get_untracked` and `with_untracked`. The body of a component
+runs once and tracks nothing: put what may change in a closure.
+
+An `Effect` that only waits for a `Memo` to change must read it, with `memo.with(|_| ())`.
+`memo.track()` does not compute the memo, so one that nobody else reads never fires.
 
 ```rust
 let thread = Memo::new(move |_| app.shell.thread(&id));       // Option<Thread>
@@ -126,7 +130,7 @@ needed.
 A preference is a field of `PrefsData` with its default in `Default`. Add `checked` limits if
 it is a number. Only what differs from the default is stored. What changes the look goes
 through `prefs/look.rs`, and through the inline script of `index.html` when it shows on the
-first paint.
+first paint. What paints outside CSS, such as the terminal, follows the memo `app.prefs.look`.
 
 ### Conversations
 
@@ -274,6 +278,8 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
   never with `--x`.
 - Something that floats has `.surface-glass`, `.dropdown-glass` or `.dialog-glass`. A layer
   from `--z-…`, in the order of `tokens.css`.
+- `.lane` is the column of the conversation. Put it on whatever must line up with the messages
+  and the composer. It handles the chat width, the margins and the room of the details card.
 - `--control-height`, `-sm` and `-xs` are larger under 640px. `.button` keeps 44px for fingers.
 - Class names are flat and start with the component: `.row`, `.row-title`. States are
   separate classes or, better, ARIA attributes: `[aria-selected="true"]`.

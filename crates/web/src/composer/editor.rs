@@ -585,7 +585,7 @@ pub fn Editor(
     };
     let status_id = format!("composer-status-{menu_id}");
     let alternative = Callback::new(move |id: rustycrew_proto::AgentId| {
-        let found = app.shell.agent(&id);
+        let found = app.shell.agent_untracked(&id);
         if let Some(found) = found {
             on_config.run(super::pickers::with_agent(&config.get_untracked(), &found));
         }

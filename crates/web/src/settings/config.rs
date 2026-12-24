@@ -134,7 +134,7 @@ pub fn ConfigPicker(
     let pick_agent = move |id: String| {
         let current = value.get_untracked();
         let id = AgentId::new(id);
-        let next = match app.shell.agent(&id) {
+        let next = match app.shell.agent_untracked(&id) {
             Some(agent) => switch_agent(&current, &agent),
             None => RunConfig {
                 agent: id,

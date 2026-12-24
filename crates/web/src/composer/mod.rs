@@ -64,7 +64,7 @@ pub(crate) fn tune(
     on_config: Callback<RunConfig>,
 ) -> Option<AppCommand> {
     let current = config.get_untracked();
-    let agent = app.shell.agent(&current.agent);
+    let agent = app.shell.agent_untracked(&current.agent);
     match command {
         AppCommand::Plan => {
             match agent {

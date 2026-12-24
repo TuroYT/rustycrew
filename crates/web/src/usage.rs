@@ -380,14 +380,14 @@ fn TableView(chart: Chart, metric: Metric) -> impl IntoView {
 
 #[component]
 fn Breakdown(lines: Vec<data::Line>, app: App) -> impl IntoView {
-    let name = agent_name(app);
     let rows = lines
         .into_iter()
         .map(|line| {
             let cost = line.usage.cost_usd.map_or_else(|| "n/a".to_owned(), data::money);
+            let agent = line.agent;
             view! {
                 <tr>
-                    <th scope="row" dir="auto">{name(&line.agent)}</th>
+                    <th scope="row" dir="auto">{move || agent_name(app)(&agent)}</th>
                     <td class="mono" dir="auto">{if line.model.is_empty() { "unknown".to_owned() } else { line.model }}</td>
                     <td class="num">{line.turns}</td>
                     <td class="num">{data::compact(line.usage.input as f64)}</td>
@@ -448,9 +448,8 @@ fn Limits(limits: Vec<LimitWindow>, app: App) -> impl IntoView {
 
 #[component]
 fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
-    let name = agent_name(app)(&limit.agent);
     let percent = data::percent(limit.used);
-    let label = format!("{name}, {}", limit.label);
+    let label = Memo::new(move |_| format!("{}, {}", agent_name(app)(&limit.agent), limit.label));
     let (resets_at, updated_at) = (limit.resets_at, limit.updated_at);
     let state = move || data::limit_state(resets_at, app.clock.now.get());
     let status = move || {
@@ -471,7 +470,7 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
     view! {
         <li class="limit" class:limit-stale=move || state() == LimitState::Reset>
             <div class="limit-head">
-                <span dir="auto">{label.clone()}</span>
+                <span dir="auto">{label}</span>
                 <span class="limit-percent">
                     {(percent >= 90).then(|| view! { <Glyph icon=Icon::TriangleAlert/> })}
                     {format!("{percent}% used")}

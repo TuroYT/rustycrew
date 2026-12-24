@@ -11,7 +11,7 @@ use super::patch::{Patch, counts, read};
 use super::row::{Reasoning, block_view};
 use crate::clock::{Elapsed, duration};
 use crate::state::thread::Row;
-use crate::ui::{Glyph, Icon, IconButton, copy};
+use crate::ui::{Glyph, Icon, IconButton, Spinner, copy};
 use leptos::prelude::*;
 use rustycrew_proto::*;
 use serde_json::Value;
@@ -249,15 +249,6 @@ fn latest(blocks: &[Block]) -> Option<String> {
     let last = rows.with(|rows| rows.last().cloned())?;
     last.body
         .with(|body| call_of(body, |call| call.title.clone()))
-}
-
-#[component]
-pub fn Spinner() -> impl IntoView {
-    view! {
-        <svg class="spinner" viewBox="0 0 10 10" width="12" height="12" aria-hidden="true">
-            <path d="M9 5a4 4 0 1 1-4-4"/>
-        </svg>
-    }
 }
 
 /// Added and removed lines.

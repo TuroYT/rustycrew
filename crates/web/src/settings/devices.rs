@@ -3,7 +3,9 @@
 use super::controls::Group;
 use crate::app::use_app;
 use crate::clock::{self, Ago, full_date};
-use crate::ui::{Button, Choice, Icon, Kind, Question, Select, SelectOption, Switch, copy};
+use crate::ui::{
+    Badge, BadgeKind, Button, Choice, Icon, Kind, Question, Select, SelectOption, Switch, copy,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{DeviceRevoke, DevicesList, PairingCreate, ServerAddresses};
@@ -189,7 +191,7 @@ fn DeviceRow(device: Device, revoke: impl Fn(Device) + Copy + 'static) -> impl I
             <div>
                 <p class="device-name" dir="auto">
                     {name.clone()}
-                    {current.then(|| view! { <span class="badge">"This device"</span> })}
+                    {current.then(|| view! { " " <Badge kind=BadgeKind::Outline small=true>"This device"</Badge> })}
                 </p>
                 <p class="note">
                     {access} " · paired " {move || full_date(device.created_at, app.prefs.with(|p| p.time_format))} " · seen " <Ago at=seen/>

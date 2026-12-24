@@ -3,12 +3,12 @@
 use super::chat::{Block, Chat, blocks, same_blocks};
 use super::groups::{Entry, Kind, arrange, lower};
 use super::row::block_view;
-use super::tool::{NOT_YET, Spinner};
+use super::tool::NOT_YET;
 use crate::clock::{Elapsed, now};
 use crate::commands::focus;
 use crate::prefs::ToolCalls;
 use crate::state::thread::Row;
-use crate::ui::{Button, Glyph, Icon};
+use crate::ui::{Button, Glyph, Icon, Spinner};
 use leptos::prelude::*;
 use rustycrew_proto::*;
 

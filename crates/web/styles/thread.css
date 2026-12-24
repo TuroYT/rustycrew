@@ -321,21 +321,6 @@
 .removed {
   color: var(--diff-deletion-foreground);
 }
-.spinner {
-  color: var(--primary);
-  animation: turn 1.1s linear infinite;
-}
-.spinner path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-@keyframes turn {
-  to {
-    rotate: 1turn;
-  }
-}
 
 .output {
   max-height: 26lh;

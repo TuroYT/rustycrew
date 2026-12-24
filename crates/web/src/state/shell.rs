@@ -184,6 +184,10 @@ impl Shell {
             .with(|list| list.iter().find(|a| a.id == *id).cloned())
     }
 
+    pub fn agent_untracked(&self, id: &AgentId) -> Option<AgentInfo> {
+        untrack(|| self.agent(id))
+    }
+
     /// False for a device paired as read-only: hide or disable what changes something, and
     /// what shows files, folders, terminals or devices. See `Rpc::FULL_ACCESS`.
     pub fn full_access(&self) -> bool {
