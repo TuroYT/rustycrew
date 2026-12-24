@@ -43,7 +43,7 @@ pub fn Workspace(id: StoredValue<ThreadId>) -> impl IntoView {
 /// A row that does something, and the menu of what else it can do.
 #[component]
 fn Split(
-    icon: Icon,
+    icon: AnyView,
     label: String,
     #[prop(optional_no_strip)] tip: Option<String>,
     /// Shows its shortcut.
@@ -61,7 +61,7 @@ fn Split(
                 data-tip-keys=move || command.and_then(|id| commands.shortcut(id))
                 on:click=move |_| on_press.run(())
             >
-                <Glyph icon/><span class="truncate">{label}</span>
+                {icon}<span class="truncate">{label}</span>
             </button>
             <MenuButton label=menu class="details-more" align=Align::End entries>
                 <Glyph icon=Icon::ChevronDown/>
@@ -98,7 +98,7 @@ pub fn OpenIn(id: StoredValue<ThreadId>) -> impl IntoView {
             let label = format!("Open in {}", editor.name);
             view! {
                 <Split
-                    icon=Icon::CodeXml label command="thread.open_editor" menu="Choose an editor"
+                    icon=editor::mark(&editor.id) label command="thread.open_editor" menu="Choose an editor"
                     on_press=move |()| open(&editor) entries
                 />
             }
@@ -152,7 +152,7 @@ pub fn Scripts(id: StoredValue<ThreadId>) -> impl IntoView {
         Some(
             view! {
                 <Split
-                    icon=Icon::Play label=first.name tip=Some(first.command.clone())
+                    icon=view! { <Glyph icon=Icon::Play/> }.into_any() label=first.name tip=Some(first.command.clone())
                     menu="Project scripts" on_press=move |()| run(&first.command) entries
                 />
             }

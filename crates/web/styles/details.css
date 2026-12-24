@@ -4,7 +4,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--glass-line);
   border-radius: var(--radius-2xl);
 }
 /* The find bar takes the corner. */

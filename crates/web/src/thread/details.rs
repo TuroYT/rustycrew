@@ -115,7 +115,7 @@ pub fn ThreadDetails(
     let block = move |item: DetailsItem| view! { <Block item id drag card/> };
     view! {
         <section
-            class="details-card surface-glass" aria-label="Thread details" node_ref=card
+            class="details-card dropdown-glass" aria-label="Thread details" node_ref=card
             on:contextmenu=move |event| app.ui.context_menu(&event, choices(app))
         >
             <ScrollFade>

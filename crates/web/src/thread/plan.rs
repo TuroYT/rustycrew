@@ -7,8 +7,8 @@ use super::copy::download;
 use super::markdown::Markdown;
 use crate::ui::float::Align;
 use crate::ui::{
-    Badge, Button, Dialog, Glyph, Icon, Kind, MenuButton, MenuEntry, Select, SelectOption, Size,
-    TextField, button_classes, copy,
+    Badge, BadgeKind, Button, Dialog, Glyph, Icon, Kind, MenuButton, MenuEntry, Select,
+    SelectOption, Size, TextField, button_classes, copy,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -116,7 +116,7 @@ pub fn PlanCard(
     view! {
         <section class="plan" aria-label="Proposed plan">
             <header>
-                <Badge>"Plan"</Badge>
+                <Badge kind=BadgeKind::Secondary>"Plan"</Badge>
                 <strong class="truncate" dir="auto">
                     {title.unwrap_or_else(|| "Proposed plan".to_owned())}
                 </strong>

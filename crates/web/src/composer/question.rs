@@ -332,7 +332,10 @@ pub fn QuestionDrawer(
         let multiple = question.multiple;
         let text = question.text.clone();
         Some(view! {
-            <section class="shelf-banner question" aria-label="The agent has a question">
+            <section
+                class="shelf-banner question" aria-label="The agent has a question"
+                data-takes-digits=move || (!folded.get()).then_some("")
+            >
                 <div class="question-head">
                     <button
                         type="button" class="question-fold" aria-expanded=move || if folded.get() { "false" } else { "true" }

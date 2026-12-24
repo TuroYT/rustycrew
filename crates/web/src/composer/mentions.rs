@@ -5,6 +5,7 @@ use super::input::AppCommand;
 use super::text::Trigger;
 use crate::app::App;
 use crate::fuzzy;
+use crate::panel::FileIcon;
 use crate::ui::{Badge, BadgeKind, Glyph, Icon, PrMark};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -32,9 +33,11 @@ pub enum Pick {
 }
 
 /// What stands before a line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Face {
     Icon(Icon),
+    /// The mark of the file at this path.
+    File(String),
     Pr(PrState),
 }
 
@@ -83,17 +86,17 @@ pub fn file_entry(path: &str, query: &str) -> Entry {
         .map(|at| at - dir_chars)
         .collect();
     let detail_marks = marks.into_iter().filter(|at| *at < dir_chars).collect();
-    let icon = if path.ends_with('/') {
-        Icon::Folder
+    let face = if path.ends_with('/') {
+        Face::Icon(Icon::Folder)
     } else {
-        Icon::File
+        Face::File(path.to_owned())
     };
     Entry {
         name_marks,
         detail_marks,
         ..Entry::new(
             Pick::File(path.to_owned()),
-            Face::Icon(icon),
+            face,
             name.to_owned(),
             dir.to_owned(),
         )
@@ -426,6 +429,7 @@ pub fn Suggest(
                     >
                         {match entry.face {
                             Face::Icon(icon) => view! { <Glyph icon/> }.into_any(),
+                            Face::File(path) => view! { <FileIcon path=&path/> }.into_any(),
                             Face::Pr(state) => view! { <PrMark state=Signal::stored(state)/> }.into_any(),
                         }}
                         <span class="suggest-name" dir="ltr">{marked(&entry.name, &entry.name_marks)}</span>

@@ -2,6 +2,7 @@
 
 use super::files::{FileEntry, FileState, format_size, short_name};
 use crate::net::http::attachment_url;
+use crate::panel::FileIcon;
 use crate::ui::{Dialog, Glyph, Icon, IconButton, Size};
 use leptos::prelude::*;
 use rustycrew_proto::ReviewComment;
@@ -156,7 +157,7 @@ fn Row(
         };
         Some(view! {
             <li class="file-row">
-                <Glyph icon=Icon::File/>
+                <FileIcon path=&name/>
                 {name_view}
                 {state}
                 <IconButton

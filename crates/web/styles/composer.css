@@ -53,7 +53,6 @@
   min-width: 0;
   padding: 0 0.5rem 0.5rem;
 }
-.composer-bar > .icon-button,
 .composer-bar > .button {
   flex: none;
 }
@@ -929,6 +928,11 @@
   color: var(--secondary-label);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* As small under a finger: the name beside it does not grow either. */
+.suggest-item .badge {
+  height: 1rem;
+  font-size: var(--text-3xs);
 }
 .suggest-item mark {
   background: none;

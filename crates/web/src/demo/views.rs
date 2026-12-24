@@ -430,7 +430,7 @@ fn long_talk(turn: &TurnId, at: Millis) -> Vec<Item> {
         } else {
             assistant(text, false)
         };
-        item(turn, n, at, body)
+        item(turn, n, at + n * 60, body)
     });
     talk.collect()
 }

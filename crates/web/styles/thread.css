@@ -283,6 +283,7 @@
   transition: opacity 0.2s;
 }
 .part:hover .quiet,
+.part-answer:is(:hover, :focus-within) + .part-footer .quiet,
 .quiet:focus-within,
 .always .quiet,
 .queued:hover .quiet {

@@ -137,6 +137,7 @@ impl Scroller {
         if (top - before).abs() >= 1.0 {
             let left = self.content() - top - f64::from(view.client_height());
             self.set_hold(hold_after(self.hold.get_value(), before, top, left));
+            self.see_end(left);
             self.last_top.set_value(top);
             self.remember();
             self.fit(&view, top);
@@ -300,6 +301,13 @@ impl Scroller {
         if (0.0..=AT_END).contains(&left) {
             self.set_hold(Hold::End);
         }
+        self.see_end(left);
+    }
+
+    /// Nothing is left to go to when the end shows, with free space under it or not.
+    fn see_end(self, left: f64) {
+        let following = self.hold.get_value() != Hold::Line || left <= AT_END;
+        crate::state::put(&self.following, following);
     }
 
     fn follow(self, view: &web_sys::HtmlDivElement, smooth: bool) {

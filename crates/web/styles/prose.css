@@ -293,7 +293,6 @@
   padding: 0.8rem 0.9rem;
   overflow-x: auto;
   font: var(--text-xs) / 1.375 var(--font-mono);
-  line-height: 1.5;
   scrollbar-width: thin;
 }
 .code.wrap {
