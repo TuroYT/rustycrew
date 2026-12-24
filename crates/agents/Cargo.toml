@@ -13,14 +13,13 @@ workspace = true
 [dependencies]
 rustycrew-proto.workspace = true
 base64.workspace = true
+futures-util.workspace = true
 rustix = { version = "1.1", features = ["process"] }
 serde.workspace = true
 serde_json.workspace = true
 similar = "3.3"
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
