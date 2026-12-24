@@ -69,6 +69,12 @@ lto = "thin"
 codegen-units = 4
 strip = "symbols"
 
+# A quick bundle to look at, with the demo server of `?demo=1`.
+[profile.web-dev]
+inherits = "dev"
+debug = false
+strip = "symbols"
+
 # Used by Trunk for the browser bundle.
 [profile.web]
 inherits = "release"
