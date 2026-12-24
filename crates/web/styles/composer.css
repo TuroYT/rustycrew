@@ -8,11 +8,416 @@
   margin: 0 auto;
   padding: 8px 20px calc(16px + env(safe-area-inset-bottom));
 }
+@media (max-width: 639px) {
+  .composer {
+    padding-inline: 10px;
+  }
+}
+
+/* The field and everything that goes with the message */
+
+.composer-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  transition: background-color var(--fast), border-color var(--fast);
+}
+.composer-box:hover {
+  border-color: color-mix(in srgb, var(--ink-2) 55%, var(--line));
+}
+.composer-box:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+  outline: 1px solid var(--accent);
+}
+.composer-dropping {
+  border-color: var(--accent);
+}
+
+.composer-input {
+  width: 100%;
+  min-height: calc(1lh + 22px);
+  max-height: min(40dvh, 360px);
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  line-height: 1.5;
+  overflow-y: auto;
+  outline: none;
+}
+.composer-input:read-only,
+.composer-input:disabled {
+  opacity: 0.65;
+}
+
+.composer-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--accent);
+  font-weight: 550;
+  pointer-events: none;
+}
+
 .composer-bar {
   display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px 6px;
 }
-.composer-bar > .select {
-  margin-inline-end: auto;
+.composer-gap {
+  flex: 1 1 8px;
+}
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 4px;
+}
+
+.composer-picker {
+  display: inline-flex;
+  min-width: 0;
+}
+.composer-picker .select {
+  max-width: 168px;
+  padding-inline: 8px;
+}
+.composer-plan {
+  padding-inline: 8px;
+}
+.composer-plan[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.composer-count {
+  margin-inline: 6px;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.composer-count-over {
+  color: var(--bad);
+  font-weight: 550;
+}
+
+.composer-status {
+  min-height: 1.45em;
+  padding-inline: 2px;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.composer-status-bad {
+  color: var(--bad);
+}
+
+/* What was said about the paste or the files, inside the box */
+
+.composer-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 4px 0;
+  padding-inline: 8px 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+.composer-note > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.composer-note > .icon {
+  align-self: flex-start;
+  margin-top: 3px;
+}
+
+/* Why the message cannot go */
+
+.composer-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.composer-notice > .icon {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+.composer-notice-bad {
+  border-color: var(--bad);
+}
+.composer-notice-bad > .icon {
+  color: var(--bad);
+}
+.composer-notice-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.composer-notice-hint {
+  color: var(--ink-2);
+}
+.composer-notice .command {
+  display: inline-block;
+  padding: 1px 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.composer-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+/* Files and review comments */
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 8px 0;
+}
+.attachments[hidden] {
+  display: none;
+}
+.attachment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  max-width: min(280px, 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.attachment-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 4px 4px;
+  color: inherit;
+  text-decoration: none;
+}
+a.attachment-open:hover .attachment-name {
+  text-decoration: underline;
+}
+.attachment-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 3px;
+  background: var(--sunken);
+  object-fit: cover;
+}
+.attachment-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-2);
+}
+.attachment-text {
+  min-width: 0;
+  display: grid;
+  line-height: 1.3;
+}
+.attachment-name,
+.attachment-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-state {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+.attachment-failed {
+  color: var(--bad);
+}
+.attachment-retry {
+  flex: none;
+  min-height: var(--control);
+  padding-inline: 8px;
+  color: var(--accent);
+  font-weight: 550;
+  border-radius: var(--radius);
+}
+.attachment-retry:hover {
+  background: var(--hover);
+}
+.attachment-bar {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--sunken);
+}
+.attachment-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--fast);
+}
+
+/* The list under the field: commands after a slash, files after an at sign */
+
+.composer-menu {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 4px);
+  z-index: 5;
+  max-height: min(320px, 45dvh);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-layer);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.suggest-item {
+  align-items: baseline;
+}
+.suggest-name {
+  flex: none;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.suggest-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.suggest-why {
+  flex: none;
+}
+
+/* How full the conversation is */
+
+.meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: var(--control);
+  padding-inline: 6px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.meter-full {
+  color: var(--bad);
+}
+.meter-track,
+.meter-fill {
+  fill: none;
+  stroke-width: 2;
+}
+.meter-track {
+  stroke: var(--line);
+}
+.meter-fill {
+  stroke: currentColor;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* The start screen */
+
+.new-thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.new-thread-form {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 10px;
+  width: min(800px, 100%);
+  margin: 0 auto;
+  padding: 24px 20px 4px;
+}
+.new-thread-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 20px;
+}
+.new-thread-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.new-thread-label {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-weight: 550;
+}
+.new-thread-field .select {
+  min-width: 180px;
+}
+.new-thread-note {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.new-thread-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  width: min(460px, 100%);
+  margin: auto;
+  padding: 24px 20px;
+}
+.new-thread-empty > .icon {
+  color: var(--ink-2);
+}
+.new-thread-empty h2 {
+  font-size: var(--text-title);
+  line-height: 1.25;
+}
+.new-thread-empty p {
+  color: var(--ink-2);
+}
+@media (max-width: 639px) {
+  .new-thread-form {
+    padding-inline: 10px;
+  }
+  .new-thread-field .select {
+    min-width: 0;
+  }
 }
