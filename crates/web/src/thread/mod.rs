@@ -1,8 +1,21 @@
 //! The conversation.
 
+mod ansi;
+mod answer;
+mod chat;
+pub mod code;
+pub mod display;
+mod export;
+mod groups;
+mod header;
 pub mod markdown;
-pub mod queue;
-pub mod request;
-pub mod timeline;
-pub mod tool;
+mod message;
+mod patch;
+mod queue;
+mod request;
+mod row;
+mod scroll;
+mod timeline;
+mod tool;
+mod turn;
 pub mod view;
