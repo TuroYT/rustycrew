@@ -274,7 +274,7 @@ pub fn build(
 ) -> Result<ScheduleSpec, String> {
     let name = form.name.trim();
     if name.is_empty() {
-        return Err("Give the schedule a name.".into());
+        return Err("Give the task a name.".into());
     }
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(format!(
