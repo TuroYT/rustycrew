@@ -1,0 +1,426 @@
+# RustyCrew Connect
+
+Status: designed, not written yet.
+
+Connect is an optional server that you host yourself. It lets a phone or another
+computer reach your machines from anywhere. It is one container, one domain name and one
+certificate. Machines dial out to it and open no port. Clients reach a machine through an
+encrypted channel whose keys Connect does not hold.
+
+Connect is off by default. LAN, Tailscale and pairing codes work without it.
+The Android app is described in [ANDROID.md](ANDROID.md). It uses the same channel.
+
+## What the user does and sees
+
+### Install, once
+
+1. Start the container behind the proxy. While there is no owner, each start prints a new
+   setup code in the log, valid until the owner exists or the container restarts.
+2. Open `https://connect.example.com`. Type the setup code, a name and a password.
+3. The machine list is empty and shows the command to run.
+
+### Add a machine
+
+1. Run `rustycrew connect link https://connect.example.com`, or use Settings > Connect.
+   It prints a link, its QR code and the first 8 characters of its code. The request ends
+   after 15 minutes. If no server runs, the command offers to start one.
+2. Open the link and sign in. The page names the machine, its system and its address, and
+   says "Continue only if you have just run this command yourself." Press **Add**.
+3. The terminal always asks, and stores nothing before `y`:
+   "Link this machine to account *name*, and give Firefox on Linux (*address*) full access? [y/N]"
+4. The machine is online. The command then checks `rustycrew service` and offers to install
+   it, with its warning about lingering. Without the service, a restart of the computer
+   leaves the machine offline.
+
+Someone who types only the 8 characters can link the machine, after the same question, but
+their browser gets no access: the question then names the account alone.
+
+A second machine with the same name is shown as "desk (2), added today". A machine that has
+just been added never opens by itself.
+
+### Use it from another device
+
+1. Open the address, sign in and see the machines: name, version, online or "last seen 2 h ago".
+2. On a device that this machine does not know yet, the machine opens the existing pairing
+   screen: "This browser is not approved on desk. Run `rustycrew pair` on it, or open
+   Settings > Sharing & access on a device that has access, and type the code here."
+   The code carries the access: full, or watch only.
+3. The whole app opens at `/m/{machine}/…`.
+
+The approval stays until it is revoked or unused for 30 days, as for any device today. The
+browser may also lose its key when site data is erased, so the client asks for persistent
+storage, and Sharing & access says when only one full-access device is approved. That warning
+matters to someone who is about to travel.
+
+### Everyday states
+
+| State | Screen |
+|---|---|
+| Machine asleep or off | "desk is offline, last seen 14:02." It opens by itself when it returns |
+| Connect restarting | The existing countdown banner. Threads keep running on the machine |
+| Device revoked | "This browser is no longer approved on desk", then the pairing screen |
+| Versions too far apart | "Update RustyCrew on desk" or "Update your Connect server", with the command |
+
+Other commands: `rustycrew connect status` and `rustycrew connect unlink`. `unlink` works
+while Connect is down.
+
+## Parts
+
+```
+browser (web client) --wss--> rustycrew-connect <--wss-- rustycrew server (dials out)
+        `------------- Noise session, end to end, opaque to Connect ----'
+Android app ---- the same session, straight to /peer on LAN or Tailscale, or through Connect
+```
+
+| Crate | Role |
+|---|---|
+| `crates/peer` (new) | Frames, streams, credit, Noise, device proof. No sockets, no clock. Builds for the host, wasm32 and Android |
+| `crates/connect` (new) | The `rustycrew-connect` binary: accounts, machine list, relay, embedded web client |
+| `crates/assets` (new) | Today's `server/src/assets.rs` with its build script, so that both binaries embed the client |
+| `crates/server` | Outbound link, `/peer` route, device keys |
+| `crates/store` | Device public keys, pairing secrets, the Connect settings of the machine |
+| `crates/web` | A `Link` trait under `net/`, and the Connect screens |
+| `crates/cli` | `connect` subcommands, which talk to the running server with its local token |
+
+`connect` depends on `peer`, `assets` and `proto` only: never on `server`, `store`,
+`agents`, `git` or `term`.
+
+## Protocol
+
+### Outer layer, which Connect reads
+
+- Machine: `/link/machine`, bearer token. Client: `/link/client`, account session.
+  Direct: `/peer` on the machine itself, same frames.
+- One socket carries several numbered **circuits**. A client has one circuit per open machine,
+  a machine one per connected client. Connect maps one number to the other and copies bytes.
+- Binary frames: `type u8 | circuit u32 | payload`, 16 KiB of payload at most plus the
+  encryption overhead.
+- Types: `HELLO`, `WELCOME`, `OPEN`, `DATA`, `CREDIT`, `CLOSE(code)`, `PING`, `PONG`.
+- Credit is granted by the far end: 256 KiB per circuit and direction. Connect closes a circuit
+  that exceeds it. A slow phone never blocks the reading of a machine's socket.
+- Relay buffers have a total budget (128 MiB) and a share per account (32 MiB). When one is
+  reached, the circuit holding the most is closed.
+
+### Inner layer, inside the Noise session
+
+| Stream | Content |
+|---|---|
+| `main` | Today's `ClientFrame` and `ServerFrame` JSON, length-prefixed, cut into frames |
+| `terminals` | Terminal output and the reply to `TerminalAttach`, so a snapshot still precedes its changes |
+| `http` | One per request: upload, attachment, project icon, session, logout |
+| `watch` | What needs the user, for notifications (see ANDROID.md) |
+
+- `http` requests run in process against the axum router, with the device attached by the
+  session instead of a cookie. Only the five requests above are accepted. `/mcp`,
+  `/api/pair` and `/api/call` are refused.
+- Such a client is never "on this machine", so `EditorOpen` stays unavailable.
+- The sender picks `terminals` first, then `main`, then the `http` streams in turn. After 8
+  frames of the first two, one `http` frame goes out so that downloads still progress.
+- Only `http` has a window of its own: 128 KiB shared by all requests of a circuit. It is fixed
+  until the flow test below shows that it must adapt.
+- When a client stops reading, the credit runs out and the hub's `Lagged` path takes over.
+- No compression inside the session: it would mix secrets with text an attacker may choose.
+
+### Limits
+
+32 circuits per machine, 64 streams per circuit, 8 MiB per message and 20 MiB per attachment
+(both as today), 20 machines per account by default. A handshake has 10 seconds. At most 8
+are unfinished at once for each address on `/peer` and for each account through Connect. The
+two are counted apart, so one cannot use up the other.
+
+### Heartbeat and reconnection
+
+- Both ends ping every 20 s. Any received byte counts as life, and 45 s of silence ends the
+  socket. A busy slow uplink can delay a pong by more than 10 s.
+- The machine compares wall time with monotonic time every 5 s. A jump of more than 15 s
+  means it slept: it pings at once and gives up after 3 s. The page does the same when it
+  becomes visible.
+- Reconnection waits 0.5 s, doubling to 10 s, with random spread. A wake or a network change
+  resets it.
+- The newest socket of a machine replaces the older one. `HELLO` carries a random id per
+  process start. Two ids that keep replacing each other are two copies of one identity: both
+  say so and slow down to one attempt every 5 minutes. They never stop for good.
+- Nothing is replayed. A new circuit gets a fresh `Hello`, subscribes again and resumes
+  terminals by offset, as the client does today. `MessageSend` is safe to repeat thanks to
+  `client_key`. Interrupted uploads and downloads start again.
+
+### Versions
+
+Today the page and the server must have the same `PROTOCOL_VERSION`. Connect serves one
+client for machines of several ages, so this becomes a range:
+
+- `Hello` and `SessionInfo` gain `oldest_client`. The client has `OLDEST_SERVER`.
+- Promise: a client works with machines up to two minor releases older, and with newer ones
+  until `oldest_client` moves.
+- Fields added later have a default. Enums that clients receive get an `Unknown` value:
+  `#[serde(other)]` for the tagged ones, a hand-written fallback for the plain ones
+  (`ThreadStatus`, `ToolKind`, `PermissionMode`, `Driver`, `ErrorCode`…), because serde
+  supports `other` on tagged enums only. `Unknown` cannot be serialized, so it is never
+  sent back. An unknown item shows "Update to see this step".
+- `SettingsSave` sends only the fields that changed. Today it sends the whole struct, and an
+  older client would reset every field it does not know to its default.
+- The versions offered by both sides, the machine's key and the purpose (pairing or
+  connection) are in the Noise prologue. If Connect changes the offer to force an old
+  version, the handshake fails.
+
+## The web client under one origin
+
+- Connect serves the static client for every path except `/api/*`, `/link/*` and `/healthz`.
+  Only the client reads `/m/{machine}/…`. A `<meta>` tag tells the page that Connect serves it.
+  The page to add a machine is `/add`, since `/link/*` is for sockets.
+- The client is written against a `Link` trait: `Direct` (today's cookie, `/ws` and `/api`),
+  `Peer` (this document) and `Native` (the Android app).
+- **Connect serves no content of a machine.** The client fetches it through an `http` stream.
+  It chooses the type itself: a short list of picture types becomes a `blob:` URL for `<img>`,
+  anything else is `application/octet-stream` with a download name. No blob opens as a page.
+  SVG icons are shown by `<img>` from a `data:` URL, which browsers refuse to open as a page.
+- The policy is the one of `assets.rs`, with its `form-action 'none'` and `base-uri 'none'`.
+- One cookie, `__Host-rustycrew_connect`, `HttpOnly; Secure; SameSite=Strict`. It gives the
+  machine list and the right to open circuits, and nothing on a machine.
+- Every write and every WebSocket upgrade requires the `Origin` to be the configured address.
+  `/link/*` accepts no `Origin` only with a bearer token.
+- `/peer` refuses every request that has an `Origin`. Browsers do not apply the same-origin
+  policy to WebSockets, and only the native app connects there.
+- A machine belongs to one account. Another account's machine answers the same 404 as one
+  that does not exist.
+
+Several machines: step C5 opens one at a time, with a switcher in the sidebar header. One
+merged sidebar comes later, see the end.
+
+## Identity and keys
+
+**Connect account.** Name (ASCII, so that none looks like another) and password: Argon2id, 12
+characters at least. Sessions are random 256-bit tokens stored hashed, ended after 30 idle
+days. No e-mail is needed: the owner creates a one-hour reset link for a member, and
+`docker exec … rustycrew-connect reset-owner` prints a new setup code for the owner.
+A stolen account shows names and times and allows denial of service. It does not open a machine.
+
+Sign-in attempts are slowed per account and per address. A browser that signed in before
+carries a random cookie with an allowance of its own, so someone who knows the name cannot
+lock the owner out. At most two password hashes run at once, behind a short queue. The client address is
+read from the right end of `X-Forwarded-For`, at the first hop that is not a trusted proxy.
+
+**Machine.** An X25519 key and a Connect token, in files of mode 0600 in the data folder.
+Connect stores the hash of the token. The public key is the machine's identity for clients.
+
+**Device.** One ECDSA P-256 key per approved machine, made at pairing and deleted with it.
+In a browser it is a non-extractable WebCrypto key in IndexedDB, stored under the machine's
+public key, so reinstalling Connect at the same address does not lose approvals. On Android it is in the Keystore.
+The machine keeps the public key in its `devices` table: device list, access, idle limit and
+revocation work as today.
+
+**Pairing.** `Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s`, with a key derived from the 12-character
+code (60 bits) that `rustycrew pair` already makes. The machine tries its unexpired codes.
+Inside, the device gives its public key and signs the handshake hash. The machine gives its
+public key, which the device pins. Connect never sees the code, and finding it within its 15 minutes
+takes about 10^15 guesses per second. When a machine is added, the code is in the link, after `#`:
+8 characters that name the request to Connect and 12 that the page keeps.
+
+**Every later connection.** `Noise_NK_25519_ChaChaPoly_BLAKE2s` against the pinned key, then
+the device signs the handshake hash. Each connection has new session keys.
+
+**Revocation**
+
+| Action | Effect |
+|---|---|
+| Revoke a device on the machine | At once. Its sockets close, as today. Offers to remove the devices it approved |
+| Sign out of Connect | The device stays approved on machines |
+| Sign out and forget this browser | Also deletes its keys and drafts, after a confirmation |
+| Unlink on the machine | At once, even when Connect is down |
+| Remove a machine in Connect | At once. LAN and Tailscale access is untouched |
+| Disable a member | At once: sessions, circuits and links close |
+
+## What a compromised Connect server can do
+
+This also describes what the person who runs Connect can do to the members they invite.
+
+| It can | Browser | Android app |
+|---|---|---|
+| See account names, machine names, addresses, times, sizes | Yes | Yes |
+| Cut or slow connections, hide a machine, show a false one | Yes | Yes |
+| Read recorded or passing traffic | No | No |
+| Learn the account password when it is typed | Yes | Yes |
+| Approve its own device, or pose as a paired machine | Not by itself | No |
+| Serve a changed page that uses the browser's key and reads codes typed in it | **Yes** | No, the client is in the APK |
+| Run commands on a machine | **Yes**, once an approved full-access browser opens the page | No |
+
+**In a browser, encryption protects against a stolen database or backup, against logs and
+against an intruder who only listens. It does not protect against someone who changes the
+page that Connect serves.** Such a page has the shell of every machine on which that browser
+has full access. The encryption is kept because it closes the passive cases, and because the
+app needs the same code, where the protection is real.
+
+**If Connect was compromised while a full-access browser was used, treat the machines it opened
+as compromised.** Revoking the browser is not enough: the page may have approved another
+device, or changed anything through a terminal.
+
+What reduces the risk is a setting of each machine, "Browsers through Connect": Full
+(default), Watch only, or Off. The machine enforces it.
+
+- A browser approved with full access is held to that level at once, and its sockets close.
+- With Watch only or Off, a code can still pair the app. The machine cannot verify that a new
+  device really is the app, so a code typed into a changed page would defeat the rule. The
+  pairing QR is then plain text that only the app's scanner understands, and the command says
+  "Scan this with the app. Never type it into a web page."
+- With Off, codes kept away from web pages and only the app in use, a compromised Connect
+  cannot run a command.
+
+This setting and the Connect address are not in `Settings`. They have their own table and
+calls, so that no other save can change them, and only a full-access device can.
+
+| Threat | Answer | What remains |
+|---|---|---|
+| Stolen Connect database | Tokens hashed, Argon2id, no session keys | Names, addresses, times |
+| Stolen account password | Approval on the machine | Names, denial of service |
+| Stolen approved device | Revocation on the machine | Full use until revoked |
+| Someone opens the machine's link first | The terminal names account and browser, and asks | A user who says yes without reading |
+| A link sent by an attacker to add *their* machine | Warning on the page, "(2), added today", never opened by itself | A user who works on the wrong machine |
+| Hostile machine in one's account | No served content, client-chosen types, policy, limits | False text on screen |
+| Another member | Every query takes an account, same 404 | A bug, covered by tests |
+| Setup race on a new server | Code only in the log | Anyone who reads the log |
+| A web page that opens `/peer` | Refused for its `Origin` | None known |
+| Traffic kept for a future quantum computer | Not covered: X25519 is classical | Stated |
+
+## Data
+
+Connect, `/data/connect.sqlite`, one writer thread:
+
+- `accounts(id, name, password_hash, role, disabled_at, created_at)`
+- `sessions(token_hash, account_id, kind, name, created_at, last_seen_at)`
+- `invitations(hash, account_id, created_by, expires_at)`: a new member, or a reset when an
+  account is given
+- `machines(id, account_id, name, public_key, token_hash, version, added_at, last_seen_at)`
+- `settings(key, value)`: machines per account, setup code hash
+
+Link requests, circuits and presence are in memory. Sign-ins, links and refusals are log lines.
+
+Machine: `devices` gains `public_key`, `client_kind` and `approved_by`, and `token_hash` becomes
+optional. `pairings` gains `psk`, deleted with the row. A new `connect` table holds the address,
+on or off, and the rule for browsers.
+
+## Deployment
+
+```dockerfile
+FROM rust:1-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN rustup target add wasm32-unknown-unknown && cargo install --locked trunk \
+ && (cd crates/web && trunk build --release) \
+ && cargo build --release -p rustycrew-connect && mkdir /empty
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=build /src/target/release/rustycrew-connect /rustycrew-connect
+COPY --from=build --chown=nonroot:nonroot /empty /data
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK CMD ["/rustycrew-connect", "healthcheck"]
+ENTRYPOINT ["/rustycrew-connect"]
+```
+
+```yaml
+services:
+  connect:
+    image: ghcr.io/OWNER/rustycrew-connect:1
+    restart: unless-stopped
+    expose: ["8080"]
+    environment:
+      RUSTYCREW_CONNECT_URL: https://connect.example.com
+    volumes: ["connect-data:/data"]
+volumes:
+  connect-data:
+```
+
+- There is no secret to set. Trusted proxies default to loopback and private addresses;
+  `RUSTYCREW_CONNECT_TRUSTED_PROXIES` replaces the list for a proxy elsewhere. A wrong list weakens the
+  limits per address, nothing else.
+- Traefik, Dokploy included: add the domain with container port 8080. No published port.
+- Caddy closes WebSockets each time its configuration is reloaded. Set `stream_close_delay`
+  on the `reverse_proxy`, or accept a reconnection of a few seconds.
+- nginx: the usual `Upgrade` and `Connection` headers, and `proxy_read_timeout 15m` on
+  `/link/`. Its default of 60 s cuts phones that wait in the background.
+- Uploads travel inside the WebSocket, so limits on body size do not apply.
+- Backup: `docker exec CONTAINER /rustycrew-connect backup - > connect.sqlite`.
+  Restore: `docker exec -i CONTAINER /rustycrew-connect restore - < connect.sqlite`, then restart. A restore ends
+  every session and tells the owner to check members and machines, since those removed after
+  the backup are back.
+- If all is lost, install again at the same address and link the machines again. Approved
+  devices stay approved.
+- One instance only.
+
+## New dependencies
+
+| Crate | Reason |
+|---|---|
+| `snow` | Noise, with pure Rust primitives. Its use on wasm32 is the first thing C2 proves |
+| `p256` | Verifies device signatures |
+| `tokio-tungstenite` with `rustls` and `rustls-platform-verifier` | The outbound socket. Uses the system's certificates, so a private authority works |
+| `argon2` | Passwords |
+
+## Tests
+
+- `peer`, without a network: a frame at the limit and one byte over, a message cut at every
+  byte, altered, repeated and reordered frames, credit at zero, unknown types, wrong, used and
+  expired codes, wrong pinned key, changed version offer. The decoder is fuzzed.
+- A hostile relay that swaps keys, replays the first message or joins two sessions: each fails.
+- Flow: a 20 MiB download on a simulated 5 Mbit/s, 80 ms link while typing. The 95th percentile
+  of terminal echo stays under 400 ms. A client that stops reading does not slow another.
+- Link: Connect killed during a turn, half-open socket, sleep (paused clock), a machine
+  that reconnects ten times in a row, two copies of one identity, 200 machines returning together.
+- Memory: readers that never read, on every circuit of one account. Other accounts keep working.
+- Isolation: two accounts call every route and circuit with each other's ids. A new route
+  without that test fails CI.
+- Versions: an invented value in every enum and an extra field in every struct of `Hello`.
+  Recorded frames of the two previous releases.
+- Revocation during a blocked write, a running call and a handshake.
+- Real Caddy, Traefik and nginx in containers: one idle hour, one upload, one reload.
+- Browser: sign in, pair, thread, terminal, attachment, diff, machine offline and back, two
+  accounts in one browser, an HTML file sent as an attachment.
+
+## Steps
+
+Sizes count lines with tests: S under 600, M 600 to 1,500, L 1,500 to 3,500.
+
+| Step | Needs | Delivers | Existing files touched | Size |
+|---|---|---|---|---|
+| C1 | | Version range, `Unknown` values, partial `SettingsSave`. Fewer "reload the page" screens | `proto/src/*`, `server/src/{http.rs,http/socket.rs,api/settings.rs,api/mod.rs}`, `web/src/{net/mod.rs,settings/save.rs,state,thread,notify.rs}` | M |
+| C2 | C1 | `peer`, device keys, `/peer`. Nothing visible; ready for the app | `server/src/{http.rs,http/*,auth.rs}`, `store/src/{access.rs,schema.rs}`, `proto/src/auth.rs`, `cli/src/devices.rs`, `Cargo.toml` | L |
+| C3 | C1 | `Link` trait in the web client, attachments and icons through it, no attachment opened as a page. Same behaviour otherwise | `web/src/{net/*,pairing.rs,composer/{upload,attachments}.rs,thread/{message,queue}.rs,sidebar/icon.rs}` | M |
+| C4 | C2 | `rustycrew-connect`: setup, sign-in, `connect link`, machine list with online state, image | `server/src/{assets.rs,lib.rs,api/mod.rs}`, `server/build.rs`, new `server/src/connect/`, `store/src/schema.rs`, `proto/src/rpc.rs`, `cli/src/{main.rs,service.rs}`, `web/src/{app.rs,router.rs,settings}`, new `web/src/connect/` | L |
+| C5 | C3, C4 | Open a machine through Connect: the whole app, pairing, revocation, rule for browsers, switcher | `server/src/{auth.rs,connect/}`, `web/src/{net/,router.rs,pairing.rs,prefs/storage.rs,composer/draft.rs,settings/devices.rs,layout/sidebar.rs}`, `cli/src/pair.rs` | L |
+| C6 | C4 | Invitations, member reset, disabling a member | `connect` and `web/src/connect/` only | S |
+
+Order over both documents: C1, then C2 and C3, then A1, C4, C5, A2, A3, A4, A5, C6.
+
+What can be written in parallel:
+
+- C2 and C3 share no file.
+- After C2: A1 (once C3 is done too) and C4. They share only the root `Cargo.toml`.
+- Inside C4, the accounts and sign-in half needs nothing from C2 and can start after C1.
+- C6 and A2 to A5 once their needs are met, except that A2 and A3 both change the app's screens.
+
+## Later
+
+- **One sidebar for all machines**, with search across them. `App`, `Shell` and `Net` hold one
+  server each today. All client state must first be keyed by machine and id together, so that a
+  hostile machine cannot reuse the thread id of another. The socket already carries several circuits.
+- Passkeys for the Connect account. They would not protect machines, which approval already does.
+
+## Choices and what was rejected
+
+| Rejected | Reason |
+|---|---|
+| Proxying each machine under a path, with cookies | Its responses would run in Connect's origin, and Connect would read everything |
+| Loading each machine's own client | Safe only with one origin per machine, so a wildcard certificate |
+| QUIC, WebTransport | Ordinary proxies do not carry UDP to the container |
+| WireGuard | A browser cannot speak it |
+| yamux | No priorities, and the page needs the code without tokio |
+| Codes shown by the new device and typed on the machine | A second flow for the same result, and it makes people approve a code that a changed page shows |
+| Comparing short fingerprints | A relay can search for matching keys in advance, and people skip the check |
+| Typing the 8 characters even when the link was opened | Someone who sends a link can send the characters too, and it breaks the QR code |
+| Asking for each machine again after a restore | Machines protect themselves by approval; a warning is enough |
+| One key per device for all machines | Saves nothing, and forgetting one machine could not delete it |
+| OPAQUE for passwords | Connect serves the page that reads the password |
+| Publishing hashes of the page | The server can send another page to one chosen visitor |
+| Recovery codes, audit page, stored notices, adaptive window, daily key change | More to keep than they bring; `reset-owner`, log lines and new keys at each connection do |
+
+Not verified: nothing here was built or measured. `snow` on wasm32 and the flow figures are the
+first to check.

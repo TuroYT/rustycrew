@@ -1,0 +1,222 @@
+# RustyCrew for Android
+
+Status: designed, not written yet.
+
+The app carries the web client and a Rust core that holds the keys and the connections. Every
+route uses the session of `crates/peer`, described in [CONNECT.md](CONNECT.md). Code served by
+Connect never runs in it. It is useful on the LAN before Connect exists.
+
+## A Kotlin shell with a Rust core
+
+| Need | Tauri 2 mobile | Kotlin shell |
+|---|---|---|
+| Show the bundled client | Built in | `WebViewAssetLoader`, little code |
+| Connection without a screen | Plugins are constructed with an `Activity` and loaded into its web view; the documentation covers no service. A community plugin rates survival after closing as best effort | A plain Android service owns the core |
+| Keystore, camera, sharing, notification actions | Kotlin plugins, most of them to write | The same Kotlin, without the plugin layer |
+| One Rust code base | Yes | Yes, through UniFFI |
+
+**Chosen: the Kotlin shell.** The hard part is a service that works with no activity. Tauri adds
+a layer there and removes none of the Kotlin. It stays a fair choice for a desktop window.
+
+Rejected: a page that opens its own sockets. A page in a secure context may not call plain
+HTTP addresses of the LAN, `/peer` refuses pages, and the connection would end with the page.
+
+## What the user does and sees
+
+1. Download the APK from the GitHub release and install it. First screen: **Scan a code**,
+   **Enter an address**, **Sign in to Connect**.
+2. **LAN or Tailscale:** scan the QR code of `rustycrew pair` or of Settings > Sharing &
+   access. Today's codes work unchanged, but the app never sends the code itself: it proves
+   that it knows it. The app names the machine and its address and asks before pairing.
+3. **Link:** the pairing page opened in Chrome has "Open in the app". It is an `intent:` link
+   that names our package, with the release page as fallback. A custom scheme would let another
+   app receive the code.
+4. **Connect:** address, name and password. Each machine then asks for its pairing code once.
+5. For a LAN address, Android 17 asks for access to the local network. The app explains why
+   first, and checks the permission before it connects, since a refusal looks like a timeout.
+6. Machines appear with their state and route: "desk, on Wi-Fi", "vps, through Connect".
+   A switcher opens one at a time.
+7. **Share** text or pictures from another app: choose the machine, then a thread or a new
+   one. The composer opens filled in. Nothing leaves the phone before that choice.
+8. **Notifications** are turned on by the user, on a screen that states the battery cost.
+
+## Parts
+
+```
+WebView: web client (Link::Native) --message port--> Kotlin shell --UniFFI--> crates/mobile
+Service: notifications, answers ---------------------------^                   |- crates/peer
+                                                                               `- sockets, routes
+```
+
+- `crates/mobile` (new, `cdylib`): machines, routes, connections, notices, sharing. It has no
+  Android types, so it is tested on the host. The workspace denies `unsafe_code`; this crate alone
+  gets an exception, for the generated bindings and the start of the certificate verifier.
+- `android/` (new, Gradle): activity, service, Keystore, camera, notifications, installer.
+  Target: about 2,000 lines of Kotlin.
+- `assets/` holds the same Trunk output as the server. The page selects `Link::Native` when the
+  shell's object is present.
+- The page's address is `https://appassets.androidplatform.net/`. The bridge accepts only that origin
+  and the main frame. Every other request is answered 403, and outside links open in the browser.
+- The bridge carries binary messages with the format of the inner streams. Keys, tokens and
+  Noise stay in the core.
+- When Android ends the WebView, the core keeps its connections and the page gets a fresh `Hello`.
+- `minSdk` 31, `targetSdk` 37. ABIs: arm64-v8a, and x86_64 for the emulator.
+
+**Routes.** The machine gives its LAN and Tailscale addresses over the encrypted session, from
+the existing address list. The app tries those, then Connect 300 ms later, and keeps the first
+that proves the pinned key. It looks for a better route on a network change, on a reconnection
+and on returning to the foreground, not in the middle of use, because a new route means a fresh
+`Hello`. Plain HTTP is acceptable: the session is encrypted and both ends are authenticated.
+Direct routes exist only if the server listens beyond 127.0.0.1.
+
+## Phone behaviour
+
+- **Layout:** the client's narrow layout, not a second one. Touch targets of 44 px and actions
+  that need no hover are fixed in the web styles, so browsers benefit too.
+- **Back:** the page reports whether something can close (menu, sheet, panel, thread). The shell
+  intercepts back only then, so the system's animation to the home screen still works.
+- **Keyboard and safe areas:** edge to edge. The shell passes the insets of the bars and the
+  keyboard as CSS variables. The composer stays above the keyboard and the list keeps its place.
+- **Terminal:** a row with Esc, Tab, Ctrl, arrows and paste. Suggestions are off while it has focus.
+- **Rotation, split screen, process death:** the current address and drafts are restored.
+
+## Keys and local data
+
+- One P-256 key per machine in the Android Keystore, not exportable, in StrongBox when present.
+  It does not require unlocking for each use, because the service reconnects while the phone is
+  locked. An optional app lock asks for the fingerprint or PIN on opening.
+- The Connect token and the pinned machine keys are in a file encrypted with a second Keystore key.
+- Backup is disabled: a new phone is approved again.
+- Forgetting a machine revokes the device there when it can be reached, then deletes the key.
+  Otherwise the app says that the revocation remains to be done on the machine.
+
+## Notifications without Google
+
+**Chosen: a foreground service**, off until turned on. It needs no other app and works on the
+LAN alone.
+
+- It keeps a `watch` stream open to each machine. Through Connect, one socket carries them all,
+  each inside its own encrypted session, so Connect reads and stores no notice.
+- When a stream opens, the machine first sends what is waiting now and what ended since the last
+  notice the phone confirmed. **A notice is therefore late if the phone was away and the machine has
+  gone to sleep since.** The settings screen says so. Without Connect, notices also
+  need the machine's network to be reachable.
+- The service type is `specialUse`. `dataSync` is limited to 6 hours a day since Android 15 and
+  cannot start after a reboot.
+- In Doze, Android cuts the network even for a foreground service, unless the user exempts the app
+  from battery optimisation. The app asks for it. If refused, notices wait for the next
+  maintenance window, and the screen says so.
+- While the app is visible, heartbeats are those of CONNECT.md. In the background the far end sends them,
+  every 4 minutes at first, and the phone only answers: an arriving packet wakes it, no alarm is
+  needed. The phone announces the interval, and silence is judged by it. An alarm every 15 minutes
+  finds dead connections.
+- nginx closes a connection after 60 s without data unless configured. The app recognises cuts at a
+  constant age and says "Your proxy closes idle connections after 60 s", with the setting to change.
+- Android shows a permanent notification for the service, "Watching 3 machines", in a silent channel.
+- **Battery, estimated and not measured:** 1 to 3 % a day on Wi-Fi, 2 to 5 % on mobile data. Step A4
+  measures it on a real phone. Above 5 % it does not ship.
+
+| Other way | Verdict |
+|---|---|
+| UnifiedPush | Almost no battery cost, but needs a distributor app such as ntfy and a push server. Later, as an option |
+| Firebase | Needs Google |
+| Periodic checks | At best every 15 minutes, useless for approvals |
+
+**What is notified:** finished, failed, needs an approval, needs an answer. The rules are
+`News::of` in `crates/web/src/notify.rs`. They move to `crates/proto`, so that the machine and the
+browser apply the same ones. Opening the thread on any device removes the notification.
+
+**Approve and decline**
+
+- The buttons appear only for one command of at most 300 characters. Otherwise the only action is
+  **Open**. Questions, plans and file changes always open the app.
+- **Approve** opens a small native screen, on an unlocked phone, with the machine, the folder and the
+  whole command, hidden characters made visible, and one button. The notification itself may
+  show only the start of a command, and it is never proof that the end was read.
+  It always means `AllowScope::Once`.
+- **Decline** acts at once but asks for the unlock (`setAuthenticationRequired`, Android 12).
+- One notification per request, never replaced in place, and local to the phone so that a watch does
+  not repeat it. On the lock screen only "An agent needs you" is visible.
+- The answer names the request on that screen. The machine already refuses one that was answered or
+  closed, and the phone then says "No longer waiting".
+- It travels in the device's own session, so Connect cannot create, change or replay it. A
+  watch-only device gets no buttons.
+- If it cannot be delivered within 20 s, the phone says "Not sent. Open". It is never sent later.
+
+## Threats
+
+| Threat | Answer | What remains |
+|---|---|---|
+| Compromised Connect | Client in the APK, pinned keys | Metadata, denial of service, the account password when typed |
+| Hostile Wi-Fi | Encrypted session over plain HTTP | Blocking |
+| Stolen unlocked phone | App lock, revocation on the machine | Use until revoked |
+| Another app takes a pairing link | The link names our package | None known |
+| Another app sends a pairing link | The app shows the address and asks | A user who accepts a false machine |
+| Another app shares content | Copied, 20 files of 20 MiB at most, shown before sending | None known |
+| Text from an agent attacks the page | Content policy, no remote content, narrow bridge | A flaw in the WebView |
+| False update | HTTPS and Android's own signature check | Theft of the signing key |
+
+## Build, release, update
+
+- CI builds the web bundle, the core with `cargo ndk`, then Gradle. The signed APK and its SHA-256
+  go into the same GitHub release as the binaries.
+- The signing key is a CI secret with an offline copy. Losing it means that every user reinstalls.
+- **Update check:** at most once a day when the app opens, against the GitHub releases API. It can be
+  turned off. The app downloads the file, checks the hash and opens Android's installer.
+- **Developer verification.** Google requires apps on certified phones to be registered by a verified
+  developer, also outside the Play Store. It began on 30 September 2026 in Brazil, Indonesia, Singapore and
+  Thailand and extends to all countries from 2027. No Play Store account is needed. The choices are:
+  - A free limited account: 50 devices, each authorised by its user. No identity document, but a
+    Google account and a payments profile with legal name and address.
+  - A verified account in the Android Developer Console: no limit, identity document required.
+  - No registration: users go through Android's "advanced flow", which is deliberately slow.
+
+  Start with the limited account and verify before a public release. **This is the owner's decision.**
+
+| Dependency | Reason |
+|---|---|
+| `uniffi` | Kotlin bindings |
+| `cargo-ndk` (tool) | Builds the core for Android |
+| `rustls-platform-verifier` | Android's own certificate store. Needs its small Kotlin part and a call at start |
+| `androidx.webkit` | Asset loader and binary bridge |
+| CameraX, ZXing core | QR scanning offline, without Google services |
+
+## Tests
+
+- Core, on the host: LAN lost during a call, wrong key at a known address, all routes dead,
+  a notice received twice, a clock wrong by a day, answers to closed requests.
+- Emulator: pair by link, thread, terminal, attachment, sharing one and 20 pictures, one file just over 20 MiB,
+  rotation, back at each level, keyboard, font at 200 %, WebView killed, local network refused.
+- Notifications: forced Doze with and without the exemption, reboot, airplane mode, app swiped away,
+  approve while locked, two devices answering together, commands of 300 and 301 characters, two requests
+  at once, default nginx.
+- LAN over plain HTTP with a recorder in the middle: no readable text and no code. Tailscale
+  addresses with the local network permission refused: Android's page does not say if they are local.
+- Update: older version, equal version, wrong hash, other signature, no network.
+- By hand on a real phone: battery over 24 hours, camera, StrongBox, one manufacturer known for
+  aggressive battery saving.
+
+## Steps
+
+Sizes as in CONNECT.md. New code goes to `crates/mobile` and `android/`.
+
+| Step | Needs | Delivers | Existing files touched | Size |
+|---|---|---|---|---|
+| A1 | C2, C3 | Signed APK: scan or open a link, several machines with a switcher, the whole app on LAN and Tailscale, back, keyboard, safe areas | `web/src/{net/,pairing.rs,layout}`, `web/styles`, `Cargo.toml`, release workflow (none exists yet) | L |
+| A2 | A1, C5 | Sign in to Connect, automatic choice of route | None planned | M |
+| A3 | A1 | Sharing, terminal key row, app lock, update check | `web/src/{composer,panel/terminal,settings}` | M |
+| A4 | A1, A2 for Connect | Service and notifications with **Open** only, battery measured | `web/src/notify.rs`, `proto/src`, `server/src` (`watch` stream) | L |
+| A5 | A4 | Approve and decline | None planned | S |
+
+A1 starts with a small proof: the core built for Android, one TLS connection, one signature from
+the Keystore. The Kotlin shell and `crates/mobile` can then be written in parallel, as can A3 and A4.
+The order over both documents is in CONNECT.md.
+
+## Later
+
+- UnifiedPush, for people who already run a distributor.
+- F-Droid: a reproducible build and a flavour without the update check. No Google library is used from
+  the start, so nothing blocks it.
+
+Not verified: nothing here was built or measured, in particular the battery cost, the wake-up by
+incoming packets in Doze and the binary bridge under load.
