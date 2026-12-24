@@ -5,7 +5,6 @@
 use super::chat::Chat;
 use super::plan::PlanCard;
 use super::tool::{Changes, Fields};
-use super::words::bare_command;
 use crate::commands::focus;
 use crate::ui::float::{Align, Side, on_resize};
 use crate::ui::{
@@ -117,6 +116,15 @@ fn title_of(kind: ToolKind) -> &'static str {
     }
 }
 
+/// What will run if the user approves. Never the shortened command that the rows of the
+/// conversation show: the folder and the variables it leaves out change what a command does.
+fn asked(kind: ToolKind, input: &serde_json::Value, title: String) -> String {
+    match input.get("command").and_then(|command| command.as_str()) {
+        Some(typed) if kind == ToolKind::Command => typed.to_owned(),
+        _ => title,
+    }
+}
+
 /// What the agent asks to do, then the answers.
 #[component]
 fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
@@ -145,10 +153,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
         _ => {}
     });
     let command = kind == ToolKind::Command;
-    let text = match input.get("command").and_then(|command| command.as_str()) {
-        Some(typed) if command => bare_command(typed).to_owned(),
-        _ => title,
-    };
+    let text = asked(kind, &input, title);
     let named = matches!(kind, ToolKind::Mcp | ToolKind::Other | ToolKind::Subagent);
     let more = move || {
         let mut entries = Vec::new();
@@ -416,6 +421,29 @@ fn is_unseen(char: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_command_is_asked_for_exactly_as_it_will_run() {
+        for command in [
+            "PATH=/tmp/x:$PATH git status",
+            "LD_PRELOAD=/tmp/x.so git status",
+            "cd /etc && rm -r conf.d",
+            "bash -lc 'cd / ; ls'",
+            "  spaced  ",
+        ] {
+            let shown = asked(
+                ToolKind::Command,
+                &json!({ "command": command }),
+                "git status".into(),
+            );
+            assert_eq!(shown, command);
+        }
+        let title = || "What it does".to_owned();
+        assert_eq!(asked(ToolKind::Command, &json!({}), title()), title());
+        let input = json!({ "command": "ls" });
+        assert_eq!(asked(ToolKind::Mcp, &input, title()), title());
+    }
 
     #[test]
     fn long_requests_show_both_ends() {
