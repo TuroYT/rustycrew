@@ -1,195 +1,478 @@
-/* The Git tab. */
+/* Git in the details card, its dialogs, and pull requests. See src/panel/git/ and
+   src/pull_requests.rs. */
 
-.git {
+/* The next step, and the menu of the others. */
+.git-group {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-lg);
+}
+.git-group.git-running {
+  align-items: flex-start;
+  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.055));
+}
+.git-group > .details-row {
   flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-.git-section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 14px;
-}
-.git-section + .git-section {
-  border-top: 1px solid var(--border);
-}
-.git-section > .button {
-  justify-self: start;
-}
-.git-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.git-branch {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   min-width: 0;
 }
-.git-branch .select {
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
+.details-row:disabled,
+.details-row[aria-disabled] {
+  color: color-mix(in srgb, var(--foreground) 51%, transparent);
+  cursor: not-allowed;
 }
-.git-refresh {
-  margin-inline-start: auto;
-}
-.git-standing,
-.git-none {
-  color: var(--muted-foreground);
-  overflow-wrap: anywhere;
-}
-.git-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.git-actions-end {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-inline-start: auto;
-}
-
-/* The end of a long message says what git wants. */
-.git-failure {
-  display: grid;
-  gap: 6px;
-  padding: 6px 6px 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--error-surface);
-}
-.git-failure-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.git-failure pre {
-  max-height: 40dvh;
-  color: var(--foreground);
-}
-
-.git-all {
-  display: flex;
-  flex-direction: row-reverse;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.git-files,
-.git-commits {
-  margin: 0 -8px;
-}
-.git-file {
-  display: flex;
-  align-items: center;
-  padding-inline-start: 8px;
-  border-radius: var(--radius-md);
-}
-.git-file:hover {
-  background: var(--accent);
-}
-.git-file > input {
+.git-separator {
   flex: none;
+  width: 1px;
+  height: 1rem;
+  background: color-mix(in srgb, var(--border) 65%, transparent);
+  opacity: 0;
 }
-.git-file-name {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: var(--control-height-sm);
-  padding-inline: 8px 4px;
-  border-radius: var(--radius-md);
+.git-group:hover .git-separator,
+.git-group:focus-within .git-separator {
+  opacity: 1;
 }
-.git-conflict {
+.git-options {
   flex: none;
-  color: var(--destructive-foreground);
-  font-weight: 500;
-}
-.git-message {
   display: grid;
-  gap: 8px;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-lg);
+  color: var(--icon-muted);
 }
-.git-message textarea,
-.pr-form textarea {
-  padding-block: 7px;
-  min-height: 84px;
-  max-height: 40dvh;
-  field-sizing: content;
+.git-options:hover,
+.git-options[aria-expanded="true"] {
+  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.08));
 }
-
-.git-commit {
-  display: grid;
-  width: 100%;
-  padding: 5px 8px;
-  border-radius: var(--radius-md);
+.git-options:disabled {
+  opacity: 0.5;
 }
-.git-commit:hover {
-  background: var(--accent);
-}
-.git-commit-subject {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.git-commit-hint {
-  display: flex;
-  gap: 8px;
-  overflow: hidden;
+.menu-note {
+  max-width: 16rem;
+  padding: 0.375rem 0.5rem;
+  color: var(--warning-foreground);
   font-size: var(--text-xs);
-  color: var(--muted-foreground);
-  white-space: nowrap;
-}
-.git-commit-hint .mono {
-  font-size: inherit;
+  line-height: 1rem;
 }
 
-.pr {
-  display: flex;
-  align-items: start;
-  gap: 10px;
-}
-.pr > .icon {
-  margin-top: 2px;
-  color: var(--muted-foreground);
-}
-.pr-text {
+.git-state {
   flex: 1;
-  display: grid;
-  gap: 3px;
+  display: flex;
+  gap: 0.625rem;
   min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--muted-foreground);
-}
-.pr-text a {
+  min-height: 2rem;
+  padding: 0.375rem 0.625rem;
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.25rem;
 }
-.pr-number {
-  font-weight: 400;
+.git-state > .icon,
+.git-state > .spinner {
+  flex: none;
+  margin-block: 0.125rem;
+  color: var(--icon-muted);
 }
-.pr-pending {
-  color: var(--primary);
-}
-.pr-passing {
+.git-succeeded > .icon {
   color: var(--success-foreground);
 }
-.pr-failing {
-  color: var(--destructive-foreground);
-}
-.pr-form {
+.git-state-text {
   display: grid;
-  gap: 8px;
+  min-width: 0;
+}
+.git-state small {
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  font-weight: 400;
+  line-height: 1rem;
+}
+.git-cancel {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 2rem;
+  padding-inline-end: 0.5rem;
 }
 
-/* The page of pull requests. See src/pull_requests.rs. */
+/* The row of changes. */
+.git-base {
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.details-row > .diff-counts,
+.git-counting {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+.details-row > .diff-counts {
+  font-size: inherit;
+}
+.git-counting .skeleton {
+  border-radius: 999px;
+}
+
+/* The commit dialog. */
+.commit-box {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-xl);
+  background: light-dark(rgb(0 0 0 / 0.02), rgb(255 255 255 / 0.035));
+  box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.05));
+  font-size: var(--text-sm);
+}
+.commit-where {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.5rem;
+  align-items: center;
+}
+.commit-where dt,
+.commit-files > header {
+  color: var(--muted-foreground);
+}
+.commit-where dd {
+  font-weight: 500;
+}
+.commit-where dd:has(> span) {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.commit-where dd > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.commit-where em,
+.commit-files em {
+  flex: none;
+  color: var(--warning-foreground);
+  font-style: normal;
+  font-weight: 400;
+}
+.commit-files {
+  display: grid;
+  gap: 0.25rem;
+}
+.commit-files > header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.5rem;
+}
+.commit-files > header > .button {
+  margin-inline-start: auto;
+}
+.commit-files > p {
+  font-weight: 500;
+}
+.commit-files > ul {
+  height: 11rem;
+  padding: 0.25rem;
+  overflow: auto;
+  border-radius: var(--radius-lg);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.commit-files > ul li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md);
+}
+.commit-files > ul li:hover {
+  background: var(--accent);
+}
+.commit-files > ul button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding-block: 0.25rem;
+  font: 400 var(--text-xs) / 1rem var(--font-mono);
+  text-align: start;
+}
+.commit-files .path {
+  flex: 1;
+  min-width: 0;
+}
+.commit-files .diff-counts {
+  font-size: var(--text-xs);
+}
+.commit-files small,
+.commit-excluded .path {
+  color: var(--muted-foreground);
+}
+.commit-files > footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-inline: 0.75rem;
+}
+.commit-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--destructive) 20%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--destructive) 5%, transparent);
+  color: var(--destructive-foreground);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.commit-message,
+.request-form > label {
+  display: grid;
+  gap: 0.375rem;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.commit-message textarea,
+.request-form textarea {
+  max-height: 40dvh;
+  padding-block: 0.4375rem;
+  font-weight: 400;
+  resize: vertical;
+  field-sizing: content;
+}
+.commit-message textarea {
+  min-height: 4.5rem;
+}
+.request-form input {
+  font-weight: 400;
+}
+.request-form {
+  display: grid;
+  gap: 1rem;
+}
+.request-form textarea {
+  min-height: 10rem;
+}
+.request-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.guard-note {
+  margin-top: 0.75rem;
+}
+
+/* A pull request in the panel. */
+.request-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  padding: 1rem;
+  font-size: var(--text-sm);
+}
+.request-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.request-head h2 {
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.375;
+  overflow-wrap: anywhere;
+}
+.request-head h2 span {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.request-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+  min-height: 1.25rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.request-line .diff-counts {
+  margin-inline-start: auto;
+  font-size: var(--text-xs);
+}
+.request-state,
+.request-refs,
+.request-conflict,
+.request-facts dt,
+.request-facts dd > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  --icon: 0.875rem;
+}
+.request-state {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.request-refs {
+  max-width: 100%;
+  font-family: var(--font-mono);
+}
+.request-refs .icon {
+  flex: none;
+  opacity: 0.6;
+}
+.request-conflict {
+  color: var(--destructive-foreground);
+  font-size: var(--text-xs);
+}
+.request-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.request-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
+  font-size: var(--text-xs);
+  line-height: 1.25rem;
+}
+.request-facts:empty {
+  display: none;
+}
+.request-facts dt {
+  color: var(--muted-foreground);
+}
+.request-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+}
+.review-approved {
+  color: var(--success-foreground);
+}
+.review-changes {
+  color: var(--warning-foreground);
+}
+.review-awaited {
+  color: var(--muted-foreground);
+}
+.request > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.request h3 {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.request-comments {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.75rem;
+}
+.request-comment {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.request-comment > header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.request-comment > header strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.request-comment > header a {
+  margin-inline-start: auto;
+  color: inherit;
+  --icon: 0.875rem;
+}
+
+.checks {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-xs);
+  --icon: 0.875rem;
+}
+.checks > header {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+}
+.checks > header > span:first-child {
+  margin-top: 0.125rem;
+}
+.checks > header > span:last-child {
+  display: grid;
+}
+.checks strong {
+  font-weight: 500;
+}
+.checks small {
+  color: var(--muted-foreground);
+  font-size: inherit;
+}
+.checks li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+  padding-inline: 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.checks li > .truncate {
+  flex: 1;
+}
+.checks > .button {
+  margin: 0.25rem 0.5rem;
+}
+.check-passed {
+  color: var(--pr-open);
+}
+.check-failed {
+  color: var(--destructive-foreground);
+}
+.check-running {
+  color: var(--warning-foreground);
+}
+.check-quiet {
+  color: var(--muted-foreground);
+}
+
+/* The page of pull requests. */
+.pr-search {
+  position: relative;
+  display: grid;
+  --icon: 1rem;
+}
+.pr-search > .icon {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0.625rem;
+  margin-block: auto;
+  color: var(--muted-foreground);
+}
+.pr-search > .input {
+  padding-inline-start: 2rem;
+}
 .pr-project {
   display: grid;
   gap: 0.5rem;

@@ -1,15 +1,17 @@
-//! Changed files, and the commit made of them.
+//! The dialog that commits: which files, and with what message.
 
-use super::{Action, Failure, Repo, Section};
-use crate::panel::Surface;
-use crate::panel::diff::file::{KindMark, ask_discard};
+use super::plan::{self, Action};
+use super::work::{self, Task};
+use super::{Latest, Repo};
+use crate::panel::diff::Counts;
 use crate::panel::drafts::{self, Field};
-use crate::panel::{Path, copy_path, count};
-use crate::ui::{Button, Glyph, Icon, Kind, MenuButton, MenuEntry};
+use crate::panel::{self, Path, Surface};
+use crate::ui::{Button, Checkbox, Dialog, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_proto::rpc::{GitCommit, GitDraftMessage, GitPush};
-use rustycrew_proto::{ChangeKind, DiffScope, FileStatus};
-use std::collections::BTreeSet;
+use leptos::task::spawn_local;
+use rustycrew_proto::rpc::GitDiffGet;
+use rustycrew_proto::{DiffScope, FileStatus};
+use std::collections::{BTreeSet, HashMap};
 
 /// What to give `GitCommit::paths`, or `None` when nothing is chosen. Everything is
 /// `Some(None)`: a merge can only be committed whole.
@@ -26,242 +28,281 @@ fn chosen(files: &[FileStatus], excluded: &BTreeSet<String>) -> Option<Option<Ve
     }
 }
 
-/// A row is drawn again when anything it shows changed.
-fn key(file: &FileStatus) -> (String, ChangeKind, bool) {
-    (file.path.clone(), file.kind, file.conflicted)
+/// Added and removed lines by path.
+type Lines = HashMap<String, (u32, u32)>;
+
+/// What the chosen files add up to. Files without a known count weigh nothing.
+fn sum(files: &[FileStatus], excluded: &BTreeSet<String>, lines: &Lines) -> (u32, u32) {
+    files
+        .iter()
+        .filter(|file| !excluded.contains(&file.path))
+        .filter_map(|file| lines.get(&file.path))
+        .fold((0, 0), |(a, d), (more, less)| (a + more, d + less))
 }
 
-/// Length of the first line, from which it is cut in most lists of commits.
-const SUBJECT: usize = 72;
-
-fn long_subject(message: &str) -> bool {
-    let subject = message.lines().next().unwrap_or_default();
-    subject.chars().count() > SUBJECT
+/// The status has no counts: they come from the changes themselves.
+fn count_lines(repo: Repo) -> RwSignal<Option<Lines>> {
+    let lines = RwSignal::new(None);
+    let latest = Latest::new();
+    Effect::new(move || {
+        if repo.revision.get() == 0 {
+            return;
+        }
+        let ticket = latest.next();
+        let reply = repo.app.net.call(GitDiffGet {
+            thread_id: repo.thread(),
+            scope: DiffScope::Uncommitted,
+            ignore_whitespace: false,
+            base: None,
+        });
+        spawn_local(async move {
+            let reply = reply.await;
+            // The files can be committed without their counts.
+            if let (true, Ok(diff)) = (latest.is(ticket), reply) {
+                let files = diff.files.into_iter();
+                let counted = files.map(|file| (file.path, (file.additions, file.deletions)));
+                lines.set(Some(counted.collect()));
+            }
+        });
+    });
+    lines
 }
 
 #[component]
-pub fn Changes(repo: Repo) -> impl IntoView {
+pub fn CommitDialog(repo: Repo) -> impl IntoView {
     let app = repo.app;
     let files = Memo::new(move |_| repo.read(|status| status.files.clone()));
     // Files left out, so that a file changed later is in by default.
     let excluded = RwSignal::new(BTreeSet::<String>::new());
-    let picked = Memo::new(move |_| {
-        let excluded = excluded.get();
-        files.with(|files| files.iter().filter(|f| !excluded.contains(&f.path)).count())
-    });
-    let total = Memo::new(move |_| files.with(Vec::len));
-    let full_access = Memo::new(move |_| app.shell.full_access());
-    let pick_all = move |event| {
-        if event_target_checked(&event) {
-            excluded.set(BTreeSet::new());
-        } else {
-            excluded
-                .set(files.with_untracked(|files| files.iter().map(|f| f.path.clone()).collect()));
-        }
-    };
-    let some = move || picked.get() > 0 && picked.get() < total.get();
-    view! {
-        <section class="git-section" aria-label="Changes">
-            <header class="git-head">
-                <h3>"Changes"</h3>
-                <Show when=move || { total.get() > 0 && full_access.get() }>
-                    <label class="git-all">
-                        <input
-                            type="checkbox"
-                            prop:checked=move || picked.get() == total.get()
-                            prop:indeterminate=some
-                            on:change=pick_all
-                        />
-                        {move || format!("{} of {}", picked.get(), count(total.get(), "file"))}
-                    </label>
-                </Show>
-            </header>
-            <Show
-                when=move || { total.get() > 0 }
-                fallback=|| view! { <p class="git-none">"Everything is committed."</p> }
-            >
-                <ul class="git-files">
-                    <For each=move || files.get() key=key let:file>
-                        <Row repo excluded file/>
-                    </For>
-                </ul>
-                <Show when=move || full_access.get()><Message repo files excluded picked/></Show>
-            </Show>
-            <Failure repo section=Section::Commit/>
-        </section>
-    }
-}
-
-#[component]
-fn Row(repo: Repo, excluded: RwSignal<BTreeSet<String>>, file: FileStatus) -> impl IntoView {
-    let app = repo.app;
-    let path = StoredValue::new(file.path.clone());
-    let kind = file.kind;
-    let full_access = untrack(|| app.shell.full_access());
-    let included =
-        move || path.with_value(|path| excluded.with(|excluded| !excluded.contains(path)));
-    let pick = move |event| {
-        let path = path.get_value();
-        excluded.update(|excluded| {
-            if event_target_checked(&event) {
-                excluded.remove(&path);
-            } else {
-                excluded.insert(path);
-            }
-        });
-    };
-    let show = move |_| {
-        crate::panel::open(
-            app,
-            Surface::Diff {
-                scope: Some(DiffScope::Uncommitted),
-                path: Some(path.get_value()),
-            },
-        );
-    };
-    let entries = move || {
-        let mut entries = vec![path.with_value(|path| copy_path(app, path))];
-        if full_access {
-            entries.push(MenuEntry::Separator);
-            let discard = move || {
-                let status = move |status| repo.put(status);
-                ask_discard(app, repo.thread(), path.get_value(), kind, status);
-            };
-            entries.push(
-                MenuEntry::item("Discard changes", discard)
-                    .icon(Icon::Undo2)
-                    .danger()
-                    .into(),
-            );
-        }
-        entries
-    };
-    view! {
-        <li class="git-file">
-            {full_access.then(|| view! {
-                <input
-                    type="checkbox" aria-label=format!("Commit {}", file.path)
-                    prop:checked=included on:change=pick
-                />
-            })}
-            <button type="button" class="git-file-name" on:click=show>
-                <KindMark kind/>
-                <Path path=file.path.clone()/>
-                {file.conflicted.then(|| view! { <small class="git-conflict">"Conflict"</small> })}
-            </button>
-            <MenuButton label="File actions" entries><Glyph icon=Icon::Ellipsis/></MenuButton>
-        </li>
-    }
-}
-
-#[component]
-fn Message(
-    repo: Repo,
-    files: Memo<Vec<FileStatus>>,
-    excluded: RwSignal<BTreeSet<String>>,
-    picked: Memo<usize>,
-) -> impl IntoView {
-    let thread = repo.thread();
-    let message = RwSignal::new(drafts::text(&thread, &Field::CommitMessage));
+    let message = RwSignal::new(drafts::text(&repo.thread(), &Field::CommitMessage));
     let write = move |text: String| {
         drafts::set_text(&repo.thread(), Field::CommitMessage, text.clone());
-        message.try_set(text);
+        message.set(text);
     };
-    let busy = Signal::derive(move || repo.is_busy());
-    let draft = move |_| {
-        let call = GitDraftMessage {
-            thread_id: repo.thread(),
-        };
-        repo.run(Action::DraftMessage, call, move |text| {
-            let before = message.try_get_untracked().unwrap_or_default();
-            write(text);
-            if !before.trim().is_empty() {
-                let undo = move || write(before.clone());
-                let toasts = repo.app.ui.toasts;
-                toasts.with_action("Your message was replaced by the draft", "Undo", undo);
-            }
+    let nothing = Signal::derive(move || {
+        files.with(|files| {
+            let files = files.as_deref().unwrap_or_default();
+            excluded.with(|excluded| chosen(files, excluded).is_none())
+        })
+    });
+    let commit = move |new_branch: bool| {
+        let paths = files.with_untracked(|files| {
+            let files = files.as_deref().unwrap_or_default();
+            excluded.with_untracked(|excluded| chosen(files, excluded))
         });
-    };
-    let ready =
-        Memo::new(move |_| picked.get() > 0 && message.with(|text| !text.trim().is_empty()));
-    let commit = move |push: bool| {
-        let paths = files.with_untracked(|files| excluded.with_untracked(|out| chosen(files, out)));
-        let Some(paths) = paths.filter(|_| ready.get_untracked()) else {
-            return;
-        };
-        let call = GitCommit {
-            thread_id: repo.thread(),
-            message: message.get_untracked(),
+        let Some(paths) = paths else { return };
+        let text = message.get_untracked();
+        let task = Task {
+            message: Some(text).filter(|text| !text.trim().is_empty()),
             paths,
+            new_branch,
+            ..Task::new(Action::Commit)
         };
-        let action = if push {
-            Action::CommitAndPush
-        } else {
-            Action::Commit
-        };
-        repo.run(action, call, move |commit| {
-            write(String::new());
-            repo.refresh();
-            if push {
-                let call = GitPush {
-                    thread_id: repo.thread(),
-                };
-                repo.run(Action::Push, call, move |status| {
-                    repo.app.ui.toasts.info("Committed and pushed");
-                    repo.put(status);
-                });
+        app.ui.close_overlay();
+        work::start(app, &repo.thread(), task);
+    };
+    view! {
+        <Dialog
+            title="Commit changes"
+            description="Review and confirm your commit. Leave the message blank to auto-generate one."
+            on_close=move |()| app.ui.close_overlay()
+            footer=Box::new(move || view! {
+                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>"Cancel"</Button>
+                <Button size=Size::Sm disabled=nothing on:click=move |_| commit(true)>
+                    "Commit on new branch"
+                </Button>
+                <Button kind=Kind::Primary size=Size::Sm disabled=nothing on:click=move |_| commit(false)>
+                    "Commit"
+                </Button>
+            }.into_any())
+        >
+            <div class="commit-box">
+                <Where repo/>
+                <Files repo files excluded/>
+            </div>
+            <label class="commit-message">
+                "Commit message (optional)"
+                <textarea
+                    class="input" rows="3" dir="auto" autofocus
+                    placeholder="Leave empty to auto-generate"
+                    prop:value=message
+                    on:input=move |event| write(event_target_value(&event))
+                    on:keydown=move |event| {
+                        if event.key() == "Enter" && (event.ctrl_key() || event.meta_key()) {
+                            event.prevent_default();
+                            commit(false);
+                        }
+                    }
+                ></textarea>
+            </label>
+        </Dialog>
+    }
+}
+
+/// The folder and the branch of the commit.
+#[component]
+fn Where(repo: Repo) -> impl IntoView {
+    let app = repo.app;
+    let folder = Memo::new(move |_| {
+        let thread = app.shell.thread(&repo.thread())?;
+        let project = app.shell.project(&thread.project_id)?;
+        Some(project.name)
+    });
+    let branch = move || {
+        repo.read(|status| {
+            let branch = status.branch.clone();
+            branch.unwrap_or_else(|| "(detached HEAD)".into())
+        })
+    };
+    let is_default = move || repo.read(plan::is_default) == Some(true);
+    view! {
+        <dl class="commit-where">
+            <dt>"Folder"</dt>
+            <dd class="truncate" dir="auto">{folder}</dd>
+            <dt>"Branch"</dt>
+            <dd>
+                <span>{branch}</span>
+                <Show when=is_default><em>"Default branch"</em></Show>
+            </dd>
+        </dl>
+    }
+}
+
+#[component]
+fn Files(
+    repo: Repo,
+    files: Memo<Option<Vec<FileStatus>>>,
+    excluded: RwSignal<BTreeSet<String>>,
+) -> impl IntoView {
+    let lines = count_lines(repo);
+    let editing = RwSignal::new(false);
+    let total = Memo::new(move |_| files.with(|files| files.as_ref().map_or(0, Vec::len)));
+    let picked = Memo::new(move |_| {
+        files.with(|files| {
+            let files = files.iter().flatten();
+            excluded.with(|excluded| files.filter(|f| !excluded.contains(&f.path)).count())
+        })
+    });
+    let all = Signal::derive(move || picked.get() == total.get());
+    let pick_all = move |on: bool| {
+        let paths = files.with_untracked(|files| {
+            let files = files.iter().flatten();
+            files.map(|file| file.path.clone()).collect()
+        });
+        excluded.set(if on { BTreeSet::new() } else { paths });
+    };
+    let sums = Memo::new(move |_| {
+        let files = files.get().unwrap_or_default();
+        let lines = lines.get()?;
+        Some(excluded.with(|excluded| sum(&files, excluded, &lines)))
+    });
+    let listed = move || files.get().unwrap_or_default();
+    let is_ready = Memo::new(move |_| files.with(Option::is_some));
+    view! {
+        <div class="commit-files">
+            <header>
+                <Show when=move || { editing.get() && total.get() > 0 }>
+                    <Checkbox
+                        label="Include all files" bare=true checked=all
+                        partly=Signal::derive(move || picked.get() > 0 && !all.get())
+                        on_change=pick_all
+                    />
+                </Show>
+                <span>"Files"</span>
+                <Show when=move || !all.get() && !editing.get()>
+                    <span class="tabular">{move || format!("({} of {})", picked.get(), total.get())}</span>
+                </Show>
+                <Show when=move || { total.get() > 0 }>
+                    <Button
+                        kind=Kind::Ghost size=Size::Xs
+                        on:click=move |_| editing.update(|editing| *editing = !*editing)
+                    >{move || if editing.get() { "Done" } else { "Edit" }}</Button>
+                </Show>
+            </header>
+            {move || match (repo.error(), is_ready.get(), total.get()) {
+                (Some(error), ..) => view! {
+                    <div class="commit-error" role="alert">
+                        <span>{error}</span>
+                        <Button size=Size::Xs on:click=move |_| repo.refresh()>"Retry"</Button>
+                    </div>
+                }.into_any(),
+                (None, false, _) => view! { <Spinner label="Reading the changes"/> }.into_any(),
+                (None, true, 0) => view! { <p>"none"</p> }.into_any(),
+                (None, true, _) => view! {
+                    <ul>
+                        <For each=listed key=|file| (file.path.clone(), file.conflicted) let:file>
+                            <File repo file excluded editing lines/>
+                        </For>
+                    </ul>
+                    {move || sums.get().map(|(additions, deletions)| view! {
+                        <footer><Counts additions deletions/></footer>
+                    })}
+                }.into_any(),
+            }}
+        </div>
+    }
+}
+
+#[component]
+fn File(
+    repo: Repo,
+    file: FileStatus,
+    excluded: RwSignal<BTreeSet<String>>,
+    editing: RwSignal<bool>,
+    lines: RwSignal<Option<Lines>>,
+) -> impl IntoView {
+    let app = repo.app;
+    let path = StoredValue::new(file.path.clone());
+    let included = Memo::new(move |_| {
+        path.with_value(|path| excluded.with(|excluded| !excluded.contains(path)))
+    });
+    let pick = move |on: bool| {
+        excluded.update(|excluded| {
+            if on {
+                path.with_value(|path| excluded.remove(path));
             } else {
-                repo.app
-                    .ui
-                    .toasts
-                    .info(format!("Committed: {}", commit.subject));
+                excluded.insert(path.get_value());
             }
         });
     };
-    let can_push = Memo::new(move |_| repo.read(|s| s.has_remote && s.branch.is_some()));
+    let open = move |_| {
+        app.ui.close_overlay();
+        let surface = Surface::File {
+            path: path.get_value(),
+            line: None,
+        };
+        panel::open(app, surface);
+    };
+    let counts = move || {
+        let lines = lines.with(|lines| {
+            let lines = lines.as_ref()?;
+            path.with_value(|path| lines.get(path).copied())
+        });
+        lines.map(|(additions, deletions)| view! { <Counts additions deletions/> })
+    };
+    let label = format!("Include {}", file.path);
     view! {
-        <div class="git-message">
-            <textarea
-                class="input" rows="4" aria-label="Commit message" dir="auto"
-                placeholder="Say what changed and why"
-                prop:value=message
-                on:input=move |event| write(event_target_value(&event))
-                on:keydown=move |event| {
-                    if event.key() == "Enter" && (event.ctrl_key() || event.meta_key()) {
-                        event.prevent_default();
-                        commit(false);
-                    }
-                }
-            ></textarea>
-            <Show when=move || message.with(|text| long_subject(text))>
-                <p class="note">{format!("The first line is longer than {SUBJECT} characters. Lists of commits cut it.")}</p>
+        <li class:commit-excluded=move || !included.get()>
+            <Show when=move || editing.get()>
+                <Checkbox label=label.clone() bare=true checked=included on_change=pick/>
             </Show>
-            <div class="git-actions">
-                <Button kind=Kind::Ghost busy=repo.runs(Action::DraftMessage) disabled=busy on:click=draft>
-                    "Draft message"
-                </Button>
-                <span class="git-actions-end">
-                    <Show when=move || can_push.get()>
-                        <Button
-                            busy=repo.runs(Action::CommitAndPush)
-                            disabled=Signal::derive(move || busy.get() || !ready.get())
-                            on:click=move |_| commit(true)
-                        >"Commit and push"</Button>
-                    </Show>
-                    <Button
-                        kind=Kind::Primary busy=repo.runs(Action::Commit)
-                        disabled=Signal::derive(move || busy.get() || !ready.get())
-                        on:click=move |_| commit(false)
-                    >{move || format!("Commit {}", count(picked.get(), "file"))}</Button>
-                </span>
-            </div>
-        </div>
+            <button type="button" on:click=open>
+                <Path path=file.path/>
+                {file.conflicted.then(|| view! { <em>"Conflict"</em> })}
+                {move || if included.get() {
+                    counts().into_any()
+                } else {
+                    view! { <small>"Excluded"</small> }.into_any()
+                }}
+            </button>
+        </li>
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_proto::ChangeKind;
 
     fn file(path: &str) -> FileStatus {
         FileStatus {
@@ -273,10 +314,13 @@ mod tests {
         }
     }
 
+    fn out(paths: &[&str]) -> BTreeSet<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    }
+
     #[test]
     fn everything_is_committed_as_a_whole() {
         let files = [file("a"), file("b")];
-        let out = |paths: &[&str]| paths.iter().map(|p| (*p).to_owned()).collect();
         assert_eq!(chosen(&files, &out(&[])), Some(None));
         // Left out earlier, and committed elsewhere since.
         assert_eq!(chosen(&files, &out(&["gone"])), Some(None));
@@ -286,10 +330,11 @@ mod tests {
     }
 
     #[test]
-    fn long_subjects_are_counted_in_characters() {
-        assert!(!long_subject(&"é".repeat(72)));
-        assert!(long_subject(&"é".repeat(73)));
-        assert!(!long_subject(&format!("fix\n{}", "x".repeat(100))));
-        assert!(!long_subject(""));
+    fn only_chosen_files_are_counted() {
+        let files = [file("a"), file("é"), file("unknown")];
+        let lines = Lines::from([("a".into(), (1, 2)), ("é".into(), (10, 0))]);
+        assert_eq!(sum(&files, &out(&[]), &lines), (11, 2));
+        assert_eq!(sum(&files, &out(&["é"]), &lines), (1, 2));
+        assert_eq!(sum(&[], &out(&[]), &lines), (0, 0));
     }
 }

@@ -2,7 +2,7 @@
 //! `layout` floats it over the conversation. Styles: `styles/details.css`.
 
 use crate::app::use_app;
-use crate::panel::git::GitActions;
+use crate::panel::git::{ChangesRow, GitActions};
 use crate::panel::{self, Surface};
 use crate::prefs::DetailsItem;
 use crate::ui::{Glyph, Icon, PrMark, ScrollFade};
@@ -28,7 +28,9 @@ pub fn ThreadDetails(
         DetailsItem::GitActions => id.with_value(|id| {
             view! { <section><GitActions thread_id=id.clone()/></section> }.into_any()
         }),
-        DetailsItem::Changes => view! { <Changes id/> }.into_any(),
+        DetailsItem::Changes => {
+            id.with_value(|id| view! { <ChangesRow thread_id=id.clone()/> }.into_any())
+        }
         _ => ().into_any(),
     };
     view! {
@@ -99,30 +101,5 @@ fn Branch(id: StoredValue<ThreadId>) -> impl IntoView {
                 </section>
             }
         })
-    }
-}
-
-#[component]
-fn Changes(id: StoredValue<ThreadId>) -> impl IntoView {
-    let app = use_app();
-    let is_git = Memo::new(move |_| {
-        let project = id
-            .with_value(|id| app.shell.thread(id))
-            .map(|t| t.project_id);
-        project
-            .and_then(|id| app.shell.project(&id))
-            .is_some_and(|p| p.is_git)
-    });
-    view! {
-        <Show when=move || is_git.get()>
-            <section>
-                <button
-                    type="button" class="details-row"
-                    on:click=move |_| panel::open(app, Surface::DIFF)
-                >
-                    <Glyph icon=Icon::FileDiff/><span class="truncate">"Changes"</span>
-                </button>
-            </section>
-        </Show>
     }
 }

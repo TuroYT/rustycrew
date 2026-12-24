@@ -1,16 +1,20 @@
-//! The open pull requests of every project. Styles: `styles/layout.css`, `styles/git.css`.
+//! The pull requests of every project. Styles: `styles/layout.css`, `styles/git.css`.
 
 use crate::app::use_app;
 use crate::clock::Ago;
 use crate::layout::{Crumb, WorkspaceHeader};
 use crate::net::Connection;
-use crate::ui::{Button, PrMark, Size, Skeleton};
+use crate::ui::{Button, Glyph, Icon, PrMark, Size, Skeleton};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::PrSearch;
 use rustycrew_proto::{PrSummary, ProjectId, RpcError};
+use std::time::Duration;
 
+/// The most the server gives at once.
 const MOST: u32 = 50;
+/// How long typing stops before searching.
+const PAUSE: Duration = Duration::from_millis(300);
 
 type Found = Option<Result<Vec<PrSummary>, RpcError>>;
 
@@ -25,61 +29,117 @@ pub fn PullRequests() -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     });
+    let full_access = Memo::new(move |_| app.shell.full_access());
+    let query = RwSignal::new(String::new());
+    let list = move || {
+        if !full_access.get() {
+            return view! {
+                <div class="empty">
+                    <h2>"This device cannot list pull requests"</h2>
+                    <p>"It needs full access to this server. Give it from another device, in Settings."</p>
+                </div>
+            }
+            .into_any();
+        }
+        if projects.with(Vec::is_empty) {
+            return view! {
+                <div class="empty">
+                    <h2>"No repository yet"</h2>
+                    <p>"Add a project whose folder is a Git repository to see its pull requests here."</p>
+                </div>
+            }
+            .into_any();
+        }
+        let mut search = debounce(PAUSE, move |typed: String| {
+            query.try_set(typed);
+        });
+        view! {
+            <label class="pr-search">
+                <Glyph icon=Icon::Search/>
+                <input
+                    type="search" class="input" aria-label="Search pull requests"
+                    placeholder="Search by title or number" autocomplete="off" dir="auto"
+                    prop:value=query.get_untracked()
+                    on:input=move |event| search(event_target_value(&event))
+                />
+            </label>
+            <For each=move || projects.get() key=Clone::clone let((id, name))>
+                <OfProject id name query/>
+            </For>
+        }
+        .into_any()
+    };
     view! {
         <WorkspaceHeader crumbs=|| view! { <Crumb>"Pull requests"</Crumb> }/>
         <div class="page-scroll topbar-fade">
-            <div class="page">
-                <For each=move || projects.get() key=Clone::clone let((id, name))>
-                    <OfProject id name/>
-                </For>
-                <Show when=move || projects.with(Vec::is_empty)>
-                    <div class="empty">
-                        <h2>"No repository yet"</h2>
-                        <p>"Add a project whose folder is a Git repository to see its pull requests here."</p>
-                    </div>
-                </Show>
-            </div>
+            <div class="page">{list}</div>
         </div>
     }
 }
 
+/// Its open pull requests, or those of any state that match the query.
 #[component]
-fn OfProject(id: ProjectId, name: String) -> impl IntoView {
+fn OfProject(id: ProjectId, name: String, query: RwSignal<String>) -> impl IntoView {
     let app = use_app();
     let found = RwSignal::new(None::<Result<Vec<PrSummary>, RpcError>>);
     let id = StoredValue::new(id);
-    let load = move || {
-        found.set(None);
+    let again = RwSignal::new(0u32);
+    let ticket = StoredValue::new(0u64);
+    let live = Memo::new(move |_| app.net.status.get() == Connection::Live);
+    Effect::new(move || {
+        again.track();
+        let query = query.get().trim().to_owned();
+        if !live.get() {
+            return;
+        }
+        ticket.update_value(|ticket| *ticket += 1);
+        let mine = ticket.get_value();
         let reply = app.net.call(PrSearch {
             project_id: id.get_value(),
-            query: String::new(),
+            query,
             limit: MOST,
         });
         spawn_local(async move {
             let reply = reply.await;
-            found.try_set(Some(reply));
+            // Neither gone nor asked something else since.
+            if ticket.try_get_value() == Some(mine) {
+                found.set(Some(reply));
+            }
         });
-    };
-    let live = Memo::new(move |_| app.net.status.get() == Connection::Live);
-    Effect::new(move || {
-        if live.get() && !matches!(found.get_untracked(), Some(Ok(_))) {
-            load();
-        }
     });
+    let retry = move |_| {
+        found.set(None);
+        again.update(|times| *times += 1);
+    };
     let list = move |found: Found| match found {
-        None => view! { <Skeleton height="2.5rem"/> }.into_any(),
+        None => view! {
+            <span class="unseen" role="status">"Loading pull requests"</span>
+            <Skeleton height="2.5rem"/>
+        }
+        .into_any(),
         Some(Err(error)) => view! {
             <p class="note-error" role="alert">{error.message}</p>
-            <div><Button size=Size::Sm on:click=move |_| load()>"Try again"</Button></div>
+            <div><Button size=Size::Sm on:click=retry>"Try again"</Button></div>
         }
         .into_any(),
         Some(Ok(list)) if list.is_empty() => {
-            view! { <p class="note">"No open pull request."</p> }.into_any()
+            let nothing = if query.with_untracked(|query| query.trim().is_empty()) {
+                "No open pull request."
+            } else {
+                "No pull request matches."
+            };
+            view! { <p class="note">{nothing}</p> }.into_any()
         }
-        Some(Ok(list)) => view! {
-            <ul class="pr-list">{list.into_iter().map(line).collect_view()}</ul>
+        Some(Ok(list)) => {
+            let is_cut = list.len() >= MOST as usize;
+            view! {
+                <ul class="pr-list">{list.into_iter().map(line).collect_view()}</ul>
+                {is_cut.then(|| view! {
+                    <p class="note">{format!("Only the {MOST} newest are shown. Search to find others.")}</p>
+                })}
+            }
+            .into_any()
         }
-        .into_any(),
     };
     view! {
         <section class="pr-project">
