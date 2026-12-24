@@ -289,7 +289,8 @@ async fn commands_ask_when_supervised() {
             (tool.as_str(), kind, title.as_str()),
             ("shell", ToolKind::Command, "echo hi")
         );
-        assert_eq!(input["command"], "echo hi");
+        // The title is short, the command is the one that will run.
+        assert_eq!(input["command"], "/bin/bash -lc 'echo hi'");
         assert!(can_allow_session);
         client.respond(&id, ALLOW).await;
         assert_eq!(client.ended().await.status, TurnStatus::Completed);

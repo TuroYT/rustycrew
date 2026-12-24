@@ -6,7 +6,7 @@
 use super::{
     items::{self, MAX_OUTPUT, Shape},
     patch::{self, Root},
-    text::{cut, inner_command, one_line},
+    text::{cut, one_line},
     usage::{self, Meter, now},
 };
 use crate::{
@@ -1372,7 +1372,8 @@ impl Machine {
             kind,
             title,
             reason: reason(params),
-            input: json!({ "command": inner_command(command), "cwd": params["cwd"] }),
+            // Whole, wrapper included: this is what the user agrees to run.
+            input: json!({ "command": command, "cwd": params["cwd"] }),
             changes: Vec::new(),
             can_allow_session: can_allow_session(params),
             can_allow_project: false,
