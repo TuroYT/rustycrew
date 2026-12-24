@@ -1,5 +1,6 @@
 //! Markdown as plain data, ready to become elements.
 
+use super::table::Table;
 use pulldown_cmark::{
     Alignment, BrokenLink, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag,
 };
@@ -43,6 +44,30 @@ pub struct ListItem {
 
 pub type Cell = Vec<Inline>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+    Insight,
+}
+
+impl Tone {
+    fn read(word: &str) -> Option<Self> {
+        Some(match word.to_ascii_lowercase().as_str() {
+            "note" => Self::Note,
+            "tip" => Self::Tip,
+            "important" => Self::Important,
+            "warning" => Self::Warning,
+            "caution" => Self::Caution,
+            "insight" => Self::Insight,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
     Paragraph(Vec<Inline>),
@@ -57,15 +82,26 @@ pub enum Block {
         items: Vec<ListItem>,
     },
     Quote(Vec<Block>),
+    /// A quote that starts with a mark such as `[!NOTE]`.
+    Alert {
+        tone: Tone,
+        blocks: Vec<Block>,
+    },
+    /// A part that unfolds.
+    Details {
+        summary: Vec<Inline>,
+        blocks: Vec<Block>,
+    },
+    /// What `[^label]` refers to.
+    Footnote {
+        label: String,
+        blocks: Vec<Block>,
+    },
     Code {
         language: String,
         text: String,
     },
-    Table {
-        aligns: Vec<Align>,
-        head: Vec<Cell>,
-        rows: Vec<Vec<Cell>>,
-    },
+    Table(Table),
     /// Shown as written.
     Html(String),
     Rule,
@@ -75,7 +111,10 @@ pub enum Block {
 const DEEPEST: usize = 24;
 
 pub fn options() -> Options {
-    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
 }
 
 pub fn parse(source: &str, references: &References) -> Vec<Block> {
@@ -87,7 +126,155 @@ pub fn parse(source: &str, references: &References) -> Vec<Block> {
     for event in Parser::new_with_broken_link_callback(source, options(), Some(resolve)) {
         builder.event(event);
     }
-    builder.finish()
+    unfold(builder.finish(), references, 0)
+}
+
+/// The tag that opens a part that unfolds, whatever its attributes.
+pub fn opens_details(html: &str) -> bool {
+    tag_at_start(html, "<details")
+}
+
+fn tag_at_start(html: &str, tag: &str) -> bool {
+    let html = html.trim_start();
+    let after = html.as_bytes().get(tag.len());
+    html.get(..tag.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(tag))
+        && after.is_some_and(|byte| matches!(byte, b'>' | b' ' | b'\n' | b'\t'))
+}
+
+/// How many more `<details>` than `</details>` there are.
+pub fn details_balance(html: &str) -> i32 {
+    let html = html.to_ascii_lowercase();
+    let count = |tag: &str| i32::try_from(html.matches(tag).count()).unwrap_or(i32::MAX);
+    count("<details") - count("</details>")
+}
+
+/// Turns the blocks between the tags of a `<details>` into one.
+fn unfold(blocks: Vec<Block>, references: &References, depth: usize) -> Vec<Block> {
+    let is_open = |block: &Block| matches!(block, Block::Html(html) if opens_details(html));
+    if depth >= DEEPEST || !blocks.iter().any(is_open) {
+        return blocks;
+    }
+    let mut out = Vec::with_capacity(blocks.len());
+    let mut blocks = blocks.into_iter();
+    while let Some(block) = blocks.next() {
+        let Block::Html(html) = block else {
+            out.push(block);
+            continue;
+        };
+        if !opens_details(&html) {
+            out.push(Block::Html(html));
+            continue;
+        }
+        let mut open = details_balance(&html);
+        let (summary, rest) = summary(&html, references);
+        let mut inside = parse(rest, references);
+        while open > 0
+            && let Some(block) = blocks.next()
+        {
+            if let Block::Html(html) = &block {
+                open += details_balance(html);
+                if open <= 0 {
+                    inside.extend(parse(without_end(html), references));
+                    break;
+                }
+            }
+            inside.push(block);
+        }
+        out.push(Block::Details {
+            summary,
+            blocks: unfold(inside, references, depth + 1),
+        });
+    }
+    out
+}
+
+/// The title of a `<details>`, and what follows it in the same piece of HTML.
+fn summary<'a>(html: &'a str, references: &References) -> (Vec<Inline>, &'a str) {
+    let html = html.trim_start();
+    let body = html.find('>').map_or("", |at| &html[at + 1..]);
+    let lower = body.to_ascii_lowercase();
+    let found = lower.find("<summary").and_then(|start| {
+        let inside = start + lower[start..].find('>')? + 1;
+        let end = inside + lower[inside..].find("</summary>")?;
+        Some((inside, end))
+    });
+    let Some((start, end)) = found else {
+        return (vec![Inline::Text("Details".into())], without_end(body));
+    };
+    let title = match parse(body[start..end].trim(), references)
+        .into_iter()
+        .next()
+    {
+        Some(Block::Paragraph(title) | Block::Tight(title)) => title,
+        _ => vec![Inline::Text(body[start..end].trim().to_owned())],
+    };
+    (title, without_end(&body[end + "</summary>".len()..]))
+}
+
+/// Without the last closing tag.
+fn without_end(html: &str) -> &str {
+    let end = html.to_ascii_lowercase().rfind("</details>");
+    end.map_or(html, |at| &html[..at]).trim()
+}
+
+/// The kind of alert a quote is, which its first line says; that line is removed.
+fn alert(blocks: &mut Vec<Block>) -> Option<Tone> {
+    let Some(Block::Paragraph(first) | Block::Tight(first)) = blocks.first_mut() else {
+        return None;
+    };
+    let Some(Inline::Text(text)) = first.first_mut() else {
+        return None;
+    };
+    let (word, rest) = text.strip_prefix("[!")?.split_once(']')?;
+    let tone = Tone::read(word)?;
+    // Anything else on that line makes it an ordinary quote.
+    let alone = rest.is_empty() && matches!(first.get(1), None | Some(Inline::Break));
+    let Some(Inline::Text(text)) = first.first_mut() else {
+        return None;
+    };
+    let (_, rest) = text.split_once(']')?;
+    if !alone && !rest.starts_with('\n') {
+        return None;
+    }
+    *text = rest.trim_start().to_owned();
+    if text.is_empty() {
+        first.remove(0);
+        if matches!(first.first(), Some(Inline::Break)) {
+            first.remove(0);
+        }
+    }
+    if first.is_empty() {
+        blocks.remove(0);
+    }
+    Some(tone)
+}
+
+/// Splits a text at its references to footnotes: `[^1]`. The others are plain.
+pub fn notes(text: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    let mut from = 0;
+    while let Some(at) = rest[from..].find("[^").map(|at| at + from) {
+        let label = rest[at + 2..].split_once(']').map(|(label, _)| label);
+        let label = label.filter(|label| {
+            !label.is_empty() && !label.contains(|c: char| c.is_whitespace() || c == '[')
+        });
+        let Some(label) = label else {
+            from = at + 2;
+            continue;
+        };
+        if at > 0 {
+            out.push((false, &rest[..at]));
+        }
+        out.push((true, label));
+        rest = &rest[at + 3 + label.len()..];
+        from = 0;
+    }
+    if !rest.is_empty() {
+        out.push((false, rest));
+    }
+    out
 }
 
 /// An element being read.
@@ -109,6 +296,7 @@ enum Kind {
     Paragraph,
     Heading(u8),
     Quote,
+    Footnote(String),
     List(Option<u64>),
     Item,
     Code(String),
@@ -159,6 +347,47 @@ pub fn plain(inlines: &[Inline]) -> String {
     out
 }
 
+/// What the reader sees of blocks, a line per paragraph, item or cell.
+pub fn words(blocks: &[Block]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        add_words(block, &mut out);
+    }
+    out
+}
+
+fn add_words(block: &Block, out: &mut String) {
+    let mut line = |text: &str| {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(text);
+    };
+    let inner = match block {
+        Block::Paragraph(text) | Block::Tight(text) | Block::Heading { children: text, .. } => {
+            return line(&plain(text));
+        }
+        Block::Code { text, .. } | Block::Html(text) => return line(text),
+        Block::Table(table) => {
+            let cells = table.head.iter().chain(table.rows.iter().flatten());
+            return cells.for_each(|cell| line(&plain(cell)));
+        }
+        Block::Rule => return,
+        Block::List { items, .. } => {
+            let blocks = items.iter().flat_map(|item| &item.blocks);
+            return blocks.for_each(|block| add_words(block, out));
+        }
+        Block::Details { summary, blocks } => {
+            line(&plain(summary));
+            blocks
+        }
+        Block::Quote(blocks) | Block::Alert { blocks, .. } | Block::Footnote { blocks, .. } => {
+            blocks
+        }
+    };
+    inner.iter().for_each(|block| add_words(block, out));
+}
+
 #[derive(Default)]
 struct Builder {
     root: Frame,
@@ -197,9 +426,9 @@ fn kind(tag: Tag) -> Kind {
         Tag::Strikethrough => Kind::Strike,
         Tag::Link { dest_url, .. } => Kind::Link(dest_url.into_string()),
         Tag::Image { dest_url, .. } => Kind::Image(dest_url.into_string()),
+        Tag::FootnoteDefinition(label) => Kind::Footnote(label.into_string()),
         // Extensions that are off.
-        Tag::FootnoteDefinition(_)
-        | Tag::DefinitionList
+        Tag::DefinitionList
         | Tag::DefinitionListTitle
         | Tag::DefinitionListDefinition
         | Tag::Superscript
@@ -244,7 +473,8 @@ impl Builder {
             Event::HardBreak => self.inline(Inline::Break),
             Event::Rule => self.top().push(Block::Rule),
             Event::TaskListMarker(done) => self.top().done = Some(done),
-            Event::InlineMath(text) | Event::DisplayMath(text) | Event::FootnoteReference(text) => {
+            Event::FootnoteReference(label) => self.inline(Inline::Text(format!("[^{label}]"))),
+            Event::InlineMath(text) | Event::DisplayMath(text) => {
                 self.inline(Inline::Text(text.into_string()));
             }
         }
@@ -259,7 +489,17 @@ impl Builder {
             }),
             Kind::Quote => {
                 frame.settle();
-                self.top().push(Block::Quote(frame.blocks));
+                let tone = alert(&mut frame.blocks);
+                let blocks = frame.blocks;
+                self.top().push(match tone {
+                    Some(tone) => Block::Alert { tone, blocks },
+                    None => Block::Quote(blocks),
+                });
+            }
+            Kind::Footnote(label) => {
+                frame.settle();
+                let blocks = frame.blocks;
+                self.top().push(Block::Footnote { label, blocks });
             }
             Kind::Code(language) => {
                 let text = frame.text();
@@ -284,11 +524,11 @@ impl Builder {
             }
             Kind::Table(aligns) => {
                 let mut rows = frame.rows.into_iter();
-                self.top().push(Block::Table {
+                self.top().push(Block::Table(Table {
                     aligns,
                     head: rows.next().unwrap_or_default(),
                     rows: rows.collect(),
-                });
+                }));
             }
             Kind::Row => self.top().rows.push(frame.cells),
             Kind::Cell => self.top().cells.push(frame.inlines),
@@ -390,11 +630,11 @@ mod tests {
         assert_eq!(
             read("| a | b |\n|---|:-:|\n| `x` | é |\n\n```rs,ignore\nfn a() {}\n```"),
             [
-                Block::Table {
+                Block::Table(Table {
                     aligns: vec![Align::Start, Align::Center],
                     head: vec![vec![text("a")], vec![text("b")]],
                     rows: vec![vec![vec![Inline::Code("x".into())], vec![text("é")]]],
-                },
+                }),
                 Block::Code {
                     language: "rs,ignore".into(),
                     text: "fn a() {}\n".into()
@@ -413,6 +653,75 @@ mod tests {
         );
         assert_eq!(read("<!-- hidden -->"), []);
         assert_eq!(read("<!-- a --><b>").len(), 1);
+    }
+
+    #[test]
+    fn quotes_with_a_mark_are_alerts() {
+        let alert = |source: &str| match read(source).pop() {
+            Some(Block::Alert { tone, blocks }) => Some((tone, blocks)),
+            _ => None,
+        };
+        let said = |words: &str| vec![Block::Paragraph(vec![text(words)])];
+        assert_eq!(alert("> [!NOTE]\n> é"), Some((Tone::Note, said("é"))));
+        assert_eq!(
+            alert("> [!warning]\n>\n> a"),
+            Some((Tone::Warning, said("a")))
+        );
+        assert_eq!(alert("> [!TIP]"), Some((Tone::Tip, vec![])));
+        assert_eq!(alert("> [!TIP]  \n> a"), Some((Tone::Tip, said("a"))));
+        for source in ["> [!NOTE] a", "> [!OTHER]\n> a", "> [!", "> a [!NOTE]", ">"] {
+            assert_eq!(alert(source), None, "{source}");
+        }
+    }
+
+    #[test]
+    fn details_hold_what_is_between_their_tags() {
+        let details = |source: &str| match read(source).as_slice() {
+            [Block::Details { summary, blocks }] => (plain(summary), blocks.len()),
+            other => panic!("{source}: {other:?}"),
+        };
+        let long = "<details>\n<summary>More **é**</summary>\n\na\n\n- b\n\n</details>";
+        assert_eq!(details(long), ("More é".to_owned(), 2));
+        assert_eq!(
+            details("<details open><summary>A</summary>text</details>"),
+            ("A".to_owned(), 1)
+        );
+        assert_eq!(
+            details("<DETAILS>\nx\n</DETAILS>"),
+            ("Details".to_owned(), 1)
+        );
+        // Not closed yet.
+        assert_eq!(
+            details("<details>\n<summary>A</summary>\n\nb\n\nc"),
+            ("A".to_owned(), 2)
+        );
+        let nested = "<details>\n<summary>A</summary>\n\n<details>\n<summary>B</summary>\n\nb\n\n</details>\n\nc\n\n</details>\n\nd";
+        let blocks = read(nested);
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert!(matches!(&blocks[0], Block::Details { blocks, .. } if blocks.len() == 2));
+        assert_eq!(read("<detailsx>").len(), 1);
+        assert!(!opens_details("<details"));
+        let _ = read(&"<details>\n\n".repeat(20_000));
+    }
+
+    #[test]
+    fn footnotes() {
+        assert_eq!(
+            read("[^1]: é"),
+            [Block::Footnote {
+                label: "1".into(),
+                blocks: vec![Block::Paragraph(vec![text("é")])]
+            }]
+        );
+        assert_eq!(
+            notes("a[^1] é[^b]"),
+            [(false, "a"), (true, "1"), (false, " é"), (true, "b")]
+        );
+        assert_eq!(notes(""), []);
+        for text in ["[^", "[^]", "[^a b]", "a [^é"] {
+            assert_eq!(notes(text), [(false, text)], "{text}");
+        }
+        assert_eq!(notes("[^ [^1]"), [(false, "[^ "), (true, "1")]);
     }
 
     #[test]
@@ -451,6 +760,11 @@ mod tests {
             "é\u{0}🦀",
             "~~~é",
             "[a]: ",
+            "<details>",
+            "<details><summary>",
+            "<details><summary>é",
+            "[^1]:",
+            "> [!NOTE",
         ] {
             let _ = read(source);
         }

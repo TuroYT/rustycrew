@@ -1,34 +1,30 @@
-//! Messages waiting for the running turn to end. Styles: `styles/thread.css`.
+//! Messages waiting for the running turn to end, as they will look once sent. Styles:
+//! `styles/thread.css`.
 
 use super::chat::Chat;
-use crate::ui::{Button, Glyph, Icon, IconButton, Kind};
-use leptos::html;
+use super::images::{Picture, Pictures};
+use super::message::Lite;
+use crate::clock::Timestamp;
+use crate::composer::{cancel_queued_edit, edit_queued, queued_edit};
+use crate::net::http::attachment_url;
+use crate::ui::{Button, Glyph, Icon, IconButton, InlineButton, Kind, Size};
 use leptos::prelude::*;
-use rustycrew_proto::rpc::{QueueEdit, QueueRemove, QueueResume, QueueSendNow};
-use rustycrew_proto::{MAX_MESSAGE_CHARS, MessageInput, QueuedMessage};
+use rustycrew_proto::rpc::{QueueMove, QueueRemove, QueueSendNow};
+use rustycrew_proto::{Attachment, QueuedId, QueuedMessage};
 
-/// `1 message waits for this turn to end`
-fn heading(count: usize, paused: bool) -> String {
-    let (waiting, wait) = match count {
-        1 => ("1 message".to_owned(), "waits"),
-        n => (format!("{n} messages"), "wait"),
-    };
-    if paused {
-        format!("{waiting} on hold")
-    } else {
-        format!("{waiting} {wait} for this turn to end")
-    }
-}
+/// Beyond this many, the last ones are behind a button.
+const SHOWN: usize = 3;
 
-/// `2 files, 1 comment`
+/// `2 files, 1 comment`: what comes along that the bubble does not show.
 fn enclosed(message: &QueuedMessage) -> Option<String> {
     let count = |n: usize, one: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),
         n => Some(format!("{n} {one}s")),
     };
+    let files = message.attachments.iter().filter(|file| !file.is_image());
     let parts: Vec<String> = [
-        count(message.attachments.len(), "file"),
+        count(files.count(), "file"),
         count(message.comments.len(), "comment"),
     ]
     .into_iter()
@@ -37,55 +33,120 @@ fn enclosed(message: &QueuedMessage) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
+/// Where a message goes to come one place earlier or later: before the message named, or
+/// last. `None` when it is already there.
+fn step(ids: &[QueuedId], id: &QueuedId, down: bool) -> Option<Option<QueuedId>> {
+    let at = ids.iter().position(|known| known == id)?;
+    if down {
+        (at + 1 < ids.len()).then(|| ids.get(at + 2).cloned())
+    } else {
+        at.checked_sub(1).map(|before| Some(ids[before].clone()))
+    }
+}
+
+/// How many show while the rest is folded.
+fn visible(count: usize, all: bool) -> usize {
+    if all || count <= SHOWN {
+        count
+    } else {
+        SHOWN - 1
+    }
+}
+
 /// The queue, in the order it will be sent.
 #[component]
 pub fn Queue() -> impl IntoView {
     let chat = Chat::expect();
+    let app = chat.app;
     let queue = RwSignal::from(chat.state().queue);
-    let paused = Memo::new(move |_| {
-        chat.thread
-            .with(|thread| thread.as_ref().is_some_and(|thread| thread.queue_paused))
-    });
+    let all = RwSignal::new(false);
     let count = Memo::new(move |_| queue.with(Vec::len));
-    let resume = move |_| {
-        chat.app.run(QueueResume {
-            thread_id: chat.id(),
-        });
+    let shown = move || {
+        queue.with(|queue| {
+            let count = visible(queue.len(), all.get());
+            queue[..count].to_vec()
+        })
     };
+    app.commands.on("queue.steer", move || {
+        if let Some(first) = queue.with_untracked(|queue| queue.first().map(|m| m.id.clone())) {
+            send_now(chat, first);
+        }
+    });
+    app.commands.on("queue.edit", move || {
+        if let Some(last) = queue.with_untracked(|queue| queue.last().cloned()) {
+            edit_queued(app, &chat.id(), &last);
+        }
+    });
     view! {
         <Show when=move || count.get() != 0>
             <section class="queue" aria-label="Queued messages">
-                <header class="queue-head">
-                    <span>{move || heading(count.get(), paused.get())}</span>
-                    <Show when=move || paused.get() && chat.can_act()>
-                        <Button icon=Icon::Play on:click=resume>"Resume"</Button>
-                    </Show>
-                </header>
-                <ol class="queue-list">
+                <ol>
                     // An edited message is drawn again.
-                    <For each=move || queue.get() key=|message| (message.id.clone(), message.text.clone()) let:message>
-                        <Queued message/>
+                    <For each=shown key=|message| (message.id.clone(), message.text.clone()) let:message>
+                        <Queued message queue/>
                     </For>
                 </ol>
+                <Show when=move || { count.get() > SHOWN }>
+                    <Button
+                        kind=Kind::GhostMuted size=Size::Xs
+                        on:click=move |_| all.update(|all| *all = !*all)
+                    >
+                        {move || if all.get() {
+                            "Show fewer".to_owned()
+                        } else {
+                            format!("Show all {} queued", count.get())
+                        }}
+                    </Button>
+                </Show>
             </section>
         </Show>
     }
 }
 
+fn send_now(chat: Chat, id: QueuedId) {
+    chat.app.run(QueueSendNow {
+        thread_id: chat.id(),
+        id,
+    });
+}
+
 #[component]
-fn Queued(message: QueuedMessage) -> impl IntoView {
+fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl IntoView {
     let chat = Chat::expect();
     let app = chat.app;
-    let editing = RwSignal::new(false);
     let extra = enclosed(&message);
-    let text = StoredValue::new(message.text.clone());
+    let pictures: Vec<Picture> = message
+        .attachments
+        .iter()
+        .filter(|file| Attachment::is_image(file))
+        .map(|file| Picture {
+            url: attachment_url(&file.id),
+            name: file.name.clone(),
+        })
+        .collect();
+    let text = message.text.clone();
     let id = StoredValue::new(message.id.clone());
-    let queued = StoredValue::new(message);
-    let send_now = move |_| {
-        app.run(QueueSendNow {
-            thread_id: chat.id(),
-            id: id.get_value(),
-        });
+    let at = message.created_at;
+    let message = StoredValue::new(message);
+    let held = queued_edit(&chat.id());
+    let editing = Memo::new(move |_| {
+        held.get()
+            .is_some_and(|held| id.with_value(|id| held == *id))
+    });
+    let place = move |down| {
+        queue.with(|queue| {
+            let ids: Vec<QueuedId> = queue.iter().map(|message| message.id.clone()).collect();
+            id.with_value(|id| step(&ids, id, down))
+        })
+    };
+    let go = move |down| {
+        if let Some(before) = untrack(|| place(down)) {
+            app.run(QueueMove {
+                thread_id: chat.id(),
+                id: id.get_value(),
+                before,
+            });
+        }
     };
     let remove = move |_| {
         app.run(QueueRemove {
@@ -93,105 +154,74 @@ fn Queued(message: QueuedMessage) -> impl IntoView {
             id: id.get_value(),
         });
     };
+    let alone = Memo::new(move |_| queue.with(|queue| queue.len() < 2));
+    let send_label = Signal::derive(move || {
+        if chat.status().is_busy() {
+            "Send now into the current turn"
+        } else {
+            "Send now to start a turn"
+        }
+        .to_owned()
+    });
     view! {
-        <li class="queued">
+        <li class="queued" class:edited=editing>
+            <div class="bubble">
+                {(!pictures.is_empty()).then(|| view! { <Pictures pictures/> })}
+                {(!text.trim().is_empty()).then(|| view! { <Lite text/> })}
+                {extra.map(|extra| view! {
+                    <small class="queued-extra"><Glyph icon=Icon::Paperclip/>{extra}</small>
+                })}
+            </div>
             <Show
                 when=move || editing.get()
                 fallback=move || view! {
-                    <p class="queued-text" dir="auto">{text.get_value()}</p>
-                    {extra.clone().map(|extra| view! {
-                        <small class="queued-extra"><Glyph icon=Icon::Paperclip/>{extra}</small>
-                    })}
-                    <Show when=move || chat.can_act()>
-                        <span class="queued-actions">
-                            <IconButton icon=Icon::ArrowUp label="Send now" on:click=send_now/>
-                            <IconButton icon=Icon::Pencil label="Edit" on:click=move |_| editing.set(true)/>
-                            <IconButton icon=Icon::X label="Remove from the queue" on:click=remove/>
+                    <div class="queued-actions">
+                        <span class="quiet">
+                            <Timestamp at/>
+                            <Show when=move || chat.can_act() && !alone.get()>
+                                <IconButton
+                                    icon=Icon::ChevronUp label="Move earlier" kind=Kind::GhostMuted size=Size::Xs
+                                    disabled=Signal::derive(move || place(false).is_none())
+                                    on:click=move |_| go(false)
+                                />
+                                <IconButton
+                                    icon=Icon::ChevronDown label="Move later" kind=Kind::GhostMuted size=Size::Xs
+                                    disabled=Signal::derive(move || place(true).is_none())
+                                    on:click=move |_| go(true)
+                                />
+                            </Show>
                         </span>
-                    </Show>
+                        <Show when=move || chat.can_act()>
+                            <IconButton
+                                icon=Icon::ArrowUp label=send_label kind=Kind::GhostMuted size=Size::Xs
+                                command="queue.steer" on:click=move |_| send_now(chat, id.get_value())
+                            />
+                            <IconButton
+                                icon=Icon::Pencil label="Edit in the composer" kind=Kind::GhostMuted size=Size::Xs
+                                command="queue.edit"
+                                on:click=move |_| message.with_value(|message| edit_queued(app, &chat.id(), message))
+                            />
+                            <IconButton
+                                icon=Icon::X label="Remove from queue" kind=Kind::GhostMuted size=Size::Xs
+                                on:click=remove
+                            />
+                        </Show>
+                    </div>
                 }
             >
-                <Edit
-                    text=text.get_value()
-                    on_save=move |text: String| {
-                        // The list brings the new text, or a message says why not.
-                        editing.set(false);
-                        let kept = queued.with_value(|queued| MessageInput::from(queued));
-                        app.run(QueueEdit {
-                            thread_id: chat.id(),
-                            id: id.get_value(),
-                            message: MessageInput { text, ..kept },
-                        });
-                    }
-                    on_cancel=move |()| editing.set(false)
-                />
+                <div class="queued-actions">
+                    <span>"Editing in the composer"</span>
+                    <InlineButton on:click=move |_| cancel_queued_edit(&chat.id())>"Cancel"</InlineButton>
+                </div>
             </Show>
         </li>
-    }
-}
-
-#[component]
-fn Edit(
-    text: String,
-    #[prop(into)] on_save: Callback<String>,
-    #[prop(into)] on_cancel: Callback<()>,
-) -> impl IntoView {
-    let before = StoredValue::new(text.clone());
-    let value = RwSignal::new(text);
-    let field = NodeRef::<html::Textarea>::new();
-    Effect::new(move || {
-        if let Some(field) = field.get() {
-            let _ = field.focus();
-        }
-    });
-    let save = move || {
-        let text = value.get_untracked();
-        if before.with_value(|before| *before == text) {
-            on_cancel.run(());
-        } else {
-            on_save.run(text);
-        }
-    };
-    let on_key = move |event: web_sys::KeyboardEvent| {
-        if event.is_composing() {
-            return;
-        }
-        match event.key().as_str() {
-            "Escape" => {
-                event.prevent_default();
-                on_cancel.run(());
-            }
-            "Enter" if !event.shift_key() => {
-                event.prevent_default();
-                save();
-            }
-            _ => {}
-        }
-    };
-    view! {
-        <textarea
-            class="input queued-field" rows="3" aria-label="Queued message" dir="auto"
-            maxlength=MAX_MESSAGE_CHARS.to_string()
-            node_ref=field bind:value=value on:keydown=on_key
-        ></textarea>
-        <span class="queued-actions">
-            <Button on:click=move |_| on_cancel.run(())>"Cancel"</Button>
-            <Button kind=Kind::Primary on:click=move |_| save()>"Save"</Button>
-        </span>
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustycrew_proto::{Attachment, ReviewComment};
-
-    #[test]
-    fn the_heading_counts_and_explains() {
-        assert_eq!(heading(1, false), "1 message waits for this turn to end");
-        assert_eq!(heading(2, false), "2 messages wait for this turn to end");
-        assert_eq!(heading(1, true), "1 message on hold");
-    }
+    use rustycrew_proto::ReviewComment;
 
     #[test]
     fn what_comes_along_is_counted() {
@@ -203,13 +233,16 @@ mod tests {
             created_at: 0,
         };
         assert_eq!(enclosed(&message), None);
-        let file = Attachment {
+        let file = |mime: &str| Attachment {
             id: "a".into(),
             name: "a".into(),
-            mime: "text/plain".into(),
+            mime: mime.into(),
             size: 1,
         };
-        message.attachments = vec![file.clone(), file];
+        // Images show in the bubble.
+        message.attachments = vec![file("image/png")];
+        assert_eq!(enclosed(&message), None);
+        message.attachments = vec![file("text/plain"), file("text/plain")];
         assert_eq!(enclosed(&message).as_deref(), Some("2 files"));
         message.comments.push(ReviewComment {
             path: "a".into(),
@@ -219,5 +252,26 @@ mod tests {
             text: String::new(),
         });
         assert_eq!(enclosed(&message).as_deref(), Some("2 files, 1 comment"));
+    }
+
+    #[test]
+    fn messages_move_one_place() {
+        let ids: Vec<QueuedId> = ["a", "b", "c"].map(Into::into).into();
+        let id = |at: usize| Some(Some(ids[at].clone()));
+        assert_eq!(step(&ids, &ids[0], false), None);
+        assert_eq!(step(&ids, &ids[2], false), id(1));
+        assert_eq!(step(&ids, &ids[0], true), id(2));
+        assert_eq!(step(&ids, &ids[1], true), Some(None));
+        assert_eq!(step(&ids, &ids[2], true), None);
+        assert_eq!(step(&ids, &"z".into(), true), None);
+        assert_eq!(step(&ids[..1], &ids[0], true), None);
+    }
+
+    #[test]
+    fn a_long_queue_is_folded() {
+        assert_eq!(visible(0, false), 0);
+        assert_eq!(visible(3, false), 3);
+        assert_eq!(visible(4, false), 2);
+        assert_eq!(visible(4, true), 4);
     }
 }

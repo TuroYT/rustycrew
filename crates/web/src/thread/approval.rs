@@ -1,0 +1,451 @@
+//! What the agent waits for, as the last cards of the conversation: approvals, and plans
+//! that no row shows. Questions are answered in the message field. Styles:
+//! `styles/thread.css`.
+
+use super::chat::Chat;
+use super::plan::PlanCard;
+use super::tool::{Changes, Fields};
+use super::words::bare_command;
+use crate::commands::focus;
+use crate::ui::float::{Align, Side, on_resize};
+use crate::ui::{
+    Button, Glyph, Icon, InlineButton, InlineTone, Kind, MenuButton, MenuEntry, Size,
+    button_classes,
+};
+use leptos::html;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use rustycrew_proto::rpc::{RequestRespond, TurnInterrupt};
+use rustycrew_proto::*;
+use std::time::Duration;
+
+/// Keys do nothing until then: one pressed as the card appears was meant for something else.
+const ARMED_AFTER: Duration = Duration::from_millis(700);
+/// Characters of a request shown in full, and of each end of a longer one.
+const WHOLE: usize = 24_000;
+const END: usize = 8_000;
+
+/// The open requests of the thread, oldest first.
+#[component]
+pub fn Requests() -> impl IntoView {
+    let chat = Chat::expect();
+    let requests = RwSignal::from(chat.state().requests);
+    let rows = RwSignal::from(chat.state().rows);
+    let shown = move || {
+        requests.with(|requests| {
+            requests
+                .iter()
+                .filter(|request| match &request.body {
+                    RequestBody::Approval { .. } => true,
+                    RequestBody::Questions { .. } => false,
+                    // The row of the plan has the buttons.
+                    RequestBody::Plan { .. } => rows.with(|rows| {
+                        !rows.iter().rev().any(|row| {
+                            row.turn_id.as_ref() == Some(&request.turn_id)
+                                && row
+                                    .body
+                                    .with_untracked(|b| matches!(b, ItemBody::Plan { .. }))
+                        })
+                    }),
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    };
+    let card = move |request: Request| {
+        let key = format!("request {}", request.id);
+        let id = request.id;
+        let body = match request.body {
+            RequestBody::Approval { .. } => view! { <Approval id body=request.body/> }.into_any(),
+            RequestBody::Plan { markdown } => {
+                let reply = Reply::to(chat, id);
+                view! { <PlanCard key=key.clone() markdown reply=Signal::stored(Some(reply))/> }
+                    .into_any()
+            }
+            RequestBody::Questions { .. } => ().into_any(),
+        };
+        view! { <div class="part part-event" data-part=key>{body}</div> }
+    };
+    view! { <For each=shown key=|request| request.id.clone() children=card/> }
+}
+
+/// Answers a request, once.
+#[derive(Clone, Copy)]
+pub struct Reply {
+    chat: Chat,
+    request: StoredValue<RequestId>,
+    pub busy: RwSignal<bool>,
+}
+
+impl Reply {
+    pub fn to(chat: Chat, request: RequestId) -> Self {
+        Self {
+            chat,
+            request: StoredValue::new(request),
+            busy: RwSignal::new(false),
+        }
+    }
+
+    pub fn send(self, answer: RequestAnswer) {
+        if self.busy.get_untracked() {
+            return;
+        }
+        self.busy.set(true);
+        let reply = self.chat.app.net.call(RequestRespond {
+            thread_id: self.chat.id(),
+            request_id: self.request.get_value(),
+            answer,
+        });
+        let toasts = self.chat.app.ui.toasts;
+        spawn_local(async move {
+            // The card goes when the server says that the request is closed.
+            if let Err(error) = reply.await {
+                toasts.error(error.message);
+                self.busy.try_set(false);
+            }
+        });
+    }
+}
+
+fn title_of(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Command => "Command approval",
+        ToolKind::Edit => "File change approval",
+        ToolKind::Read | ToolKind::Search => "File read approval",
+        ToolKind::Mcp => "App access approval",
+        ToolKind::Web | ToolKind::Subagent | ToolKind::Other => "App permission approval",
+    }
+}
+
+/// What the agent asks to do, then the answers.
+#[component]
+fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
+    let RequestBody::Approval {
+        tool,
+        kind,
+        title,
+        reason,
+        input,
+        changes,
+        can_allow_session,
+        can_allow_project,
+    } = body
+    else {
+        return ().into_any();
+    };
+    let chat = Chat::expect();
+    let first = StoredValue::new(id.clone());
+    let reply = Reply::to(chat, id);
+    let allow = move |scope| reply.send(RequestAnswer::Allow { scope });
+    let decline = move || reply.send(RequestAnswer::Deny { feedback: None });
+    on_digits(chat, first, move |digit| match digit {
+        1 => allow(AllowScope::Once),
+        2 if can_allow_session => allow(AllowScope::Session),
+        3 => decline(),
+        _ => {}
+    });
+    let command = kind == ToolKind::Command;
+    let text = match input.get("command").and_then(|command| command.as_str()) {
+        Some(typed) if command => bare_command(typed).to_owned(),
+        _ => title,
+    };
+    let named = matches!(kind, ToolKind::Mcp | ToolKind::Other | ToolKind::Subagent);
+    let more = move || {
+        let mut entries = Vec::new();
+        if can_allow_session {
+            entries.push(
+                MenuEntry::item("Always allow this session", move || {
+                    allow(AllowScope::Session);
+                })
+                .shortcut(Some("2".to_owned()))
+                .into(),
+            );
+        }
+        if can_allow_project {
+            entries.push(
+                MenuEntry::item("Always allow in this project", move || {
+                    allow(AllowScope::Project);
+                })
+                .into(),
+            );
+        }
+        let stop = move || {
+            chat.app.run(TurnInterrupt {
+                thread_id: chat.id(),
+            });
+        };
+        entries.push(MenuEntry::item("Cancel", stop).tip("Stops the turn").into());
+        entries
+    };
+    let busy = reply.busy;
+    let label = title_of(kind);
+    view! {
+        <section class="approval" aria-label=label>
+            <header>
+                <Glyph icon=Icon::Shield/>
+                <strong>{label}</strong>
+                {named.then(|| view! { <span class="muted truncate">{tool}</span> })}
+            </header>
+            <div class="approval-asked">
+                <Asked text code=command/>
+                {named.then(|| view! { <Fields input/> })}
+                {(!changes.is_empty()).then(|| view! { <Proposed changes/> })}
+            </div>
+            {reason.map(|reason| view! { <p class="muted" dir="auto">{reason}</p> })}
+            <Show
+                when=move || chat.can_act()
+                fallback=|| view! {
+                    <p class="muted">"This device is read-only. Answer from a device with full access."</p>
+                }
+            >
+                <footer>
+                    <Button
+                        kind=Kind::Outline size=Size::Sm disabled=busy attr:data-tip-keys="3"
+                        attr:aria-keyshortcuts="3" on:click=move |_| decline()
+                    >
+                        "Decline"
+                    </Button>
+                    <Button
+                        kind=Kind::Primary size=Size::Sm busy attr:data-tip-keys="1"
+                        attr:aria-keyshortcuts="1" on:click=move |_| allow(AllowScope::Once)
+                    >
+                        "Approve"
+                    </Button>
+                    <MenuButton
+                        label="More approval options" entries=more disabled=busy
+                        class=format!("{} button-icon", button_classes(Kind::Outline, Size::Sm))
+                        side=Side::Above align=Align::End
+                    >
+                        <Glyph icon=Icon::Ellipsis/>
+                    </MenuButton>
+                </footer>
+            </Show>
+        </section>
+    }
+    .into_any()
+}
+
+/// The digits answer the oldest request, unless they are typed somewhere.
+fn on_digits(chat: Chat, own: StoredValue<RequestId>, run: impl Fn(u8) + 'static) {
+    let armed = StoredValue::new(false);
+    set_timeout(
+        move || {
+            armed.try_set_value(true);
+        },
+        ARMED_AFTER,
+    );
+    let requests = RwSignal::from(chat.state().requests);
+    let listener = window_event_listener(leptos::ev::keydown, move |event| {
+        let held = event.ctrl_key() || event.meta_key() || event.alt_key() || event.repeat();
+        let digit = match event.key().as_bytes() {
+            [digit @ b'1'..=b'9'] => digit - b'0',
+            _ => return,
+        };
+        let is_first = requests.with_untracked(|requests| {
+            requests
+                .first()
+                .is_some_and(|first| own.with_value(|own| first.id == *own))
+        });
+        if is_first
+            && !held
+            && !event.default_prevented()
+            && focus().is_on_page()
+            && armed.get_value()
+            && untrack(|| chat.can_act())
+        {
+            event.prevent_default();
+            run(digit);
+        }
+    });
+    on_cleanup(move || listener.remove());
+}
+
+/// The change to approve, behind a line: the card stays short.
+#[component]
+fn Proposed(changes: Vec<FileChange>) -> impl IntoView {
+    let chat = Chat::expect();
+    let open = RwSignal::new(false);
+    let changes = StoredValue::new(changes);
+    let toggle = move |_| {
+        chat.scroller.hold();
+        open.update(|open| *open = !*open);
+    };
+    view! {
+        <InlineButton
+            tone=InlineTone::Muted on:click=toggle
+            attr:aria-expanded=move || if open.get() { "true" } else { "false" }
+        >
+            {move || if open.get() { "Hide the change" } else { "Show the change" }}
+        </InlineButton>
+        <Show when=move || open.get()><Changes changes=changes.get_value()/></Show>
+    }
+}
+
+/// The request, as it will run: characters that a screen does not draw are named, and
+/// nothing is left out without saying so.
+#[component]
+fn Asked(text: String, code: bool) -> impl IntoView {
+    let (start, end) = ends(&text);
+    let start = start.to_owned();
+    let end = end.map(|(hidden, tail)| (hidden, tail.to_owned()));
+    let cut = end.is_some();
+    let clipped = RwSignal::new((false, false));
+    let note = move || match (clipped.get(), cut) {
+        ((false, false), _) => None,
+        (_, false) => Some("Scroll to read all of it."),
+        (_, true) => Some("Scroll each part to read all of it."),
+    };
+    let end_view = end.map(|(hidden, tail)| {
+        let what = if hidden == 1 {
+            "character"
+        } else {
+            "characters"
+        };
+        let verb = if hidden == 1 { "is" } else { "are" };
+        let text = format!("… {hidden} {what} in the middle {verb} not shown. The text ends with:");
+        view! {
+            <p class="approval-note">{text}</p>
+            <Part text=tail code last=true on_clip=move |cut| clipped.update(|c| c.1 = cut)/>
+        }
+    });
+    view! {
+        <Part text=start code last=false on_clip=move |cut| clipped.update(|c| c.0 = cut)/>
+        {end_view}
+        {move || note().map(|note| view! { <p class="approval-note">{note}</p> })}
+    }
+}
+
+#[component]
+fn Part(
+    text: String,
+    code: bool,
+    /// Opens at its last line.
+    last: bool,
+    #[prop(into)] on_clip: Callback<bool>,
+) -> impl IntoView {
+    let node = NodeRef::<html::Div>::new();
+    let was = StoredValue::new(None::<bool>);
+    on_resize(node, move || {
+        let Some(node) = node.try_get_untracked().flatten() else {
+            return;
+        };
+        let now = node.scroll_height() > node.client_height() + 1;
+        if was.try_get_value().is_some_and(|was| was != Some(now)) {
+            was.set_value(Some(now));
+            on_clip.run(now);
+            if last {
+                node.set_scroll_top(node.scroll_height());
+            }
+        }
+    });
+    let parts = named(&text)
+        .into_iter()
+        .map(|(text, unseen)| {
+            if unseen {
+                view! { <mark>{text}</mark> }.into_any()
+            } else {
+                text.into_any()
+            }
+        })
+        .collect_view();
+    view! {
+        <div
+            class="approval-text" class:mono=code tabindex="0" role="group"
+            aria-label="What is asked" node_ref=node
+        >
+            {parts}
+        </div>
+    }
+}
+
+/// The text, or its start, with how many characters are left out and its end.
+fn ends(text: &str) -> (&str, Option<(usize, &str)>) {
+    let count = text.chars().count();
+    if count <= WHOLE {
+        return (text, None);
+    }
+    let byte = |char: usize| {
+        text.char_indices()
+            .nth(char)
+            .map_or(text.len(), |(at, _)| at)
+    };
+    (
+        &text[..byte(END)],
+        Some((count - 2 * END, &text[byte(count - END)..])),
+    )
+}
+
+/// Splits a text at the characters that change it without being seen, which become their
+/// code. `true` marks those.
+fn named(text: &str) -> Vec<(String, bool)> {
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    for char in text.chars() {
+        let unseen = is_unseen(char);
+        let shown = if unseen {
+            format!("U+{:04X}", u32::from(char))
+        } else {
+            char.to_string()
+        };
+        match parts.last_mut() {
+            Some((last, false)) if !unseen => last.push_str(&shown),
+            _ => parts.push((shown, unseen)),
+        }
+    }
+    parts
+}
+
+fn is_unseen(char: char) -> bool {
+    let format = matches!(
+        u32::from(char),
+        0xAD | 0x61C
+            | 0x115F..=0x1160
+            | 0x17B4..=0x17B5
+            | 0x180B..=0x180F
+            | 0x200B..=0x200F
+            | 0x2028..=0x202E
+            | 0x2060..=0x206F
+            | 0x3164
+            | 0xFE00..=0xFE0E
+            | 0xFEFF
+            | 0xFFA0
+            | 0xE0000..=0xE0FFF
+    );
+    format || (char.is_control() && !matches!(char, '\n' | '\t'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_requests_show_both_ends() {
+        assert_eq!(ends(""), ("", None));
+        let whole = "é".repeat(WHOLE);
+        assert_eq!(ends(&whole), (whole.as_str(), None));
+        let over = format!("a{}z", "é".repeat(WHOLE - 1));
+        let (start, end) = ends(&over);
+        let (hidden, tail) = end.expect("too long");
+        assert_eq!(start.chars().count(), END);
+        assert_eq!(tail.chars().count(), END);
+        assert_eq!(hidden, WHOLE + 1 - 2 * END);
+        assert!(start.starts_with('a') && tail.ends_with('z'));
+    }
+
+    #[test]
+    fn characters_that_do_not_show_are_named() {
+        assert_eq!(named(""), []);
+        assert_eq!(named("rm é\n\tx"), [("rm é\n\tx".to_owned(), false)]);
+        assert_eq!(
+            named("a\u{202e}\u{200b}b\r"),
+            [
+                ("a".to_owned(), false),
+                ("U+202E".to_owned(), true),
+                ("U+200B".to_owned(), true),
+                ("b".to_owned(), false),
+                ("U+000D".to_owned(), true),
+            ]
+        );
+        // An emoji keeps the mark that gives it its colours.
+        assert_eq!(named("❤\u{fe0f}").len(), 1);
+    }
+}

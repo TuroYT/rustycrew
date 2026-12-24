@@ -1,48 +1,86 @@
-//! Keeps the conversation where the reader is: at the end while they follow it, on the
-//! same line when rows are added above or change size.
+//! Keeps the conversation where the reader is: at the end while they follow it, under the
+//! top on the message they just sent, or on the same line when rows come, go or change size.
+//!
+//! The space under the last row, `room`, is as tall as needed for that place to exist. It
+//! goes away as the conversation grows into it.
 
+use crate::state::open::{Memory, Place};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
 
 /// Closer to the end than this counts as being there.
-const AT_END: f64 = 32.0;
+const AT_END: f64 = 40.0;
 /// Closer to the top than this, older rows are shown.
 const NEAR_TOP: f64 = 800.0;
+/// Between the top of the view and a message one goes to.
+pub const UNDER_TOP: f64 = 24.0;
+/// The part of the way left that following covers in a frame.
+const GLIDE: f64 = 0.22;
 
-/// Whether to keep following the end after the position moved from `before` to `now`.
-/// Rows that grow move the end away without the reader doing anything: only going up
-/// means that they stopped following.
-fn follows(following: bool, before: f64, now: f64, left: f64) -> bool {
-    if left <= AT_END {
-        true
+/// What stays in place when the conversation changes size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    End,
+    /// The message just sent, until what follows fills the view.
+    Sent,
+    /// The line being read.
+    Line,
+}
+
+/// What to hold after the reader scrolled from `before` to `now`, with `left` pixels of
+/// conversation under the view: less than none over the free space.
+fn hold_after(hold: Hold, before: f64, now: f64, left: f64) -> Hold {
+    if left.abs() <= AT_END {
+        Hold::End
+    } else if hold == Hold::End && now >= before - 1.0 && left > 0.0 {
+        // Rows that grow move the end away without the reader doing anything.
+        Hold::End
     } else {
-        following && now >= before - 1.0
+        Hold::Line
     }
 }
 
-/// The element at the top of the view, and how far from the top it is.
-type Place = Option<(web_sys::Element, f64)>;
+/// Free space needed under `content` for the view to start at `top`.
+fn room_for(top: f64, view: f64, content: f64) -> f64 {
+    (top + view - content).max(0.0)
+}
 
 #[derive(Clone, Copy)]
 pub struct Scroller {
     /// What scrolls.
     pub view: NodeRef<html::Div>,
-    /// The column inside.
+    /// The column inside. Its children carry `data-part`.
     pub column: NodeRef<html::Div>,
+    /// The free space after it.
+    pub room: NodeRef<html::Div>,
+    /// The reader is at the end, or will be once the answer gets there.
     pub following: RwSignal<bool>,
+    /// Notified when other rows may be in the view.
+    pub moved: Trigger,
+    hold: StoredValue<Hold>,
     last_top: StoredValue<f64>,
-    place: StoredValue<Place, LocalStorage>,
+    /// The element that stays in place, and its distance from the top of the view.
+    line: StoredValue<Option<(web_sys::Element, f64)>, LocalStorage>,
+    gliding: StoredValue<bool>,
+    memory: StoredValue<Memory>,
 }
 
 impl Scroller {
-    pub fn new() -> Self {
+    /// Starts where the reader left the thread.
+    pub fn new(memory: Memory) -> Self {
+        let at_end = !matches!(memory.place(), Some(Place::At { .. }));
         Self {
             view: NodeRef::new(),
             column: NodeRef::new(),
-            following: RwSignal::new(true),
+            room: NodeRef::new(),
+            following: RwSignal::new(at_end),
+            moved: Trigger::new(),
+            hold: StoredValue::new(if at_end { Hold::End } else { Hold::Line }),
             last_top: StoredValue::new(0.0),
-            place: StoredValue::new_local(None),
+            line: StoredValue::new_local(None),
+            gliding: StoredValue::new(false),
+            memory: StoredValue::new(memory),
         }
     }
 
@@ -50,13 +88,29 @@ impl Scroller {
     /// there is room for older rows.
     pub fn watch(self, on_top: Callback<()>) {
         let observer = StoredValue::new_local(None::<web_sys::ResizeObserver>);
+        let height = StoredValue::new(0);
         Effect::new(move || {
             let (Some(view), Some(column)) = (self.view.get(), self.column.get()) else {
                 return;
             };
+            if let Some(Place::At { part, offset }) = self.memory.with_value(Memory::place)
+                && let Some(row) = self.part(&part)
+            {
+                self.line.set_value(Some((row, offset)));
+            } else {
+                self.set_hold(Hold::End);
+            }
+            self.settle(false);
             let resized = Closure::<dyn Fn()>::new(move || {
-                self.settle();
+                let Some(view) = self.view.try_get_untracked().flatten() else {
+                    return;
+                };
+                // A window that changes size moves everything at once, new text glides.
+                let same = height.get_value() == view.client_height();
+                height.set_value(view.client_height());
+                self.settle(same);
                 self.ask_for_more(on_top);
+                self.moved.notify();
             })
             .into_js_value();
             if let Ok(created) = web_sys::ResizeObserver::new(resized.unchecked_ref()) {
@@ -78,13 +132,17 @@ impl Scroller {
             return;
         };
         let top = f64::from(view.scroll_top());
-        let left = left_below(&view, top);
         let before = self.last_top.get_value();
-        let following = follows(self.following.get_untracked(), before, top, left);
-        crate::state::put(&self.following, following);
-        self.last_top.set_value(top);
-        self.remember();
+        // Our own doing.
+        if (top - before).abs() >= 1.0 {
+            let left = self.content() - top - f64::from(view.client_height());
+            self.set_hold(hold_after(self.hold.get_value(), before, top, left));
+            self.last_top.set_value(top);
+            self.remember();
+            self.fit(&view, top);
+        }
         self.ask_for_more(on_top);
+        self.moved.notify();
     }
 
     pub fn ask_for_more(self, on_top: Callback<()>) {
@@ -98,46 +156,266 @@ impl Scroller {
         }
     }
 
-    /// Called when the reader opens something: growing must not push it out of sight.
+    /// Called when the reader opens or closes something: what they pressed must not move.
     pub fn hold(self) {
-        self.remember();
-        self.following.set(false);
+        self.set_hold(Hold::Line);
+        let pressed = crate::ui::focused().and_then(|element| self.part_of(&element));
+        match pressed {
+            Some(row) => self.keep(row),
+            None => self.remember(),
+        }
     }
 
     pub fn to_end(self) {
-        self.following.set(true);
-        self.settle();
+        self.set_hold(Hold::End);
+        self.settle(false);
     }
 
-    /// Puts the view back at the end, or on the line that was being read.
-    fn settle(self) {
+    /// Puts the last row the user wrote under the top, with room for the answer.
+    pub fn to_sent(self, part: &str) {
+        if self.go(part) {
+            self.set_hold(Hold::Sent);
+        }
+    }
+
+    /// Shows a part of the conversation near the top. Returns whether it is on screen.
+    pub fn go(self, part: &str) -> bool {
+        let Some(row) = self.part(part) else {
+            return false;
+        };
+        self.line.set_value(Some((row, UNDER_TOP)));
+        self.set_hold(Hold::Line);
+        self.settle(false);
+        self.remember();
+        true
+    }
+
+    /// Shows a line, `within` pixels under the top of the part it is in, unless it is on
+    /// screen already.
+    pub fn show(self, part: web_sys::Element, within: f64) {
+        let Some(view) = self.view.get_untracked() else {
+            return;
+        };
+        let open = f64::from(view.client_height() - self.covered());
+        let from_top = part.get_bounding_client_rect().top() - top_of(&view) + within;
+        if (UNDER_TOP * 2.0..open - UNDER_TOP * 2.0).contains(&from_top) {
+            return;
+        }
+        let top = f64::from(view.scroll_top()) + from_top - open / 3.0;
+        if top + f64::from(view.client_height()) >= self.content() {
+            return self.to_end();
+        }
+        self.line.set_value(Some((part, open / 3.0 - within)));
+        self.set_hold(Hold::Line);
+        self.settle(false);
+        self.remember();
+    }
+
+    /// How much of the view is under the message field: the last thing in the column.
+    fn covered(self) -> i32 {
+        let foot = self
+            .column
+            .try_get_untracked()
+            .flatten()
+            .and_then(|column| column.last_element_child());
+        foot.map_or(0, |foot| foot.client_height())
+    }
+
+    /// Moves by a part of the view, for the keys that do so from the message field.
+    pub fn page(self, down: bool) {
+        if let Some(view) = self.view.get_untracked() {
+            let step = (view.client_height() - self.covered()) * 85 / 100;
+            view.scroll_by_with_x_and_y(0.0, f64::from(if down { step } else { -step }));
+        }
+    }
+
+    fn set_hold(self, hold: Hold) {
+        self.hold.set_value(hold);
+        crate::state::put(&self.following, hold != Hold::Line);
+    }
+
+    /// Height of the conversation without the free space.
+    fn content(self) -> f64 {
+        self.column
+            .try_get_untracked()
+            .flatten()
+            .map_or(0.0, |column| f64::from(column.offset_height()))
+    }
+
+    /// Makes the free space just enough for the view to be at `top`.
+    fn fit(self, view: &web_sys::HtmlDivElement, top: f64) {
+        if let Some(room) = self.room.try_get_untracked().flatten() {
+            let height = room_for(top, view.client_height().into(), self.content());
+            let _ = web_sys::HtmlElement::style(&room)
+                .set_property("height", &format!("{}px", height.ceil()));
+        }
+    }
+
+    fn move_to(self, view: &web_sys::HtmlDivElement, top: f64) {
+        let top = top.max(0.0);
+        self.fit(view, top);
+        view.set_scroll_top(top.round() as i32);
+        self.last_top.set_value(view.scroll_top().into());
+    }
+
+    /// Puts the view back at the end, or on what stays in place.
+    fn settle(self, smooth: bool) {
         let Some(view) = self.view.try_get_untracked().flatten() else {
             return;
         };
-        if self.following.get_untracked() {
-            view.set_scroll_top(view.scroll_height());
-        } else if let Some((element, offset)) = self.place.get_value()
-            && element.is_connected()
-        {
-            // Zero in browsers that keep the place by themselves.
-            let moved = element.get_bounding_client_rect().top() - top_of(&view) - offset;
-            if moved.abs() >= 1.0 {
-                view.set_scroll_top(view.scroll_top() + moved.round() as i32);
+        if self.hold.get_value() == Hold::Sent && self.line_top(&view).is_some() {
+            let line = self.line_top(&view).unwrap_or_default();
+            if room_for(line, view.client_height().into(), self.content()) > 0.0 {
+                self.move_to(&view, line);
+                return;
+            }
+            self.set_hold(Hold::End);
+        }
+        match self.hold.get_value() {
+            Hold::End | Hold::Sent => self.follow(&view, smooth),
+            Hold::Line => {
+                if let Some(top) = self.line_top(&view) {
+                    self.move_to(&view, top);
+                    self.come_back(&view);
+                }
             }
         }
-        let top = f64::from(view.scroll_top());
-        self.last_top.set_value(top);
-        // What was opened fits: the reader is still at the end.
-        if left_below(&view, top) <= AT_END {
-            crate::state::put(&self.following, true);
+        self.save();
+    }
+
+    /// Where the view starts when the held element is at its place.
+    fn line_top(self, view: &web_sys::HtmlDivElement) -> Option<f64> {
+        let (element, offset) = self.line.get_value()?;
+        if !element.is_connected() {
+            return None;
+        }
+        let from_top = element.get_bounding_client_rect().top() - top_of(view);
+        Some(f64::from(view.scroll_top()) + from_top - offset)
+    }
+
+    /// What was opened fits: the reader is still at the end.
+    fn come_back(self, view: &web_sys::HtmlDivElement) {
+        let bottom = f64::from(view.scroll_top() + view.client_height());
+        let left = self.content() - bottom;
+        if (0.0..=AT_END).contains(&left) {
+            self.set_hold(Hold::End);
         }
     }
 
-    fn remember(self) {
-        let (Some(view), Some(column)) = (self.view.get_untracked(), self.column.get_untracked())
-        else {
+    fn follow(self, view: &web_sys::HtmlDivElement, smooth: bool) {
+        let end = (self.content() - f64::from(view.client_height())).max(0.0);
+        let top = f64::from(view.scroll_top());
+        let near = end > top && end - top < f64::from(view.client_height());
+        if !(smooth && near) || crate::ui::reduced_motion() {
+            self.move_to(view, end);
+        } else if !self.gliding.get_value() {
+            self.gliding.set_value(true);
+            self.fit(view, top);
+            request_animation_frame(move || self.glide());
+        }
+    }
+
+    fn glide(self) {
+        let going = self
+            .hold
+            .try_get_value()
+            .is_some_and(|hold| hold == Hold::End);
+        let view = self.view.try_get_untracked().flatten().filter(|_| going);
+        let Some(view) = view else {
+            self.gliding.try_set_value(false);
             return;
         };
+        let end = (self.content() - f64::from(view.client_height())).max(0.0);
+        let top = f64::from(view.scroll_top());
+        let step = ((end - top) * GLIDE).max(1.0);
+        if end - top <= 1.0 {
+            self.move_to(&view, end);
+            self.gliding.set_value(false);
+        } else {
+            self.move_to(&view, (top + step).min(end));
+            request_animation_frame(move || self.glide());
+        }
+    }
+
+    /// What is drawn, by name, from top to bottom.
+    pub fn parts(self) -> Vec<(String, web_sys::Element)> {
+        let Some(column) = self.column.try_get_untracked().flatten() else {
+            return Vec::new();
+        };
+        let rows = column.children();
+        (0..rows.length())
+            .filter_map(|at| rows.item(at))
+            .filter_map(|row| Some((row.get_attribute("data-part")?, row)))
+            .collect()
+    }
+
+    /// The names of the first and last parts in the view.
+    pub fn span(self) -> Option<(String, String)> {
+        let first = self.first_row()?;
+        let view = self.view.try_get_untracked().flatten()?;
+        let bottom = view.get_bounding_client_rect().bottom() - f64::from(self.covered());
+        let mut last = first.clone();
+        while let Some(next) = last.next_element_sibling() {
+            if next.get_bounding_client_rect().top() >= bottom {
+                break;
+            }
+            last = next;
+        }
+        // Not everything in the column is a part.
+        let first = named(first, |row| row.next_element_sibling());
+        let last = named(last, |row| row.previous_element_sibling())?;
+        Some((first.unwrap_or_else(|| last.clone()), last))
+    }
+
+    /// Free space at the left of the text.
+    pub fn gutter(self) -> f64 {
+        let text = || {
+            let column = self.column.try_get_untracked().flatten()?;
+            let style = window().get_computed_style(&column).ok()??;
+            let padding = style.get_property_value("padding-left").ok()?;
+            padding.strip_suffix("px")?.parse().ok()
+        };
+        text().unwrap_or(0.0)
+    }
+
+    /// The child of the column that carries this name.
+    fn part(self, name: &str) -> Option<web_sys::Element> {
+        let rows = self.column.get_untracked()?.children();
+        (0..rows.length())
+            .rev()
+            .filter_map(|at| rows.item(at))
+            .find(|row| row.get_attribute("data-part").as_deref() == Some(name))
+    }
+
+    /// The child of the column that holds an element.
+    fn part_of(self, element: &web_sys::Element) -> Option<web_sys::Element> {
+        let column: web_sys::Element = self.column.get_untracked()?.into();
+        let mut row = element.closest("[data-part]").ok()??;
+        // The parts of a subagent are inside those of the conversation.
+        while row.parent_element()? != column {
+            row = row.parent_element()?.closest("[data-part]").ok()??;
+        }
+        Some(row)
+    }
+
+    fn keep(self, row: web_sys::Element) {
+        if let Some(view) = self.view.get_untracked() {
+            let offset = row.get_bounding_client_rect().top() - top_of(&view);
+            self.line.set_value(Some((row, offset)));
+            self.save();
+        }
+    }
+
+    /// Holds the first row in the view.
+    fn remember(self) {
+        if let Some(row) = self.first_row() {
+            self.keep(row);
+        }
+    }
+
+    fn first_row(self) -> Option<web_sys::Element> {
+        let view = self.view.try_get_untracked().flatten()?;
+        let column = self.column.try_get_untracked().flatten()?;
         let top = top_of(&view);
         let rows = column.children();
         // Rows are in order from top to bottom: look for the first one that is not above.
@@ -153,17 +431,41 @@ impl Scroller {
                 high = middle;
             }
         }
-        let place = rows.item(low).map(|row| {
-            let offset = row.get_bounding_client_rect().top() - top;
-            (row, offset)
-        });
-        self.place.set_value(place);
+        rows.item(low)
+    }
+
+    /// For the next time this thread is opened.
+    fn save(self) {
+        let place = match self.hold.get_value() {
+            Hold::End | Hold::Sent => Some(Place::End),
+            Hold::Line => self.line.with_value(|line| {
+                let (row, offset) = line.as_ref()?;
+                let part = row.get_attribute("data-part")?;
+                Some(Place::At {
+                    part,
+                    offset: *offset,
+                })
+            }),
+        };
+        if let Some(place) = place {
+            self.memory.with_value(|memory| memory.set_place(place));
+        }
     }
 }
 
-/// How much is under the view.
-fn left_below(view: &web_sys::HtmlDivElement, top: f64) -> f64 {
-    f64::from(view.scroll_height() - view.client_height()) - top
+/// The name of a row, or of the closest one in a direction that has a name.
+fn named(
+    row: web_sys::Element,
+    next: impl Fn(&web_sys::Element) -> Option<web_sys::Element>,
+) -> Option<String> {
+    let mut row = Some(row);
+    while let Some(at) = row {
+        if let Some(name) = at.get_attribute("data-part") {
+            return Some(name);
+        }
+        row = next(&at);
+    }
+    None
 }
 
 fn top_of(view: &web_sys::HtmlDivElement) -> f64 {
@@ -177,15 +479,30 @@ mod tests {
     #[test]
     fn only_going_up_stops_following() {
         // The end moved away because rows grew.
-        assert!(follows(true, 500.0, 500.0, 900.0));
-        assert!(follows(true, 500.0, 499.5, 900.0));
-        assert!(!follows(true, 500.0, 480.0, 60.0));
+        assert_eq!(hold_after(Hold::End, 500.0, 500.0, 900.0), Hold::End);
+        assert_eq!(hold_after(Hold::End, 500.0, 499.5, 900.0), Hold::End);
+        assert_eq!(hold_after(Hold::End, 500.0, 480.0, 60.0), Hold::Line);
         // Going back down follows again at the end, not before.
-        assert!(!follows(false, 480.0, 500.0, 33.0));
-        assert!(follows(false, 480.0, 508.0, 32.0));
+        assert_eq!(hold_after(Hold::Line, 480.0, 500.0, 41.0), Hold::Line);
+        assert_eq!(hold_after(Hold::Line, 480.0, 508.0, 40.0), Hold::End);
         // A shorter conversation, moved up by the browser.
-        assert!(follows(true, 500.0, 100.0, 0.0));
+        assert_eq!(hold_after(Hold::End, 500.0, 100.0, 0.0), Hold::End);
         // Bouncing past the end on a phone.
-        assert!(follows(true, 500.0, 520.0, -20.0));
+        assert_eq!(hold_after(Hold::End, 500.0, 520.0, -20.0), Hold::End);
+    }
+
+    #[test]
+    fn scrolling_over_the_free_space_holds_the_line() {
+        assert_eq!(hold_after(Hold::Sent, 500.0, 450.0, -300.0), Hold::Line);
+        assert_eq!(hold_after(Hold::End, 500.0, 520.0, -41.0), Hold::Line);
+    }
+
+    #[test]
+    fn the_free_space_shrinks_as_the_answer_grows() {
+        assert_eq!(room_for(900.0, 600.0, 1000.0), 500.0);
+        assert_eq!(room_for(900.0, 600.0, 1499.0), 1.0);
+        assert_eq!(room_for(900.0, 600.0, 1500.0), 0.0);
+        assert_eq!(room_for(900.0, 600.0, 9000.0), 0.0);
+        assert_eq!(room_for(0.0, 600.0, 0.0), 600.0);
     }
 }

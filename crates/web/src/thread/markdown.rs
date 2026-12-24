@@ -1,21 +1,25 @@
-//! Markdown to elements. Styles: `styles/thread.css`.
+//! Markdown to elements. Styles: `styles/prose.css`.
 //!
 //! The text of an agent is never handed to the browser as HTML: it is parsed into data
 //! ([`ast`]), and each piece becomes an element here.
 
 pub mod ast;
+mod chip;
 pub mod links;
 mod split;
+mod table;
 
 use super::code::CodeBlock;
 use crate::app::use_app;
-use crate::panel::Surface;
-use ast::{Align, Block, Inline, ListItem, References, parse, plain};
+use crate::ui::{Glyph, Icon};
+use ast::{Block, Inline, ListItem, References, Tone, notes, parse, plain};
+use chip::file_chip;
 use leptos::prelude::*;
 use links::{FileRef, Piece, file_ref, pieces, safe_url};
 use rustycrew_proto::ThreadId;
 use split::Splitter;
 use std::sync::Arc;
+use table::table_view;
 
 /// Agent prose. Paths such as `src/a.rs:12` open the Files tab of the thread on screen.
 #[component]
@@ -47,6 +51,8 @@ pub fn Markdown(
     };
     // Now, so that the text has its height from the first layout on.
     untrack(|| refresh(streaming.get()));
+    // What comes from now on appears softly.
+    let known = slots.with_untracked(Vec::len);
     Effect::new(move |first: Option<()>| {
         let growing = streaming.get();
         if first.is_some() || growing {
@@ -58,10 +64,23 @@ pub fn Markdown(
     view! {
         <div class="prose" dir="auto" aria-busy=move || streaming.get().then_some("true")>
             <For each=move || slots.get() key=|slot| slot.at let:slot>
-                <TopBlock source=slot.source references place/>
+                <div class="prose-block" class:fresh={slot.at >= known}>
+                    <TopBlock source=slot.source references place/>
+                </div>
             </For>
         </div>
     }
+}
+
+/// What the reader sees of a message, without its marks.
+pub fn words(source: &str) -> String {
+    let mut splitter = Splitter::default();
+    splitter.update(source, false);
+    let blocks: Vec<Block> = splitter
+        .blocks()
+        .flat_map(|block| parse(block, splitter.references()))
+        .collect();
+    ast::words(&blocks)
 }
 
 /// Plain text whose addresses and paths can be followed.
@@ -184,7 +203,9 @@ fn block_view(block: Block, place: Place) -> AnyView {
             match level {
                 1 => view! { <h2>{children}</h2> }.into_any(),
                 2 => view! { <h3>{children}</h3> }.into_any(),
-                _ => view! { <h4>{children}</h4> }.into_any(),
+                3 => view! { <h4>{children}</h4> }.into_any(),
+                4 | 5 => view! { <h5>{children}</h5> }.into_any(),
+                _ => view! { <h6>{children}</h6> }.into_any(),
             }
         }
         Block::Quote(blocks) => {
@@ -201,35 +222,41 @@ fn block_view(block: Block, place: Place) -> AnyView {
             }
         }
         Block::Code { language, text } => view! { <CodeBlock language text=text/> }.into_any(),
-        Block::Table { aligns, head, rows } => {
-            let class = move |at: usize| match aligns.get(at) {
-                Some(Align::Center) => "center",
-                Some(Align::End) => "end",
-                _ => "",
-            };
-            let head = (0..)
-                .zip(head)
-                .map(|(at, cell)| view! { <th class=class(at)>{inlines(cell, place)}</th> })
-                .collect_view();
-            let rows = rows
-                .into_iter()
-                .map(|row| {
-                    let cells = (0..)
-                        .zip(row)
-                        .map(|(at, cell)| view! { <td class=class(at)>{inlines(cell, place)}</td> })
-                        .collect_view();
-                    view! { <tr>{cells}</tr> }
-                })
-                .collect_view();
+        Block::Table(table) => table_view(table, |cell| inlines(cell, place)),
+        Block::Alert { tone, blocks } => {
+            let (class, icon, label) = alert(tone);
             view! {
-                <div class="table" tabindex="0">
-                    <table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>
+                <div class=format!("alert {class}")>
+                    <p class="alert-label"><Glyph icon/>{label}</p>
+                    {blocks_view(blocks, place)}
                 </div>
             }
             .into_any()
         }
+        Block::Details { summary, blocks } => view! {
+            <details>
+                <summary><Glyph icon=Icon::ChevronRight/><span>{inlines(summary, place)}</span></summary>
+                <div class="details-body">{blocks_view(blocks, place)}</div>
+            </details>
+        }
+        .into_any(),
+        Block::Footnote { label, blocks } => view! {
+            <div class="footnote"><sup>{label}</sup><div>{blocks_view(blocks, place)}</div></div>
+        }
+        .into_any(),
         Block::Html(source) => view! { <p class="html">{source}</p> }.into_any(),
         Block::Rule => view! { <hr/> }.into_any(),
+    }
+}
+
+fn alert(tone: Tone) -> (&'static str, Icon, &'static str) {
+    match tone {
+        Tone::Note => ("alert-note", Icon::Info, "Note"),
+        Tone::Tip => ("alert-tip", Icon::Lightbulb, "Tip"),
+        Tone::Important => ("alert-important", Icon::MessageSquareText, "Important"),
+        Tone::Warning => ("alert-warning", Icon::TriangleAlert, "Warning"),
+        Tone::Caution => ("alert-caution", Icon::OctagonX, "Caution"),
+        Tone::Insight => ("alert-note", Icon::Star, "Insight"),
     }
 }
 
@@ -257,10 +284,20 @@ fn inlines(children: Vec<Inline>, place: Place) -> AnyView {
 
 fn inline_view(inline: Inline, place: Place) -> AnyView {
     match inline {
-        Inline::Text(text) => text_view(&text, place),
+        Inline::Text(text) => notes(&text)
+            .into_iter()
+            .map(|(is_note, part)| {
+                if is_note {
+                    view! { <sup class="note-ref">{part.to_owned()}</sup> }.into_any()
+                } else {
+                    text_view(part, place)
+                }
+            })
+            .collect_view()
+            .into_any(),
         Inline::Code(code) => match place.with_root(|root| file_ref(&code, root)).flatten() {
-            Some(file) => file_link(view! { <code>{code}</code> }.into_any(), file, place),
-            None => view! { <code>{code}</code> }.into_any(),
+            Some(file) => file_link(None, file, place),
+            None => code_view(code),
         },
         Inline::Emphasis(children) => view! { <em>{inlines(children, place)}</em> }.into_any(),
         Inline::Strong(children) => {
@@ -288,8 +325,8 @@ fn text_view(text: &str, place: Place) -> AnyView {
         .into_iter()
         .map(|piece| match piece {
             Piece::Text(text) => text.to_owned().into_any(),
-            Piece::Url(url) => web_link(url.to_owned().into_any(), url.to_owned()),
-            Piece::File(shown, file) => file_link(shown.to_owned().into_any(), file, place),
+            Piece::Url(url) => site_link(url.to_owned(), url.to_owned()),
+            Piece::File(_, file) => file_link(None, file, place),
         })
         .collect_view()
         .into_any()
@@ -299,11 +336,17 @@ fn text_view(text: &str, place: Place) -> AnyView {
 fn link_view(url: &str, children: Vec<Inline>, place: Place) -> AnyView {
     if let Some(url) = safe_url(url) {
         // The text may be a link of its own, which cannot nest.
-        return web_link(plain(&children).into_any(), url);
+        let text = plain(&children);
+        return site_link(text, url);
     }
     let path = crate::router::decode(url.strip_prefix("file://").unwrap_or(url));
     match place.with_root(|root| file_ref(&path, root)).flatten() {
-        Some(file) => file_link(plain(&children).into_any(), file, place),
+        Some(file) => {
+            let text = plain(&children);
+            // A path as its own text shows as any other file.
+            let named = text != path && text != url;
+            file_link(named.then_some(text), file, place)
+        }
         None => inlines(children, place),
     }
 }
@@ -315,26 +358,31 @@ pub fn web_link(children: AnyView, url: String) -> AnyView {
         .into_any()
 }
 
-fn file_link(children: AnyView, file: FileRef, place: Place) -> AnyView {
-    let app = use_app();
-    if place.thread.with_value(Option::is_none) {
-        return children;
-    }
-    let open = move |_| {
-        crate::panel::open(
-            app,
-            Surface::File {
-                path: file.path.clone(),
-                line: file.line,
-            },
-        )
+/// A link to a site, which the globe tells from a file.
+fn site_link(text: String, url: String) -> AnyView {
+    let shown = view! { <Glyph icon=Icon::Globe/>{text} }.into_any();
+    web_link(shown, url)
+}
+
+/// Inline code. Pressed twice, it is selected whole.
+fn code_view(code: String) -> AnyView {
+    let select = |event: web_sys::MouseEvent| {
+        let node = event
+            .current_target()
+            .and_then(|target| wasm_bindgen::JsCast::dyn_into::<web_sys::Node>(target).ok());
+        if let (Some(node), Ok(Some(selection))) = (node, window().get_selection()) {
+            let _ = selection.select_all_children(&node);
+        }
     };
-    view! {
-        <button type="button" class="file-link" data-tip="Open in Files" on:click=open>
-            {children}
-        </button>
+    view! { <code on:dblclick=select>{code}</code> }.into_any()
+}
+
+/// Without a `label`, the name of the file.
+fn file_link(label: Option<String>, file: FileRef, place: Place) -> AnyView {
+    match place.thread.get_value() {
+        Some((thread, root)) => file_chip(label, file, thread, root).into_any(),
+        None => label.unwrap_or(file.path).into_any(),
     }
-    .into_any()
 }
 
 #[cfg(test)]

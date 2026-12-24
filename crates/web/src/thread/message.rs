@@ -1,19 +1,31 @@
 //! What the user wrote: text, files and review comments. Styles: `styles/thread.css`.
 
 use super::chat::Chat;
+use super::code::CodeBlock;
+use super::copy::CopyButton;
+use super::images::{Picture, Pictures};
+use super::markdown::Linked;
+use super::turn::ask_revert;
+use crate::clock::Timestamp;
 use crate::composer::files::format_size;
 use crate::net::http::attachment_url;
-use crate::ui::{Dialog, Glyph, Icon, IconButton, copy};
+use crate::panel::FileIcon;
+use crate::state::thread::Row;
+use crate::ui::float::on_resize;
+use crate::ui::{Button, Glyph, Icon, Kind, Size};
+use leptos::html;
 use leptos::prelude::*;
-use rustycrew_proto::{Attachment, ReviewComment};
+use rustycrew_proto::{
+    Attachment, ItemBody, MessageState, OriginKind, ReviewComment, TurnId, TurnStatus,
+};
+use std::sync::Arc;
 
-/// Beyond either, a message is clipped until opened.
-const LONG_LINES: usize = 24;
-const LONG_CHARS: usize = 2_000;
-
-fn is_long(text: &str) -> bool {
-    text.lines().nth(LONG_LINES).is_some() || text.chars().nth(LONG_CHARS).is_some()
-}
+/// A message this tall is folded.
+const TALL: i32 = 352;
+/// Files shown before asking, when there are more than one over it.
+const FILES: usize = 3;
+/// Lines of a file shown with a comment.
+const EXCERPT: usize = 12;
 
 /// `src/a.rs:3` or `src/a.rs:3-9`.
 pub fn lines_of(comment: &ReviewComment) -> String {
@@ -27,128 +39,360 @@ pub fn lines_of(comment: &ReviewComment) -> String {
 
 /// A message of the user, in the conversation.
 #[component]
-pub fn Said(
-    /// Remembers whether a long message is open.
-    id: String,
-    text: String,
-    attachments: Vec<Attachment>,
-    comments: Vec<ReviewComment>,
-    /// It reached the agent while it was working.
-    steered: bool,
-) -> impl IntoView {
+pub fn Said(row: Arc<Row>) -> impl IntoView {
     let chat = Chat::expect();
-    let long = is_long(&text);
-    let fold = chat.fold(format!("said {id}"), !long);
-    let has_text = !text.trim().is_empty();
-    let copied = StoredValue::new(text.clone());
-    view! {
-        <article class="item said" aria-label="You">
-            {steered.then(|| view! { <p class="aside">"Sent while the agent was working"</p> })}
-            {has_text.then(|| view! {
-                <p class="said-text" class:clipped=move || !fold.open.get() dir="auto">
-                    <super::markdown::Linked text/>
-                </p>
-            })}
-            {long.then(|| view! {
-                <button type="button" class="more" aria-expanded=move || fold.expanded() on:click=move |_| fold.toggle()>
-                    {move || if fold.open.get() { "Show less" } else { "Show all" }}
-                </button>
-            })}
-            <Enclosed attachments comments/>
-            {has_text.then(|| view! {
-                <span class="said-copy">
-                    <IconButton
-                        icon=Icon::Copy label="Copy message"
-                        on:click=move |_| copy(chat.app, copied.get_value(), "Message")
-                    />
-                </span>
-            })}
-        </article>
+    let body = RwSignal::from(row.body.clone());
+    let at = row.created_at;
+    let key = StoredValue::new(row.id.to_string());
+    let turn = StoredValue::new(row.turn_id.clone());
+    move || {
+        let ItemBody::User {
+            text,
+            attachments,
+            comments,
+            state,
+        } = body.get()
+        else {
+            return None;
+        };
+        let (images, files): (Vec<_>, Vec<_>) =
+            attachments.into_iter().partition(Attachment::is_image);
+        let pictures: Vec<Picture> = images
+            .into_iter()
+            .map(|file| Picture {
+                url: attachment_url(&file.id),
+                name: file.name,
+            })
+            .collect();
+        let has_text = !text.trim().is_empty();
+        let has_bubble = has_text || !comments.is_empty();
+        let copied = StoredValue::new(text.clone());
+        let source = state
+            .is_steer()
+            .then_some(None)
+            .unwrap_or_else(|| source(chat, turn));
+        Some(view! {
+            <article class="said" aria-label="You">
+                {steer(state)}
+                {source.is_some().then(|| view! { <p class="said-by">"Sent by RustyCrew"</p> })}
+                {(!pictures.is_empty()).then(|| view! { <Pictures pictures/> })}
+                {(!files.is_empty()).then(|| view! { <Files files/> })}
+                {has_bubble.then(|| view! {
+                    <div class="bubble">
+                        <Folded key=key.get_value() source>
+                            <Lite text/>
+                            <Comments comments/>
+                        </Folded>
+                    </div>
+                })}
+                <footer class="said-actions">
+                    <Timestamp at/>
+                    {(state == MessageState::Sent).then(|| turn.get_value()).flatten().map(|turn| view! {
+                        <EditFromHere turn/>
+                    })}
+                    {has_text.then(|| view! {
+                        <CopyButton label="Copy message" text=move || copied.get_value()/>
+                    })}
+                </footer>
+            </article>
+        })
     }
 }
 
-/// The files and comments that came with a message.
+/// Who wrote the first message of a thread that the user did not start by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Agent,
+    Automation,
+}
+
+fn source(chat: Chat, turn: StoredValue<Option<TurnId>>) -> Option<Source> {
+    let kind = chat
+        .thread
+        .with_untracked(|thread| thread.as_ref()?.origin.as_ref().map(|origin| origin.kind))?;
+    let first = chat.turns.with_untracked(|turns| {
+        let turn = turns
+            .iter()
+            .find(|known| turn.with_value(|turn| turn.as_ref() == Some(&known.id)));
+        turn.is_some_and(|turn| turn.ordinal <= 1)
+    });
+    match kind {
+        OriginKind::Delegate if first => Some(Source::Agent),
+        OriginKind::Schedule if first => Some(Source::Automation),
+        _ => None,
+    }
+}
+
+/// How a message sent while the agent worked fared.
+fn steer(state: MessageState) -> Option<impl IntoView> {
+    let (text, tip) = match state {
+        MessageState::Sent => return None,
+        MessageState::Read => ("Steer", "Steered the active turn"),
+        MessageState::Pending => (
+            "Steer · waiting to be read",
+            "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+        ),
+        MessageState::Cancelled => (
+            "Steer · Cancelled",
+            "The turn ended before the agent read this",
+        ),
+    };
+    Some(view! {
+        <p class="steer" data-tip=tip><Glyph icon=Icon::CornerUpRight/>{text}</p>
+    })
+}
+
 #[component]
-pub fn Enclosed(attachments: Vec<Attachment>, comments: Vec<ReviewComment>) -> impl IntoView {
+fn EditFromHere(turn: TurnId) -> impl IntoView {
     let chat = Chat::expect();
-    let has_files = !attachments.is_empty();
-    let files = attachments
+    let turn = StoredValue::new(turn);
+    let busy = Memo::new(move |_| {
+        let running = chat
+            .turns
+            .with(|turns| turns.iter().any(|turn| turn.status == TurnStatus::Running));
+        running || chat.rewinding.get() || chat.status().is_busy()
+    });
+    view! {
+        <Show when=move || chat.can_act()>
+            <Button
+                kind=Kind::GhostMuted size=Size::Xs icon=Icon::Pencil disabled=busy
+                on:click=move |_| ask_revert(chat, turn.get_value())
+            >
+                "Edit from here"
+            </Button>
+        </Show>
+    }
+}
+
+/// The content of a bubble: cut when it is tall, or behind one line when a program wrote it.
+#[component]
+fn Folded(key: String, source: Option<Source>, children: Children) -> impl IntoView {
+    let chat = Chat::expect();
+    let content = NodeRef::<html::Div>::new();
+    let tall = RwSignal::new(false);
+    on_resize(content, move || {
+        if let Some(content) = content.try_get_untracked().flatten() {
+            let now = content.offset_height() >= TALL;
+            if tall.try_get_untracked().is_some_and(|before| before != now) {
+                tall.set(now);
+            }
+        }
+    });
+    let opened = chat.fold(&format!("said {key}"), false);
+    let shown = chat.fold(&format!("source {key}"), source.is_none());
+    let cut = Memo::new(move |_| tall.get() && !opened.open.get());
+    let head = source.map(|source| {
+        let (icon, label) = match source {
+            Source::Agent => (Icon::MessagesSquare, "Another thread"),
+            Source::Automation => (Icon::CalendarClock, "Automation"),
+        };
+        view! {
+            <button
+                type="button" class="said-source"
+                aria-expanded=move || shown.expanded() on:click=move |_| shown.toggle()
+            >
+                <Glyph icon/><span>{label}</span>
+                <span class="chevron" class:open=move || shown.open.get()><Glyph icon=Icon::ChevronDown/></span>
+            </button>
+        }
+    });
+    view! {
+        {head}
+        <div class="said-body" class:cut=cut hidden=move || !shown.open.get()>
+            <div node_ref=content>{children()}</div>
+        </div>
+        <Show when=move || tall.get() && shown.open.get()>
+            <Button
+                kind=Kind::GhostMuted size=Size::Xs
+                attr:aria-expanded=move || opened.expanded()
+                on:click=move |_| opened.toggle()
+            >
+                {move || if opened.open.get() { "Show less" } else { "Show full message" }}
+            </Button>
+        </Show>
+    }
+}
+
+/// A part of a message. What the user typed is shown as typed: only code and addresses
+/// stand out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece<'a> {
+    Text(&'a str),
+    Code(&'a str),
+    Block { language: &'a str, text: &'a str },
+}
+
+fn pieces(text: &str) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some((before, language, inside, after)) = next_fence(rest) {
+        spans(before.trim_end_matches('\n'), &mut out);
+        out.push(Piece::Block {
+            language,
+            text: inside,
+        });
+        rest = after;
+    }
+    spans(rest.trim_end(), &mut out);
+    out
+}
+
+/// The text before a fence, its language, its content, and what follows it.
+fn next_fence(text: &str) -> Option<(&str, &str, &str, &str)> {
+    let start = if text.starts_with("```") {
+        0
+    } else {
+        text.find("\n```")? + 1
+    };
+    let (language, inside) = text[start + 3..].split_once('\n')?;
+    let (content, after) = if let Some(after) = inside.strip_prefix("```") {
+        ("", after)
+    } else {
+        let end = inside.find("\n```")?;
+        (&inside[..end], &inside[end + 4..])
+    };
+    let after = after.strip_prefix('\n').unwrap_or(after);
+    Some((&text[..start], language.trim(), content, after))
+}
+
+/// Text with `code` in it. A mark without its pair is text.
+fn spans<'a>(text: &'a str, out: &mut Vec<Piece<'a>>) {
+    let mut rest = text;
+    while let Some(start) = rest.find('`') {
+        let inside = &rest[start + 1..];
+        let end = inside
+            .find(['`', '\n'])
+            .filter(|end| *end > 0 && inside[*end..].starts_with('`'));
+        let Some(end) = end else {
+            let (before, after) = rest.split_at(start + 1);
+            // Runs of marks are read one by one.
+            if after.is_empty() {
+                break;
+            }
+            push_text(before, out);
+            rest = after;
+            continue;
+        };
+        push_text(&rest[..start], out);
+        out.push(Piece::Code(&inside[..end]));
+        rest = &inside[end + 1..];
+    }
+    push_text(rest, out);
+}
+
+fn push_text<'a>(text: &'a str, out: &mut Vec<Piece<'a>>) {
+    if !text.is_empty() {
+        out.push(Piece::Text(text));
+    }
+}
+
+#[component]
+pub fn Lite(text: String) -> impl IntoView {
+    let shown = pieces(&text)
         .into_iter()
-        .map(|file| view! { <File file/> })
+        .map(|piece| match piece {
+            Piece::Text(text) => view! { <Linked text=text.to_owned()/> }.into_any(),
+            Piece::Code(code) => view! { <code>{code.to_owned()}</code> }.into_any(),
+            Piece::Block { language, text } => {
+                view! { <CodeBlock language=language.to_owned() text=text.to_owned()/> }.into_any()
+            }
+        })
         .collect_view();
-    let comments = comments
+    view! { <div class="said-text" dir="auto">{shown}</div> }
+}
+
+/// The comments on lines that came with a message.
+#[component]
+fn Comments(comments: Vec<ReviewComment>) -> impl IntoView {
+    let chat = Chat::expect();
+    comments
         .into_iter()
         .map(|comment| {
             let place = lines_of(&comment);
-            let path = comment.path.clone();
-            let open = move |_| chat.open_file(&path, Some(comment.start_line));
+            let (path, start) = (comment.path.clone(), comment.start_line);
+            let open = move |_| chat.open_file(&path, Some(start));
+            let lines = (start..)
+                .zip(comment.excerpt.lines().take(EXCERPT))
+                .map(|(number, line)| {
+                    view! { <span class="line-number">{number}</span><code>{line.to_owned()}</code> }
+                })
+                .collect_view();
             view! {
                 <blockquote class="remark">
-                    {if chat.app.shell.full_access() {
-                        view! { <button type="button" class="file-link mono" on:click=open>{place}</button> }.into_any()
+                    {if untrack(|| chat.app.shell.full_access()) {
+                        view! {
+                            <button type="button" class="remark-place" on:click=open>
+                                <FileIcon path=&comment.path/>{place}
+                            </button>
+                        }.into_any()
                     } else {
-                        view! { <span class="mono">{place}</span> }.into_any()
+                        view! { <span class="remark-place">{place}</span> }.into_any()
                     }}
-                    {(!comment.excerpt.is_empty()).then(|| view! { <pre>{comment.excerpt}</pre> })}
+                    {(!comment.excerpt.is_empty()).then(|| view! { <div class="remark-lines" dir="ltr">{lines}</div> })}
                     <p dir="auto">{comment.text}</p>
                 </blockquote>
             }
         })
-        .collect_view();
-    view! {
-        {has_files.then(|| view! { <ul class="enclosed">{files}</ul> })}
-        {comments}
+        .collect_view()
+}
+
+/// `PDF` for `report.pdf`.
+fn extension(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((before, end)) if !before.is_empty() && (1..=5).contains(&end.chars().count()) => {
+            end.to_uppercase()
+        }
+        _ => "FILE".to_owned(),
     }
 }
 
 #[component]
-fn File(file: Attachment) -> impl IntoView {
-    let url = attachment_url(&file.id);
-    let name = file.name.clone();
-    if !file.is_image() {
-        let saved_as = name.clone();
-        return view! {
-            <li>
-                <a class="enclosed-file" href=url download=saved_as>
-                    <Glyph icon=Icon::File/>
-                    <span class="enclosed-name">{name}</span>
-                    <small>{format_size(file.size)}</small>
-                </a>
-            </li>
-        }
-        .into_any();
-    }
-    let open = RwSignal::new(false);
-    let large = StoredValue::new(url.clone());
-    let title = StoredValue::new(name.clone());
-    let label = format!("Show {name}");
+fn Files(files: Vec<Attachment>) -> impl IntoView {
+    // One more file is shown rather than announced.
+    let hidden = if files.len() > FILES + 1 {
+        files.len() - FILES
+    } else {
+        0
+    };
+    let all = RwSignal::new(hidden == 0);
+    let files = StoredValue::new(files);
+    let shown = move || {
+        let count = if all.get() { usize::MAX } else { FILES };
+        files.with_value(|files| {
+            files
+                .iter()
+                .take(count)
+                .map(|file| {
+                    let about = format!("{} · {}", extension(&file.name), format_size(file.size));
+                    view! {
+                        <li>
+                            <a class="file-card" href=attachment_url(&file.id) download=file.name.clone()>
+                                <span class="file-card-icon"><FileIcon path=&file.name/></span>
+                                <span class="file-card-text">
+                                    <span class="truncate">{file.name.clone()}</span>
+                                    <small>{about}</small>
+                                </span>
+                                <Glyph icon=Icon::Download/>
+                            </a>
+                        </li>
+                    }
+                })
+                .collect_view()
+        })
+    };
     view! {
-        <li>
-            <button type="button" class="enclosed-image" aria-label=label on:click=move |_| open.set(true)>
-                <img src=url alt=name loading="lazy"/>
-            </button>
-            {move || open.get().then(|| view! {
-                <Dialog title=title.get_value() size="large" on_close=move |()| open.set(false)>
-                    <img class="enclosed-large" src=large.get_value() alt=title.get_value()/>
-                </Dialog>
-            })}
-        </li>
+        <ul class="file-cards">{shown}</ul>
+        <Show when=move || !all.get()>
+            <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| all.set(true)>
+                {format!("Show {hidden} more")}
+            </Button>
+        </Show>
     }
-    .into_any()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn long_messages_are_clipped() {
-        assert!(!is_long(""));
-        assert!(!is_long(&"é".repeat(LONG_CHARS)));
-        assert!(is_long(&"é".repeat(LONG_CHARS + 1)));
-        assert!(!is_long(&"a\n".repeat(LONG_LINES)));
-        assert!(is_long(&"a\n".repeat(LONG_LINES + 1)));
-    }
 
     #[test]
     fn comments_name_their_lines() {
@@ -162,5 +406,56 @@ mod tests {
         assert_eq!(lines_of(&comment), "src/é.rs:3");
         comment.end_line = 9;
         assert_eq!(lines_of(&comment), "src/é.rs:3-9");
+    }
+
+    #[test]
+    fn only_code_stands_out() {
+        use Piece::*;
+        for (text, expected) in [
+            ("", vec![]),
+            ("# é\n- *a*", vec![Text("# é\n- *a*")]),
+            ("a `é` b", vec![Text("a "), Code("é"), Text(" b")]),
+            ("a ` b", vec![Text("a `"), Text(" b")]),
+            ("`a\nb`", vec![Text("`"), Text("a\nb`")]),
+            (
+                "x\n```rs\nfn é\n\ny\n```\nz",
+                vec![
+                    Text("x"),
+                    Block {
+                        language: "rs",
+                        text: "fn é\n\ny",
+                    },
+                    Text("z"),
+                ],
+            ),
+            (
+                "```\n```",
+                vec![Block {
+                    language: "",
+                    text: "",
+                }],
+            ),
+        ] {
+            assert_eq!(pieces(text), expected, "{text}");
+        }
+        // An unfinished fence is text.
+        let text: String = pieces("```rs\nfn")
+            .into_iter()
+            .map(|piece| match piece {
+                Text(text) => text,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(text, "```rs\nfn");
+    }
+
+    #[test]
+    fn files_show_their_type() {
+        assert_eq!(extension("a.b.pdf"), "PDF");
+        assert_eq!(extension(".env"), "FILE");
+        assert_eq!(extension("Makefile"), "FILE");
+        assert_eq!(extension("a.é"), "É");
+        assert_eq!(extension("a.averylongend"), "FILE");
+        assert_eq!(extension("a."), "FILE");
     }
 }

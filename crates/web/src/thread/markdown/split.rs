@@ -1,8 +1,8 @@
 //! Cuts a growing text into its top-level blocks, so that only the last one is read
 //! again while an agent writes.
 
-use super::ast::{References, options};
-use pulldown_cmark::{Event, Parser};
+use super::ast::{References, details_balance, opens_details, options};
+use pulldown_cmark::{Event, Parser, Tag};
 use std::ops::Range;
 
 /// Follows one text.
@@ -49,6 +49,8 @@ impl Splitter {
             self.references.entry(label.to_lowercase()).or_insert(url);
         }
         let mut depth = 0_usize;
+        // How many `<details>` are open: what they hold is one block.
+        let mut open = 0;
         for (event, range) in parser.into_offset_iter() {
             let starts = depth == 0;
             match event {
@@ -59,11 +61,24 @@ impl Splitter {
                 }
                 _ => {}
             }
-            if starts {
-                // The indentation is part of the block's meaning.
-                let line = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
-                self.blocks.push(offset + line..offset + range.end);
+            if !starts {
+                continue;
             }
+            let html = matches!(event, Event::Start(Tag::HtmlBlock));
+            let balance = if html && (open > 0 || opens_details(&text[range.clone()])) {
+                details_balance(&text[range.clone()])
+            } else {
+                0
+            };
+            match self.blocks.last_mut() {
+                Some(last) if open > 0 => last.end = offset + range.end,
+                _ => {
+                    // The indentation is part of the block's meaning.
+                    let line = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+                    self.blocks.push(offset + line..offset + range.end);
+                }
+            }
+            open = (open + balance).max(0);
         }
     }
 
@@ -93,7 +108,7 @@ mod tests {
         splitter.blocks().map(str::to_owned).collect()
     }
 
-    const SAMPLE: &str = "Été 🦀\nsuite\n\n# Titre\n\n  - a\n\n    b\n  - c\n    1. d\n\n```rs\nfn a() {}\n\n\nfn b() {}\n```\n\n| a | b |\n|---|---|\n| 1 | é |\n\n    code\n\n> q\nlazy\n\n---\n<div>\nx\n</div>\n\nSetext\n===\n\nfin **gras**";
+    const SAMPLE: &str = "Été 🦀\nsuite\n\n# Titre\n\n  - a\n\n    b\n  - c\n    1. d\n\n```rs\nfn a() {}\n\n\nfn b() {}\n```\n\n| a | b |\n|---|---|\n| 1 | é |\n\n    code\n\n> q\nlazy\n\n---\n<div>\nx\n</div>\n\n<details>\n<summary>S **é**</summary>\n\n- a\n\nb\n\n</details>\n\n> [!NOTE]\n> n[^1]\n\n[^1]: note\n\nSetext\n===\n\nfin **gras**";
 
     #[test]
     fn blocks_are_cut_at_the_top_level() {

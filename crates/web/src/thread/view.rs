@@ -2,16 +2,16 @@
 
 use super::chat::Chat;
 use super::header::Header;
-use super::queue::Queue;
-use super::request::Requests;
 use super::timeline::Timeline;
 use crate::app::use_app;
 use crate::state::thread::Phase;
-use crate::ui::Button;
+use crate::ui::float::on_resize;
+use crate::ui::{Button, Glyph, Icon};
+use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::ThreadId;
 
-/// Header, timeline, pending requests, queue and composer.
+/// The header, then the conversation, which scrolls under the message field.
 #[component]
 pub fn ThreadView(
     /// A new instance is mounted for each thread.
@@ -23,41 +23,56 @@ pub fn ThreadView(
     let chat = Chat::provide(state.clone());
     // Deleted from another place while it is open here.
     let gone = Memo::new(move |_| chat.thread.with(Option::is_none));
+    let foot = NodeRef::<html::Div>::new();
+    let height = RwSignal::new(0);
+    on_resize(foot, move || {
+        if let Some(foot) = foot.try_get_untracked().flatten() {
+            height.try_set(foot.offset_height());
+        }
+    });
+    let content = move || match phase.get() {
+        Phase::Loading => view! { <Loading/> }.into_any(),
+        Phase::Failed(error) => view! {
+            <div class="empty" role="alert">
+                <h2>"Could not load this thread"</h2>
+                <p>{error.message}</p>
+                <Button on:click=move |_| app.open.retry(&chat.state())>"Try again"</Button>
+            </div>
+        }
+        .into_any(),
+        Phase::Ready if gone.get() => view! {
+            <div class="empty">
+                <h2>"This thread was deleted"</h2>
+                <p>"Pick another one, or start a new one."</p>
+                <a class="button button-outline" href="/">"New thread"</a>
+            </div>
+        }
+        .into_any(),
+        Phase::Ready => view! { <Timeline/> }.into_any(),
+    };
+    let dropping = RwSignal::from(crate::composer::dropping());
     view! {
         <Header/>
-        {move || match phase.get() {
-            Phase::Loading => view! {
-                <div class="conversation"><Loading/></div>
-            }.into_any(),
-            Phase::Failed(error) => view! {
-                <div class="conversation">
-                    <div class="empty">
-                        <p>{error.message}</p>
-                        <Button on:click=move |_| app.open.retry(&chat.state())>"Try again"</Button>
-                    </div>
+        <div class="conversation" style=move || format!("--foot-height: {}px", height.get())>
+            {content}
+            <div class="conversation-foot" node_ref=foot>
+                <crate::composer::Composer state/>
+            </div>
+            <Show when=move || dropping.get()>
+                <div class="conversation-drop" aria-hidden="true">
+                    <span><Glyph icon=Icon::Paperclip/>"Drop files to attach"</span>
                 </div>
-            }.into_any(),
-            Phase::Ready if gone.get() => view! {
-                <div class="conversation">
-                    <div class="empty">
-                        <p>"This thread was deleted."</p>
-                        <a class="button" href="/">"Start a new thread"</a>
-                    </div>
-                </div>
-            }.into_any(),
-            Phase::Ready => view! {
-                <div class="conversation">
-                    <Timeline/>
-                    <div class="dock lane"><Requests/><Queue/></div>
-                </div>
-            }.into_any(),
-        }}
-        <crate::composer::Composer state/>
+            </Show>
+        </div>
     }
 }
 
 /// Appears after a moment only, so that a quick answer does not flash.
 #[component]
 fn Loading() -> impl IntoView {
-    view! { <p class="timeline-empty loading lane" role="status">"Loading the conversation"</p> }
+    view! {
+        <p class="timeline-loading lane" role="status">
+            <Glyph icon=Icon::RefreshCw/>"Loading messages..."
+        </p>
+    }
 }

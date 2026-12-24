@@ -7,7 +7,9 @@ use leptos::prelude::*;
 use rustycrew_proto::rpc::{ItemsBefore, ThreadSubscribe, ThreadUnsubscribe};
 use rustycrew_proto::*;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Conversations kept up to date after their view closed, so going back is instant.
 const KEEP_CLOSED: usize = 4;
@@ -21,11 +23,74 @@ struct Entry {
 /// Least recently opened first.
 type Entries = Vec<Entry>;
 
+/// Where the reader left a conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    End,
+    /// The top of this part of the conversation was that far under the top of the view.
+    At {
+        part: String,
+        offset: f64,
+    },
+}
+
+/// What the reader opened, closed and scrolled in a thread. It lasts as long as the page,
+/// for every thread, even those no longer kept up to date.
+#[derive(Clone, Default)]
+pub struct Memory {
+    /// Turns folded or unfolded by hand: these change which rows there are.
+    pub turns: ArcRwSignal<HashMap<String, bool>>,
+    /// Everything else that opens, by key. `None` until the reader decides.
+    folds: Arc<Mutex<HashMap<String, ArcRwSignal<Option<bool>>>>>,
+    place: Arc<Mutex<Option<Place>>>,
+    /// Scroll positions of the boxes inside the conversation, by key.
+    scrolls: Arc<Mutex<HashMap<String, i32>>>,
+    /// When the agent was last asked to stop.
+    pub stopped_at: ArcRwSignal<Option<Millis>>,
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Memory {
+    pub fn fold(&self, key: String) -> ArcRwSignal<Option<bool>> {
+        lock(&self.folds).entry(key).or_default().clone()
+    }
+
+    /// `None` the first time a thread is opened.
+    pub fn place(&self) -> Option<Place> {
+        lock(&self.place).clone()
+    }
+
+    pub fn set_place(&self, place: Place) {
+        *lock(&self.place) = Some(place);
+    }
+
+    pub fn scroll(&self, key: &str) -> Option<i32> {
+        lock(&self.scrolls).get(key).copied()
+    }
+
+    /// `None` for a box left at its end.
+    pub fn set_scroll(&self, key: &str, top: Option<i32>) {
+        let mut scrolls = lock(&self.scrolls);
+        match top {
+            Some(top) => {
+                scrolls.insert(key.to_owned(), top);
+            }
+            None => {
+                scrolls.remove(key);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct OpenThreads {
     net: Net,
     shell: Shell,
     entries: StoredValue<Rc<RefCell<Entries>>, LocalStorage>,
+    memories: StoredValue<HashMap<ThreadId, Memory>>,
 }
 
 /// Removes and returns the closed entries beyond the `keep` most recent ones.
@@ -50,7 +115,15 @@ impl OpenThreads {
             net,
             shell,
             entries: StoredValue::new_local(Rc::default()),
+            memories: StoredValue::default(),
         }
+    }
+
+    /// What the reader did in a thread since the page was loaded.
+    pub fn memory(&self, id: &ThreadId) -> Memory {
+        self.memories
+            .try_update_value(|memories| memories.entry(id.clone()).or_default().clone())
+            .unwrap_or_default()
     }
 
     fn entries(&self) -> Rc<RefCell<Entries>> {
@@ -195,6 +268,26 @@ impl OpenThreads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memory_is_shared_by_its_clones() {
+        let memory = Memory::default();
+        let same = memory.clone();
+        assert_eq!(same.place(), None);
+        let place = Place::At {
+            part: "é".into(),
+            offset: -3.5,
+        };
+        memory.set_place(place.clone());
+        assert_eq!(same.place(), Some(place));
+        memory.fold("a".into()).set(Some(true));
+        assert_eq!(same.fold("a".into()).get_untracked(), Some(true));
+        assert_eq!(same.fold("b".into()).get_untracked(), None);
+        memory.set_scroll("box", Some(12));
+        assert_eq!(same.scroll("box"), Some(12));
+        memory.set_scroll("box", None);
+        assert_eq!(same.scroll("box"), None);
+    }
 
     fn entries(list: &[(&str, usize)]) -> Entries {
         list.iter()

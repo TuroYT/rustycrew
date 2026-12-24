@@ -1,110 +1,198 @@
 //! What every part of an open conversation can reach.
 
-use super::groups::Part;
+use super::arrange::{Head, Part};
 use super::scroll::Scroller;
 use crate::app::{App, use_app};
 use crate::panel::Surface;
+use crate::state::open::Memory;
+use crate::state::put;
 use crate::state::thread::{Row, ThreadState};
 use leptos::prelude::*;
 use rustycrew_proto::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A piece of the conversation as displayed.
+type Rows = ArcRwSignal<Vec<Arc<Row>>>;
+
+/// A piece of the conversation as displayed. What changes in it while it is on screen is in
+/// signals: the list only changes when pieces come and go.
 #[derive(Clone, Debug)]
-pub enum Block {
+pub enum Shown {
     Row(Arc<Row>),
     Work {
-        /// Its first row.
-        id: ItemId,
-        ordinal: i64,
-        rows: ArcRwSignal<Vec<Arc<Row>>>,
+        rows: Rows,
+        live: ArcRwSignal<bool>,
     },
-    TurnEnd {
+    Agents(Rows),
+    Head(ArcRwSignal<Head>),
+    Thinking(ArcRwSignal<usize>),
+    Failure(TurnId),
+    Footer {
         turn: TurnId,
-        ordinal: i64,
+        reply: Option<Arc<Row>>,
+        apart: bool,
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Key {
-    Row(ItemId, i64),
-    Work(ItemId, i64),
-    TurnEnd(TurnId),
+#[derive(Clone, Debug)]
+pub struct Block {
+    /// Names it for as long as it is there, across openings of the thread too.
+    pub key: String,
+    /// Never lower than that of the block before.
+    pub ordinal: i64,
+    pub shown: Shown,
+}
+
+/// The name of the block of a row, when it has one of its own.
+pub fn row_key(row: &Row) -> String {
+    format!("row {} {}", row.id, row.ordinal)
 }
 
 impl Block {
-    pub fn key(&self) -> Key {
-        match self {
-            Self::Row(row) => Key::Row(row.id.clone(), row.ordinal),
-            Self::Work { id, ordinal, .. } => Key::Work(id.clone(), *ordinal),
-            Self::TurnEnd { turn, .. } => Key::TurnEnd(turn.clone()),
-        }
-    }
-
-    pub fn ordinal(&self) -> i64 {
-        match self {
-            Self::Row(row) => row.ordinal,
-            Self::Work { ordinal, .. } | Self::TurnEnd { ordinal, .. } => *ordinal,
+    /// The class that tells the space under it.
+    pub fn class(&self) -> &'static str {
+        match &self.shown {
+            Shown::Row(row) => row.body.with_untracked(|body| match body {
+                ItemBody::User { .. } => "part part-said",
+                ItemBody::Assistant { .. } => "part part-answer",
+                ItemBody::Todo { .. } => "part part-work",
+                ItemBody::Plan { .. } => "part part-plan",
+                _ => "part part-event",
+            }),
+            Shown::Work { .. } | Shown::Agents(_) => "part part-work",
+            Shown::Head(_) => "part part-head",
+            Shown::Thinking(_) => "part part-work part-thinking",
+            Shown::Failure(_) => "part part-event",
+            Shown::Footer { .. } => "part part-footer",
         }
     }
 }
 
-/// Turns positions into blocks. Groups already on screen keep their signal, so that a new
+/// Turns positions into blocks. Those already on screen keep their signals, so that a new
 /// call adds a line instead of drawing the group again.
 pub fn blocks(parts: Vec<Part>, rows: &[Arc<Row>], before: &[Block]) -> Vec<Block> {
-    let known: HashMap<Key, &ArcRwSignal<Vec<Arc<Row>>>> = before
+    let known: HashMap<&str, &Shown> = before
         .iter()
-        .filter_map(|block| match block {
-            Block::Work { rows, .. } => Some((block.key(), rows)),
-            _ => None,
-        })
+        .map(|block| (block.key.as_str(), &block.shown))
         .collect();
-    let mut ordinal = i64::MIN;
+    let group =
+        |at: Vec<usize>| -> Vec<Arc<Row>> { at.iter().map(|at| rows[*at].clone()).collect() };
+    let mut last = i64::MIN;
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
-        let block = match part {
-            Part::Row(at) => Block::Row(rows[at].clone()),
-            Part::TurnEnd(turn) => Block::TurnEnd { turn, ordinal },
-            Part::Work(group) => {
-                let group: Vec<Arc<Row>> = group.into_iter().map(|at| rows[at].clone()).collect();
-                let Some(first) = group.first() else { continue };
-                let (id, ordinal) = (first.id.clone(), first.ordinal);
-                let shown = known.get(&Key::Work(id.clone(), ordinal));
-                let rows = match shown {
-                    Some(&shown) => {
-                        let same = shown.with_untracked(|shown| {
-                            shown.len() == group.len()
-                                && shown.iter().zip(&group).all(|(a, b)| Arc::ptr_eq(a, b))
-                        });
-                        if !same {
-                            shown.set(group);
+        let mut place = |rows: &[Arc<Row>]| {
+            let first = rows.first().map_or(last, |row| row.ordinal);
+            last = last.max(first);
+            last
+        };
+        let named = |what: &str, rows: &[Arc<Row>]| {
+            rows.first().map_or_else(
+                || what.to_owned(),
+                |row| format!("{what} {} {}", row.id, row.ordinal),
+            )
+        };
+        let (key, ordinal, shown) = match part {
+            Part::Row(at) => {
+                let row = &rows[at..=at];
+                (row_key(&row[0]), place(row), Shown::Row(row[0].clone()))
+            }
+            Part::Work { rows: at, live } => {
+                let rows = group(at);
+                let (key, ordinal) = (named("work", &rows), place(&rows));
+                let shown = match known.get(key.as_str()) {
+                    Some(Shown::Work {
+                        rows: shown,
+                        live: was,
+                    }) => {
+                        replace(shown, rows);
+                        put(was, live);
+                        Shown::Work {
+                            rows: shown.clone(),
+                            live: was.clone(),
                         }
-                        shown.clone()
                     }
-                    None => ArcRwSignal::new(group),
+                    _ => Shown::Work {
+                        rows: ArcRwSignal::new(rows),
+                        live: ArcRwSignal::new(live),
+                    },
                 };
-                Block::Work { id, ordinal, rows }
+                (key, ordinal, shown)
+            }
+            Part::Agents(at) => {
+                let rows = group(at);
+                let (key, ordinal) = (named("agents", &rows), place(&rows));
+                let shown = match known.get(key.as_str()) {
+                    Some(Shown::Agents(shown)) => {
+                        replace(shown, rows);
+                        Shown::Agents(shown.clone())
+                    }
+                    _ => Shown::Agents(ArcRwSignal::new(rows)),
+                };
+                (key, ordinal, shown)
+            }
+            Part::Head(head) => {
+                let key = head.key.clone();
+                let shown = match known.get(key.as_str()) {
+                    Some(Shown::Head(shown)) => {
+                        put(shown, head);
+                        Shown::Head(shown.clone())
+                    }
+                    _ => Shown::Head(ArcRwSignal::new(head)),
+                };
+                (key, place(&[]), shown)
+            }
+            Part::Thinking(agents) => {
+                let shown = match known.get("thinking") {
+                    Some(Shown::Thinking(shown)) => {
+                        put(shown, agents);
+                        Shown::Thinking(shown.clone())
+                    }
+                    _ => Shown::Thinking(ArcRwSignal::new(agents)),
+                };
+                ("thinking".to_owned(), place(&[]), shown)
+            }
+            Part::Failure(turn) => (format!("failure {turn}"), place(&[]), Shown::Failure(turn)),
+            Part::Footer { turn, reply, apart } => {
+                let reply = reply.map(|at| rows[at].clone());
+                let of = reply.as_ref().map(|row| row.id.to_string());
+                let key = format!("footer {turn} {} {apart}", of.unwrap_or_default());
+                (key, place(&[]), Shown::Footer { turn, reply, apart })
             }
         };
-        ordinal = ordinal.max(block.ordinal());
-        out.push(block);
+        out.push(Block {
+            key,
+            ordinal,
+            shown,
+        });
     }
     out
 }
 
-/// Whether something is unfolded: `None` until the reader decides.
-type Fold = ArcRwSignal<Option<bool>>;
+/// Writes the rows of a group, unless they are the same.
+fn replace(shown: &Rows, rows: Vec<Arc<Row>>) {
+    let same = shown.with_untracked(|shown| {
+        shown.len() == rows.len() && shown.iter().zip(&rows).all(|(a, b)| Arc::ptr_eq(a, b))
+    });
+    if !same {
+        shown.set(rows);
+    }
+}
+
+pub fn same_blocks(a: &[Block], b: &[Block]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.key == b.key)
+}
 
 #[derive(Clone, Copy)]
 pub struct Chat {
     pub app: App,
     state: StoredValue<ThreadState>,
+    memory: StoredValue<Memory>,
     pub thread: Memo<Option<Thread>>,
     pub turns: RwSignal<Vec<Turn>>,
     pub scroller: Scroller,
-    folds: StoredValue<HashMap<String, Fold>>,
     children: StoredValue<HashMap<ItemId, ArcRwSignal<Vec<Block>>>>,
+    /// Going back to before a message: nothing else may start meanwhile.
+    pub rewinding: RwSignal<bool>,
 }
 
 impl Chat {
@@ -112,14 +200,16 @@ impl Chat {
     pub fn provide(state: ThreadState) -> Self {
         let app = use_app();
         let id = state.id.clone();
+        let memory = app.open.memory(&id);
         let chat = Self {
             app,
             thread: Memo::new(move |_| app.shell.thread(&id)),
             turns: RwSignal::from(state.turns.clone()),
             state: StoredValue::new(state),
-            scroller: Scroller::new(),
-            folds: StoredValue::default(),
+            scroller: Scroller::new(memory.clone()),
+            memory: StoredValue::new(memory),
             children: StoredValue::default(),
+            rewinding: RwSignal::new(false),
         };
         provide_context(chat);
         chat
@@ -133,6 +223,10 @@ impl Chat {
 
     pub fn state(&self) -> ThreadState {
         self.state.get_value()
+    }
+
+    pub fn memory(&self) -> Memory {
+        self.memory.get_value()
     }
 
     pub fn id(&self) -> ThreadId {
@@ -160,19 +254,32 @@ impl Chat {
             .map_or_else(|| "The agent".to_owned(), |agent| agent.name)
     }
 
+    /// Tracked.
+    pub fn turn(&self, id: &TurnId) -> Option<Turn> {
+        self.turns
+            .with(|turns| turns.iter().find(|turn| turn.id == *id).cloned())
+    }
+
     /// Whether `key` is unfolded, and how to change it. `default` holds until the reader
-    /// decides. The decision outlives the row, which may scroll away.
-    pub fn fold(&self, key: String, default: impl Into<Signal<bool>>) -> FoldState {
-        let chosen = self
-            .folds
-            .try_update_value(|folds| folds.entry(key).or_default().clone())
-            .unwrap_or_default();
+    /// decides. The decision outlives the row, which may scroll away, and the view.
+    pub fn fold(&self, key: &str, default: impl Into<Signal<bool>>) -> FoldState {
+        let chosen = self.memory.with_value(|memory| memory.fold(key.to_owned()));
         let (default, chosen) = (default.into(), RwSignal::from(chosen));
         FoldState {
             open: Memo::new(move |_| chosen.get().unwrap_or_else(|| default.get())),
             chosen,
             scroller: self.scroller,
         }
+    }
+
+    /// Folds or unfolds the work of a turn.
+    pub fn fold_turn(&self, key: &str, open: bool) {
+        self.scroller.hold();
+        self.memory.with_value(|memory| {
+            memory.turns.update(|turns| {
+                turns.insert(key.to_owned(), open);
+            });
+        });
     }
 
     /// The rows of a subagent, by the call that started it.
@@ -212,10 +319,6 @@ impl Chat {
     }
 }
 
-pub fn same_blocks(a: &[Block], b: &[Block]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.key() == b.key())
-}
-
 #[derive(Clone, Copy)]
 pub struct FoldState {
     pub open: Memo<bool>,
@@ -236,11 +339,11 @@ impl FoldState {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::state::thread::ThreadState;
 
-    fn rows(count: i64) -> Vec<Arc<Row>> {
+    pub fn rows(count: i64) -> Vec<Arc<Row>> {
         let state = ThreadState::new("t".into());
         let items = (1..=count)
             .map(|ordinal| Item {
@@ -268,34 +371,41 @@ mod tests {
         state.rows.get_untracked()
     }
 
+    fn work(rows: Vec<usize>, live: bool) -> Vec<Part> {
+        vec![Part::Work { rows, live }]
+    }
+
     #[test]
-    fn a_growing_group_keeps_its_signal() {
+    fn a_growing_group_keeps_its_signals() {
         let rows = rows(3);
-        let first = blocks(vec![Part::Work(vec![0, 1])], &rows, &[]);
-        let second = blocks(vec![Part::Work(vec![0, 1, 2])], &rows, &first);
+        let first = blocks(work(vec![0, 1], true), &rows, &[]);
+        let second = blocks(work(vec![0, 1, 2], false), &rows, &first);
         assert!(same_blocks(&first, &second));
-        let Block::Work { rows: shown, .. } = &first[0] else {
+        let Shown::Work { rows: shown, live } = &first[0].shown else {
             panic!("a group");
         };
         assert_eq!(shown.with_untracked(Vec::len), 3);
+        assert!(!live.get_untracked());
         // Another first row is another group.
-        let third = blocks(vec![Part::Work(vec![1, 2])], &rows, &second);
+        let third = blocks(work(vec![1, 2], false), &rows, &second);
         assert!(!same_blocks(&second, &third));
     }
 
     #[test]
-    fn a_turn_ends_where_its_last_row_is() {
-        let rows = rows(2);
+    fn places_never_go_down() {
+        let rows = rows(3);
         let parts = vec![
-            Part::TurnEnd("silent".into()),
+            Part::Thinking(0),
+            Part::Row(1),
+            Part::Failure("a".into()),
+            // A message not read yet comes after what followed it.
             Part::Row(0),
-            Part::TurnEnd("a".into()),
-            Part::Work(vec![1]),
+            Part::Row(2),
         ];
         let ordinals: Vec<i64> = blocks(parts, &rows, &[])
             .iter()
-            .map(Block::ordinal)
+            .map(|block| block.ordinal)
             .collect();
-        assert_eq!(ordinals, [i64::MIN, 1, 1, 2]);
+        assert_eq!(ordinals, [i64::MIN, 2, 2, 2, 3]);
     }
 }

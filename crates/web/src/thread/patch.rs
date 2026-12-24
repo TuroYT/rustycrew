@@ -2,7 +2,9 @@
 
 use super::code::runs_view;
 use crate::highlight::{Highlighter, Token};
+use crate::ui::{InlineButton, InlineTone};
 use leptos::prelude::*;
+use rustycrew_proto::FileChange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -112,6 +114,15 @@ pub fn counts(lines: &[PatchLine]) -> (u32, u32) {
         })
 }
 
+/// The same for all the files of a call.
+pub fn total(changes: &[FileChange]) -> (u32, u32) {
+    changes
+        .iter()
+        .filter_map(|change| change.patch.as_deref())
+        .map(|patch| counts(&read(patch)))
+        .fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1))
+}
+
 /// Lines shown before asking. A whole new file would bury the conversation.
 const FIRST: usize = 60;
 
@@ -169,9 +180,9 @@ pub fn Patch(
             <div class="patch-lines">{shown}</div>
         </div>
         <Show when=move || !all.get()>
-            <button type="button" class="more" on:click=move |_| all.set(true)>
+            <InlineButton tone=InlineTone::Muted on:click=move |_| all.set(true)>
                 {format!("Show {more} more lines")}
-            </button>
+            </InlineButton>
         </Show>
     }
 }

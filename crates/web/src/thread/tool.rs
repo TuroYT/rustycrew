@@ -1,286 +1,81 @@
-//! Tool calls: groups, one line per call, and the details of each kind.
-//! Styles: `styles/thread.css`.
+//! What is behind the line of a call: the command and its output, the lines read, the
+//! matches, the changes. Styles: `styles/thread.css`.
 
 use super::ansi;
-use super::chat::{Block, Chat, FoldState};
-use super::code::CodeBlock;
-use super::groups::{Deed, Kind, summary};
+use super::chat::Chat;
+use super::copy::CopyButton;
 use super::markdown::links::safe_url;
 use super::markdown::{Linked, Markdown, web_link};
+use super::output::{self, Section};
 use super::patch::{Patch, counts, read};
-use super::row::{Reasoning, block_view};
-use crate::clock::{Elapsed, duration};
-use crate::state::thread::Row;
-use crate::ui::{Glyph, Icon, IconButton, Spinner, copy};
+use super::words::bare_command;
+use crate::panel::{FileIcon, Surface};
+use crate::ui::float::on_resize;
+use crate::ui::{Axis, Button, InlineButton, InlineTone, Kind, Size, Splitter};
+use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::*;
 use serde_json::Value;
-use std::sync::Arc;
 
-/// Lines of output under a call that runs.
-const LIVE_LINES: usize = 5;
 /// Lines of output shown before asking.
 const SHOWN_LINES: usize = 200;
 /// Outputs beyond this many bytes are not read as JSON.
 const LARGEST_JSON: usize = 60_000;
-
-/// For [`Elapsed`].
-pub const NOT_YET: Option<Millis> = None;
-
-fn call_of<T>(body: &ItemBody, read: impl FnOnce(&ToolCall) -> T) -> Option<T> {
-    match body {
-        ItemBody::Tool(call) => Some(read(call)),
-        _ => None,
-    }
-}
-
-/// Consecutive calls and the thoughts between them, folded to one line. Calls that run
-/// or failed stay in sight.
-#[component]
-pub fn Work(
-    /// Its first row.
-    id: ItemId,
-    rows: ArcRwSignal<Vec<Arc<Row>>>,
-) -> impl IntoView {
-    let chat = Chat::expect();
-    let rows = RwSignal::from(rows);
-    let fold = chat.fold(format!("work {id}"), false);
-    let alone = Memo::new(move |_| rows.with(|rows| rows.len() == 1));
-    let line = Memo::new(move |_| {
-        let deeds: Vec<Deed> = rows.with(|rows| {
-            rows.iter()
-                .filter_map(|row| row.body.with(|body| call_of(body, Deed::of)))
-                .collect()
-        });
-        summary(&deeds)
-    });
-    let shown = move || {
-        let mut rows = rows.get();
-        if !alone.get() && !fold.open.get() {
-            rows.retain(|row| {
-                let kind = row.body.with(Kind::of);
-                matches!(kind, Kind::Tool(ToolStatus::Running | ToolStatus::Failed))
-            });
-        }
-        rows
-    };
-    view! {
-        <div class="item work">
-            <Show when=move || !alone.get()>
-                <button
-                    type="button" class="line"
-                    aria-expanded=move || fold.expanded() on:click=move |_| fold.toggle()
-                >
-                    <Glyph icon=chevron(fold)/>
-                    <span class="line-title">{line}</span>
-                </button>
-            </Show>
-            <div class="work-rows" class:nested=move || !alone.get()>
-                <For each=shown key=|row| row.id.clone() let:row>
-                    {match row.body.with_untracked(Kind::of) {
-                        Kind::Tool(_) => view! { <Tool row/> }.into_any(),
-                        _ => view! { <Reasoning row/> }.into_any(),
-                    }}
-                </For>
-            </div>
-        </div>
-    }
-}
-
-fn chevron(fold: FoldState) -> Signal<Icon> {
-    Signal::derive(move || {
-        if fold.open.get() {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronRight
-        }
-    })
-}
-
-/// What the line of a call shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Head {
-    icon: Icon,
-    /// The tool, when the icon and the title do not say enough.
-    name: Option<String>,
-    title: String,
-    status: ToolStatus,
-    exit_code: Option<i32>,
-    added: u32,
-    removed: u32,
-    ended_at: Option<Millis>,
-}
-
-impl Head {
-    fn of(call: &ToolCall) -> Self {
-        let (added, removed) = call
-            .changes
-            .iter()
-            .filter_map(|change| change.patch.as_deref())
-            .map(|patch| counts(&read(patch)))
-            .fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
-        let named = matches!(
-            call.kind,
-            ToolKind::Mcp | ToolKind::Other | ToolKind::Subagent
-        );
-        Self {
-            icon: icon(call.kind),
-            name: Some(call.name.clone())
-                .filter(|name| named && *name != call.title && !name.starts_with("mcp__")),
-            title: call.title.clone(),
-            status: call.status,
-            exit_code: call.exit_code,
-            added,
-            removed,
-            ended_at: call.ended_at,
-        }
-    }
-
-    /// Why it did not work, in two words.
-    fn trouble(&self) -> Option<String> {
-        match (self.status, self.exit_code) {
-            (ToolStatus::Failed, Some(code)) if code != 0 => Some(format!("Exit code {code}")),
-            (ToolStatus::Failed, _) => Some("Failed".to_owned()),
-            (ToolStatus::Cancelled, _) => Some("Not run to the end".to_owned()),
-            _ => None,
-        }
-    }
-}
-
-pub fn icon(kind: ToolKind) -> Icon {
-    match kind {
-        ToolKind::Command => Icon::Terminal,
-        ToolKind::Edit => Icon::Pencil,
-        ToolKind::Read => Icon::File,
-        ToolKind::Search => Icon::Search,
-        ToolKind::Web => Icon::Globe,
-        ToolKind::Mcp => Icon::Unplug,
-        ToolKind::Subagent => Icon::Bot,
-        ToolKind::Other => Icon::Settings,
-    }
-}
-
-/// Said to those who do not see the icon.
-fn kind_label(icon: Icon) -> &'static str {
-    match icon {
-        Icon::Terminal => "Command",
-        Icon::Pencil => "Edit",
-        Icon::File => "Read",
-        Icon::Search => "Search",
-        Icon::Globe => "Web",
-        Icon::Bot => "Subagent",
-        _ => "Tool",
-    }
-}
-
-/// One call: a line, and its details once opened. A failure opens by itself.
-#[component]
-fn Tool(row: Arc<Row>) -> impl IntoView {
-    let chat = Chat::expect();
-    let body = RwSignal::from(row.body.clone());
-    let output = RwSignal::from(row.text.clone());
-    let head = Memo::new(move |_| body.with(|body| call_of(body, Head::of)));
-    let status = Memo::new(move |_| head.with(|head| head.as_ref().map(|head| head.status)));
-    let running = Memo::new(move |_| status.get() == Some(ToolStatus::Running));
-    let failed = Memo::new(move |_| status.get() == Some(ToolStatus::Failed));
-    let fold = chat.fold(format!("tool {}", row.id), failed);
-    let started = row.created_at;
-    let line = move || {
-        head.get().map(|head| {
-            let trouble = head.trouble();
-            let changed = head.added + head.removed > 0;
-            let took = head
-                .ended_at
-                .map(|end| end - started)
-                .filter(|took| *took >= 1000);
-            view! {
-                <span class="tool-icon" role="img" aria-label=kind_label(head.icon)>
-                    {if head.status == ToolStatus::Running {
-                        view! { <Spinner/> }.into_any()
-                    } else {
-                        view! { <Glyph icon=head.icon/> }.into_any()
-                    }}
-                </span>
-                {head.name.map(|name| view! { <span class="tool-name">{name}</span> })}
-                <span class="tool-title mono">{head.title}</span>
-                {changed.then(|| view! { <Counts added=head.added removed=head.removed/> })}
-                {trouble.map(|trouble| view! { <span class="tool-trouble">{trouble}</span> })}
-                {took.map(|took| view! { <span class="tool-time">{duration(took)}</span> })}
-            }
-        })
-    };
-    let id = StoredValue::new(row.id.clone());
-    let nested = RwSignal::from(chat.children(&row.id));
-    let live = move || running.get() && !fold.open.get();
-    view! {
-        <div class="tool" class:tool-failed=failed>
-            <button
-                type="button" class="line"
-                aria-expanded=move || fold.expanded() on:click=move |_| fold.toggle()
-            >
-                {line}
-                <Show when=move || running.get()>
-                    <span class="tool-time"><Elapsed start=started end=NOT_YET/></span>
-                </Show>
-            </button>
-            <Show when=live>
-                {move || latest(&nested.get()).map(|title| view! { <p class="tool-latest mono">{title}</p> })}
-                {move || output.with(|text| {
-                    let (last, _) = ansi::tail(text, LIVE_LINES);
-                    (!last.is_empty()).then(|| view! { <pre class="output">{ansi::view(last)}</pre> })
-                })}
-            </Show>
-            {move || fold.open.get().then(|| body.get()).and_then(|body| match body {
-                ItemBody::Tool(call) => {
-                    let details = Details { chat, item: id.get_value(), call, output };
-                    Some(view! { <div class="details">{details.view()}</div> })
-                }
-                _ => None,
-            })}
-        </div>
-    }
-}
-
-/// What a subagent is doing: the title of its last call.
-fn latest(blocks: &[Block]) -> Option<String> {
-    let Block::Work { rows, .. } = blocks.last()? else {
-        return None;
-    };
-    let last = rows.with(|rows| rows.last().cloned())?;
-    last.body
-        .with(|body| call_of(body, |call| call.title.clone()))
-}
+/// Lines and characters of a command shown before asking.
+const COMMAND: (usize, usize) = (4, 360);
+/// Height of an output, in pixels.
+const OUTPUT_HEIGHT: f64 = 320.0;
 
 /// Added and removed lines.
 #[component]
 pub fn Counts(added: u32, removed: u32) -> impl IntoView {
     view! {
         <span class="counts" aria-label=format!("{added} lines added, {removed} removed")>
-            <span class="added">{format!("+{added}")}</span>
-            <span class="removed">{format!("-{removed}")}</span>
+            <span class="added">{format!("+{}", short(added))}</span>
+            <span class="removed">{format!("-{}", short(removed))}</span>
         </span>
     }
 }
 
+/// `999`, `1.2k`, `12k`
+pub fn short(count: u32) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..10_000 => {
+            let tenths = count / 100;
+            match tenths % 10 {
+                0 => format!("{}k", tenths / 10),
+                rest => format!("{}.{rest}k", tenths / 10),
+            }
+        }
+        10_000..1_000_000 => format!("{}k", count / 1_000),
+        _ => {
+            let tenths = count / 100_000;
+            match tenths % 10 {
+                0 => format!("{}m", tenths / 10),
+                rest => format!("{}.{rest}m", tenths / 10),
+            }
+        }
+    }
+}
+
 /// A call that was opened.
-struct Details {
-    chat: Chat,
-    item: ItemId,
+pub struct Details {
+    pub turn: Option<TurnId>,
     /// Without its output.
-    call: ToolCall,
-    output: RwSignal<String>,
+    pub call: ToolCall,
+    pub output: RwSignal<String>,
 }
 
 impl Details {
-    fn view(self) -> AnyView {
+    pub fn view(self) -> AnyView {
         match self.call.kind {
             ToolKind::Command => self.command(),
             ToolKind::Edit if !self.call.changes.is_empty() => self.edit(),
             ToolKind::Read => self.read(),
             ToolKind::Search => self.search(),
             ToolKind::Web => self.web(),
-            ToolKind::Subagent => self.subagent(),
-            ToolKind::Edit | ToolKind::Mcp | ToolKind::Other => self.raw(),
+            _ => self.raw(),
         }
     }
 
@@ -292,30 +87,38 @@ impl Details {
             .filter(|text| !text.trim().is_empty())
     }
 
+    fn is_done(&self) -> bool {
+        !self.call.is_running()
+    }
+
     fn cut(&self) -> impl IntoView + use<> {
         self.call.output_truncated.then(|| {
-            view! { <p class="aside">"The output was too long: its middle was left out."</p> }
+            view! { <p class="aside">"Output truncated: its middle was left out."</p> }
         })
     }
 
     fn command(self) -> AnyView {
         let command = self.input("command").unwrap_or(&self.call.title).to_owned();
-        let why = self.input("description").map(str::to_owned);
-        let done = self.call.status != ToolStatus::Running;
+        let done = self.is_done();
+        let code = self.call.exit_code.filter(|code| *code != 0);
         view! {
-            {why.map(|why| view! { <p class="aside" dir="auto">{why}</p> })}
-            <Command command/>
-            <Output text=self.output end=true done/>
-            {self.cut()}
+            <div class="command-frame">
+                <Command command/>
+                <div class="command-output">
+                    <Output text=self.output end=true done/>
+                    {code.map(|code| view! { <p class="exit-code">{format!("Exit code {code}")}</p> })}
+                    {self.cut()}
+                </div>
+            </div>
         }
         .into_any()
     }
 
     fn edit(self) -> AnyView {
-        let trouble = self.call.status == ToolStatus::Failed;
+        let failed = self.call.status == ToolStatus::Failed;
         view! {
-            <Changes changes=self.call.changes/>
-            {trouble.then(|| view! { <Output text=self.output end=false done=false/> })}
+            <Changes changes=self.call.changes turn=self.turn/>
+            {failed.then(|| view! { <Output text=self.output end=false done=false/> })}
         }
         .into_any()
     }
@@ -324,35 +127,77 @@ impl Details {
         let path = self
             .input("file_path")
             .or(self.input("path"))
-            .unwrap_or(&self.call.title);
-        let line = self.call.input.get("offset").and_then(Value::as_u64);
-        let shown = match line.filter(|line| *line > 0) {
-            Some(line) => format!("{path}:{line}"),
-            None => path.to_owned(),
+            .unwrap_or(&self.call.title)
+            .to_owned();
+        let number = |key: &str| {
+            let number = self.call.input.get(key).and_then(Value::as_u64)?;
+            u32::try_from(number).ok()
         };
+        let start = number("offset").unwrap_or(1).max(1);
+        // A title says it better: it is relative to the workspace.
+        let shown = if path.ends_with(&self.call.title) {
+            self.call.title.clone()
+        } else {
+            path
+        };
+        let failed = self.call.status == ToolStatus::Failed;
+        if failed {
+            return view! { <Output text=self.output end=false done=true/> }.into_any();
+        }
+        let output = self.output;
+        let lines = Memo::new(move |_| output.with(|text| output::numbered(text, start)));
+        let range = move || {
+            lines.with(|lines| {
+                let (first, last) = (lines.first()?.0, lines.last()?.0);
+                Some(if first == last {
+                    first.to_string()
+                } else {
+                    format!("{first}–{last}")
+                })
+            })
+        };
+        let all = RwSignal::new(false);
+        let grid = move || {
+            let most = if all.get() { usize::MAX } else { SHOWN_LINES };
+            lines.with(|lines| {
+                lines
+                    .iter()
+                    .take(most)
+                    .map(|(number, line)| {
+                        view! { <span class="line-number">{*number}</span><code>{line.clone()}</code> }
+                    })
+                    .collect_view()
+            })
+        };
+        let more = move || !all.get() && lines.with(Vec::len) > SHOWN_LINES;
         view! {
-            <p class="mono"><Linked text=shown/></p>
-            <Output text=self.output end=false done=false/>
-            {self.cut()}
+            <div class="read-frame" dir="ltr">
+                <p class="read-head"><FilePath path=shown/><span class="muted">{range}</span></p>
+                <div class="read-lines" tabindex="0">{grid}</div>
+                <Show when=more>
+                    <InlineButton tone=InlineTone::Muted on:click=move |_| all.set(true)>"Show the other lines"</InlineButton>
+                </Show>
+                {self.cut()}
+            </div>
         }
         .into_any()
     }
 
     fn search(self) -> AnyView {
-        let done = self.call.status != ToolStatus::Running;
+        let done = self.is_done();
+        let needles = output::needles(self.input("pattern").or(self.input("query")).unwrap_or(""));
         let output = self.output;
         view! {
-            {move || output.with(|text| {
-                let (shown, more) = ansi::head(text, SHOWN_LINES);
-                if shown.is_empty() {
-                    return done.then(|| view! { <p class="aside">"Nothing was found."</p> }.into_any());
-                }
-                Some(view! {
-                    <pre class="output"><Linked text=shown.to_owned()/></pre>
-                    {more.then(|| view! { <p class="aside">{format!("The first {SHOWN_LINES} lines.")}</p> })}
-                }.into_any())
-            })}
-            {self.cut()}
+            <div class="read-frame" dir="ltr">
+                {move || {
+                    let sections = output.with(|text| output::sections(text));
+                    if sections.is_empty() {
+                        return done.then(|| view! { <p class="aside">"Nothing was found."</p> }).into_any();
+                    }
+                    sections.iter().map(|section| section_view(section, &needles)).collect_view().into_any()
+                }}
+                {self.cut()}
+            </div>
         }
         .into_any()
     }
@@ -368,59 +213,97 @@ impl Details {
         };
         let prompt = self.input("prompt").map(str::to_owned);
         view! {
-            <p>{link}</p>
-            {prompt.map(|prompt| view! { <p class="aside" dir="auto">{prompt}</p> })}
-            <Prose text=self.output/>
-            {self.cut()}
-        }
-        .into_any()
-    }
-
-    fn subagent(self) -> AnyView {
-        let prompt = self.input("prompt").map(str::to_owned);
-        let children = RwSignal::from(self.chat.children(&self.item));
-        let fold = self.chat.fold(format!("prompt {}", self.item), false);
-        view! {
-            {prompt.map(|prompt| {
-                let prompt = StoredValue::new(prompt);
-                view! {
-                    <button
-                        type="button" class="line"
-                        aria-expanded=move || fold.expanded() on:click=move |_| fold.toggle()
-                    >
-                        <Glyph icon=chevron(fold)/>
-                        <span class="line-title">"Its instructions"</span>
-                    </button>
-                    <Show when=move || fold.open.get()>
-                        <div class="details"><Markdown text=prompt.get_value() streaming=false/></div>
-                    </Show>
-                }
-            })}
-            <For each=move || children.get() key=Block::key let:block>
-                {block_view(block)}
-            </For>
-            <Prose text=self.output/>
-            {self.cut()}
+            <div class="line-text">
+                <p>{link}</p>
+                {prompt.map(|prompt| view! { <p class="aside" dir="auto">{prompt}</p> })}
+                <Prose text=self.output/>
+                {self.cut()}
+            </div>
         }
         .into_any()
     }
 
     /// The input as sent, and the output as it came.
     fn raw(self) -> AnyView {
-        let input = given(&self.call.input);
-        let done = self.call.status != ToolStatus::Running;
+        let done = self.is_done();
         let output = self.output;
-        let json = Memo::new(move |_| done.then(|| output.with(|text| pretty(text))).flatten());
+        let laid_out = Memo::new(move |_| {
+            let json = done.then(|| output.with(|text| pretty(text))).flatten();
+            json.unwrap_or_else(|| output.get())
+        });
+        let shown = RwSignal::new(String::new());
+        Effect::new(move || shown.set(laid_out.get()));
+        let cut = self.cut();
         view! {
-            {input.map(|input| view! { <CodeBlock language="json" text=input/> })}
-            {move || match json.get() {
-                Some(json) => view! { <CodeBlock language="json" text=json/> }.into_any(),
-                None => view! { <Output text=output end=false done/> }.into_any(),
-            }}
-            {self.cut()}
+            <div class="command-frame">
+                <Fields input=self.call.input/>
+                <div class="command-output">
+                    <Output text=shown end=false done/>
+                    {cut}
+                </div>
+            </div>
         }
         .into_any()
     }
+}
+
+fn section_view(section: &Section, needles: &[String]) -> impl IntoView + use<> {
+    let matches = match section.hits.len() {
+        0 => None,
+        1 => Some("1 match".to_owned()),
+        n => Some(format!("{n} matches")),
+    };
+    let path = section.path.clone();
+    let hits = section
+        .hits
+        .iter()
+        .take(SHOWN_LINES)
+        .map(|hit| {
+            let text = output::marked(&hit.text, needles)
+                .into_iter()
+                .map(|(found, text)| match found {
+                    true => view! { <mark>{text.to_owned()}</mark> }.into_any(),
+                    false => text.to_owned().into_any(),
+                })
+                .collect_view();
+            view! { <span class="line-number">{hit.line}</span><code>{text}</code> }
+        })
+        .collect_view();
+    view! {
+        <section class="read-section">
+            <p class="read-head">
+                {if path.is_empty() {
+                    ().into_any()
+                } else {
+                    view! { <FilePath path/> }.into_any()
+                }}
+                <span class="muted">{matches}</span>
+            </p>
+            {(!section.hits.is_empty()).then(|| view! { <div class="read-lines">{hits}</div> })}
+        </section>
+    }
+}
+
+/// A path that opens the file, its folders quieter than its name.
+#[component]
+fn FilePath(path: String) -> impl IntoView {
+    let chat = Chat::expect();
+    let (folder, name) = match path.rfind('/') {
+        Some(at) => path.split_at(at + 1),
+        None => ("", path.as_str()),
+    };
+    let text = view! {
+        <FileIcon path=&path/>
+        <span class="truncate"><span class="muted">{folder.to_owned()}</span>{name.to_owned()}</span>
+    };
+    // Outside of the workspace there is nothing to open.
+    if path.starts_with('/') || !untrack(|| chat.app.shell.full_access()) {
+        return view! { <span class="read-path">{text}</span> }.into_any();
+    }
+    view! {
+        <button type="button" class="read-path" on:click=move |_| chat.open_file(&path, None)>{text}</button>
+    }
+    .into_any()
 }
 
 /// The input of a tool as readable JSON, unless there is none.
@@ -436,6 +319,27 @@ pub fn given(input: &Value) -> Option<String> {
     serde_json::to_string_pretty(input).ok()
 }
 
+/// What was asked of a tool, one line per field.
+#[component]
+pub fn Fields(input: Value) -> impl IntoView {
+    let line = |(key, value): (String, Value)| {
+        let value = match value {
+            Value::String(text) => text,
+            other => other.to_string(),
+        };
+        view! { <dt>{key}</dt><dd>{value}</dd> }
+    };
+    match input {
+        Value::Object(fields) if !fields.is_empty() => {
+            let fields = fields.into_iter().map(line).collect_view();
+            view! { <dl class="fields" dir="ltr" tabindex="0">{fields}</dl> }.into_any()
+        }
+        other => given(&other)
+            .map(|text| view! { <pre class="fields">{text}</pre> })
+            .into_any(),
+    }
+}
+
 /// JSON with one value per line. `None` for anything else.
 fn pretty(text: &str) -> Option<String> {
     let text = text.trim();
@@ -449,20 +353,28 @@ fn pretty(text: &str) -> Option<String> {
 /// A command as typed, with a way to copy it.
 #[component]
 pub fn Command(command: String) -> impl IntoView {
-    let chat = Chat::expect();
-    let copied = StoredValue::new(command.clone());
+    let shown = bare_command(&command).to_owned();
+    let long = shown.lines().count() > COMMAND.0 || shown.chars().count() > COMMAND.1;
+    let all = RwSignal::new(!long);
+    let copied = StoredValue::new(command);
     view! {
         <div class="command-line" dir="ltr">
-            <pre tabindex="0"><span class="prompt" aria-hidden="true">"$ "</span>{command}</pre>
-            <IconButton
-                icon=Icon::Copy label="Copy command"
-                on:click=move |_| copy(chat.app, copied.get_value(), "Command")
-            />
+            <div class="command-text">
+                <pre tabindex="0" class:clamped=move || !all.get()>
+                    <span class="prompt" aria-hidden="true">"$ "</span>{shown}
+                </pre>
+                {long.then(|| view! {
+                    <InlineButton tone=InlineTone::Muted on:click=move |_| all.update(|all| *all = !*all)>
+                        {move || if all.get() { "Show less" } else { "Show more" }}
+                    </InlineButton>
+                })}
+            </div>
+            <CopyButton label="Copy command" text=move || copied.get_value()/>
         </div>
     }
 }
 
-/// What a tool printed.
+/// What a tool printed. One that still prints stays at its end while the reader is there.
 #[component]
 fn Output(
     text: RwSignal<String>,
@@ -472,49 +384,83 @@ fn Output(
     done: bool,
 ) -> impl IntoView {
     let all = RwSignal::new(false);
-    let cut = move |text: &str| {
+    let shown = Memo::new(move |_| {
         let cut = if end { ansi::tail } else { ansi::head };
         let lines = if all.get() { usize::MAX } else { SHOWN_LINES };
-        let (shown, more) = cut(text, lines);
-        (shown.to_owned(), more)
+        text.with(|text| {
+            let (shown, more) = cut(text, lines);
+            (shown.to_owned(), more)
+        })
+    });
+    let more = move || shown.with(|(_, more)| *more);
+    let nothing = Memo::new(move |_| shown.with(|(shown, _)| shown.is_empty()));
+    let view = NodeRef::<html::Pre>::new();
+    let inner = NodeRef::<html::Div>::new();
+    let following = StoredValue::new(end);
+    on_resize(inner, move || {
+        if following.try_get_value() == Some(true)
+            && let Some(view) = view.try_get_untracked().flatten()
+        {
+            view.set_scroll_top(view.scroll_height());
+        }
+    });
+    let scrolled = move |_| {
+        if let Some(view) = view.get_untracked() {
+            let left = view.scroll_height() - view.scroll_top() - view.client_height();
+            following.set_value(end && left <= 8);
+        }
     };
-    let shown = Memo::new(move |_| text.with(|text| cut(text)));
-    let more = move || {
+    let height = RwSignal::new(None::<f64>);
+    let most = Signal::derive(|| (crate::ui::float::viewport().1 * 0.6).clamp(120.0, 640.0));
+    let earlier = move || {
         view! {
-            <button type="button" class="more" on:click=move |_| all.set(true)>
+            <InlineButton tone=InlineTone::Muted on:click=move |_| all.set(true)>
                 {if end { "Show the earlier lines" } else { "Show the other lines" }}
-            </button>
+            </InlineButton>
         }
     };
-    move || {
-        let (shown, cut) = shown.get();
-        if shown.is_empty() {
-            return done.then(|| view! { <p class="aside">"It printed nothing."</p> }.into_any());
-        }
-        Some(
-            view! {
-                {(cut && end).then(more)}
-                <pre class="output" tabindex="0">{ansi::view(&shown)}</pre>
-                {(cut && !end).then(more)}
-            }
-            .into_any(),
-        )
+    view! {
+        <Show
+            when=move || !nothing.get()
+            fallback=move || done.then(|| view! { <p class="aside no-output">"No output."</p> })
+        >
+            {move || (end && more()).then(earlier)}
+            <pre
+                class="output" tabindex="0" node_ref=view on:scroll=scrolled
+                style:max-height=move || height.get().map(|height| format!("{height}px"))
+            >
+                <div node_ref=inner>{move || shown.with(|(shown, _)| ansi::view(shown))}</div>
+            </pre>
+            {move || (!end && more()).then(earlier)}
+            <Splitter
+                axis=Axis::Vertical label="Output height" min=48.0 max=most default=OUTPUT_HEIGHT
+                size=Signal::derive(move || height.get().unwrap_or(OUTPUT_HEIGHT))
+                on_resize=move |to| height.set(Some(to)) on_done=|()| ()
+            />
+        </Show>
     }
 }
 
 /// An output written for people: the answer of a subagent, a page.
 #[component]
-fn Prose(text: RwSignal<String>) -> impl IntoView {
+pub fn Prose(text: RwSignal<String>) -> impl IntoView {
     view! {
         <Show when=move || text.with(|text| !text.trim().is_empty())>
-            <div class="output-prose"><Markdown text streaming=false/></div>
+            <Markdown text streaming=false/>
         </Show>
     }
 }
 
 /// Files touched by a call or by the action to approve, each with its change.
 #[component]
-pub fn Changes(changes: Vec<FileChange>) -> impl IntoView {
+pub fn Changes(
+    changes: Vec<FileChange>,
+    /// The turn whose diff can be opened.
+    #[prop(optional_no_strip)]
+    turn: Option<TurnId>,
+) -> impl IntoView {
+    let chat = Chat::expect();
+    let turn = StoredValue::new(turn);
     changes
         .into_iter()
         .map(|change| {
@@ -526,13 +472,22 @@ pub fn Changes(changes: Vec<FileChange>) -> impl IntoView {
                 ChangeKind::Renamed => Some("Renamed"),
                 ChangeKind::Modified => None,
             };
-            let path = change.path.clone();
+            let (path, opened) = (change.path.clone(), change.path.clone());
+            let open = move |_| {
+                let scope = turn.get_value().map(|turn_id| DiffScope::Turn { turn_id });
+                let path = Some(opened.clone());
+                crate::panel::open(chat.app, Surface::Diff { scope, path });
+            };
             view! {
                 <figure class="change">
                     <figcaption class="change-head">
-                        <span class="mono"><Linked text=change.path/></span>
+                        <FileIcon path=&change.path/>
+                        <span class="truncate mono"><Linked text=change.path/></span>
                         {kind.map(|kind| view! { <small>{kind}</small> })}
                         {(!lines.is_empty()).then(|| view! { <Counts added removed/> })}
+                        {turn.with_value(Option::is_some).then(|| view! {
+                            <Button kind=Kind::Outline size=Size::Xs on:click=open>"Open diff"</Button>
+                        })}
                     </figcaption>
                     {if lines.is_empty() {
                         view! { <p class="aside">"The change cannot be shown here."</p> }.into_any()
@@ -550,54 +505,21 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn call() -> ToolCall {
-        ToolCall {
-            name: "Bash".into(),
-            kind: ToolKind::Command,
-            title: "ls é".into(),
-            status: ToolStatus::Completed,
-            input: Value::Null,
-            output: String::new(),
-            output_truncated: false,
-            exit_code: Some(0),
-            changes: Vec::new(),
-            ended_at: None,
-            background: false,
-            agent: None,
+    #[test]
+    fn large_counts_are_shortened() {
+        for (count, expected) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1k"),
+            (1_299, "1.2k"),
+            (9_999, "9.9k"),
+            (10_000, "10k"),
+            (999_999, "999k"),
+            (1_000_000, "1m"),
+            (1_250_000, "1.2m"),
+        ] {
+            assert_eq!(short(count), expected);
         }
-    }
-
-    #[test]
-    fn a_line_says_what_went_wrong() {
-        let mut call = call();
-        assert_eq!(Head::of(&call).trouble(), None);
-        call.status = ToolStatus::Failed;
-        assert_eq!(Head::of(&call).trouble().as_deref(), Some("Failed"));
-        call.exit_code = Some(101);
-        assert_eq!(Head::of(&call).trouble().as_deref(), Some("Exit code 101"));
-        call.status = ToolStatus::Cancelled;
-        assert!(Head::of(&call).trouble().is_some());
-    }
-
-    #[test]
-    fn a_line_counts_what_changed_and_names_unknown_tools() {
-        let mut call = call();
-        let change = |patch: Option<&str>| FileChange {
-            path: "é".into(),
-            kind: ChangeKind::Modified,
-            patch: patch.map(Into::into),
-        };
-        call.changes = vec![
-            change(Some("@@ -1 +1,2 @@\n-a\n+b\n+c")),
-            change(None),
-            change(Some("@@ -1 +0,0 @@\n-a")),
-        ];
-        let head = Head::of(&call);
-        assert_eq!((head.added, head.removed, head.name), (2, 2, None));
-        call.kind = ToolKind::Other;
-        assert_eq!(Head::of(&call).name.as_deref(), Some("Bash"));
-        call.name = "mcp__git__log".into();
-        assert_eq!(Head::of(&call).name, None);
     }
 
     #[test]

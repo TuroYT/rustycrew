@@ -1,197 +1,311 @@
-//! The end of a turn: what it took, what it changed, and what can be done with it.
-//! Styles: `styles/thread.css`.
+//! The two ends of a turn: the line that folds its work, and what can be done with its
+//! answer. Styles: `styles/thread.css`.
 
+use super::arrange::Head;
 use super::chat::Chat;
+use super::copy::CopyButton;
 use super::tool::Counts;
-use crate::clock::duration;
+use crate::clock::{Elapsed, Timestamp, duration, now, timestamp};
 use crate::composer::client_key;
 use crate::composer::meter::compact;
 use crate::panel::Surface;
 use crate::router::Route;
 use crate::state::thread::Row;
-use crate::ui::{Button, Choice, Glyph, Icon, IconButton, Question, copy};
+use crate::ui::{Badge, BadgeKind, Button, Choice, Glyph, Icon, IconButton, Kind, Question, Size};
 use crate::usage::data::money;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{Delivery, MessageSend, ThreadFork, ThreadRevert};
 use rustycrew_proto::*;
+use std::sync::Arc;
+
+/// For [`Elapsed`].
+pub const NOT_YET: Option<Millis> = None;
 
 /// `Worked for 3m 5s`
-fn summary(turn: &Turn) -> String {
-    let took = turn.ended_at.map(|end| duration(end - turn.started_at));
-    let (verb, alone) = match turn.status {
-        TurnStatus::Interrupted => ("Stopped after", "Stopped"),
-        TurnStatus::Failed => ("Failed after", "Failed"),
-        TurnStatus::Completed | TurnStatus::Running => ("Worked for", "Done"),
-    };
-    took.map_or_else(|| alone.to_owned(), |took| format!("{verb} {took}"))
+fn worked(head: &Head) -> String {
+    let took = head.to.map(|end| duration((end - head.from).max(0)));
+    let stopped = head.status == TurnStatus::Interrupted;
+    match (took, stopped) {
+        (Some(took), true) => format!("You stopped after {took}"),
+        (None, true) => "You stopped this response".to_owned(),
+        (Some(took), false) if head.continued => format!("Continued for {took}"),
+        (None, false) if head.continued => "Continued".to_owned(),
+        (Some(took), false) => format!("Worked for {took}"),
+        (None, false) => "Worked".to_owned(),
+    }
 }
 
-/// The lines of the tooltip on the tokens.
-fn tokens(usage: &TokenUsage) -> String {
-    format!(
-        "Input {}, output {}, read from cache {}, written to cache {}",
-        compact(usage.input),
+/// The tooltip of a finished turn.
+fn cost(usage: &TokenUsage) -> String {
+    let tokens = format!(
+        "{} tokens: {} in, {} out, {} from cache",
+        compact(usage.total()),
+        compact(usage.input + usage.cache_write),
         compact(usage.output),
         compact(usage.cache_read),
-        compact(usage.cache_write),
-    )
+    );
+    match usage.cost_usd.filter(|cost| *cost > 0.0) {
+        Some(cost) => format!("{tokens}. About {} at API prices", money(cost)),
+        None => tokens,
+    }
 }
 
-/// The row under a finished turn. Empty while it runs.
+/// First `Working for`, then `Worked for`: the same line, so that nothing moves when the
+/// turn ends.
 #[component]
-pub fn TurnEnd(turn: TurnId) -> impl IntoView {
+pub fn TurnHead(head: ArcRwSignal<Head>) -> impl IntoView {
     let chat = Chat::expect();
-    let turn = Memo::new(move |_| {
-        chat.turns
-            .with(|turns| turns.iter().find(|known| known.id == turn).cloned())
-            .filter(|turn| turn.status != TurnStatus::Running)
+    let head = RwSignal::from(head);
+    let usage = Memo::new(move |_| {
+        let usage = chat.turn(&head.with(|head| head.turn.clone()))?.usage?;
+        (usage.total() > 0).then(|| cost(&usage))
     });
+    let preparing = Memo::new(move |_| {
+        chat.thread.with(|thread| {
+            thread
+                .as_ref()
+                .is_some_and(|t| t.reason == Some(StatusReason::SettingUp))
+        })
+    });
+    let toggle = move |_| {
+        let (key, open) = head.with_untracked(|head| (head.key.clone(), head.open));
+        chat.fold_turn(&key, !open);
+    };
     move || {
-        turn.get().map(|turn| {
+        let head = head.get();
+        if head.status == TurnStatus::Running {
+            let from = head.from;
+            return view! {
+                <p class="turn-head" role="status">
+                    {move || if preparing.get() {
+                        view! { <span class="shine" data-text="Setting up worktree…">"Setting up worktree…"</span> }.into_any()
+                    } else {
+                        // The clock of the server may be ahead of this one.
+                        let start = from.min(now());
+                        view! { <span>"Working for "<Elapsed start end=NOT_YET/></span> }.into_any()
+                    }}
+                </p>
+            }
+            .into_any();
+        }
+        let label = worked(&head);
+        let agents = (head.agents > 0 && !head.open).then(|| match head.agents {
+            1 => " · 1 active agent".to_owned(),
+            n => format!(" · {n} active agents"),
+        });
+        if !head.folds {
+            return view! { <p class="turn-head" data-tip=usage>{label}{agents}</p> }.into_any();
+        }
+        let icon = if head.open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        };
+        view! {
+            <div class="turn-head">
+                <button
+                    type="button" class="turn-fold" data-tip=usage
+                    aria-expanded=if head.open { "true" } else { "false" } on:click=toggle
+                >
+                    {label}{agents}<Glyph icon/>
+                </button>
+                <span class="turn-time"><Timestamp at=head.from/></span>
+            </div>
+        }
+        .into_any()
+    }
+}
+
+/// Under the last answer of a finished turn.
+#[component]
+pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoView {
+    let chat = Chat::expect();
+    let id = StoredValue::new(turn);
+    let turn = Memo::new(move |_| chat.turn(&id.get_value()));
+    let text = StoredValue::new(reply.map(|row| row.text.clone()));
+    let read = move || {
+        text.with_value(|text| text.as_ref().map(|text| text.get_untracked()))
+            .unwrap_or_default()
+    };
+    let has_text = !read().trim().is_empty();
+    let forking = RwSignal::new(false);
+    let status = move || {
+        turn.with(|turn| turn.as_ref().map(|turn| turn.status))
+            .and_then(|status| match status {
+                TurnStatus::Interrupted => Some(("Stopped", BadgeKind::Secondary)),
+                TurnStatus::Failed => Some(("Failed", BadgeKind::Error)),
+                TurnStatus::Completed | TurnStatus::Running => None,
+            })
+            .map(|(word, kind)| view! { <Badge kind small=true>{word}</Badge> })
+    };
+    view! {
+        <footer class="turn-footer" class:always=apart>
+            {has_text.then(|| view! {
+                <span class="quiet">
+                    {status}
+                    <CopyButton label="Copy message" text=read/>
+                    <Show when=move || chat.can_act()>
+                        <IconButton
+                            icon=Icon::GitFork label="Fork from this response" kind=Kind::GhostMuted size=Size::Xs
+                            disabled=forking attr:aria-busy=move || forking.get().then_some("true")
+                            on:click=move |_| fork(chat, id.get_value(), forking)
+                        />
+                        <IconButton
+                            icon=Icon::Reply label="Reply to this response" kind=Kind::GhostMuted size=Size::Xs
+                            on:click=move |_| quote(chat, &read())
+                        />
+                    </Show>
+                </span>
+            })}
+            <Changed turn/>
+            <span class="quiet">
+                {move || turn.with(|turn| turn.as_ref().and_then(|turn| turn.ended_at)).map(|at| view! {
+                    <Timestamp at/>
+                })}
+            </span>
+        </footer>
+    }
+}
+
+/// `3 files +12 -4`: opens what the turn changed.
+#[component]
+fn Changed(turn: Memo<Option<Turn>>) -> impl IntoView {
+    let chat = Chat::expect();
+    let changed = Memo::new(move |_| {
+        turn.with(|turn| match turn.as_ref()?.checkpoint {
+            Checkpoint::Ready {
+                files,
+                additions,
+                deletions,
+            } if files > 0 => Some((files, additions, deletions)),
+            _ => None,
+        })
+    });
+    let open = move |_| {
+        if let Some(turn) = turn.get_untracked() {
+            let scope = Some(DiffScope::Turn { turn_id: turn.id });
+            crate::panel::open(chat.app, Surface::Diff { scope, path: None });
+        }
+    };
+    move || {
+        changed.get().map(|(files, added, removed)| {
+            let count = match files {
+                1 => "1 file".to_owned(),
+                n => format!("{n} files"),
+            };
             view! {
-                <footer class="item turn-end">
-                    {(turn.status == TurnStatus::Failed).then(|| view! { <Failure turn=turn.clone()/> })}
-                    <Facts turn/>
-                </footer>
+                <button type="button" class="turn-files" data-tip="Show what this turn changed" on:click=open>
+                    <Glyph icon=Icon::FileDiff/>{count}<Counts added removed/>
+                </button>
             }
         })
     }
 }
 
-#[component]
-fn Facts(turn: Turn) -> impl IntoView {
-    let chat = Chat::expect();
-    let id = StoredValue::new(turn.id.clone());
-    let usage = turn.usage.filter(|usage| usage.total() > 0);
-    let cost = usage
-        .and_then(|usage| usage.cost_usd)
-        .filter(|cost| *cost > 0.0);
-    let changed = match turn.checkpoint {
-        Checkpoint::Ready {
-            files,
-            additions,
-            deletions,
-        } if files > 0 => Some((files, additions, deletions)),
-        _ => None,
-    };
-    let show_changes = move |_| {
-        let scope = Some(DiffScope::Turn {
-            turn_id: id.get_value(),
-        });
-        crate::panel::open(chat.app, Surface::Diff { scope, path: None });
-    };
-    let can_restore = matches!(turn.checkpoint, Checkpoint::Ready { .. });
-    let answer = move |_| match last_answer(&chat, &id.get_value()) {
-        Some(text) => copy(chat.app, text, "Answer"),
-        None => chat.app.ui.toasts.info("This turn has no answer to copy"),
-    };
-    let idle = Memo::new(move |_| chat.can_act() && !chat.status().is_busy());
-    view! {
-        <span class="facts">
-            <span>{summary(&turn)}</span>
-            {usage.map(|usage| view! {
-                <span data-tip=tokens(&usage)>{format!("{} tokens", compact(usage.total()))}</span>
-            })}
-            {cost.map(|cost| view! { <span data-tip="Estimate at API prices">{money(cost)}</span> })}
-            {changed.map(|(files, added, removed)| view! {
-                <button type="button" class="facts-files" data-tip="Show what this turn changed" on:click=show_changes>
-                    <Glyph icon=Icon::FileDiff/>
-                    {if files == 1 { "1 file".to_owned() } else { format!("{files} files") }}
-                    " "
-                    <Counts added removed/>
-                </button>
-            })}
-        </span>
-        <span class="turn-actions">
-            <IconButton icon=Icon::Copy label="Copy the answer" on:click=answer/>
-            <Show when=move || chat.can_act()>
-                <IconButton
-                    icon=Icon::GitFork label="Fork from here"
-                    on:click=move |_| fork(&chat, id.get_value())
-                />
-            </Show>
-            <Show when=move || idle.get()>
-                <IconButton
-                    icon=Icon::Undo2 label="Go back to before this turn"
-                    on:click=move |_| ask_revert(chat, id.get_value(), can_restore)
-                />
-            </Show>
-        </span>
-    }
+/// Starts the next message with what is answered to.
+pub fn quote(chat: Chat, text: &str) {
+    crate::composer::insert(chat.app, &quoted(text));
 }
 
-/// A new thread with the conversation up to and including this turn.
-pub fn fork(chat: &Chat, turn_id: TurnId) {
-    let app = chat.app;
-    let call = ThreadFork {
-        id: chat.id(),
+fn quoted(text: &str) -> String {
+    let lines: Vec<String> = text
+        .trim()
+        .lines()
+        .map(|line| format!("> {line}").trim_end().to_owned())
+        .collect();
+    format!("{}\n\n", lines.join("\n"))
+}
+
+/// A new thread with the conversation up to and including this turn. It opens unless the
+/// user went elsewhere meanwhile.
+pub fn fork(chat: Chat, turn_id: TurnId, busy: RwSignal<bool>) {
+    let (app, id) = (chat.app, chat.id());
+    busy.set(true);
+    let reply = app.net.call(ThreadFork {
+        id: id.clone(),
         turn_id,
-    };
-    app.run_then(call, move |thread| {
-        app.shell.put_thread(thread.clone());
-        app.router.go(Route::Thread(thread.id));
+    });
+    spawn_local(async move {
+        match reply.await {
+            Ok(thread) => {
+                app.shell.put_thread(thread.clone());
+                if app.router.thread_untracked() == Some(id) {
+                    app.router.go(Route::Thread(thread.id));
+                }
+            }
+            Err(error) => app
+                .ui
+                .toasts
+                .error(format!("Failed to fork this response. {}", error.message)),
+        }
+        busy.try_set(false);
     });
 }
 
-fn ask_revert(chat: Chat, turn_id: TurnId, can_restore: bool) {
+/// Offers to go back to before a message, which returns to the message field.
+pub fn ask_revert(chat: Chat, turn_id: TurnId) {
+    let can_restore = chat.turns.with_untracked(|turns| {
+        let turn = turns.iter().find(|turn| turn.id == turn_id);
+        turn.is_some_and(|turn| matches!(turn.checkpoint, Checkpoint::Ready { .. }))
+    });
     let go = move |restore_files: bool| {
         let turn_id = turn_id.clone();
         move || revert(chat, turn_id.clone(), restore_files)
     };
-    let gone = "This message and everything after it leave the conversation for good. Your message goes back to the field below.";
-    if can_restore {
-        let body = format!(
-            "{gone} The files can also return to how they were before this turn, which undoes every later change in the folder, yours included. Commits stay."
-        );
-        let choices = vec![
-            Choice::secondary("Go back, keep files", go(false)),
-            Choice::danger("Go back and restore files", go(true)),
-        ];
-        chat.app
-            .ui
-            .ask(Question::new("Go back to before this turn?", body), choices);
+    let start =
+        "Rewind chat to before this message. Your prompt and attachments return to the composer.";
+    let (rest, mut choices) = if can_restore {
+        (
+            "“Revert files too” also undoes your own edits.",
+            vec![Choice::danger("Revert files too", go(true))],
+        )
     } else {
-        let body = format!(
-            "{gone} The files stay as they are: there is no snapshot of them from before this turn."
-        );
-        let choices = vec![Choice::danger("Go back, keep files", go(false))];
-        chat.app
-            .ui
-            .ask(Question::new("Go back to before this turn?", body), choices);
-    }
+        (
+            "The files stay as they are: there is no snapshot of them from before it.",
+            Vec::new(),
+        )
+    };
+    choices.push(Choice::primary("Revert and keep changes", go(false)));
+    let question = Question::new("Edit from here?", format!("{start} {rest}"));
+    chat.app.ui.ask(question, choices);
 }
 
 fn revert(chat: Chat, turn_id: TurnId, restore_files: bool) {
     let app = chat.app;
-    // Before the rows go.
-    let asked = first_message(&chat, &turn_id).map(|message| message.text);
     let id = chat.id();
-    let call = ThreadRevert {
+    // Before the rows go.
+    let message = first_message(&chat, &turn_id);
+    chat.rewinding.set(true);
+    let reply = app.net.call(ThreadRevert {
         thread_id: id.clone(),
         turn_id,
         restore_files,
-    };
-    app.run_then(call, move |()| {
-        if let Some(text) = asked.filter(|text| !text.trim().is_empty()) {
-            crate::composer::append_text(&id, &text);
+    });
+    spawn_local(async move {
+        match reply.await {
+            Ok(()) => {
+                if let Some(Said {
+                    text,
+                    attachments,
+                    comments,
+                }) = message
+                {
+                    crate::composer::restore(app, &id, &text, attachments, comments);
+                }
+            }
+            Err(error) => app.ui.toasts.error(error.message),
         }
-        app.ui.toasts.info(if restore_files {
-            "Back to before that turn, files included"
-        } else {
-            "Back to before that turn"
-        });
+        chat.rewinding.try_set(false);
     });
 }
 
 /// The agent could not go on: why, and a way to try again.
 #[component]
-fn Failure(turn: Turn) -> impl IntoView {
+pub fn Failure(turn: TurnId) -> impl IntoView {
     let chat = Chat::expect();
-    let id = StoredValue::new(turn.id.clone());
-    let error = turn
-        .error
-        .filter(|error| !error.trim().is_empty())
-        .unwrap_or_else(|| "The agent stopped without saying why.".to_owned());
+    let id = StoredValue::new(turn);
+    let turn = Memo::new(move |_| chat.turn(&id.get_value()));
     let newest = Memo::new(move |_| {
         let last = chat
             .turns
@@ -200,36 +314,115 @@ fn Failure(turn: Turn) -> impl IntoView {
     });
     // Not twice for one press: the thread takes a moment to become busy.
     let sent = RwSignal::new(false);
-    let retry = move |_| {
-        if let Some(message) = first_message(&chat, &id.get_value()) {
-            sent.set(true);
-            send_again(&chat, message, sent);
-        } else {
-            chat.app.ui.toasts.error(
-                "The message of this turn is no longer loaded. Send it again from the field below.",
-            );
-        }
+    let retry = move |_| match first_message(&chat, &id.get_value()) {
+        Some(message) => send_again(&chat, message, sent),
+        None => chat.app.ui.toasts.error(
+            "The message of this turn is no longer loaded. Send it again from the field below.",
+        ),
     };
-    view! {
-        <div class="failure">
-            <Glyph icon=Icon::TriangleAlert/>
-            <p dir="auto">{error}</p>
-            <Show when=move || newest.get()>
-                <Button icon=Icon::RefreshCw busy=sent on:click=retry>"Send the message again"</Button>
-            </Show>
-        </div>
+    let format = chat.app.prefs.memo(|prefs| prefs.time_format);
+    move || {
+        turn.get().map(|turn| {
+            let at = |at| timestamp(now(), at, format.get());
+            let Trouble { title, text, look } = trouble(&turn, at);
+            view! {
+                <section class=format!("failure {}", look.class()) role="status">
+                    <header>
+                        <Glyph icon=look.icon()/>
+                        <strong dir="auto">{title}</strong>
+                        {turn.ended_at.map(|at| view! { <span class="failure-time"><Timestamp at/></span> })}
+                    </header>
+                    {text.map(|text| view! { <p dir="auto">{text}</p> })}
+                    <Show when=move || newest.get()>
+                        <Button kind=Kind::Outline size=Size::Xs icon=Icon::RotateCcw busy=sent on:click=retry>
+                            "Retry"
+                        </Button>
+                    </Show>
+                </section>
+            }
+        })
     }
 }
 
-fn send_again(chat: &Chat, message: MessageInput, busy: RwSignal<bool>) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    Error,
+    Warning,
+    Quiet,
+}
+
+impl Look {
+    fn class(self) -> &'static str {
+        match self {
+            Self::Error => "failure-error",
+            Self::Warning => "failure-warning",
+            Self::Quiet => "",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Error | Self::Warning => Icon::CircleAlert,
+            Self::Quiet => Icon::CircleStop,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Trouble {
+    title: String,
+    text: Option<String>,
+    look: Look,
+}
+
+fn trouble(turn: &Turn, at: impl Fn(Millis) -> String) -> Trouble {
+    let text = turn.error.clone().filter(|error| !error.trim().is_empty());
+    if turn.status == TurnStatus::Interrupted {
+        return Trouble {
+            title: "Run interrupted".to_owned(),
+            text,
+            look: Look::Quiet,
+        };
+    }
+    let class = turn.failure.as_ref().map(|failure| failure.class);
+    let title = match class {
+        Some(FailureClass::UsageLimit) => {
+            let retry_at = turn.failure.as_ref().and_then(|failure| failure.retry_at);
+            let title = match retry_at {
+                Some(time) => format!("Usage limit reached. Retry after {}.", at(time)),
+                None => "Usage limit reached.".to_owned(),
+            };
+            return Trouble {
+                title,
+                text,
+                look: Look::Warning,
+            };
+        }
+        Some(FailureClass::Auth) => "The agent is not signed in",
+        Some(FailureClass::Network) => "Connection to the provider failed",
+        Some(FailureClass::Other) | None => "The agent stopped on an error",
+    };
+    Trouble {
+        title: title.to_owned(),
+        text: text.or_else(|| Some("It did not say why.".to_owned())),
+        look: Look::Error,
+    }
+}
+
+fn send_again(chat: &Chat, message: Said, busy: RwSignal<bool>) {
+    busy.set(true);
     let reply = chat.app.net.call(MessageSend {
         thread_id: chat.id(),
         client_key: client_key(),
-        message,
+        message: MessageInput {
+            text: message.text,
+            attachments: message.attachments.into_iter().map(|f| f.id).collect(),
+            comments: message.comments,
+        },
         delivery: Delivery::Queue,
     });
     let toasts = chat.app.ui.toasts;
-    leptos::task::spawn_local(async move {
+    spawn_local(async move {
         if let Err(error) = reply.await {
             toasts.error(error.message);
         }
@@ -237,43 +430,31 @@ fn send_again(chat: &Chat, message: MessageInput, busy: RwSignal<bool>) {
     });
 }
 
-/// The rows of a turn that belong to the main agent, oldest first.
-fn rows_of(chat: &Chat, turn: &TurnId) -> Vec<std::sync::Arc<Row>> {
-    chat.state().rows.with_untracked(|rows| {
-        rows.iter()
-            .filter(|row| row.turn_id.as_ref() == Some(turn) && row.parent_id.is_none())
-            .cloned()
-            .collect()
-    })
+/// A message of the user, as it can be written again.
+struct Said {
+    text: String,
+    attachments: Vec<Attachment>,
+    comments: Vec<ReviewComment>,
 }
 
 /// The message that started a turn.
-fn first_message(chat: &Chat, turn: &TurnId) -> Option<MessageInput> {
-    rows_of(chat, turn)
-        .iter()
-        .find_map(|row| match row.body.get_untracked() {
-            ItemBody::User {
-                text,
-                attachments,
-                comments,
-                ..
-            } => Some(MessageInput {
-                text,
-                attachments: attachments.into_iter().map(|file| file.id).collect(),
-                comments,
-            }),
-            _ => None,
-        })
-}
-
-/// The last thing the agent wrote in a turn.
-fn last_answer(chat: &Chat, turn: &TurnId) -> Option<String> {
-    rows_of(chat, turn).iter().rev().find_map(|row| {
-        let answer = row
-            .body
-            .with_untracked(|body| matches!(body, ItemBody::Assistant { .. }));
-        let text = row.text.get_untracked();
-        (answer && !text.trim().is_empty()).then_some(text)
+fn first_message(chat: &Chat, turn: &TurnId) -> Option<Said> {
+    chat.state().rows.with_untracked(|rows| {
+        rows.iter()
+            .filter(|row| row.turn_id.as_ref() == Some(turn) && row.parent_id.is_none())
+            .find_map(|row| match row.body.get_untracked() {
+                ItemBody::User {
+                    text,
+                    attachments,
+                    comments,
+                    ..
+                } => Some(Said {
+                    text,
+                    attachments,
+                    comments,
+                }),
+                _ => None,
+            })
     })
 }
 
@@ -281,39 +462,67 @@ fn last_answer(chat: &Chat, turn: &TurnId) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn turn(status: TurnStatus, ended_at: Option<Millis>) -> Turn {
-        Turn {
-            id: "a".into(),
-            thread_id: "t".into(),
-            ordinal: 1,
+    fn head(status: TurnStatus, to: Option<Millis>, continued: bool) -> Head {
+        Head {
+            key: String::new(),
+            turn: "a".into(),
             status,
-            error: None,
-            config: RunConfig {
-                agent: "claude".into(),
-                model: None,
-                effort: None,
-                mode: PermissionMode::default(),
-                plan: false,
-            },
-            started_at: 1_000,
-            ended_at,
-            usage: None,
-            checkpoint: Checkpoint::Pending,
-            failure: None,
+            continued,
+            from: 1_000,
+            to,
+            folds: true,
+            open: false,
+            agents: 0,
         }
     }
 
     #[test]
-    fn a_turn_says_how_it_ended() {
-        for (status, ended, expected) in [
-            (TurnStatus::Completed, Some(4_000), "Worked for 3.0s"),
-            (TurnStatus::Interrupted, Some(1_000), "Stopped after 0ms"),
-            (TurnStatus::Failed, Some(66_000), "Failed after 1m 5s"),
-            (TurnStatus::Failed, None, "Failed"),
+    fn a_turn_says_how_long_it_took() {
+        use TurnStatus::*;
+        for (status, to, continued, expected) in [
+            (Completed, Some(4_000), false, "Worked for 3.0s"),
+            (Completed, None, false, "Worked"),
+            (Failed, Some(66_000), false, "Worked for 1m 5s"),
+            (Completed, Some(66_000), true, "Continued for 1m 5s"),
+            (Interrupted, Some(1_000), false, "You stopped after 0ms"),
+            (Interrupted, None, false, "You stopped this response"),
             // A clock that went backwards.
-            (TurnStatus::Completed, Some(0), "Worked for 0ms"),
+            (Completed, Some(0), false, "Worked for 0ms"),
         ] {
-            assert_eq!(summary(&turn(status, ended)), expected);
+            assert_eq!(worked(&head(status, to, continued)), expected);
         }
+    }
+
+    #[test]
+    fn quotes_keep_their_lines() {
+        assert_eq!(quoted(" a\n\né \n"), "> a\n>\n> é\n\n");
+    }
+
+    fn failed(class: Option<FailureClass>, retry_at: Option<Millis>, error: &str) -> Turn {
+        let mut turn = crate::demo::views::turn("a", &"t".into(), 1, 0);
+        turn.status = TurnStatus::Failed;
+        turn.error = Some(error.to_owned());
+        turn.failure = class.map(|class| TurnFailure { class, retry_at });
+        turn
+    }
+
+    #[test]
+    fn failures_say_what_to_expect() {
+        let at = |at: Millis| format!("<{at}>");
+        let limit = trouble(&failed(Some(FailureClass::UsageLimit), Some(5), "é"), at);
+        assert_eq!(limit.title, "Usage limit reached. Retry after <5>.");
+        assert_eq!(
+            (limit.text.as_deref(), limit.look),
+            (Some("é"), Look::Warning)
+        );
+        let limit = trouble(&failed(Some(FailureClass::UsageLimit), None, ""), at);
+        assert_eq!(limit.title, "Usage limit reached.");
+        assert_eq!(limit.text, None);
+        let other = trouble(&failed(None, None, " "), at);
+        assert_eq!(other.look, Look::Error);
+        assert_eq!(other.text.as_deref(), Some("It did not say why."));
+        let mut stopped = failed(None, None, "");
+        stopped.status = TurnStatus::Interrupted;
+        assert_eq!(trouble(&stopped, at).title, "Run interrupted");
     }
 }

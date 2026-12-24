@@ -25,6 +25,8 @@ pub struct Row {
     pub body: ArcRwSignal<ItemBody>,
     /// Assistant or reasoning text, or tool output. Empty for other rows.
     pub text: ArcRwSignal<String>,
+    /// Whether `text` has nothing to read yet. Changes once while it grows, unlike `text`.
+    pub blank: ArcRwSignal<bool>,
 }
 
 impl Row {
@@ -37,6 +39,7 @@ impl Row {
             parent_id: item.parent_id,
             created_at: item.created_at,
             body: ArcRwSignal::new(item.body),
+            blank: ArcRwSignal::new(text.trim().is_empty()),
             text: ArcRwSignal::new(text),
         }
     }
@@ -50,7 +53,20 @@ impl Row {
 
     fn replace(&self, mut item: Item) {
         put(&self.text, take_text(&mut item.body));
+        self.look();
         put(&self.body, item.body);
+    }
+
+    fn append(&self, text: &str) {
+        self.text.update(|shown| shown.push_str(text));
+        self.look();
+    }
+
+    fn look(&self) {
+        let blank = self
+            .text
+            .with_untracked(|text| text.trim_start().is_empty());
+        put(&self.blank, blank);
     }
 }
 
@@ -330,7 +346,7 @@ impl ThreadState {
                 .collect()
         };
         for (row, text) in ready {
-            row.text.update(|shown| shown.push_str(&text));
+            row.append(&text);
         }
     }
 

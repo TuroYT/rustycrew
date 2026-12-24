@@ -1,8 +1,11 @@
-//! Blocks of code, with colours and a way to copy them.
+//! Blocks of code, with colours and a way to copy them. Styles: `styles/prose.css`.
 
+use super::copy::CopyButton;
+use super::markdown::Markdown;
 use crate::app::use_app;
 use crate::highlight::{Highlighter, Token};
-use crate::ui::{Icon, IconButton, copy};
+use crate::panel::FileIcon;
+use crate::ui::{Glyph, Icon, IconButton, Kind, Size};
 use leptos::prelude::*;
 use std::sync::Arc;
 
@@ -125,7 +128,7 @@ fn diff_class(runs: &Runs) -> &'static str {
     }
 }
 
-/// The first word of a fence, as shown above the code.
+/// The first word of a fence.
 fn label(language: &str) -> String {
     language
         .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
@@ -134,24 +137,174 @@ fn label(language: &str) -> String {
         .to_owned()
 }
 
-/// Code with its language and a button to copy it.
+/// The file a fence says it is: `title="src/a.rs"`, or a word that looks like a path.
+fn file_name(fence: &str) -> Option<String> {
+    for key in ["title=", "file=", "filename="] {
+        let Some((_, value)) = fence.split_once(key) else {
+            continue;
+        };
+        let name = match value.chars().next() {
+            Some(quote @ ('"' | '\'')) => value[1..].split(quote).next(),
+            _ => value.split_whitespace().next(),
+        };
+        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+            return Some(name.to_owned());
+        }
+    }
+    let is_path = |word: &&str| {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        name.rsplit_once('.').is_some_and(|(stem, extension)| {
+            !stem.is_empty()
+                && (1..=5).contains(&extension.len())
+                && extension.chars().all(|c| c.is_ascii_alphanumeric())
+        }) && !word.contains(['{', '}', '=', '"'])
+    };
+    fence
+        .split_whitespace()
+        .flat_map(|word| word.split(':'))
+        .find(is_path)
+        .map(str::to_owned)
+}
+
+/// A file name whose icon stands for the language. `None` when none does.
+fn like(language: &str) -> Option<&'static str> {
+    Some(match language.to_ascii_lowercase().as_str() {
+        "rust" | "rs" => "a.rs",
+        "ts" | "typescript" => "a.ts",
+        "tsx" | "jsx" => "a.tsx",
+        "js" | "javascript" | "node" => "a.js",
+        "py" | "python" | "python3" => "a.py",
+        "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "shellsession" => "a.sh",
+        "json" | "jsonc" | "json5" => "a.json",
+        "md" | "markdown" | "mdx" => "a.md",
+        "html" => "a.html",
+        "css" => "a.css",
+        "scss" | "sass" | "less" => "a.scss",
+        "go" | "golang" => "a.go",
+        "rb" | "ruby" => "a.rb",
+        "java" => "a.java",
+        "kt" | "kotlin" => "a.kt",
+        "swift" => "a.swift",
+        "c" | "h" => "a.c",
+        "cpp" | "c++" | "cc" => "a.cpp",
+        "cs" | "csharp" | "c#" => "a.cs",
+        "php" => "a.php",
+        "lua" => "a.lua",
+        "zig" => "a.zig",
+        "vue" => "a.vue",
+        "svelte" => "a.svelte",
+        "yaml" | "yml" => "a.yml",
+        "toml" | "ini" => "a.toml",
+        "sql" => "a.sql",
+        "dockerfile" | "docker" => "Dockerfile",
+        "make" | "makefile" => "Makefile",
+        "graphql" | "gql" => "a.graphql",
+        "csv" => "a.csv",
+        _ => return None,
+    })
+}
+
+fn is_shell(language: &str) -> bool {
+    like(language) == Some("a.sh")
+}
+
+/// The commands of a session, without its prompts nor what was printed. A script stays as
+/// it is.
+fn commands(text: &str) -> String {
+    let prompted = |line: &str| line.starts_with("$ ") || line.starts_with("% ");
+    if !text.lines().any(prompted) {
+        return text.trim_end().to_owned();
+    }
+    let typed: Vec<&str> = text
+        .lines()
+        .filter(|line| prompted(line))
+        .map(|line| &line[2..])
+        .collect();
+    typed.join("\n")
+}
+
+/// Erased, for code blocks can be inside.
+fn rendered_view(text: Signal<String>) -> AnyView {
+    view! { <div class="code-rendered"><Markdown text streaming=false/></div> }.into_any()
+}
+
+/// Code with what it is, and what can be done with it.
 #[component]
 pub fn CodeBlock(
-    #[prop(into)] language: String,
+    /// All that follows the marks of the fence.
+    #[prop(into)]
+    language: String,
     #[prop(into)] text: Signal<String>,
 ) -> impl IntoView {
     let app = use_app();
     let name = label(&language);
+    let file = file_name(&language);
+    let is_diff = matches!(name.as_str(), "diff" | "patch");
+    let icon = file.as_deref().or_else(|| like(&name));
+    let icon = match icon {
+        _ if is_diff => Some(view! { <Glyph icon=Icon::FileDiff/> }.into_any()),
+        Some(path) => Some(view! { <FileIcon path/> }.into_any()),
+        None => None,
+    };
+    let title = match (file, icon.is_some()) {
+        (Some(file), _) => view! { <span class="truncate">{file}</span> }.into_any(),
+        (None, true) => view! { <span class="unseen">{name.clone()}</span> }.into_any(),
+        (None, false) if name.is_empty() => view! { <span>"text"</span> }.into_any(),
+        (None, false) => view! { <span class="truncate">{name.clone()}</span> }.into_any(),
+    };
+    let wrap = app.prefs.memo(|prefs| prefs.wrap_code);
+    let is_shell = is_shell(&name);
+    let project = Memo::new(move |_| {
+        app.current_project()
+            .filter(|_| is_shell && app.shell.full_access())
+    });
+    let run = move |_| {
+        if let Some(project) = project.get_untracked() {
+            app.open_terminal(&project, Some(text.with_untracked(|text| commands(text))));
+        }
+    };
+    let is_markdown = like(&name) == Some("a.md");
+    let rendered = RwSignal::new(false);
+    let small = Size::Xs;
+    let quiet = Kind::GhostMuted;
     view! {
         <figure class="code-block" dir="ltr">
             <figcaption class="code-head">
-                <span>{if name.is_empty() { "text".to_owned() } else { name.clone() }}</span>
-                <IconButton
-                    icon=Icon::Copy label="Copy code"
-                    on:click=move |_| copy(app, text.get_untracked(), "Code")
-                />
+                {icon}
+                {title}
+                <span class="code-actions">
+                    {is_markdown.then(|| view! {
+                        <IconButton
+                            kind=quiet size=small
+                            icon=Signal::derive(move || if rendered.get() { Icon::CodeXml } else { Icon::Eye })
+                            label=Signal::derive(move || {
+                                if rendered.get() { "Show markdown source" } else { "Show rendered markdown" }.to_owned()
+                            })
+                            on:click=move |_| rendered.update(|on| *on = !*on)
+                        />
+                    })}
+                    <IconButton
+                        kind=quiet size=small icon=Icon::TextWrap
+                        label=Signal::derive(move || {
+                            if wrap.get() { "Disable line wrap" } else { "Wrap lines" }.to_owned()
+                        })
+                        pressed=wrap
+                        on:click=move |_| app.prefs.update(|prefs| prefs.wrap_code = !prefs.wrap_code)
+                    />
+                    <Show when=move || project.with(Option::is_some)>
+                        <IconButton
+                            kind=quiet size=small icon=Icon::Play label="Run in terminal" on:click=run
+                        />
+                    </Show>
+                    <CopyButton label="Copy code" text=move || text.get_untracked()/>
+                </span>
             </figcaption>
-            <Code language=name text/>
+            <Show
+                when=move || rendered.get()
+                fallback=move || view! { <Code language=name.clone() text/> }
+            >
+                {rendered_view(text)}
+            </Show>
         </figure>
     }
 }
@@ -217,5 +370,31 @@ mod tests {
         ] {
             assert_eq!(label(fence), expected);
         }
+    }
+
+    #[test]
+    fn a_fence_can_name_its_file() {
+        for (fence, expected) in [
+            ("rust title=\"src/é a.rs\"", Some("src/é a.rs")),
+            ("ts file=a.ts x", Some("a.ts")),
+            ("ts title=\"\"", None),
+            ("ts title=\"open", Some("open")),
+            ("ts:src/a.ts", Some("src/a.ts")),
+            ("rust src/main.rs", Some("src/main.rs")),
+            ("rust,ignore", None),
+            ("", None),
+            (".python", None),
+            ("ts {1.5}", None),
+        ] {
+            assert_eq!(file_name(fence).as_deref(), expected, "{fence}");
+        }
+    }
+
+    #[test]
+    fn a_session_gives_its_commands() {
+        assert_eq!(commands("$ ls é\na b\n$ pwd\n"), "ls é\npwd");
+        assert_eq!(commands("ls\npwd\n"), "ls\npwd");
+        assert_eq!(commands(""), "");
+        assert_eq!(commands("$ "), "");
     }
 }
