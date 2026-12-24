@@ -88,8 +88,8 @@ impl Frame {
         let shown = self.app.router.workspace.with(has_buttons);
         match (shown && !over_panel, self.app.shell.full_access()) {
             (false, _) => "0rem",
-            (true, true) => "4rem",
-            (true, false) => "2rem",
+            (true, true) => "calc(2 * var(--titlebar-control) + 0.5rem)",
+            (true, false) => "calc(var(--titlebar-control) + 0.25rem)",
         }
     }
 
@@ -199,7 +199,8 @@ pub fn Layout() -> impl IntoView {
             <titlebar::Titlebar/>
             {move || has_thread.get().then(|| view! { <ThreadCommands/> })}
             {move || {
-                modal.track();
+                // Reading it, since a memo nobody reads never changes.
+                modal.with(|_| ());
                 untrack(|| match app.router.route.get() {
                     Route::Settings(_) => Some(view! { <crate::settings::Settings/> }.into_any()),
                     Route::Usage => Some(view! { <crate::usage::Usage/> }.into_any()),

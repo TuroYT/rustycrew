@@ -8,7 +8,6 @@ use rustycrew_proto::rpc::TerminalResize;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
 
 /// How long the size must hold before the program is told, in milliseconds.
 const SETTLE: u64 = 80;
@@ -24,7 +23,9 @@ impl View {
         };
         let read = |name: &str| {
             let style = web_sys::HtmlElement::style(&probe);
-            style.set_property("color", &format!("var({name})")).ok()?;
+            // Mixed with itself, a colour of any space is computed as sRGB.
+            let colour = format!("color-mix(in srgb, var({name}), var({name}))");
+            style.set_property("color", &colour).ok()?;
             let computed = window().get_computed_style(&probe).ok()??;
             parse(&computed.get_property_value("color").ok()?)
         };
@@ -139,33 +140,15 @@ fn on_resize(node: NodeRef<html::Div>, act: impl Fn() + 'static) {
     });
 }
 
-/// Until the fonts are there, the text would be measured with another one.
-pub async fn load_fonts() {
-    let fonts = document().fonts();
-    for weight in ["400", "700"] {
-        let font = fonts.load(&format!("{weight} 13px \"Commit Mono\""));
-        // Without it, the next font of the list is used.
-        let _ = JsFuture::from(font).await;
-    }
-}
-
-pub fn follow_theme(view: View) {
-    let theme = view.app.prefs.memo(|prefs| prefs.theme);
+/// Colours and font follow the look of the page.
+pub fn follow_look(view: View) {
+    let look = view.app.prefs.look;
     Effect::new(move || {
-        theme.track();
-        // The page changes its colours in an effect too.
-        request_animation_frame(move || view.read_colours());
-    });
-    let Ok(Some(dark)) = window().match_media("(prefers-color-scheme: dark)") else {
-        return;
-    };
-    let changed = Closure::<dyn Fn()>::new(move || view.read_colours());
-    let _ = dark.add_event_listener_with_callback("change", changed.as_ref().unchecked_ref());
-    let kept = StoredValue::new_local((dark, changed));
-    on_cleanup(move || {
-        kept.with_value(|(dark, changed)| {
-            let act = changed.as_ref().unchecked_ref();
-            let _ = dark.remove_event_listener_with_callback("change", act);
+        look.with(|_| ());
+        // The page changes in an effect too.
+        request_animation_frame(move || {
+            view.read_colours();
+            view.measure();
         });
     });
 }

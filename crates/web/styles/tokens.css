@@ -172,6 +172,7 @@
   --titlebar-control: 2rem;
   --titlebar-left: 0.5rem;
   --gutter: 0.75rem;
+  --lane-gutter: 0.75rem;
 
   --topbar-height: 3.25rem;
   --titlebar-right: 0.75rem;
@@ -243,6 +244,7 @@
     --titlebar-control: 1.75rem;
     --titlebar-left: 0.625rem;
     --gutter: 1.25rem;
+    --lane-gutter: 3rem;
   }
 }
 @media (pointer: coarse) {

@@ -4,14 +4,7 @@
   flex: none;
   display: grid;
   gap: 6px;
-  width: min(800px, 100%);
-  margin: 0 auto;
-  padding: 8px 20px calc(16px + env(safe-area-inset-bottom));
-}
-@media (max-width: 639px) {
-  .composer {
-    padding-inline: 10px;
-  }
+  padding-block: 8px calc(16px + env(safe-area-inset-bottom));
 }
 
 /* The field and everything that goes with the message */
@@ -367,9 +360,7 @@ a.attachment-open:hover .attachment-name {
   flex-direction: column;
   justify-content: flex-end;
   gap: 10px;
-  width: min(800px, 100%);
-  margin: 0 auto;
-  padding: 24px 20px 4px;
+  padding-block: 24px 4px;
 }
 .new-thread-setup {
   display: flex;
@@ -414,9 +405,6 @@ a.attachment-open:hover .attachment-name {
   color: var(--muted-foreground);
 }
 @media (max-width: 639px) {
-  .new-thread-form {
-    padding-inline: 10px;
-  }
   .new-thread-field .select {
     min-width: 0;
   }

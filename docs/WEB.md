@@ -2,7 +2,7 @@
 
 `crates/web` is the page the server serves: Leptos, client-side rendered, built with
 Trunk. There is no JavaScript apart from the inline script of `index.html` that sets the
-theme before the first paint. Looks and wording follow [DESIGN.md](../DESIGN.md).
+look before the first paint. Looks and wording follow [DESIGN.md](../DESIGN.md).
 
 ## Run it
 
@@ -30,33 +30,39 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 |---|---|
 | `app.rs` | `App`, everything a component can reach, and the root component |
 | `net/` | The WebSocket, calls, reconnection. `net/http.rs`: session, pairing, uploads |
-| `state/shell.rs` | Projects, threads, agents, settings, schedules, terminals |
-| `state/thread.rs` | One conversation: rows, turns, requests, queue |
-| `state/open.rs` | Which conversations are subscribed to |
-| `state/terminals.rs` | Terminal output, handed to the views attached to it |
-| `state/sidebar.rs` | Grouping, filter, thread marks, page title |
-| `prefs.rs` | Preferences of this device, in `localStorage` |
-| `router.rs` | Addresses, links, panel tab |
-| `commands.rs`, `keys.rs` | Command catalog, shortcuts |
-| `palette.rs`, `fuzzy.rs` | Command palette, matching and ranking |
-| `layout.rs` | Sidebar, screen, right panel, drawer, `TopBar` |
-| `ui/` | Buttons, fields, menus, pickers, dialogs, toasts, tooltips, splitters |
+| `state/` | `shell` (projects, threads, agents, settings…), `thread` and `open` (conversations), `terminals`, `git` (running operations), `sidebar` (grouping, page title), `review` |
+| `prefs/` | Preferences of this device. `look.rs` puts them on the page, `storage.rs` is the browser's storage |
+| `router.rs` | Addresses, history, links |
+| `commands/` | `catalog` of commands with their default shortcuts, `rules` in force, `when` conditions |
+| `keys.rs` | Reading and writing a chord such as `mod+shift+k` |
+| `layout/` | The frame: sidebar, `WorkspaceHeader`, right panel, drawer, `RouteModal`, F6 areas |
+| `ui/` | Buttons, fields, menus, pickers, dialogs, toasts, tooltips, icons |
+| `panel/` | The right panel: tabs, and `diff/`, `files/`, `git/`, `terminal/` |
+| `thread/`, `composer/`, `new_thread.rs` | The conversation, the message field, the form of a new thread |
 | `sidebar/`, `thread_actions.rs` | The sidebar, and what can be done to a thread |
-| `clock.rs` | `Ago`, `Elapsed`, durations and dates |
-| `notify.rs` | Desktop notifications |
-| `connection.rs`, `pairing.rs` | Banner and splash, pairing screen |
+| `palette.rs`, `fuzzy.rs` | Command palette, matching and ranking |
+| `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs` | The other pages |
+| `clock.rs` | `Ago`, `Timestamp`, `Elapsed`, durations and dates |
+| `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, banner, pairing |
 | `demo/` | The made-up server |
 
-The following files work but only do the minimum. Each has a doc comment on its props
-and its own stylesheet. Rewrite the inside, keep the props.
+## From one area to another
 
-| Files | Stylesheet |
+Each area is reached through one function, so that none has to know the inside of another.
+
+| Call | What it does |
 |---|---|
-| `thread/{view,timeline,markdown,tool,request,queue}.rs` | `thread.css` |
-| `composer/{mod,pickers,mentions,attachments}.rs`, `new_thread.rs` | `composer.css` |
-| `panel/diff.rs`, `files.rs`, `terminal.rs`, `git.rs` | `diff.css`, `files.css`, `terminal.css`, `git.css` |
-| `settings/*.rs`, `usage.rs`, `schedules.rs` | `settings.css`, `usage.css`, `schedules.css` |
-| `highlight.rs` | `.syntax-*` in `tokens.css` |
+| `panel::open(app, surface)` | Shows a `Surface` in the right panel of the open thread: `Diff { scope, path }`, `Files`, `File { path, line }`, `Terminal(id)`, `PullRequest(number)`. `panel::toggle` closes it when it shows |
+| `composer::insert(app, text)` | Puts text at the end of the draft on screen, and the focus in it |
+| `composer::draft::unsent(app)` | New threads begun and not sent: project, first line, attachments, date. Newest first |
+| `composer::draft::discard_unsent(&project)` | Throws one away |
+| `settings::open(app, Section::…)` | Opens a page of the settings |
+| `app.open_terminal(&project, command)` | Starts a terminal and shows it |
+| `app.git.of(&target)` | The push, pull, clone or pull request that runs for a thread, if any |
+| `app.panels.update_current(\|panel\| …)` | Changes the right panel of the open thread. Tabs, width and size are remembered for each thread |
+
+`thread::details::ThreadDetails` and `panel::git::GitActions` take a `thread_id` and are
+mounted anew for each thread.
 
 ## Reach the app
 
@@ -110,11 +116,17 @@ let thread = Memo::new(move |_| app.shell.thread(&id));       // Option<Thread>
 let agents = move || app.shell.agents.with(|list| list.len()); // borrows, no copy
 let theme = app.prefs.memo(|p| p.theme);
 app.prefs.update(|p| p.wrap_code = true);                      // saved
+let late = app.prefs.with(|p| p.confirm_delete);               // tracked, borrows
 ```
 
 `app.shell.settings` never holds secret values: the server replaces them by a marker and
 puts them back when the marker returns. Send the `Settings` you received, changed where
 needed.
+
+A preference is a field of `PrefsData` with its default in `Default`. Add `checked` limits if
+it is a number. Only what differs from the default is stored. What changes the look goes
+through `prefs/look.rs`, and through the inline script of `index.html` when it shows on the
+first paint.
 
 ### Conversations
 
@@ -157,7 +169,6 @@ view! {
     <Show when=move || open.get()>
         <Dialog title="Rename branch" on_close=move |()| open.set(false)>
             <TextField label="Name" value=name mono=true autofocus=true/>
-            <Button kind=Kind::Primary on:click=save>"Rename"</Button>
         </Dialog>
     </Show>
 }
@@ -172,33 +183,67 @@ app.ui.ask(
     Question::new("Delete this thread?", "Its messages are deleted too."),
     vec![Choice::danger("Delete thread", move || delete(app, &id))],
 );                                                       // Cancel is added for you
-app.ui.toasts.info("Branch renamed");
+app.ui.toasts.success("Branch renamed");
 app.ui.toasts.error(error.message);
 app.ui.toasts.with_action("Thread archived", "Undo", undo);
+app.ui.toasts.show(Toast::error("Push failed").text(error.message).details(output));
 app.ui.context_menu(&event, vec![MenuEntry::item("Rename", rename).icon(Icon::Pencil).into()]);
 ```
 
-`MenuButton` opens the same entries from a button, `Select` picks one of many and gains
-a search field from eight options on. `data-tip="…"` on any element gives it a tooltip.
-Attributes and handlers put on `Button` and `IconButton` reach the `<button>`.
+A toast of something that lasts is shown with `Toast::loading`, then replaced: `show` returns
+the id that `replace` takes. `of_thread` limits it to the screens of one thread. `ui::copy`
+copies and says so next to the button.
 
-## Add a panel tab
+| For | Use |
+|---|---|
+| A menu from a button | `MenuButton`. Entries are items, `submenu`, `heading` and `Separator`; items can be `checked`, `switch`, `chosen`, `danger`, with a `hint`, `detail` or `shortcut` |
+| Picking one of many | `Select`; `Combobox` when there is always a search, or something to add |
+| A question, a form at the side | `AlertDialog`, `Sheet` |
+| A panel next to a button, or on hover | `Popover`, `HoverCard` |
+| Fields | `TextField`, `Switch`, `Checkbox`, `Segmented` |
+| Small things | `Kbd`, `Badge`, `Skeleton`, `Spinner`, `ScrollFade`, `CollapsibleSectionHeader` |
+| Icons | `Glyph` (line), `FilledGlyph` (states), `AgentLogo`, `Logo` (ours), `StatusMark`, `PrMark` |
 
-1. Add a variant to `PanelTab` in `router.rs`, with its slug and label. The slug is what
-   the address shows, `?panel=slug`.
-2. In `layout.rs`, give it an icon and a line in the `match` of `Panel`. If its calls
-   need full access, leave it out of `tab_allowed`.
-3. For a shortcut, add a command and give it `app.toggle_panel(PanelTab::…)` in `Layout`.
+`data-tip="…"` on any element gives it a tooltip, `data-tip-keys` adds a shortcut to it.
+`IconButton` takes a `command` and does both. Attributes and handlers put on `Button` and
+`IconButton` reach the `<button>`. `button_classes(kind, size)` gives a link the same look.
 
-A screen works the same way: a variant of `Route`, its address in `Address::parse` and
-`href`, a line in `layout::Screen`, and its title in `app::follow_title`. Plain
-`<a href>` links stay in the page. Build them with `app.router.href(route)`.
+The dialogs take their buttons in `footer`. Look at the doc comments of `src/ui` for the
+props: they are complete.
+
+## Add a screen, a page or a tab
+
+A screen is a variant of `Route`, its address in `Address::parse` and `href`, a line in
+`layout::Screen`, and its title in `app::follow_title`. It starts with the bar of the frame,
+which keeps the room of the fixed buttons:
+
+```rust
+view! {
+    <WorkspaceHeader
+        crumbs=move || view! { <Crumb href="/">"ledger"</Crumb><Crumb>{title}</Crumb> }
+        actions=move || view! { <IconButton icon=Icon::Copy label="Copy link"/> }
+    />
+    <div class="page">"…"</div>
+}
+```
+
+Settings and usage are `Route::is_modal`: they open in a `RouteModal` over the screen, which
+stays mounted. `app.router.workspace` names that screen, `app.router.route` the address.
+
+A page of the settings is a variant of `Section` in `router.rs`, its place in `GROUPS` and its
+line in the `match` of `settings/mod.rs`.
+
+A tab of the right panel is a variant of `Surface` in `panel/state.rs`, with its id, title and
+icon, and its line in `panel::tabs::PanelBody`.
+
+Plain `<a href>` links stay in the page. Build them with `app.router.href(route)`. A zone F6
+goes to carries `data-area="Name"`, and `data-area-focus` marks what gets the focus in it.
 
 ## Add a command
 
-1. Add a `spec(…)` to `CATALOG` in `commands.rs`: id, group, title, default shortcut and
-   when it applies. `mod` is Cmd on a Mac and Ctrl elsewhere. Browsers keep Ctrl+N, T, W
-   and 1 to 9.
+1. Add a `spec(…)` to `CATALOG` in `commands/catalog.rs`: id, group, title, and default
+   shortcuts, each with its condition. `mod` is Cmd on a Mac and Ctrl elsewhere. Conditions
+   read the names of `commands::NAMES`: `rightPanelOpen && !terminalFocus`.
 2. Give it an effect in the component that can do it:
 
    ```rust
@@ -207,10 +252,10 @@ A screen works the same way: a variant of `Route`, its address in `Address::pars
 
 It then shows in the palette and in the keyboard settings, where it can be rebound. The
 effect lasts as long as the component. With several, the latest one runs; with none, the
-key goes to the browser. Tests fail if two default shortcuts clash.
-
-Some catalog entries have no effect yet: `thread.find` and `composer.model`,
-`.permissions`, `.plan`, `.attach`. They belong to the thread and the composer.
+key goes to the next rule, then to the browser. The last rule that applies wins, and those of
+the user come after ours. Browsers keep Ctrl+N, T, W and 1 to 9 for themselves unless the
+page runs as an app: `Commands::shortcut` then gives another shortcut of the command, if it
+has one.
 
 Text zones say what they are, since shortcuts depend on it: `data-keys="composer"` and
 `data-keys="terminal"` on their root. A floating layer that handles its own keys carries
@@ -221,18 +266,23 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
 - Plain CSS, one file per area, each linked in `index.html`. A new file needs its link.
 - Colours, sizes and durations come from `styles/tokens.css`. No raw colour elsewhere.
   `light-dark()` handles both themes, so there is no dark block to write.
-- `--attention` means that an agent waits for the user. The request cards and the thread
-  mark use it, and nothing else may.
-- Text is `--ink` or `--ink-2`. Both keep 4.5:1 on every surface and tint of the tokens,
-  as do `--accent`, `--ok`, `--bad`, `--attention` and the syntax colours.
+- Sizes are in `rem`, or the interface size setting does not reach them. Only lines, focus
+  rings and blurs are in `px`.
+- `--raw-*` and `--side-*` are inputs. Use the name without the prefix: inside
+  `[data-app-sidebar]` it already is the colour of the sidebar.
+- Text is `--foreground` or `--muted-foreground`; a tone is written with `--x-foreground`,
+  never with `--x`.
+- Something that floats has `.surface-glass`, `.dropdown-glass` or `.dialog-glass`. A layer
+  from `--z-…`, in the order of `tokens.css`.
+- `--control-height`, `-sm` and `-xs` are larger under 640px. `.button` keeps 44px for fingers.
 - Class names are flat and start with the component: `.row`, `.row-title`. States are
   separate classes or, better, ARIA attributes: `[aria-selected="true"]`.
-- `--control` is the height of anything pressed. It becomes 44px on touch screens.
-- Use `var(--fast)` for state changes and `var(--slow)` for panels. Nothing animates on
-  load. `base.css` removes motion when the system asks for it.
-- Widths that matter are 899px and 639px. `.only-narrow` and `.only-wide` switch at the
-  second one.
+- Set `--icon` where icons need another size than 1rem.
+- Nothing animates on load. `base.css` removes motion when the system asks for it. Panels
+  take `--panel-duration`, 0 unless the user chose otherwise.
+- Widths that matter are 980, 767 and 639px. `.only-narrow` and `.only-wide` switch at the
+  last one.
 - Paths, commands and branches get `.mono` or `<code>`. Text written by people or agents
-  gets `dir="auto"`.
+  gets `dir="auto"`. `.truncate`, `.tabular`, `.unseen` are in `base.css`.
 - Inline `style` attributes pass the server's content policy. Inline scripts pass only
   when they are in `index.html`. Images come from this server, `data:` or `blob:`.

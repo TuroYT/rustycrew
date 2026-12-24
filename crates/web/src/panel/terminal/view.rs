@@ -5,7 +5,7 @@ mod pointer;
 mod size;
 
 use self::pointer::Drag;
-use self::size::{follow_size, follow_theme, load_fonts};
+use self::size::{follow_look, follow_size};
 use super::emulator::{Emulator, RowPicture};
 use super::keys::Key;
 use super::paint::Painter;
@@ -302,7 +302,7 @@ pub fn Terminal(
         position: RwSignal::new(Position::default()),
         problem: RwSignal::new(None),
     };
-    follow_theme(view);
+    follow_look(view);
     follow_size(view);
     let attached = StoredValue::new(None);
     Effect::new(move || {
@@ -312,14 +312,10 @@ pub fn Terminal(
         view.with(|live| live.painter = Painter::new(canvas));
         view.read_colours();
         view.focus();
-        spawn_local(async move {
-            load_fonts().await;
-            view.measure();
-            if let Some(id) = view.id.try_get_value() {
-                attached
-                    .try_set_value(Some(app.terminals.attach(&id, move |feed| view.feed(feed))));
-            }
-        });
+        view.measure();
+        if let Some(id) = view.id.try_get_value() {
+            attached.try_set_value(Some(app.terminals.attach(&id, move |feed| view.feed(feed))));
+        }
     });
     on_cleanup(move || {
         if let Some(key) = attached.get_value() {
@@ -332,7 +328,7 @@ pub fn Terminal(
     };
     let exit = Memo::new(move |_| view.info_tracked().and_then(|info| info.exit_code));
     Effect::new(move || {
-        exit.track();
+        exit.with(|_| ());
         view.repaint();
     });
     view! {

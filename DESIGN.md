@@ -1,78 +1,121 @@
 # Design
 
-RustyCrew is a tool people keep open all day next to an editor. One person
-watches several agents work and steps in when one of them stops. The interface
-answers, in order: does anyone need me, what is each one doing, what did they
-change.
+RustyCrew looks and behaves like T3 Code (MIT), measure for measure. "Better" means faster,
+complete from the keyboard, readable by a screen reader, steady under the pointer and clear
+when something fails. It never means another look. The name, the icon and the default
+palette's name are our own; the logos of agents are only used to name them.
 
-## Signature: rust means "you"
+People keep it open all day next to an editor. The interface answers, in order: does anyone
+need me, what is each one doing, what did they change.
 
-The oxide colour appears only where an agent waits for the user: the approval
-card, the question card, the thread mark, the count in the page title. No button,
-link, logo or decoration uses it. When the screen has no rust on it, nothing is
-waiting. The sidebar opens with a "Needs you" group that gathers those threads
-from every project; it disappears when empty.
+Every value lives in `crates/web/styles/tokens.css`. This page says what each one is for.
 
 ## Colour
 
-Neutrals lean blue-green, like painted steel. Roles, not names, in CSS.
+Neutral greys, black in the dark, and one blue for actions. `light-dark()` holds both themes.
 
-| Role | Light | Dark | Use |
+| Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | #f3f6f5 | #101716 | window, sidebar |
-| `--surface` | #ffffff | #172120 | conversation, panels, menus |
-| `--sunken` | #e8edec | #0b100f | code, terminals, inputs at rest |
-| `--line` | #d3dbd9 | #283533 | separators |
-| `--ink` | #12211f | #e3ebe9 | text, primary buttons |
-| `--ink-2` | #4b5d5a | #9fb0ad | secondary text |
-| `--accent` | #0b6b66 | #5cc4ba | links, focus ring, selection, running |
-| `--attention` | #a8401c | #f0895f | waiting for the user, nothing else |
-| `--ok` | #2f6b3a | #7cc48a | added lines, passed checks |
-| `--bad` | #a3243b | #f08a9b | removed lines, failures |
+| `--background` | #fcfcfc | #000000 | window, conversation, terminal |
+| `--sidebar` | #fafafa | #000000 | sidebar |
+| `--card`, `--popover` | #ffffff | #111111 | cards, composer; menus, tooltips |
+| `--secondary`, `--muted` | #fafafa | white 3% | quiet fills, dialog footers |
+| `--accent` | #f4f4f5 | white 4% | hovered and pointed at |
+| `--chosen` | foreground 8% | same | the chosen row of a menu, which has no tick |
+| `--message-surface` | #ebebed | #1e1e1e | messages of the user |
+| `--foreground` | #18181b | #f5f5f5 | text |
+| `--muted-foreground` | #71717b | #a1a1a1 | secondary text, icons at rest |
+| `--border` | #e4e4e7 | white 8% | lines |
+| `--input` | #d4d4d8 | white 11% | lines around fields and outline buttons |
+| `--primary`, `--ring` | #1b4ed8 | #346bf1 | main action, focus, checked |
 
-Text keeps 4.5:1 on every surface it sits on. Primary buttons are ink on surface,
-secondary ones are plain text with a line. Added and removed lines also carry `+`
-and `-`.
+Tones come in three: `--x` fills, `--x-foreground` writes, `--x-surface` tints (8%, 16% in
+the dark). There is `destructive`, `warning`, `success` and `info`, and
+`--question-foreground` for an agent that asks something.
+
+- Inside `[data-app-sidebar]` the same names take the colours of the sidebar.
+- `data-palette` on the root replaces the colours: Orchid, Grove, Ocean, Ember and Iris, each
+  in light and dark. The user picks one for each mode.
+- The contrast setting, 50 to 200, moves text and lines away from the background or toward
+  it. That is why some colours exist twice, `--raw-…` and the one to use.
+- Added and removed lines also carry `+` and `-`, and can be blue and orange.
+- A state is never told by colour alone: it has an icon or a word.
 
 ## Type
 
-Schibsted Grotesk for the interface and prose, Commit Mono for code, commands,
-paths and branches. Interface 13.5px, prose 15px/1.6, code 12.5px. Weights 400,
-550 and 700. Sentence case everywhere. No letter-spaced capitals.
+The font of the system for the interface and prose, its monospace for code, commands, paths
+and branches. No font is downloaded. The user can put a family in front for the interface,
+the prompt, code and the terminal.
 
-## Shape
+| | Size on line | Use |
+|---|---|---|
+| `--text-xl` | 20 on 27 | dialog titles |
+| `--text-base` | 16 on 24 | controls on a phone |
+| `--text-sm` | 14 on 20 | everything by default |
+| `--text-xs` | 12 on 16 | second lines, section headers, tooltips, tabs |
+| `--text-2xs`, `--text-3xs` | 11, 10 | micro buttons, small badges |
+| `--text-code` | 13 | code |
 
-Radius 4px on controls, 8px on floating layers, none on panels, which are divided
-by 1px lines. One shadow, only for menus and dialogs. Conversation rows are not
-cards: hierarchy comes from indentation, weight and space.
+Weights are 400, 500 for titles and controls, 600 for headings. Sentence case everywhere, no
+letter-spaced capitals. Sizes are in `rem`: the interface size setting, 12 to 20, scales the
+whole window. Numbers that change have `.tabular`.
 
-## Thread marks
+## Shape and depth
 
-Status is a shape as well as a colour, 10px, left of the title:
-running is an arc turning slowly, needs you is a filled rust flag, failed is a
-cross, unread is a filled disc, idle is nothing.
+Radius 4 for rows of menus, 6 for rows of the sidebar and tabs, 8 for controls and floating
+layers, 16 for dialogs, cards and the composer. Conversation and panels are flat, separated
+by 1px lines.
 
-## Conversation
+What floats is glass: the background at 80% over a blur. `.surface-glass`, `.dropdown-glass`
+and `.dialog-glass` are the only three materials. They turn opaque when the browser cannot
+blur or the system asks for less transparency. A faint grain covers the window and the
+sidebar.
 
-- User messages sit on a `--sunken` block across the column. Agent prose has no container.
-- Column is 760px at most and stays centred.
-- Consecutive tool calls fold into one line, "Ran 4 commands, edited 2 files", which
-  opens to one line each. A running call shows its last output lines. Failures stay open.
-- Under each finished turn: duration, files changed with line counts, and the
-  actions for that turn.
+## The frame
+
+```
+[ sidebar 256 | conversation, 736 wide at most | right panel 540 ]
+```
+
+- One 52px bar on top of each part, without a line under it. Its buttons are 28px, 32 on a
+  phone. The sidebar button and the panel buttons are fixed: they stay under the pointer
+  while what they open comes and goes.
+- The sidebar is 208 wide at least, resizes from its edge, resets on a double click, and
+  closes when dragged under a quarter of its least width. Closed, a handle shows when the
+  pointer nears the edge.
+- The right panel stands beside the conversation from 981px on and covers it below.
+  Maximised, it takes the place of the conversation. The terminals open under it.
+- Settings and usage open in a window over the thread, 40px from the edges.
+- The thread details card, 280 wide, floats 12px from the corner. The conversation makes room
+  when it can.
+- Under 768px the sidebar is a sheet. Under 640px dialogs come from the bottom, with their
+  buttons one above the other. Touch targets are 44px, whatever the size drawn.
+
+## Controls
+
+Buttons are 32 high, 28 `Sm`, 24 `Xs`, 20 `Micro`. One `Primary` per view at most, the others
+`Outline`, `Ghost` for icons. A button gives way a little when pressed.
+
+A toggle that is on, a menu that is open and a row that is pointed at share `--accent`. Focus
+is a 2px ring in `--ring`, always visible from the keyboard. Icons are drawn with a 1.75
+stroke, 16px in controls. Six states have a filled icon: approval, question, needs you,
+failed, done, woke.
+
+Tooltips open after 600 ms, at once when going from one to the next, and give the shortcut:
+"New thread (Ctrl+N)". Toasts stack at the top right for 5 seconds and wait while nobody
+looks. Errors can be copied.
 
 ## Motion
 
-120 ms for state changes, 180 ms for panels, ease-out. Nothing moves on load.
-With reduced motion, everything is instant and the running arc becomes a static ring.
+Panels open at once unless the user asks for an animation. Dialogs take 200 ms, tooltips 150,
+hovers change without a transition. Running things pulse slowly, by steps, to cost nothing.
+Nothing moves on load, and nothing at all with reduced motion.
+
+Nothing jumps: what loads keeps its room with a skeleton of the right size, and a row that
+changes place waits until it is safe to move.
 
 ## Words
 
-Buttons say what happens: "Allow once", "Commit 3 files", "Delete thread and
-worktree". Errors say what failed and what to do. Empty screens offer the next
-step. No exclamation marks.
-
-## Small screens
-
-Under 900px the right panel covers the conversation; under 640px the sidebar is
-its own screen. Targets are 44px on touch. The composer stays above the keyboard.
+Buttons say what happens: "Allow once", "Commit 3 files", "Delete thread and worktree". Errors
+say what failed and what to do next. Empty screens offer the next step. Times are short:
+"now", "5m", "3h", "2d"; running ones "42s", "5m", "1h 5m". No exclamation marks.

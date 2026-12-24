@@ -55,14 +55,8 @@ pub fn Sidebar() -> impl IntoView {
 
     view! {
         <aside class="sidebar" aria-label="Threads">
-            <header class="sidebar-head">
+            <header class="sidebar-top">
                 <a class="wordmark" href="/" on:click=move |_| app.ui.nav_open.set(false)>{PRODUCT}</a>
-                <span class="only-wide">
-                    <IconButton
-                        icon=Icon::PanelLeft label="Hide the sidebar" command="sidebar.toggle"
-                        on:click=move |_| app.prefs.update(|prefs| prefs.sidebar_open = false)
-                    />
-                </span>
                 <IconButton
                     icon=Icon::Search label="Search everything" command="palette.open"
                     on:click=move |_| app.ui.show(Overlay::Palette)

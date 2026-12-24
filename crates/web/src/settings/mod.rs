@@ -161,7 +161,7 @@ fn Navigation(section: Memo<Section>) -> impl IntoView {
             <a
                 href=app.router.href(Route::Settings(other))
                 aria-current=move || (section.get() == other).then_some("page")
-                data-tip=other.label()
+                aria-label=other.label() data-tip=other.label()
             >
                 <Glyph icon=icon(other)/>
                 <span class="truncate">{other.label()}</span>
@@ -186,7 +186,7 @@ fn Navigation(section: Memo<Section>) -> impl IntoView {
         crate::ui::step_focus("[data-settings-nav] a", step);
     };
     view! {
-        <nav class="settings-nav" data-app-sidebar="" data-settings-nav="" aria-label="Settings" on:keydown=on_key>
+        <nav class="settings-nav" data-settings-nav="" aria-label="Settings" on:keydown=on_key>
             {groups.into_iter().collect_view()}
         </nav>
     }

@@ -595,7 +595,7 @@ pub fn Editor(
     let numbered_notes = move || notes.get().into_iter().enumerate().collect::<Vec<_>>();
 
     view! {
-        <form class="composer" data-keys="composer" on:submit=|event| event.prevent_default()>
+        <form class="composer lane" data-keys="composer" on:submit=|event| event.prevent_default()>
             {move || blocker.get().map(|blocker| {
                 let notice_agents = app.shell.agents;
                 let current = config.with(|config| config.agent.clone());

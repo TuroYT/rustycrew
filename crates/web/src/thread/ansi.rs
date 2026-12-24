@@ -215,7 +215,7 @@ pub fn head(text: &str, lines: usize) -> (&str, bool) {
 }
 
 /// How a run looks. The 16 colours of a theme become the ones of this page, which read
-/// well on its surfaces; the others are pulled towards the ink for the same reason.
+/// well on its surfaces; the others are pulled towards the text for the same reason.
 fn css(style: Style) -> String {
     let (fg, bg) = if style.inverse {
         (style.bg, Some(style.fg.unwrap_or(Colour::Theme(7))))
@@ -224,16 +224,16 @@ fn css(style: Style) -> String {
     };
     let name = |colour| match colour {
         Colour::Theme(index) => match index % 8 {
-            1 => "var(--bad)".to_owned(),
-            2 => "var(--ok)".to_owned(),
+            1 => "var(--destructive-foreground)".to_owned(),
+            2 => "var(--success-foreground)".to_owned(),
             3 => "var(--syntax-number)".to_owned(),
             4 => "var(--syntax-function)".to_owned(),
             5 => "var(--syntax-keyword)".to_owned(),
-            6 => "var(--accent)".to_owned(),
-            _ if index == 15 => "var(--ink)".to_owned(),
-            _ => "var(--ink-2)".to_owned(),
+            6 => "var(--info-foreground)".to_owned(),
+            _ if index == 15 => "var(--foreground)".to_owned(),
+            _ => "var(--muted-foreground)".to_owned(),
         },
-        Colour::Rgb(r, g, b) => format!("color-mix(in srgb, rgb({r} {g} {b}) 45%, var(--ink))"),
+        Colour::Rgb(r, g, b) => format!("color-mix(in srgb, rgb({r} {g} {b}) 45%, var(--foreground))"),
     };
     let mut out = String::new();
     let mut add = |rule: &str| {
@@ -243,7 +243,7 @@ fn css(style: Style) -> String {
     if let Some(fg) = fg {
         add(&format!("color:{}", name(fg)));
     } else if style.dim {
-        add("color:var(--ink-2)");
+        add("color:var(--muted-foreground)");
     }
     if let Some(bg) = bg {
         add(&format!(
@@ -402,7 +402,7 @@ mod tests {
             bold: true,
             ..Style::default()
         };
-        assert_eq!(css(red), "color:var(--bad);font-weight:700;");
+        assert_eq!(css(red), "color:var(--destructive-foreground);font-weight:700;");
         let swapped = Style {
             inverse: true,
             ..Style::default()

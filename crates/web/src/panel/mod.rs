@@ -133,7 +133,7 @@ fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
     let live = Memo::new(move |_| app.net.status.get() == Connection::Live);
     let count = StoredValue::new(0u64);
     Memo::new(move |_| {
-        settled.track();
+        settled.with(|_| ());
         shown.track();
         if !live.get() {
             return 0;

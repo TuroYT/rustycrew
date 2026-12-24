@@ -113,7 +113,7 @@
 .terminal-probe {
   position: absolute;
   visibility: hidden;
-  font-family: var(--font-mono);
+  font-family: var(--font-terminal);
 }
 .terminal-screen {
   position: absolute;
@@ -140,7 +140,7 @@
   background: transparent;
   color: var(--terminal-foreground);
   caret-color: transparent;
-  font-family: var(--font-mono);
+  font-family: var(--font-terminal);
   line-height: 1.4;
   white-space: pre;
   overflow: hidden;

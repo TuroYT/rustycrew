@@ -6,6 +6,8 @@
 mod look;
 pub mod storage;
 
+pub use look::Look;
+
 use leptos::prelude::*;
 use rustycrew_proto::rpc::Delivery;
 use rustycrew_proto::{ProjectId, RunConfig, WorkspaceKind};
@@ -424,6 +426,8 @@ pub struct Prefs {
     data: RwSignal<PrefsData>,
     /// Whether the page is dark now, whatever decided it.
     pub dark: Memo<bool>,
+    /// Everything the stylesheets take from the preferences, for what paints by itself.
+    pub look: Memo<Look>,
 }
 
 impl Prefs {
@@ -441,9 +445,9 @@ impl Prefs {
             Theme::Light => false,
             Theme::Dark => true,
         });
-        let look = Memo::new(move |_| data.with(|p| look::Look::of(p, dark.get())));
-        Effect::new(move || look.with(look::Look::apply));
-        Self { data, dark }
+        let look = Memo::new(move |_| data.with(|p| Look::of(p, dark.get())));
+        Effect::new(move || look.with(Look::apply));
+        Self { data, dark, look }
     }
 
     /// Reads and tracks. Use [`Prefs::memo`] where unrelated changes must not rerun a view.

@@ -37,6 +37,7 @@
   flex: none;
   display: flex;
   align-items: center;
+  gap: 0.25rem;
   height: var(--topbar-height);
   padding-inline: var(--titlebar-content-left) 0.5rem;
 }
@@ -189,6 +190,14 @@
 .crumbs li:last-child {
   flex: 1;
   color: var(--foreground);
+}
+.crumbs a {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .crumbs a:hover,
 .crumbs button:hover {
@@ -406,9 +415,6 @@
   padding-inline: 1.25rem 3rem;
   border-bottom: 1px solid var(--border);
 }
-.modal-bar .crumbs li + li::before {
-  content: "\203a";
-}
 .route-modal-close {
   position: absolute;
   top: 0.5rem;
@@ -431,7 +437,7 @@
 }
 .details-slot {
   position: absolute;
-  top: var(--topbar-height);
+  top: calc(var(--topbar-height) + var(--floating-inset));
   right: var(--floating-inset);
   bottom: var(--floating-inset);
   z-index: var(--z-rail);
@@ -445,7 +451,18 @@
   max-height: 100%;
   pointer-events: auto;
 }
-/* Room for it beside the text: the lane of a conversation uses this. */
+/* The column of the conversation, of its composer and of what stands above it: centred, or
+   as far to the right as the details card allows. Its padding is the margin, so that what
+   scrolls takes the whole width. */
+.lane {
+  --lane-end: max(
+    var(--lane-gutter),
+    var(--details-room, 0rem),
+    (100% - var(--chat-width)) / 2
+  );
+  width: 100%;
+  padding-inline: max(var(--lane-gutter), 100% - var(--chat-width) - var(--lane-end)) var(--lane-end);
+}
 .main.details-beside {
   --details-room: calc(var(--details-width) + var(--floating-inset) + 2rem);
 }

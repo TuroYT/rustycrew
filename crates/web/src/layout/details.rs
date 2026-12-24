@@ -5,7 +5,7 @@ use super::Frame;
 use crate::router::Route;
 use crate::thread::details::ThreadDetails;
 use crate::ui::float::on_resize;
-use crate::ui::{Icon, IconButton, Kind, Size};
+use crate::ui::{Icon, IconButton, Kind};
 use leptos::html;
 use leptos::prelude::*;
 
@@ -46,7 +46,7 @@ pub fn DetailsSlot() -> impl IntoView {
         }
     });
     Effect::new(move || {
-        thread.track();
+        thread.with(|_| ());
         inline.track();
         popped.set(false);
     });
@@ -92,7 +92,7 @@ pub fn DetailsToggle() -> impl IntoView {
     view! {
         <IconButton
             icon=Icon::SquareMenu label="Toggle thread details" command="details.toggle"
-            kind=Kind::GhostMuted size=Size::Xs
+            kind=Kind::GhostMuted
             pressed=Signal::derive(move || frame.details.get().is_some())
             on:click=move |_| { frame.app.commands.run("details.toggle"); }
         />

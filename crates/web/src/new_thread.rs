@@ -260,7 +260,7 @@ pub fn NewThread(
                     let draft = Draft::of_new_thread(&current.id);
                     let path = current.path;
                     view! {
-                        <div class="new-thread-form">
+                        <div class="new-thread-form lane">
                             <div class="new-thread-setup">
                                 <div class="new-thread-field">
                                     <span class="new-thread-label">"Project"</span>

@@ -349,7 +349,7 @@ pub fn Palette() -> impl IntoView {
             .collect_view()
     };
     view! {
-        <Modal label="Command palette" class="palette" on_close=move |()| close()>
+        <Modal label="Command palette" class="dialog palette dialog-glass" on_close=move |()| close()>
             <input
                 type="search" class="palette-search" autofocus=true autocomplete="off" spellcheck="false"
                 placeholder="Search threads, commands and projects. Type > for commands only"

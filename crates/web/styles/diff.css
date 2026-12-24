@@ -50,10 +50,10 @@
   font-size: var(--text-xs);
 }
 .diff-counts-added {
-  color: var(--success-foreground);
+  color: var(--diff-addition-foreground);
 }
 .diff-counts-removed {
-  color: var(--destructive-foreground);
+  color: var(--diff-deletion-foreground);
 }
 .kind {
   flex: none;
@@ -64,10 +64,10 @@
   color: var(--primary);
 }
 .kind-added {
-  color: var(--success-foreground);
+  color: var(--diff-addition-foreground);
 }
 .kind-deleted {
-  color: var(--destructive-foreground);
+  color: var(--diff-deletion-foreground);
 }
 .panel-failure {
   color: var(--destructive-foreground);
@@ -240,16 +240,16 @@ pre.panel-failure {
   user-select: none;
 }
 .hunks-lines .added {
-  background: var(--success-surface);
+  background: color-mix(in srgb, var(--diff-addition) var(--tint), transparent);
 }
 .hunks-lines .added .sign {
-  color: var(--success-foreground);
+  color: var(--diff-addition-foreground);
 }
 .hunks-lines .removed {
-  background: var(--error-surface);
+  background: color-mix(in srgb, var(--diff-deletion) var(--tint), transparent);
 }
 .hunks-lines .removed .sign {
-  color: var(--destructive-foreground);
+  color: var(--diff-deletion-foreground);
 }
 .hunks-lines .nothing {
   background: color-mix(in srgb, var(--muted) 55%, transparent);
@@ -258,10 +258,10 @@ pre.panel-failure {
 .hunks-lines .word {
   border-radius: 2px;
   color: var(--foreground);
-  background: color-mix(in srgb, var(--success-foreground) 20%, transparent);
+  background: color-mix(in srgb, var(--diff-addition-foreground) 20%, transparent);
 }
 .hunks-lines .removed .word {
-  background: color-mix(in srgb, var(--destructive-foreground) 20%, transparent);
+  background: color-mix(in srgb, var(--diff-deletion-foreground) 20%, transparent);
 }
 .hunks-lines .picked,
 .hunks-lines .aimed {

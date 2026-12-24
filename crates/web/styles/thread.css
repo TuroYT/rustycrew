@@ -44,9 +44,7 @@
   outline: none;
 }
 .timeline-column {
-  width: min(800px, 100%);
-  margin-inline: auto;
-  padding: 20px 20px 28px;
+  padding-block: 20px 28px;
 }
 .timeline-older {
   display: grid;
@@ -54,13 +52,10 @@
   padding-bottom: 16px;
 }
 .timeline-empty {
-  width: min(760px, 100%);
-  margin-inline: auto;
-  padding: 24px 0;
+  padding-block: 24px;
   color: var(--muted-foreground);
 }
 .loading {
-  padding-inline: 20px;
   animation: appear 0s 300ms both;
 }
 @keyframes appear {
@@ -112,7 +107,8 @@
   margin-block: 22px 14px;
   padding: 12px 48px 12px 14px;
   border-radius: var(--radius-md);
-  background: var(--muted);
+  background: var(--message-surface);
+  color: var(--message-foreground);
   font-size: var(--text-sm);
 }
 .said:first-child {
@@ -320,10 +316,10 @@
   font-size: var(--text-xs);
 }
 .added {
-  color: var(--success-foreground);
+  color: var(--diff-addition-foreground);
 }
 .removed {
-  color: var(--destructive-foreground);
+  color: var(--diff-deletion-foreground);
 }
 .spinner {
   color: var(--primary);
@@ -411,10 +407,10 @@
   overflow-wrap: anywhere;
 }
 .line-added {
-  background: var(--success-surface);
+  background: color-mix(in srgb, var(--diff-addition) var(--tint), transparent);
 }
 .line-removed {
-  background: var(--error-surface);
+  background: color-mix(in srgb, var(--diff-deletion) var(--tint), transparent);
 }
 .patch {
   overflow-x: auto;
@@ -565,10 +561,7 @@
   flex: none;
   display: grid;
   gap: 10px;
-  width: min(800px, 100%);
   max-height: 65%;
-  margin-inline: auto;
-  padding-inline: 20px;
 }
 .dock > :last-child {
   margin-bottom: 10px;

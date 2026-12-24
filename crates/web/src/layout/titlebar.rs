@@ -1,7 +1,7 @@
 //! The buttons that stay in place whatever opens or closes under them.
 
 use super::Frame;
-use crate::ui::{Icon, IconButton, Kind, Size};
+use crate::ui::{Icon, IconButton, Kind};
 use leptos::prelude::*;
 
 /// Ids of the buttons that get the focus back when what they opened closes.
@@ -75,14 +75,14 @@ fn Controls() -> impl IntoView {
                         let label = if maximized.get() { "Restore panel size" } else { "Maximize panel" };
                         label.to_owned()
                     })
-                    command="panel.maximize" kind=Kind::GhostMuted size=Size::Xs
+                    command="panel.maximize" kind=Kind::GhostMuted
                     on:click=move |_| run("panel.maximize")
                 />
             </Show>
             <Show when=move || app.shell.full_access()>
                 <IconButton
                     icon=Icon::PanelBottom label="Toggle terminal drawer" command="drawer.toggle"
-                    kind=Kind::GhostMuted size=Size::Xs
+                    kind=Kind::GhostMuted
                     pressed=Signal::derive(move || drawer.get() && !no_project.get())
                     disabled=no_project
                     on:click=move |_| run("drawer.toggle")
@@ -93,7 +93,7 @@ fn Controls() -> impl IntoView {
             >
                 <IconButton
                     icon=Icon::PanelRight label="Toggle right panel" command="panel.toggle"
-                    kind=Kind::GhostMuted size=Size::Xs
+                    kind=Kind::GhostMuted
                     pressed=open disabled=no_thread attr:id=PANEL_TOGGLE
                     on:click=move |_| run("panel.toggle")
                 />

@@ -48,7 +48,7 @@ pub fn ThreadView(
             Phase::Ready => view! {
                 <div class="conversation">
                     <Timeline/>
-                    <div class="dock"><Requests/><Queue/></div>
+                    <div class="dock lane"><Requests/><Queue/></div>
                 </div>
             }.into_any(),
         }}
@@ -59,5 +59,5 @@ pub fn ThreadView(
 /// Appears after a moment only, so that a quick answer does not flash.
 #[component]
 fn Loading() -> impl IntoView {
-    view! { <p class="timeline-empty loading" role="status">"Loading the conversation"</p> }
+    view! { <p class="timeline-empty loading lane" role="status">"Loading the conversation"</p> }
 }

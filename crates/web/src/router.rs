@@ -236,7 +236,7 @@ impl Router {
             address.with(|address| under(&address.route, before))
         });
         // Read at each change, or it could miss a screen that nobody looked at.
-        Effect::new(move || workspace.track());
+        Effect::new(move || workspace.with(|_| ()));
         Self {
             address,
             route: Memo::new(move |_| address.with(|a| a.route.clone())),

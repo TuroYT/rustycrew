@@ -98,7 +98,7 @@ pub fn Timeline() -> impl IntoView {
                 class="timeline" node_ref=scroller.view tabindex="-1"
                 on:scroll=move |_| scroller.on_scroll(show_older)
             >
-                <div class="timeline-column" node_ref=scroller.column>
+                <div class="timeline-column lane" node_ref=scroller.column>
                     <Show when=move || hidden.get() || has_older.get()>
                         <div class="timeline-older">
                             <Button busy=loading on:click=move |_| show_older.run(())>
