@@ -2,13 +2,17 @@
 //! page with `?demo=1`.
 
 mod data;
+mod repo;
+mod talk;
+mod threads;
+mod views;
 
 use crate::app::App;
 use crate::clock::now;
 use crate::net::{greet, receive};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::prelude::*;
-use rustycrew_proto::rpc::{Call, ItemPage, SearchHit, TerminalReplay, ThreadPatch};
+use rustycrew_proto::rpc::*;
 use rustycrew_proto::*;
 use serde::Serialize;
 use serde_json::Value;
@@ -28,6 +32,7 @@ pub fn start(app: App) {
         app,
         views: RefCell::default(),
         output: RefCell::default(),
+        git: RefCell::new(repo::git_status()),
         last_id: Cell::new(0),
     });
     greet(app, data::hello(now()));
@@ -42,6 +47,8 @@ struct Demo {
     views: RefCell<HashMap<ThreadId, ThreadView>>,
     /// Everything a terminal printed.
     output: RefCell<HashMap<TerminalId, Vec<u8>>>,
+    /// One repository for every thread.
+    git: RefCell<GitStatus>,
     last_id: Cell<u32>,
 }
 
@@ -55,6 +62,10 @@ fn missing(what: &str) -> RpcError {
         ErrorCode::NotFound,
         format!("This {what} no longer exists."),
     )
+}
+
+fn conflict(message: &str) -> RpcError {
+    RpcError::new(ErrorCode::Conflict, message)
 }
 
 impl Demo {
@@ -74,35 +85,15 @@ impl Demo {
             .ok_or_else(|| missing("thread"))
     }
 
+    fn save_thread(&self, thread: Thread) {
+        self.shell(ShellChange::Thread { thread });
+    }
+
     fn edit_thread(&self, id: &ThreadId, edit: impl FnOnce(&mut Thread)) -> Answer {
         let mut thread = self.thread(id)?;
         edit(&mut thread);
-        self.shell(ShellChange::Thread {
-            thread: thread.clone(),
-        });
+        self.save_thread(thread.clone());
         ok(thread)
-    }
-
-    /// Applies a change to the stored conversation and sends it.
-    fn change(&self, id: &ThreadId, change: ThreadChange) {
-        let seq = {
-            let mut views = self.views.borrow_mut();
-            let Some(view) = views.get_mut(id) else {
-                return;
-            };
-            view.seq += 1;
-            record(view, &change);
-            view.seq
-        };
-        let thread_id = id.clone();
-        receive(
-            self.app,
-            ServerFrame::Thread {
-                thread_id,
-                seq,
-                change,
-            },
-        );
     }
 
     fn answer(self: &Rc<Self>, call: Call) -> Answer {
@@ -111,7 +102,9 @@ impl Demo {
             Call::Ping(_)
             | Call::ThreadUnsubscribe(_)
             | Call::TerminalDetach(_)
-            | Call::TerminalResize(_) => ok(()),
+            | Call::TerminalResize(_)
+            | Call::SessionRestart(_)
+            | Call::EditorOpen(_) => ok(()),
             Call::FoldersBrowse(call) => ok(data::folders(call.path.as_deref())),
             Call::ProjectAdd(call) => self.add_project(&call.path),
             Call::ProjectCreate(call) => {
@@ -137,91 +130,110 @@ impl Demo {
                 }
                 ok(())
             }
-            Call::ThreadCreate(call) => {
-                let id = self.unique("new");
-                let title = call
-                    .message
-                    .as_ref()
-                    .map_or("New thread", |m| m.text.as_str());
-                let title = crate::thread_actions::shorten(title, 60);
-                let mut thread = data::thread(now, &id, call.project_id.as_str(), &title);
-                thread.config = call.config;
-                thread.workspace.kind = call.workspace;
-                self.shell(ShellChange::Thread {
-                    thread: thread.clone(),
-                });
-                let mut view = data::view(now, thread.clone());
-                view.turns.clear();
-                view.items.clear();
-                self.views.borrow_mut().insert(thread.id.clone(), view);
-                if let Some(message) = call.message {
-                    self.reply_to(&thread.id, &message.text);
-                }
-                ok(thread)
-            }
-            Call::ThreadUpdate(call) => {
-                self.edit_thread(&call.id, |thread| apply_patch(thread, call.patch, now))
-            }
-            Call::ThreadVisit(call) => self.edit_thread(&call.id, |thread| {
-                thread.last_visited_at = Some(now);
-            }),
+            Call::ProjectsScan(_) => ok(data::repositories(now)),
+
+            Call::ThreadCreate(call) => ok(self.create(now, call)),
+            Call::ThreadUpdate(call) => self.update(now, &call.id, call.patch),
+            Call::ThreadVisit(call) => self.edit_thread(&call.id, |thread| thread.see(now)),
+            Call::ThreadReorder(call) => self.reorder(now, call),
+            Call::ThreadRetitle(call) => self.retitle(&call.id),
+            Call::ThreadFork(call) => self.fork(now, &call.id, &call.turn_id),
             Call::ThreadDelete(call) => {
                 self.shell(ShellChange::ThreadRemoved { id: call.id });
                 ok(())
             }
-            Call::ThreadsArchived(_) => ok(data::archived(now)),
-            Call::ThreadsSearch(call) => ok(self.search(&call.query)),
+            Call::ThreadsArchived(_) => ok(threads::archived(now)),
+            Call::ThreadsSearch(call) => ok(self.search(&call.query, call.limit)),
             Call::ThreadSubscribe(call) => self.subscribe(&call.id),
             Call::ItemsBefore(_) => ok(ItemPage {
                 items: Vec::new(),
                 has_older: false,
             }),
-            Call::MessageSend(call) => {
-                self.reply_to(&call.thread_id, &call.message.text);
-                ok(())
-            }
-            Call::TurnInterrupt(call) => {
-                self.end_turn(&call.thread_id, TurnStatus::Interrupted);
-                ok(())
-            }
+
+            Call::MessageSend(call) => self.send(&call.thread_id, call.message, call.delivery),
+            Call::TurnInterrupt(call) => self.interrupt(&call.thread_id),
             Call::RequestRespond(call) => {
-                self.change(
-                    &call.thread_id,
-                    ThreadChange::RequestClosed {
-                        id: call.request_id,
-                    },
-                );
-                self.reply_to(&call.thread_id, "Go on.");
-                ok(())
+                self.respond(&call.thread_id, &call.request_id, call.answer)
             }
+            Call::ThreadRevert(call) => self.revert(&call.thread_id, &call.turn_id),
+            Call::QueueEdit(call) => {
+                self.edit_queue(&call.thread_id, |queue| edit(queue, &call.id, call.message))
+            }
+            Call::QueueMove(call) => self.edit_queue(&call.thread_id, |queue| {
+                move_before(queue, &call.id, call.before.as_ref())
+            }),
             Call::QueueRemove(call) => {
-                self.change(&call.thread_id, ThreadChange::Queue { queue: Vec::new() });
-                ok(())
+                self.edit_queue(&call.thread_id, |queue| take(queue, &call.id).map(|_| ()))
             }
-            Call::GitStatusGet(_) => ok(data::git_status()),
-            Call::GitDiffGet(_) => ok(data::diff()),
-            Call::GitCommits(_) => ok(data::commits(now)),
-            Call::GitBranches(_) => ok(data::branches(now)),
+            Call::QueueSendNow(call) => self.send_now(&call.thread_id, &call.id),
+            Call::QueueResume(call) => self.resume(&call.thread_id),
+
+            Call::GitStatusGet(_) => ok(&*self.git.borrow()),
+            Call::GitDiffGet(_) => ok(repo::diff()),
+            Call::GitTotals(call) => ok(repo::totals(call.base)),
+            Call::GitFileLines(call) => ok(repo::lines(call.from, call.to)),
+            Call::GitCommits(_) => ok(repo::commits(now)),
+            Call::GitBranches(call) => ok(repo::branches(now, &call.query)),
             Call::GitDraftMessage(_) => ok("fix: read the cookie before the token"),
-            Call::FilesList(call) => ok(data::list(&call.path)),
+            Call::GitSwitch(call) => self.edit_git(|git| {
+                git.branch = Some(call.branch);
+                git.pr = None;
+            }),
+            Call::GitDiscard(call) => self.edit_git(|git| {
+                git.files.retain(|file| !call.paths.contains(&file.path));
+            }),
+            Call::GitPush(_) => self.edit_git(|git| git.ahead = 0),
+            Call::GitPull(_) => self.edit_git(|git| git.behind = 0),
+            Call::GitCommit(call) => {
+                self.edit_git(|git| {
+                    git.files.retain(|file| {
+                        call.paths
+                            .as_ref()
+                            .is_some_and(|paths| !paths.contains(&file.path))
+                    });
+                    git.ahead += 1;
+                    git.ahead_of_default += 1;
+                })?;
+                ok(repo::commit(now, &call.message))
+            }
+            Call::GitCancel(_) => ok(false),
+            Call::PrDraft(_) => ok(repo::pull_request_text()),
+            Call::PrCreate(call) => self.open_pull_request(&call.thread_id, call.text, call.draft),
+            Call::PrRefresh(_) => ok(&self.git.borrow().pr),
+            Call::PrDetailGet(_) => {
+                let pr = self.git.borrow().pr.clone();
+                ok(pr.map(|pr| repo::pull_request_detail(now, pr)))
+            }
+            Call::PrSearch(call) => ok(repo::pull_requests(now, &call.query)),
+
+            Call::FilesList(call) => ok(repo::list(&call.path)),
             Call::FilesSearch(call) => {
                 let found =
-                    crate::fuzzy::rank(&call.query, data::FILES, |file| (**file).to_owned());
+                    crate::fuzzy::rank(&call.query, repo::FILES, |file| (**file).to_owned());
                 ok(found.into_iter().map(|(file, _)| *file).collect::<Vec<_>>())
             }
+            Call::FilesGrep(call) => ok(repo::grep(&call.query, call.case_sensitive)),
             Call::FileRead(call) => ok(FileContent::Text {
-                text: format!(
-                    "// {}\nfn main() {{\n    println!(\"été 🦀\");\n}}\n",
-                    call.path
-                ),
+                text: repo::text(&call.path),
                 version: "1".into(),
                 truncated: false,
             }),
             Call::FileWrite(_) => ok("2"),
+            Call::EditorsList(_) => ok(data::editors()),
+            Call::SkillsList(_) => ok(data::skills()),
+
+            Call::TerminalList(call) => {
+                let mut terminals = self.app.shell.terminals.get_untracked();
+                terminals.retain(|t| call.thread_id.is_none() || t.thread_id == call.thread_id);
+                ok(terminals)
+            }
             Call::TerminalOpen(call) => {
                 let id = self.unique("term");
                 let title = call.command.unwrap_or_else(|| "zsh".into());
-                let terminal = data::terminal(now, &id, call.project_id.as_str(), &title);
+                let terminal = TerminalInfo {
+                    thread_id: call.thread_id,
+                    ..data::terminal(now, &id, call.project_id.as_str(), &title)
+                };
                 self.shell(ShellChange::Terminal {
                     terminal: terminal.clone(),
                 });
@@ -237,6 +249,14 @@ impl Demo {
                 self.shell(ShellChange::TerminalRemoved { id: call.id });
                 ok(())
             }
+
+            Call::ScheduleSave(call) => self.save_schedule(now, call),
+            Call::ScheduleDelete(call) => {
+                self.edit_schedules(|list| list.retain(|known| known.id != call.id));
+                ok(())
+            }
+            Call::ScheduleRunNow(call) => self.run_schedule(now, &call.id),
+
             Call::SettingsSave(call) => {
                 self.shell(ShellChange::Settings {
                     settings: call.settings.clone(),
@@ -246,12 +266,10 @@ impl Demo {
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
             Call::UsageGet(_) => ok(data::usage(now)),
             Call::DevicesList(_) => ok(data::devices(now)),
+            Call::DevicesStatus(_) => ok(data::device_status(&data::devices(now))),
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),
             Call::ServerAddresses(_) => ok(["http://127.0.0.1:4577", "http://192.168.1.4:4577"]),
-            other => Err(RpcError::new(
-                ErrorCode::Conflict,
-                format!("The demo has no {}.", other.name().replace('_', " ")),
-            )),
+            Call::DeviceRevoke(_) => Err(conflict("The demo keeps its devices.")),
         }
     }
 
@@ -270,138 +288,177 @@ impl Demo {
         ok(project)
     }
 
-    fn search(&self, query: &str) -> Vec<SearchHit> {
-        if !data::PROSE.to_lowercase().contains(&query.to_lowercase()) {
+    /// Finds threads by title, and what was said in two of them.
+    fn search(&self, query: &str, limit: u32) -> Vec<SearchHit> {
+        let wanted = query.trim().to_lowercase();
+        if wanted.is_empty() {
             return Vec::new();
         }
-        ["review", "plain"]
-            .iter()
-            .filter_map(|id| self.thread(&(*id).into()).ok())
-            .map(|thread| SearchHit {
-                thread_id: thread.id,
-                title: thread.title,
-                project_id: thread.project_id,
-                snippet: format!("… {query} is mentioned in the last answer …"),
-                message: None,
-            })
-            .collect()
-    }
-
-    fn subscribe(self: &Rc<Self>, id: &ThreadId) -> Answer {
-        let known = self.views.borrow().contains_key(id);
-        if !known {
-            let view = data::view(now(), self.thread(id)?);
-            self.views.borrow_mut().insert(id.clone(), view);
-            if id.as_str() == data::STREAMING {
-                self.after(
-                    LATENCY * 4,
-                    |demo, id| demo.reply_to(&id, "Go on with the fix."),
-                    id,
-                );
-            }
-        }
-        let thread = self.thread(id)?;
-        let mut views = self.views.borrow_mut();
-        let view = views.get_mut(id).ok_or_else(|| missing("thread"))?;
-        view.thread = thread;
-        ok(&*view)
-    }
-
-    fn after(
-        self: &Rc<Self>,
-        wait: Duration,
-        run: impl FnOnce(&Rc<Self>, ThreadId) + 'static,
-        id: &ThreadId,
-    ) {
-        let (demo, id) = (self.clone(), id.clone());
-        set_timeout(move || run(&demo, id), wait);
-    }
-
-    /// Starts a turn that runs a command, then writes [`data::PROSE`] word by word.
-    fn reply_to(self: &Rc<Self>, id: &ThreadId, text: &str) {
-        let now = now();
-        let turn_id: TurnId = self.unique("turn").into();
-        let next = self.views.borrow().get(id).map(|view| {
-            let ordinal = view.items.last().map_or(0, |item| item.ordinal);
-            (view.turns.len() as u32 + 1, ordinal)
-        });
-        let Some((ordinal, last)) = next else { return };
-        let turn = data::turn(turn_id.as_str(), id, ordinal, now);
-        let _ = self.edit_thread(id, |thread| {
-            thread.status = ThreadStatus::Running;
-            thread.last_activity_at = now;
-        });
-        self.change(id, ThreadChange::Turn { turn });
-        let said = data::item(&turn_id, last + 1, now, data::user(text));
-        self.change(id, ThreadChange::Item { item: said });
-        let answer = data::item(&turn_id, last + 2, now, data::assistant("", true));
-        let item_id = answer.id.clone();
-        self.change(id, ThreadChange::Item { item: answer });
-        let words = data::PROSE
-            .split_inclusive(' ')
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        self.write(id, turn_id, item_id, words.into_iter());
-    }
-
-    fn write(
-        self: &Rc<Self>,
-        id: &ThreadId,
-        turn: TurnId,
-        item_id: ItemId,
-        mut words: std::vec::IntoIter<String>,
-    ) {
-        let running = self.views.borrow().get(id).is_some_and(|view| {
-            view.turns
-                .iter()
-                .any(|t| t.id == turn && t.status == TurnStatus::Running)
-        });
-        if !running {
-            return;
-        }
-        match words.next() {
-            Some(text) => {
-                let change = ThreadChange::Append {
-                    item_id: item_id.clone(),
-                    text,
-                };
-                self.change(id, change);
-                self.after(
-                    WORD,
-                    move |demo, id| demo.write(&id, turn, item_id, words),
-                    id,
-                );
-            }
-            None => self.end_turn(id, TurnStatus::Completed),
-        }
-    }
-
-    fn end_turn(&self, id: &ThreadId, status: TurnStatus) {
-        let running = self.views.borrow().get(id).and_then(|view| {
-            let turn = view
-                .turns
-                .iter()
-                .rev()
-                .find(|t| t.status == TurnStatus::Running)?;
-            Some((turn.clone(), view.items.last().cloned()))
-        });
-        let Some((mut turn, last)) = running else {
-            return;
+        let hit = |thread: &Thread, snippet, message| SearchHit {
+            thread_id: thread.id.clone(),
+            title: thread.title.clone(),
+            project_id: thread.project_id.clone(),
+            snippet,
+            message,
         };
-        if let Some(mut item) = last
-            && let ItemBody::Assistant { streaming, .. } = &mut item.body
+        let all = self.threads();
+        let mut hits: Vec<SearchHit> = all
+            .iter()
+            .filter(|thread| thread.archived_at.is_none())
+            .filter(|thread| thread.title.to_lowercase().contains(&wanted))
+            .map(|thread| hit(thread, String::new(), None))
+            .collect();
+        for thread in all
+            .iter()
+            .filter(|thread| ["review", "plain"].contains(&thread.id.as_str()))
         {
-            *streaming = false;
-            self.change(id, ThreadChange::Item { item });
+            self.open_view(thread);
+            let views = self.views.borrow();
+            let items = views.get(&thread.id).into_iter().flat_map(|v| &v.items);
+            hits.extend(items.filter_map(|item| {
+                let (role, text) = match &item.body {
+                    ItemBody::User { text, .. } => (MessageRole::User, text),
+                    ItemBody::Assistant { text, .. } => (MessageRole::Assistant, text),
+                    _ => return None,
+                };
+                let line = text.lines().find(|l| l.to_lowercase().contains(&wanted))?;
+                let message = MessageHit {
+                    item_id: item.id.clone(),
+                    ordinal: item.ordinal,
+                    role,
+                    created_at: item.created_at,
+                };
+                Some(hit(thread, line.to_owned(), Some(message)))
+            }));
         }
-        data::finish(&mut turn, now());
-        turn.status = status;
-        self.change(id, ThreadChange::Turn { turn });
-        let _ = self.edit_thread(id, |thread| {
-            thread.status = ThreadStatus::Idle;
-            thread.last_turn_ended_at = Some(now());
-            thread.last_visited_at = Some(now());
+        hits.truncate(limit as usize);
+        hits
+    }
+
+    fn threads(&self) -> Vec<Thread> {
+        let threads = self.app.shell.threads.get_untracked();
+        threads.values().map(|t| t.get_untracked()).collect()
+    }
+
+    fn update(&self, now: Millis, id: &ThreadId, mut patch: ThreadPatch) -> Answer {
+        let mut thread = self.thread(id)?;
+        let queued = self.views.borrow().get(id).map_or(0, |v| v.queue.len());
+        let background = match thread.reason {
+            Some(StatusReason::Background { count }) => count,
+            _ => 0,
+        };
+        thread.check_place(&patch, queued, background, now)?;
+        thread.apply_place(&patch, now);
+        thread.title = patch.title.take().unwrap_or(thread.title);
+        thread.config = patch.config.take().unwrap_or(thread.config);
+        self.save_thread(thread.clone());
+        ok(thread)
+    }
+
+    fn reorder(&self, now: Millis, call: ThreadReorder) -> Answer {
+        let (section, before) = (call.section, call.before.as_ref());
+        let moved = arrange(&self.threads(), &call.id, section, before, now)
+            .ok_or_else(|| conflict("The thread at that place has moved. Drop this one again."))?;
+        for (id, key) in moved.others {
+            self.edit_thread(&id, |thread| thread.put(section, key, now))?;
+        }
+        self.edit_thread(&call.id, |thread| thread.put(section, moved.key, now))
+    }
+
+    fn edit_git(&self, edit: impl FnOnce(&mut GitStatus)) -> Answer {
+        let mut git = self.git.borrow_mut();
+        edit(&mut git);
+        ok(&*git)
+    }
+
+    fn open_pull_request(&self, id: &ThreadId, text: PrText, draft: bool) -> Answer {
+        let pr = PullRequest {
+            title: text.title,
+            state: if draft { PrState::Draft } else { PrState::Open },
+            checks: CheckState::Pending,
+            ..repo::pull_request()
+        };
+        self.edit_git(|git| {
+            git.ahead = 0;
+            git.pr = Some(pr.clone());
+        })?;
+        self.edit_thread(id, |thread| thread.pull_request = Some(pr.clone()))?;
+        ok(pr)
+    }
+
+    fn edit_schedules(&self, edit: impl FnOnce(&mut Vec<Schedule>)) {
+        let mut schedules = self.app.shell.schedules.get_untracked();
+        edit(&mut schedules);
+        self.shell(ShellChange::Schedules { schedules });
+    }
+
+    fn save_schedule(&self, now: Millis, call: ScheduleSave) -> Answer {
+        let known = self.app.shell.schedules.get_untracked();
+        let known = known.into_iter().find(|s| Some(&s.id) == call.id.as_ref());
+        let next_run_at = call.spec.enabled.then_some(now + data::HOUR);
+        let schedule = match known {
+            Some(known) => Schedule {
+                spec: call.spec,
+                next_run_at,
+                ..known
+            },
+            None => Schedule {
+                id: self.unique("schedule").into(),
+                spec: call.spec,
+                next_run_at,
+                last_run_at: None,
+                last_thread_id: None,
+                last_error: None,
+                last_status: RunStatus::Never,
+            },
+        };
+        self.edit_schedules(
+            |list| match list.iter_mut().find(|known| known.id == schedule.id) {
+                Some(known) => *known = schedule.clone(),
+                None => list.push(schedule.clone()),
+            },
+        );
+        ok(schedule)
+    }
+
+    fn run_schedule(self: &Rc<Self>, now: Millis, id: &ScheduleId) -> Answer {
+        let schedules = self.app.shell.schedules.get_untracked();
+        let schedule = schedules.into_iter().find(|known| known.id == *id);
+        let spec = schedule.ok_or_else(|| missing("schedule"))?.spec;
+        let message = MessageInput {
+            text: spec.prompt,
+            ..Default::default()
+        };
+        let thread_id = match spec.target {
+            ScheduleTarget::Thread { thread_id } => {
+                self.send(&thread_id, message, Delivery::Queue)?;
+                thread_id
+            }
+            ScheduleTarget::NewThread {
+                project_id,
+                config,
+                workspace,
+            } => {
+                let call = ThreadCreate {
+                    project_id,
+                    config,
+                    workspace,
+                    base_branch: None,
+                    start_from_remote: false,
+                    message: Some(message),
+                };
+                self.create(now, call).id
+            }
+        };
+        self.edit_schedules(|list| {
+            if let Some(known) = list.iter_mut().find(|known| known.id == *id) {
+                known.last_run_at = Some(now);
+                known.last_thread_id = Some(thread_id);
+                known.last_status = RunStatus::Succeeded;
+                known.last_error = None;
+            }
         });
+        ok(())
     }
 
     fn attach(&self, id: &TerminalId) -> Answer {
@@ -453,52 +510,86 @@ fn echo(byte: &u8) -> Vec<u8> {
     }
 }
 
-/// Keeps the stored conversation in step, for the next subscription.
-fn record(view: &mut ThreadView, change: &ThreadChange) {
-    match change {
-        ThreadChange::Turn { turn } => {
-            view.turns.retain(|known| known.id != turn.id);
-            view.turns.push(turn.clone());
-        }
-        ThreadChange::Item { item } => {
-            view.items.retain(|known| known.id != item.id);
-            view.items.push(item.clone());
-        }
-        ThreadChange::Append { item_id, text } => {
-            let item = view.items.iter_mut().find(|known| known.id == *item_id);
-            if let Some(ItemBody::Assistant { text: shown, .. }) = item.map(|item| &mut item.body) {
-                shown.push_str(text);
-            }
-        }
-        ThreadChange::RequestClosed { id } => view.requests.retain(|known| known.id != *id),
-        ThreadChange::Queue { queue } => view.queue.clone_from(queue),
-        ThreadChange::Request { .. }
-        | ThreadChange::ItemsRemoved { .. }
-        | ThreadChange::TurnsRemoved { .. } => {}
-    }
+fn take(queue: &mut Vec<QueuedMessage>, id: &QueuedId) -> Result<QueuedMessage, RpcError> {
+    let index = queue.iter().position(|known| known.id == *id);
+    index
+        .map(|index| queue.remove(index))
+        .ok_or_else(|| missing("message"))
 }
 
-fn apply_patch(thread: &mut Thread, patch: ThreadPatch, now: Millis) {
-    let when = |on: bool| on.then_some(now);
-    if let Some(title) = patch.title {
-        thread.title = title;
+fn move_before(
+    queue: &mut Vec<QueuedMessage>,
+    id: &QueuedId,
+    before: Option<&QueuedId>,
+) -> Result<(), RpcError> {
+    if before == Some(id) {
+        return Ok(());
     }
-    if let Some(config) = patch.config {
-        thread.config = config;
-    }
-    if let Some(pinned) = patch.pinned {
-        thread.pinned = pinned;
-    }
-    if let Some(settled) = patch.settled {
-        thread.settled_at = when(settled);
-    }
-    if let Some(archived) = patch.archived {
-        thread.archived_at = when(archived);
-    }
-    if let Some(unread) = patch.unread {
-        thread.last_visited_at = if unread { None } else { Some(now) };
-        if unread && thread.last_turn_ended_at.is_none() {
-            thread.last_turn_ended_at = Some(now);
+    let moved = match before {
+        Some(before) if !queue.iter().any(|known| known.id == *before) => {
+            return Err(missing("message"));
         }
+        _ => take(queue, id)?,
+    };
+    let place = before.and_then(|before| queue.iter().position(|known| known.id == *before));
+    queue.insert(place.unwrap_or(queue.len()), moved);
+    Ok(())
+}
+
+/// Files can only be taken off: the demo stores no uploads.
+fn edit(queue: &mut [QueuedMessage], id: &QueuedId, message: MessageInput) -> Result<(), RpcError> {
+    let queued = queue.iter_mut().find(|known| known.id == *id);
+    let queued = queued.ok_or_else(|| missing("message"))?;
+    queued.text = message.text;
+    queued.comments = message.comments;
+    queued
+        .attachments
+        .retain(|known| message.attachments.contains(&known.id));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queue() -> Vec<QueuedMessage> {
+        ["a", "b", "c"].map(|id| views::queued(id, id, 0)).into()
+    }
+
+    fn ids(queue: &[QueuedMessage]) -> String {
+        queue.iter().map(|queued| queued.id.as_str()).collect()
+    }
+
+    #[test]
+    fn queued_messages_move_right_before_another() {
+        for (id, before, expected) in [
+            ("a", None, "bca"),
+            ("c", Some("a"), "cab"),
+            ("a", Some("c"), "bac"),
+            ("b", Some("b"), "abc"),
+            ("a", Some("b"), "abc"),
+        ] {
+            let mut queue = queue();
+            move_before(&mut queue, &id.into(), before.map(Into::into).as_ref()).unwrap();
+            assert_eq!(ids(&queue), expected, "{id} before {before:?}");
+        }
+        for (id, before) in [("x", Some("a")), ("a", Some("x"))] {
+            let mut queue = queue();
+            assert!(move_before(&mut queue, &id.into(), before.map(Into::into).as_ref()).is_err());
+            assert_eq!(ids(&queue), "abc", "nothing is lost");
+        }
+    }
+
+    #[test]
+    fn a_queued_message_is_taken_or_edited_by_id() {
+        let mut queue = queue();
+        assert_eq!(take(&mut queue, &"b".into()).unwrap().text, "b");
+        assert!(take(&mut queue, &"b".into()).is_err());
+        let message = MessageInput {
+            text: "new".into(),
+            ..Default::default()
+        };
+        edit(&mut queue, &"c".into(), message).unwrap();
+        assert_eq!((ids(&queue), queue[1].text.as_str()), ("ac".into(), "new"));
     }
 }

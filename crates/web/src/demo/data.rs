@@ -1,18 +1,12 @@
-//! What the demo shows.
+//! The machine of the demo: projects, agents, settings and devices. Its threads are in
+//! [`super::threads`].
 
 use rustycrew_proto::rpc::FolderListing;
 use rustycrew_proto::*;
-use serde_json::json;
 
-const MINUTE: Millis = 60_000;
-const HOUR: Millis = 60 * MINUTE;
-const DAY: Millis = 24 * HOUR;
-
-pub const STREAMING: &str = "stream";
-pub const ASKING: &str = "approve";
-pub const LONG: &str = "long";
-
-pub const PROSE: &str = "The session check runs before the cookie is parsed, so a browser that was just paired is sent back to the pairing screen once. I moved it after the parser and added a test for the first request.\n\n## What changed\n\n- `auth::device` reads the cookie first, then the bearer token\n- an expired session answers 401 with a readable message\n- the socket closes as soon as a device is revoked\n\n```rust\npub async fn device(headers: &HeaderMap) -> Option<Device> {\n    let token = cookie(headers).or_else(|| bearer(headers))?;\n    store.session(&hash(token)).await\n}\n```\n\n| Case | Before | After |\n|---|---|---|\n| first request | 401 | 200 |\n| revoked device | open socket | closed |\n\nRun `cargo test -p rustycrew-server auth` to check it. Accents and emoji survive cuts: été, naïve, 🦀.";
+pub const MINUTE: Millis = 60_000;
+pub const HOUR: Millis = 60 * MINUTE;
+pub const DAY: Millis = 24 * HOUR;
 
 pub fn config() -> RunConfig {
     RunConfig {
@@ -41,165 +35,26 @@ pub fn project(id: &str, name: &str, position: i64) -> Project {
     }
 }
 
-pub fn thread(now: Millis, id: &str, project: &str, title: &str) -> Thread {
-    let workspace = Workspace {
-        kind: WorkspaceKind::Local,
-        path: format!("/home/ada/code/{project}"),
-        branch: Some("main".into()),
-        base_branch: None,
-    };
-    let created = now - 3 * DAY;
-    let mut thread = Thread::new(
-        id.into(),
-        project.into(),
-        title,
-        config(),
-        workspace,
-        created,
-    );
-    thread.last_activity_at = now;
-    thread.last_visited_at = Some(now);
-    thread.context = Some(ContextUsage {
-        used: 84_000,
-        window: Some(200_000),
-        auto_compact_at: Some(160_000),
-    });
-    thread
-}
-
-fn pull_request() -> PullRequest {
-    PullRequest {
-        number: 128,
-        url: "https://github.com/ada/ledger/pull/128".into(),
-        title: "Import CAMT.053 statements".into(),
-        state: PrState::Open,
-        checks: CheckState::Passing,
-        base: "main".into(),
-        head: "crew/review".into(),
-    }
-}
-
-fn threads(now: Millis) -> Vec<Thread> {
-    let make = |id: &str, project: &str, title: &str, age: Millis, edit: fn(&mut Thread)| {
-        let mut thread = thread(now, id, project, title);
-        thread.last_activity_at = now - age;
-        edit(&mut thread);
-        thread
-    };
-    let worktree = |thread: &mut Thread| {
-        let branch = format!("crew/{}", thread.id);
-        thread.workspace = Workspace {
-            kind: WorkspaceKind::Worktree,
-            path: format!("/home/ada/.local/share/rustycrew/worktrees/{branch}"),
-            branch: Some(branch),
-            base_branch: Some("main".into()),
-        };
-    };
-    let mut list = vec![
-        make(
-            STREAMING,
-            "ledger",
-            "Fix the first request after pairing",
-            0,
-            |t| {
-                t.status = ThreadStatus::Running;
-            },
-        ),
-        make(
-            ASKING,
-            "ledger",
-            "Remove the unused migrations",
-            4 * MINUTE,
-            |t| {
-                t.status = ThreadStatus::NeedsApproval;
-            },
-        ),
-        make(
-            "ask",
-            "atlas",
-            "Choose a tile format for offline maps",
-            12 * MINUTE,
-            |t| {
-                t.status = ThreadStatus::NeedsAnswer;
-            },
-        ),
-        make(
-            "review",
-            "ledger",
-            "Import bank statements in CAMT.053",
-            40 * MINUTE,
-            |t| {
-                t.last_turn_ended_at = Some(t.last_activity_at);
-                t.last_visited_at = Some(t.last_activity_at - 1);
-                t.pull_request = Some(pull_request());
-            },
-        ),
-        make(
-            "failed",
-            "atlas",
-            "Upgrade the renderer to wgpu 29",
-            2 * HOUR,
-            |t| {
-                t.status = ThreadStatus::Failed;
-            },
-        ),
-        make("pinned", "atlas", "Release checklist", DAY, |t| {
-            t.pinned = true
-        }),
-        make(
-            LONG,
-            "ledger",
-            "A very long conversation about rounding, currencies and every edge case between them",
-            3 * HOUR,
-            |_| {},
-        ),
-        make(
-            "plain",
-            "atlas",
-            "Why is the first frame slow?",
-            5 * DAY,
-            |_| {},
-        ),
-        make(
-            "arabic",
-            "atlas",
-            "إصلاح اتجاه النص في القائمة",
-            6 * DAY,
-            |_| {},
-        ),
-        make("done", "ledger", "Rename Account to Book", 9 * DAY, |t| {
-            t.settled_at = Some(1)
-        }),
-        make(
-            "done2",
-            "ledger",
-            "Drop support for SQLite 3.30",
-            20 * DAY,
-            |t| t.settled_at = Some(1),
-        ),
-    ];
-    for thread in &mut list[1..4] {
-        worktree(thread);
-    }
-    list
-}
-
-pub fn archived(now: Millis) -> Vec<Thread> {
-    let mut thread = thread(now, "archived", "atlas", "Try a hexagonal grid");
-    thread.archived_at = Some(now - 30 * DAY);
-    thread.last_activity_at = now - 31 * DAY;
-    vec![thread]
-}
-
 fn agents() -> Vec<AgentInfo> {
     let model = |id: &str, name: &str, efforts: &[&str]| ModelInfo {
         id: id.into(),
         name: name.into(),
         description: None,
-        efforts: efforts.iter().map(|e| EffortInfo::new(*e)).collect(),
+        efforts: efforts
+            .iter()
+            .map(|id| EffortInfo {
+                default: *id == "high",
+                description: match *id {
+                    "low" => Some("Quick answers with little thinking".into()),
+                    "xhigh" => Some("Long thinking for hard problems".into()),
+                    _ => None,
+                },
+                ..EffortInfo::new(*id)
+            })
+            .collect(),
         context_window: Some(200_000),
     };
-    let all = ["low", "medium", "high"];
+    let all = ["low", "medium", "high", "xhigh", "max"];
     let capabilities = Capabilities {
         steer: true,
         resume: true,
@@ -247,6 +102,17 @@ fn agents() -> Vec<AgentInfo> {
             commands: Vec::new(),
             capabilities: Capabilities {
                 fork: false,
+                modes: vec![PermissionMode::Supervised, PermissionMode::FullAccess],
+                disabled_modes: vec![
+                    DisabledMode {
+                        mode: PermissionMode::AcceptEdits,
+                        reason: "Codex asks for edits and commands alike.".into(),
+                    },
+                    DisabledMode {
+                        mode: PermissionMode::Auto,
+                        reason: "Your Codex plan has no reviewer.".into(),
+                    },
+                ],
                 ..capabilities
             },
         },
@@ -295,10 +161,17 @@ pub fn hello(now: Millis) -> Hello {
             on_worktree: false,
         },
     ];
+    let mut atlas = project("atlas", "atlas", 2);
+    atlas.pinned = true;
     let mut missing = project("notes", "notes", 3);
     missing.missing = true;
+    let favorite = |model: &str| FavoriteModel {
+        agent: "claude".into(),
+        model: model.into(),
+    };
     let settings = Settings {
         default_config: config(),
+        favorite_models: vec![favorite("opus"), favorite("haiku")],
         ..Settings::default()
     };
     Hello {
@@ -308,8 +181,8 @@ pub fn hello(now: Millis) -> Hello {
         boot_id: "demo".into(),
         home: "/home/ada".into(),
         access: Access::Full,
-        projects: vec![ledger, project("atlas", "atlas", 2), missing],
-        threads: threads(now),
+        projects: vec![ledger, atlas, missing],
+        threads: super::threads::list(now),
         agents: agents(),
         settings,
         schedules: vec![Schedule {
@@ -337,275 +210,6 @@ pub fn hello(now: Millis) -> Hello {
             last_status: RunStatus::Succeeded,
         }],
         terminals: vec![terminal(now, "term-1", "ledger", "zsh")],
-    }
-}
-
-pub fn turn(id: &str, thread: &ThreadId, ordinal: u32, started_at: Millis) -> Turn {
-    Turn {
-        id: id.into(),
-        thread_id: thread.clone(),
-        ordinal,
-        status: TurnStatus::Running,
-        error: None,
-        failure: None,
-        config: config(),
-        started_at,
-        ended_at: None,
-        usage: None,
-        checkpoint: Checkpoint::Pending,
-    }
-}
-
-pub fn finish(turn: &mut Turn, at: Millis) {
-    turn.status = TurnStatus::Completed;
-    turn.ended_at = Some(at);
-    turn.usage = Some(TokenUsage {
-        input: 2_400,
-        output: 1_900,
-        cache_read: 61_000,
-        cache_write: 4_000,
-        cost_usd: Some(0.18),
-    });
-    turn.checkpoint = Checkpoint::Ready {
-        files: 2,
-        additions: 14,
-        deletions: 5,
-    };
-}
-
-pub fn item(turn: &TurnId, ordinal: i64, at: Millis, body: ItemBody) -> Item {
-    Item {
-        id: format!("{turn}-{ordinal}").into(),
-        turn_id: Some(turn.clone()),
-        parent_id: None,
-        ordinal,
-        created_at: at,
-        ended_at: None,
-        body,
-    }
-}
-
-pub fn user(text: &str) -> ItemBody {
-    ItemBody::User {
-        text: text.into(),
-        attachments: Vec::new(),
-        comments: Vec::new(),
-        state: MessageState::Sent,
-    }
-}
-
-pub fn assistant(text: &str, streaming: bool) -> ItemBody {
-    ItemBody::Assistant {
-        text: text.into(),
-        streaming,
-    }
-}
-
-fn tool(name: &str, kind: ToolKind, title: &str, status: ToolStatus, output: &str) -> ItemBody {
-    ItemBody::Tool(ToolCall {
-        name: name.into(),
-        kind,
-        title: title.into(),
-        status,
-        input: json!({ "command": title }),
-        output: output.into(),
-        output_truncated: false,
-        exit_code: match (kind, status) {
-            (ToolKind::Command, ToolStatus::Completed) => Some(0),
-            (ToolKind::Command, ToolStatus::Failed) => Some(101),
-            _ => None,
-        },
-        changes: Vec::new(),
-        ended_at: None,
-        background: false,
-        agent: None,
-    })
-}
-
-fn edit() -> ItemBody {
-    let ItemBody::Tool(mut call) = tool(
-        "Edit",
-        ToolKind::Edit,
-        "src/auth.rs",
-        ToolStatus::Completed,
-        "",
-    ) else {
-        unreachable!("tool() builds a tool");
-    };
-    call.changes = vec![FileChange {
-        path: "src/auth.rs".into(),
-        kind: ChangeKind::Modified,
-        patch: Some("@@ -12,3 +12,3 @@ async fn device\n let store = &app.store;\n-let token = bearer(headers)?;\n+let token = cookie(headers).or_else(|| bearer(headers))?;\n store.session(&hash(token)).await\n".into()),
-    }];
-    ItemBody::Tool(call)
-}
-
-/// The rows of one finished turn.
-fn past_turn(turn: &TurnId, at: Millis) -> Vec<Item> {
-    use {ToolKind as K, ToolStatus as S};
-    let bodies = vec![
-        user("The first request after pairing answers 401. Find out why and fix it."),
-        ItemBody::Reasoning {
-            text: "The cookie is set by the pairing response, so the next request should carry it."
-                .into(),
-            streaming: false,
-        },
-        ItemBody::Todo {
-            steps: vec![
-                PlanStep {
-                    text: "Reproduce with a test".into(),
-                    status: StepStatus::Done,
-                },
-                PlanStep {
-                    text: "Read the cookie before the token".into(),
-                    status: StepStatus::Active,
-                },
-                PlanStep {
-                    text: "Run the whole suite".into(),
-                    status: StepStatus::Pending,
-                },
-            ],
-        },
-        tool(
-            "Grep",
-            K::Search,
-            "cookie",
-            S::Completed,
-            "src/auth.rs:14\nsrc/http.rs:88\n",
-        ),
-        tool("Read", K::Read, "src/auth.rs", S::Completed, ""),
-        edit(),
-        tool(
-            "Bash",
-            K::Command,
-            "cargo test auth",
-            S::Failed,
-            "running 9 tests\ntest first_request ... FAILED\n",
-        ),
-        tool(
-            "Bash",
-            K::Command,
-            "cargo test auth",
-            S::Completed,
-            "running 9 tests\ntest result: ok. 9 passed\n",
-        ),
-        ItemBody::Notice {
-            level: NoticeLevel::Warning,
-            text: "The agent retried after a rate limit.".into(),
-        },
-        assistant(PROSE, false),
-    ];
-    (1..)
-        .zip(bodies)
-        .map(|(ordinal, body)| item(turn, ordinal, at + ordinal * 1000, body))
-        .collect()
-}
-
-pub fn view(now: Millis, thread: Thread) -> ThreadView {
-    let id = thread.id.clone();
-    let first: TurnId = format!("{id}-turn-1").into();
-    let mut done = turn(first.as_str(), &id, 1, now - HOUR);
-    finish(&mut done, now - HOUR + 134_000);
-    let mut view = ThreadView {
-        thread,
-        seq: 1,
-        turns: vec![done],
-        items: past_turn(&first, now - HOUR),
-        has_older: false,
-        requests: Vec::new(),
-        queue: Vec::new(),
-    };
-    match id.as_str() {
-        STREAMING => view.queue.push(QueuedMessage {
-            id: "queued-1".into(),
-            text: "Then update the changelog.".into(),
-            attachments: Vec::new(),
-            comments: Vec::new(),
-            created_at: now,
-        }),
-        ASKING => view.requests.push(approval(&id, &first, now)),
-        "ask" => view.requests.push(questions(&id, &first, now)),
-        "failed" => {
-            view.turns[0].status = TurnStatus::Failed;
-            view.turns[0].error = Some("The agent process ended with code 1.".into());
-        }
-        LONG => {
-            let text = "Rounding half to even keeps the sum of the parts equal to the total more often than rounding half up.";
-            view.items = (1..=2000)
-                .map(|n| {
-                    let body = if n % 5 == 1 {
-                        user("And with three decimals?")
-                    } else {
-                        assistant(text, false)
-                    };
-                    item(&first, n, now - HOUR, body)
-                })
-                .collect();
-            view.has_older = true;
-        }
-        _ => {}
-    }
-    view
-}
-
-fn approval(thread: &ThreadId, turn: &TurnId, now: Millis) -> Request {
-    Request {
-        id: "request-1".into(),
-        thread_id: thread.clone(),
-        turn_id: turn.clone(),
-        item_id: None,
-        created_at: now - 4 * MINUTE,
-        body: RequestBody::Approval {
-            tool: "Bash".into(),
-            kind: ToolKind::Command,
-            title: "rm -r migrations/2024".into(),
-            reason: Some("The files are no longer referenced.".into()),
-            input: json!({ "command": "rm -r migrations/2024" }),
-            changes: Vec::new(),
-            can_allow_session: true,
-            can_allow_project: true,
-        },
-    }
-}
-
-fn questions(thread: &ThreadId, turn: &TurnId, now: Millis) -> Request {
-    let option = |label: &str, description: &str| QuestionOption {
-        label: label.into(),
-        description: description.into(),
-    };
-    Request {
-        id: "request-2".into(),
-        thread_id: thread.clone(),
-        turn_id: turn.clone(),
-        item_id: None,
-        created_at: now - 12 * MINUTE,
-        body: RequestBody::Questions {
-            questions: vec![
-                Question {
-                    id: "format".into(),
-                    header: "Tile format".into(),
-                    text: "Which format should offline tiles use?".into(),
-                    options: vec![
-                        option("PMTiles", "One file, read by ranges"),
-                        option("MBTiles", "SQLite, easy to update"),
-                    ],
-                    multiple: false,
-                    allow_other: true,
-                },
-                Question {
-                    id: "zoom".into(),
-                    header: "Zoom levels".into(),
-                    text: "Which levels should be downloaded?".into(),
-                    options: vec![
-                        option("0 to 8", ""),
-                        option("9 to 12", ""),
-                        option("13 to 15", ""),
-                    ],
-                    multiple: true,
-                    allow_other: false,
-                },
-            ],
-        },
     }
 }
 
@@ -646,194 +250,6 @@ pub fn folders(path: Option<&str>) -> FolderListing {
             })
             .collect(),
     }
-}
-
-pub fn git_status() -> GitStatus {
-    let file = |path: &str, kind, untracked| FileStatus {
-        path: path.into(),
-        old_path: None,
-        kind,
-        untracked,
-        conflicted: false,
-    };
-    GitStatus {
-        branch: Some("crew/review".into()),
-        upstream: Some("origin/crew/review".into()),
-        ahead: 2,
-        behind: 0,
-        files: vec![
-            file("src/auth.rs", ChangeKind::Modified, false),
-            file("src/import/camt.rs", ChangeKind::Added, true),
-            file("migrations/2024/01.sql", ChangeKind::Deleted, false),
-        ],
-        has_remote: true,
-        can_open_pr: true,
-        default_branch: Some("main".into()),
-        ahead_of_default: 2,
-        host: GitHost::GitHub,
-        pr: Some(pull_request()),
-    }
-}
-
-pub fn diff() -> Diff {
-    let line = |kind, old, new, text: &str| DiffLine {
-        kind,
-        old,
-        new,
-        text: text.into(),
-    };
-    use LineKind::{Added, Context, Removed};
-    let auth = FileDiff {
-        path: "src/auth.rs".into(),
-        old_path: None,
-        kind: ChangeKind::Modified,
-        binary: false,
-        additions: 2,
-        deletions: 1,
-        hunks: vec![Hunk {
-            header: "async fn device(headers: &HeaderMap)".into(),
-            old_start: 12,
-            new_start: 12,
-            lines: vec![
-                line(Context, Some(12), Some(12), "    let store = &app.store;"),
-                line(Removed, Some(13), None, "    let token = bearer(headers)?;"),
-                line(
-                    Added,
-                    None,
-                    Some(13),
-                    "    // A browser sends a cookie, the CLI a token.",
-                ),
-                line(
-                    Added,
-                    None,
-                    Some(14),
-                    "    let token = cookie(headers).or_else(|| bearer(headers))?;",
-                ),
-                line(
-                    Context,
-                    Some(14),
-                    Some(15),
-                    "    store.session(&hash(token)).await",
-                ),
-            ],
-        }],
-        truncated: false,
-    };
-    let added = FileDiff {
-        path: "src/import/camt.rs".into(),
-        old_path: None,
-        kind: ChangeKind::Added,
-        binary: false,
-        additions: 12,
-        deletions: 0,
-        hunks: vec![Hunk {
-            header: String::new(),
-            old_start: 0,
-            new_start: 1,
-            lines: (1..=12)
-                .map(|n| {
-                    line(
-                        Added,
-                        None,
-                        Some(n),
-                        &format!("const FIELD_{n}: &str = \"Ntry/{n}\";"),
-                    )
-                })
-                .collect(),
-        }],
-        truncated: false,
-    };
-    let image = FileDiff {
-        path: "docs/écran.png".into(),
-        old_path: None,
-        kind: ChangeKind::Modified,
-        binary: true,
-        additions: 0,
-        deletions: 0,
-        hunks: Vec::new(),
-        truncated: false,
-    };
-    Diff {
-        files: vec![auth, added, image],
-    }
-}
-
-pub fn commits(now: Millis) -> Vec<Commit> {
-    [
-        "fix: read the cookie before the token",
-        "test: cover the first request",
-        "chore: update dependencies",
-    ]
-    .iter()
-    .zip(1..)
-    .map(|(subject, n)| Commit {
-        sha: format!("{n}f3a9c0d1e2b4a5f60718293a4b5c6d7e8f90a1b"),
-        subject: (*subject).into(),
-        author: "Ada".into(),
-        committed_at: now - n * 5 * HOUR,
-    })
-    .collect()
-}
-
-pub fn branches(now: Millis) -> BranchPage {
-    let branches: Vec<Branch> = [
-        ("main", false),
-        ("crew/review", true),
-        ("crew/approve", false),
-    ]
-    .iter()
-    .map(|(name, current)| Branch {
-        name: (*name).into(),
-        remote: false,
-        current: *current,
-        checked_out_at: None,
-        committed_at: now - DAY,
-        default: *name == "main",
-        pr: None,
-    })
-    .collect();
-    BranchPage {
-        total: branches.len() as u32,
-        branches,
-        next_cursor: None,
-    }
-}
-
-pub const FILES: &[&str] = &[
-    "Cargo.toml",
-    "README.md",
-    "src/auth.rs",
-    "src/http.rs",
-    "src/import/camt.rs",
-    "src/main.rs",
-];
-
-/// The entries directly under a folder of [`FILES`].
-pub fn list(folder: &str) -> Vec<DirEntry> {
-    let prefix = match folder.trim_matches('/') {
-        "" | "." => String::new(),
-        folder => format!("{folder}/"),
-    };
-    let mut entries: Vec<DirEntry> = Vec::new();
-    for rest in FILES
-        .iter()
-        .filter_map(|file| file.strip_prefix(prefix.as_str()))
-    {
-        let (name, is_dir) = match rest.split_once('/') {
-            Some((name, _)) => (name, true),
-            None => (rest, false),
-        };
-        if !entries.iter().any(|entry| entry.name == name) {
-            entries.push(DirEntry {
-                name: name.into(),
-                path: format!("{prefix}{name}"),
-                is_dir,
-                is_git: false,
-            });
-        }
-    }
-    entries.sort_by_key(|entry| (!entry.is_dir, entry.name.clone()));
-    entries
 }
 
 pub fn usage(now: Millis) -> UsageReport {
@@ -908,4 +324,63 @@ pub fn pairing(now: Millis, origin: &str) -> Pairing {
         expires_at: now + 15 * MINUTE,
         qr,
     }
+}
+
+pub fn device_status(devices: &[Device]) -> Vec<DeviceStatus> {
+    let status = devices.iter().map(|device| DeviceStatus {
+        id: device.id.clone(),
+        kind: DeviceKind::from_name(&device.name),
+        connected: device.current,
+    });
+    status.collect()
+}
+
+pub fn editors() -> Vec<Editor> {
+    [("code", "VS Code"), ("zed", "Zed")]
+        .map(|(id, name)| Editor {
+            id: id.into(),
+            name: name.into(),
+        })
+        .into()
+}
+
+pub fn skills() -> Vec<Skill> {
+    let skill = |name: &str, description: &str, source| Skill {
+        name: name.into(),
+        description: description.into(),
+        source,
+        path: None,
+        agent: "claude".into(),
+    };
+    vec![
+        skill(
+            "release-notes",
+            "Write the notes of a release from its commits",
+            SkillSource::Project,
+        ),
+        skill(
+            "plain-english",
+            "Rewrite a text in short, plain sentences",
+            SkillSource::Personal,
+        ),
+        skill(
+            "pdf",
+            "Read, fill and split PDF files",
+            SkillSource::Provider,
+        ),
+    ]
+}
+
+pub fn repositories(now: Millis) -> Vec<RepoCandidate> {
+    let found = |name: &str, remote: Option<&str>, age, sessions| RepoCandidate {
+        path: format!("/home/ada/code/{name}"),
+        name: name.into(),
+        git_remote: remote.map(str::to_owned),
+        last_active: Some(now - age),
+        sessions,
+    };
+    vec![
+        found("compiler", Some("github.com/ada/compiler"), 3 * HOUR, 12),
+        found("dotfiles", None, 20 * DAY, 1),
+    ]
 }

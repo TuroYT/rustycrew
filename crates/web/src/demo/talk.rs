@@ -1,0 +1,453 @@
+//! Conversations of the demo that go on: turns, answers, the queue and going back.
+
+use super::*;
+
+const REVERT_WHILE_BUSY: &str = "Stop the agent before going back.";
+const FORK_WHILE_BUSY: &str =
+    "The agent is still working on this message. Fork the thread when it is done.";
+
+impl Demo {
+    /// Applies a change to the stored conversation and sends it.
+    fn change(&self, id: &ThreadId, change: ThreadChange) {
+        let seq = {
+            let mut views = self.views.borrow_mut();
+            let Some(view) = views.get_mut(id) else {
+                return;
+            };
+            view.seq += 1;
+            record(view, &change);
+            view.seq
+        };
+        let thread_id = id.clone();
+        receive(
+            self.app,
+            ServerFrame::Thread {
+                thread_id,
+                seq,
+                change,
+            },
+        );
+    }
+
+    fn after(
+        self: &Rc<Self>,
+        wait: Duration,
+        run: impl FnOnce(&Rc<Self>, ThreadId) + 'static,
+        id: &ThreadId,
+    ) {
+        let (demo, id) = (self.clone(), id.clone());
+        set_timeout(move || run(&demo, id), wait);
+    }
+
+    pub(super) fn open_view(&self, thread: &Thread) {
+        self.views
+            .borrow_mut()
+            .entry(thread.id.clone())
+            .or_insert_with(|| views::view(now(), thread.clone()));
+    }
+
+    pub(super) fn create(self: &Rc<Self>, now: Millis, call: ThreadCreate) -> Thread {
+        let id = self.unique("new");
+        let text = call.message.as_ref().map_or("", |m| m.text.as_str());
+        let title = match text {
+            "" => "New thread".into(),
+            text => crate::thread_actions::shorten(text, 60),
+        };
+        let mut thread = threads::thread(now, &id, call.project_id.as_str(), &title);
+        thread.config = call.config;
+        thread.workspace.kind = call.workspace;
+        self.start_thread(thread.clone(), Vec::new(), Vec::new());
+        if !text.is_empty() {
+            self.reply_to(&thread.id, text);
+        }
+        self.thread(&thread.id).unwrap_or(thread)
+    }
+
+    fn start_thread(&self, thread: Thread, turns: Vec<Turn>, items: Vec<Item>) {
+        self.save_thread(thread.clone());
+        let view = ThreadView {
+            turns,
+            items,
+            ..views::empty(thread)
+        };
+        self.views.borrow_mut().insert(view.thread.id.clone(), view);
+    }
+
+    pub(super) fn subscribe(self: &Rc<Self>, id: &ThreadId) -> Answer {
+        let thread = self.thread(id)?;
+        let known = self.views.borrow().contains_key(id);
+        self.open_view(&thread);
+        if !known && id.as_str() == threads::STREAMING {
+            self.after(
+                LATENCY * 4,
+                |demo, id| demo.reply_to(&id, "Go on with the fix."),
+                id,
+            );
+        }
+        let mut views = self.views.borrow_mut();
+        let view = views.get_mut(id).ok_or_else(|| missing("thread"))?;
+        view.thread = thread;
+        ok(&*view)
+    }
+
+    pub(super) fn retitle(&self, id: &ThreadId) -> Answer {
+        self.open_view(&self.thread(id)?);
+        let said = self.views.borrow().get(id).and_then(|view| {
+            view.items.iter().rev().find_map(|item| match &item.body {
+                ItemBody::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+        });
+        let said = said.ok_or_else(|| {
+            conflict("Nothing was said in this thread yet, so it cannot be named after it.")
+        })?;
+        let title = crate::thread_actions::shorten(&said, 60);
+        self.edit_thread(id, |thread| thread.title = title)
+    }
+
+    pub(super) fn fork(&self, now: Millis, id: &ThreadId, turn: &TurnId) -> Answer {
+        let source = self.thread(id)?;
+        self.open_view(&source);
+        let (mut turns, mut items) = {
+            let views = self.views.borrow();
+            let view = views.get(id).ok_or_else(|| missing("thread"))?;
+            (view.turns.clone(), view.items.clone())
+        };
+        let last = turns.iter().find(|known| known.id == *turn);
+        let last = last.ok_or_else(|| missing("message"))?.clone();
+        if last.status == TurnStatus::Running {
+            return Err(conflict(FORK_WHILE_BUSY));
+        }
+        turns.retain(|known| known.ordinal <= last.ordinal);
+        items.retain(|item| turns.iter().any(|t| item.turn_id.as_ref() == Some(&t.id)));
+        let mut fork = Thread::new(
+            self.unique("fork").into(),
+            source.project_id.clone(),
+            format!("{} (fork)", source.title.trim_end_matches(" (fork)")),
+            source.config.clone(),
+            source.workspace.clone(),
+            now,
+        );
+        fork.origin = Some(ThreadOrigin {
+            kind: OriginKind::Fork,
+            thread_id: Some(source.id),
+        });
+        for turn in &mut turns {
+            turn.thread_id = fork.id.clone();
+            turn.checkpoint = Checkpoint::Unavailable;
+        }
+        self.start_thread(fork.clone(), turns, items);
+        ok(fork)
+    }
+
+    fn running_turn(&self, id: &ThreadId) -> Option<Turn> {
+        let views = self.views.borrow();
+        let turns = &views.get(id)?.turns;
+        let running = |turn: &&Turn| turn.status == TurnStatus::Running;
+        turns.iter().rev().find(running).cloned()
+    }
+
+    /// Adds a row at the end of the running turn.
+    fn add_row(&self, id: &ThreadId, turn: &TurnId, body: ItemBody) -> ItemId {
+        let last = self
+            .views
+            .borrow()
+            .get(id)
+            .and_then(|view| view.items.iter().map(|item| item.ordinal).max());
+        let item = views::item(turn, last.unwrap_or(0) + 1, now(), body);
+        let item_id = item.id.clone();
+        self.change(id, ThreadChange::Item { item });
+        item_id
+    }
+
+    pub(super) fn send(
+        self: &Rc<Self>,
+        id: &ThreadId,
+        message: MessageInput,
+        delivery: Delivery,
+    ) -> Answer {
+        let thread = self.thread(id)?;
+        self.open_view(&thread);
+        match self.running_turn(id) {
+            None => self.reply_to(id, &message.text),
+            Some(turn) if delivery == Delivery::Steer => {
+                let body = views::message(&message.text, MessageState::Read);
+                self.add_row(id, &turn.id, body);
+            }
+            Some(_) => {
+                let queued = QueuedMessage {
+                    comments: message.comments,
+                    ..views::queued(&self.unique("queued"), &message.text, now())
+                };
+                return self.edit_queue(id, |queue| {
+                    queue.push(queued);
+                    Ok(())
+                });
+            }
+        }
+        ok(())
+    }
+
+    pub(super) fn edit_queue(
+        &self,
+        id: &ThreadId,
+        edit: impl FnOnce(&mut Vec<QueuedMessage>) -> Result<(), RpcError>,
+    ) -> Answer {
+        let queue = self.views.borrow().get(id).map(|view| view.queue.clone());
+        let mut queue = queue.ok_or_else(|| missing("thread"))?;
+        edit(&mut queue)?;
+        let empty = queue.is_empty();
+        self.change(id, ThreadChange::Queue { queue });
+        if empty && self.thread(id)?.queue_paused {
+            self.edit_thread(id, |thread| thread.queue_paused = false)?;
+        }
+        ok(())
+    }
+
+    pub(super) fn send_now(self: &Rc<Self>, id: &ThreadId, queued: &QueuedId) -> Answer {
+        let mut sent = None;
+        self.edit_queue(id, |queue| {
+            sent = Some(take(queue, queued)?);
+            Ok(())
+        })?;
+        match sent {
+            Some(sent) => self.send(id, MessageInput::from(&sent), Delivery::Steer),
+            None => ok(()),
+        }
+    }
+
+    pub(super) fn resume(self: &Rc<Self>, id: &ThreadId) -> Answer {
+        self.edit_thread(id, |thread| thread.queue_paused = false)?;
+        if self.running_turn(id).is_none() {
+            self.send_next(id);
+        }
+        ok(())
+    }
+
+    /// Starts a turn with the first message of the queue.
+    fn send_next(self: &Rc<Self>, id: &ThreadId) {
+        let queue = self.views.borrow().get(id).map(|view| view.queue.clone());
+        let Some((next, rest)) = queue.as_deref().and_then(<[_]>::split_first) else {
+            return;
+        };
+        let queue = rest.to_vec();
+        self.change(id, ThreadChange::Queue { queue });
+        self.reply_to(id, &next.text);
+    }
+
+    /// Starts a turn that writes [`views::PROSE`] word by word.
+    fn reply_to(self: &Rc<Self>, id: &ThreadId, text: &str) {
+        let now = now();
+        let next = self
+            .views
+            .borrow()
+            .get(id)
+            .map(|view| view.turns.len() as u32 + 1);
+        let Some(ordinal) = next else { return };
+        let turn = views::turn(&self.unique("turn"), id, ordinal, now);
+        let turn_id = turn.id.clone();
+        // It only fails for a thread deleted meanwhile, and then nobody looks.
+        let _ = self.edit_thread(id, |thread| {
+            thread.come_back(now);
+            thread.status = ThreadStatus::Running;
+            thread.reason = None;
+            thread.last_activity_at = now;
+            thread.turn_started_at = Some(now);
+            thread.last_user_message_at = Some(now);
+        });
+        self.change(id, ThreadChange::Turn { turn });
+        self.add_row(id, &turn_id, views::user(text));
+        self.speak(id, turn_id);
+    }
+
+    fn speak(self: &Rc<Self>, id: &ThreadId, turn: TurnId) {
+        let item_id = self.add_row(id, &turn, views::assistant("", true));
+        let words: Vec<String> = views::PROSE
+            .split_inclusive(' ')
+            .map(str::to_owned)
+            .collect();
+        self.write(id, turn, item_id, words.into_iter());
+    }
+
+    fn write(
+        self: &Rc<Self>,
+        id: &ThreadId,
+        turn: TurnId,
+        item_id: ItemId,
+        mut words: std::vec::IntoIter<String>,
+    ) {
+        if self.running_turn(id).is_none_or(|open| open.id != turn) {
+            return;
+        }
+        let Some(text) = words.next() else {
+            self.end_turn(id, TurnStatus::Completed);
+            self.send_next(id);
+            return;
+        };
+        let change = ThreadChange::Append {
+            item_id: item_id.clone(),
+            text,
+        };
+        self.change(id, change);
+        self.after(
+            WORD,
+            move |demo, id| demo.write(&id, turn, item_id, words),
+            id,
+        );
+    }
+
+    /// Ends the running turn, and what is still open in the conversation.
+    fn end_turn(&self, id: &ThreadId, status: TurnStatus) {
+        let now = now();
+        let open = |item: &&Item| item.body.is_open();
+        let left: Vec<Item> = match self.views.borrow().get(id) {
+            Some(view) => view.items.iter().filter(open).cloned().collect(),
+            None => return,
+        };
+        for mut item in left {
+            item.close(now);
+            self.change(id, ThreadChange::Item { item });
+        }
+        let ended = self.running_turn(id).map(|mut turn| {
+            views::finish(&mut turn, now);
+            turn.status = status;
+            self.change(id, ThreadChange::Turn { turn });
+        });
+        let _ = self.edit_thread(id, |thread| {
+            thread.status = ThreadStatus::Idle;
+            thread.reason = None;
+            thread.subagent_count = 0;
+            thread.last_activity_at = now;
+            if ended.is_some() {
+                thread.last_turn_ended_at = Some(now);
+                thread.last_turn_outcome = Some(match status {
+                    TurnStatus::Completed => TurnOutcome::Completed,
+                    TurnStatus::Failed => TurnOutcome::Failed,
+                    TurnStatus::Running | TurnStatus::Interrupted => TurnOutcome::Interrupted,
+                });
+            }
+        });
+    }
+
+    pub(super) fn interrupt(&self, id: &ThreadId) -> Answer {
+        self.open_view(&self.thread(id)?);
+        let (requests, waiting) = {
+            let views = self.views.borrow();
+            let view = views.get(id).ok_or_else(|| missing("thread"))?;
+            let requests: Vec<RequestId> = view.requests.iter().map(|r| r.id.clone()).collect();
+            (requests, !view.queue.is_empty())
+        };
+        for request in requests {
+            self.change(id, ThreadChange::RequestClosed { id: request });
+        }
+        self.end_turn(id, TurnStatus::Interrupted);
+        self.edit_thread(id, |thread| {
+            thread.queue_paused = waiting;
+            thread.see(now());
+        })?;
+        ok(())
+    }
+
+    pub(super) fn respond(
+        self: &Rc<Self>,
+        id: &ThreadId,
+        request: &RequestId,
+        answer: RequestAnswer,
+    ) -> Answer {
+        let asked = self.views.borrow().get(id).and_then(|view| {
+            let known = view.requests.iter().find(|known| known.id == *request);
+            known.cloned()
+        });
+        let asked = asked.ok_or_else(|| missing("question"))?;
+        let closed = ThreadChange::RequestClosed {
+            id: request.clone(),
+        };
+        self.change(id, closed);
+        if let RequestBody::Questions { questions } = asked.body {
+            let answers = match &answer {
+                RequestAnswer::Answers { answers } => answers.clone(),
+                _ => Default::default(),
+            };
+            let body = ItemBody::Answered { questions, answers };
+            self.add_row(id, &asked.turn_id, body);
+        } else if let Some(item) = asked.item_id {
+            self.end_tool(id, &item, matches!(answer, RequestAnswer::Deny { .. }));
+        }
+        self.edit_thread(id, |thread| thread.status = ThreadStatus::Running)?;
+        self.speak(id, asked.turn_id);
+        ok(())
+    }
+
+    fn end_tool(&self, id: &ThreadId, item: &ItemId, denied: bool) {
+        let known = self.views.borrow().get(id).and_then(|view| {
+            let known = view.items.iter().find(|known| known.id == *item);
+            known.cloned()
+        });
+        let Some(mut item) = known else { return };
+        item.close(now());
+        if let ItemBody::Tool(call) = &mut item.body
+            && !denied
+        {
+            call.status = ToolStatus::Completed;
+            call.exit_code = Some(0);
+        }
+        self.change(id, ThreadChange::Item { item });
+    }
+
+    pub(super) fn revert(&self, id: &ThreadId, turn: &TurnId) -> Answer {
+        if self.running_turn(id).is_some() {
+            return Err(conflict(REVERT_WHILE_BUSY));
+        }
+        let (turns, items, last) = {
+            let views = self.views.borrow();
+            let view = views.get(id).ok_or_else(|| missing("thread"))?;
+            let first = view.turns.iter().find(|known| known.id == *turn);
+            let first = first.ok_or_else(|| missing("message"))?.ordinal;
+            let (gone, kept): (Vec<&Turn>, Vec<&Turn>) =
+                view.turns.iter().partition(|known| known.ordinal >= first);
+            let gone: Vec<TurnId> = gone.iter().map(|turn| turn.id.clone()).collect();
+            let items = view.items.iter();
+            let items =
+                items.filter(|item| item.turn_id.as_ref().is_some_and(|t| gone.contains(t)));
+            let items: Vec<ItemId> = items.map(|item| item.id.clone()).collect();
+            (gone, items, kept.last().map(|turn| (*turn).clone()))
+        };
+        self.change(id, ThreadChange::ItemsRemoved { ids: items });
+        self.change(id, ThreadChange::TurnsRemoved { ids: turns });
+        self.edit_thread(id, |thread| {
+            thread.status = ThreadStatus::Idle;
+            thread.reason = None;
+            thread.turn_started_at = last.as_ref().map(|turn| turn.started_at);
+            thread.last_turn_ended_at = last.as_ref().and_then(|turn| turn.ended_at);
+            thread.last_turn_outcome = last.is_some().then_some(TurnOutcome::Completed);
+        })?;
+        ok(())
+    }
+}
+
+/// Keeps the stored conversation in step, for the next subscription.
+fn record(view: &mut ThreadView, change: &ThreadChange) {
+    match change {
+        ThreadChange::Turn { turn } => {
+            view.turns.retain(|known| known.id != turn.id);
+            view.turns.push(turn.clone());
+            view.turns.sort_by_key(|turn| turn.ordinal);
+        }
+        ThreadChange::Item { item } => {
+            view.items.retain(|known| known.id != item.id);
+            view.items.push(item.clone());
+            view.items.sort_by_key(|item| item.ordinal);
+        }
+        ThreadChange::Append { item_id, text } => {
+            let item = view.items.iter_mut().find(|known| known.id == *item_id);
+            if let Some(shown) = item.and_then(|item| item.body.text_mut()) {
+                shown.push_str(text);
+            }
+        }
+        ThreadChange::Request { request } => view.requests.push(request.clone()),
+        ThreadChange::RequestClosed { id } => view.requests.retain(|known| known.id != *id),
+        ThreadChange::ItemsRemoved { ids } => view.items.retain(|item| !ids.contains(&item.id)),
+        ThreadChange::TurnsRemoved { ids } => view.turns.retain(|turn| !ids.contains(&turn.id)),
+        ThreadChange::Queue { queue } => view.queue.clone_from(queue),
+    }
+}
