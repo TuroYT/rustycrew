@@ -45,36 +45,75 @@ pub(crate) fn cut(text: &str, max: usize) -> &str {
 }
 
 /// Removes user names, passwords and tokens from every URL in `text`.
+///
+/// Passwords that should have been escaped are common, so doubtful text goes too.
 pub fn redact(text: &str) -> String {
     let mut clean = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("://") {
         let (before, after) = rest.split_at(start + 3);
         clean.push_str(before);
-        let end = after
-            .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '<' | '>'))
-            .unwrap_or(after.len());
-        rest = &after[credentials(&after[..end])..];
+        rest = &after[credentials_in_text(after)..];
     }
     clean.push_str(rest);
     clean
 }
 
-/// Length of the `user:password@` part of what follows `://`.
+/// [`redact`] for a text that is one address and nothing else: spaces and quotes in it are
+/// part of the address.
+pub fn redact_url(url: &str) -> String {
+    let scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
+    match url.split_once("://") {
+        Some((name, rest)) if name.chars().all(scheme) => {
+            format!("{name}://{}", redact(&rest[credentials(rest)..]))
+        }
+        _ => redact(url),
+    }
+}
+
+/// Length of the credentials at the start of what follows a `://`, when more text may
+/// come after the address.
+fn credentials_in_text(after: &str) -> usize {
+    let line = &after[..after.find(['\n', '\r']).unwrap_or(after.len())];
+    let mut cut = 0;
+    loop {
+        let rest = &line[cut..];
+        let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
+        cut += credentials(word);
+        // A password with a space in it goes on in the next words.
+        match line[cut..].find('@') {
+            Some(at) if !is_host(authority(&line[cut..])) => cut += at + 1,
+            _ => return cut,
+        }
+    }
+}
+
+/// Length of the `user:password@` part of what follows `://` in an address.
 fn credentials(url: &str) -> usize {
-    let authority = &url[..url.find(['/', '?', '#']).unwrap_or(url.len())];
-    if let Some(at) = authority.rfind('@') {
-        return at + 1;
+    let authority = authority(url);
+    match url.rfind('@') {
+        // With credentials, a later `@` may still belong to the password: `u:p@ss/w@host`.
+        Some(at) if authority.contains('@') || !is_host(authority) => at + 1,
+        _ => 0,
     }
-    // `user:pa/ss@host`: what looks like a port is the start of a badly escaped password.
-    let odd_port = !authority.starts_with('[')
-        && authority
-            .split_once(':')
-            .is_some_and(|(_, port)| !port.bytes().all(|b| b.is_ascii_digit()));
-    if odd_port {
-        return url.rfind('@').map_or(0, |at| at + 1);
+}
+
+fn authority(url: &str) -> &str {
+    let end = |c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#');
+    &url[..url.find(end).unwrap_or(url.len())]
+}
+
+/// Whether this is a host and its port, and not a user and the start of a password that
+/// holds a `/`. A name without a dot followed by digits can be both, and counts as a user.
+fn is_host(authority: &str) -> bool {
+    if authority.starts_with('[') {
+        return true;
     }
-    0
+    authority.split_once(':').is_none_or(|(name, port)| {
+        // The quote or the comma after an address in a sentence.
+        let port = port.trim_end_matches(|c: char| !c.is_alphanumeric());
+        name.contains('.') && port.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 /// The part of an error output worth showing: no hints, no progress, no `fatal:` prefix.
@@ -196,8 +235,44 @@ mod tests {
             ("é://é:é@é", "é://é"),
             ("git@h.com:a/b.git", "git@h.com:a/b.git"),
             ("https://", "https://"),
+            // Passwords that should have been escaped.
+            ("https://me:p'w@h.com/x.git", "https://h.com/x.git"),
+            ("'https://me:p@a'w@h.com/x.git'", "'https://h.com/x.git'"),
+            ("https://me:12/34@h.com/x.git", "https://h.com/x.git"),
+            ("https://me@corp.com:12/34@h.com/x", "https://h.com/x"),
+            ("https://u:p@ss/word@h.com/x", "https://h.com/x"),
+            ("https://u:p#a?b@h.com/x", "https://h.com/x"),
+            ("on https://me:p w/x@h.com/x now", "on https://h.com/x now"),
+            ("https://me:'@h.com/x", "https://h.com/x"),
+            // What follows an address is not part of it.
+            (
+                "https://h.com: refused for a@b",
+                "https://h.com: refused for a@b",
+            ),
+            (
+                "'https://h.com:80', ask a@b\nhttps://t@h.com\na@b",
+                "'https://h.com:80', ask a@b\nhttps://h.com\na@b",
+            ),
+            ("https://me:pw\na@b", "https://me:pw\na@b"),
+            ("http://localhost:80/x", "http://localhost:80/x"),
         ] {
             assert_eq!(redact(text), expected);
+            assert_eq!(redact(expected), expected, "stable");
+        }
+    }
+
+    #[test]
+    fn an_address_alone_is_cleaned_whole() {
+        for (url, expected) in [
+            ("https://u:p w@x y'@h.com/a.git", "https://h.com/a.git"),
+            ("https://u:p\n@h.com/a.git", "https://h.com/a.git"),
+            ("https://h.com/a@b", "https://h.com/a@b"),
+            ("git@h.com:a/b.git", "git@h.com:a/b.git"),
+            ("see https://u:p@h.com, a@b", "see https://h.com, a@b"),
+            ("https://", "https://"),
+            ("", ""),
+        ] {
+            assert_eq!(redact_url(url), expected);
         }
     }
 

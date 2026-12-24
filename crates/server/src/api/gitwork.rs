@@ -38,7 +38,7 @@ pub async fn cancel(app: &Shared, call: GitCancel) -> Reply<bool> {
     let target = match call.target {
         // The way it was announced, without its password.
         GitTarget::Clone { url } => GitTarget::Clone {
-            url: rustycrew_git::redact(url.trim()),
+            url: rustycrew_git::redact_url(url.trim()),
         },
         thread => thread,
     };

@@ -3,6 +3,7 @@
 use crate::exec::Watch;
 use crate::exec::{CLONE, Run, SLOW, failure, finish};
 use crate::files::lossy;
+use crate::text::redact_url;
 use crate::{GitError, Repo, Result, invalid};
 use std::path::Path;
 
@@ -19,18 +20,18 @@ pub(crate) async fn clone(url: &str, parent: &Path, watch: &Watch) -> Result<Rep
     if !parent.is_dir() {
         return invalid(format!("The folder {} does not exist.", parent.display()));
     }
-    let target = parent.join(name);
+    let target = parent.join(&name);
     if tokio::fs::symlink_metadata(&target).await.is_ok() {
         return invalid(format!("{} already exists.", target.display()));
     }
     watch.step("Cloning");
-    if let Err(error) = clone_into(url, parent, name, watch).await {
+    if let Err(error) = clone_into(url, parent, &name, watch).await {
         // The machine may only be set up for the other protocol.
         let Some(other) = other_protocol(url).filter(|_| is_access_error(&error)) else {
             return Err(error);
         };
         tracing::info!("clone refused, trying the other protocol");
-        if clone_into(&other, parent, name, watch).await.is_err() {
+        if clone_into(&other, parent, &name, watch).await.is_err() {
             return Err(error);
         }
     }
@@ -64,16 +65,24 @@ async fn remove_partial(target: &Path) {
     }
 }
 
-fn folder_name(url: &str) -> Result<&str> {
-    let path = url.trim_end_matches('/');
+/// The last part of the path. Never the host: the password in front of it would come along.
+fn folder_name(url: &str) -> Result<String> {
+    let clean = redact_url(url);
+    let (path, ends): (_, &[char]) = match clean.split_once("://") {
+        Some((_, rest)) => (
+            rest.split_once('/').map_or("", |(_, path)| path),
+            &['/', '\\'],
+        ),
+        None => (clean.as_str(), &['/', '\\', ':']),
+    };
+    let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     let path = path.trim_end_matches('/');
-    let name = path.rsplit(['/', ':', '\\']).next().unwrap_or_default();
-    let is_host = path.ends_with(&format!("://{name}"));
-    if name.is_empty() || name == "." || name == ".." || is_host || name.contains('\0') {
+    let name = path.rsplit(ends).next().unwrap_or_default();
+    if name.is_empty() || name == "." || name == ".." || name.contains('\0') {
         return invalid("This is not the address of a repository.");
     }
-    Ok(name)
+    Ok(name.to_owned())
 }
 
 /// The SSH form of a GitHub HTTPS address, and the reverse.
@@ -327,10 +336,28 @@ mod unit {
             ("/srv/git/x.git/", "x"),
             ("/srv/x/.git", "x"),
             ("-odd", "-odd"),
+            ("https://u:p@h.com/a/b", "b"),
+            ("https://u:p/w@h.com/b.git", "b"),
+            ("ssh://git@h.com:22/a/b:c", "b:c"),
+            ("file:///srv/x.git", "x"),
         ] {
             assert_eq!(folder_name(url).unwrap(), name, "{url}");
         }
-        for url in ["", "/", "https://github.com", "https://", "a/..", ".git"] {
+        for url in [
+            "",
+            "/",
+            "https://github.com",
+            "https://",
+            "a/..",
+            ".git",
+            "host:",
+            "https://u:p@h.com",
+            "https://u:p@h.com/",
+            "https://u:p@h.com/.git",
+            "https://u:p/w@h.com",
+            "https://u:p@h.com//",
+            "https://h.com/..",
+        ] {
             assert!(folder_name(url).is_err(), "{url}");
         }
     }

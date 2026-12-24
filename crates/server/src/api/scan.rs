@@ -134,7 +134,7 @@ fn origin(config: &Path) -> Option<String> {
             in_origin = line == "[remote \"origin\"]";
         } else if in_origin && let Some(url) = line.strip_prefix("url") {
             let url = url.trim_start().strip_prefix('=')?.trim();
-            let url = rustycrew_git::redact(url);
+            let url = rustycrew_git::redact_url(url);
             return (!url.is_empty() && url.chars().count() <= MAX_REMOTE_CHARS).then_some(url);
         }
     }

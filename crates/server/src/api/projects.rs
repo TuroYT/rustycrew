@@ -47,7 +47,7 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     let parent = folder(&call.parent).await?;
     // Clients follow a clone by its address: one that holds a password is never sent back.
     let target = GitTarget::Clone {
-        url: rustycrew_git::redact(url),
+        url: rustycrew_git::redact_url(url),
     };
     let running = app
         .hub

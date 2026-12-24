@@ -302,16 +302,17 @@ impl Run {
 
     /// The command for messages and logs, without its `-c` settings.
     pub fn describe(&self) -> String {
-        let mut words = vec![self.program.to_string_lossy()];
+        let mut words = vec![self.program.to_string_lossy().into_owned()];
         let mut args = self.args.iter();
         while let Some(arg) = args.next() {
             if arg == "-c" && self.program == "git" {
                 args.next();
             } else {
-                words.push(arg.to_string_lossy());
+                // One by one: joined, a quote or a space in an address looks like its end.
+                words.push(text::redact_url(&arg.to_string_lossy()));
             }
         }
-        text::cut(&text::redact(&words.join(" ")), 300).to_owned()
+        text::cut(&words.join(" "), 300).to_owned()
     }
 }
 
