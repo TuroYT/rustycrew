@@ -973,6 +973,69 @@ async fn recover_closes_what_a_crash_left_open() {
 }
 
 #[tokio::test]
+async fn recover_queues_what_the_agent_had_not_read() {
+    let fx = fixture();
+    let s = &fx.store;
+    s.project_save(&project("p", "/work/p")).await.unwrap();
+    let message = |id: &str, turn: &str, ordinal, state| {
+        let body = ItemBody::User {
+            text: format!("text of {id}"),
+            attachments: vec![],
+            comments: vec![],
+            state,
+        };
+        item(id, Some(turn), ordinal, body)
+    };
+    for id in ["crashed", "ended"] {
+        s.thread_save(&thread(id, "p")).await.unwrap();
+        let mut last = turn(id, "t", 1);
+        if id == "crashed" {
+            last.status = TurnStatus::Running;
+            last.ended_at = None;
+        }
+        s.turn_save(&last).await.unwrap();
+        let rows = [
+            ("first", 1, MessageState::Sent),
+            ("read", 2, MessageState::Read),
+            ("one", 3, MessageState::Pending),
+            ("two", 4, MessageState::Pending),
+        ];
+        let rows = rows.map(|(name, at, state)| message(&format!("{id}-{name}"), "t", at, state));
+        s.items_save(&id.into(), rows.into()).await.unwrap();
+        let waiting = QueuedMessage {
+            id: format!("{id}-waiting").into(),
+            text: "later".into(),
+            attachments: vec![],
+            comments: vec![],
+            created_at: 1,
+        };
+        s.queue_set(&id.into(), vec![waiting]).await.unwrap();
+    }
+    for _ in 0..2 {
+        s.recover(9_000).await.unwrap();
+        let queue = s.queue(&"crashed".into()).await.unwrap();
+        let texts: Vec<_> = queue.iter().map(|message| &*message.text).collect();
+        assert_eq!(
+            texts,
+            ["text of crashed-one", "text of crashed-two", "later"]
+        );
+    }
+    let crashed = s.thread(&"crashed".into()).await.unwrap().unwrap();
+    assert!(crashed.queue_paused);
+    let (items, _) = s.items_before(&"crashed".into(), None, 10).await.unwrap();
+    let states: Vec<_> = items
+        .iter()
+        .map(|item| match &item.body {
+            ItemBody::User { state, .. } => *state,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    use MessageState::*;
+    assert_eq!(states, [Sent, Read, Cancelled, Cancelled]);
+    assert_eq!(s.queue(&"ended".into()).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn recover_on_an_empty_database_is_fine() {
     let fx = fixture();
     assert!(fx.store.recover(1).await.unwrap().interrupted.is_empty());

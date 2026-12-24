@@ -476,6 +476,28 @@ impl Item {
         self.body.close(now);
         self.ended_at = self.body.ended_at(self.ended_at, now);
     }
+
+    /// A message its turn never read, to be queued again. The row then says that it was
+    /// cancelled. `None` for every other row.
+    pub fn take_back(&mut self) -> Option<QueuedMessage> {
+        let ItemBody::User {
+            text,
+            attachments,
+            comments,
+            state: state @ MessageState::Pending,
+        } = &mut self.body
+        else {
+            return None;
+        };
+        *state = MessageState::Cancelled;
+        Some(QueuedMessage {
+            id: self.id.as_str().into(),
+            text: text.clone(),
+            attachments: attachments.clone(),
+            comments: comments.clone(),
+            created_at: self.created_at,
+        })
+    }
 }
 
 /// One row of a conversation.

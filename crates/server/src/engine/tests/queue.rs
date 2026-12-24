@@ -49,6 +49,31 @@ async fn a_message_sent_twice_counts_once() {
 }
 
 #[tokio::test]
+async fn a_message_that_could_not_be_kept_can_be_sent_again() {
+    let world = World::new().await;
+    let id = world.start("first").await;
+    let view = world.settled(&id).await;
+    // The store refuses the next turn: its place is taken.
+    let mut taken = view.turns[0].clone();
+    taken.id = "taken".into();
+    taken.ordinal = 2;
+    world.app.store.turn_save(&taken).await.unwrap();
+
+    let engine = &world.app.engine;
+    let send = || engine.send(&world.app, &id, "key", text("hello"), Delivery::Queue);
+    assert!(is_refused(send().await, ErrorCode::Internal));
+    let view = world.view(&id).await;
+    assert_eq!(wrote(&view).len(), 1);
+    assert_eq!(queued(&view), [""; 0], "the client still has it");
+
+    send().await.unwrap();
+    let view = world.settled(&id).await;
+    assert_eq!(wrote(&view), [("first", false), ("hello", false)]);
+    send().await.unwrap();
+    assert_eq!(wrote(&world.settled(&id).await).len(), 2, "now it counts");
+}
+
+#[tokio::test]
 async fn a_message_can_steer_the_running_turn() {
     let world = World::new().await;
     let id = busy(&world).await;

@@ -76,14 +76,34 @@ pub(crate) fn list(conn: &Connection, thread: &ThreadId) -> Result<Vec<QueuedRow
 /// Replaces the whole queue of a thread.
 pub(crate) fn set(conn: &mut Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<()> {
     let tx = begin(conn)?;
-    tx.prepare_cached("DELETE FROM queue WHERE thread_id = ?1")?
+    replace(&tx, thread, queue)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Puts messages before those that wait.
+pub(crate) fn put_first(
+    conn: &Connection,
+    thread: &ThreadId,
+    messages: Vec<QueuedMessage>,
+) -> Result<()> {
+    let mut queue = messages;
+    for waiting in list(conn, thread)? {
+        queue.push(waiting.decode()?);
+    }
+    let rows = queue.iter().map(QueuedRow::encode);
+    replace(conn, thread, &rows.collect::<Result<Vec<_>>>()?)
+}
+
+fn replace(conn: &Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<()> {
+    conn.prepare_cached("DELETE FROM queue WHERE thread_id = ?1")?
         .execute([thread.as_str()])?;
     {
-        let mut insert = tx.prepare_cached(
+        let mut insert = conn.prepare_cached(
             "INSERT INTO queue (id, thread_id, position, created_at, data) \
              VALUES (?1, ?2, ?3, ?4, ?5) RETURNING seq",
         )?;
-        let mut link = tx.prepare_cached(
+        let mut link = conn.prepare_cached(
             "INSERT OR IGNORE INTO queue_attachments (queue_seq, attachment_id) VALUES (?1, ?2)",
         )?;
         for (position, row) in queue.iter().enumerate() {
@@ -102,6 +122,5 @@ pub(crate) fn set(conn: &mut Connection, thread: &ThreadId, queue: &[QueuedRow])
             }
         }
     }
-    tx.commit()?;
     Ok(())
 }

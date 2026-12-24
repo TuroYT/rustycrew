@@ -261,6 +261,13 @@ impl Store {
         self.db.run(move |c| queue::set(c, &thread, &rows)).await
     }
 
+    pub async fn key_claimed(&self, thread: &ThreadId, key: &str, now: Millis) -> Result<bool> {
+        let (thread, key) = (thread.clone(), key.to_owned());
+        self.db
+            .run(move |c| keys::is_claimed(c, &thread, &key, now))
+            .await
+    }
+
     /// True the first time a key is seen for a thread. Keys are kept for 7 days.
     pub async fn claim_key(&self, thread: &ThreadId, key: &str, now: Millis) -> Result<bool> {
         let (thread, key) = (thread.clone(), key.to_owned());

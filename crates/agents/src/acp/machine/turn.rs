@@ -123,6 +123,13 @@ impl Machine {
             return;
         };
         let ask = self.asks.remove(at);
+        if permission::is_impossible(&ask.offers, answer) {
+            let name = self.name();
+            self.notice(
+                NoticeLevel::Warning,
+                format!("{name} offers no way to allow this only once, so it was not allowed."),
+            );
+        }
         self.peer
             .respond(&ask.rpc_id, Ok(permission::answer(&ask.offers, answer)));
         match answer {
@@ -155,6 +162,11 @@ impl Machine {
             self.peer.respond(rpc_id, Ok(answer));
             return;
         }
+        if self.turn.is_none() {
+            // Nobody works with the agent now, and no end of a turn would close the question.
+            self.peer.respond(rpc_id, Ok(permission::cancelled()));
+            return;
+        }
         let item_key = row.map(|row| row.key.clone());
         let call = row.map(|row| row.call.clone());
         let body = if kind == "switch_mode" {
@@ -167,7 +179,7 @@ impl Machine {
                 tool: call.name,
                 kind: call.kind,
                 title: call.title,
-                reason: None,
+                reason: permission::conditions(&offers),
                 input: call.input,
                 changes: call.changes,
                 can_allow_session: permission::can_allow_session(&offers),

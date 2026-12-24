@@ -31,15 +31,40 @@ impl Actor {
         sender: Sender,
     ) -> Reply<()> {
         self.available()?;
-        let new = self
-            .app
-            .store
-            .claim_key(&self.id, client_key, now())
-            .await
-            .map_err(internal)?;
-        if !new {
+        let store = self.app.store.clone();
+        let known = store.key_claimed(&self.id, client_key, now()).await;
+        if known.map_err(internal)? {
             return Ok(());
         }
+        let id = message.id.clone();
+        let taken = self.take_in(message, delivery, sender).await;
+        // Only now: a client that was told of a failure sends the message again.
+        if taken.is_ok() || self.is_at_work_on(&id) {
+            if let Err(error) = store.claim_key(&self.id, client_key, now()).await {
+                tracing::warn!(thread = %self.id, "a message could be taken twice: {error}");
+            }
+        } else {
+            self.queue.retain(|queued| queued.id != id);
+            self.urgent.retain(|urgent| *urgent != id);
+        }
+        taken
+    }
+
+    /// Whether the open turn is about this message, or got it on the way.
+    fn is_at_work_on(&self, id: &QueuedId) -> bool {
+        self.open.as_ref().is_some_and(|open| {
+            let first = open.message.as_ref().map(|message| &message.id);
+            let steers = open.steers.iter().map(|steer| &steer.message.id);
+            first.into_iter().chain(steers).any(|known| known == id)
+        })
+    }
+
+    async fn take_in(
+        &mut self,
+        message: QueuedMessage,
+        delivery: Delivery,
+        sender: Sender,
+    ) -> Reply<()> {
         if sender == Sender::User {
             self.thread.come_back(now());
             self.thread.last_user_message_at = Some(message.created_at);

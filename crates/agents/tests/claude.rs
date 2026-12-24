@@ -110,7 +110,8 @@ async fn edit_is_approved_then_done() {
         panic!("{body:?}");
     };
     assert_eq!((tool.as_str(), kind), ("Write", ToolKind::Edit));
-    assert_eq!((title.as_str(), can_allow_session), ("é.md", true));
+    // Claude Code proposes a mode for the whole conversation, which is the user's to choose.
+    assert_eq!((title.as_str(), can_allow_session), ("é.md", false));
     assert!(changes[0].patch.as_ref().unwrap().contains("+# Notes"));
     assert!(world.file("é.md").is_none(), "not before the answer");
 
@@ -128,8 +129,12 @@ async fn edit_is_approved_then_done() {
     assert_eq!(first.status, ToolStatus::Completed);
     assert_eq!(first.changes[0].kind, ChangeKind::Added);
 
-    // Allowed for the session: the second edit does not ask.
-    client.say("edit é.md").await;
+    // The answer said the session: the second edit asks all the same.
+    client.prompt("edit é.md").await;
+    let (id, _) = client.request().await;
+    let scope = AllowScope::Once;
+    client.respond(&id, RequestAnswer::Allow { scope }).await;
+    assert_eq!(client.ended().await.status, TurnStatus::Completed);
     let second = client.tools()[1];
     assert_eq!(
         (second.name.as_str(), second.title.as_str()),

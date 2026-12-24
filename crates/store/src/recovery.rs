@@ -2,10 +2,10 @@
 
 use crate::db::begin;
 use crate::items::{NewItem, StoredItem, save};
-use crate::{Recovery, Result};
+use crate::{Recovery, Result, queue};
 use rusqlite::{Connection, params};
-use rustycrew_proto::{Millis, ThreadId};
-use std::collections::BTreeSet;
+use rustycrew_proto::{Millis, QueuedMessage, ThreadId};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const RUNNING_THREADS: &str =
     "SELECT DISTINCT thread_id FROM turns WHERE status = 'running' ORDER BY thread_id";
@@ -20,6 +20,14 @@ pub(crate) const PAUSE_QUEUES: &str = "UPDATE threads SET queue_paused = 1 \
     WHERE queue_paused = 0 AND id IN (SELECT thread_id FROM queue)";
 pub(crate) const IDLE_THREADS: &str =
     "UPDATE threads SET status = 'idle' WHERE status NOT IN ('idle', 'failed')";
+
+/// What the user sent into those turns and no agent read. `CROSS JOIN` makes SQLite start
+/// from the few running turns, not from every item.
+pub(crate) const UNREAD_MESSAGES: &str = "SELECT i.thread_id, i.id, i.turn_id, i.parent_id, \
+    i.ordinal, i.created_at, i.ended_at, i.body \
+    FROM turns t CROSS JOIN items i ON i.thread_id = t.thread_id AND i.turn_id = t.id \
+    WHERE t.status = 'running' AND i.kind = 'user' \
+    AND json_extract(i.body, '$.state') = 'pending' ORDER BY i.thread_id, i.ordinal";
 
 /// The threads of the turns above. See `Extra` in [`crate::threads`].
 pub(crate) const THREAD_STOPPED: &str = "UPDATE threads SET data = json_set(data, \
@@ -40,6 +48,7 @@ pub(crate) fn recover(conn: &mut Connection, now: Millis) -> Result<Recovery> {
         .prepare_cached(RUNNING_THREADS)?
         .query_map([], |row| row.get::<_, String>(0).map(ThreadId::from))?
         .collect::<rusqlite::Result<_>>()?;
+    take_back(&tx)?;
     tx.prepare_cached(INTERRUPT_TURNS)?.execute([now])?;
     tx.prepare_cached(DROP_PENDING_CHECKPOINTS)?.execute([])?;
 
@@ -68,12 +77,34 @@ pub(crate) fn recover(conn: &mut Connection, now: Millis) -> Result<Recovery> {
     Ok(Recovery { interrupted })
 }
 
+/// Puts messages the agent never read back in front of the queue. Their rows stay, and say
+/// that they were cancelled.
+fn take_back(conn: &Connection) -> Result<()> {
+    let mut unread: BTreeMap<String, Vec<QueuedMessage>> = BTreeMap::new();
+    for (thread, stored) in rows(conn, UNREAD_MESSAGES)? {
+        let mut item = stored.decode()?;
+        let Some(message) = item.take_back() else {
+            continue;
+        };
+        save(conn, &thread, &NewItem::encode(&item)?)?;
+        unread.entry(thread).or_default().push(message);
+    }
+    for (thread, messages) in unread {
+        queue::put_first(conn, &thread.into(), messages)?;
+    }
+    Ok(())
+}
+
+/// The items a query finds, each with its thread.
+fn rows(conn: &Connection, query: &str) -> Result<Vec<(String, StoredItem)>> {
+    let mut query = conn.prepare_cached(query)?;
+    let found = query.query_map([], |row| Ok((row.get(0)?, StoredItem::read_from(row, 1)?)))?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Returns the thread of each row.
 fn close_live_items(conn: &Connection, now: Millis) -> Result<Vec<String>> {
-    let live: Vec<(String, StoredItem)> = conn
-        .prepare_cached(LIVE_ITEMS)?
-        .query_map([], |row| Ok((row.get(0)?, StoredItem::read_from(row, 1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let live = rows(conn, LIVE_ITEMS)?;
     let mut threads = Vec::with_capacity(live.len());
     for (thread, stored) in live {
         let mut item = stored.decode()?;

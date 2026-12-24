@@ -25,6 +25,7 @@ impl Actor {
             AgentEvent::Append { key, text } => self.append(&key, &text).await,
             AgentEvent::Request { id, item_key, body } => self.request(id, item_key, body).await,
             AgentEvent::RequestCancelled { id } => self.close_request(&id).await,
+            AgentEvent::PromptsRead { count } => self.steers_were_read(count).await,
             AgentEvent::Context(context) => self.context(context).await,
             AgentEvent::Limits { limits } => self.limits(limits).await,
             AgentEvent::TurnStarted => match self.open {
@@ -69,13 +70,9 @@ impl Actor {
     }
 
     async fn item(&mut self, key: &str, parent: Option<String>, body: ItemBody) -> Reply<()> {
-        if parent.is_none() && !self.timeline.knows(key) && is_work(&body) {
-            if self.open.is_some() {
-                // Agents read new messages between two steps, so before this one.
-                self.steers_were_read().await?;
-            } else {
-                self.begin_agent_turn().await?;
-            }
+        let news = parent.is_none() && !self.timeline.knows(key) && is_work(&body);
+        if news && self.open.is_none() {
+            self.begin_agent_turn().await?;
         }
         self.record(key, parent.as_deref(), body).await
     }

@@ -261,6 +261,8 @@ async fn a_thread_whose_task_was_lost_can_be_stopped_and_used_again() {
     let id = world.start_in(PermissionMode::Supervised, "edit").await;
     world.request(&id).await;
     world.send(&id, "later").await;
+    let steer = world.deliver(&id, "unread", Delivery::Steer).await;
+    steer.unwrap();
     let bug: Op = Box::new(|_| Box::pin(async { panic!("a bug, on purpose") }));
     world.app.engine.post(&world.app, &id, bug).unwrap();
     // The first call after it may still reach the lost task.
@@ -269,7 +271,8 @@ async fn a_thread_whose_task_was_lost_can_be_stopped_and_used_again() {
     let view = world.settled(&id).await;
     assert_eq!(statuses(&view), [TurnStatus::Interrupted]);
     assert_eq!(view.turns[0].checkpoint, Checkpoint::Unavailable);
-    assert_eq!(view.queue.len(), 1);
+    let queue: Vec<&str> = view.queue.iter().map(|m| &*m.text).collect();
+    assert_eq!(queue, ["unread", "later"], "nobody read the first one");
     assert!(view.thread.queue_paused);
     let view = world.turn(&id, "history").await;
     assert!(said(&view).last().unwrap().contains("1. edit"), "resumed");

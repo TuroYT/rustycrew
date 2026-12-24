@@ -145,6 +145,11 @@ fn recovery_finds_its_candidates_through_partial_indexes() {
         "turns_pending",
     );
     assert_indexed(&plan(&conn, recovery::LIVE_ITEMS, []), "items_live");
+    let unread = plan(&conn, recovery::UNREAD_MESSAGES, []);
+    assert!(
+        unread.contains("turns_running") && unread.contains("items_turn"),
+        "{unread}"
+    );
     assert_indexed(&plan(&conn, recovery::IDLE_THREADS, []), "threads_busy");
     let pause = plan(&conn, recovery::PAUSE_QUEUES, []);
     assert!(pause.contains("sqlite_autoindex_queue"), "{pause}");

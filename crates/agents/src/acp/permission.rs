@@ -3,9 +3,14 @@
 //! Agents ask with a list of options. Each has a kind, and only the kind says what the
 //! option does: names are the agent's own words and may be in any language.
 
-use crate::acp::workspace::Root;
+use crate::acp::{
+    text::{cut, plain},
+    workspace::Root,
+};
 use rustycrew_proto::*;
 use serde_json::{Value, json};
+
+const NAME_CHARS: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OptionKind {
@@ -20,6 +25,8 @@ enum OptionKind {
 pub(super) struct Offer {
     id: String,
     kind: OptionKind,
+    /// The agent's own words, for the user to read.
+    name: String,
 }
 
 pub(super) fn offers(options: &Value) -> Vec<Offer> {
@@ -39,6 +46,7 @@ pub(super) fn offers(options: &Value) -> Vec<Offer> {
             Some(Offer {
                 id: id.to_owned(),
                 kind,
+                name: cut(&plain(option["name"].as_str().unwrap_or(id)), NAME_CHARS).to_owned(),
             })
         })
         .collect()
@@ -46,24 +54,41 @@ pub(super) fn offers(options: &Value) -> Vec<Offer> {
 
 /// The user could stop asking for similar actions.
 pub(super) fn can_allow_session(offers: &[Offer]) -> bool {
-    offers
-        .iter()
-        .any(|offer| offer.kind == OptionKind::AllowAlways)
+    of_kind(offers, OptionKind::AllowAlways).is_some()
+}
+
+fn of_kind(offers: &[Offer], kind: OptionKind) -> Option<&Offer> {
+    offers.iter().find(|offer| offer.kind == kind)
+}
+
+/// What the user has to know before allowing: a lasting grant is as wide as the agent says.
+pub(super) fn conditions(offers: &[Offer]) -> Option<String> {
+    let always = of_kind(offers, OptionKind::AllowAlways)?;
+    let told = format!("“Always allow” tells the agent: “{}”.", always.name);
+    Some(match of_kind(offers, OptionKind::AllowOnce) {
+        Some(_) => told,
+        None => format!("{told} It cannot be allowed only once."),
+    })
+}
+
+/// The user allowed it once, which the agent does not offer.
+pub(super) fn is_impossible(offers: &[Offer], decision: &RequestAnswer) -> bool {
+    let once = RequestAnswer::Allow {
+        scope: AllowScope::Once,
+    };
+    *decision == once && of_kind(offers, OptionKind::AllowOnce).is_none()
 }
 
 /// The answer to send for what the user decided. Anything but a clear yes declines.
 /// An agent that offers nothing to decline with is told the request was cancelled.
 pub(super) fn answer(offers: &[Offer], decision: &RequestAnswer) -> Value {
-    let first = |kinds: [OptionKind; 2]| {
-        kinds
-            .into_iter()
-            .find_map(|kind| offers.iter().find(|offer| offer.kind == kind))
-    };
+    let first = |kinds: [OptionKind; 2]| kinds.into_iter().find_map(|kind| of_kind(offers, kind));
     let chosen = match decision {
         RequestAnswer::Allow {
             scope: AllowScope::Once,
-        }
-        | RequestAnswer::ApprovePlan { .. } => {
+        } => of_kind(offers, OptionKind::AllowOnce),
+        // Leaving a planning mode is for good either way.
+        RequestAnswer::ApprovePlan { .. } => {
             first([OptionKind::AllowOnce, OptionKind::AllowAlways])
         }
         RequestAnswer::Allow { .. } => first([OptionKind::AllowAlways, OptionKind::AllowOnce]),
@@ -74,10 +99,7 @@ pub(super) fn answer(offers: &[Offer], decision: &RequestAnswer) -> Value {
 
 /// The answer that approves by itself: one time only, never a lasting grant.
 pub(super) fn approve_once(offers: &[Offer]) -> Option<Value> {
-    let once = offers
-        .iter()
-        .find(|offer| offer.kind == OptionKind::AllowOnce)?;
-    Some(selected(once))
+    of_kind(offers, OptionKind::AllowOnce).map(selected)
 }
 
 pub(super) fn cancelled() -> Value {
@@ -144,6 +166,11 @@ mod tests {
             "unknown kinds and broken entries are not offered"
         );
         assert!(can_allow_session(&offers));
+        let told = conditions(&offers).unwrap();
+        assert!(
+            told.contains("“Whatever”") && !told.contains("once"),
+            "{told}"
+        );
         let ask = |decision| id_of(&answer(&offers, &decision)).to_owned();
         assert_eq!(
             ask(RequestAnswer::Allow {
@@ -182,7 +209,16 @@ mod tests {
         let deny = RequestAnswer::Deny { feedback: None };
 
         let always = only("allow_always");
-        assert_eq!(id_of(&answer(&always, &allow)), "x", "the user said yes");
+        assert_eq!(answer(&always, &allow), cancelled(), "not for good");
+        assert!(is_impossible(&always, &allow) && !is_impossible(&always, &deny));
+        assert!(conditions(&always).unwrap().contains("only once"));
+        let session = RequestAnswer::Allow {
+            scope: AllowScope::Session,
+        };
+        assert_eq!(id_of(&answer(&always, &session)), "x");
+        let once = only("allow_once");
+        assert_eq!(id_of(&answer(&once, &session)), "x", "less than allowed");
+        assert_eq!(conditions(&once), None);
         assert!(
             approve_once(&always).is_none(),
             "but a mode cannot grant for good"

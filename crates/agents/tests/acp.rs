@@ -990,57 +990,29 @@ async fn conversations_resume_without_replaying_their_history() {
     }
 }
 
+/// The start ends with this reason, and no other conversation takes the place of the first.
+async fn not_reopened(world: &World, flags: &str, resume: &str, fork: bool, why: &str) {
+    let mut client = reopened(world, flags, resume, fork).await;
+    let error = client.exited().await.expect("a reason");
+    assert!(error.contains(why), "{error}");
+    let opened = |event: &AgentEvent| matches!(event, AgentEvent::SessionReady { .. });
+    assert!(!client.events.iter().any(opened));
+}
+
 #[tokio::test]
-async fn conversations_that_cannot_be_reopened_start_again_and_say_so() {
+async fn conversations_that_cannot_be_reopened_end_with_the_reason() {
     let world = World::new();
     let id = earlier_conversation(&world, "").await;
-    let mut client = reopened(&world, "no-load", &id, false).await;
-    assert_eq!(
-        client.say("history").await,
-        "Prompts so far:\n\n1. history\n"
-    );
-    assert_ne!(native_id(&client), id);
-    let said = notices(&client);
-    assert_eq!(said.len(), 1);
-    assert_eq!(said[0].0, NoticeLevel::Warning);
-    assert!(
-        said[0].1.contains("cannot reopen earlier conversations"),
-        "{}",
-        said[0].1
-    );
-
-    // One that is gone: the agent says so, and the thread goes on.
-    let mut client = reopened(&world, "", "no-such-session", false).await;
-    assert_eq!(
-        client.say("history").await,
-        "Prompts so far:\n\n1. history\n"
-    );
-    let said = notices(&client);
-    assert!(
-        said[0]
-            .1
-            .contains("could not reopen the earlier conversation"),
-        "{}",
-        said[0].1
-    );
-    assert!(said[0].1.contains("Session not found"), "{}", said[0].1);
+    let why = "cannot reopen earlier conversations";
+    not_reopened(&world, "no-load", &id, false, why).await;
+    not_reopened(&world, "", "no-such-session", false, "Session not found").await;
 }
 
 #[tokio::test]
 async fn a_fork_never_continues_the_original() {
     let world = World::new();
     let id = earlier_conversation(&world, "").await;
-    let mut client = reopened(&world, "", &id, true).await;
-    assert_eq!(
-        client.say("history").await,
-        "Prompts so far:\n\n1. history\n"
-    );
-    assert_ne!(native_id(&client), id);
-    assert!(
-        notices(&client)[0].1.contains("cannot branch"),
-        "{:?}",
-        notices(&client)
-    );
+    not_reopened(&world, "", &id, true, "cannot branch").await;
     assert!(!capabilities(Driver::Acp).fork);
     // The original is as it was.
     let mut again = reopened(&world, "", &id, false).await;

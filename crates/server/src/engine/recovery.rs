@@ -26,6 +26,28 @@ fn is_unfinished(turn: &Turn) -> bool {
 }
 
 impl Actor {
+    /// Messages sent into a lost turn that no agent read wait in front again.
+    async fn requeue_unread(&mut self, turns: &[Turn]) -> Reply<()> {
+        let store = &self.app.store;
+        let all = store.items_before(&self.id, None, u32::MAX).await;
+        let (mut items, _) = all.map_err(internal)?;
+        items.retain(|item| {
+            turns
+                .iter()
+                .any(|turn| Some(&turn.id) == item.turn_id.as_ref())
+        });
+        let taken = items
+            .into_iter()
+            .filter_map(|mut item| Some((item.take_back()?, item)));
+        let (messages, rows): (Vec<_>, Vec<_>) = taken.unzip();
+        if messages.is_empty() {
+            return Ok(());
+        }
+        self.queue.splice(0..0, messages);
+        self.save_queue().await?;
+        self.save_rows(rows).await
+    }
+
     /// Does nothing after a normal end: an actor only leaves a thread at rest.
     pub(super) async fn clean_up(&mut self, turns: Vec<Turn>) -> Reply<()> {
         let unfinished: Vec<Turn> = turns.into_iter().filter(is_unfinished).collect();
@@ -35,6 +57,7 @@ impl Actor {
         tracing::error!(thread = %self.id, "the task of this thread was lost");
         let rows = closed_rows(&self.app, &self.id).await?;
         self.save_rows(rows).await?;
+        self.requeue_unread(&unfinished).await?;
         self.thread.subagent_count = 0;
         self.thread.reason = None;
         for request in self.app.store.requests(&self.id).await.map_err(internal)? {

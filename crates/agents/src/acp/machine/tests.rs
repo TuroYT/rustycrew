@@ -955,8 +955,49 @@ mod permissions {
         rig.prompt("go");
         let only_always = json!([{ "optionId": "x", "name": "Allow", "kind": "allow_always" }]);
         rig.ask(3, execute("t"), only_always);
-        assert_eq!(requests(&rig.events()).len(), 1, "the user decides");
+        let asked = requests(&rig.events());
+        assert_eq!(asked.len(), 1, "the user decides");
         assert!(rig.answer_to(3).is_none());
+
+        // Yes, but only once: that is less than the agent has to offer.
+        let RequestBody::Approval { reason, .. } = &asked[0].2 else {
+            panic!("{:?}", asked[0]);
+        };
+        let reason = reason.as_deref().unwrap();
+        assert!(
+            reason.contains("“Allow”") && reason.contains("only once"),
+            "{reason}"
+        );
+        rig.machine.command(AgentCommand::Respond {
+            request_id: asked[0].0.clone(),
+            answer: RequestAnswer::Allow {
+                scope: AllowScope::Once,
+            },
+        });
+        let answer = rig.answer_to(3).unwrap();
+        assert_eq!(
+            answer["result"]["outcome"],
+            json!({ "outcome": "cancelled" })
+        );
+        assert!(notices(&rig.events())[0].contains("not allowed"));
+    }
+
+    #[test]
+    fn a_question_between_two_turns_is_declined_at_once() {
+        let mut rig = Rig::default();
+        rig.ask(5, execute("t"), options());
+        assert!(requests(&rig.events()).is_empty());
+        let answer = rig.answer_to(5).unwrap();
+        assert_eq!(
+            answer["result"]["outcome"],
+            json!({ "outcome": "cancelled" })
+        );
+
+        // What the mode allows needs nobody.
+        let mut rig = Rig::ready(json!({}), |setup| setup.mode = PermissionMode::FullAccess);
+        rig.ask(6, execute("t"), options());
+        let answer = rig.answer_to(6).unwrap();
+        assert_eq!(answer["result"]["outcome"]["optionId"], "yes");
     }
 
     #[test]
@@ -1008,19 +1049,9 @@ mod permissions {
             ("Delete everything", ToolKind::Edit)
         );
         assert!(asked[0].1.is_some(), "it has a row now");
-        // Outside any turn there is no row, but the question is still asked.
-        let mut idle = Rig::default();
-        idle.ask(
-            2,
-            json!({ "toolCallId": "x", "title": "Run it", "kind": "execute" }),
-            options(),
-        );
-        let asked = requests(&idle.events());
-        assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].1, None);
         // And a call without any id is still a question.
-        idle.ask(3, json!({}), json!([]));
-        assert_eq!(requests(&idle.events()).len(), 1);
+        rig.ask(3, json!({}), json!([]));
+        assert_eq!(requests(&rig.events()).len(), 1);
     }
 
     #[test]
@@ -1194,8 +1225,26 @@ mod opening {
         assert_eq!(rig.request("session/prompt")["params"]["sessionId"], "old");
     }
 
+    /// The start failed, and nothing pretends to be the conversation that was asked for.
+    fn gave_up(rig: &mut Rig, why: &str) {
+        let error = rig.machine.failure().map(|error| error.message.clone());
+        let error = error.expect("a reason");
+        assert!(error.contains(why), "{error}");
+        assert!(!rig.machine.is_ready());
+        assert!(
+            rig.sent()
+                .iter()
+                .all(|frame| frame["method"] != "session/new")
+        );
+        assert!(
+            rig.events()
+                .iter()
+                .all(|event| !matches!(event, AgentEvent::SessionReady { .. }))
+        );
+    }
+
     #[test]
-    fn an_agent_that_forgot_the_session_starts_a_new_one_with_a_warning() {
+    fn a_session_the_agent_forgot_is_not_replaced_in_silence() {
         for (load, resume, method) in [
             (true, true, "session/resume"),
             (true, false, "session/load"),
@@ -1203,26 +1252,19 @@ mod opening {
             let mut rig = resuming(load, resume);
             let call = rig.request(method);
             rig.fail(&call["id"], -32002, "Session not found");
-            let new = rig.request("session/new");
-            assert!(new["params"].get("sessionId").is_none());
-            rig.reply(&new["id"], json!({ "sessionId": "fresh" }));
-            let events = rig.events();
-            assert!(
-                notices(&events)[0]
-                    .contains("could not reopen the earlier conversation (Session not found)")
+            gave_up(
+                &mut rig,
+                "reopen the earlier conversation: Session not found",
             );
-            assert!(events.contains(&AgentEvent::SessionReady {
-                native_id: "fresh".to_owned()
-            }));
         }
     }
 
     #[test]
-    fn agents_that_cannot_reopen_anything_start_again_and_say_so() {
-        let mut rig = resuming(false, false);
-        let new = rig.request("session/new");
-        rig.reply(&new["id"], json!({ "sessionId": "fresh" }));
-        assert!(notices(&rig.events())[0].contains("cannot reopen earlier conversations"));
+    fn an_agent_that_cannot_reopen_anything_says_so() {
+        gave_up(
+            &mut resuming(false, false),
+            "cannot reopen earlier conversations",
+        );
     }
 
     #[test]
@@ -1233,20 +1275,18 @@ mod opening {
         });
         rig.machine.connect();
         let id = rig.request("initialize")["id"].clone();
+        let capabilities = capabilities(true, true);
         rig.reply(
             &id,
-            json!({ "protocolVersion": 1, "agentCapabilities": capabilities(true, true) }),
+            json!({ "protocolVersion": 1, "agentCapabilities": capabilities }),
         );
+        rig.collect();
         assert!(
-            rig.request("session/new")["params"]
-                .get("sessionId")
-                .is_none()
-        );
-        assert!(
-            rig.sent()
+            rig.backlog
                 .iter()
                 .all(|frame| frame["method"] != "session/resume")
         );
+        gave_up(&mut rig, "cannot branch");
     }
 
     #[test]

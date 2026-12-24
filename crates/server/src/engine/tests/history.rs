@@ -228,3 +228,37 @@ async fn a_lost_native_conversation_is_replaced_by_a_transcript() {
     };
     assert!(notice.contains("starts a new one"));
 }
+
+#[tokio::test]
+async fn an_agent_that_cannot_reopen_its_conversation_gets_the_transcript() {
+    for flags in ["no-load", ""] {
+        let mut world = World::new().await;
+        let speak_acp = async |world: &World, flags: &str| {
+            let change = |settings: &mut Settings| {
+                let agent = settings.agents.get_mut(&"fake".into()).unwrap();
+                agent.driver = Some(Driver::Acp);
+                agent.args = vec!["acp".into()];
+                let flags = flags.to_owned();
+                agent.env.insert("RUSTYCREW_FAKE_ACP".into(), flags);
+            };
+            world.set(change).await;
+        };
+        speak_acp(&world, "").await;
+        let id = world.start("first").await;
+        world.settled(&id).await;
+        world.restart().await;
+        speak_acp(&world, flags).await;
+        if flags.is_empty() {
+            // It could, but the conversation is gone.
+            std::fs::remove_dir_all(world.dir.path().join("fake")).unwrap();
+        }
+        let view = world.turn(&id, "history").await;
+        assert_eq!(statuses(&view), [TurnStatus::Completed; 2], "{view:#?}");
+        let answer = *said(&view).last().unwrap();
+        assert!(answer.contains("You said: first"), "{flags}: {answer}");
+        let [(NoticeLevel::Info, notice)] = notices(&view)[..] else {
+            panic!("{:?}", notices(&view));
+        };
+        assert!(notice.contains("starts a new one"));
+    }
+}

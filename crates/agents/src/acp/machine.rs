@@ -418,11 +418,7 @@ impl Machine {
         match self.resume.clone() {
             Some(_) if self.fork => {
                 let name = self.name();
-                self.notice(
-                    NoticeLevel::Warning,
-                    format!("{name} cannot branch a conversation: this one starts from scratch."),
-                );
-                self.open(Open::New, None);
+                self.fail(format!("{name} cannot branch a conversation").into());
             }
             Some(id) if resume => self.open(Open::Resume, Some(&id)),
             Some(id) if load => {
@@ -431,13 +427,7 @@ impl Machine {
             }
             Some(_) => {
                 let name = self.name();
-                self.notice(
-                    NoticeLevel::Warning,
-                    format!(
-                        "{name} cannot reopen earlier conversations: this one starts from scratch."
-                    ),
-                );
-                self.open(Open::New, None);
+                self.fail(format!("{name} cannot reopen earlier conversations").into());
             }
             None => self.open(Open::New, None),
         }
@@ -508,13 +498,13 @@ impl Machine {
                 )));
             }
             Err(error) => {
-                // Gone, or never saved: the conversation goes on without the agent's memory.
+                // Gone, or never saved. Ending before the session is ready says so: whoever
+                // asked starts a new one that is told what was said.
+                let name = self.name();
                 let why = cut(&error.message, MESSAGE_CHARS);
-                self.notice(
-                    NoticeLevel::Warning,
-                    format!("The agent could not reopen the earlier conversation ({why}). This one starts from scratch."),
-                );
-                self.open(Open::New, None);
+                self.fail(Failure::from(format!(
+                    "{name} could not reopen the earlier conversation: {why}"
+                )));
             }
         }
     }

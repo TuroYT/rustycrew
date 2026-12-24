@@ -192,7 +192,7 @@ fn recorded_session_events() {
     assert_eq!(events.iter().filter(ready).count(), 1);
     assert!(events.iter().any(|event| {
         matches!(event, AgentEvent::Request { item_key: Some(key), body: RequestBody::Approval {
-            can_allow_session: true, title, .. }, .. } if title == "hello.txt" && key.starts_with("toolu"))
+            can_allow_session: false, title, .. }, .. } if title == "hello.txt" && key.starts_with("toolu"))
     }));
     assert!(events.contains(&AgentEvent::Context(ContextUsage {
         used: 23227,
@@ -504,68 +504,244 @@ fn respond(machine: &mut Machine, answer: RequestAnswer) -> Value {
         .map_or(Value::Null, |frame| frame["response"]["response"].clone())
 }
 
+/// A rule that Claude Code proposes to remember.
+fn rule(destination: &str) -> Value {
+    json!({"type": "addRules", "behavior": "allow", "destination": destination,
+        "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}]})
+}
+
+fn allow(scope: AllowScope) -> RequestAnswer {
+    RequestAnswer::Allow { scope }
+}
+
 #[test]
 fn session_permissions_never_reach_settings_files() {
     let mut machine = connected();
-    let rule = json!({"type": "addRules", "destination": "localSettings", "rules": []});
     let input = json!({"command": "ls"});
-    let hint = json!({"permission_suggestions": [rule]});
+    let hint = json!({"permission_suggestions": [rule("localSettings")]});
     ask(&mut machine, "Bash", input.clone(), hint.clone());
-    let once = respond(
-        &mut machine,
-        RequestAnswer::Allow {
-            scope: AllowScope::Once,
-        },
-    );
+    let once = respond(&mut machine, allow(AllowScope::Once));
     assert_eq!(once, json!({"behavior": "allow", "updatedInput": input}));
     ask(&mut machine, "Bash", input, hint);
-    let always = respond(
-        &mut machine,
-        RequestAnswer::Allow {
-            scope: AllowScope::Session,
-        },
-    );
-    assert_eq!(always["updatedPermissions"][0]["destination"], "session");
+    let always = respond(&mut machine, allow(AllowScope::Session));
+    assert_eq!(always["updatedPermissions"], json!([rule("session")]));
     // Answered already.
-    let again = respond(
-        &mut machine,
-        RequestAnswer::Allow {
-            scope: AllowScope::Session,
-        },
-    );
+    let again = respond(&mut machine, allow(AllowScope::Session));
     assert_eq!(again, Value::Null);
 }
 
 #[test]
 fn project_permissions_stay_on_this_machine() {
     let mut machine = connected();
-    let hint = json!({"permission_suggestions": [
-        {"type": "addRules", "destination": "projectSettings", "rules": []},
-        {"type": "setMode", "mode": "acceptEdits", "destination": "session"},
-    ]});
+    let hint = json!({"permission_suggestions": [rule("projectSettings")]});
     ask(&mut machine, "Bash", json!({"command": "ls"}), hint);
-    let scope = AllowScope::Project;
-    let answer = respond(&mut machine, RequestAnswer::Allow { scope });
-    let kept = &answer["updatedPermissions"];
-    assert_eq!(kept[0]["destination"], "localSettings");
-    assert_eq!(kept[1]["destination"], "session", "a mode is not a rule");
+    let answer = respond(&mut machine, allow(AllowScope::Project));
+    assert_eq!(answer["updatedPermissions"], json!([rule("localSettings")]));
 }
 
 #[test]
-fn only_rules_can_be_kept_for_the_project() {
-    for (kind, expected) in [
-        ("addRules", true),
-        ("addDirectories", true),
-        ("setMode", false),
-    ] {
-        let hint = json!({"permission_suggestions": [{"type": kind}]});
-        let events = ask(&mut connected(), "Bash", json!({"command": "ls"}), hint);
+fn only_what_the_user_was_told_is_allowed_for_longer() {
+    let folder = json!({"type": "addDirectories", "directories": ["/srv/\u{1b}[31mdata"]});
+    let whole = json!({"type": "addRules", "behavior": "allow", "rules": [{"toolName": "Read"}]});
+    let hidden = [
+        json!({"type": "setMode", "mode": "bypassPermissions"}),
+        json!({"type": "replaceRules", "behavior": "allow", "rules": [{"toolName": "Bash"}]}),
+        json!({"type": "addRules", "behavior": "deny", "rules": [{"toolName": "Bash"}]}),
+        json!({"type": "addRules", "behavior": "allow", "rules": []}),
+        json!({"type": "addRules", "behavior": "allow",
+            "rules": [{"toolName": "Read"}, {"ruleContent": "no tool"}]}),
+        json!({"type": "addDirectories"}),
+        json!({"type": "something new"}),
+        json!("not an object"),
+    ];
+    let told = [rule("session"), folder, whole];
+    let every: Vec<_> = hidden.iter().chain(&told).cloned().collect();
+    let hint = json!({"permission_suggestions": every, "decision_reason": "Not in the list"});
+    let mut machine = connected();
+    let events = ask(&mut machine, "Bash", json!({"command": "ls"}), hint);
+    let AgentEvent::Request {
+        body: RequestBody::Approval { reason, .. },
+        ..
+    } = &events[0]
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(
+        reason.as_deref(),
+        Some(
+            "Not in the list\n“Always allow” would cover: Bash(ls:*), \
+             the folder /srv/data, Read, whatever it does"
+        )
+    );
+    let answer = respond(&mut machine, allow(AllowScope::Session));
+    let kept = answer["updatedPermissions"].as_array().unwrap();
+    assert_eq!(kept.len(), told.len(), "{kept:?}");
+    assert!(kept.iter().all(|kept| kept["destination"] == "session"));
+
+    // Nothing that can be told: nothing to offer, and nothing sent if it is asked for anyway.
+    for hidden in hidden {
+        let hint = json!({"permission_suggestions": [hidden]});
+        let mut machine = connected();
+        let events = ask(&mut machine, "Bash", json!({"command": "ls"}), hint);
         assert!(
-            matches!(&events[0], AgentEvent::Request { body: RequestBody::Approval {
-                can_allow_project, .. }, .. } if *can_allow_project == expected),
-            "{kind}"
+            matches!(
+                &events[0],
+                AgentEvent::Request {
+                    body: RequestBody::Approval {
+                        can_allow_session: false,
+                        can_allow_project: false,
+                        reason: None,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{events:?}"
         );
+        let answer = respond(&mut machine, allow(AllowScope::Project));
+        assert_eq!(answer.get("updatedPermissions"), None);
     }
+}
+
+/// The ids of the questions asked and withdrawn, and where a turn ended among them.
+fn questions(events: &[AgentEvent]) -> Vec<&str> {
+    let names = events.iter().filter_map(|event| match event {
+        AgentEvent::Request { .. } => Some("asked"),
+        AgentEvent::RequestCancelled { .. } => Some("withdrawn"),
+        AgentEvent::TurnEnded { .. } => Some("ended"),
+        AgentEvent::Exited { .. } => Some("exited"),
+        _ => None,
+    });
+    names.collect()
+}
+
+/// A turn with a subagent in the background, whose call `t` waits for an approval.
+fn asked_in_the_background() -> Machine {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let agent = tool_use("a", "Agent", json!({"description": "Dig"}));
+    events(&mut machine, assistant("1", None, agent));
+    let launched = json!({"status": "async_launched", "agentId": "x"});
+    let launched = tool_result("a", json!("Launched"), false, launched);
+    events(&mut machine, launched);
+    let child = tool_use("t", "Bash", json!({"command": "ls"}));
+    events(&mut machine, assistant("2", Some("a"), child));
+    let asked = ask(&mut machine, "Bash", json!({"command": "ls"}), json!({}));
+    assert_eq!(questions(&asked), ["asked"]);
+    machine
+}
+
+fn denied(frames: &[Value]) -> usize {
+    let answers = frames.iter().filter(|frame| {
+        frame["response"]["request_id"] == "r"
+            && frame["response"]["response"]["behavior"] == "deny"
+    });
+    answers.count()
+}
+
+#[test]
+fn a_subagent_in_the_background_still_gets_its_answer_after_the_turn() {
+    let mut machine = asked_in_the_background();
+    machine.frame(&result(json!({})).to_string());
+    let end = machine.take();
+    assert_eq!(questions(&end.events), ["ended", "asked"]);
+    assert_eq!(denied(&end.frames), 0);
+    let answer = respond(&mut machine, allow(AllowScope::Once));
+    assert_eq!(answer["behavior"], "allow");
+}
+
+#[test]
+fn a_question_nobody_will_answer_is_refused_and_not_left_open() {
+    // Its turn ended without it.
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    ask(&mut machine, "Bash", json!({"command": "ls"}), json!({}));
+    machine.frame(&result(json!({})).to_string());
+    let end = machine.take();
+    assert_eq!(questions(&end.events), ["withdrawn", "ended"]);
+    assert_eq!(denied(&end.frames), 1);
+
+    // The user stopped the turn.
+    let mut machine = asked_in_the_background();
+    machine.command(AgentCommand::Interrupt);
+    let stop = machine.take();
+    assert_eq!(questions(&stop.events), ["withdrawn"]);
+    assert_eq!(denied(&stop.frames), 1);
+    machine.command(AgentCommand::Interrupt);
+    assert_eq!(denied(&machine.take().frames), 0, "once");
+
+    // The user stopped the work that goes on after the turn.
+    let mut machine = asked_in_the_background();
+    events(&mut machine, result(json!({})));
+    machine.command(AgentCommand::Interrupt);
+    let stop = machine.take();
+    assert_eq!(questions(&stop.events), ["withdrawn", "ended"]);
+    assert_eq!(denied(&stop.frames), 1);
+    machine.command(AgentCommand::Interrupt);
+    assert_eq!(machine.take().events, [], "nothing is left to stop");
+}
+
+#[test]
+fn questions_end_with_the_process_that_asked_them() {
+    let mut machine = asked_in_the_background();
+    machine.end(Some("gone".into()));
+    let end = machine.take();
+    assert_eq!(questions(&end.events), ["withdrawn", "ended", "exited"]);
+    assert_eq!(denied(&end.frames), 0, "nobody is there to read it");
+}
+
+/// How many messages each of these frames says were read.
+fn read(machine: &mut Machine, frames: &[Value]) -> Vec<usize> {
+    let count = |event: &AgentEvent| match event {
+        AgentEvent::PromptsRead { count } => Some(*count),
+        _ => None,
+    };
+    frames
+        .iter()
+        .map(|frame| {
+            let events = events(machine, frame.clone());
+            events.iter().filter_map(count).sum()
+        })
+        .collect()
+}
+
+#[test]
+fn messages_are_read_when_the_model_is_asked_again() {
+    let start = |parent: Option<&str>| {
+        json!({"type": "stream_event", "parent_tool_use_id": parent,
+            "event": {"type": "message_start", "message": {"id": "m", "model": "x"}}})
+    };
+    let done = tool_result("b", json!("ok"), false, json!({}));
+    let mut inside = done.clone();
+    inside["parent_tool_use_id"] = json!("a");
+
+    let mut machine = connected();
+    prompt(&mut machine, "one");
+    assert_eq!(read(&mut machine, &[start(None)]), [0], "the turn's own");
+    prompt(&mut machine, "two");
+    prompt(&mut machine, "three");
+    // The answer being written, and what a subagent does, say nothing about them.
+    let text = assistant("m", None, json!({"type": "text", "text": "so"}));
+    let before = [text, start(Some("a")), inside, start(None)];
+    assert_eq!(read(&mut machine, &before), [0; 4]);
+    assert_eq!(
+        read(&mut machine, std::slice::from_ref(&done)),
+        [0],
+        "sent, not read"
+    );
+    // This one came after the request left.
+    prompt(&mut machine, "four");
+    assert_eq!(read(&mut machine, &[start(None), start(None)]), [2, 0]);
+    assert_eq!(read(&mut machine, &[done, start(None)]), [0, 1]);
+
+    // Those that no tool result carries go one at a time.
+    prompt(&mut machine, "five");
+    prompt(&mut machine, "six");
+    let queued = |count: u64| result(json!({"queued_turn_count": count}));
+    let frames = [queued(2), start(None), queued(1), start(None)];
+    assert_eq!(read(&mut machine, &frames), [0, 1, 0, 1]);
+    // More than is known of, as after a message of Claude Code's own.
+    assert_eq!(read(&mut machine, &[queued(9), start(None)]), [0, 0]);
 }
 
 fn status(more: Value) -> Value {
@@ -697,7 +873,7 @@ fn failures_have_a_class() {
 
 #[test]
 fn approvals_say_whether_they_can_last() {
-    let suggestion = json!([{"type": "setMode"}]);
+    let suggestion = json!([rule("session")]);
     for (more, expected) in [
         (json!({}), false),
         (json!({"permission_suggestions": []}), false),

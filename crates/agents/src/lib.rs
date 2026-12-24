@@ -116,6 +116,10 @@ pub enum AgentEvent {
     RequestCancelled {
         id: String,
     },
+    /// The agent read the oldest `count` messages sent into the running turn.
+    PromptsRead {
+        count: usize,
+    },
     Context(ContextUsage),
     Limits {
         limits: Vec<LimitWindow>,

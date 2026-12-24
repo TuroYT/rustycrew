@@ -10,6 +10,18 @@ pub(crate) const KEEP: Millis = 7 * 24 * 60 * 60 * 1000;
 
 pub(crate) const FORGET_OLD: &str = "DELETE FROM claims WHERE at < ?1";
 
+/// Whether a key was claimed for a thread and is still remembered.
+pub(crate) fn is_claimed(
+    conn: &Connection,
+    thread: &ThreadId,
+    key: &str,
+    now: Millis,
+) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM claims WHERE thread_id = ?1 AND key = ?2 AND at >= ?3")?
+        .exists(params![thread.as_str(), key, now.saturating_sub(KEEP)])?)
+}
+
 /// True the first time a key is seen for a thread. Keys older than [`KEEP`] are
 /// forgotten, so the same key can be used again after that.
 pub(crate) fn claim(

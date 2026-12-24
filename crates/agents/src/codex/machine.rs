@@ -15,7 +15,10 @@ use crate::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// Pages of models read at most: a server that never stops paging is not served.
 const MAX_MODEL_PAGES: u32 = 20;
@@ -96,8 +99,8 @@ pub(super) enum Tag {
     Limits,
     Thread,
     StartTurn,
-    /// The message steers the running turn. It comes back if that fails.
-    Steer(Prompt),
+    /// The message steers the turn with this number. It comes back if that fails.
+    Steer(Prompt, u64),
     Interrupt,
     /// What the user said when refusing something.
     Feedback,
@@ -161,6 +164,10 @@ struct Turn {
     id: Option<String>,
     interrupting: bool,
     interrupt_sent: bool,
+    /// Messages that came with the first one, before the turn was sent.
+    joined: usize,
+    /// Messages sent into the turn that Codex has yet to repeat, which is when it reads them.
+    steers: Vec<String>,
     usage: Option<TokenUsage>,
     model: Option<String>,
     error: Option<Failure>,
@@ -221,6 +228,10 @@ pub(super) struct Machine {
     turn: Option<Turn>,
     turns: u64,
     held: Vec<Prompt>,
+    /// Turns that did not complete. Whoever sent messages into them has them back.
+    given_back: BTreeSet<u64>,
+    /// The mode the conversation was asked to start with.
+    asked_mode: PermissionMode,
     /// Keyed by `turn id/item id`.
     rows: BTreeMap<String, Row>,
     asks: BTreeMap<String, Ask>,
@@ -236,6 +247,7 @@ impl Machine {
         Self {
             root: Root::new(cwd),
             cwd: cwd.to_string_lossy().into_owned(),
+            asked_mode: config.mode,
             config,
             start,
             thread: None,
@@ -247,6 +259,7 @@ impl Machine {
             turn: None,
             turns: 0,
             held: Vec::new(),
+            given_back: BTreeSet::new(),
             rows: BTreeMap::new(),
             asks: BTreeMap::new(),
             meter: Meter::default(),
@@ -394,9 +407,13 @@ impl Machine {
         if !turn.sent {
             turn.sent = true;
             let prompts = std::mem::take(&mut self.held);
+            turn.joined = prompts.len().saturating_sub(1);
             self.begin(&thread, &prompts);
         } else if let Some(id) = turn.id.clone() {
-            for prompt in std::mem::take(&mut self.held) {
+            let prompts = std::mem::take(&mut self.held);
+            let texts = prompts.iter().map(|prompt| prompt.text.clone());
+            turn.steers.extend(texts);
+            for prompt in prompts {
                 self.steer(&thread, &id, prompt);
             }
         }
@@ -420,7 +437,7 @@ impl Machine {
             "input": input(&prompt),
             "expectedTurnId": turn,
         });
-        self.call(Tag::Steer(prompt), "turn/steer", params);
+        self.call(Tag::Steer(prompt, self.turns), "turn/steer", params);
     }
 
     /// Settings that differ from the last turn's. Codex keeps them, so they are only
@@ -507,12 +524,10 @@ impl Machine {
             return;
         };
         let (response, feedback) = decide(&ask.kind, answer);
-        self.reply(ask.id, Ok(response));
         let text = feedback.filter(|text| !text.trim().is_empty());
-        let (Some(text), Some(thread)) = (text, self.thread.clone()) else {
-            return;
-        };
-        if let Some(id) = self.turn.as_ref().and_then(|turn| turn.id.clone()) {
+        let turn = self.turn.as_ref().and_then(|turn| turn.id.clone());
+        // What the user said goes first: the turn may end as soon as it has its answer.
+        if let (Some(text), Some(thread), Some(id)) = (text, self.thread.clone(), turn) {
             let params = json!({
                 "threadId": thread,
                 "input": [{ "type": "text", "text": text }],
@@ -520,6 +535,7 @@ impl Machine {
             });
             self.call(Tag::Feedback, "turn/steer", params);
         }
+        self.reply(ask.id, Ok(response));
     }
 
     /// Codex stops waiting for what it asked.
@@ -619,7 +635,7 @@ impl Machine {
             }
             Tag::Thread => self.opened(answer),
             Tag::StartTurn => self.turn_sent(answer),
-            Tag::Steer(prompt) => self.steered(prompt, answer),
+            Tag::Steer(prompt, turn) => self.steered(prompt, turn, answer),
             // The turn is over already, which turn/completed tells.
             Tag::Interrupt => {}
             Tag::Feedback => {
@@ -663,7 +679,8 @@ impl Machine {
         self.call(Tag::Thread, method, params);
     }
 
-    fn thread_request(&self) -> (&'static str, Value) {
+    fn thread_request(&mut self) -> (&'static str, Value) {
+        self.asked_mode = self.config.mode;
         let policy = policy(self.config.mode);
         let mut params = json!({
             "cwd": self.cwd,
@@ -718,7 +735,8 @@ impl Machine {
             effort: text("reasoningEffort"),
         };
         self.applied = Applied {
-            mode: Some(self.config.mode),
+            // The user may have chosen another one meanwhile: the first turn then says so.
+            mode: Some(self.asked_mode),
             model: self.base.model.clone(),
             effort: self.base.effort.clone(),
         };
@@ -733,7 +751,7 @@ impl Machine {
 
     /// The user's own configuration may override what was asked for.
     fn check_policy(&mut self, response: &Value) {
-        let asked = policy(self.config.mode);
+        let asked = policy(self.asked_mode);
         let differs = |value: &Value, asked: &str| !value.is_null() && value != asked;
         let (approval, sandbox) = (&response["approvalPolicy"], &response["sandbox"]["type"]);
         if differs(approval, asked.approval)
@@ -803,6 +821,10 @@ impl Machine {
                 {
                     turn.id = response["turn"]["id"].as_str().map(str::to_owned);
                 }
+                if let Some(turn) = &mut self.turn {
+                    let count = std::mem::take(&mut turn.joined);
+                    self.prompts_read(count);
+                }
                 self.turn_known();
             }
             Err(error) => {
@@ -824,9 +846,34 @@ impl Machine {
         self.send_interrupt();
     }
 
-    fn steered(&mut self, prompt: Prompt, answer: Result<Value, RpcError>) {
-        if answer.is_ok() {
+    fn prompts_read(&mut self, count: usize) {
+        if count > 0 {
+            self.emit(AgentEvent::PromptsRead { count });
+        }
+    }
+
+    /// Codex repeats what the user said when it hands it to the model.
+    fn user_message(&mut self, item: &Value) {
+        let Some(turn) = &mut self.turn else { return };
+        let content = item["content"].as_array().into_iter().flatten();
+        let text: Vec<&str> = content.filter_map(|part| part["text"].as_str()).collect();
+        let text = text.concat();
+        if let Some(at) = turn.steers.iter().position(|steer| *steer == text) {
+            turn.steers.drain(..=at);
+            self.prompts_read(at + 1);
+        }
+    }
+
+    fn steered(&mut self, prompt: Prompt, number: u64, answer: Result<Value, RpcError>) {
+        let stopping = self.turn.as_ref().is_some_and(|turn| turn.interrupting);
+        let given_back = self.given_back.contains(&number) || (stopping && number == self.turns);
+        if answer.is_ok() || given_back {
             return;
+        }
+        if let Some(turn) = self.turn.as_mut().filter(|_| number == self.turns)
+            && let Some(at) = turn.steers.iter().position(|steer| *steer == prompt.text)
+        {
+            turn.steers.remove(at);
         }
         // The turn is over, or cannot take messages: it goes with the next one.
         self.held.insert(0, prompt);
@@ -987,6 +1034,10 @@ impl Machine {
 
     fn finish_turn(&mut self, status: TurnStatus, error: Option<Failure>) {
         let Some(turn) = self.turn.take() else { return };
+        if status != TurnStatus::Completed || turn.interrupting {
+            self.given_back.insert(self.turns);
+            self.held.clear();
+        }
         self.cancel_asks();
         let now = now();
         for (key, row) in std::mem::take(&mut self.rows) {
@@ -1022,6 +1073,9 @@ impl Machine {
         let Some(key) = Self::row_key(params) else {
             return;
         };
+        if params["item"]["type"] == "userMessage" {
+            return self.user_message(&params["item"]);
+        }
         match items::shape(&params["item"], &self.root, false, now()) {
             Shape::Text { thought, text } => {
                 let mut row = TextRow {
@@ -1537,3 +1591,6 @@ fn question(question: &Value) -> Option<Question> {
         multiple: false,
     })
 }
+
+#[cfg(test)]
+mod tests;

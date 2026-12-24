@@ -81,7 +81,11 @@ struct Ask {
     tool: String,
     tool_use_id: String,
     input: Value,
+    /// What allowing it for longer than once would add, all of it told to the user.
     suggestions: Vec<Value>,
+    /// How the user was asked, to ask again when a turn ends around it.
+    item_key: Option<String>,
+    body: RequestBody,
 }
 
 #[derive(Debug, Default)]
@@ -89,6 +93,10 @@ struct Turn {
     /// A prompt was written, or the agent started by itself. False while prompts are held.
     live: bool,
     interrupting: bool,
+    /// Messages sent into the turn that the model has yet to read.
+    steers: usize,
+    /// How many of them go out with the next request to the model.
+    due: usize,
     usage: Option<TokenUsage>,
     model: Option<String>,
     api_error: Option<Failure>,
@@ -241,6 +249,7 @@ impl Machine {
         self.controls.clear();
         self.streams.clear();
         self.quiet.clear();
+        self.forget_asks();
         self.stop_background();
         self.control(
             Control::Initialize,
@@ -277,6 +286,7 @@ impl Machine {
     /// Settles everything after the process ended. `error` is `None` when that was asked for.
     pub fn end(&mut self, error: Option<String>) {
         let error = error.map(|error| self.fatal.take().unwrap_or(error));
+        self.forget_asks();
         if let Some(turn) = &self.turn {
             let interrupted = turn.interrupting || error.is_none();
             let status = if interrupted {
@@ -367,26 +377,41 @@ impl Machine {
         if self.held.is_empty() || (undecided && !self.is_working()) {
             return;
         }
-        for prompt in std::mem::take(&mut self.held) {
-            self.effects.frames.push(user_frame(&prompt));
+        let held = std::mem::take(&mut self.held);
+        for prompt in &held {
+            self.effects.frames.push(user_frame(prompt));
         }
         if let Some(turn) = &mut self.turn {
+            // The first message of a turn is what it is about.
+            turn.steers += held.len() - usize::from(!turn.live);
             turn.live = true;
         }
     }
 
     fn interrupt(&mut self) {
         self.held.clear();
-        let Some(turn) = &mut self.turn else { return };
+        let Some(turn) = &mut self.turn else {
+            // Between two turns, only a subagent in the background can be waiting.
+            if !self.asks.is_empty() {
+                self.refuse_asks(|_, _| true);
+                self.emit(AgentEvent::TurnEnded {
+                    status: TurnStatus::Interrupted,
+                    error: None,
+                    usage: None,
+                    model: None,
+                });
+            }
+            return;
+        };
         turn.interrupting = true;
         if !turn.live {
             return self.finish_turn(TurnStatus::Interrupted, None);
         }
-        self.cancel_asks();
         self.control(
             Control::Other,
             json!({ "subtype": "interrupt", "cancel_queued": true }),
         );
+        self.refuse_asks(|_, _| true);
     }
 
     fn configure(&mut self, config: Config) {
@@ -425,9 +450,7 @@ impl Machine {
         };
         let deny = |message: String| json!({ "behavior": "deny", "message": message });
         let response = match (answer, ask.tool.as_str()) {
-            (RequestAnswer::Allow { scope }, _) => {
-                allow(ask.input, lasting(scope, &ask.suggestions))
-            }
+            (RequestAnswer::Allow { scope }, _) => allow(ask.input, kept(scope, ask.suggestions)),
             (RequestAnswer::Answers { answers }, "AskUserQuestion") => {
                 allow(with_answers(ask.input, &answers), Vec::new())
             }
@@ -458,7 +481,25 @@ impl Machine {
         self.answer(request_id, response);
     }
 
-    fn cancel_asks(&mut self) {
+    /// Nobody is going to answer these. Claude Code hears it too: a subagent in the
+    /// background would wait for ever.
+    fn refuse_asks(&mut self, which: impl Fn(&Self, &Ask) -> bool) {
+        let ids: Vec<String> = self
+            .asks
+            .iter()
+            .filter(|(_, ask)| which(self, ask))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.asks.remove(&id);
+            let message = refusal("The user stopped the work before answering", None);
+            self.answer(&id, json!({ "behavior": "deny", "message": message }));
+            self.emit(AgentEvent::RequestCancelled { id });
+        }
+    }
+
+    /// The process that asked is gone.
+    fn forget_asks(&mut self) {
         for (id, _) in std::mem::take(&mut self.asks) {
             self.emit(AgentEvent::RequestCancelled { id });
         }
@@ -587,6 +628,16 @@ impl Machine {
         }
     }
 
+    /// The model answers a request that held the messages due with it.
+    fn prompts_read(&mut self) {
+        let Some(turn) = &mut self.turn else { return };
+        let count = std::mem::take(&mut turn.due);
+        turn.steers -= count;
+        if count > 0 {
+            self.emit(AgentEvent::PromptsRead { count });
+        }
+    }
+
     fn stream_event(&mut self, frame: &Value) {
         let parent = frame["parent_tool_use_id"].as_str();
         let event = &frame["event"];
@@ -594,6 +645,9 @@ impl Machine {
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => {
                 self.note_activity(parent);
+                if parent.is_none() {
+                    self.prompts_read();
+                }
                 self.close_stream(parent);
                 let message = &event["message"];
                 self.note_model(message, parent);
@@ -812,6 +866,12 @@ impl Machine {
         let Some(blocks) = frame["message"]["content"].as_array() else {
             return;
         };
+        // Claude Code adds the messages that wait to the results it sends to the model.
+        if frame["parent_tool_use_id"].is_null()
+            && let Some(turn) = &mut self.turn
+        {
+            turn.due = turn.steers;
+        }
         for block in blocks {
             if block["type"] == "tool_result"
                 && let Some(id) = block["tool_use_id"].as_str()
@@ -1049,8 +1109,11 @@ impl Machine {
         if turn.interrupting || aborted {
             return self.finish_turn(TurnStatus::Interrupted, None);
         }
-        if frame["queued_turn_count"].as_u64().unwrap_or_default() > 0 {
+        let queued = frame["queued_turn_count"].as_u64().unwrap_or_default();
+        if queued > 0 {
             // A message sent meanwhile was not read yet: the work goes on with it.
+            let later = usize::try_from(queued - 1).unwrap_or(usize::MAX);
+            turn.due = turn.steers.saturating_sub(later);
             if let Some(error) = error {
                 self.notice(NoticeLevel::Error, error.message);
             }
@@ -1069,7 +1132,7 @@ impl Machine {
         let Some(turn) = self.turn.take() else {
             return;
         };
-        self.cancel_asks();
+        self.refuse_asks(|machine, ask| !machine.is_background(Some(&ask.tool_use_id)));
         let parents: Vec<Option<String>> = self.streams.keys().cloned().collect();
         for parent in parents {
             if !self.is_background(parent.as_deref()) {
@@ -1094,6 +1157,14 @@ impl Machine {
             usage: turn.usage,
             model: turn.model,
         });
+        // The end of a turn closes its questions. What a subagent in the background waits
+        // for is asked again.
+        let again = self.asks.iter().map(|(id, ask)| AgentEvent::Request {
+            id: id.clone(),
+            item_key: ask.item_key.clone(),
+            body: ask.body.clone(),
+        });
+        self.effects.events.extend(again);
         if turn.live {
             self.ask_context();
         }
@@ -1142,10 +1213,10 @@ impl Machine {
         let text = |key: &str| request[key].as_str().unwrap_or_default().to_owned();
         let (tool, tool_use_id) = (text("tool_name"), text("tool_use_id"));
         let input = request["input"].clone();
-        let suggestions = request["permission_suggestions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        let suggestions = match request["suppress_always_allow_rule"] == true {
+            true => Vec::new(),
+            false => lasting(&request["permission_suggestions"]),
+        };
         let mut item_key = self
             .rows
             .contains_key(&tool_use_id)
@@ -1166,14 +1237,18 @@ impl Machine {
             }
             _ => {
                 let title = tools::title(&tool, &input, &self.root);
-                let lasting =
-                    !suggestions.is_empty() && request["suppress_always_allow_rule"] != true;
+                let lasting = !suggestions.is_empty();
+                let covers: Vec<&str> = suggestions.iter().map(|(what, _)| &**what).collect();
+                let covers =
+                    lasting.then(|| format!("“Always allow” would cover: {}", covers.join(", ")));
+                let given = reason(request).filter(|reason| *reason != title);
+                let reason: Vec<String> = given.into_iter().chain(covers).collect();
                 RequestBody::Approval {
                     kind: tools::kind(&tool),
-                    reason: reason(request).filter(|reason| *reason != title),
+                    reason: (!reason.is_empty()).then(|| reason.join("\n")),
                     changes: tools::proposed(&tool, &input, &self.root),
                     can_allow_session: lasting,
-                    can_allow_project: lasting && suggestions.iter().any(fits_project),
+                    can_allow_project: lasting,
                     title,
                     tool: tool.clone(),
                     input: input.clone(),
@@ -1184,7 +1259,9 @@ impl Machine {
             tool,
             tool_use_id,
             input,
-            suggestions,
+            suggestions: suggestions.into_iter().map(|(_, rule)| rule).collect(),
+            item_key: item_key.clone(),
+            body: body.clone(),
         };
         self.asks.insert(id.to_owned(), ask);
         self.emit(AgentEvent::Request {
@@ -1316,30 +1393,47 @@ fn user_frame(prompt: &Prompt) -> Value {
 
 /// The agent's proposals name where they are kept. The user's choice wins over it, and what
 /// is kept for the project stays on this machine: it is not in the shared settings file.
-fn lasting(scope: AllowScope, suggestions: &[Value]) -> Vec<Value> {
+fn kept(scope: AllowScope, mut suggestions: Vec<Value>) -> Vec<Value> {
     let destination = match scope {
         AllowScope::Once => return Vec::new(),
         AllowScope::Session => "session",
         AllowScope::Project => "localSettings",
     };
-    let mut suggestions = suggestions.to_vec();
     for suggestion in &mut suggestions {
-        // A permission mode is the thread's own setting, never the project's.
-        if suggestion.is_object() && suggestion["type"] == "setMode" {
-            suggestion["destination"] = "session".into();
-        } else if suggestion.is_object() {
-            suggestion["destination"] = destination.into();
-        }
+        suggestion["destination"] = destination.into();
     }
     suggestions
 }
 
-/// Something to remember about a project: a rule, or a folder.
-fn fits_project(suggestion: &Value) -> bool {
-    matches!(
-        suggestion["type"].as_str(),
-        Some("addRules" | "replaceRules" | "addDirectories")
-    )
+/// The proposals that can be told to the user in words, each with its words. The others are
+/// left out: a change of the permission mode, above all, is made in the thread's settings.
+fn lasting(suggestions: &Value) -> Vec<(String, Value)> {
+    let suggestions = suggestions.as_array().into_iter().flatten();
+    suggestions
+        .filter_map(|suggestion| Some((covers(suggestion)?, suggestion.clone())))
+        .collect()
+}
+
+fn covers(suggestion: &Value) -> Option<String> {
+    let list = |key: &str| suggestion[key].as_array().filter(|list| !list.is_empty());
+    let words: Vec<String> = match suggestion["type"].as_str()? {
+        "addRules" if suggestion["behavior"] == "allow" => list("rules")?
+            .iter()
+            .map(|rule| {
+                let tool = rule["toolName"].as_str()?;
+                Some(match rule["ruleContent"].as_str() {
+                    Some(content) => format!("{tool}({content})"),
+                    None => format!("{tool}, whatever it does"),
+                })
+            })
+            .collect::<Option<_>>()?,
+        "addDirectories" => list("directories")?
+            .iter()
+            .map(|folder| Some(format!("the folder {}", folder.as_str()?)))
+            .collect::<Option<_>>()?,
+        _ => return None,
+    };
+    Some(plain(&words.join(", ")))
 }
 
 fn with_answers(

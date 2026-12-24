@@ -1346,13 +1346,12 @@ async fn devices_are_listed_paired_and_revoked() {
         .collect();
     assert_eq!((listed.len(), current), (2, vec!["d1"]));
 
-    let pairing = world
-        .call(PairingCreate {
-            origin: "http://127.0.0.1:4577/".into(),
-            access: Access::ReadOnly,
-        })
-        .await
-        .unwrap();
+    // A code goes with the device that made it, so that device has to be known.
+    let invite = PairingCreate {
+        origin: "http://127.0.0.1:4577/".into(),
+        access: Access::ReadOnly,
+    };
+    let pairing = world.call_as(&me, invite).await.unwrap();
     assert!(
         pairing.url.starts_with("http://127.0.0.1:4577/#pair="),
         "{}",

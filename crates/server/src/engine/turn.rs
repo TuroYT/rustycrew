@@ -26,7 +26,7 @@ use tokio::time::Instant;
 pub(super) struct OpenTurn {
     pub turn: Turn,
     /// What the user said. `None` when the agent started by itself.
-    message: Option<QueuedMessage>,
+    pub message: Option<QueuedMessage>,
     /// The agent works on it. Until then, what the agent says is about something else.
     pub prompted: bool,
     /// The user asked to stop.
@@ -351,7 +351,7 @@ impl Actor {
         }
         let keep_background = self.live.is_some();
         let mut items = self.timeline.close(keep_background);
-        if status == TurnStatus::Completed {
+        if status == TurnStatus::Completed && !open.interrupted {
             items.extend(mark(&open.steers, MessageState::Read));
         } else if !open.steers.is_empty() {
             items.extend(self.take_back(open.steers).await?);
@@ -414,13 +414,14 @@ impl Actor {
         Ok(items)
     }
 
-    /// The agent goes on, so it has read what was sent to it.
-    pub(super) async fn steers_were_read(&mut self) -> Reply<()> {
+    /// The agent read the oldest messages sent into the turn.
+    pub(super) async fn steers_were_read(&mut self, count: usize) -> Reply<()> {
         let Some(open) = &mut self.open else {
             return Ok(());
         };
-        let read = mark(&open.steers, MessageState::Read);
-        open.steers.clear();
+        let count = count.min(open.steers.len());
+        let read: Vec<Steer> = open.steers.drain(..count).collect();
+        let read = mark(&read, MessageState::Read);
         self.save_rows(read).await
     }
 
