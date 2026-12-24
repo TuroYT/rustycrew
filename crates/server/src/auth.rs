@@ -241,6 +241,11 @@ impl Auth {
         }
     }
 
+    /// The device has an open socket right now.
+    pub fn is_connected(&self, device: &DeviceId) -> bool {
+        lock(&self.sockets).contains_key(device)
+    }
+
     #[cfg(test)]
     pub(crate) fn no_open_sockets(&self) -> bool {
         lock(&self.sockets).is_empty()

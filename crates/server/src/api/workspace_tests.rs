@@ -390,3 +390,236 @@ async fn skills_and_scans_name_only_known_projects() {
     );
     assert!(found.len() <= 200);
 }
+
+#[tokio::test]
+async fn devices_tell_their_kind_and_whether_they_are_connected_now() {
+    let world = World::new().await;
+    let named = |id: &str, name: &str| Device {
+        id: id.into(),
+        name: name.into(),
+        access: Access::Full,
+        created_at: 1,
+        last_seen_at: 2,
+        current: false,
+    };
+    for (id, name) in [
+        ("d1", "Firefox on Linux"),
+        ("d2", "Safari on iPhone"),
+        ("d3", "Chrome on iPad"),
+        ("d4", "Chrome on Android"),
+    ] {
+        world
+            .app
+            .store
+            .device_add(&named(id, name), id)
+            .await
+            .unwrap();
+    }
+    let (client, _frames) = world.app.hub.connect();
+    let _session = crate::auth::Auth::socket_opened(&world.app, &"d2".into(), client);
+    let status = world.call(DevicesStatus {}).await.unwrap();
+    let seen: Vec<_> = status
+        .iter()
+        .map(|status| (status.id.as_str(), status.kind, status.connected))
+        .collect();
+    assert_eq!(seen.len(), 4);
+    for expected in [
+        ("d1", DeviceKind::Desktop, false),
+        ("d2", DeviceKind::Mobile, true),
+        ("d3", DeviceKind::Tablet, false),
+        ("d4", DeviceKind::Mobile, false),
+    ] {
+        assert!(seen.contains(&expected), "{expected:?} in {seen:?}");
+    }
+    assert!(world.call(DevicesStatus {}).await.is_ok());
+}
+
+#[tokio::test]
+async fn usage_comes_by_day_or_by_hour_with_the_length_of_each_limit() {
+    let world = World::new().await;
+    let hour = 3_600_000;
+    let day = 24 * hour;
+    // 2026-12-24 at 09:30 and 17:10 UTC, and the day before at 23:00.
+    let nine = 1_798_104_600_000_i64;
+    let start = nine - 9 * hour - 30 * 60_000;
+    let usage = TokenUsage {
+        input: 10,
+        output: 5,
+        cache_read: 0,
+        cache_write: 0,
+        cost_usd: None,
+    };
+    for at in [start - hour, nine, nine + 8 * hour] {
+        world
+            .app
+            .store
+            .usage_add(at, &"fake".into(), "model", &usage)
+            .await
+            .unwrap();
+    }
+    let ask = |since: Millis, offset: i32, bucket: UsageBucket| UsageGet {
+        since,
+        utc_offset_minutes: offset,
+        bucket,
+    };
+    let days = world.call(ask(0, 0, UsageBucket::Day)).await.unwrap();
+    let names: Vec<_> = days.rows.iter().map(|row| row.day.as_str()).collect();
+    assert_eq!(names, ["2026-12-23", "2026-12-24"]);
+    assert!(
+        days.rows.iter().all(|row| row.unpriced),
+        "no cost was reported"
+    );
+
+    let hours = world.call(ask(start, 0, UsageBucket::Hour)).await.unwrap();
+    let names: Vec<_> = hours.rows.iter().map(|row| row.day.as_str()).collect();
+    assert_eq!(names, ["2026-12-24T09", "2026-12-24T17"]);
+    // Local hours: two hours east of UTC moves the buckets, not the moments.
+    let east = world
+        .call(ask(start, 120, UsageBucket::Hour))
+        .await
+        .unwrap();
+    let names: Vec<_> = east.rows.iter().map(|row| row.day.as_str()).collect();
+    assert_eq!(names, ["2026-12-24T11", "2026-12-24T19"]);
+    // Only the 24 hours from `since`.
+    let later = world
+        .call(ask(start + day, 0, UsageBucket::Hour))
+        .await
+        .unwrap();
+    assert!(later.rows.is_empty());
+    let last = nine + 8 * hour;
+    let at_last = world.call(ask(last, 0, UsageBucket::Hour)).await.unwrap();
+    assert_eq!(at_last.rows.len(), 1, "a turn at `since` itself counts");
+    let after = world
+        .call(ask(last + 1, 0, UsageBucket::Hour))
+        .await
+        .unwrap();
+    assert!(after.rows.is_empty(), "one moment after the last turn");
+}
+
+#[tokio::test]
+async fn a_limit_window_is_as_long_as_its_label_says() {
+    let world = World::new().await;
+    let window = |label: &str| LimitWindow {
+        agent: "claude".into(),
+        label: label.into(),
+        used: 0.5,
+        resets_at: None,
+        updated_at: 1,
+        window_ms: None,
+    };
+    let limits = ["5 hours", "Week (opus)", "Extra usage"]
+        .map(window)
+        .to_vec();
+    world.app.store.limits_save(limits).await.unwrap();
+    let report = world
+        .call(UsageGet {
+            since: 0,
+            utc_offset_minutes: 0,
+            bucket: UsageBucket::Day,
+        })
+        .await
+        .unwrap();
+    let lengths: Vec<_> = report
+        .limits
+        .iter()
+        .map(|limit| (limit.label.as_str(), limit.window_ms))
+        .collect();
+    assert!(
+        lengths.contains(&("5 hours", Some(5 * 3_600_000))),
+        "{lengths:?}"
+    );
+    assert!(lengths.contains(&("Week (opus)", Some(7 * 24 * 3_600_000))));
+    assert!(lengths.contains(&("Extra usage", None)));
+}
+
+#[tokio::test]
+async fn shortcuts_are_saved_as_rules_and_the_old_map_moves_into_them() {
+    let world = World::new().await;
+    let rule = |key: &str, command: &str, when: Option<&str>| Keybinding {
+        key: key.into(),
+        command: command.into(),
+        when: when.map(Into::into),
+    };
+    // A map saved by an earlier version stays in force until something is saved.
+    world
+        .set(|settings| {
+            settings
+                .keybindings
+                .insert("palette.open".into(), "mod+p".into());
+        })
+        .await;
+    let seen = world.app.store.settings().await.unwrap();
+    assert_eq!(seen.shortcuts(), [rule("mod+p", "palette.open", None)]);
+
+    let mut sent = seen.for_client(Access::Full);
+    assert!(sent.keybindings.is_empty());
+    sent.keybinding_rules
+        .push(rule("mod+j", "terminal.toggle", Some("!terminalFocus")));
+    let saved = world.call(SettingsSave { settings: sent }).await.unwrap();
+    assert!(saved.keybindings.is_empty());
+    let stored = world.app.store.settings().await.unwrap();
+    assert!(
+        stored.keybindings.is_empty(),
+        "the old map is gone from the store"
+    );
+    assert_eq!(
+        stored.shortcuts(),
+        [
+            rule("mod+p", "palette.open", None),
+            rule("mod+j", "terminal.toggle", Some("!terminalFocus"))
+        ]
+    );
+
+    // A removal, then nothing left: no shortcut comes back.
+    let mut next = stored.clone();
+    next.keybinding_rules = vec![
+        rule("", "-palette.open", None),
+        rule("", "-terminal.toggle", None),
+    ];
+    world.call(SettingsSave { settings: next }).await.unwrap();
+    let mut empty = world.app.store.settings().await.unwrap();
+    assert!(empty.shortcuts().is_empty());
+    empty.keybinding_rules.clear();
+    world.call(SettingsSave { settings: empty }).await.unwrap();
+    assert!(
+        world
+            .app
+            .store
+            .settings()
+            .await
+            .unwrap()
+            .shortcuts()
+            .is_empty()
+    );
+
+    // A client that still sends the map is understood as well.
+    let mut legacy = world.app.store.settings().await.unwrap();
+    legacy
+        .keybindings
+        .insert("search.open".into(), "mod+k".into());
+    world.call(SettingsSave { settings: legacy }).await.unwrap();
+    let stored = world.app.store.settings().await.unwrap();
+    assert_eq!(stored.shortcuts(), [rule("mod+k", "search.open", None)]);
+    assert!(stored.keybindings.is_empty());
+
+    // Rules are checked like the map was.
+    for bad in [
+        rule("mod+k", "", None),
+        rule("mod+k", "-", None),
+        rule(&"k".repeat(500), "x", None),
+        rule("mod+k", "x", Some(&"w".repeat(500))),
+    ] {
+        let mut settings = stored.clone();
+        settings.keybinding_rules = vec![bad];
+        assert_eq!(
+            refused(world.call(SettingsSave { settings }).await),
+            ErrorCode::Invalid
+        );
+    }
+    let mut too_many = stored.clone();
+    too_many.keybinding_rules = vec![rule("a", "b", None); 5000];
+    assert_eq!(
+        refused(world.call(SettingsSave { settings: too_many }).await),
+        ErrorCode::Invalid
+    );
+}

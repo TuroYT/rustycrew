@@ -70,6 +70,30 @@ apply. Every call has a timeout, `GIT_TERMINAL_PROMPT=0` and
 kept under `refs/rustycrew/<thread>/<name>`; the user's index, HEAD and branches
 are never touched.
 
+Long operations (push, pull, pull request creation, clone) report to every client with
+`GitProgress` frames: a step label, the last line git printed with any address cleaned of
+its credentials, then one end frame (`done`, `failed` or `cancelled`). `GitCancel` ends
+the program and what it started. One operation per thread, and one per clone address.
+
+Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches` pages, the
+lines between hunks, `FilesGrep`) are bounded in time, size and count, and say when
+they cut. Text search runs through a linear-time regular expression engine over the
+files git would list, so `.gitignore` is respected.
+
+## Machine access
+
+- `EditorOpen` starts an editor of a fixed list found in the `PATH`, with arguments given
+  one by one (no shell). It is offered only to a browser on the server's own machine: the
+  peer must be loopback, the `Host` a loopback name, and no proxy header present.
+- `ProjectsScan` reads session folders of agents and the usual code folders, within a
+  time and count limit, and never writes. Addresses are returned without credentials.
+- `SkillsList` reads the head of `SKILL.md` files in the folders each agent uses. Skills
+  linked from a project to somewhere outside it are ignored.
+- `GET /api/projects/{id}/icon` serves a favicon found at fixed paths inside the project,
+  typed from its content, under `nosniff` and a sandbox policy (an SVG can hold script).
+- Terminals name themselves after the program in front of the shell (`busy` is set),
+  else `Terminal 1`, `Terminal 2`, … in opening order for the thread.
+
 ## Security
 
 RustyCrew runs commands as the user, so access to it is access to the machine.
@@ -86,6 +110,8 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`
   unless they are images.
+- Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`,
+  `SkillsList`, `ProjectsScan`, `PrSearch`) need a full-access device.
 
 ## Data folder
 

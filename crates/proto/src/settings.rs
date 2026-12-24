@@ -35,11 +35,13 @@ pub struct Settings {
     pub shell: String,
     /// Agents besides the built-in ones, and overrides of the built-in ones.
     pub agents: BTreeMap<AgentId, AgentSettings>,
-    /// Command name to shortcut, e.g. `palette.open` to `mod+k`. Empty string unbinds.
+    /// The old form of the shortcuts: command name to shortcut, e.g. `palette.open` to
+    /// `mod+k`, empty string unbinds. Clients receive it empty, with its content moved to
+    /// `keybinding_rules`; a save that still carries one is moved there too.
     pub keybindings: BTreeMap<String, String>,
-    /// Shortcuts as an ordered list, several per command, each with its own condition. Once a
-    /// client saves rules, the server drops `keybindings`: [`Settings::shortcuts`] holds
-    /// everything the old map said, so nothing is lost.
+    /// The user's shortcuts as an ordered list, several per command, each with its own
+    /// condition. A command starting with `-` removes earlier rules, see [`Keybinding`].
+    /// Clients save the whole list.
     pub keybinding_rules: Vec<Keybinding>,
 }
 
@@ -78,16 +80,22 @@ impl Settings {
         keys::resolve(&rules)
     }
 
-    /// Moves what the old map says into the rules, once rules exist.
+    /// Moves what the old map says into the rules, in front of them: what a client wrote
+    /// as a rule comes later and wins. Does nothing once the map is empty, and keeps
+    /// [`Settings::shortcuts`] as it was.
     pub fn migrate_keybindings(&mut self) {
-        if !self.keybinding_rules.is_empty() {
-            self.keybindings.clear();
+        if self.keybindings.is_empty() {
+            return;
         }
+        let mut rules = keys::from_map(&std::mem::take(&mut self.keybindings));
+        rules.append(&mut self.keybinding_rules);
+        self.keybinding_rules = rules;
     }
 
     /// The copy to send to a client. Read-only devices do not see launch arguments either.
     pub fn for_client(&self, access: Access) -> Self {
         let mut shown = self.clone();
+        shown.migrate_keybindings();
         for agent in shown.agents.values_mut() {
             agent.env.values_mut().for_each(|v| *v = HIDDEN.into());
             if access == Access::ReadOnly {
@@ -176,6 +184,67 @@ mod tests {
             agents: [(AgentId::new("claude"), agent)].into(),
             ..Default::default()
         }
+    }
+
+    fn rule(key: &str, command: &str) -> Keybinding {
+        Keybinding {
+            key: key.into(),
+            command: command.into(),
+            when: None,
+        }
+    }
+
+    #[test]
+    fn the_old_map_moves_into_the_rules_without_changing_what_is_in_force() {
+        let old = Settings {
+            keybindings: [
+                ("a".to_owned(), "mod+a".to_owned()),
+                ("b".to_owned(), String::new()),
+            ]
+            .into(),
+            keybinding_rules: vec![rule("mod+x", "a"), rule("mod+a", "-a")],
+            ..Default::default()
+        };
+        let mut moved = old.clone();
+        moved.migrate_keybindings();
+        assert!(moved.keybindings.is_empty());
+        assert_eq!(
+            moved.keybinding_rules,
+            [
+                rule("mod+a", "a"),
+                rule("", "-b"),
+                rule("mod+x", "a"),
+                rule("mod+a", "-a")
+            ]
+        );
+        assert_eq!(moved.shortcuts(), old.shortcuts());
+        assert_eq!(moved.shortcuts(), [rule("mod+x", "a")]);
+        // Doing it again changes nothing.
+        let mut again = moved.clone();
+        again.migrate_keybindings();
+        assert_eq!(again, moved);
+        // Clients are sent the moved form, whatever their access.
+        for access in [Access::Full, Access::ReadOnly] {
+            assert_eq!(
+                old.for_client(access).keybinding_rules,
+                moved.keybinding_rules
+            );
+            assert!(old.for_client(access).keybindings.is_empty());
+        }
+    }
+
+    #[test]
+    fn removing_the_last_rule_does_not_bring_the_old_map_back() {
+        let stored = Settings {
+            keybindings: [("a".to_owned(), "mod+a".to_owned())].into(),
+            ..Default::default()
+        };
+        // A client took what it was sent, deleted the only rule and saved.
+        let mut sent = stored.for_client(Access::Full);
+        sent.keybinding_rules.clear();
+        let mut saved = sent.keep_hidden(&stored);
+        saved.migrate_keybindings();
+        assert!(saved.shortcuts().is_empty());
     }
 
     #[test]
