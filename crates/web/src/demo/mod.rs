@@ -335,11 +335,6 @@ impl Demo {
             Call::EditorsList(_) => ok(data::editors()),
             Call::SkillsList(_) => ok(data::skills()),
 
-            Call::TerminalList(call) => {
-                let mut terminals = self.app.shell.terminals.get_untracked();
-                terminals.retain(|t| call.thread_id.is_none() || t.thread_id == call.thread_id);
-                ok(terminals)
-            }
             Call::TerminalOpen(call) => {
                 let id = self.unique("term");
                 let title = call.command.unwrap_or_else(|| "zsh".into());
@@ -655,6 +650,7 @@ fn edit(queue: &mut [QueuedMessage], id: &QueuedId, message: MessageInput) -> Re
     let queued = queued.ok_or_else(|| missing("message"))?;
     queued.text = message.text;
     queued.comments = message.comments;
+    queued.fresh |= message.fresh;
     queued
         .attachments
         .retain(|known| message.attachments.contains(&known.id));

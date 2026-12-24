@@ -9,11 +9,12 @@ use crate::composer::config::initial_config;
 use crate::composer::draft::{Choices, Draft, Pending};
 use crate::composer::editor::Editor;
 use crate::composer::input::AppCommand;
-use crate::composer::strip::{Setup, SetupStrip};
+use crate::composer::strip::{Setup, SetupStrip, branch_of};
 use crate::composer::{After, FromRemote, arrive_focused, remember_place, tune};
-use crate::layout::{Crumb, WorkspaceHeader};
+use crate::layout::{Crumb, DetailsToggle, StartDetails, WorkspaceHeader};
 use crate::router::Route;
 use crate::sidebar::icon::ProjectIcon;
+use crate::thread::details::SetupDetails;
 use crate::ui::{Button, Icon, Kind, Overlay, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -75,12 +76,17 @@ pub fn NewThread(
     let id = Memo::new(move |_| project.with(|project| project.as_ref().map(|p| p.id.clone())));
     let name = move || project.with(|project| project.as_ref().map(|p| p.name.clone()));
     view! {
-        <WorkspaceHeader crumbs=move || view! {
-            {move || id.get().map(|id| view! {
-                <li class="crumb-project"><ProjectIcon id/><span class="truncate" dir="auto">{name}</span></li>
-            })}
-            <Crumb>"New thread"</Crumb>
-        }/>
+        <WorkspaceHeader
+            crumbs=move || view! {
+                {move || id.get().map(|id| view! {
+                    <li class="crumb-project"><ProjectIcon id/><span class="truncate" dir="auto">{name}</span></li>
+                })}
+                <Crumb>"New thread"</Crumb>
+            }
+            actions=move || view! {
+                <Show when=move || id.with(Option::is_some)><DetailsToggle/></Show>
+            }
+        />
         {move || match id.get() {
             Some(id) => view! { <Hero id project/> }.into_any(),
             None => view! { <NoProjects/> }.into_any(),
@@ -153,6 +159,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                 choices.update(|choices| choices.from_remote = Some(on));
             }),
         },
+        here: branch_of(project),
     };
     let blocker = Memo::new(move |_| {
         let agent = config.with(|config| config.agent.clone());
@@ -184,7 +191,9 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                 .ui
                 .toasts
                 .info("There is nothing to fork yet. Start the thread first."),
-            Some(AppCommand::New) => app.ui.toasts.info("This already is a new thread."),
+            Some(AppCommand::New | AppCommand::Clear) => {
+                app.ui.toasts.info("This already is a new thread.")
+            }
             _ => {}
         }
     });
@@ -216,6 +225,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                 />
             </div>
         </div>
+        <StartDetails><SetupDetails setup/></StartDetails>
     }
 }
 

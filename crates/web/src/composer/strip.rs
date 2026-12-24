@@ -50,10 +50,80 @@ pub struct Setup {
     pub base: Signal<Option<String>>,
     pub on_base: Callback<Option<String>>,
     pub from_remote: FromRemote,
+    /// The branch the project is on, see [`branch_of`].
+    pub here: RwSignal<Option<String>>,
+}
+
+impl Setup {
+    pub fn project_id(self) -> Signal<Option<ProjectId>> {
+        Signal::derive(move || {
+            self.project
+                .with(|project| project.as_ref().map(|project| project.id.clone()))
+        })
+    }
+
+    pub fn is_git(self) -> bool {
+        self.project
+            .with(|project| project.as_ref().is_some_and(|project| project.is_git))
+    }
+
+    pub fn workspace_label(self) -> &'static str {
+        workspace_label(self.workspace.get())
+    }
+
+    pub fn workspace_icon(self) -> Icon {
+        workspace_icon(self.workspace.get())
+    }
+
+    /// Where the thread may work, to choose from.
+    pub fn workspaces(self) -> Vec<MenuEntry> {
+        let entry = |kind| {
+            let hint = match kind {
+                WorkspaceKind::Local => "Work in the folder of the project",
+                WorkspaceKind::Worktree => "Work on a branch and in a folder of its own",
+            };
+            MenuEntry::item(workspace_label(kind), move || self.on_workspace.run(kind))
+                .icon(workspace_icon(kind))
+                .hint(hint)
+                .chosen(Signal::derive(move || self.workspace.get() == kind))
+                .into()
+        };
+        vec![
+            MenuEntry::heading("Workspace"),
+            entry(WorkspaceKind::Local),
+            entry(WorkspaceKind::Worktree),
+        ]
+    }
+
+    /// The branch the thread starts on.
+    pub fn branch(self) -> Signal<Option<String>> {
+        Signal::derive(move || self.base.get().or_else(|| self.here.get()))
+    }
+
+    pub fn pick_branch(self) -> Callback<Branch> {
+        Callback::new(move |branch: Branch| {
+            if branch.current {
+                self.on_base.run(None);
+                return;
+            }
+            self.on_workspace.run(WorkspaceKind::Worktree);
+            self.on_base.run(Some(branch.name));
+        })
+    }
+
+    /// Said under the branches, since picking one also changes the folder.
+    pub fn branch_note(self) -> Signal<Option<String>> {
+        Signal::derive(move || {
+            (self.workspace.get() == WorkspaceKind::Local).then(|| {
+                "Another branch opens in a new worktree: the files of this folder stay as they are."
+                    .to_owned()
+            })
+        })
+    }
 }
 
 /// The branch a project is on, read again when the project changes.
-fn branch_of(project: Memo<Option<Project>>) -> RwSignal<Option<String>> {
+pub fn branch_of(project: Memo<Option<Project>>) -> RwSignal<Option<String>> {
     let app = use_app();
     let branch = RwSignal::new(None);
     let id = Memo::new(move |_| {
@@ -96,12 +166,7 @@ pub fn SetupStrip(
     #[prop(into)] disabled: Signal<bool>,
 ) -> impl IntoView {
     let app = use_app();
-    let is_git = Memo::new(move |_| {
-        setup
-            .project
-            .with(|project| project.as_ref().is_some_and(|project| project.is_git))
-    });
-    let here = branch_of(setup.project);
+    let is_git = Memo::new(move |_| setup.is_git());
     let opener = RwSignal::new(false);
     app.commands.on("composer.workspace", move || {
         if is_git.get_untracked() {
@@ -111,44 +176,6 @@ pub fn SetupStrip(
     let permissions = RwSignal::new(false);
     app.commands
         .on("composer.permissions", move || permissions.set(true));
-    let entries = move || {
-        let mut entries = vec![MenuEntry::heading("Workspace")];
-        for kind in [WorkspaceKind::Local, WorkspaceKind::Worktree] {
-            let chosen = Signal::derive(move || setup.workspace.get() == kind);
-            entries.push(
-                MenuEntry::item(workspace_label(kind), move || setup.on_workspace.run(kind))
-                    .icon(workspace_icon(kind))
-                    .hint(match kind {
-                        WorkspaceKind::Local => "Work in the folder of the project",
-                        WorkspaceKind::Worktree => "Work on a branch and in a folder of its own",
-                    })
-                    .chosen(chosen)
-                    .into(),
-            );
-        }
-        entries
-    };
-    let project_id = Signal::derive(move || {
-        setup
-            .project
-            .with(|project| project.as_ref().map(|project| project.id.clone()))
-    });
-    let is_local = move || setup.workspace.get() == WorkspaceKind::Local;
-    let shown = Signal::derive(move || setup.base.get().or_else(|| here.get()));
-    let pick = Callback::new(move |branch: Branch| {
-        if branch.current {
-            setup.on_base.run(None);
-            return;
-        }
-        setup.on_workspace.run(WorkspaceKind::Worktree);
-        setup.on_base.run(Some(branch.name));
-    });
-    let note = Signal::derive(move || {
-        is_local().then(|| {
-            "Another branch opens in a new worktree: the files of this folder stay as they are."
-                .to_owned()
-        })
-    });
     view! {
         <div class="strip">
             <Show
@@ -159,16 +186,17 @@ pub fn SetupStrip(
             >
                 <MenuButton
                     label="Workspace" class="control control-xs" side=Side::Above align=Align::Start
-                    command="composer.workspace" entries opener disabled
+                    command="composer.workspace" entries=move || setup.workspaces() opener disabled
                 >
-                    <Glyph icon=Signal::derive(move || workspace_icon(setup.workspace.get()))/>
-                    <span class="control-label">{move || workspace_label(setup.workspace.get())}</span>
+                    <Glyph icon=Signal::derive(move || setup.workspace_icon())/>
+                    <span class="control-label">{move || setup.workspace_label()}</span>
                 </MenuButton>
             </Show>
             <span class="strip-gap"></span>
             <Show when=move || is_git.get()>
                 <BranchButton
-                    project=project_id current=shown note on_pick=pick on_create=None
+                    project=setup.project_id() current=setup.branch() note=setup.branch_note()
+                    on_pick=setup.pick_branch() on_create=None
                     from_remote=Some(setup.from_remote) disabled
                 />
             </Show>

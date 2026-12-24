@@ -90,6 +90,13 @@ pub fn Shelf(
                         dismiss=("Dismiss warning", Callback::new(move |()| warned.set(true)))
                     />
                 </Show>
+                <Show when=move || desk.fresh.get()>
+                    <Banner
+                        icon=Some(Icon::Eraser) title="Your next message starts a fresh session"
+                        about="The agent won't see earlier messages in this thread."
+                        dismiss=("Keep the current session", Callback::new(move |()| desk.fresh.set(false)))
+                    />
+                </Show>
                 <For each=numbered key=|(at, note)| (*at, note.clone()) let:item>
                     <Banner
                         icon=Some(Icon::Paperclip) title=item.1

@@ -608,7 +608,7 @@ fn open_editor(app: App, thread: &Thread) {
             return refuse(app, "Could not open the folder", why.into());
         };
         app.run(EditorOpen {
-            thread_id: id,
+            folder: FolderRef::Thread(id),
             editor: editor.id.clone(),
             path: None,
             line: None,

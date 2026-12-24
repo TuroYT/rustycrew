@@ -17,50 +17,82 @@ fn fits(width: f64, height: f64) -> bool {
     width >= INLINE_WIDTH && height >= INLINE_HEIGHT
 }
 
+/// Measures the room of the conversation, whatever the screen.
 #[component]
-pub fn DetailsSlot() -> impl IntoView {
+pub fn DetailsCanvas() -> impl IntoView {
     let frame = expect_context::<Frame>();
-    let app = frame.app;
     let canvas = NodeRef::<html::Div>::new();
-    let inline = RwSignal::new(false);
     on_resize(canvas, move || {
         if let Some(canvas) = canvas.try_get_untracked().flatten() {
             let (width, height) = (canvas.offset_width(), canvas.offset_height());
             let now = fits(width.into(), height.into());
-            if inline.get_untracked() != now {
-                inline.set(now);
+            if frame.details_fit.get_untracked() != now {
+                frame.details_fit.set(now);
             }
         }
     });
-    // In a narrow window it is opened for a moment, not kept.
-    let popped = RwSignal::new(false);
+    view! { <div class="details-canvas" node_ref=canvas aria-hidden="true"></div> }
+}
+
+/// The card of the thread on screen.
+#[component]
+pub fn DetailsSlot() -> impl IntoView {
+    let app = expect_context::<Frame>().app;
     let thread = Memo::new(move |_| match app.router.workspace.get() {
         Route::Thread(id) => app.shell.thread(&id).map(|thread| thread.id),
         _ => None,
     });
+    let kept = Signal::derive(move || app.panels.details(true));
+    let keep = Callback::new(move |shown| {
+        app.panels
+            .update_current(|panel| panel.details = Some(shown));
+    });
+    move || {
+        thread.get().map(|id| {
+            view! { <Floating kept keep><ThreadDetails thread_id=id.clone()/></Floating> }
+        })
+    }
+}
+
+/// The card of a thread that has not started. Whether it shows is not kept.
+#[component]
+pub fn StartDetails(children: ChildrenFn) -> impl IntoView {
+    let kept = expect_context::<Frame>().start_details;
+    view! { <Floating kept keep=Callback::new(move |shown| kept.set(shown)) children/> }
+}
+
+#[component]
+fn Floating(
+    /// Whether the card shows where there is room for it.
+    #[prop(into)]
+    kept: Signal<bool>,
+    keep: Callback<bool>,
+    children: ChildrenFn,
+) -> impl IntoView {
+    let frame = expect_context::<Frame>();
+    let inline = frame.details_fit;
+    // In a narrow window it is opened for a moment, not kept.
+    let popped = RwSignal::new(false);
     let shown = Memo::new(move |_| {
         if inline.get() {
-            app.panels.details(true)
+            kept.get()
         } else {
             popped.get()
         }
     });
     Effect::new(move || {
-        thread.with(|_| ());
         inline.track();
         popped.set(false);
     });
-    app.commands.on("details.toggle", move || {
+    frame.app.commands.on("details.toggle", move || {
         if inline.get_untracked() {
-            let shown = shown.get_untracked();
-            app.panels
-                .update_current(|panel| panel.details = Some(!shown));
+            keep.run(!shown.get_untracked());
         } else {
             popped.update(|popped| *popped = !*popped);
         }
     });
     Effect::new(move || {
-        let state = match (thread.with(Option::is_some) && shown.get(), inline.get()) {
+        let state = match (shown.get(), inline.get()) {
             (false, _) => None,
             (true, true) => Some(Details::Beside),
             (true, false) => Some(Details::Over),
@@ -75,13 +107,12 @@ pub fn DetailsSlot() -> impl IntoView {
         move || popped.set(false),
     );
     view! {
-        <div class="details-canvas" node_ref=canvas aria-hidden="true"></div>
-        {move || thread.get().filter(|_| shown.get()).map(|thread_id| view! {
-            {(!inline.get()).then(|| view! {
+        <Show when=move || shown.get()>
+            <Show when=move || !inline.get()>
                 <div class="details-away" on:pointerdown=move |_| popped.set(false)></div>
-            })}
-            <div class="details-slot"><ThreadDetails thread_id/></div>
-        })}
+            </Show>
+            <div class="details-slot">{children()}</div>
+        </Show>
     }
 }
 

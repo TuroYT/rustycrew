@@ -62,6 +62,18 @@ pub fn message(text: &str, state: MessageState) -> ItemBody {
         attachments: Vec::new(),
         comments: Vec::new(),
         state,
+        fresh: false,
+    }
+}
+
+/// The message that starts a turn, in a new session or not.
+pub fn opening(text: &str, fresh: bool) -> ItemBody {
+    ItemBody::User {
+        text: text.into(),
+        attachments: Vec::new(),
+        comments: Vec::new(),
+        state: MessageState::Sent,
+        fresh,
     }
 }
 
@@ -281,6 +293,7 @@ pub fn queued(id: &str, text: &str, at: Millis) -> QueuedMessage {
         text: text.into(),
         attachments: Vec::new(),
         comments: Vec::new(),
+        fresh: false,
         created_at: at,
     }
 }

@@ -1058,7 +1058,7 @@
   position: relative;
 }
 .archive-search > svg,
-.archive-search > .glyph {
+.archive-search > .icon {
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0.625rem;

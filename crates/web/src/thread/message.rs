@@ -51,6 +51,7 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
             attachments,
             comments,
             state,
+            fresh,
         } = body.get()
         else {
             return None;
@@ -76,6 +77,9 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
             <article class="said" aria-label="You">
                 {steer(state)}
                 {source.is_some().then(|| view! { <p class="said-by">"Sent by RustyCrew"</p> })}
+                {fresh.then(|| view! {
+                    <p class="said-by" data-tip="The agent does not see the messages above">"Fresh session"</p>
+                })}
                 {(!pictures.is_empty()).then(|| view! { <Pictures pictures/> })}
                 {(!files.is_empty()).then(|| view! { <Files files/> })}
                 {has_bubble.then(|| view! {

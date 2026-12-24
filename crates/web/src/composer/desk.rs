@@ -76,6 +76,8 @@ pub struct Desk {
     pub files: RwSignal<Vec<FileEntry>>,
     pub comments: RwSignal<Vec<ReviewComment>>,
     pub send_state: RwSignal<SendState>,
+    /// See `Draft::fresh`.
+    pub fresh: RwSignal<bool>,
     pub agent: Memo<Option<AgentInfo>>,
     pub config: Signal<RunConfig>,
     pub on_config: Callback<RunConfig>,
@@ -108,6 +110,7 @@ impl Desk {
         let files = RwSignal::from(draft.files.clone());
         let comments = RwSignal::from(draft.comments.clone());
         let send_state = RwSignal::from(draft.send.clone());
+        let fresh = RwSignal::from(draft.fresh.clone());
         let config = way.config;
         let agent =
             Memo::new(move |_| app.shell.agent(&config.with(|config| config.agent.clone())));
@@ -160,6 +163,7 @@ impl Desk {
             files,
             comments,
             send_state,
+            fresh,
             agent,
             config,
             on_config: way.on_config,
@@ -283,7 +287,8 @@ impl Desk {
             self.app.prefs.with_untracked(|prefs| prefs.follow_up),
             self.agent
                 .with_untracked(|agent| agent.as_ref().is_some_and(|a| a.capabilities.steer)),
-            input::is_command(&typed),
+            // The running turn has its session: a new one waits, like a command.
+            input::is_command(&typed) || self.fresh.get_untracked(),
         );
         let pending = self
             .draft

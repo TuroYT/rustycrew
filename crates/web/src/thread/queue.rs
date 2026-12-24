@@ -230,6 +230,7 @@ mod tests {
             text: "é".into(),
             attachments: Vec::new(),
             comments: Vec::new(),
+            fresh: false,
             created_at: 0,
         };
         assert_eq!(enclosed(&message), None);

@@ -94,6 +94,7 @@ pub fn Welcome(on_done: Callback<()>) -> impl IntoView {
     let has_agent = Memo::new(move |_| ready.get() > 0);
     view! {
         <main class="welcome" aria-label="Welcome">
+            <crate::connection::Banner/>
             <div class="welcome-page">
                 <h1>
                     {move || headline(ready.get()).0}

@@ -147,8 +147,16 @@ pub fn BranchButton(
     on_create: Option<Callback<String>>,
     #[prop(optional_no_strip)] from_remote: Option<FromRemote>,
     #[prop(into)] disabled: Signal<bool>,
+    /// Looks like a row of the details card, and opens under it.
+    #[prop(optional)]
+    row: bool,
 ) -> impl IntoView {
     let app = use_app();
+    let (class, side) = if row {
+        ("details-row", Side::Below)
+    } else {
+        ("control control-xs", Side::Above)
+    };
     let opener = RwSignal::new(false);
     app.commands.on("composer.branch", move || opener.set(true));
     let label = move || current.get().unwrap_or_else(|| "Select ref".to_owned());
@@ -162,14 +170,15 @@ pub fn BranchButton(
                 Some(name) => format!("Branch: {name}"),
                 None => "Select ref".to_owned(),
             })
-            class="control control-xs strip-branch" side=Side::Above align=Align::End
+            class side align=Align::End
             panel="branches" opener tip disabled
             content=move |close| view! {
                 <Panel project current note on_pick on_create from_remote close/>
             }.into_any()
         >
             <Glyph icon=Icon::GitBranch/>
-            <span class="control-label">{label}</span>
+            <span class=if row { "truncate" } else { "control-label" }>{label}</span>
+            {row.then(|| view! { <span class="details-open"><Glyph icon=Icon::ChevronDown/></span> })}
         </Popover>
     }
 }

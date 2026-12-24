@@ -104,6 +104,11 @@ pub fn restore(
     app.commands.run("composer.focus");
 }
 
+/// The next message of the thread starts a new session of its agent.
+pub fn start_fresh(thread_id: &ThreadId) {
+    Draft::of_thread(thread_id.as_str()).fresh.set(true);
+}
+
 /// Adds text to the message being written in a thread, on a line of its own.
 pub fn append_text(thread_id: &ThreadId, text: &str) {
     Draft::of_thread(thread_id.as_str()).append_text(text);
@@ -413,6 +418,10 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
                     app.router.go(Route::New { project });
                 }
                 AppCommand::Fork => fork(app, &id, &turns),
+                AppCommand::Clear if turns.with_untracked(Vec::is_empty) => {
+                    app.ui.toasts.info("This thread already starts afresh.");
+                }
+                AppCommand::Clear => start_fresh(&id),
                 AppCommand::Plan | AppCommand::Model(_) | AppCommand::UsageLimits => {}
             }
         }
@@ -609,6 +618,7 @@ mod tests {
                 text: text.into(),
                 attachments: Vec::new(),
                 comments,
+                fresh: false,
             },
             delivery: Delivery::Queue,
         }

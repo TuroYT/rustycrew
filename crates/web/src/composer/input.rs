@@ -113,6 +113,8 @@ pub enum AppCommand {
     New,
     /// A new thread holding the conversation so far.
     Fork,
+    /// A new session of the agent, in the same thread.
+    Clear,
     /// Plan first, or not.
     Plan,
     /// Pick a model. `/model name` picks it by name.
@@ -123,9 +125,13 @@ pub enum AppCommand {
 
 impl AppCommand {
     /// The commands in the order the `/` menu lists them: name, what it does.
-    pub const ALL: [(&'static str, &'static str); 5] = [
+    pub const ALL: [(&'static str, &'static str); 6] = [
         ("new", "Start a new thread in this project"),
         ("fork", "Fork from the last response"),
+        (
+            "clear",
+            "Start a fresh session; earlier messages stay visible",
+        ),
         ("plan", "Plan mode for this message"),
         ("model", "Switch response model for this thread"),
         ("usage-limits", "Show what is left of your usage limits"),
@@ -141,6 +147,7 @@ impl AppCommand {
         match (name, argument) {
             ("new", "") => Some(Self::New),
             ("fork", "") => Some(Self::Fork),
+            ("clear", "") => Some(Self::Clear),
             ("plan", "") => Some(Self::Plan),
             ("usage-limits", "") => Some(Self::UsageLimits),
             ("model", "") => Some(Self::Model(None)),
@@ -262,6 +269,7 @@ mod tests {
     fn app_commands_are_whole_messages() {
         assert_eq!(AppCommand::parse("/new"), Some(AppCommand::New));
         assert_eq!(AppCommand::parse("  /fork \n"), Some(AppCommand::Fork));
+        assert_eq!(AppCommand::parse("/clear"), Some(AppCommand::Clear));
         assert_eq!(AppCommand::parse("/plan"), Some(AppCommand::Plan));
         assert_eq!(
             AppCommand::parse("/usage-limits"),

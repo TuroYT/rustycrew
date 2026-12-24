@@ -6,6 +6,7 @@ use super::search::Search;
 use crate::panel::nested;
 use crate::panel::tree::{TreeActions, TreeView};
 use crate::panel::{Surface, copy_path};
+use crate::thread::editor;
 use crate::ui::{Glyph, Icon, IconButton, MenuEntry, Size};
 use leptos::html;
 use leptos::prelude::*;
@@ -46,6 +47,11 @@ fn menu(folders: Folders, path: &str, is_folder: bool) -> Vec<MenuEntry> {
         );
     }
     entries.push(copy_path(app, path));
+    entries.extend(
+        folders
+            .thread_id
+            .with_value(|id| editor::reveal(app, id, path)),
+    );
     let text = mention(path);
     let copied = text.trim_end().to_owned();
     entries.push(

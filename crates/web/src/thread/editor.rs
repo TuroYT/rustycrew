@@ -1,11 +1,11 @@
 //! Opens the workspace and its files in the editors of the computer the server runs on.
 
 use crate::app::App;
-use crate::ui::{Brand, Glyph, Icon, Logo};
+use crate::ui::{Brand, Glyph, Icon, Logo, MenuEntry};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{EditorOpen, EditorsList};
-use rustycrew_proto::{Editor, ThreadId};
+use rustycrew_proto::{Editor, FolderRef, ThreadId};
 
 /// The mark of an editor, or a plain one for those without.
 pub fn mark(id: &str) -> AnyView {
@@ -71,16 +71,26 @@ pub fn chosen(app: App) -> Option<Editor> {
     editors(app).with(|editors| preferred(editors, wanted.as_deref()))
 }
 
-/// Opens a file, or the whole workspace without one.
-pub fn open(
-    app: App,
-    thread_id: &ThreadId,
-    editor: &Editor,
-    path: Option<&str>,
-    line: Option<u32>,
-) {
+/// The id of the file manager among the editors.
+pub const FILE_MANAGER: &str = "file-manager";
+
+/// Shows a file in its folder on the disk. `None` when that cannot be done from here.
+pub fn reveal(app: App, thread_id: &ThreadId, path: &str) -> Option<MenuEntry> {
+    let found = editors(app).with_untracked(|editors| {
+        let found = editors.iter().find(|editor| editor.id == FILE_MANAGER);
+        found.cloned()
+    })?;
+    let folder = FolderRef::Thread(thread_id.clone());
+    let path = path.to_owned();
+    let run = move || open(app, folder.clone(), &found, Some(&path), None);
+    let entry = MenuEntry::item("Reveal in file manager", run).icon(Icon::FolderOpen);
+    Some(entry.into())
+}
+
+/// Opens a file, or the whole folder without one.
+pub fn open(app: App, folder: FolderRef, editor: &Editor, path: Option<&str>, line: Option<u32>) {
     app.run(EditorOpen {
-        thread_id: thread_id.clone(),
+        folder,
         editor: editor.id.clone(),
         path: path.map(str::to_owned),
         line,

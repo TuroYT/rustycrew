@@ -98,10 +98,6 @@
   --search-match-foreground: light-dark(#21180a, #f5f5f5);
   --search-match-active: #eea52b;
   --search-match-active-foreground: #21180a;
-  --citation: light-dark(
-    color-mix(in srgb, var(--primary) 45%, transparent),
-    oklch(from var(--primary) min(l, 0.62) c h / 0.8)
-  );
   --command-selected: color-mix(in srgb, var(--foreground) 6%, transparent);
   --command-highlight: color-mix(in srgb, var(--foreground) 9%, transparent);
   --chosen: color-mix(in srgb, var(--foreground) 8%, transparent);
@@ -120,7 +116,6 @@
   --side-secondary-label: light-dark(#71717b, #8f8f8f);
   --side-border: light-dark(#e4e4e7, #ffffff14);
   --side-input: light-dark(#d4d4d8, #ffffff2e);
-  --side-control-surface: light-dark(#f4f4f5, #0a0a0a);
   --side-row-hover: light-dark(#fcfcfc, #f1f3f714);
   --side-row-active: light-dark(#ffffff, #f1f3f71c);
   --side-row-selected: light-dark(#ffffff, #f1f3f712);
@@ -157,7 +152,6 @@
   --radius-lg: 0.5rem; /* Controls and menus */
   --radius-xl: 0.75rem;
   --radius-2xl: 1rem; /* Dialogs and cards */
-  --radius-3xl: 1.25rem;
 
   /* Sizes that depend on the width of the window: see the media query below. */
   --control-height: 2.25rem;
@@ -324,7 +318,6 @@
     var(--foreground) var(--contrast-line-boost)
   );
   --field: light-dark(var(--background), color-mix(in srgb, var(--input) 32%, transparent));
-  --sidebar-control-surface: var(--side-control-surface);
   --sidebar-row-hover: var(--side-row-hover);
   --sidebar-row-active: var(--side-row-active);
   --sidebar-row-selected: var(--side-row-selected);

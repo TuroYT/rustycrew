@@ -11,7 +11,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::GitSwitch;
 use rustycrew_proto::{
-    Branch as GitBranch, CheckState, Editor, Project, PullRequest, Thread, ThreadId, WorkspaceKind,
+    Branch as GitBranch, CheckState, Editor, FolderRef, Project, PullRequest, Thread, ThreadId,
+    WorkspaceKind,
 };
 
 fn thread_of(app: App, id: StoredValue<ThreadId>) -> Memo<Option<Thread>> {
@@ -71,11 +72,11 @@ fn Split(
 }
 
 #[component]
-pub fn OpenIn(id: StoredValue<ThreadId>) -> impl IntoView {
+pub fn OpenIn(folder: Signal<FolderRef>) -> impl IntoView {
     let app = use_app();
     let chosen = Memo::new(move |_| editor::chosen(app));
     let open = move |editor: &Editor| {
-        id.with_value(|id| editor::open(app, id, editor, None, None));
+        editor::open(app, folder.get_untracked(), editor, None, None);
     };
     let entries = move || {
         let chosen = chosen.get_untracked().map(|editor| editor.id);
@@ -107,12 +108,8 @@ pub fn OpenIn(id: StoredValue<ThreadId>) -> impl IntoView {
 }
 
 #[component]
-pub fn Scripts(id: StoredValue<ThreadId>) -> impl IntoView {
+pub fn Scripts(project: Memo<Option<Project>>) -> impl IntoView {
     let app = use_app();
-    let project = Memo::new(move |_| -> Option<Project> {
-        let thread = id.with_value(|id| app.shell.thread(id))?;
-        app.shell.project(&thread.project_id)
-    });
     let edit = move || app.router.go(Route::Settings(Section::Projects));
     let can_run = move || app.shell.full_access();
     move || {
@@ -202,13 +199,11 @@ pub fn Branch(id: StoredValue<ThreadId>) -> impl IntoView {
     };
     view! {
         <Show when=move || branch.with(Option::is_some)>
-            <div class="details-branch">
-                <BranchButton
-                    project current=branch disabled=is_locked from_remote=None
-                    on_pick=Callback::new(move |branch: GitBranch| switch(branch.name, false))
-                    on_create=Some(Callback::new(move |name: String| switch(name, true)))
-                />
-            </div>
+            <BranchButton
+                project current=branch disabled=is_locked from_remote=None row=true
+                on_pick=Callback::new(move |branch: GitBranch| switch(branch.name, false))
+                on_create=Some(Callback::new(move |name: String| switch(name, true)))
+            />
         </Show>
         {move || request.get().map(|request| request_row(app, request))}
     }

@@ -4,6 +4,7 @@
 
 mod lineage;
 mod meters;
+mod setup;
 mod workspace;
 
 use crate::app::{App, use_app};
@@ -14,7 +15,8 @@ use leptos::html;
 use leptos::prelude::*;
 use lineage::{Automations, Lineage};
 use meters::{Context, Tasks, Usage};
-use rustycrew_proto::ThreadId;
+use rustycrew_proto::{FolderRef, ThreadId};
+pub use setup::SetupDetails;
 use wasm_bindgen::JsCast;
 use workspace::{Branch, OpenIn, Scripts, Workspace};
 
@@ -160,8 +162,16 @@ fn Block(
     let thread_id = move || id.get_value();
     let content = match item {
         DetailsItem::Workspace => view! { <Workspace id/> }.into_any(),
-        DetailsItem::OpenIn => view! { <OpenIn id/> }.into_any(),
-        DetailsItem::Scripts => view! { <Scripts id/> }.into_any(),
+        DetailsItem::OpenIn => {
+            view! { <OpenIn folder=Signal::stored(FolderRef::Thread(thread_id()))/> }.into_any()
+        }
+        DetailsItem::Scripts => {
+            let project = Memo::new(move |_| {
+                let thread = id.with_value(|id| app.shell.thread(id))?;
+                app.shell.project(&thread.project_id)
+            });
+            view! { <Scripts project/> }.into_any()
+        }
         DetailsItem::Branch => view! { <Branch id/> }.into_any(),
         DetailsItem::GitActions => view! { <GitActions thread_id=thread_id()/> }.into_any(),
         DetailsItem::Changes => view! { <ChangesRow thread_id=thread_id()/> }.into_any(),

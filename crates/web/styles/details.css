@@ -97,10 +97,10 @@ div.details-row {
 button.details-row {
   transition: scale 0.1s;
 }
-button.details-row:hover:not([aria-disabled]) {
+button.details-row:hover:not([aria-disabled], :disabled) {
   background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.08));
 }
-button.details-row:active:not([aria-disabled]) {
+button.details-row:active:not([aria-disabled], :disabled) {
   scale: 0.97;
 }
 .details-end {
@@ -113,6 +113,13 @@ button.details-row:active:not([aria-disabled]) {
   font-size: var(--text-2xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+}
+/* Opens a list, at the place of the button of a split row. */
+.details-open {
+  flex: none;
+  display: inline-flex;
+  margin-inline: auto -0.125rem;
+  color: var(--icon-muted);
 }
 .details-end.needs-you {
   color: var(--warning-foreground);
@@ -174,27 +181,6 @@ button.details-row:active:not([aria-disabled]) {
   opacity: 1;
 }
 
-/* The button of the composer, as a row. */
-.details-branch .strip-branch {
-  display: flex;
-  justify-content: flex-start;
-  gap: 0.625rem;
-  width: 100%;
-  max-width: none;
-  height: 2rem;
-  padding-inline: 0.625rem;
-  border-radius: var(--radius-lg);
-  color: color-mix(in srgb, var(--foreground) 80%, transparent);
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-.details-branch .strip-branch > .icon {
-  --icon: 1rem;
-  color: var(--icon-muted);
-}
-.details-branch .strip-branch:hover:not(:disabled) {
-  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.08));
-}
 .details-request {
   height: auto;
   min-height: 2rem;

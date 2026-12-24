@@ -266,6 +266,7 @@ mod tests {
                     excerpt: "```\n".into(),
                     text: "why".into(),
                 }],
+                fresh: false,
                 state: MessageState::Sent,
             },
             ItemBody::Reasoning {

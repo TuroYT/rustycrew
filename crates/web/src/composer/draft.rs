@@ -159,6 +159,8 @@ pub struct Draft {
     pub comments: ArcRwSignal<Vec<ReviewComment>>,
     pub send: ArcRwSignal<SendState>,
     pub choices: ArcRwSignal<Choices>,
+    /// The next message starts a new session of the agent. Not kept when the page closes.
+    pub fresh: ArcRwSignal<bool>,
     /// Set while the field holds a queued message instead of the draft.
     pub editing: ArcRwSignal<Option<QueuedEdit>>,
     inner: Rc<Inner>,
@@ -212,6 +214,7 @@ impl Draft {
             comments: ArcRwSignal::new(saved.comments),
             send: ArcRwSignal::new(SendState::Idle),
             choices: ArcRwSignal::new(saved.choices),
+            fresh: ArcRwSignal::new(false),
             editing: ArcRwSignal::new(None),
             inner: Rc::new(Inner {
                 storage_key,
@@ -298,6 +301,7 @@ impl Draft {
                     .collect()
             }),
             comments: self.comments.get_untracked(),
+            fresh: self.fresh.get_untracked(),
         }
     }
 
@@ -363,6 +367,9 @@ impl Draft {
             })
             .unwrap_or_default();
         gone.iter().for_each(super::upload::release);
+        if sent.message.fresh {
+            self.fresh.set(false);
+        }
         self.send.set(SendState::Idle);
         self.save_now();
     }

@@ -4,6 +4,7 @@ use super::body::{Hunks, Look};
 use super::model::FileModel;
 use super::{Changes, Counts};
 use crate::panel::{Path, Surface, copy_path};
+use crate::thread::editor;
 use crate::ui::{Choice, Glyph, Icon, IconButton, InlineButton, Kind, MenuEntry, Question, Size};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::GitDiscard;
@@ -166,6 +167,13 @@ pub fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
         );
     }
     entries.push(copy_path(app, &file.path));
+    if can_open(changes, file) {
+        entries.extend(
+            changes
+                .thread_id
+                .with_value(|id| editor::reveal(app, id, &file.path)),
+        );
+    }
     let path = file.path.clone();
     entries.push(
         MenuEntry::item("Add to chat", move || {

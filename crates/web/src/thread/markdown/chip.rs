@@ -7,7 +7,7 @@ use crate::panel::{FileIcon, Surface};
 use crate::thread::editor;
 use crate::ui::{Icon, MenuEntry, copy};
 use leptos::prelude::*;
-use rustycrew_proto::{DiffScope, ThreadId};
+use rustycrew_proto::{DiffScope, FolderRef, ThreadId};
 
 /// Names that say too little without their folder.
 const COMMON: [&str; 14] = [
@@ -67,7 +67,8 @@ pub fn file_chip(
             return show();
         };
         file.with_value(|(file, thread, _)| {
-            editor::open(app, thread, &editor, Some(&file.path), file.line);
+            let folder = FolderRef::Thread(thread.clone());
+            editor::open(app, folder, &editor, Some(&file.path), file.line);
         });
     };
     let open = move |event: web_sys::MouseEvent| {
@@ -92,10 +93,14 @@ pub fn file_chip(
                 .icon(Icon::FileDiff)
                 .into(),
         ];
-        if let Some(editor) = untrack(|| editor::chosen(app)) {
+        let chosen = untrack(|| editor::chosen(app));
+        // The file manager has its own words, below.
+        if let Some(editor) = chosen.filter(|editor| editor.id != editor::FILE_MANAGER) {
             let label = format!("Open in {}", editor.name);
             entries.push(MenuEntry::item(label, edit).icon(Icon::ExternalLink).into());
         }
+        entries
+            .extend(file.with_value(|(file, thread, _)| editor::reveal(app, thread, &file.path)));
         entries.extend([
             MenuEntry::Separator,
             MenuEntry::item("Copy relative path", move || {

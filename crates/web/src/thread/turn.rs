@@ -293,8 +293,12 @@ fn revert(chat: Chat, turn_id: TurnId, restore_files: bool) {
                     text,
                     attachments,
                     comments,
+                    fresh,
                 }) = message
                 {
+                    if fresh {
+                        crate::composer::start_fresh(&id);
+                    }
                     crate::composer::restore(app, &id, &text, attachments, comments);
                 }
             }
@@ -422,6 +426,7 @@ fn send_again(chat: &Chat, message: Said, busy: RwSignal<bool>) {
             text: message.text,
             attachments: message.attachments.into_iter().map(|f| f.id).collect(),
             comments: message.comments,
+            fresh: message.fresh,
         },
         delivery: Delivery::Queue,
     });
@@ -439,6 +444,7 @@ struct Said {
     text: String,
     attachments: Vec<Attachment>,
     comments: Vec<ReviewComment>,
+    fresh: bool,
 }
 
 /// The message that started a turn.
@@ -451,11 +457,13 @@ fn first_message(chat: &Chat, turn: &TurnId) -> Option<Said> {
                     text,
                     attachments,
                     comments,
+                    fresh,
                     ..
                 } => Some(Said {
                     text,
                     attachments,
                     comments,
+                    fresh,
                 }),
                 _ => None,
             })

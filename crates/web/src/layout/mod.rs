@@ -13,7 +13,7 @@ mod panel;
 mod sidebar;
 pub mod titlebar;
 
-pub use details::DetailsToggle;
+pub use details::{DetailsToggle, StartDetails};
 pub use header::{Crumb, WorkspaceHeader};
 pub use modal::RouteModal;
 
@@ -39,6 +39,10 @@ struct Frame {
     window: RwSignal<f64>,
     /// How the thread details card is shown, if it is.
     details: RwSignal<Option<details::Details>>,
+    /// Whether the card has its place beside the conversation.
+    details_fit: RwSignal<bool>,
+    /// Whether the card shows on the start screen.
+    start_details: RwSignal<bool>,
 }
 
 impl Frame {
@@ -56,6 +60,8 @@ impl Frame {
             narrow: media(NARROW),
             window: size,
             details: RwSignal::new(None),
+            details_fit: RwSignal::new(false),
+            start_details: RwSignal::new(true),
         }
     }
 
@@ -190,6 +196,7 @@ pub fn Layout() -> impl IntoView {
                     inert=move || frame.panel_shown() && frame.panel_is_sheet()
                 >
                     <Banner/>
+                    <details::DetailsCanvas/>
                     <Screen/>
                     <details::DetailsSlot/>
                     <drawer::Drawer/>

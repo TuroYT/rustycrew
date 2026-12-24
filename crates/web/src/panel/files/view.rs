@@ -17,7 +17,7 @@ use crate::thread::editor;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Icon, IconButton, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_proto::FileContent;
+use rustycrew_proto::{FileContent, FolderRef};
 use std::sync::Arc;
 
 /// How the content is shown.
@@ -183,8 +183,9 @@ fn Actions(
         let found = untrack(|| editor::chosen(app));
         if let Some(found) = found {
             let id = file.thread_id.get_value();
-            file.path
-                .with_value(|path| editor::open(app, &id, &found, Some(path), line));
+            file.path.with_value(|path| {
+                editor::open(app, FolderRef::Thread(id), &found, Some(path), line)
+            });
         }
     };
     let save_copy = move |_| {
@@ -371,8 +372,12 @@ fn Picture(file: File, source: Signal<String>) -> impl IntoView {
     };
     let name = file.path.with_value(|path| name(path).to_owned());
     let on_menu = move |event: web_sys::MouseEvent| {
-        let entry = file.path.with_value(|path| copy_path(file.app, path));
-        file.app.ui.context_menu(&event, vec![entry]);
+        let mut entries = vec![file.path.with_value(|path| copy_path(file.app, path))];
+        entries.extend(file.thread_id.with_value(|id| {
+            file.path
+                .with_value(|path| editor::reveal(file.app, id, path))
+        }));
+        file.app.ui.context_menu(&event, entries);
     };
     view! {
         <figure class="files-image" on:contextmenu=on_menu>

@@ -58,7 +58,7 @@ impl Demo {
         thread.workspace.kind = call.workspace;
         self.start_thread(thread.clone(), Vec::new(), Vec::new());
         if !text.is_empty() {
-            self.reply_to(&thread.id, text);
+            self.reply_to(&thread.id, views::user(text));
         }
         self.thread(&thread.id).unwrap_or(thread)
     }
@@ -80,7 +80,7 @@ impl Demo {
         if !known && id.as_str() == threads::STREAMING {
             self.after(
                 LATENCY * 4,
-                |demo, id| demo.reply_to(&id, "Go on with the fix."),
+                |demo, id| demo.reply_to(&id, views::user("Go on with the fix.")),
                 id,
             );
         }
@@ -173,7 +173,7 @@ impl Demo {
         let thread = self.thread(id)?;
         self.open_view(&thread);
         match self.running_turn(id) {
-            None => self.reply_to(id, &message.text),
+            None => self.reply_to(id, views::opening(&message.text, message.fresh)),
             Some(turn) if delivery == Delivery::Steer => {
                 let body = views::message(&message.text, MessageState::Read);
                 self.add_row(id, &turn.id, body);
@@ -181,6 +181,7 @@ impl Demo {
             Some(_) => {
                 let queued = QueuedMessage {
                     comments: message.comments,
+                    fresh: message.fresh,
                     ..views::queued(&self.unique("queued"), &message.text, now())
                 };
                 return self.edit_queue(id, |queue| {
@@ -236,11 +237,11 @@ impl Demo {
         };
         let queue = rest.to_vec();
         self.change(id, ThreadChange::Queue { queue });
-        self.reply_to(id, &next.text);
+        self.reply_to(id, views::opening(&next.text, next.fresh));
     }
 
     /// Starts a turn that writes [`views::PROSE`] word by word.
-    fn reply_to(self: &Rc<Self>, id: &ThreadId, text: &str) {
+    fn reply_to(self: &Rc<Self>, id: &ThreadId, said: ItemBody) {
         let now = now();
         let next = self
             .views
@@ -260,7 +261,7 @@ impl Demo {
             thread.last_user_message_at = Some(now);
         });
         self.change(id, ThreadChange::Turn { turn });
-        self.add_row(id, &turn_id, views::user(text));
+        self.add_row(id, &turn_id, said);
         self.speak(id, turn_id);
     }
 

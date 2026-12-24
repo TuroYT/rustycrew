@@ -1,6 +1,7 @@
 //! The window that settings and usage open in, over the thread, which stays as it was.
 
 use super::Frame;
+use crate::connection::Banner;
 use crate::ui::{Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
@@ -64,6 +65,7 @@ pub fn RouteModal(
                     />
                 </div>
                 {children()}
+                <Banner/>
             </section>
         </div>
     }

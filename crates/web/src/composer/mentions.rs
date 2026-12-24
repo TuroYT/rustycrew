@@ -128,6 +128,7 @@ pub fn slash_entries(
         let command = match name {
             "new" if in_thread => AppCommand::New,
             "fork" if in_thread => AppCommand::Fork,
+            "clear" if in_thread => AppCommand::Clear,
             "plan" => AppCommand::Plan,
             "model" => AppCommand::Model(None),
             "usage-limits" => AppCommand::UsageLimits,
@@ -136,6 +137,7 @@ pub fn slash_entries(
         let icon = match command {
             AppCommand::New => Icon::SquarePen,
             AppCommand::Fork => Icon::GitFork,
+            AppCommand::Clear => Icon::Eraser,
             AppCommand::Plan => Icon::ListTodo,
             AppCommand::Model(_) => Icon::Bot,
             AppCommand::UsageLimits => Icon::Gauge,
@@ -558,6 +560,7 @@ mod tests {
             [
                 "/new",
                 "/fork",
+                "/clear",
                 "/plan",
                 "/model",
                 "/usage-limits",
@@ -567,9 +570,9 @@ mod tests {
                 "/skill:tidy"
             ]
         );
-        assert_eq!(all[6].detail, "<pr>");
-        assert_eq!(all[7].detail, "Run provider command");
-        assert_eq!(all[8].badge, Some((Icon::Folder, "Project".into())));
+        assert_eq!(all[7].detail, "<pr>");
+        assert_eq!(all[8].detail, "Run provider command");
+        assert_eq!(all[9].badge, Some((Icon::Folder, "Project".into())));
         // In the middle of a message an agent does not read its commands.
         let later = slash_entries("", Some(&claude), &skills, true, false);
         assert_eq!(
@@ -577,6 +580,7 @@ mod tests {
             [
                 "/new",
                 "/fork",
+                "/clear",
                 "/plan",
                 "/model",
                 "/usage-limits",
@@ -633,10 +637,10 @@ mod tests {
         // After the slash, so one more than in `compact`.
         assert_eq!(names(&find("com"))[0], "/compact");
         assert_eq!(find("com")[0].name_marks, [1, 2, 3]);
-        let other = find("frob");
+        let other = find("frobn");
         assert_eq!(names(&other), ["/zap"]);
         assert!(other[0].name_marks.is_empty());
-        assert_eq!(other[0].detail_marks, [0, 1, 2, 3]);
+        assert_eq!(other[0].detail_marks, [0, 1, 2, 3, 4]);
         assert!(find("zzzz").is_empty());
         // The prefix of a skill is no part of its name.
         let skills = [skill("été", SkillSource::System)];
