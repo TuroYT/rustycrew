@@ -75,18 +75,6 @@ pub fn forget(id: &ThreadId, field: &Field) {
     DRAFTS.with(|drafts| drafts.kept.borrow_mut().remove(&key));
 }
 
-/// Edited files of a thread, for the marks in the tree.
-pub fn files(id: &ThreadId) -> Vec<String> {
-    DRAFTS.with(|drafts| {
-        let kept = drafts.kept.borrow();
-        let paths = kept.keys().filter_map(|(thread, field)| match field {
-            Field::File(path) if thread == id => Some(path.clone()),
-            _ => None,
-        });
-        paths.collect()
-    })
-}
-
 /// Closing the page would lose edited files. Messages are cheap to type again.
 fn losing_files() -> bool {
     DRAFTS.with(|drafts| {
@@ -131,7 +119,6 @@ mod tests {
         assert_eq!(text(&a, &Field::CommitMessage), "fix: é");
         assert_eq!(text(&b, &Field::CommitMessage), "");
         assert_eq!(get(&b, &Field::File("src/a".into())), Some(draft));
-        assert_eq!((files(&a).len(), files(&b)), (0, vec!["src/a".to_owned()]));
 
         set_text(&a, Field::CommitMessage, String::new());
         assert_eq!(get(&a, &Field::CommitMessage), None);

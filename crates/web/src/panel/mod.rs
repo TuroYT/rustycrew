@@ -4,15 +4,18 @@ mod code;
 pub mod diff;
 mod drafts;
 mod drag;
+mod explorer;
 mod file_icon;
 pub mod files;
-mod find;
+pub mod find;
 pub mod git;
 mod lazy;
+mod nested;
 mod notes;
 mod state;
 pub mod tabs;
 pub mod terminal;
+mod tree;
 
 pub use file_icon::FileIcon;
 pub use state::{Panels, Surface, Tab, ThreadPanel};
@@ -34,6 +37,13 @@ pub fn open(app: App, surface: Surface) {
     aim(app, &thread_id, &surface);
     app.panels
         .update(&thread_id, |panel| panel.show(surface, true));
+}
+
+/// Like [`open`], in a tab that stays when the next file is looked at.
+fn open_to_stay(app: App, thread_id: &ThreadId, surface: Surface) {
+    aim(app, thread_id, &surface);
+    app.panels
+        .update(thread_id, |panel| panel.show(surface, false));
 }
 
 /// Closes a surface when it shows, else opens it.
@@ -110,8 +120,10 @@ impl Latest {
 }
 
 /// Changes whenever files of the workspace probably did: a turn ended or was measured,
-/// the page was shown again, the connection came back. Zero while disconnected.
+/// git was used here, the page was shown again, the connection came back. Zero while
+/// disconnected.
 fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
+    let id = thread_id.clone();
     let turns = RwSignal::from(app.open.open(thread_id).turns);
     let shown = RwSignal::new(0u64);
     let listener = window_event_listener(leptos::ev::visibilitychange, move |_| {
@@ -139,6 +151,7 @@ fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
     Memo::new(move |_| {
         settled.with(|_| ());
         shown.track();
+        git::uses(&id);
         if !live.get() {
             return 0;
         }
@@ -158,11 +171,28 @@ fn split_path(path: &str) -> (&str, &str) {
 fn Path(#[prop(into)] path: String) -> impl IntoView {
     let (folder, name) = split_path(&path);
     view! {
-        <span class="path mono">
-            <span class="path-folder">{folder.to_owned()}</span>
+        <span class="path">
+            <span class="path-folder"><bdi>{folder.to_owned()}</bdi></span>
             <span class="path-name">{name.to_owned()}</span>
         </span>
     }
+}
+
+/// Calls `f` at each frame until it returns true, or `frames` have passed.
+fn once_there(frames: u32, f: impl Fn() -> bool + 'static) {
+    request_animation_frame(move || {
+        if frames > 0 && !f() {
+            once_there(frames - 1, f);
+        }
+    });
+}
+
+/// Scrolls an element to the middle of what holds it.
+fn to_center(element: &web_sys::Element) {
+    let options = web_sys::ScrollIntoViewOptions::new();
+    options.set_block(web_sys::ScrollLogicalPosition::Center);
+    options.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+    element.scroll_into_view_with_scroll_into_view_options(&options);
 }
 
 /// The fence of a block of code that holds `text`: longer than any inside.

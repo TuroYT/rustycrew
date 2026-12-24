@@ -652,15 +652,20 @@ fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
 #[component]
 pub fn PanelBody(thread_id: ThreadId) -> impl IntoView {
     let app = use_app();
-    // Another line of the same file is the same view: `App::review` tells it where to go.
+    // Files share one view, and `App::review` tells it and the diff where to go.
     let shown = Memo::new_with_compare(
         move |_| {
             app.panels
                 .read(|panel| panel.active().map(|tab| tab.surface.clone()))
         },
         |a, b| {
-            let id = |surface: Option<&Option<Surface>>| surface.cloned().flatten().map(|s| s.id());
-            a.is_none() || id(a) != id(b)
+            let view = |surface: Option<&Option<Surface>>| {
+                surface.cloned().flatten().map(|surface| match surface {
+                    Surface::File { .. } => Surface::Files.id(),
+                    surface => surface.id(),
+                })
+            };
+            a.is_none() || view(a) != view(b)
         },
     );
     move || {
@@ -668,13 +673,12 @@ pub fn PanelBody(thread_id: ThreadId) -> impl IntoView {
         match shown.get() {
             None => view! { <Launcher/> }.into_any(),
             Some(Surface::Diff { .. }) => view! { <super::diff::DiffPanel thread_id/> }.into_any(),
-            Some(surface @ (Surface::Files | Surface::File { .. })) => {
-                super::aim(app, &thread_id, &surface);
+            Some(Surface::Files | Surface::File { .. }) => {
                 view! { <super::files::FilesPanel thread_id/> }.into_any()
             }
             Some(Surface::Terminal(id)) => view! { <TerminalSurface id/> }.into_any(),
-            Some(Surface::PullRequest(_)) => {
-                view! { <super::git::PullRequestPanel thread_id/> }.into_any()
+            Some(Surface::PullRequest(number)) => {
+                view! { <super::git::PullRequestPanel thread_id number/> }.into_any()
             }
         }
     }

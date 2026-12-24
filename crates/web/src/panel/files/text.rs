@@ -44,6 +44,62 @@ pub fn indent(text: &str) -> &'static str {
     }
 }
 
+/// What to put in place of the lines a selection touches, to indent them all: where they
+/// start and end, and their new text. Nothing when it stays inside a line. Offsets are in
+/// bytes.
+pub fn indent_lines(
+    text: &str,
+    from: usize,
+    to: usize,
+    unit: &str,
+) -> Option<(usize, usize, String)> {
+    if !text.get(from..to)?.contains('\n') {
+        return None;
+    }
+    let start = text[..from].rfind('\n').map_or(0, |at| at + 1);
+    // A selection that ends before the first letter of a line leaves that line out.
+    let last = if text[..to].ends_with('\n') {
+        to - 1
+    } else {
+        to
+    };
+    let end = text[last..].find('\n').map_or(text.len(), |at| last + at);
+    let lines = text[start..end].split('\n').map(|line| {
+        if line.is_empty() {
+            String::new()
+        } else {
+            format!("{unit}{line}")
+        }
+    });
+    Some((start, end, lines.collect::<Vec<_>>().join("\n")))
+}
+
+/// The spaces and tabs the line at `at` starts with, up to there.
+pub fn margin(text: &str, at: usize) -> &str {
+    let Some(before) = text.get(..at) else {
+        return "";
+    };
+    let line = &before[before.rfind('\n').map_or(0, |at| at + 1)..];
+    &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
+}
+
+/// Text fields count in UTF-16 units: the same place in bytes.
+pub fn from_utf16(text: &str, units: usize) -> usize {
+    let mut left = units;
+    for (at, letter) in text.char_indices() {
+        if left < letter.len_utf16() {
+            return at;
+        }
+        left -= letter.len_utf16();
+    }
+    text.len()
+}
+
+pub fn to_utf16(text: &str, bytes: usize) -> usize {
+    text.get(..bytes)
+        .map_or(0, |text| text.encode_utf16().count())
+}
+
 /// `src/a.rs:12` is a query with a line, `:12` a line of the open file.
 pub fn query(typed: &str) -> (&str, Option<u32>) {
     let typed = typed.trim();
@@ -77,12 +133,16 @@ pub fn size(bytes: u64) -> String {
 pub enum Preview {
     Markdown,
     Svg,
+    /// Values between these letters.
+    Table(char),
 }
 
 pub fn preview(path: &str) -> Option<Preview> {
-    match super::super::code::language(path).as_str() {
+    match crate::panel::code::language(path).as_str() {
         "md" | "markdown" | "mdx" => Some(Preview::Markdown),
         "svg" => Some(Preview::Svg),
+        "csv" => Some(Preview::Table(',')),
+        "tsv" => Some(Preview::Table('\t')),
         _ => None,
     }
 }
@@ -136,6 +196,47 @@ mod tests {
         assert_eq!(preview("docs/README.MD"), Some(Preview::Markdown));
         assert_eq!(preview("a.svg"), Some(Preview::Svg));
         assert_eq!(preview("md"), Some(Preview::Markdown));
+        assert_eq!(preview("a.csv"), Some(Preview::Table(',')));
+        assert_eq!(preview("a.TSV"), Some(Preview::Table('\t')));
         assert_eq!(preview("a.rs"), None);
+    }
+
+    #[test]
+    fn tab_indents_every_line_of_a_selection() {
+        let text = "a\n\né\nb";
+        let whole = Some((0, 5, "  a\n\n  é".to_owned()));
+        assert_eq!(indent_lines(text, 0, 5, "  "), whole);
+        // Ends at the start of `b`, which stays.
+        assert_eq!(indent_lines(text, 0, 6, "  "), whole);
+        assert_eq!(indent_lines(text, 6, 7, "  "), None);
+        assert_eq!(indent_lines(text, 3, 3, "  "), None);
+        assert_eq!(indent_lines(text, 0, 99, "  "), None);
+        assert_eq!(indent_lines("", 0, 0, "  "), None);
+        assert_eq!(
+            indent_lines("a\nb", 1, 3, "\t"),
+            Some((0, 3, "\ta\n\tb".into()))
+        );
+    }
+
+    #[test]
+    fn a_new_line_starts_where_the_last_one_did() {
+        assert_eq!(margin("  \tab", 4), "  \t");
+        assert_eq!(margin("a\n    b", 4), "  ");
+        assert_eq!(margin("a", 1), "");
+        assert_eq!(margin("é", 1), "");
+        assert_eq!(margin("", 0), "");
+    }
+
+    #[test]
+    fn places_convert_between_bytes_and_utf16() {
+        let text = "é🦀a";
+        for (units, bytes) in [(0, 0), (1, 2), (3, 6), (4, 7)] {
+            assert_eq!(from_utf16(text, units), bytes);
+            assert_eq!(to_utf16(text, bytes), units);
+        }
+        // Inside the crab, and past the end.
+        assert_eq!(from_utf16(text, 2), 2);
+        assert_eq!(from_utf16(text, 99), 7);
+        assert_eq!(to_utf16(text, 3), 0);
     }
 }
