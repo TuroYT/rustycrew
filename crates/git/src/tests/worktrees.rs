@@ -82,7 +82,14 @@ async fn removal_protects_work() {
 
     git(&path, ["checkout", "-q", "--detach"]);
     git(&path, ["commit", "-q", "--allow-empty", "-m", "lost"]);
-    assert!(refused(repo.worktree_remove(&path, false).await).contains("on no branch"));
+    for force in [false, true] {
+        assert!(refused(repo.worktree_remove(&path, force).await).contains("on no branch"));
+    }
+    assert!(path.join("a.txt").exists());
+    // The commit is known even when its folder is gone.
+    fs::rename(&path, sandbox.outside("moved")).unwrap();
+    assert!(refused(repo.worktree_remove(&path, true).await).contains("on no branch"));
+    fs::rename(sandbox.outside("moved"), &path).unwrap();
     git(&path, ["branch", "saved"]);
     git(&sandbox.path, ["worktree", "lock", path.to_str().unwrap()]);
     assert!(refused(repo.worktree_remove(&path, true).await).contains("locked"));
@@ -96,6 +103,77 @@ async fn removal_protects_work() {
     add("three").await;
     fs::remove_dir_all(&path).unwrap();
     repo.worktree_remove(&path, false).await.unwrap();
+    assert_eq!(sandbox.git(["worktree", "list"]).lines().count(), 1);
+}
+
+#[tokio::test]
+async fn commits_of_a_stopped_rebase_are_protected() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let path = sandbox.outside("w");
+    repo.worktree_add(&path, "x", "main").await.unwrap();
+    let commit = |dir: &Path, file: &str, text: &str| {
+        fs::write(dir.join(file), text).unwrap();
+        git(dir, ["add", "-A"]);
+        git(dir, ["commit", "-qm", file]);
+    };
+    commit(&path, "first", "x");
+    commit(&path, "a.txt", "x");
+    commit(&sandbox.path, "a.txt", "y");
+    assert!(!try_git(&path, ["rebase", "-q", "main"]).0, "stops");
+    assert!(refused(repo.worktree_remove(&path, true).await).contains("on no branch"));
+    // Without a commit of its own, there is nothing to lose but uncommitted changes.
+    git(&path, ["rebase", "--abort"]);
+    git(&path, ["checkout", "-q", "--detach", "main"]);
+    fs::write(path.join("a.txt"), "z").unwrap();
+    repo.worktree_remove(&path, true).await.unwrap();
+    assert!(!path.exists());
+}
+
+/// A folder that cannot be written to stands for a program that still fills it: git gives up
+/// halfway and has forgotten the worktree by then.
+#[tokio::test]
+async fn a_removal_git_does_not_finish_is_finished() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let left = |name: &str| -> Vec<PathBuf> {
+        let entries = fs::read_dir(sandbox.dir.path()).unwrap();
+        let paths = entries.map(|entry| entry.unwrap().path());
+        paths
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with(name)
+            })
+            .collect()
+    };
+    // The obstacle goes away while we try again.
+    let path = sandbox.outside("one");
+    repo.worktree_add(&path, "one", "main").await.unwrap();
+    set_mode(&path.join("dir"), 0o555);
+    let free = async {
+        while path.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        for rest in left("one") {
+            set_mode(&rest.join("dir"), 0o755);
+        }
+    };
+    let (removed, ()) = tokio::join!(repo.worktree_remove(&path, true), free);
+    removed.unwrap();
+    assert_eq!(left("one"), [] as [PathBuf; 0]);
+
+    // It stays: the worktree is gone all the same.
+    let path = sandbox.outside("two");
+    repo.worktree_add(&path, "two", "main").await.unwrap();
+    set_mode(&path.join("dir"), 0o555);
+    repo.worktree_remove(&path, true).await.unwrap();
+    assert!(!path.exists());
+    let rest = left("two");
+    assert_eq!(rest.len(), 1, "{rest:?}");
+    set_mode(&rest[0].join("dir"), 0o755);
     assert_eq!(sandbox.git(["worktree", "list"]).lines().count(), 1);
 }
 

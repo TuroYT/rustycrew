@@ -96,10 +96,10 @@ impl Repo {
         }
     }
 
-    /// Refuses when it holds uncommitted changes, unless `force`. Keeps the branch.
+    /// Refuses when it holds uncommitted changes or an unfinished merge or rebase, unless
+    /// `force`. Keeps the branch.
     ///
-    /// Also refuses commits that are on no branch and an unfinished merge or rebase. A locked
-    /// worktree and the main folder are never removed.
+    /// Commits that are on no branch, a locked worktree and the main folder are never removed.
     pub async fn worktree_remove(&self, path: &Path, force: bool) -> Result<()> {
         let (repo, path) = (self.clone(), self.root.join(path));
         finish(async move { repo.remove(&path, force).await }).await
@@ -122,8 +122,9 @@ impl Repo {
         let lock = crate::checkpoint::tree_lock(&resolve(&worktree.path));
         let _alone = lock.write().await;
         if !force && worktree.path.exists() {
-            self.refuse_loss(&worktree).await?;
+            refuse_changes(&worktree.path).await?;
         }
+        self.refuse_lost_commits(&worktree).await?;
         // Not from our own folder: it may be the one that goes away.
         let mut run = crate::exec::Run::git(&main).args(["worktree", "remove"]);
         if force {
@@ -134,33 +135,31 @@ impl Repo {
             Err(GitError::Failed { message, .. }) if message.contains("use --force") => {
                 invalid("This worktree has uncommitted changes.")
             }
-            result => result.map(drop),
+            // A program that still writes there makes git stop halfway. It has forgotten the
+            // worktree by then, so nobody else could finish.
+            Err(error) if !matches!(self.find_worktree(path).await, Ok((_, None))) => Err(error),
+            Err(error) => {
+                tracing::warn!(%error, "git left a part of the worktree, removing it");
+                remove_rest(&worktree.path).await
+            }
+            Ok(_) => Ok(()),
         }
     }
 
-    async fn refuse_loss(&self, worktree: &Listed) -> Result<()> {
-        let repo = Self::open(&worktree.path).await?;
-        if let Some(name) = repo.unfinished().await {
-            return invalid(format!("A {name} is in progress in this worktree."));
-        }
-        let changed = repo.changes().await?.entries.len();
-        if changed > 0 {
-            return invalid(format!(
-                "This worktree has uncommitted changes in {changed} file{}.",
-                if changed == 1 { "" } else { "s" }
-            ));
-        }
+    async fn refuse_lost_commits(&self, worktree: &Listed) -> Result<()> {
         let Some(head) = worktree.head.as_deref().filter(|_| worktree.detached) else {
             return Ok(());
         };
-        let holders = repo
+        let holders = self
             .git()
             .args(["for-each-ref", "--count=1", "--contains", head])
             .args(["refs/heads/", "refs/remotes/", "refs/tags/"])
             .stdout()
             .await?;
         if holders.is_empty() {
-            return invalid("This worktree has commits that are on no branch.");
+            return invalid(
+                "This worktree has commits that are on no branch. Create a branch there to keep them, or keep the worktree.",
+            );
         }
         Ok(())
     }
@@ -190,6 +189,51 @@ impl Repo {
         });
         Ok((main, found))
     }
+}
+
+async fn refuse_changes(path: &Path) -> Result<()> {
+    let repo = Repo::open(path).await?;
+    if let Some(name) = repo.unfinished().await {
+        return invalid(format!("A {name} is in progress in this worktree."));
+    }
+    let changed = repo.changes().await?.entries.len();
+    if changed > 0 {
+        return invalid(format!(
+            "This worktree has uncommitted changes in {changed} file{}.",
+            if changed == 1 { "" } else { "s" }
+        ));
+    }
+    Ok(())
+}
+
+/// Removes the folder of a worktree git no longer knows. It gets another name first: what
+/// writes to it by its path then stops being in the way.
+async fn remove_rest(path: &Path) -> Result<()> {
+    const TRIES: u32 = 10;
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".removed-{}", std::process::id()));
+    let aside = path.with_file_name(name);
+    let rest = match tokio::fs::rename(path, &aside).await {
+        Ok(()) => aside.as_path(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => path,
+    };
+    for attempt in 1.. {
+        match tokio::fs::remove_dir_all(rest).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                if attempt < TRIES {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                } else if rest == path {
+                    return Err(error.into());
+                } else {
+                    tracing::warn!(%error, folder = %rest.display(), "could not remove what is left of a worktree");
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    Ok(())
 }
 
 /// Follows symlinks in the part of the path that exists.
