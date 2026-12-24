@@ -87,7 +87,7 @@ mod tests {
             "http://127.0.0.1:4577",
             "Read-only",
             "Firefox",
-            "protocol 1",
+            &format!("protocol {PROTOCOL_VERSION}"),
         ] {
             assert!(text.contains(part), "{part} missing from {text}");
         }

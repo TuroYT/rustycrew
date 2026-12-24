@@ -415,19 +415,15 @@ impl Actor {
         if patch.archived == Some(true) && self.open.is_some() {
             return conflict("The agent is still working. Stop it before you archive this thread.");
         }
-        self.check_place(&patch)?;
+        let background = self.timeline.background_count();
+        self.thread
+            .check_place(&patch, self.queue.len(), background, now())?;
         if let Some(title) = title {
             self.thread.title = title;
         }
-        self.apply_place(&patch);
-        match patch.archived {
-            Some(true) => {
-                // Out of the list, it has nothing to come back for.
-                self.end_snooze();
-                self.thread.archived_at.get_or_insert_with(now);
-            }
-            Some(false) => self.thread.archived_at = None,
-            None => {}
+        self.thread.apply_place(&patch, now());
+        if self.thread.is_snoozed() {
+            self.app.engine.alarm.notify_one();
         }
         if let Some(config) = config {
             self.thread.config = config;

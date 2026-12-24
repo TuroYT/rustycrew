@@ -12,6 +12,7 @@ pub mod ids;
 pub mod keys;
 pub mod model;
 pub mod order;
+pub mod place;
 pub mod pr;
 pub mod request;
 pub mod rpc;

@@ -432,6 +432,50 @@ impl ItemBody {
             _ => None,
         }
     }
+
+    /// When a row with this body was complete. A row that stays complete keeps its date.
+    pub fn ended_at(&self, known: Option<Millis>, now: Millis) -> Option<Millis> {
+        if self.is_open() {
+            return None;
+        }
+        match self {
+            Self::Tool(call) => call.ended_at.or(known),
+            _ => known,
+        }
+        .or(Some(now))
+    }
+
+    fn close(&mut self, now: Millis) {
+        match self {
+            Self::Assistant { streaming, .. } | Self::Reasoning { streaming, .. } => {
+                *streaming = false;
+            }
+            Self::Tool(call) if call.is_running() => {
+                call.status = ToolStatus::Cancelled;
+                call.ended_at.get_or_insert(now);
+            }
+            Self::Compacted { state, .. } if *state == CompactState::Running => {
+                *state = CompactState::Stopped;
+            }
+            Self::Setup { steps, .. } => steps.iter_mut().for_each(|step| match step.state {
+                SetupState::Pending => step.state = SetupState::Skipped,
+                SetupState::Running => {
+                    step.state = SetupState::Failed;
+                    step.ended_at = Some(now);
+                }
+                _ => {}
+            }),
+            _ => {}
+        }
+    }
+}
+
+impl Item {
+    /// Ends a row that nobody will finish.
+    pub fn close(&mut self, now: Millis) {
+        self.body.close(now);
+        self.ended_at = self.body.ended_at(self.ended_at, now);
+    }
 }
 
 /// One row of a conversation.

@@ -4,7 +4,7 @@ use crate::db::begin;
 use crate::items::{NewItem, StoredItem, save};
 use crate::{Recovery, Result};
 use rusqlite::{Connection, params};
-use rustycrew_proto::{CompactState, Item, ItemBody, Millis, SetupState, ThreadId, ToolStatus};
+use rustycrew_proto::{Millis, ThreadId};
 use std::collections::BTreeSet;
 
 pub(crate) const RUNNING_THREADS: &str =
@@ -77,36 +77,9 @@ fn close_live_items(conn: &Connection, now: Millis) -> Result<Vec<String>> {
     let mut threads = Vec::with_capacity(live.len());
     for (thread, stored) in live {
         let mut item = stored.decode()?;
-        close(&mut item, now);
+        item.close(now);
         save(conn, &thread, &NewItem::encode(&item)?)?;
         threads.push(thread);
     }
     Ok(threads)
-}
-
-fn close(item: &mut Item, now: Millis) {
-    match &mut item.body {
-        ItemBody::Assistant { streaming, .. } | ItemBody::Reasoning { streaming, .. } => {
-            *streaming = false;
-        }
-        ItemBody::Tool(call) if call.status == ToolStatus::Running => {
-            call.status = ToolStatus::Cancelled;
-            call.ended_at.get_or_insert(now);
-        }
-        ItemBody::Compacted { state, .. } => *state = CompactState::Stopped,
-        ItemBody::Setup { steps, .. } => {
-            for step in steps {
-                match step.state {
-                    SetupState::Running => {
-                        step.state = SetupState::Failed;
-                        step.ended_at = Some(now);
-                    }
-                    SetupState::Pending => step.state = SetupState::Skipped,
-                    _ => {}
-                }
-            }
-        }
-        _ => {}
-    }
-    item.ended_at = Some(now);
 }

@@ -81,7 +81,7 @@ impl Timeline {
             parent_id: None,
             ordinal: self.last_ordinal,
             created_at,
-            ended_at: ended_at(&body, None, created_at),
+            ended_at: body.ended_at(None, created_at),
             body,
         }
     }
@@ -95,7 +95,7 @@ impl Timeline {
         body: ItemBody,
     ) -> Item {
         if let Some(place) = self.places.get_mut(key) {
-            place.ended_at = ended_at(&body, place.ended_at, now());
+            place.ended_at = body.ended_at(place.ended_at, now());
             let place = place.clone();
             return Item {
                 id: place.id,
@@ -165,53 +165,11 @@ impl Timeline {
             .partition(|(_, row)| kept.contains(&row.item.id));
         self.open = keep;
         let mut closed: Vec<Item> = done.into_values().map(|row| row.item).collect();
-        closed.iter_mut().for_each(close);
+        let now = now();
+        closed.iter_mut().for_each(|item| item.close(now));
         closed.sort_by_key(|item| item.ordinal);
         closed
     }
-}
-
-/// When a row with this body was complete. A row that stays complete keeps its date.
-fn ended_at(body: &ItemBody, known: Option<Millis>, now: Millis) -> Option<Millis> {
-    if body.is_open() {
-        return None;
-    }
-    match body {
-        ItemBody::Tool(call) => call.ended_at.or(known),
-        _ => known,
-    }
-    .or(Some(now))
-}
-
-/// Ends a row that nobody will finish.
-pub(super) fn close(item: &mut Item) {
-    let now = now();
-    match &mut item.body {
-        ItemBody::Assistant { streaming, .. } | ItemBody::Reasoning { streaming, .. } => {
-            *streaming = false;
-        }
-        ItemBody::Tool(call) if call.is_running() => {
-            call.status = ToolStatus::Cancelled;
-            call.ended_at.get_or_insert(now);
-        }
-        ItemBody::Compacted { state, .. } if *state == CompactState::Running => {
-            *state = CompactState::Stopped;
-        }
-        ItemBody::Setup { steps, .. } => {
-            for step in steps {
-                step.state = match step.state {
-                    SetupState::Pending => SetupState::Skipped,
-                    SetupState::Running => {
-                        step.ended_at = Some(now);
-                        SetupState::Failed
-                    }
-                    ended => ended,
-                };
-            }
-        }
-        _ => {}
-    }
-    item.ended_at = ended_at(&item.body, item.ended_at, now);
 }
 
 impl Actor {
@@ -410,15 +368,15 @@ mod tests {
     #[test]
     fn a_complete_row_keeps_the_date_it_ended() {
         let done = tool(ToolStatus::Completed);
-        assert_eq!(ended_at(&done, None, 9), Some(9));
-        assert_eq!(ended_at(&done, Some(5), 9), Some(5));
-        assert_eq!(ended_at(&tool(ToolStatus::Running), Some(5), 9), None);
+        assert_eq!(done.ended_at(None, 9), Some(9));
+        assert_eq!(done.ended_at(Some(5), 9), Some(5));
+        assert_eq!(tool(ToolStatus::Running).ended_at(Some(5), 9), None);
         let call = ItemBody::Tool(ToolCall {
             status: ToolStatus::Failed,
             ended_at: Some(3),
             ..ToolCall::new("Bash", ToolKind::Command, "ls")
         });
-        assert_eq!(ended_at(&call, None, 9), Some(3), "the agent knows better");
+        assert_eq!(call.ended_at(None, 9), Some(3), "the agent knows better");
     }
 
     #[test]

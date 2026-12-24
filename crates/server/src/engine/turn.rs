@@ -378,7 +378,7 @@ impl Actor {
         self.thread.last_turn_outcome = outcome(status);
         if open.interrupted {
             // Whoever pressed Stop was looking.
-            self.see(now);
+            self.thread.see(now);
         }
         if status == TurnStatus::Failed {
             self.wake_up();

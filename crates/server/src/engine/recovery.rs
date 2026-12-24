@@ -1,7 +1,7 @@
 //! Puts a thread at rest after the task that ran it was lost. `Store::recover` does the
 //! same for all threads when the server starts.
 
-use super::{Reply, actor::Actor, timeline};
+use super::{Reply, actor::Actor};
 use crate::{
     App,
     util::{internal, now},
@@ -16,7 +16,8 @@ pub(super) async fn closed_rows(app: &App, thread: &ThreadId) -> Reply<Vec<Item>
         .await
         .map_err(internal)?;
     items.retain(|item| item.body.is_open());
-    items.iter_mut().for_each(timeline::close);
+    let now = now();
+    items.iter_mut().for_each(|item| item.close(now));
     Ok(items)
 }
 

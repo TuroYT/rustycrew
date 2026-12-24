@@ -41,7 +41,7 @@ impl Actor {
             return Ok(());
         }
         if sender == Sender::User {
-            self.come_back(now());
+            self.thread.come_back(now());
             self.thread.last_user_message_at = Some(message.created_at);
         }
         if self.is_idle() {
