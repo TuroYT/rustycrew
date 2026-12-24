@@ -1,0 +1,327 @@
+//! Adding, editing and removing projects.
+
+use super::{Reply, git_error, invalid, not_found, paths};
+use crate::{
+    Shared,
+    util::{first_chars, internal, new_id, now},
+};
+use rustycrew_git::Repo;
+use rustycrew_proto::{rpc::*, *};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+use tokio::sync::Mutex;
+
+const MAX_NAME_CHARS: usize = 120;
+const MAX_ACTIONS: usize = 50;
+const MAX_ACTION_NAME_CHARS: usize = 80;
+const MAX_COMMAND_CHARS: usize = 4_000;
+const MAX_URL_CHARS: usize = 2_000;
+
+/// Registering, editing and ordering read the list and write it back: one at a time.
+static EDITING: Mutex<()> = Mutex::const_new(());
+
+pub async fn add(app: &Shared, call: ProjectAdd) -> Reply<Project> {
+    let folder = folder(&call.path).await?;
+    let _alone = EDITING.lock().await;
+    register(app, &folder).await
+}
+
+pub async fn create(app: &Shared, call: ProjectCreate) -> Reply<Project> {
+    let name = folder_name(&call.name)?;
+    let parent = folder(&call.parent).await?;
+    let _alone = EDITING.lock().await;
+    let repo = Repo::create(&parent.join(name)).await.map_err(git_error)?;
+    register(app, repo.root()).await
+}
+
+pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
+    let url = call.url.trim();
+    if url.is_empty() {
+        return Err(invalid("Enter the address of the repository."));
+    }
+    if url.starts_with('-') || url.contains('\0') || url.chars().count() > MAX_URL_CHARS {
+        return Err(invalid("This is not the address of a repository."));
+    }
+    let parent = folder(&call.parent).await?;
+    let _alone = EDITING.lock().await;
+    let repo = Repo::clone(url, &parent).await.map_err(git_error)?;
+    register(app, repo.root()).await
+}
+
+/// The folder a person typed, resolved. It must exist and be a folder.
+async fn folder(input: &str) -> Reply<PathBuf> {
+    let path = paths::expand(input)?;
+    super::workspace::canonical_folder(&paths::text(&path)?).await
+}
+
+/// A name for a new folder: one path component.
+fn folder_name(input: &str) -> Reply<&str> {
+    let name = input.trim();
+    let forbidden = |c: char| matches!(c, '/' | '\\' | '\0') || c.is_control();
+    if name.is_empty() {
+        return Err(invalid("Give the project a name."));
+    }
+    if name == "." || name == ".." || name.contains(forbidden) {
+        return Err(invalid(
+            "A folder name cannot be . or .. or contain / or \\ or control characters.",
+        ));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(invalid(format!(
+            "A folder name can have {MAX_NAME_CHARS} characters at most."
+        )));
+    }
+    Ok(name)
+}
+
+/// The project of this folder, made if it does not exist. The caller holds [`EDITING`].
+async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
+    let canonical = folder
+        .canonicalize()
+        .map_err(|error| paths::explain(folder, &error))?;
+    let path = paths::text(&canonical)?;
+    if let Some(known) = app.store.project_by_path(&path).await.map_err(internal)? {
+        return Ok(known);
+    }
+    let repo = match Repo::discover(&canonical).await {
+        Ok(repo) => repo,
+        Err(error) => {
+            tracing::warn!("cannot read the repository of {path}: {error}");
+            None
+        }
+    };
+    let default_branch = match &repo {
+        Some(repo) => repo.default_branch().await.unwrap_or_default(),
+        None => None,
+    };
+    let position = app
+        .store
+        .projects()
+        .await
+        .map_err(internal)?
+        .iter()
+        .map(|project| project.position)
+        .max()
+        .map_or(0, |last| last + 1);
+    let name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(|| path.clone(), str::to_owned);
+    let project = Project {
+        id: new_id("prj").into(),
+        name,
+        path,
+        is_git: repo.is_some(),
+        default_branch,
+        missing: false,
+        position,
+        created_at: now(),
+        default_config: None,
+        default_workspace: None,
+        actions: Vec::new(),
+    };
+    app.store.project_save(&project).await.map_err(internal)?;
+    app.hub.shell(ShellChange::Project {
+        project: project.clone(),
+    });
+    Ok(project)
+}
+
+/// Only what a person edits changes: name, defaults and actions. The folder never moves.
+pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
+    let sent = call.project;
+    let _alone = EDITING.lock().await;
+    let stored = app.store.project(&sent.id).await.map_err(internal)?;
+    let Some(mut project) = stored else {
+        return Err(not_found("This project no longer exists."));
+    };
+    project.name = clean_name(&sent.name)?;
+    project.actions = clean_actions(sent.actions)?;
+    if let Some(config) = &sent.default_config
+        && !agent_exists(app, &config.agent).await?
+    {
+        return Err(invalid(format!(
+            "There is no agent called {}. Choose another one.",
+            config.agent
+        )));
+    }
+    project.default_config = sent.default_config;
+    project.default_workspace = sent.default_workspace;
+    project.missing = !Path::new(&project.path).is_dir();
+    app.store.project_save(&project).await.map_err(internal)?;
+    app.hub.shell(ShellChange::Project {
+        project: project.clone(),
+    });
+    Ok(project)
+}
+
+/// Known to the catalog, or defined in the settings and not probed yet.
+async fn agent_exists(app: &Shared, id: &AgentId) -> Reply<bool> {
+    if app.catalog.get(id).is_some() {
+        return Ok(true);
+    }
+    let settings = app.store.settings().await.map_err(internal)?;
+    Ok(app.catalog.launch(id, &settings).is_some())
+}
+
+fn clean_name(name: &str) -> Reply<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(invalid("Give the project a name."));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(invalid(format!(
+            "The name can have {MAX_NAME_CHARS} characters at most."
+        )));
+    }
+    Ok(name.to_owned())
+}
+
+fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAction>> {
+    if actions.len() > MAX_ACTIONS {
+        return Err(invalid(format!(
+            "A project can have {MAX_ACTIONS} actions at most."
+        )));
+    }
+    let mut seen = HashSet::new();
+    let mut clean = Vec::with_capacity(actions.len());
+    for action in actions {
+        let name = action.name.trim();
+        let command = action.command.trim();
+        if name.is_empty() || command.is_empty() {
+            return Err(invalid("Every action needs a name and a command."));
+        }
+        if name.chars().count() > MAX_ACTION_NAME_CHARS {
+            return Err(invalid(format!(
+                "The name of “{}” is longer than {MAX_ACTION_NAME_CHARS} characters.",
+                first_chars(name, 20)
+            )));
+        }
+        if command.chars().count() > MAX_COMMAND_CHARS {
+            return Err(invalid(format!(
+                "The command of “{name}” is longer than {MAX_COMMAND_CHARS} characters."
+            )));
+        }
+        if !seen.insert(name.to_lowercase()) {
+            return Err(invalid(format!("Two actions are called “{name}”.")));
+        }
+        clean.push(ProjectAction {
+            name: name.to_owned(),
+            command: command.to_owned(),
+            on_worktree: action.on_worktree,
+        });
+    }
+    Ok(clean)
+}
+
+/// Forgets the project and its threads. The folder, its worktrees and branches stay.
+pub async fn remove(app: &Shared, call: ProjectRemove) -> Reply<()> {
+    let _alone = EDITING.lock().await;
+    let Some(project) = app.store.project(&call.id).await.map_err(internal)? else {
+        return Err(not_found("This project no longer exists."));
+    };
+    let threads = app.store.threads(false).await.map_err(internal)?;
+    let archived = app.store.threads(true).await.map_err(internal)?;
+    let ids: Vec<ThreadId> = threads
+        .into_iter()
+        .chain(archived)
+        .filter(|thread| thread.project_id == project.id)
+        .map(|thread| thread.id)
+        .collect();
+    // Through the engine, so that agents stop and tokens and terminals go with their thread.
+    for id in &ids {
+        app.engine.delete(app, id, false).await?;
+    }
+    app.terminals.close_for(app, None, Some(&project.id));
+    app.store
+        .project_delete(&project.id)
+        .await
+        .map_err(internal)?;
+    crate::scheduler::target_gone(app, Some(&project.id), None).await;
+    app.hub
+        .shell(ShellChange::ProjectRemoved { id: project.id });
+    Ok(())
+}
+
+/// Puts the listed projects first, in that order. Projects the list does not name keep
+/// their order after them, and names that are not projects any more are skipped.
+pub async fn reorder(app: &Shared, call: ProjectReorder) -> Reply<()> {
+    let _alone = EDITING.lock().await;
+    let mut projects = app.store.projects().await.map_err(internal)?;
+    let mut order: Vec<usize> = Vec::with_capacity(projects.len());
+    for id in &call.ids {
+        let found = projects.iter().position(|project| project.id == *id);
+        if let Some(at) = found.filter(|at| !order.contains(at)) {
+            order.push(at);
+        }
+    }
+    let rest: Vec<usize> = (0..projects.len())
+        .filter(|at| !order.contains(at))
+        .collect();
+    order.extend(rest);
+    for (position, at) in order.into_iter().enumerate() {
+        let project = &mut projects[at];
+        let position = position as i64;
+        if project.position != position {
+            project.position = position;
+            app.store.project_save(project).await.map_err(internal)?;
+            app.hub.shell(ShellChange::Project {
+                project: project.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_names_are_one_component() {
+        assert_eq!(folder_name("  app  ").unwrap(), "app");
+        assert_eq!(folder_name("mon projet é").unwrap(), "mon projet é");
+        for bad in ["", "   ", ".", "..", "a/b", "a\\b", "a\0b", "a\nb"] {
+            assert!(folder_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(folder_name(&"x".repeat(MAX_NAME_CHARS)).is_ok());
+        assert!(folder_name(&"x".repeat(MAX_NAME_CHARS + 1)).is_err());
+    }
+
+    fn action(name: &str, command: &str) -> ProjectAction {
+        ProjectAction {
+            name: name.into(),
+            command: command.into(),
+            on_worktree: false,
+        }
+    }
+
+    #[test]
+    fn actions_are_trimmed_and_unique() {
+        let clean = clean_actions(vec![
+            action(" Test ", " cargo test "),
+            action("Run", "cargo run"),
+        ])
+        .unwrap();
+        assert_eq!(
+            (clean[0].name.as_str(), clean[0].command.as_str()),
+            ("Test", "cargo test")
+        );
+        for bad in [
+            vec![action("", "x")],
+            vec![action("x", "  ")],
+            vec![action("Test", "a"), action("test", "b")],
+            vec![action(&"n".repeat(MAX_ACTION_NAME_CHARS + 1), "a")],
+            vec![action("n", &"c".repeat(MAX_COMMAND_CHARS + 1))],
+        ] {
+            assert!(clean_actions(bad).is_err());
+        }
+        let many = (0..=MAX_ACTIONS)
+            .map(|n| action(&n.to_string(), "x"))
+            .collect();
+        assert!(clean_actions(many).is_err());
+        assert!(clean_actions(Vec::new()).unwrap().is_empty());
+    }
+}

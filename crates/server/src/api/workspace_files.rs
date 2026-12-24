@@ -1,0 +1,38 @@
+//! `FilesList`, `FileRead` and `FileWrite`: the file calls of a thread's workspace.
+
+use super::{Reply, files, workspace};
+use crate::{Shared, util::internal};
+use rustycrew_proto::{rpc::*, *};
+
+pub async fn list(app: &Shared, call: FilesList) -> Reply<Vec<DirEntry>> {
+    let located = workspace::locate(app, &call.thread_id).await?;
+    let (root, path) = (located.root, call.path);
+    blocking(move || files::list(&root, &path)).await
+}
+
+pub async fn read(app: &Shared, call: FileRead) -> Reply<FileContent> {
+    let located = workspace::locate(app, &call.thread_id).await?;
+    let (root, path) = (located.root, call.path);
+    blocking(move || files::read(&root, &path)).await
+}
+
+pub async fn write(app: &Shared, call: FileWrite) -> Reply<String> {
+    let located = workspace::locate(app, &call.thread_id).await?;
+    // Until its worktree exists the folder is the project's own, not this thread's.
+    located.refuse_if_pending()?;
+    let (
+        root,
+        FileWrite {
+            path,
+            text,
+            version,
+            ..
+        },
+    ) = (located.root, call);
+    blocking(move || files::write(&root, &path, &text, version.as_deref())).await
+}
+
+/// File system calls block, and saving takes a lock: keep them off the async threads.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
+    tokio::task::spawn_blocking(work).await.map_err(internal)?
+}

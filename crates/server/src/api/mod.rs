@@ -1,18 +1,173 @@
 //! One function per [`Call`], grouped by subject.
 
-use crate::{Shared, hub::ClientId};
+mod addresses;
+mod browse;
+mod drafts;
+pub mod files;
+mod git;
+mod gitwork;
+pub mod paths;
+mod projects;
+mod search;
+mod settings;
+mod threads;
+mod watch;
+mod workspace;
+mod workspace_files;
+
+#[cfg(test)]
+pub(crate) mod harness;
+#[cfg(test)]
+mod tests;
+
+pub use watch::watch_pull_requests;
+
+use crate::{Shared, hub::ClientId, util::internal};
+use rustycrew_git::GitError;
 use rustycrew_proto::{rpc::*, *};
+use serde::Serialize;
+use serde_json::Value;
+
+pub(crate) type Reply<T> = Result<T, RpcError>;
+
+pub(crate) fn invalid(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::Invalid, message)
+}
+
+pub(crate) fn conflict(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::Conflict, message)
+}
+
+pub(crate) fn not_found(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::NotFound, message)
+}
+
+/// What git said, for the person who asked: a refusal about their input is `Invalid`,
+/// anything else is an outside program that failed.
+pub(crate) fn git_error(error: GitError) -> RpcError {
+    match error {
+        GitError::Invalid(message) => invalid(message),
+        error => RpcError::new(ErrorCode::External, error.to_string()),
+    }
+}
+
+fn done<T: Serialize>(result: Reply<T>) -> Reply<Value> {
+    result.and_then(|value| serde_json::to_value(value).map_err(internal))
+}
 
 /// Runs a call and encodes its reply. Read-only devices were already checked.
 ///
-/// `SettingsSave` must store `sent.keep_hidden(&stored)` and reply with
+/// `SettingsSave` stores `sent.keep_hidden(&stored)` and replies with
 /// `Settings::for_client(device.access)`: replies are not filtered later.
-#[allow(unused_variables, clippy::todo)]
-pub async fn dispatch(
-    app: &Shared,
-    client: ClientId,
-    device: &Device,
-    call: Call,
-) -> Result<serde_json::Value, RpcError> {
-    todo!()
+pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Call) -> Reply<Value> {
+    watch::seen(client);
+    match call {
+        Call::Ping(_) => done(Ok(())),
+
+        Call::FoldersBrowse(call) => done(browse::folders(call).await),
+        Call::ProjectAdd(call) => done(projects::add(app, call).await),
+        Call::ProjectCreate(call) => done(projects::create(app, call).await),
+        Call::ProjectClone(call) => done(projects::clone(app, call).await),
+        Call::ProjectUpdate(call) => done(projects::update(app, call).await),
+        Call::ProjectRemove(call) => done(projects::remove(app, call).await),
+        Call::ProjectReorder(call) => done(projects::reorder(app, call).await),
+
+        Call::ThreadCreate(call) => done(threads::create(app, call).await),
+        Call::ThreadUpdate(call) => done(app.engine.update(app, &call.id, call.patch).await),
+        Call::ThreadDelete(call) => done(threads::delete(app, call).await),
+        Call::ThreadFork(call) => done(app.engine.fork(app, &call.id, &call.turn_id).await),
+        Call::ThreadsArchived(_) => done(threads::archived(app).await),
+        Call::ThreadsSearch(call) => done(threads::search(app, call).await),
+        Call::ThreadSubscribe(call) => done(app.engine.view(app, &call.id, Some(client)).await),
+        Call::ThreadUnsubscribe(call) => {
+            app.hub.unsubscribe(client, &call.id);
+            done(Ok(()))
+        }
+        Call::ItemsBefore(call) => done(threads::items_before(app, call).await),
+
+        Call::MessageSend(call) => done(
+            app.engine
+                .send(
+                    app,
+                    &call.thread_id,
+                    &call.client_key,
+                    call.message,
+                    call.delivery,
+                )
+                .await,
+        ),
+        Call::TurnInterrupt(call) => done(app.engine.interrupt(app, &call.thread_id).await),
+        Call::RequestRespond(call) => done(
+            app.engine
+                .respond(app, &call.thread_id, &call.request_id, call.answer)
+                .await,
+        ),
+        Call::QueueEdit(call) => done(
+            app.engine
+                .queue_edit(app, &call.thread_id, &call.id, call.text)
+                .await,
+        ),
+        Call::QueueRemove(call) => done(
+            app.engine
+                .queue_remove(app, &call.thread_id, &call.id)
+                .await,
+        ),
+        Call::QueueSendNow(call) => done(
+            app.engine
+                .queue_send_now(app, &call.thread_id, &call.id)
+                .await,
+        ),
+        Call::QueueResume(call) => done(app.engine.queue_resume(app, &call.thread_id).await),
+        Call::ThreadRevert(call) => done(
+            app.engine
+                .revert(app, &call.thread_id, &call.turn_id, call.restore_files)
+                .await,
+        ),
+        Call::SessionRestart(call) => done(app.engine.restart_session(app, &call.thread_id).await),
+
+        Call::GitStatusGet(call) => done(git::status(app, call).await),
+        Call::GitDiffGet(call) => done(git::diff(app, call).await),
+        Call::GitCommits(call) => done(git::commits(app, call).await),
+        Call::GitBranches(call) => done(git::branches(app, call).await),
+        Call::GitSwitch(call) => done(gitwork::switch(app, call).await),
+        Call::GitDraftMessage(call) => done(gitwork::draft_message(app, call).await),
+        Call::GitCommit(call) => done(gitwork::commit(app, call).await),
+        Call::GitPush(call) => done(gitwork::push(app, call).await),
+        Call::GitPull(call) => done(gitwork::pull(app, call).await),
+        Call::GitDiscard(call) => done(gitwork::discard(app, call).await),
+        Call::PrDraft(call) => done(gitwork::draft_pull_request(app, call).await),
+        Call::PrCreate(call) => done(gitwork::create_pull_request(app, call).await),
+        Call::PrRefresh(call) => done(gitwork::refresh_pull_request(app, call).await),
+
+        Call::FilesList(call) => done(workspace_files::list(app, call).await),
+        Call::FilesSearch(call) => done(search::files(app, call).await),
+        Call::FileRead(call) => done(workspace_files::read(app, call).await),
+        Call::FileWrite(call) => done(workspace_files::write(app, call).await),
+
+        Call::TerminalOpen(call) => done(app.terminals.open(app, call).await),
+        Call::TerminalAttach(call) => done(app.terminals.attach(app, client, &call.id)),
+        Call::TerminalDetach(call) => {
+            app.terminals.detach(client, &call.id);
+            done(Ok(()))
+        }
+        Call::TerminalInput(call) => done(app.terminals.input(&call.id, &call.data)),
+        Call::TerminalResize(call) => {
+            done(app.terminals.resize(app, &call.id, call.cols, call.rows))
+        }
+        Call::TerminalClose(call) => done(app.terminals.close(app, &call.id)),
+
+        Call::ScheduleSave(call) => done(crate::scheduler::save(app, call.id, call.spec).await),
+        Call::ScheduleDelete(call) => done(crate::scheduler::delete(app, &call.id).await),
+        Call::ScheduleRunNow(call) => done(crate::scheduler::run_now(app, &call.id).await),
+
+        Call::SettingsSave(call) => done(settings::save(app, device, call.settings).await),
+        Call::AgentsRefresh(_) => done(Ok(app.catalog.refresh(app).await)),
+        Call::UsageGet(call) => done(settings::usage(app, call).await),
+        Call::DevicesList(_) => done(settings::devices(app, device).await),
+        Call::DeviceRevoke(call) => done(crate::auth::Auth::revoke(app, &call.id).await),
+        Call::PairingCreate(call) => {
+            done(crate::auth::Auth::create_pairing(app, &call.origin, call.access).await)
+        }
+        Call::ServerAddresses(_) => done(addresses::list(app)),
+    }
 }

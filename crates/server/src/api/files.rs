@@ -1,0 +1,412 @@
+//! Reading, listing and saving files of a workspace. Nothing here leaves the workspace:
+//! every path is resolved link by link and must stay under the root.
+
+use super::paths::explain;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rustycrew_proto::{DirEntry, ErrorCode, FileContent, RpcError};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
+
+/// Text shown or saved by the editor, in bytes. Longer files come cut.
+pub const TEXT_LIMIT: usize = 2 * 1024 * 1024;
+/// Images up to this size are sent whole.
+pub const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
+/// A file with a null byte in its first bytes is binary.
+const SNIFF: usize = 8192;
+const MAX_PATH_BYTES: usize = 4096;
+
+/// Saves are one at a time, so two clients cannot both pass the version check.
+static SAVING: Mutex<()> = Mutex::new(());
+
+fn invalid(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::Invalid, message)
+}
+
+/// Where a path of the workspace really is.
+#[derive(Debug)]
+pub struct Located {
+    /// The normalized parts, relative to the root.
+    parts: Vec<String>,
+    /// The real location. For a path that does not exist yet: the real folder that holds
+    /// its first missing part, then the missing parts.
+    full: PathBuf,
+    exists: bool,
+}
+
+impl Located {
+    fn shown(&self) -> String {
+        if self.parts.is_empty() {
+            "the workspace folder".into()
+        } else {
+            self.parts.join("/")
+        }
+    }
+}
+
+/// `root` must be canonical. `path` is relative to it, or absolute inside it.
+pub fn locate(root: &Path, path: &str) -> Result<Located, RpcError> {
+    if path.contains('\0') {
+        return Err(invalid("A path cannot contain a null character."));
+    }
+    if path.len() > MAX_PATH_BYTES {
+        return Err(invalid("This path is too long."));
+    }
+    let parts = normalize(root, path)?;
+    let mut current = root.to_owned();
+    for (at, part) in parts.iter().enumerate() {
+        let next = current.join(part);
+        match fs::symlink_metadata(&next) {
+            Ok(meta) if meta.is_symlink() => {
+                current = follow(root, &next, &parts[..=at])?;
+            }
+            Ok(_) => current = next,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut full = current;
+                full.extend(&parts[at..]);
+                return Ok(Located {
+                    parts,
+                    full,
+                    exists: false,
+                });
+            }
+            Err(error) => return Err(explain(&next, &error)),
+        }
+        // Something that is not a folder cannot hold the rest of the path.
+        if at + 1 < parts.len() && !current.is_dir() {
+            return Err(invalid(format!(
+                "{} is not a folder.",
+                parts[..=at].join("/")
+            )));
+        }
+    }
+    Ok(Located {
+        parts,
+        full: current,
+        exists: true,
+    })
+}
+
+fn follow(root: &Path, link: &Path, parts: &[String]) -> Result<PathBuf, RpcError> {
+    let target = fs::canonicalize(link).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => invalid(format!(
+            "{} is a link to something that does not exist.",
+            parts.join("/")
+        )),
+        _ => explain(link, &error),
+    })?;
+    if target.starts_with(root) {
+        Ok(target)
+    } else {
+        Err(invalid(format!(
+            "{} is a link to something outside the workspace.",
+            parts.join("/")
+        )))
+    }
+}
+
+/// The parts of a path without `.` and `..`, which may not climb above the root.
+fn normalize(root: &Path, path: &str) -> Result<Vec<String>, RpcError> {
+    let relative = match path.strip_prefix('/') {
+        None => path,
+        Some(_) => Path::new(path)
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| invalid(format!("{path} is outside the workspace.")))?,
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return Err(invalid(format!("{path} is outside the workspace.")));
+                }
+            }
+            part => parts.push(part.to_owned()),
+        }
+    }
+    Ok(parts)
+}
+
+/// The entries of a folder, folders first.
+pub fn list(root: &Path, path: &str) -> Result<Vec<DirEntry>, RpcError> {
+    let at = locate(root, path)?;
+    if !at.exists {
+        return Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("{} does not exist.", at.shown()),
+        ));
+    }
+    let read = fs::read_dir(&at.full).map_err(|error| explain(&at.full, &error))?;
+    let mut entries: Vec<DirEntry> = read
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry_of(root, &at.parts, &entry))
+        .collect();
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(entries)
+}
+
+fn entry_of(root: &Path, parent: &[String], entry: &fs::DirEntry) -> Option<DirEntry> {
+    let name = entry.file_name().into_string().ok()?;
+    if name == ".git" {
+        return None;
+    }
+    let is_dir = match entry.file_type().ok()? {
+        kind if kind.is_symlink() => {
+            // A link out of the workspace, or to nothing, is shown as a file nobody can open.
+            fs::canonicalize(entry.path())
+                .ok()
+                .filter(|target| target.starts_with(root))
+                .is_some_and(|target| target.is_dir())
+        }
+        kind => kind.is_dir(),
+    };
+    let path = parent
+        .iter()
+        .map(String::as_str)
+        .chain([name.as_str()])
+        .collect::<Vec<_>>()
+        .join("/");
+    Some(DirEntry {
+        name,
+        path,
+        is_dir,
+        is_git: false,
+    })
+}
+
+pub fn read(root: &Path, path: &str) -> Result<FileContent, RpcError> {
+    let (file, size, at) = open(root, path)?;
+    read_content(file, size, &at)
+}
+
+fn open(root: &Path, path: &str) -> Result<(File, u64, Located), RpcError> {
+    let at = locate(root, path)?;
+    if !at.exists {
+        return Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("{} does not exist.", at.shown()),
+        ));
+    }
+    let meta = fs::metadata(&at.full).map_err(|error| explain(&at.full, &error))?;
+    // A pipe or a device would never end, and a folder has no content.
+    if !meta.is_file() {
+        return Err(invalid(format!("{} is not a regular file.", at.shown())));
+    }
+    let file = File::open(&at.full).map_err(|error| explain(&at.full, &error))?;
+    Ok((file, meta.len(), at))
+}
+
+fn read_content(mut file: File, size: u64, at: &Located) -> Result<FileContent, RpcError> {
+    let failed = |error: io::Error| explain(&at.full, &error);
+    let mut head = Vec::new();
+    (&mut file)
+        .take(TEXT_LIMIT as u64 + 1)
+        .read_to_end(&mut head)
+        .map_err(failed)?;
+    if let Some(mime) = image_type(&head) {
+        return read_image(file, head, size, mime).map_err(failed);
+    }
+    if head[..head.len().min(SNIFF)].contains(&0) {
+        return Ok(FileContent::Binary { size });
+    }
+    let truncated = head.len() > TEXT_LIMIT;
+    let mut hash = Sha256::new();
+    hash.update(&head);
+    if truncated {
+        hash_rest(&mut file, &mut hash).map_err(failed)?;
+        head.truncate(TEXT_LIMIT);
+    }
+    let version = format!("{:x}", hash.finalize());
+    Ok(match decode(head, truncated) {
+        Some(text) => FileContent::Text {
+            text,
+            version,
+            truncated,
+        },
+        None => FileContent::Binary { size },
+    })
+}
+
+fn hash_rest(file: &mut File, hash: &mut Sha256) -> io::Result<()> {
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => return Ok(()),
+            n => hash.update(&buffer[..n]),
+        }
+    }
+}
+
+fn read_image(mut file: File, mut data: Vec<u8>, size: u64, mime: &str) -> io::Result<FileContent> {
+    if size > IMAGE_LIMIT {
+        return Ok(FileContent::Binary { size });
+    }
+    (&mut file).take(IMAGE_LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > IMAGE_LIMIT {
+        return Ok(FileContent::Binary {
+            size: data.len() as u64,
+        });
+    }
+    Ok(FileContent::Image {
+        mime: mime.into(),
+        data: STANDARD.encode(data),
+    })
+}
+
+/// The text of `bytes`, or `None` when they are not UTF-8. Bytes cut in the middle of a
+/// character by the size limit are dropped, they do not make a text binary.
+fn decode(bytes: Vec<u8>, cut: bool) -> Option<String> {
+    match String::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(error) => {
+            let problem = error.utf8_error();
+            let valid = problem.valid_up_to();
+            let at_the_cut = cut && problem.error_len().is_none();
+            let mut bytes = error.into_bytes();
+            if !at_the_cut {
+                return None;
+            }
+            bytes.truncate(valid);
+            String::from_utf8(bytes).ok()
+        }
+    }
+}
+
+fn image_type(head: &[u8]) -> Option<&'static str> {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if head.starts_with(PNG) {
+        Some("image/png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// The version of some text, as `read` reports it for a file holding exactly this.
+pub fn version_of(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Saves a file. `version` is what `read` returned; `None` creates a new file.
+/// The old content stays whole until the new one is complete, and the mode is kept.
+pub fn write(
+    root: &Path,
+    path: &str,
+    text: &str,
+    version: Option<&str>,
+) -> Result<String, RpcError> {
+    if text.len() > TEXT_LIMIT {
+        return Err(invalid(format!(
+            "This text is larger than {} MiB, which is the most that can be edited here.",
+            TEXT_LIMIT / (1024 * 1024)
+        )));
+    }
+    let at = locate(root, path)?;
+    if at.parts.is_empty() {
+        return Err(invalid("Choose a file to save."));
+    }
+    if at.parts.iter().any(|part| part == ".git") {
+        return Err(invalid("Files inside .git cannot be saved from here."));
+    }
+    let _alone = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+    let old = check_version(&at, version)?;
+    replace(&at.full, text.as_bytes(), old.as_ref()).map_err(|error| explain(&at.full, &error))?;
+    Ok(version_of(text.as_bytes()))
+}
+
+/// The metadata of the file about to be replaced, `None` for a new file.
+fn check_version(at: &Located, version: Option<&str>) -> Result<Option<fs::Metadata>, RpcError> {
+    let changed = |why: &str| {
+        RpcError::new(
+            ErrorCode::Conflict,
+            format!("{} {why}. Reload it before saving.", at.shown()),
+        )
+    };
+    let meta = at
+        .exists
+        .then(|| fs::metadata(&at.full))
+        .transpose()
+        .map_err(|error| explain(&at.full, &error))?;
+    match (meta, version) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(changed("was deleted or renamed")),
+        (Some(_), None) => Err(changed("already exists")),
+        (Some(meta), Some(version)) => {
+            if !meta.is_file() {
+                return Err(invalid(format!("{} is not a regular file.", at.shown())));
+            }
+            if meta.permissions().readonly() {
+                return Err(invalid(format!("{} is read-only.", at.shown())));
+            }
+            let current = current_version(&at.full, meta.len())?;
+            if current == version {
+                Ok(Some(meta))
+            } else {
+                Err(changed("changed on disk"))
+            }
+        }
+    }
+}
+
+/// What `read` would report, without keeping the content. Too large to edit is a conflict.
+fn current_version(path: &Path, size: u64) -> Result<String, RpcError> {
+    if size > TEXT_LIMIT as u64 {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "This file is larger than the editor can handle, so it cannot be replaced from here.",
+        ));
+    }
+    let bytes = fs::read(path).map_err(|error| explain(path, &error))?;
+    Ok(version_of(&bytes))
+}
+
+fn replace(target: &Path, bytes: &[u8], old: Option<&fs::Metadata>) -> io::Result<()> {
+    let folder = target
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    fs::create_dir_all(folder)?;
+    let temporary = folder.join(format!(
+        ".rustycrew-{}.tmp",
+        &crate::util::random_token()[..12]
+    ));
+    let written =
+        write_temporary(&temporary, bytes, old).and_then(|()| fs::rename(&temporary, target));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+        return written;
+    }
+    // Makes the rename durable. Not every file system lets a folder be synced.
+    if let Ok(folder) = File::open(folder) {
+        let _ = folder.sync_all();
+    }
+    Ok(())
+}
+
+fn write_temporary(path: &Path, bytes: &[u8], old: Option<&fs::Metadata>) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    if let Some(old) = old {
+        file.set_permissions(old.permissions())?;
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(test)]
+mod tests;

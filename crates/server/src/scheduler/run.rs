@@ -1,0 +1,441 @@
+//! Saving schedules and starting their runs.
+
+use super::next::{check, next_run};
+use crate::{
+    Shared,
+    engine::{NewThread, Reply},
+    util::{first_chars, new_id},
+};
+use jiff::tz::TimeZone;
+use rustycrew_proto::{rpc::Delivery, *};
+use rustycrew_store::Store;
+use std::sync::{Mutex, PoisonError};
+use tokio::sync::Mutex as AsyncMutex;
+
+const MAX_SCHEDULES: usize = 200;
+const MAX_NAME_CHARS: usize = 120;
+const MAX_ERROR_CHARS: usize = 400;
+
+/// Held while a schedule is read, changed and saved, so edits, runs and repairs of the
+/// same schedule never overwrite each other. Never held while a thread is started.
+static WRITES: AsyncMutex<()> = AsyncMutex::const_new(());
+/// Schedules being started right now.
+static FIRING: Mutex<Vec<ScheduleId>> = Mutex::new(Vec::new());
+
+/// What the scheduler needs from the rest of the server.
+pub(crate) trait Host: Send + Sync {
+    fn store(&self) -> &Store;
+    async fn start_thread(&self, new: NewThread) -> Reply<Thread>;
+    async fn send(&self, thread: &ThreadId, key: &str, message: MessageInput) -> Reply<()>;
+    fn publish(&self, schedules: Vec<Schedule>);
+}
+
+impl Host for Shared {
+    fn store(&self) -> &Store {
+        &self.store
+    }
+    async fn start_thread(&self, new: NewThread) -> Reply<Thread> {
+        self.engine.create(self, new).await
+    }
+    async fn send(&self, thread: &ThreadId, key: &str, message: MessageInput) -> Reply<()> {
+        self.engine
+            .send(self, thread, key, message, Delivery::Queue)
+            .await
+    }
+    fn publish(&self, schedules: Vec<Schedule>) {
+        self.hub.shell(ShellChange::Schedules { schedules });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    /// Its time came.
+    Due,
+    /// A person asked.
+    Manual,
+}
+
+/// Marks a schedule as being started until dropped.
+struct Claim(ScheduleId);
+
+impl Claim {
+    fn take(id: &ScheduleId) -> Option<Self> {
+        let mut firing = FIRING.lock().unwrap_or_else(PoisonError::into_inner);
+        if firing.contains(id) {
+            return None;
+        }
+        firing.push(id.clone());
+        Some(Self(id.clone()))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut firing = FIRING.lock().unwrap_or_else(PoisonError::into_inner);
+        firing.retain(|id| *id != self.0);
+    }
+}
+
+fn failure(error: rustycrew_store::StoreError) -> RpcError {
+    crate::util::internal(error)
+}
+
+fn not_found() -> RpcError {
+    RpcError::new(ErrorCode::NotFound, "This schedule no longer exists.")
+}
+
+async fn load<H: Host>(host: &H, id: &ScheduleId) -> Reply<Option<Schedule>> {
+    let all = host.store().schedules().await.map_err(failure)?;
+    Ok(all.into_iter().find(|schedule| schedule.id == *id))
+}
+
+/// Saves and tells every client. The caller holds [`WRITES`].
+async fn put<H: Host>(host: &H, schedule: &Schedule) -> Reply<()> {
+    host.store()
+        .schedule_save(schedule)
+        .await
+        .map_err(failure)?;
+    announce(host).await
+}
+
+async fn announce<H: Host>(host: &H) -> Reply<()> {
+    let all = host.store().schedules().await.map_err(failure)?;
+    host.publish(all);
+    Ok(())
+}
+
+pub(crate) async fn save<H: Host>(
+    host: &H,
+    id: Option<ScheduleId>,
+    mut spec: ScheduleSpec,
+    now: Millis,
+    zone: &TimeZone,
+) -> Reply<Schedule> {
+    normalize(&mut spec)?;
+    check_target(host, &spec.target).await?;
+    let _writing = WRITES.lock().await;
+    let all = host.store().schedules().await.map_err(failure)?;
+    let existing = match &id {
+        Some(id) => Some(
+            all.iter()
+                .find(|schedule| schedule.id == *id)
+                .cloned()
+                .ok_or_else(not_found)?,
+        ),
+        None => None,
+    };
+    if existing.is_none() && all.len() >= MAX_SCHEDULES {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            format!("There are already {MAX_SCHEDULES} schedules. Delete one first."),
+        ));
+    }
+    let next_run_at = plan_next(&spec, existing.as_ref(), now, zone)?;
+    let schedule = Schedule {
+        id: id.unwrap_or_else(|| ScheduleId::new(new_id("sch"))),
+        next_run_at,
+        last_run_at: existing.as_ref().and_then(|old| old.last_run_at),
+        last_thread_id: existing.as_ref().and_then(|old| old.last_thread_id.clone()),
+        // A changed schedule starts clean: the old error was about the old target.
+        last_error: existing
+            .as_ref()
+            .filter(|old| old.spec.target == spec.target)
+            .and_then(|old| old.last_error.clone()),
+        spec,
+    };
+    put(host, &schedule).await?;
+    Ok(schedule)
+}
+
+fn normalize(spec: &mut ScheduleSpec) -> Reply<()> {
+    let invalid = |message: &str| Err(RpcError::new(ErrorCode::Invalid, message));
+    spec.name = spec.name.trim().to_owned();
+    if spec.name.is_empty() {
+        return invalid("Give the schedule a name.");
+    }
+    if spec.name.chars().count() > MAX_NAME_CHARS {
+        return invalid(&format!(
+            "The name can have {MAX_NAME_CHARS} characters at most."
+        ));
+    }
+    if spec.prompt.trim().is_empty() {
+        return invalid("Write the prompt to send.");
+    }
+    if spec.prompt.chars().count() > MAX_MESSAGE_CHARS {
+        return invalid(&format!(
+            "The prompt can have {MAX_MESSAGE_CHARS} characters at most."
+        ));
+    }
+    if let Recurrence::Daily { weekdays, .. } = &mut spec.recurrence {
+        weekdays.sort_unstable();
+        weekdays.dedup();
+        // Every day listed is the same as none.
+        if weekdays.len() == 7 {
+            weekdays.clear();
+        }
+    }
+    check(&spec.recurrence).or_else(|message| invalid(&message))
+}
+
+async fn check_target<H: Host>(host: &H, target: &ScheduleTarget) -> Reply<()> {
+    let gone = |what: &str| {
+        Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("This {what} no longer exists."),
+        ))
+    };
+    match target {
+        ScheduleTarget::NewThread { project_id, .. } => {
+            match host.store().project(project_id).await.map_err(failure)? {
+                Some(_) => Ok(()),
+                None => gone("project"),
+            }
+        }
+        ScheduleTarget::Thread { thread_id } => {
+            match host.store().thread(thread_id).await.map_err(failure)? {
+                Some(thread) if thread.archived_at.is_some() => Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "This thread is archived. Restore it first.",
+                )),
+                Some(_) => Ok(()),
+                None => gone("thread"),
+            }
+        }
+    }
+}
+
+/// An edit that changes neither when nor whether it runs keeps its next run.
+fn plan_next(
+    spec: &ScheduleSpec,
+    old: Option<&Schedule>,
+    now: Millis,
+    zone: &TimeZone,
+) -> Reply<Option<Millis>> {
+    if let Some(old) = old
+        && old.spec.recurrence == spec.recurrence
+        && old.spec.enabled == spec.enabled
+    {
+        return Ok(old.next_run_at);
+    }
+    if !spec.enabled {
+        return Ok(None);
+    }
+    if let Recurrence::Once { at } = spec.recurrence
+        && at <= now
+    {
+        return Err(RpcError::new(
+            ErrorCode::Invalid,
+            "That time is already in the past. Pick a later one.",
+        ));
+    }
+    next_run(&spec.recurrence, now, zone)
+        .map(Some)
+        .ok_or_else(|| RpcError::new(ErrorCode::Invalid, "This schedule would never run."))
+}
+
+pub(crate) async fn delete<H: Host>(host: &H, id: &ScheduleId) -> Reply<()> {
+    let _writing = WRITES.lock().await;
+    if load(host, id).await?.is_none() {
+        return Err(not_found());
+    }
+    host.store().schedule_delete(id).await.map_err(failure)?;
+    announce(host).await
+}
+
+/// The schedules as stored, after giving an enabled schedule without a next run one.
+pub(crate) async fn repair<H: Host>(
+    host: &H,
+    now: Millis,
+    zone: &TimeZone,
+) -> Reply<Vec<Schedule>> {
+    let _writing = WRITES.lock().await;
+    let mut all = host.store().schedules().await.map_err(failure)?;
+    let mut changed = false;
+    for schedule in all
+        .iter_mut()
+        .filter(|s| s.spec.enabled && s.next_run_at.is_none())
+    {
+        match (&schedule.spec.recurrence, schedule.last_run_at) {
+            // Saved in the past and never run: the run is overdue, not lost.
+            (Recurrence::Once { at }, None) => schedule.next_run_at = Some(*at),
+            (Recurrence::Once { .. }, Some(_)) => schedule.spec.enabled = false,
+            (rule, _) => schedule.next_run_at = next_run(rule, now, zone),
+        }
+        host.store()
+            .schedule_save(schedule)
+            .await
+            .map_err(failure)?;
+        changed = true;
+    }
+    if changed {
+        host.publish(all.clone());
+    }
+    Ok(all)
+}
+
+/// Starts a run. `Ok` also when a due run found its previous run still working and waits.
+pub(crate) async fn fire<H: Host>(
+    host: &H,
+    id: &ScheduleId,
+    trigger: Trigger,
+    now: Millis,
+    zone: &TimeZone,
+) -> Reply<()> {
+    let Some(_claim) = Claim::take(id) else {
+        return match trigger {
+            Trigger::Due => Ok(()),
+            Trigger::Manual => Err(still_working()),
+        };
+    };
+    let Some((schedule, due_at)) = begin(host, id, trigger, now, zone).await? else {
+        return Ok(());
+    };
+    let outcome = start(host, &schedule, due_at).await;
+    finish(host, id, &outcome).await?;
+    match (trigger, outcome) {
+        (Trigger::Manual, Err(error)) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn still_working() -> RpcError {
+    RpcError::new(
+        ErrorCode::Conflict,
+        "The previous run of this schedule is still working.",
+    )
+}
+
+/// Decides whether to run and moves the schedule past this run, before anything starts.
+async fn begin<H: Host>(
+    host: &H,
+    id: &ScheduleId,
+    trigger: Trigger,
+    now: Millis,
+    zone: &TimeZone,
+) -> Reply<Option<(Schedule, Millis)>> {
+    let _writing = WRITES.lock().await;
+    let mut schedule = load(host, id).await?.ok_or_else(not_found)?;
+    let due_at = match trigger {
+        Trigger::Due => match schedule
+            .next_run_at
+            .filter(|at| schedule.spec.enabled && *at <= now)
+        {
+            Some(at) => at,
+            None => return Ok(None),
+        },
+        Trigger::Manual => now,
+    };
+    if previous_run_working(host, &schedule).await? {
+        return match trigger {
+            Trigger::Due => Ok(None),
+            Trigger::Manual => Err(still_working()),
+        };
+    }
+    schedule.last_run_at = Some(now);
+    if trigger == Trigger::Due {
+        schedule.next_run_at = next_run(&schedule.spec.recurrence, now, zone);
+        if matches!(schedule.spec.recurrence, Recurrence::Once { .. }) {
+            schedule.spec.enabled = false;
+        }
+    }
+    put(host, &schedule).await?;
+    Ok(Some((schedule, due_at)))
+}
+
+async fn previous_run_working<H: Host>(host: &H, schedule: &Schedule) -> Reply<bool> {
+    let thread = match &schedule.spec.target {
+        ScheduleTarget::NewThread { .. } => schedule.last_thread_id.clone(),
+        ScheduleTarget::Thread { thread_id } => Some(thread_id.clone()),
+    };
+    let Some(thread) = thread else {
+        return Ok(false);
+    };
+    let found = host.store().thread(&thread).await.map_err(failure)?;
+    Ok(found.is_some_and(|thread| thread.status.is_busy()))
+}
+
+async fn start<H: Host>(host: &H, schedule: &Schedule, due_at: Millis) -> Reply<ThreadId> {
+    let message = MessageInput {
+        text: schedule.spec.prompt.clone(),
+        ..MessageInput::default()
+    };
+    match &schedule.spec.target {
+        ScheduleTarget::NewThread {
+            project_id,
+            config,
+            workspace,
+        } => {
+            let new = NewThread {
+                project_id: project_id.clone(),
+                config: config.clone(),
+                workspace: *workspace,
+                base_branch: None,
+                title: Some(schedule.spec.name.clone()),
+                origin: Some(ThreadOrigin {
+                    kind: OriginKind::Schedule,
+                    thread_id: None,
+                }),
+                message: Some(message),
+            };
+            Ok(host.start_thread(new).await?.id)
+        }
+        ScheduleTarget::Thread { thread_id } => {
+            check_target(host, &schedule.spec.target).await?;
+            // The same run sends the same key, so a retry never sends twice.
+            let key = format!("schedule:{}:{due_at}", schedule.id);
+            host.send(thread_id, &key, message).await?;
+            Ok(thread_id.clone())
+        }
+    }
+}
+
+/// Keeps what the run produced, unless the schedule was deleted meanwhile.
+async fn finish<H: Host>(host: &H, id: &ScheduleId, outcome: &Reply<ThreadId>) -> Reply<()> {
+    let _writing = WRITES.lock().await;
+    let Some(mut schedule) = load(host, id).await? else {
+        return Ok(());
+    };
+    match outcome {
+        Ok(thread) => {
+            schedule.last_thread_id = Some(thread.clone());
+            schedule.last_error = None;
+        }
+        Err(error) => {
+            schedule.last_error = Some(first_chars(&error.message, MAX_ERROR_CHARS).to_owned());
+        }
+    }
+    put(host, &schedule).await
+}
+
+pub(crate) async fn target_gone<H: Host>(
+    host: &H,
+    project: Option<&ProjectId>,
+    thread: Option<&ThreadId>,
+) -> Reply<()> {
+    let _writing = WRITES.lock().await;
+    let all = host.store().schedules().await.map_err(failure)?;
+    let mut changed = false;
+    for mut schedule in all {
+        let reason = match &schedule.spec.target {
+            ScheduleTarget::NewThread { project_id, .. } if Some(project_id) == project => {
+                "The project of this schedule was removed."
+            }
+            ScheduleTarget::Thread { thread_id } if Some(thread_id) == thread => {
+                "The thread of this schedule was deleted."
+            }
+            _ => continue,
+        };
+        schedule.spec.enabled = false;
+        schedule.next_run_at = None;
+        schedule.last_error = Some(reason.into());
+        host.store()
+            .schedule_save(&schedule)
+            .await
+            .map_err(failure)?;
+        changed = true;
+    }
+    if changed {
+        announce(host).await?;
+    }
+    Ok(())
+}

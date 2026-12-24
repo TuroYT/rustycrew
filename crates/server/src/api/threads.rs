@@ -1,0 +1,68 @@
+//! Calls on threads that need more than a hand-over to the engine.
+
+use super::{Reply, not_found};
+use crate::{Shared, engine::NewThread, util::internal};
+use rustycrew_proto::{rpc::*, *};
+
+/// Most hits a search returns, and most items one page holds.
+const MAX_HITS: u32 = 100;
+const MAX_PAGE: u32 = 500;
+
+pub async fn create(app: &Shared, call: ThreadCreate) -> Reply<Thread> {
+    app.engine
+        .create(
+            app,
+            NewThread {
+                project_id: call.project_id,
+                config: call.config,
+                workspace: call.workspace,
+                base_branch: call.base_branch,
+                title: None,
+                origin: None,
+                message: call.message,
+            },
+        )
+        .await
+}
+
+/// Schedules that sent their prompts to the thread are switched off with it.
+pub async fn delete(app: &Shared, call: ThreadDelete) -> Reply<()> {
+    app.engine
+        .delete(app, &call.id, call.delete_worktree)
+        .await?;
+    crate::scheduler::target_gone(app, None, Some(&call.id)).await;
+    Ok(())
+}
+
+pub async fn archived(app: &Shared) -> Reply<Vec<Thread>> {
+    app.store.threads(true).await.map_err(internal)
+}
+
+pub async fn search(app: &Shared, call: ThreadsSearch) -> Reply<Vec<SearchHit>> {
+    app.store
+        .search(&call.query, call.limit.clamp(1, MAX_HITS))
+        .await
+        .map_err(internal)
+}
+
+pub async fn items_before(app: &Shared, call: ItemsBefore) -> Reply<ItemPage> {
+    if app
+        .store
+        .thread(&call.thread_id)
+        .await
+        .map_err(internal)?
+        .is_none()
+    {
+        return Err(not_found("This thread no longer exists."));
+    }
+    let (items, has_older) = app
+        .store
+        .items_before(
+            &call.thread_id,
+            Some(call.ordinal),
+            call.limit.clamp(1, MAX_PAGE),
+        )
+        .await
+        .map_err(internal)?;
+    Ok(ItemPage { items, has_older })
+}
