@@ -970,6 +970,10 @@ kbd:not(.kbd) {
 .dialog-small {
   width: min(28rem, calc(100vw - 2rem));
 }
+/* Room for three answers on one line. */
+.dialog-alert {
+  width: min(32rem, calc(100vw - 2rem));
+}
 .dialog-large {
   width: min(58rem, calc(100vw - 2rem));
 }

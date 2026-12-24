@@ -262,7 +262,7 @@ pub fn ask_revert(chat: Chat, turn_id: TurnId) {
     let (rest, mut choices) = if can_restore {
         (
             "“Revert files too” also undoes your own edits.",
-            vec![Choice::danger("Revert files too", go(true))],
+            vec![Choice::quiet_danger("Revert files too", go(true))],
         )
     } else {
         (
