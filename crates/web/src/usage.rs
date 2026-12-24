@@ -164,8 +164,9 @@ fn register_shortcuts(app: App) {
         ("usage.month", Range::Month),
         ("usage.quarter", Range::Quarter),
     ] {
-        app.commands
-            .on(id, move || app.prefs.update(|p| p.usage_period = range.period()));
+        app.commands.on(id, move || {
+            app.prefs.update(|p| p.usage_period = range.period())
+        });
     }
 }
 
@@ -218,12 +219,13 @@ fn Controls(page: Page, #[prop(into)] refresh: Callback<()>) -> impl IntoView {
                 };
                 let toggle = id.clone();
                 MenuEntry::item(name(&id), move || {
-                    page.hidden.update(|hidden| match hidden.iter().position(|a| *a == toggle) {
-                        Some(at) => {
-                            hidden.remove(at);
-                        }
-                        None => hidden.push(toggle.clone()),
-                    });
+                    page.hidden
+                        .update(|hidden| match hidden.iter().position(|a| *a == toggle) {
+                            Some(at) => {
+                                hidden.remove(at);
+                            }
+                            None => hidden.push(toggle.clone()),
+                        });
                 })
                 .checked(shown)
                 .stay()
@@ -311,7 +313,10 @@ fn Report(page: Page, loaded: Loaded) -> impl IntoView {
     let report = StoredValue::new(report);
     let slots = StoredValue::new(slots);
     let rows = Memo::new(move |_| {
-        report.with_value(|report| page.hidden.with(|hidden| visible_rows(&report.rows, hidden)))
+        report.with_value(|report| {
+            page.hidden
+                .with(|hidden| visible_rows(&report.rows, hidden))
+        })
     });
     let limits = Memo::new(move |_| {
         report.with_value(|report| {
@@ -343,10 +348,17 @@ fn Spending(
     range: Range,
     measure: Metric,
 ) -> impl IntoView {
-    let totals = Memo::new(move |_| slots.with_value(|slots| rows.with(|rows| data::totals(rows, slots))));
+    let totals =
+        Memo::new(move |_| slots.with_value(|slots| rows.with(|rows| data::totals(rows, slots))));
     // Without any reported cost a cost chart would be a flat line of zeros.
     let costed = Memo::new(move |_| totals.with(|t| t.cost.is_some()));
-    let shown = Signal::derive(move || if costed.get() { measure } else { Metric::Tokens });
+    let shown = Signal::derive(move || {
+        if costed.get() {
+            measure
+        } else {
+            Metric::Tokens
+        }
+    });
     let chart = Memo::new(move |_| {
         slots.with_value(|slots| {
             rows.with(|rows| data::chart(rows, slots, shown.get(), &agent_name(app)))
@@ -473,7 +485,11 @@ fn ChartView(chart: Memo<Chart>, range: Range, metric: Signal<Metric>) -> impl I
         format!(
             "{} {}",
             range.period_word(),
-            if metric.get() == Metric::Cost { "cost" } else { "processed tokens" }
+            if metric.get() == Metric::Cost {
+                "cost"
+            } else {
+                "processed tokens"
+            }
         )
     };
     let readout = move || {
@@ -486,10 +502,17 @@ fn ChartView(chart: Memo<Chart>, range: Range, metric: Signal<Metric>) -> impl I
                         .iter()
                         .zip(&chart.series)
                         .filter(|(part, _)| **part > 0.0)
-                        .map(|(part, series)| format!("{} {}", series.name, data::amount(*part, metric)))
+                        .map(|(part, series)| {
+                            format!("{} {}", series.name, data::amount(*part, metric))
+                        })
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("{}: {}{}{parts}", bar.slot.long(), data::amount(bar.total, metric), if parts.is_empty() { "" } else { ". " })
+                    format!(
+                        "{}: {}{}{parts}",
+                        bar.slot.long(),
+                        data::amount(bar.total, metric),
+                        if parts.is_empty() { "" } else { ". " }
+                    )
                 }
                 None => {
                     let total: f64 = chart.bars.iter().map(|b| b.total).sum();
@@ -501,7 +524,11 @@ fn ChartView(chart: Memo<Chart>, range: Range, metric: Signal<Metric>) -> impl I
     let summary = move || {
         chart.with(|chart| {
             let total: f64 = chart.bars.iter().map(|b| b.total).sum();
-            format!("{}, {} in total", title(), data::amount(total, metric.get()))
+            format!(
+                "{}, {} in total",
+                title(),
+                data::amount(total, metric.get())
+            )
         })
     };
     view! {
@@ -517,7 +544,11 @@ fn ChartView(chart: Memo<Chart>, range: Range, metric: Signal<Metric>) -> impl I
     }
 }
 
-fn chart_body(chart: &Chart, metric: Metric, hovered: RwSignal<Option<usize>>) -> impl IntoView + use<> {
+fn chart_body(
+    chart: &Chart,
+    metric: Metric,
+    hovered: RwSignal<Option<usize>>,
+) -> impl IntoView + use<> {
     let (top, step) = data::axis(chart.max);
     let plot = HEIGHT - TOP - BOTTOM;
     let y_of = move |value: f64| TOP + plot * (1.0 - value / top);
@@ -629,7 +660,9 @@ fn Breakdown(
     let models = Memo::new(move |_| {
         slots.with_value(|slots| rows.with(|rows| data::breakdown(rows, slots, shown.get())))
     });
-    let times = Memo::new(move |_| slots.with_value(|slots| rows.with(|rows| data::time_lines(rows, slots))));
+    let times = Memo::new(move |_| {
+        slots.with_value(|slots| rows.with(|rows| data::time_lines(rows, slots)))
+    });
     let unpriced = || view! { <Badge kind=BadgeKind::Outline small=true>"Unpriced"</Badge> };
     let by_model = move || {
         let lines = models.get();
@@ -678,7 +711,10 @@ fn Breakdown(
     };
     let by_time = move || {
         let lines = times.get();
-        if lines.iter().all(|line| line.tokens == 0 && line.cost.is_none()) {
+        if lines
+            .iter()
+            .all(|line| line.tokens == 0 && line.cost.is_none())
+        {
             return view! { <p class="usage-note">"No activity in this window."</p> }.into_any();
         }
         let body = lines
@@ -759,7 +795,8 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
     let show_used = app.prefs.memo(|p| p.usage_show_used);
     let used = limit.used;
     let (resets_at, updated_at, window_ms) = (limit.resets_at, limit.updated_at, limit.window_ms);
-    let label = Memo::new(move |_| format!("{} \u{b7} {}", agent_name(app)(&limit.agent), limit.label));
+    let label =
+        Memo::new(move |_| format!("{} \u{b7} {}", agent_name(app)(&limit.agent), limit.label));
     let state = move || data::limit_state(resets_at, app.clock.now.get());
     let percent = move || data::bar_percent(used, show_used.get());
     let reading = move || {
@@ -774,7 +811,8 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
         let now = app.clock.now.get();
         match (state(), resets_at) {
             (LimitState::Reset, _) => {
-                "This window has reset since the last report, so the figure is out of date.".to_owned()
+                "This window has reset since the last report, so the figure is out of date."
+                    .to_owned()
             }
             (_, Some(at)) => format!(
                 "Resets {} \u{b7} {}",

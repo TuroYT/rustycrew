@@ -972,8 +972,10 @@
   gap: 0.5rem;
   min-width: 0;
   padding: 0.25rem 0.5rem 0.5rem;
+  container-type: inline-size;
 }
 .foot-links {
+  flex: none;
   --icon: 1rem;
   display: flex;
   gap: 0.25rem;
@@ -1023,6 +1025,19 @@
   color: var(--muted-foreground);
   font-size: var(--text-2xs);
   white-space: nowrap;
+}
+.undo .inline-button {
+  min-width: 0;
+}
+.undo .inline-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* At the usual width the words need all the room. */
+@container (width < 18rem) {
+  .undo .icon {
+    display: none;
+  }
 }
 .undo.leaving {
   opacity: 0;

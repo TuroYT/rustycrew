@@ -23,6 +23,10 @@ use std::time::Duration;
 
 /// Slow enough to see loading states.
 const LATENCY: Duration = Duration::from_millis(80);
+/// For a text written by an agent.
+const WRITING: Duration = Duration::from_millis(1200);
+/// For what goes over the network.
+const LONG: Duration = Duration::from_secs(4);
 const WORD: Duration = Duration::from_millis(45);
 
 type Answer = Result<Value, RpcError>;
@@ -33,6 +37,8 @@ pub fn start(app: App) {
         views: RefCell::default(),
         output: RefCell::default(),
         git: RefCell::new(repo::git_status()),
+        git_stopped: Cell::new(false),
+        saved: RefCell::default(),
         last_id: Cell::new(0),
     });
     let mut hello = data::hello(now());
@@ -44,7 +50,8 @@ pub fn start(app: App) {
     greet(app, hello);
     app.net.start_demo(move |call, reply| {
         let demo = demo.clone();
-        set_timeout(move || reply(demo.answer(call)), LATENCY);
+        let wait = demo.begin(&call);
+        set_timeout(move || reply(demo.answer(call)), wait);
     });
 }
 
@@ -61,6 +68,10 @@ struct Demo {
     output: RefCell<HashMap<TerminalId, Vec<u8>>>,
     /// One repository for every thread.
     git: RefCell<GitStatus>,
+    /// Someone asked git to stop.
+    git_stopped: Cell<bool>,
+    /// Files that were saved, and how many times.
+    saved: RefCell<HashMap<String, (String, u32)>>,
     last_id: Cell<u32>,
 }
 
@@ -106,6 +117,78 @@ impl Demo {
         edit(&mut thread);
         self.save_thread(thread.clone());
         ok(thread)
+    }
+
+    /// How long a call takes. What is long says where it is meanwhile.
+    fn begin(&self, call: &Call) -> Duration {
+        let (thread_id, operation, label) = match call {
+            Call::GitDraftMessage(_) | Call::PrDraft(_) => return WRITING,
+            Call::GitPush(call) => (&call.thread_id, GitOperation::Push, "Pushing"),
+            Call::GitPull(call) => (&call.thread_id, GitOperation::Pull, "Pulling"),
+            Call::PrCreate(call) => (&call.thread_id, GitOperation::PullRequest, "Creating"),
+            _ => return LATENCY,
+        };
+        self.git_stopped.set(false);
+        self.git_progress(thread_id, operation, ProgressPhase::Running, label);
+        LONG
+    }
+
+    fn git_progress(
+        &self,
+        thread_id: &ThreadId,
+        operation: GitOperation,
+        phase: ProgressPhase,
+        label: &str,
+    ) {
+        let progress = GitProgress {
+            target: GitTarget::Thread {
+                thread_id: thread_id.clone(),
+            },
+            operation,
+            phase,
+            label: label.into(),
+            detail: Some("Writing objects:  40% (12/30), 1.20 MiB | 2.31 MiB/s".into()),
+            started_at: now(),
+        };
+        receive(self.app, ServerFrame::GitProgress { progress });
+    }
+
+    /// What a long operation leaves behind, unless it was stopped.
+    fn end_git(
+        &self,
+        thread_id: &ThreadId,
+        operation: GitOperation,
+        end: impl FnOnce() -> Answer,
+    ) -> Answer {
+        let stopped = self.git_stopped.take();
+        let phase = if stopped {
+            ProgressPhase::Cancelled
+        } else {
+            ProgressPhase::Done
+        };
+        self.git_progress(thread_id, operation, phase, "");
+        if stopped {
+            return Err(conflict("The operation was stopped."));
+        }
+        end()
+    }
+
+    fn read_file(&self, path: &str) -> (String, u32) {
+        let saved = self.saved.borrow().get(path).cloned();
+        saved.unwrap_or_else(|| (repo::text(path), 1))
+    }
+
+    fn write_file(&self, call: FileWrite) -> Answer {
+        let (_, version) = self.read_file(&call.path);
+        if call
+            .version
+            .is_some_and(|known| known != version.to_string())
+        {
+            return Err(conflict("The file changed since it was read."));
+        }
+        let mut saved = self.saved.borrow_mut();
+        saved.insert(call.path, (call.text, version + 1));
+        ok((version + 1).to_string())
     }
 
     fn answer(self: &Rc<Self>, call: Call) -> Answer {
@@ -182,20 +265,28 @@ impl Demo {
 
             Call::GitStatusGet(_) => ok(&*self.git.borrow()),
             Call::GitDiffGet(_) => ok(repo::diff()),
-            Call::GitTotals(call) => ok(repo::totals(call.base)),
-            Call::GitFileLines(call) => ok(repo::lines(call.from, call.to)),
+            Call::GitTotals(call) => ok(repo::totals(&call.scope, call.base)),
+            Call::GitFileLines(call) => ok(repo::lines(&call.path, call.from, call.to)),
             Call::GitCommits(_) => ok(repo::commits(now)),
             Call::GitBranches(call) => ok(repo::branches(now, &call.query)),
             Call::GitDraftMessage(_) => ok("fix: read the cookie before the token"),
             Call::GitSwitch(call) => self.edit_git(|git| {
                 git.branch = Some(call.branch);
+                git.upstream = None;
                 git.pr = None;
             }),
             Call::GitDiscard(call) => self.edit_git(|git| {
                 git.files.retain(|file| !call.paths.contains(&file.path));
             }),
-            Call::GitPush(_) => self.edit_git(|git| git.ahead = 0),
-            Call::GitPull(_) => self.edit_git(|git| git.behind = 0),
+            Call::GitPush(call) => self.end_git(&call.thread_id, GitOperation::Push, || {
+                self.edit_git(|git| {
+                    git.ahead = 0;
+                    git.upstream = git.branch.as_ref().map(|branch| format!("origin/{branch}"));
+                })
+            }),
+            Call::GitPull(call) => self.end_git(&call.thread_id, GitOperation::Pull, || {
+                self.edit_git(|git| git.behind = 0)
+            }),
             Call::GitCommit(call) => {
                 self.edit_git(|git| {
                     git.files.retain(|file| {
@@ -208,9 +299,16 @@ impl Demo {
                 })?;
                 ok(repo::commit(now, &call.message))
             }
-            Call::GitCancel(_) => ok(false),
+            Call::GitCancel(_) => {
+                self.git_stopped.set(true);
+                ok(true)
+            }
             Call::PrDraft(_) => ok(repo::pull_request_text()),
-            Call::PrCreate(call) => self.open_pull_request(&call.thread_id, call.text, call.draft),
+            Call::PrCreate(call) => {
+                self.end_git(&call.thread_id, GitOperation::PullRequest, || {
+                    self.open_pull_request(&call.thread_id, call.text, call.draft)
+                })
+            }
             Call::PrRefresh(_) => ok(&self.git.borrow().pr),
             Call::PrDetailGet(_) => {
                 let pr = self.git.borrow().pr.clone();
@@ -225,12 +323,15 @@ impl Demo {
                 ok(found.into_iter().map(|(file, _)| *file).collect::<Vec<_>>())
             }
             Call::FilesGrep(call) => ok(repo::grep(&call.query, call.case_sensitive)),
-            Call::FileRead(call) => ok(FileContent::Text {
-                text: repo::text(&call.path),
-                version: "1".into(),
-                truncated: false,
-            }),
-            Call::FileWrite(_) => ok("2"),
+            Call::FileRead(call) => {
+                let (text, version) = self.read_file(&call.path);
+                ok(FileContent::Text {
+                    text,
+                    version: version.to_string(),
+                    truncated: false,
+                })
+            }
+            Call::FileWrite(call) => self.write_file(call),
             Call::EditorsList(_) => ok(data::editors()),
             Call::SkillsList(_) => ok(data::skills()),
 
@@ -276,7 +377,7 @@ impl Demo {
                 ok(call.settings)
             }
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
-            Call::UsageGet(_) => ok(data::usage(now)),
+            Call::UsageGet(call) => ok(data::usage(now, call.utc_offset_minutes, call.bucket)),
             Call::DevicesList(_) => ok(data::devices(now)),
             Call::DevicesStatus(_) => ok(data::device_status(&data::devices(now))),
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),

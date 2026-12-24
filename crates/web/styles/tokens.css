@@ -77,7 +77,6 @@
     color-mix(in srgb, var(--info-foreground) 50%, var(--muted-foreground)),
     color-mix(in srgb, var(--info-foreground) 65%, transparent)
   );
-  --diff-added-icon: light-dark(var(--success), var(--success-foreground));
 
   /* Pull requests */
   --pr-open: light-dark(#009966, #5ee9b5e6);
@@ -226,7 +225,6 @@
 :root[data-diff-colors="blue-orange"] {
   --diff-addition: light-dark(#155dfc, #51a2ff);
   --diff-addition-foreground: light-dark(#155dfc, #51a2ff);
-  --diff-added-icon: light-dark(#155dfc, #51a2ff);
   --diff-deletion: light-dark(#f54900, #ff8904);
   --diff-deletion-foreground: light-dark(#ca3500, #ff8904);
 }

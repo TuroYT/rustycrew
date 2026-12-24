@@ -113,7 +113,7 @@ enum Entry {
     Add,
     All,
     /// With the letters that matched, and its folder when another has the same name.
-    Project(Project, Vec<usize>, Option<String>),
+    Project(Box<Project>, Vec<usize>, Option<String>),
 }
 
 fn entries(projects: &[Project], query: &str, can_add: bool) -> Vec<Entry> {
@@ -132,7 +132,7 @@ fn entries(projects: &[Project], query: &str, can_add: bool) -> Vec<Entry> {
     let found = fuzzy::rank(query, projects, |project| project.name.clone());
     entries.extend(found.into_iter().map(|(project, found)| {
         let path = twins(&project.name).then(|| project.path.clone());
-        Entry::Project(project.clone(), found.chars, path)
+        Entry::Project(Box::new(project.clone()), found.chars, path)
     }));
     entries
 }
@@ -197,7 +197,7 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
                 }
                 .into_any(),
                 Entry::Project(project, chars, path) => view! {
-                    <ProjectEntry project chars path chosen=checked == Some(true) close/>
+                    <ProjectEntry project=*project chars path chosen=checked == Some(true) close/>
                 }
                 .into_any(),
             };

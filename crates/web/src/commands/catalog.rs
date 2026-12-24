@@ -438,7 +438,10 @@ pub const CATALOG: &[Spec] = &[
         "composer.send_background",
         "Message",
         "Start the thread and stay here",
-        &[("mod+enter", "composerFocus && draftThreadRoute && !threadOpen")],
+        &[(
+            "mod+enter",
+            "composerFocus && draftThreadRoute && !threadOpen",
+        )],
     ),
     spec(
         "composer.send_and_new",

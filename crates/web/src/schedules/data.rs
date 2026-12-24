@@ -391,7 +391,12 @@ pub fn initial(
             weekdays.clone(),
         ),
         None => match template {
-            Some(t) => (t.when, String::new(), t.time.to_owned(), t.weekdays.to_vec()),
+            Some(t) => (
+                t.when,
+                String::new(),
+                t.time.to_owned(),
+                t.weekdays.to_vec(),
+            ),
             None => (When::Daily, String::new(), "09:00".to_owned(), vec![]),
         },
     };
@@ -600,10 +605,16 @@ mod tests {
     fn a_template_fills_the_name_prompt_and_time() {
         let f = initial(None, Some(&TEMPLATES[0]), &defaults(), at);
         assert_eq!(f.name, "Morning check");
-        assert_eq!((f.when, f.weekdays.as_slice()), (When::Daily, &[0, 1, 2, 3, 4][..]));
+        assert_eq!(
+            (f.when, f.weekdays.as_slice()),
+            (When::Daily, &[0, 1, 2, 3, 4][..])
+        );
         let every = initial(None, Some(&TEMPLATES[2]), &defaults(), at);
         assert_eq!(every.when, When::Every);
-        assert_eq!((every.every_value.as_str(), every.every_unit), ("1", Unit::Days));
+        assert_eq!(
+            (every.every_value.as_str(), every.every_unit),
+            ("1", Unit::Days)
+        );
     }
 
     #[test]
@@ -622,7 +633,10 @@ mod tests {
         every.every_value = "90".into();
         let spec = build(&every, 0, never).unwrap();
         let f = initial(Some(&spec), None, &defaults(), at);
-        assert_eq!((f.every_value.as_str(), f.every_unit), ("90", Unit::Minutes));
+        assert_eq!(
+            (f.every_value.as_str(), f.every_unit),
+            ("90", Unit::Minutes)
+        );
         assert_eq!(build(&f, 0, never).unwrap(), spec);
         let mut once = form();
         once.when = When::Once;
@@ -658,10 +672,16 @@ mod tests {
     #[test]
     fn the_zone_menu_keeps_the_current_zone_once() {
         let names = |options: Vec<(String, String)>| {
-            options.into_iter().map(|(value, _)| value).collect::<Vec<_>>()
+            options
+                .into_iter()
+                .map(|(value, _)| value)
+                .collect::<Vec<_>>()
         };
         assert_eq!(names(zone_options(None, "")), [""]);
-        assert_eq!(names(zone_options(Some("Europe/Paris"), "")), ["", "Europe/Paris"]);
+        assert_eq!(
+            names(zone_options(Some("Europe/Paris"), "")),
+            ["", "Europe/Paris"]
+        );
         assert_eq!(
             names(zone_options(Some("Europe/Paris"), "Europe/Paris")),
             ["", "Europe/Paris"]
@@ -694,7 +714,9 @@ mod tests {
             "Daily at 09:05 (Asia/Tokyo)"
         );
         assert_eq!(
-            recurrence_text(&Recurrence::Every { minutes: 5 }, " (Asia/Tokyo)", |_| String::new()),
+            recurrence_text(&Recurrence::Every { minutes: 5 }, " (Asia/Tokyo)", |_| {
+                String::new()
+            }),
             "Every 5 minutes"
         );
     }

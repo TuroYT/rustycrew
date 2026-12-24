@@ -184,7 +184,7 @@
   border: 1px solid var(--input);
   border-radius: var(--radius-lg);
   background: var(--popover);
-  box-shadow: var(--shadow-popup);
+  box-shadow: var(--shadow-menu);
 }
 .find-bar:focus-within {
   border-color: var(--ring);

@@ -67,10 +67,11 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
         let has_text = !text.trim().is_empty();
         let has_bubble = has_text || !comments.is_empty();
         let copied = StoredValue::new(text.clone());
-        let source = state
-            .is_steer()
-            .then_some(None)
-            .unwrap_or_else(|| source(chat, turn));
+        let source = if state.is_steer() {
+            None
+        } else {
+            source(chat, turn)
+        };
         Some(view! {
             <article class="said" aria-label="You">
                 {steer(state)}

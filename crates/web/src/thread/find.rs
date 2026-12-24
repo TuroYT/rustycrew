@@ -508,8 +508,12 @@ pub fn selected(within: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn found(text: &str, query: &str) -> Vec<Range<u32>> {
-        places(text, &needle(query))
+    fn found(text: &str, query: &str) -> Vec<(u32, u32)> {
+        let places = places(text, &needle(query));
+        places
+            .iter()
+            .map(|place| (place.start, place.end))
+            .collect()
     }
 
     #[test]
@@ -517,18 +521,18 @@ mod tests {
         assert_eq!(found("", "a"), []);
         assert_eq!(found("abc", " "), []);
         assert_eq!(found("abc", "abcd"), []);
-        assert_eq!(found("abc", "ABC"), [0..3]);
-        assert_eq!(found("aaaaa", "aa"), [0..2, 2..4]);
+        assert_eq!(found("abc", "ABC"), [(0, 3)]);
+        assert_eq!(found("aaaaa", "aa"), [(0, 2), (2, 4)]);
         // Two units for the face, one for the accent.
-        assert_eq!(found("😀é é", "É"), [2..3, 4..5]);
-        assert_eq!(found("é😀", "😀"), [1..3]);
+        assert_eq!(found("😀é é", "É"), [(2, 3), (4, 5)]);
+        assert_eq!(found("é😀", "😀"), [(1, 3)]);
         // A letter whose small form is two letters.
-        assert_eq!(found("İx", "x"), [1..2]);
+        assert_eq!(found("İx", "x"), [(1, 2)]);
     }
 
     #[test]
     fn words_stay_in_their_paragraph() {
-        assert_eq!(found("a\u{a0}b", "a b"), [0..3]);
+        assert_eq!(found("a\u{a0}b", "a b"), [(0, 3)]);
         assert_eq!(found("a\nb", "a b"), []);
     }
 

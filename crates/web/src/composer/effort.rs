@@ -111,7 +111,7 @@ mod tests {
         ids.iter()
             .map(|id| EffortInfo {
                 default: *id == default,
-                ..EffortInfo::new(id)
+                ..EffortInfo::new(*id)
             })
             .collect()
     }

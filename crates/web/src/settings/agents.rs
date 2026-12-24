@@ -390,7 +390,12 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
         String::new(),
         {
             let id = env_id.clone();
-            move |s: &Settings| s.agents.get(&id).map(|a| env_text(&a.env)).unwrap_or_default()
+            move |s: &Settings| {
+                s.agents
+                    .get(&id)
+                    .map(|a| env_text(&a.env))
+                    .unwrap_or_default()
+            }
         },
         move |s: &mut Settings, text: String| {
             let agent = entry(s, &env_id);
@@ -406,9 +411,12 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
         <article class="agent-detail" aria-label=name>
             <header class="agent-head">
                 <h2 dir="auto">{name}</h2>
-                {move || info.get().map(|info| view! {
-                    <span class="agent-driver">{driver_name(info.driver)}</span>
-                    {info.version.map(|v| view! { <code class="agent-version">{v}</code> })}
+                {move || info.get().map(|info| {
+                    let driver = driver_name(info.driver);
+                    view! {
+                        {(driver != info.name).then(|| view! { <span class="agent-driver">{driver}</span> })}
+                        {info.version.map(|v| view! { <code class="agent-version">{v}</code> })}
+                    }
                 })}
                 {move || info.get().map(|info| {
                     let (label, icon) = state_label(&info.status);
@@ -427,10 +435,12 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                 <TextRow
                     words=words("Name", "Empty keeps the built-in name.")
                     binding=set_name_text
+                    placeholder="Built-in name"
                 />
                 <TextRow
                     words=words("Command", "The executable name or its full path. Empty uses the built-in one.")
                     binding=command_text
+                    placeholder="Built-in command"
                     mono=true
                 />
                 <TextRow

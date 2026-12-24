@@ -193,7 +193,7 @@ impl Lines {
 
     fn gap(&self, at: usize) -> AnyView {
         let gap = self.file.gaps[at].clone();
-        let hidden = gap.as_ref().and_then(|gap| gap.len());
+        let hidden = gap.as_ref().and_then(|gap| gap.hidden());
         let text = match hidden {
             Some(1) => "1 unchanged line".to_owned(),
             Some(count) => format!("{count} unchanged lines"),

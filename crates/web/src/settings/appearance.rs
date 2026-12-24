@@ -130,13 +130,13 @@ fn ColorScheme() -> impl IntoView {
     let tile = move |mode: Theme, aria: &'static str| {
         let name = name.clone();
         view! {
-            <label class="tile">
+            <label class="scheme">
                 <input
                     type="radio" name=name class="unseen" aria-label=aria
                     prop:checked=move || theme.get() == mode
                     on:change=move |_| app.prefs.update(|p| p.theme = mode)
                 />
-                <div class="tile-art">
+                <div class="scheme-art">
                     {match mode {
                         Theme::Light => view! { {move || view! { <Wire swatch=light.get()/> }} }.into_any(),
                         Theme::Dark => view! { {move || view! { <Wire swatch=dark.get()/> }} }.into_any(),

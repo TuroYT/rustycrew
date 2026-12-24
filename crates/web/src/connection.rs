@@ -115,7 +115,8 @@ pub fn Splash() -> impl IntoView {
         _ => Some(true),
     });
     let next = move || trouble.get().and_then(|(_, next)| next);
-    let body = move || {
+
+    move || {
         match state.get() {
         None if !late.get() => ().into_any(),
         None => view! {
@@ -150,8 +151,7 @@ pub fn Splash() -> impl IntoView {
         }
         .into_any(),
     }
-    };
-    body
+    }
 }
 
 #[cfg(test)]

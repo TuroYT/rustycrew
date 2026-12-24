@@ -1043,6 +1043,9 @@ button.read-path:hover {
   border-bottom: 1px solid var(--border);
   font-size: var(--text-xs);
 }
+.change-head > .read-path {
+  font-family: var(--font-mono);
+}
 .change-head > .button {
   margin-inline-start: auto;
 }
@@ -1595,6 +1598,7 @@ button.read-path:hover {
   width: 20rem;
   max-width: calc(100vw - 5rem);
   padding: 0.75rem;
+  border: 1px solid var(--glass-line);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-dialog);
   font-size: var(--text-sm);

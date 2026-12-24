@@ -6,11 +6,11 @@ use crate::net::{self, Connection, Net};
 use crate::panel::Panels;
 use crate::prefs::Prefs;
 use crate::router::{Route, Router, Section};
+use crate::sidebar::SidebarState;
 use crate::state::git::GitWork;
 use crate::state::open::OpenThreads;
 use crate::state::review::Review;
 use crate::state::shell::Shell;
-use crate::sidebar::SidebarState;
 use crate::state::sidebar::page_title;
 use crate::state::terminals::Terminals;
 use crate::ui::Ui;
@@ -234,7 +234,9 @@ fn global_commands(app: App) {
     commands.on("palette.open", move || {
         app.ui.show(crate::ui::Overlay::Palette)
     });
-    commands.on("files.go", move || app.ui.show(crate::ui::Overlay::GoToFile));
+    commands.on("files.go", move || {
+        app.ui.show(crate::ui::Overlay::GoToFile)
+    });
     commands.on("project.search", move || {
         app.ui.show(crate::ui::Overlay::ProjectSearch)
     });
@@ -252,8 +254,12 @@ fn global_commands(app: App) {
         app.router.go(Route::PullRequests)
     });
     commands.on("thread.new", move || crate::sidebar::new_thread(app));
-    commands.on("thread.new_here", move || crate::sidebar::new_thread_here(app));
-    commands.on("theme.choose", move || app.ui.show(crate::ui::Overlay::Themes));
+    commands.on("thread.new_here", move || {
+        crate::sidebar::new_thread_here(app)
+    });
+    commands.on("theme.choose", move || {
+        app.ui.show(crate::ui::Overlay::Themes)
+    });
     commands.on("theme.next", move || {
         use crate::prefs::Theme;
         app.prefs.update(|prefs| {

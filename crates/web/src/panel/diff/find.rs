@@ -94,8 +94,8 @@ pub struct Find {
     pub now: RwSignal<Option<Hit>>,
 }
 
-impl Find {
-    pub fn new() -> Self {
+impl Default for Find {
+    fn default() -> Self {
         let (open, query) = (RwSignal::new(false), RwSignal::new(String::new()));
         Self {
             open,
@@ -109,7 +109,9 @@ impl Find {
             now: RwSignal::new(None),
         }
     }
+}
 
+impl Find {
     pub fn ask(&self) {
         self.open.set(true);
         self.asked.update(|times| *times += 1);
@@ -129,12 +131,15 @@ mod tests {
 
     #[test]
     fn matches_ignore_case_and_keep_letters_whole() {
-        let find = |needle: &str, text: &str| Needle::new(needle).find(text);
-        assert_eq!(find("é", "É été"), [0..2, 3..5, 6..8]);
-        assert_eq!(find("aa", "aaa"), [0..2]);
-        assert_eq!(find("🦀b", "a🦀B"), [1..6]);
+        let find = |needle: &str, text: &str| -> Vec<(usize, usize)> {
+            let found = Needle::new(needle).find(text);
+            found.iter().map(|range| (range.start, range.end)).collect()
+        };
+        assert_eq!(find("é", "É été"), [(0, 2), (3, 5), (6, 8)]);
+        assert_eq!(find("aa", "aaa"), [(0, 2)]);
+        assert_eq!(find("🦀b", "a🦀B"), [(1, 6)]);
         // One letter that becomes two in lower case.
-        assert_eq!(find("i", "İ"), [0..2]);
+        assert_eq!(find("i", "İ"), [(0, 2)]);
         for (needle, text) in [("", "a"), ("a", ""), ("ab", "a"), ("x", "abc")] {
             assert!(find(needle, text).is_empty(), "{needle} {text}");
         }

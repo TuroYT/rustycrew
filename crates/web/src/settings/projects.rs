@@ -261,7 +261,7 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
             </Row>
             <Row
                 words=name_words("Folder", "Where the project is on the server.")
-                note=move || project.with(|p| p.as_ref().is_some_and(|p| p.missing)).then(|| "This folder no longer exists on the server. Restore it, or remove the project.")
+                note=move || project.with(|p| p.as_ref().is_some_and(|p| p.missing)).then_some("This folder no longer exists on the server. Restore it, or remove the project.")
             >
                 <code class="project-path" dir="ltr">{move || project.with(|p| p.as_ref().map(|p| p.path.clone()))}</code>
             </Row>

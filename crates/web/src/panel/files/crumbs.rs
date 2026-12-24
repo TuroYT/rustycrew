@@ -76,7 +76,7 @@ pub fn Breadcrumbs(folders: Folders, path: String) -> impl IntoView {
         .into_any()
     });
     view! {
-        <nav class="crumbs" aria-label="File path">
+        <nav class="file-crumbs" aria-label="File path">
             <ol>{crumbs.collect_view()}</ol>
         </nav>
     }

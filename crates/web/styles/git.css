@@ -126,6 +126,7 @@
   font-size: var(--text-sm);
 }
 .commit-where {
+  margin: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 0.25rem 0.5rem;
@@ -136,6 +137,7 @@
   color: var(--muted-foreground);
 }
 .commit-where dd {
+  margin: 0;
   font-weight: 500;
 }
 .commit-where dd:has(> span) {
@@ -342,6 +344,7 @@
   border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 .request-facts {
+  margin: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 0.5rem 1.5rem;
@@ -355,6 +358,7 @@
   color: var(--muted-foreground);
 }
 .request-facts dd {
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 0.75rem;

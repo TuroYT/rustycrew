@@ -134,7 +134,7 @@ impl Changes {
             asking: RwSignal::new(false),
             lazy: Lazy::new(),
             notes: Notes::new(app, thread_id),
-            find: Find::new(),
+            find: Find::default(),
         }
     }
 

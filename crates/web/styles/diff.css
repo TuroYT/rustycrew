@@ -55,8 +55,10 @@
   display: flex;
   min-width: 0;
 }
+/* The folders give way first, from their start. */
 .path-folder {
-  flex: 0 1 auto;
+  flex: 0 9999 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted-foreground);
   direction: rtl;
@@ -65,13 +67,10 @@
 }
 .path-name {
   flex: 0 1 auto;
-  min-width: min(100%, 4rem);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.path-name:only-child {
-  min-width: 0;
 }
 
 .diff-counts {
@@ -94,10 +93,10 @@
   --icon: 1rem;
 }
 .kind-added {
-  color: var(--diff-added-icon);
+  color: var(--diff-addition-foreground);
 }
 .kind-deleted {
-  color: var(--diff-deletion);
+  color: var(--diff-deletion-foreground);
 }
 
 /* The bar above the changes */
@@ -177,7 +176,10 @@
 }
 .icon-segments > button[aria-pressed="true"] {
   background: light-dark(var(--background), var(--input));
-  color: var(--foreground);
+  color: color-mix(in srgb, var(--foreground) 72%, transparent);
+}
+.diff-tools .button[aria-pressed="true"] > .icon {
+  color: color-mix(in srgb, var(--foreground) 72%, transparent);
 }
 .icon-segments > button:focus-visible {
   outline-offset: -2px;

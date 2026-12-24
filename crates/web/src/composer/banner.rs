@@ -65,7 +65,7 @@ pub fn Banner(
                     })}
                 </span>
             </div>
-            {more.map(|more| more.run())}
+            {more.map(|more| move || more.run())}
         </div>
     }
 }

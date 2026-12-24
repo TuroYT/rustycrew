@@ -5,7 +5,7 @@
 //! the reset arrow when they differ, and writes the new value when the control changes.
 
 use super::index::Entry;
-use super::save::{Note, Status, Saver, use_saver};
+use super::save::{Note, Saver, Status, use_saver};
 use crate::app::{App, use_app};
 use crate::prefs::PrefsData;
 use crate::ui::{Glyph, Icon, Segmented, Select, SelectOption, Size, unique};
@@ -106,7 +106,8 @@ impl<T: Send + Sync + 'static> Binding<T> for Server<T> {
     }
     fn write(self, ctx: Ctx, status: RwSignal<Status>, value: T) {
         let set = self.set;
-        ctx.saver.apply(status, move |settings| set(settings, value));
+        ctx.saver
+            .apply(status, move |settings| set(settings, value));
     }
 }
 
@@ -200,7 +201,10 @@ pub fn Block(
 #[derive(Clone)]
 pub enum Words {
     Entry(&'static Entry),
-    Text { title: Signal<String>, hint: Signal<String> },
+    Text {
+        title: Signal<String>,
+        hint: Signal<String>,
+    },
 }
 
 impl Words {
@@ -281,7 +285,7 @@ pub fn Row(
                 <p id=hint_id.clone() class="srow-hint" hidden=move || hint.with(String::is_empty)>
                     {move || hint.get()}
                 </p>
-                {note.map(|note| view! { <div class="srow-note">{note.run()}</div> })}
+                {note.map(|note| view! { <div class="srow-note">{move || note.run()}</div> })}
             </div>
             <div class="srow-control">{children()}</div>
         </div>
@@ -307,7 +311,6 @@ pub fn SwitchRow<B: Binding<bool>>(
     /// The row cannot be used, and why, if that is not already clear.
     #[prop(optional, into)]
     disabled: Signal<bool>,
-
 ) -> impl IntoView {
     let ctx = Ctx::get();
     let status = RwSignal::new(Status::Idle);
@@ -355,7 +358,11 @@ where
         let values = values.clone();
         move || {
             let now = value.get();
-            values.iter().position(|other| *other == now).unwrap_or(0).to_string()
+            values
+                .iter()
+                .position(|other| *other == now)
+                .unwrap_or(0)
+                .to_string()
         }
     };
     let pick = move |at: String| {
@@ -443,6 +450,9 @@ pub fn SliderRow<B: Binding<u16>>(
     }
 }
 
+/// Returns the cleaned text, or why it cannot be saved.
+pub type Check = fn(&str) -> Result<String, String>;
+
 /// A short text saved when the field loses the focus or Enter is pressed. Escape puts the
 /// stored text back.
 #[component]
@@ -451,7 +461,7 @@ pub fn TextRow<B: Binding<String>>(
     binding: B,
     /// Checks and cleans the text. The message of an error is shown in the row.
     #[prop(optional)]
-    check: Option<fn(&str) -> Result<String, String>>,
+    check: Option<Check>,
     #[prop(optional)] mono: bool,
     #[prop(default = "")] placeholder: &'static str,
     /// Several lines, saved on blur or Ctrl+Enter.

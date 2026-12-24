@@ -4,6 +4,94 @@ use super::data::{DAY, HOUR, MINUTE};
 use rustycrew_proto::rpc::PrText;
 use rustycrew_proto::*;
 
+const README: &str = "# Ledger
+
+Reads bank statements and keeps the books.
+
+- **CAMT.053** files of four banks
+- one booking per entry, with its *origin*
+
+| Bank | Format |
+| --- | --- |
+| Nordea | CAMT.053 |
+| Kiwi 🥝 | CSV |
+
+```sh
+cargo run -- import statements/
+```
+";
+
+const RATES: &str = "currency,rate,\"valid from\"
+EUR,1.0000,2026-01-01
+USD,1.1712,2026-01-01
+\"CHF, new\",0.9345,2026-02-01
+";
+
+const AUTH: &str = r#"//! Who is asking.
+
+use crate::store::{Session, Store};
+use axum::http::{HeaderMap, header};
+use sha2::{Digest, Sha256};
+
+/// How long a session lasts without being used, in days.
+const LASTS: u32 = 30;
+
+/// Finds the device behind a request.
+///
+/// A browser sends a cookie, the command line a token.
+pub async fn device(headers: &HeaderMap, app: &App) -> Option<Session> {
+    let store = &app.store;
+
+    // The cookie wins: a page may still hold an old token.
+    let token = cookie(headers).or_else(|| bearer(headers))?;
+    store.session(&hash(token)).await
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?;
+    value.to_str().ok()?.strip_prefix("Bearer ")
+}
+
+fn hash(token: &str) -> String {
+    let digest = Sha256::digest(token.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Forgets the devices nobody used for a while.
+pub async fn sweep(store: &Store) -> usize {
+    let old = store.sessions_unused_for(LASTS).await;
+    let count = old.len();
+    for session in old {
+        store.forget(&session).await;
+    }
+    count
+}
+
+/// Whether a device may change things.
+pub fn can_write(session: &Session) -> bool {
+    !session.read_only
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    let all = headers.get(header::COOKIE)?.to_str().ok()?;
+    all.split("; ")
+        .find_map(|pair| pair.strip_prefix("session="))
+        .filter(|value| !value.is_empty())
+}
+
+/// Ends a session.
+pub async fn log_out(session: &Session, store: &Store) {
+    store.forget(session).await;
+}
+"#;
+
+const AUTH_TEST: &str = r#"#[tokio::test]
+async fn the_cookie_wins() {
+    let headers = headers([("cookie", "session=été"), ("authorization", "Bearer old")]);
+    assert_eq!(device(&headers).await.unwrap().name, "browser");
+}
+"#;
+
 pub fn pull_request() -> PullRequest {
     PullRequest {
         number: 128,
@@ -43,74 +131,109 @@ pub fn git_status() -> GitStatus {
     }
 }
 
-pub fn diff() -> Diff {
-    let line = |kind, old, new, text: &str| DiffLine {
+/// A change in a file: what is left after it, and what it replaced.
+struct Change<'a> {
+    /// The first line it wrote, and how many.
+    at: u32,
+    added: u32,
+    removed: &'a [&'a str],
+}
+
+/// The hunks that turn an older text into `text`, with three lines around each change.
+fn hunks(text: &str, changes: &[Change]) -> Vec<Hunk> {
+    let lines: Vec<&str> = text.lines().collect();
+    let context = |new: u32, old: u32| DiffLine {
+        kind: LineKind::Context,
+        old: Some(old),
+        new: Some(new),
+        text: lines[new as usize - 1].into(),
+    };
+    // How many lines the older text has less, up to here.
+    let mut shift = 0;
+    changes
+        .iter()
+        .map(|change| {
+            let (first, removed) = (
+                change.at.saturating_sub(3).max(1),
+                change.removed.len() as u32,
+            );
+            let old_at = change.at - shift;
+            let mut shown: Vec<DiffLine> = (first..change.at)
+                .map(|new| context(new, new - shift))
+                .collect();
+            shown.extend((old_at..).zip(change.removed).map(|(old, text)| DiffLine {
+                kind: LineKind::Removed,
+                old: Some(old),
+                new: None,
+                text: (*text).into(),
+            }));
+            let end = change.at + change.added;
+            shown.extend((change.at..end).map(|new| DiffLine {
+                kind: LineKind::Added,
+                old: None,
+                new: Some(new),
+                text: lines[new as usize - 1].into(),
+            }));
+            let hunk_shift = shift;
+            shift = shift + change.added - removed;
+            shown.extend(
+                (end..(end + 3).min(lines.len() as u32 + 1)).map(|new| context(new, new - shift)),
+            );
+            Hunk {
+                header: String::new(),
+                old_start: first - hunk_shift,
+                new_start: first,
+                lines: shown,
+            }
+        })
+        .collect()
+}
+
+fn changed(path: &str, kind: ChangeKind, changes: &[Change]) -> FileDiff {
+    FileDiff {
+        path: path.into(),
+        old_path: None,
         kind,
-        old,
-        new,
-        text: text.into(),
-    };
-    use LineKind::{Added, Context, Removed};
-    let auth = FileDiff {
-        path: "src/auth.rs".into(),
-        old_path: None,
-        kind: ChangeKind::Modified,
         binary: false,
-        additions: 2,
-        deletions: 1,
-        hunks: vec![Hunk {
-            header: "async fn device(headers: &HeaderMap)".into(),
-            old_start: 12,
-            new_start: 12,
-            lines: vec![
-                line(Context, Some(12), Some(12), "    let store = &app.store;"),
-                line(Removed, Some(13), None, "    let token = bearer(headers)?;"),
-                line(
-                    Added,
-                    None,
-                    Some(13),
-                    "    // A browser sends a cookie, the CLI a token.",
-                ),
-                line(
-                    Added,
-                    None,
-                    Some(14),
-                    "    let token = cookie(headers).or_else(|| bearer(headers))?;",
-                ),
-                line(
-                    Context,
-                    Some(14),
-                    Some(15),
-                    "    store.session(&hash(token)).await",
-                ),
-            ],
-        }],
+        additions: changes.iter().map(|change| change.added).sum(),
+        deletions: changes
+            .iter()
+            .map(|change| change.removed.len() as u32)
+            .sum(),
+        hunks: hunks(&text(path), changes),
         truncated: false,
+    }
+}
+
+pub fn diff() -> Diff {
+    let whole = |path: &str| {
+        let added = text(path).lines().count() as u32;
+        changed(
+            path,
+            ChangeKind::Added,
+            &[Change {
+                at: 1,
+                added,
+                removed: &[],
+            }],
+        )
     };
-    let added = FileDiff {
-        path: "src/import/camt.rs".into(),
-        old_path: None,
-        kind: ChangeKind::Added,
-        binary: false,
-        additions: 12,
-        deletions: 0,
-        hunks: vec![Hunk {
-            header: String::new(),
-            old_start: 0,
-            new_start: 1,
-            lines: (1..=12)
-                .map(|n| {
-                    line(
-                        Added,
-                        None,
-                        Some(n),
-                        &format!("const FIELD_{n}: &str = \"Ntry/{n}\";"),
-                    )
-                })
-                .collect(),
-        }],
-        truncated: false,
-    };
+    let auth = changed(
+        "src/auth.rs",
+        ChangeKind::Modified,
+        &[
+            Change {
+                at: 16,
+                added: 2,
+                removed: &["    let token = bearer(headers)?;"],
+            },
+            Change {
+                at: 46,
+                added: 7,
+                removed: &[],
+            },
+        ],
+    );
     let image = FileDiff {
         path: "docs/écran.png".into(),
         old_path: None,
@@ -122,7 +245,12 @@ pub fn diff() -> Diff {
         truncated: false,
     };
     Diff {
-        files: vec![auth, added, image],
+        files: vec![
+            auth,
+            whole("src/import/camt.rs"),
+            whole("tests/auth.rs"),
+            image,
+        ],
     }
 }
 
@@ -174,10 +302,12 @@ pub fn branches(now: Millis, query: &str) -> BranchPage {
 pub const FILES: &[&str] = &[
     "Cargo.toml",
     "README.md",
+    "data/rates.csv",
     "src/auth.rs",
     "src/http.rs",
     "src/import/camt.rs",
     "src/main.rs",
+    "tests/auth.rs",
 ];
 
 /// The entries directly under a folder of [`FILES`].
@@ -208,7 +338,8 @@ pub fn list(folder: &str) -> Vec<DirEntry> {
     entries
 }
 
-pub fn totals(base: Option<String>) -> DiffTotals {
+pub fn totals(scope: &DiffScope, base: Option<String>) -> DiffTotals {
+    let base = base.or_else(|| (*scope == DiffScope::Branch).then(|| "main".into()));
     let (files, additions, deletions) = diff().totals();
     DiffTotals {
         base,
@@ -218,16 +349,15 @@ pub fn totals(base: Option<String>) -> DiffTotals {
     }
 }
 
-/// Lines of a file of a hundred lines.
-pub fn lines(from: u32, to: u32) -> FileLines {
-    const TOTAL: u32 = 100;
+/// Some lines of a file.
+pub fn lines(path: &str, from: u32, to: u32) -> FileLines {
+    let text = text(path);
     let from = from.max(1);
+    let shown = text.lines().take(to as usize).skip(from as usize - 1);
     FileLines {
         from,
-        lines: (from..=to.min(TOTAL))
-            .map(|n| format!("    // line {n}"))
-            .collect(),
-        total: TOTAL,
+        lines: shown.map(str::to_owned).collect(),
+        total: text.lines().count() as u32,
     }
 }
 
@@ -316,9 +446,18 @@ pub fn pull_requests(now: Millis, query: &str) -> Vec<PrSummary> {
     found
 }
 
-/// The text of every file.
+/// The text of a file.
 pub fn text(path: &str) -> String {
-    format!("// {path}\nfn main() {{\n    println!(\"été 🦀\");\n}}\n")
+    match path {
+        "src/auth.rs" => AUTH.into(),
+        "tests/auth.rs" => AUTH_TEST.into(),
+        "README.md" => README.into(),
+        "data/rates.csv" => RATES.into(),
+        "src/import/camt.rs" => (1..=12)
+            .map(|n| format!("const FIELD_{n}: &str = \"Ntry/{n}\";\n"))
+            .collect(),
+        _ => format!("// {path}\nfn main() {{\n    println!(\"été 🦀\");\n}}\n"),
+    }
 }
 
 pub fn grep(query: &str, case_sensitive: bool) -> GrepResult {

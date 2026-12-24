@@ -9,7 +9,9 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses};
+use rustycrew_proto::rpc::{
+    DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses,
+};
 use rustycrew_proto::{Access, Device, DeviceId, DeviceKind, DeviceStatus, Millis, Pairing};
 use std::time::Duration;
 
@@ -210,9 +212,9 @@ pub fn Devices() -> impl IntoView {
             })],
         );
     };
-    let has_others = Signal::derive(move || {
-        matches!(devices.get(), Load::Ready(list) if list.iter().any(|device| !device.current))
-    });
+    let has_others = Signal::derive(
+        move || matches!(devices.get(), Load::Ready(list) if list.iter().any(|device| !device.current)),
+    );
     view! {
         <ThisServer/>
         <Block
@@ -306,7 +308,7 @@ fn DeviceRow(
     let revoke_device = device.clone();
     let line = move || {
         view! {
-            {kind.clone()} " · " {access}
+            {kind} " · " {access}
             {current.then(|| view! { " · " <Badge kind=BadgeKind::Outline small=true>"This device"</Badge> })}
             " · paired " {move || full_date(created, app.prefs.with(|p| p.time_format))}
             " · "
@@ -410,7 +412,7 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                 view! {
                     <Row
                         words=address_row
-                        note=move || is_local_only(&address.get()).then(|| "A phone cannot reach this address. Start RustyCrew on a network address, or use the address of a tunnel.")
+                        note=move || is_local_only(&address.get()).then_some("A phone cannot reach this address. Start RustyCrew on a network address, or use the address of a tunnel.")
                     >
                         <Select options=options value=address on_change=move |a: String| address.set(a) label="Address" size=Size::Sm/>
                     </Row>

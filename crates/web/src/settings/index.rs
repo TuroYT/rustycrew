@@ -191,10 +191,19 @@ mod tests {
     fn titles_rank_before_descriptions() {
         let found = search("confirmation");
         assert!(found.len() >= 4);
-        assert!(found.iter().take(4).all(|e| e.title.contains("confirmation")));
+        assert!(
+            found
+                .iter()
+                .take(4)
+                .all(|e| e.title.contains("confirmation"))
+        );
         let found = search("pull request");
-        let first_title = found.iter().position(|e| !e.title.to_lowercase().contains("pull request"));
-        let last_title = found.iter().rposition(|e| e.title.to_lowercase().contains("pull request"));
+        let first_title = found
+            .iter()
+            .position(|e| !e.title.to_lowercase().contains("pull request"));
+        let last_title = found
+            .iter()
+            .rposition(|e| e.title.to_lowercase().contains("pull request"));
         if let (Some(first), Some(last)) = (first_title, last_title) {
             assert!(last < first, "titles come first");
         }
@@ -202,7 +211,10 @@ mod tests {
 
     #[test]
     fn every_word_must_match_and_case_does_not_matter() {
-        assert_eq!(search("SHELL terminals").first().map(|e| e.id), Some("shell"));
+        assert_eq!(
+            search("SHELL terminals").first().map(|e| e.id),
+            Some("shell")
+        );
         assert!(search("shell zzzz").is_empty());
         assert!(search("é").is_empty());
     }

@@ -379,7 +379,9 @@ fn Footer(desk: Desk, in_thread: Option<InThread>) -> impl IntoView {
         }
     };
     view! {
-        <div class="composer-bar">
+        // The field keeps the focus when a button is pressed, and with it the keyboard of a
+        // phone and the full height of the card.
+        <div class="composer-bar" on:mousedown=|event| event.prevent_default()>
             <input
                 type="file" multiple hidden node_ref=picker
                 on:change=move |event| {

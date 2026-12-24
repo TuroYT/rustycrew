@@ -198,8 +198,8 @@ impl Field {
             return;
         };
         let reading = dom::read(&element);
-        let selection = dom::selection(&element, &reading)
-            .unwrap_or_else(|| reading.text.len()..reading.text.len());
+        let selection =
+            dom::selection(&element, &reading).unwrap_or(reading.text.len()..reading.text.len());
         self.inner.update_value(|inner| {
             if let Some((before, change)) = inner.before.take()
                 && before.text != reading.text
@@ -622,7 +622,7 @@ pub fn FieldView(
         true
     };
     view! {
-        <div class="prompt">
+        <div class="message-field">
             <div
                 class="field-text" role="textbox" aria-multiline="true"
                 aria-label=label

@@ -161,9 +161,18 @@ fn Nothing() -> impl IntoView {
 }
 
 #[component]
-fn ProjectGroup(project: ProjectId, threads: Vec<Thread>, all: RwSignal<Vec<Thread>>) -> impl IntoView {
+fn ProjectGroup(
+    project: ProjectId,
+    threads: Vec<Thread>,
+    all: RwSignal<Vec<Thread>>,
+) -> impl IntoView {
     let app = use_app();
-    let name = Memo::new(move |_| app.shell.project(&project).map(|p| p.name).unwrap_or_default());
+    let name = Memo::new(move |_| {
+        app.shell
+            .project(&project)
+            .map(|p| p.name)
+            .unwrap_or_default()
+    });
     view! {
         <section class="sblock">
             <header class="sblock-head"><div><h2 dir="auto">{move || name.get()}</h2></div></header>
@@ -272,8 +281,13 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
             app.ui.context_menu(
                 &event,
                 vec![
-                    MenuEntry::item("Unarchive", unarchive).icon(Icon::ArchiveX).into(),
-                    MenuEntry::item("Delete", ask).icon(Icon::Trash2).danger().into(),
+                    MenuEntry::item("Unarchive", unarchive)
+                        .icon(Icon::ArchiveX)
+                        .into(),
+                    MenuEntry::item("Delete", ask)
+                        .icon(Icon::Trash2)
+                        .danger()
+                        .into(),
                 ],
             );
         }

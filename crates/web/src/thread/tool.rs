@@ -5,7 +5,7 @@ use super::ansi;
 use super::chat::Chat;
 use super::copy::CopyButton;
 use super::markdown::links::safe_url;
-use super::markdown::{Linked, Markdown, web_link};
+use super::markdown::{Markdown, web_link};
 use super::output::{self, Section};
 use super::patch::{Patch, counts, read};
 use super::words::bare_command;
@@ -481,8 +481,7 @@ pub fn Changes(
             view! {
                 <figure class="change">
                     <figcaption class="change-head">
-                        <FileIcon path=&change.path/>
-                        <span class="truncate mono"><Linked text=change.path/></span>
+                        <FilePath path=change.path/>
                         {kind.map(|kind| view! { <small>{kind}</small> })}
                         {(!lines.is_empty()).then(|| view! { <Counts added removed/> })}
                         {turn.with_value(Option::is_some).then(|| view! {

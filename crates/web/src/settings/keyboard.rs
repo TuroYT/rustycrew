@@ -205,7 +205,11 @@ fn KeyRow(
     let desktop = app.commands.is_desktop();
     let command = entry.command.clone();
     let title = title_of(&command);
-    let line = Memo::new(move |_| entry.line.and_then(|at| lines.with(|all| all.get(at).cloned())));
+    let line = Memo::new(move |_| {
+        entry
+            .line
+            .and_then(|at| lines.with(|all| all.get(at).cloned()))
+    });
     let changed_command = command.clone();
     let changed = Signal::derive(move || {
         app.shell
@@ -325,7 +329,7 @@ fn KeyRow(
                     <MenuButton
                         label=format!("More for {title}") disabled=locked
                         entries=move || {
-                            let remove = remove.clone();
+                            let remove = remove;
                             vec![MenuEntry::item("Remove", remove).icon(Icon::X).danger().into()]
                         }
                     >
@@ -357,7 +361,12 @@ fn RuleDialog(
             .map(|line| line.source.command.clone())
             .unwrap_or_default(),
     );
-    let typed = RwSignal::new(start.as_ref().map(|line| line.source.key.clone()).unwrap_or_default());
+    let typed = RwSignal::new(
+        start
+            .as_ref()
+            .map(|line| line.source.key.clone())
+            .unwrap_or_default(),
+    );
     let when = RwSignal::new(
         start
             .as_ref()

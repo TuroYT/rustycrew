@@ -37,9 +37,8 @@ fn NewThreads() -> impl IntoView {
     let locked = locked();
     let status = RwSignal::new(Status::Idle);
     let config = Signal::derive(move || app.shell.settings.with(|s| s.default_config.clone()));
-    let changed = Signal::derive(move || {
-        config.with(|config| *config != Settings::default().default_config)
-    });
+    let changed =
+        Signal::derive(move || config.with(|config| *config != Settings::default().default_config));
     view! {
         <Block title="New threads">
             <Row
@@ -61,4 +60,3 @@ fn NewThreads() -> impl IntoView {
         </Block>
     }
 }
-

@@ -534,12 +534,14 @@ pub struct Share {
 pub fn shares(rows: &[UsageRow], days: &[Slot], metric: Metric) -> Vec<Share> {
     let mut by_agent: BTreeMap<String, Share> = BTreeMap::new();
     for (_, row) in in_window(rows, days) {
-        let share = by_agent.entry(row.agent.to_string()).or_insert_with(|| Share {
-            agent: row.agent.clone(),
-            cost: None,
-            tokens: 0,
-            fraction: 0.0,
-        });
+        let share = by_agent
+            .entry(row.agent.to_string())
+            .or_insert_with(|| Share {
+                agent: row.agent.clone(),
+                cost: None,
+                tokens: 0,
+                fraction: 0.0,
+            });
         share.tokens += row.usage.total();
         if row.usage.cost_usd.is_some_and(f64::is_finite) {
             share.cost = Some(share.cost.unwrap_or(0.0) + value(&row.usage, Metric::Cost));
@@ -552,7 +554,11 @@ pub fn shares(rows: &[UsageRow], days: &[Slot], metric: Metric) -> Vec<Share> {
     };
     let total: f64 = shares.iter().map(amount).sum();
     for share in &mut shares {
-        share.fraction = if total > 0.0 { amount(share) / total } else { 0.0 };
+        share.fraction = if total > 0.0 {
+            amount(share) / total
+        } else {
+            0.0
+        };
     }
     shares.sort_by(|a, b| {
         amount(b)
@@ -839,7 +845,10 @@ mod tests {
         assert!(hours.windows(2).all(|pair| pair[0] < pair[1]));
         // Half past: the hour of the first instant still counts.
         let half = now + 30 * MINUTE;
-        assert_eq!(Range::Day.window(half, OFFSET_PARIS)[0].text(), "2026-12-22T15");
+        assert_eq!(
+            Range::Day.window(half, OFFSET_PARIS)[0].text(),
+            "2026-12-22T15"
+        );
         // Just after midnight, the window reaches back into the day before.
         let early = Day::parse("2026-12-23").unwrap().start(OFFSET_PARIS);
         let hours = Range::Day.window(early, OFFSET_PARIS);
@@ -898,24 +907,19 @@ mod tests {
         let days = [slot("2026-12-22"), slot("2026-12-23")];
         let mut rows = Vec::new();
         for (i, model) in ["a", "b", "c", "d", "e", "f", "g"].iter().enumerate() {
-            rows.push(row(
-                "2026-12-23",
-                model,
-                "m",
-                (10 - i) as u64 * 100,
-                None,
-            ));
+            rows.push(row("2026-12-23", model, "m", (10 - i) as u64 * 100, None));
         }
         rows.push(row("2026-12-22", "g", "m", 50, None));
         let chart = chart(&rows, &days, Metric::Tokens, &name);
         let names: Vec<_> = chart.series.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["a", "b", "c", "d", "e", "Other"]);
+        assert_eq!(names, ["g", "a", "b", "c", "d", "Other"]);
         assert!(chart.series[5].other);
-        // Each row counts its 1000 cached tokens and the 1 it wrote. f and g are the
-        // smallest: 1501, and 1401 today plus 1051 yesterday.
-        assert_eq!(chart.series[5].total, 1501.0 + 1401.0 + 1051.0);
-        assert_eq!(chart.bars[0].parts[5], 1051.0);
-        assert_eq!(chart.bars[1].parts[0], 2001.0);
+        // Each row counts its 1000 cached tokens and the 1 it wrote, so g leads with its
+        // two days (1401 and 1051), and e and f are the smallest.
+        assert_eq!(chart.series[5].total, 1601.0 + 1501.0);
+        assert_eq!(chart.bars[0].parts, [1051.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(chart.bars[1].parts[0], 1401.0);
+        assert_eq!(chart.bars[1].parts[1], 2001.0);
         assert_eq!(chart.max, chart.bars[1].total);
         let sum: f64 = chart.series.iter().map(|s| s.total).sum();
         let bars: f64 = chart.bars.iter().map(|b| b.total).sum();
@@ -1156,7 +1160,10 @@ mod tests {
             row("2026-12-23", "a", "fine", 1, Some(1.0)),
         ];
         let lines = breakdown(&rows, &days, Metric::Cost);
-        let marked: Vec<_> = lines.iter().map(|l| (l.model.as_str(), l.unpriced)).collect();
+        let marked: Vec<_> = lines
+            .iter()
+            .map(|l| (l.model.as_str(), l.unpriced))
+            .collect();
         assert!(marked.contains(&("flagged", true)));
         assert!(marked.contains(&("silent", true)));
         assert!(marked.contains(&("fine", false)));
@@ -1188,9 +1195,18 @@ mod tests {
     #[test]
     fn the_time_left_in_a_window_stays_between_nothing_and_all() {
         let hour = 3_600_000;
-        assert_eq!(window_left(Some(10 * hour), Some(5 * hour), 5 * hour), Some(1.0));
-        assert_eq!(window_left(Some(8 * hour), Some(5 * hour), 5 * hour), Some(0.6));
-        assert_eq!(window_left(Some(5 * hour), Some(5 * hour), 5 * hour), Some(0.0));
+        assert_eq!(
+            window_left(Some(10 * hour), Some(5 * hour), 5 * hour),
+            Some(1.0)
+        );
+        assert_eq!(
+            window_left(Some(8 * hour), Some(5 * hour), 5 * hour),
+            Some(0.6)
+        );
+        assert_eq!(
+            window_left(Some(5 * hour), Some(5 * hour), 5 * hour),
+            Some(0.0)
+        );
         assert_eq!(window_left(Some(hour), Some(5 * hour), 5 * hour), Some(0.0));
         assert_eq!(window_left(Some(99 * hour), Some(5 * hour), 0), Some(1.0));
         assert_eq!(window_left(None, Some(hour), 0), None);
@@ -1198,7 +1214,11 @@ mod tests {
         assert_eq!(window_left(Some(hour), Some(0), 0), None);
         assert_eq!(window_left(Some(hour), Some(-5), 0), None);
         assert_eq!(window_left(Some(i64::MAX), Some(1), i64::MIN), Some(1.0));
-        assert_eq!([(1.0, true), (1.0, false), (0.25, true), (0.25, false)].map(|(left, used)| pace_percent(left, used)), [0, 100, 75, 25]);
+        assert_eq!(
+            [(1.0, true), (1.0, false), (0.25, true), (0.25, false)]
+                .map(|(left, used)| pace_percent(left, used)),
+            [0, 100, 75, 25]
+        );
         assert_eq!(pace_percent(7.0, true), 0);
         assert_eq!(pace_percent(-1.0, false), 0);
     }

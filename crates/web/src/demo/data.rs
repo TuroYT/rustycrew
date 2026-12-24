@@ -94,7 +94,7 @@ fn agents() -> Vec<AgentInfo> {
             name: "Codex".into(),
             driver: Driver::Codex,
             status: AgentStatus::SignedOut {
-                hint: "Run codex login in a terminal.".into(),
+                hint: "Run `codex login` in a terminal, then come back.".into(),
             },
             version: Some("0.90.0".into()),
             models: Vec::new(),
@@ -252,28 +252,45 @@ pub fn folders(path: Option<&str>) -> FolderListing {
     }
 }
 
-pub fn usage(now: Millis) -> UsageReport {
-    let rows = (0..14_i64)
+/// The local time of an instant as `YYYY-MM-DD`, or `YYYY-MM-DDTHH` for hourly rows.
+fn usage_slot(at: Millis, offset_minutes: i32, hourly: bool) -> String {
+    let local = at + i64::from(offset_minutes) * MINUTE;
+    let date = js_sys::Date::new(&(local as f64).into());
+    let text = String::from(date.to_iso_string());
+    text.get(..if hourly { 13 } else { 10 })
+        .unwrap_or_default()
+        .to_owned()
+}
+
+pub fn usage(now: Millis, offset_minutes: i32, bucket: UsageBucket) -> UsageReport {
+    let hourly = bucket == UsageBucket::Hour;
+    let (count, step) = if hourly { (26_i64, HOUR) } else { (90, DAY) };
+    let row = |slot: String, agent: &str, model: &str, size: u64, priced: bool| UsageRow {
+        day: slot,
+        agent: agent.into(),
+        model: model.into(),
+        turns: size as u32,
+        usage: TokenUsage {
+            input: size * 12_000,
+            output: size * 5_000,
+            cache_read: size * 310_000,
+            cache_write: size * 22_000,
+            cost_usd: priced.then_some(size as f64 * 0.41),
+        },
+        unpriced: !priced,
+    };
+    let rows = (0..count)
         .flat_map(|n| {
-            let date = js_sys::Date::new(&((now - n * DAY) as f64).into());
-            let day = String::from(date.to_iso_string());
-            let day = day.get(..10).unwrap_or_default().to_owned();
-            [("opus", 9 + n as u64 % 5), ("sonnet", 4 + n as u64 % 3)].map(|(model, size)| {
-                UsageRow {
-                    day: day.clone(),
-                    agent: "claude".into(),
-                    model: model.into(),
-                    turns: size as u32,
-                    usage: TokenUsage {
-                        input: size * 12_000,
-                        output: size * 5_000,
-                        cache_read: size * 310_000,
-                        cache_write: size * 22_000,
-                        cost_usd: Some(size as f64 * 0.41),
-                    },
-                    unpriced: false,
-                }
-            })
+            let slot = usage_slot(now - n * step, offset_minutes, hourly);
+            let size = |base: u64, spread: u64| base + n as u64 % spread;
+            let mut rows = vec![
+                row(slot.clone(), "claude", "opus", size(9, 5), true),
+                row(slot.clone(), "claude", "sonnet", size(4, 3), true),
+            ];
+            if n % 3 != 1 {
+                rows.push(row(slot.clone(), "codex", "gpt-5", size(2, 4), n % 5 != 0));
+            }
+            rows
         })
         .collect();
     let limit = |label: &str, used, hours, window| LimitWindow {

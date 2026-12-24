@@ -28,7 +28,7 @@ pub struct Gap {
 }
 
 impl Gap {
-    pub fn len(&self) -> Option<u32> {
+    pub fn hidden(&self) -> Option<u32> {
         self.end.map(|end| end.saturating_sub(self.from))
     }
 }
@@ -115,7 +115,7 @@ fn gaps(kind: ChangeKind, hunks: &[Hunk]) -> Vec<Option<Gap>> {
                 end: Some(new.start),
             };
             from = new.end;
-            gap.len().filter(|hidden| *hidden > 0).map(|_| gap)
+            gap.hidden().filter(|hidden| *hidden > 0).map(|_| gap)
         })
         .collect();
     // Git shows fewer lines after a change only where the file ends.
@@ -244,7 +244,7 @@ impl FileModel {
                 end: Some(found.from),
             }
         };
-        gaps[at] = left.len().filter(|hidden| *hidden > 0).map(|_| left);
+        gaps[at] = left.hidden().filter(|hidden| *hidden > 0).map(|_| left);
         // Lines that follow each other share their colours: a comment can go on.
         if gaps[at].is_none() && at > 0 && at < hunks.len() {
             let after = hunks.remove(at);
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!((place, same.gaps[1].clone()), (4..4, None));
         // More than one answer holds: the count is known now.
         let (part, _) = model.reveal(1, &found(8, 2, 90)).unwrap();
-        assert_eq!(part.gaps[1].as_ref().and_then(Gap::len), Some(81));
+        assert_eq!(part.gaps[1].as_ref().and_then(Gap::hidden), Some(81));
     }
 
     #[test]

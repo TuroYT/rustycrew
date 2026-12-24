@@ -166,7 +166,9 @@ pub fn remove(list: &mut Vec<Keybinding>, line: &Keybinding, own: bool) {
 /// Puts `new` where `line` was: in place when the user wrote it, else after a removal of
 /// the default.
 pub fn replace(list: &mut Vec<Keybinding>, line: &Keybinding, own: bool, new: Keybinding) {
-    let own_at = own.then(|| list.iter().position(|rule| rule == line)).flatten();
+    let own_at = own
+        .then(|| list.iter().position(|rule| rule == line))
+        .flatten();
     match own_at {
         Some(at) => list[at] = new,
         None => {
@@ -292,9 +294,15 @@ mod tests {
     fn overlap_follows_the_conditions() {
         assert!(overlap(&When::Always, &when("terminalFocus")));
         assert!(!overlap(&when("terminalFocus"), &when("!terminalFocus")));
-        assert!(overlap(&when("rightPanelOpen && !terminalFocus"), &when("!terminalFocus")));
+        assert!(overlap(
+            &when("rightPanelOpen && !terminalFocus"),
+            &when("!terminalFocus")
+        ));
         assert!(!overlap(&when("isDesktop"), &when("isWeb")));
-        assert!(overlap(&when("rightPanelOpen || terminalFocus"), &when("terminalFocus")));
+        assert!(overlap(
+            &when("rightPanelOpen || terminalFocus"),
+            &when("terminalFocus")
+        ));
         assert!(!overlap(&when("false"), &When::Always));
         assert!(overlap(&when("true"), &When::Always));
     }
@@ -350,7 +358,12 @@ mod tests {
     fn changing_a_default_key_replaces_it() {
         let mut list = Vec::new();
         let default = rule("mod+k", "palette.open", "");
-        replace(&mut list, &default, false, rule("mod+shift+9", "palette.open", ""));
+        replace(
+            &mut list,
+            &default,
+            false,
+            rule("mod+shift+9", "palette.open", ""),
+        );
         let all = lines(&settings(list));
         let keys: Vec<_> = all
             .iter()
@@ -374,7 +387,12 @@ mod tests {
     fn putting_a_default_back_cancels_the_removal() {
         let default = rule("mod+k", "palette.open", "");
         let mut list = Vec::new();
-        replace(&mut list, &default, false, rule("mod+9", "palette.open", ""));
+        replace(
+            &mut list,
+            &default,
+            false,
+            rule("mod+9", "palette.open", ""),
+        );
         assert_eq!(list.len(), 2);
         let own = list[1].clone();
         replace(&mut list, &own, true, default.clone());

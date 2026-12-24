@@ -50,7 +50,7 @@ pub fn ProjectPicker(
             tip=Signal::derive(path)
             content=move |close| view! { <ProjectList project on_pick close/> }.into_any()
         >
-            <span class="truncate" dir="auto">{name}</span>
+            <span dir="auto">{name}</span>
         </Popover>
     }
 }

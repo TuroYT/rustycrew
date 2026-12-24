@@ -318,7 +318,7 @@
   min-width: 10rem;
 }
 .srow-control .input-sm {
-  min-width: 12rem;
+  width: 14rem;
 }
 @container (max-width: 31.99rem) {
   .srow-control {
@@ -462,7 +462,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.75rem;
 }
-.tile {
+.scheme {
   display: flex;
   flex-direction: column;
   gap: 0.375rem;
@@ -476,19 +476,19 @@
   cursor: pointer;
   transition: background-color var(--fast);
 }
-.tile:hover {
+.scheme:hover {
   background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
-.tile:has(input:checked) {
+.scheme:has(input:checked) {
   border-color: transparent;
   background: color-mix(in srgb, var(--accent) 30%, transparent);
   box-shadow: inset 0 0 0 2px var(--ring);
 }
-.tile:has(input:focus-visible) {
+.scheme:has(input:focus-visible) {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.tile-art {
+.scheme-art {
   position: relative;
   height: 8.75rem;
   border-radius: var(--radius-lg);
@@ -1033,6 +1033,19 @@
 /* Archive */
 .archive-search {
   position: relative;
+}
+.archive-search > svg,
+.archive-search > .glyph {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0.625rem;
+  margin-block: auto;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.archive-search .input {
+  width: 100%;
+  padding-inline-start: 2rem;
 }
 .archive-row {
   display: block;

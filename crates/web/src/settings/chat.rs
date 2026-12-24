@@ -58,7 +58,9 @@ fn EditorRow() -> impl IntoView {
     } else {
         editors.set(Some(Vec::new()));
     }
-    let chosen = app.prefs.memo(|p| p.default_editor.clone().unwrap_or_default());
+    let chosen = app
+        .prefs
+        .memo(|p| p.default_editor.clone().unwrap_or_default());
     let changed = Signal::derive(move || !chosen.get().is_empty());
     let options = Signal::derive(move || {
         let mut all = vec![SelectOption::new("", "First one found")];
@@ -70,7 +72,7 @@ fn EditorRow() -> impl IntoView {
         <Row
             words=&index::DEFAULT_EDITOR changed
             on_reset=move |()| app.prefs.update(|p| p.default_editor = None)
-            note=move || none_found().then(|| "No editor was found. Editors are offered only when RustyCrew runs on the computer you are using.")
+            note=move || none_found().then_some("No editor was found. Editors are offered only when RustyCrew runs on the computer you are using.")
         >
             <Select
                 options label=index::DEFAULT_EDITOR.title size=Size::Sm

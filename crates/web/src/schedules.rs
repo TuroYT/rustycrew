@@ -281,11 +281,8 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) 
             full_date(at, app.prefs.with(|p| p.time_format))
         });
         let next_run_at = current.next_run_at;
-        let state = move || {
-            data::state_text(enabled, next_run_at, |at| {
-                until(app.clock.now.get(), at)
-            })
-        };
+        let state =
+            move || data::state_text(enabled, next_run_at, |at| until(app.clock.now.get(), at));
         let status = current.last_status;
         let badge = data::run_label(status)
             .map(|label| view! { <Badge kind=badge_kind(status) small=true>{label}</Badge> });
@@ -294,9 +291,11 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) 
                 <a href=app.router.href(Route::Thread(id))>"Open thread"</a>
             }
         });
-        let last = current.last_run_at.map(|at| view! { <span>"Ran " <Ago at/></span> });
+        let last = current
+            .last_run_at
+            .map(|at| view! { <span>"Ran " <Ago at/></span> });
         let failed = (status == RunStatus::Failed)
-            .then(|| current.last_error)
+            .then_some(current.last_error)
             .flatten()
             .map(|error| view! { <span class="schedule-error" role="status" dir="auto">{error}</span> });
         let toggle = toggle.clone();
@@ -448,7 +447,11 @@ fn Editor(draft: Draft, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     ));
     let problem = RwSignal::new(None::<String>);
     let saving = RwSignal::new(false);
-    let title = if id.is_some() { "Edit task" } else { "New task" };
+    let title = if id.is_some() {
+        "Edit task"
+    } else {
+        "New task"
+    };
     let save = move || {
         let spec = match data::build(&fields.form(), now(), local_millis) {
             Ok(spec) => spec,

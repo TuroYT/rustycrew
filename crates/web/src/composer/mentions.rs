@@ -556,27 +556,35 @@ mod tests {
                 "/fork",
                 "/plan",
                 "/model",
+                "/usage-limits",
                 "/compact",
                 "/review",
                 "/odd",
                 "/skill:tidy"
             ]
         );
-        assert_eq!(all[5].detail, "<pr>");
-        assert_eq!(all[6].detail, "Run provider command");
-        assert_eq!(all[7].badge, Some((Icon::Folder, "Project".into())));
+        assert_eq!(all[6].detail, "<pr>");
+        assert_eq!(all[7].detail, "Run provider command");
+        assert_eq!(all[8].badge, Some((Icon::Folder, "Project".into())));
         // In the middle of a message an agent does not read its commands.
         let later = slash_entries("", Some(&claude), &skills, true, false);
         assert_eq!(
             names(&later),
-            ["/new", "/fork", "/plan", "/model", "/skill:tidy"]
+            [
+                "/new",
+                "/fork",
+                "/plan",
+                "/model",
+                "/usage-limits",
+                "/skill:tidy"
+            ]
         );
     }
 
     #[test]
     fn a_new_thread_has_nothing_to_fork_or_leave() {
         let all = slash_entries("", None, &[], false, true);
-        assert_eq!(names(&all), ["/plan", "/model"]);
+        assert_eq!(names(&all), ["/plan", "/model", "/usage-limits"]);
     }
 
     #[test]

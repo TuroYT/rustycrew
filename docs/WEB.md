@@ -37,8 +37,9 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 | `keys.rs` | Reading and writing a chord such as `mod+shift+k` |
 | `layout/` | The frame: sidebar, `WorkspaceHeader`, right panel, drawer, `RouteModal`, F6 areas |
 | `ui/` | Buttons, fields, menus, pickers, dialogs, toasts, tooltips, icons |
-| `panel/` | The right panel: tabs, and `diff/`, `files/`, `git/`, `terminal/` |
-| `thread/`, `composer/`, `new_thread.rs` | The conversation, the message field, the form of a new thread |
+| `panel/` | The right panel: tabs, `diff/`, `files/` (tree, editor, file picker, project search), `terminal/`. `git/` holds the git actions of the details card, their dialogs and the pull request tab |
+| `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
+| `welcome/` | The first visit: agents to set up, projects to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
 | `sidebar/` | `list` and `row` (cards and shelves), `folder` (folder mode), `filter`, `search`, `drafts`, `snooze`, `drag`, `undo`, `state` |
 | `thread_actions.rs` | What can be done to threads: changes that show at once, menus, commands |
 | `palette/` | The command palette: `items` (what is listed), `score` (in which order), `add_project` (folder, new, clone), `cursor` (the highlighted row, shared with other lists) |
@@ -59,6 +60,8 @@ Each area is reached through one function, so that none has to know the inside o
 | `composer::edit_queued(app, &thread, &message)` | Puts a queued message in the field to change it. `composer::queued_edit(&thread)` says which one is there, `composer::cancel_queued_edit(&thread)` gives up |
 | `composer::restore(app, &thread, text, attachments, comments)` | Puts a whole message back in the field, after what is written there |
 | `composer::dropping()` | Whether files are dragged over the page. The composer takes them wherever they are dropped |
+| `composer::remember_place()` | Call it right before going to the thread a message starts: the composer then glides from where it was |
+| `new_thread::project_of(app, asked)` | The project a new thread is for: the one asked for, else the last used, else the first |
 | `composer::draft::unsent(app)` | New threads begun and not sent: project, first line, attachments, date. Newest first |
 | `composer::draft::discard_unsent(&project)` | Throws one away |
 | `settings::open(app, Section::…)` | Opens a page of the settings |
@@ -66,8 +69,14 @@ Each area is reached through one function, so that none has to know the inside o
 | `app.git.of(&target)` | The push, pull, clone or pull request that runs for a thread, if any |
 | `app.panels.update_current(\|panel\| …)` | Changes the right panel of the open thread. Tabs, width and size are remembered for each thread |
 
-`thread::details::ThreadDetails` and `panel::git::GitActions` take a `thread_id` and are
-mounted anew for each thread.
+`thread::details::ThreadDetails`, `panel::git::GitActions` and `panel::git::ChangesRow` take a
+`thread_id` and are mounted anew for each thread. A git action belongs to its thread and not
+to the card that started it (`panel/git/work.rs`): it goes on when the card closes, and ends
+with a toast if nothing else shows it. Views that depend on the files of a workspace follow
+`panel::workspace_changes`, which also counts these actions.
+
+`app.ui.show(Overlay::GoToFile)` and `Overlay::ProjectSearch` open the searches in files,
+`Overlay::Git(thread_id, dialog)` the dialogs about a repository.
 
 ## Reach the app
 

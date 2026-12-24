@@ -231,7 +231,7 @@ fn Body(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
         lazy: changes.lazy,
         notes: Some(changes.notes),
         find: Some(changes.find),
-        on_more: changes.app.shell.full_access().then(|| {
+        on_more: untrack(|| changes.app.shell.full_access()).then(|| {
             Callback::new(move |(gap, more)| {
                 changes.show_more(&shown.get_untracked(), gap, more);
             })

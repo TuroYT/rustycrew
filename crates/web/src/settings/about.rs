@@ -37,7 +37,11 @@ const ORIGIN: &str = "RustyCrew is an unofficial Rust transcription of T3 Code, 
 
 /// One line of facts: a name and its value, in the look of a settings row.
 #[component]
-fn Fact(label: &'static str, #[prop(into)] value: Signal<String>, #[prop(optional)] mono: bool) -> impl IntoView {
+fn Fact(
+    label: &'static str,
+    #[prop(into)] value: Signal<String>,
+    #[prop(optional)] mono: bool,
+) -> impl IntoView {
     let words = Words::Text {
         title: Signal::stored(label.to_owned()),
         hint: Signal::stored(String::new()),
