@@ -12,7 +12,8 @@ use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use rustycrew_proto::rpc::Delivery;
 use rustycrew_proto::{
-    Attachment, ErrorCode, MessageInput, Millis, ProjectId, ReviewComment, RpcError,
+    Attachment, ErrorCode, MessageInput, Millis, ProjectId, QueuedId, QueuedMessage, ReviewComment,
+    RpcError, RunConfig, WorkspaceKind,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -37,7 +38,20 @@ pub struct Pending {
     pub delivery: Delivery,
 }
 
-/// What is kept in `localStorage`.
+/// What was chosen for a thread that does not exist yet. The server keeps it for the others.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choices {
+    pub config: Option<RunConfig>,
+    pub workspace: Option<WorkspaceKind>,
+    /// Where a new worktree starts. `None` is the current branch.
+    pub base_branch: Option<String>,
+    /// `None` until the switch is touched: a base with a remote then starts from it.
+    pub from_remote: Option<bool>,
+}
+
+/// What is kept in `localStorage`. Reading ignores what it does not know, so that a draft of
+/// another version keeps its text.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
@@ -45,7 +59,27 @@ pub struct Saved {
     pub attachments: Vec<Attachment>,
     pub comments: Vec<ReviewComment>,
     pub pending: Option<Pending>,
+    pub choices: Choices,
     pub saved_at: Millis,
+}
+
+/// A queued message that is being changed in the field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueuedEdit {
+    pub id: QueuedId,
+    /// The message as it waits in the queue.
+    original: MessageInput,
+    /// What was being written before. It comes back when the edit ends.
+    aside: Saved,
+}
+
+/// How an edit of a queued message ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditEnd {
+    /// Nothing had changed, so nothing is worth keeping.
+    Clean,
+    /// The changed text stays in the field.
+    Kept,
 }
 
 impl Saved {
@@ -124,6 +158,9 @@ pub struct Draft {
     pub files: ArcRwSignal<Vec<FileEntry>>,
     pub comments: ArcRwSignal<Vec<ReviewComment>>,
     pub send: ArcRwSignal<SendState>,
+    pub choices: ArcRwSignal<Choices>,
+    /// Set while the field holds a queued message instead of the draft.
+    pub editing: ArcRwSignal<Option<QueuedEdit>>,
     inner: Rc<Inner>,
 }
 
@@ -169,23 +206,13 @@ impl Draft {
         let saved = storage::get(&storage_key)
             .map(|stored| Saved::decode(&stored))
             .unwrap_or_default();
-        let files = saved
-            .attachments
-            .into_iter()
-            .map(|attachment| FileEntry {
-                id: crate::ui::unique(),
-                name: attachment.name.clone(),
-                size: attachment.size,
-                mime: attachment.mime.clone(),
-                preview: None,
-                state: FileState::Done(attachment),
-            })
-            .collect();
         Self {
             text: ArcRwSignal::new(saved.text),
-            files: ArcRwSignal::new(files),
+            files: ArcRwSignal::new(entries(saved.attachments)),
             comments: ArcRwSignal::new(saved.comments),
             send: ArcRwSignal::new(SendState::Idle),
+            choices: ArcRwSignal::new(saved.choices),
+            editing: ArcRwSignal::new(None),
             inner: Rc::new(Inner {
                 storage_key,
                 pending: RefCell::new(saved.pending),
@@ -214,18 +241,23 @@ impl Draft {
             attachments,
             comments: self.comments.get_untracked(),
             pending: self.inner.pending.borrow().clone(),
+            choices: self.choices.get_untracked(),
             saved_at: now,
         }
     }
 
     pub fn save_now(&self) {
         self.inner.timer.borrow_mut().take();
-        let saved = self.snapshot(crate::clock::now());
+        // A queued message is safe on the server: what is saved is the draft it stands in for.
+        let aside = self
+            .editing
+            .with_untracked(|edit| edit.as_ref().map(|edit| edit.aside.clone()));
+        let saved = aside.unwrap_or_else(|| self.snapshot(crate::clock::now()));
         // A draft with nothing in it is not worth a stored entry.
         if saved.is_empty() {
             storage::remove(&self.inner.storage_key);
-        } else {
-            storage::set(&self.inner.storage_key, &saved);
+        } else if !storage::set(&self.inner.storage_key, &saved) {
+            unsaved().set(true);
         }
         if let Some(project) = new_thread_of(&self.inner.storage_key) {
             unsent_list().update(|list| remember(list, project, &saved));
@@ -370,6 +402,92 @@ impl Draft {
         (unsure && same && !self.inner.retried.get()).then_some(pending)
     }
 
+    /// Puts something in the field in place of what it holds.
+    fn fill(&self, saved: Saved) {
+        self.text.set(saved.text);
+        self.comments.set(saved.comments);
+        let before = self
+            .files
+            .try_update(|files| std::mem::replace(files, entries(saved.attachments)));
+        before.iter().flatten().for_each(super::upload::release);
+        self.inner.jobs.borrow_mut().clear();
+        *self.inner.pending.borrow_mut() = saved.pending;
+        self.send.set(SendState::Idle);
+    }
+
+    /// Puts a queued message in the field, to change it. Does nothing while a message is
+    /// on its way.
+    pub fn edit_queued(&self, message: &QueuedMessage) {
+        if self.send.with_untracked(|s| *s == SendState::Sending) {
+            return;
+        }
+        // Going from one queued message to another keeps the draft that waits behind both.
+        let aside = self
+            .editing
+            .with_untracked(|edit| edit.as_ref().map(|edit| edit.aside.clone()));
+        let aside = aside.unwrap_or_else(|| self.snapshot(crate::clock::now()));
+        self.editing.set(Some(QueuedEdit {
+            id: message.id.clone(),
+            original: message.into(),
+            aside,
+        }));
+        self.fill(Saved {
+            text: message.text.clone(),
+            attachments: message.attachments.clone(),
+            comments: message.comments.clone(),
+            ..Saved::default()
+        });
+        self.save_now();
+    }
+
+    /// Ends an edit and brings back what was being written before.
+    pub fn stop_editing(&self) {
+        if let Some(edit) = self.editing.try_update(Option::take).flatten() {
+            self.fill(edit.aside);
+            self.save_now();
+        }
+    }
+
+    /// The message being edited left the queue meanwhile. What was changed stays in the
+    /// field, after the draft that waited behind it.
+    pub fn outlive_edit(&self) -> Option<EditEnd> {
+        let edit = self.editing.try_update(Option::take).flatten()?;
+        let now = self.message();
+        if now == edit.original || now.is_empty() {
+            self.fill(edit.aside);
+            self.save_now();
+            return Some(EditEnd::Clean);
+        }
+        let mut aside = edit.aside;
+        let mine = self.snapshot(crate::clock::now());
+        aside.text = join(&aside.text, &mine.text);
+        aside.attachments.extend(mine.attachments);
+        aside.comments.extend(mine.comments);
+        aside.pending = None;
+        self.fill(aside);
+        self.save_now();
+        Some(EditEnd::Kept)
+    }
+
+    /// Adds a whole message to what is written: one taken back from the conversation, or
+    /// out of the stash.
+    pub fn restore(&self, text: &str, attachments: Vec<Attachment>, comments: Vec<ReviewComment>) {
+        self.text.update(|current| *current = join(current, text));
+        self.files.update(|files| {
+            let known: Vec<_> = files
+                .iter()
+                .filter_map(FileEntry::attachment)
+                .cloned()
+                .collect();
+            let new = attachments.into_iter().filter(|a| !known.contains(a));
+            files.extend(entries(new.collect()));
+        });
+        for comment in comments {
+            self.add_comment(comment);
+        }
+        self.save_now();
+    }
+
     /// Adds a note on a line range, unless the same one is there already.
     pub fn add_comment(&self, comment: ReviewComment) {
         self.comments.update(|list| {
@@ -411,6 +529,11 @@ impl Draft {
         other.text.set(String::new());
         other.comments.set(Vec::new());
         other.files.set(waiting);
+        // The model goes along; branches belong to their project.
+        let config = other
+            .choices
+            .with_untracked(|choices| choices.config.clone());
+        self.choices.update(|choices| choices.config = config);
         *other.inner.pending.borrow_mut() = None;
         other.send.set(SendState::Idle);
         self.save_now();
@@ -442,6 +565,38 @@ impl Draft {
         });
         self.save_now();
     }
+}
+
+/// Files the server already has.
+fn entries(attachments: Vec<Attachment>) -> Vec<FileEntry> {
+    attachments
+        .into_iter()
+        .map(|attachment| FileEntry {
+            id: crate::ui::unique(),
+            name: attachment.name.clone(),
+            size: attachment.size,
+            mime: attachment.mime.clone(),
+            preview: None,
+            state: FileState::Done(attachment),
+        })
+        .collect()
+}
+
+/// Two texts with a blank line between them, or the one that has something in it.
+fn join(first: &str, second: &str) -> String {
+    match (first.trim().is_empty(), second.trim().is_empty()) {
+        (true, _) => second.to_owned(),
+        (_, true) => first.to_owned(),
+        _ => format!("{}\n\n{second}", first.trim_end()),
+    }
+}
+
+/// True once the browser refused to store a draft: storage is full or turned off.
+pub fn unsaved() -> ArcRwSignal<bool> {
+    thread_local! {
+        static UNSAVED: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    }
+    UNSAVED.with(Clone::clone)
 }
 
 /// A message begun for a thread that does not exist yet.
@@ -652,6 +807,33 @@ mod tests {
         assert_eq!(new_thread_of("rustycrew.draft.new.p-1"), Some("p-1".into()));
         assert_eq!(new_thread_of("rustycrew.draft.thread.new.p"), None);
         assert_eq!(new_thread_of("rustycrew.draft.new"), None);
+    }
+
+    #[test]
+    fn messages_are_joined_with_a_blank_line_and_blanks_add_nothing() {
+        assert_eq!(join("", "b"), "b");
+        assert_eq!(join("a", " \n"), "a");
+        assert_eq!(join("é\n", "🦀"), "é\n\n🦀");
+        assert_eq!(join("", ""), "");
+    }
+
+    #[test]
+    fn choices_survive_and_old_drafts_have_none() {
+        let saved = Saved {
+            text: "a".into(),
+            choices: Choices {
+                workspace: Some(WorkspaceKind::Worktree),
+                base_branch: Some("main".into()),
+                ..Choices::default()
+            },
+            ..Saved::default()
+        };
+        let stored = serde_json::to_string(&saved).unwrap();
+        assert_eq!(Saved::decode(&stored), saved);
+        assert_eq!(
+            Saved::decode("{\"text\":\"a\"}").choices,
+            Choices::default()
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! `localStorage`, which may be missing, full or blocked. Failures are silent: the value
-//! is then simply not remembered.
+//! `localStorage`, which may be missing, full or blocked. The value is then
+//! simply not remembered.
 
 use leptos::prelude::window;
 use serde::{Serialize, de::DeserializeOwned};
@@ -16,9 +16,11 @@ pub fn get_json<T: DeserializeOwned>(key: &str) -> Option<T> {
     serde_json::from_str(&get(key)?).ok()
 }
 
-pub fn set(key: &str, value: &impl Serialize) {
-    if let (Some(store), Ok(text)) = (store(), serde_json::to_string(value)) {
-        let _ = store.set_item(key, &text);
+/// Whether it was kept, for the few values whose loss is worth telling.
+pub fn set(key: &str, value: &impl Serialize) -> bool {
+    match (store(), serde_json::to_string(value)) {
+        (Some(store), Ok(text)) => store.set_item(key, &text).is_ok(),
+        _ => false,
     }
 }
 

@@ -21,13 +21,15 @@ use crate::app::{App, use_app};
 use crate::router::Route;
 use crate::state::thread::ThreadState;
 use blocker::Facts;
-use draft::{Draft, Pending};
+use draft::{Draft, EditEnd, Pending, SendState};
 use editor::Editor;
 use input::AppCommand;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{MessageSend, ThreadFork, ThreadPatch, TurnInterrupt};
-use rustycrew_proto::{ItemBody, RunConfig, ThreadId, TurnStatus};
+use rustycrew_proto::rpc::{MessageSend, QueueEdit, ThreadFork, ThreadPatch, TurnInterrupt};
+use rustycrew_proto::{
+    Attachment, ItemBody, QueuedId, QueuedMessage, ReviewComment, RunConfig, ThreadId, TurnStatus,
+};
 
 /// A key that makes a retried `MessageSend` harmless.
 pub fn client_key() -> String {
@@ -35,10 +37,49 @@ pub fn client_key() -> String {
     format!("{:x}-{:08x}{:08x}", crate::clock::now(), part(), part())
 }
 
-/// Adds text, on a line of its own, to the message being written in a thread. For
-/// putting a queued message back in the field.
+/// Puts a queued message in the field of its thread, to change it there. What was being
+/// written comes back when the edit is saved or cancelled.
+pub fn edit_queued(app: App, thread_id: &ThreadId, message: &QueuedMessage) {
+    Draft::of_thread(thread_id.as_str()).edit_queued(message);
+    app.commands.run("composer.focus");
+}
+
+/// The queued message the field of a thread holds now, if any.
+pub fn queued_edit(thread_id: &ThreadId) -> Signal<Option<QueuedId>> {
+    let editing = Draft::of_thread(thread_id.as_str()).editing;
+    Signal::derive(move || editing.with(|edit| edit.as_ref().map(|edit| edit.id.clone())))
+}
+
+/// Gives up a change to a queued message.
+pub fn cancel_queued_edit(thread_id: &ThreadId) {
+    Draft::of_thread(thread_id.as_str()).stop_editing();
+}
+
+/// Puts a whole message back in the field of a thread, after what is written there: one the
+/// user takes back from the conversation, for instance.
+pub fn restore(
+    app: App,
+    thread_id: &ThreadId,
+    text: &str,
+    attachments: Vec<Attachment>,
+    comments: Vec<ReviewComment>,
+) {
+    Draft::of_thread(thread_id.as_str()).restore(text, attachments, comments);
+    app.commands.run("composer.focus");
+}
+
+/// Adds text to the message being written in a thread, on a line of its own.
 pub fn append_text(thread_id: &ThreadId, text: &str) {
     Draft::of_thread(thread_id.as_str()).append_text(text);
+}
+
+/// Whether files are being dragged over the page. The composer takes them wherever they
+/// are dropped.
+pub fn dropping() -> ArcRwSignal<bool> {
+    thread_local! {
+        static DROPPING: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    }
+    DROPPING.with(Clone::clone)
 }
 
 /// Adds a mention, a quote or any other text to the message being written on screen, in a
@@ -180,6 +221,24 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
     let context = Signal::derive(move || thread.get().and_then(|thread| thread.context));
     let project_id = Signal::derive(move || thread.get().map(|thread| thread.project_id));
 
+    // The message being changed can leave the queue: it was sent, or removed elsewhere.
+    Effect::new({
+        let (draft, queue) = (draft.clone(), state.queue.clone());
+        move |_| {
+            let editing = draft
+                .editing
+                .with(|edit| edit.as_ref().map(|edit| edit.id.clone()));
+            let sending = draft.send.with(|state| *state == SendState::Sending);
+            let gone = editing
+                .is_some_and(|id| queue.with(|queue| queue.iter().all(|queued| queued.id != id)));
+            if gone && !sending && draft.outlive_edit() == Some(EditEnd::Kept) {
+                app.ui.toasts.info(
+                    "That message left the queue before your change. Your version is still in the field.",
+                );
+            }
+        }
+    });
+
     let rows = state.rows.clone();
     let history = Callback::new(move |()| {
         rows.with_untracked(|rows| {
@@ -236,6 +295,14 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
 /// Hands a frozen message to the server and follows it to the end, even if the thread is
 /// left meanwhile: the draft is found again by its thread.
 fn send(app: App, id: &ThreadId, pending: Pending) {
+    let draft = Draft::of_thread(id.as_str());
+    if let Some(queued) = draft
+        .editing
+        .with_untracked(|edit| edit.as_ref().map(|edit| edit.id.clone()))
+    {
+        save_queued(app, id, draft, queued, pending);
+        return;
+    }
     let reply = app.net.call(MessageSend {
         thread_id: id.clone(),
         client_key: pending.key.clone(),
@@ -244,7 +311,6 @@ fn send(app: App, id: &ThreadId, pending: Pending) {
     });
     let id = id.clone();
     spawn_local(async move {
-        let draft = Draft::of_thread(id.as_str());
         match reply.await {
             Ok(()) => draft.succeed(&pending),
             Err(error) => {
@@ -260,6 +326,24 @@ fn send(app: App, id: &ThreadId, pending: Pending) {
                     ));
                 }
             }
+        }
+    });
+}
+
+/// Writes a changed message back into the queue.
+fn save_queued(app: App, id: &ThreadId, draft: Draft, queued: QueuedId, pending: Pending) {
+    let reply = app.net.call(QueueEdit {
+        thread_id: id.clone(),
+        id: queued,
+        message: pending.message.clone(),
+    });
+    spawn_local(async move {
+        match reply.await {
+            Ok(_) => {
+                draft.succeed(&pending);
+                draft.stop_editing();
+            }
+            Err(error) => draft.fail(&pending, &error),
         }
     });
 }

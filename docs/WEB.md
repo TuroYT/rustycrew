@@ -54,6 +54,9 @@ Each area is reached through one function, so that none has to know the inside o
 |---|---|
 | `panel::open(app, surface)` | Shows a `Surface` in the right panel of the open thread: `Diff { scope, path }`, `Files`, `File { path, line }`, `Terminal(id)`, `PullRequest(number)`. `panel::toggle` closes it when it shows |
 | `composer::insert(app, text)` | Puts text at the end of the draft on screen, and the focus in it |
+| `composer::edit_queued(app, &thread, &message)` | Puts a queued message in the field to change it. `composer::queued_edit(&thread)` says which one is there, `composer::cancel_queued_edit(&thread)` gives up |
+| `composer::restore(app, &thread, text, attachments, comments)` | Puts a whole message back in the field, after what is written there |
+| `composer::dropping()` | Whether files are dragged over the page. The composer takes them wherever they are dropped |
 | `composer::draft::unsent(app)` | New threads begun and not sent: project, first line, attachments, date. Newest first |
 | `composer::draft::discard_unsent(&project)` | Throws one away |
 | `settings::open(app, Section::…)` | Opens a page of the settings |

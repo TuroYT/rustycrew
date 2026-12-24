@@ -133,7 +133,7 @@ pub fn Editor(
     let focused = RwSignal::new(false);
     let dismissed = RwSignal::new(None::<usize>);
     let notes = RwSignal::new(Vec::<String>::new());
-    let dropping = RwSignal::new(false);
+    let dropping = RwSignal::from(super::dropping());
     let inline_paste = StoredValue::new(false);
     let recall = StoredValue::new(Recall::default());
     let found = Files::new();
