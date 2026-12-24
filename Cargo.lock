@@ -2548,7 +2548,6 @@ dependencies = [
  "futures-util",
  "rustix",
  "rustycrew-proto",
- "serde",
  "serde_json",
  "similar",
  "tempfile",
