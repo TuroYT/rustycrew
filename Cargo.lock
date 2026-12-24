@@ -2115,6 +2115,7 @@ dependencies = [
 name = "rustycrew-git"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "rustix",
  "rustycrew-proto",
  "serde",
