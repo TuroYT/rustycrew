@@ -1,6 +1,7 @@
 //! Tokens, subscription limits and errors, as Codex reports them.
 
 use super::text::{cut, plain};
+use crate::Failure;
 use rustycrew_proto::*;
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -79,6 +80,11 @@ pub(super) struct Reading {
 }
 
 impl Meter {
+    /// Tokens in the context, as last reported.
+    pub fn used(&self) -> Option<u64> {
+        self.context.map(|context| context.used)
+    }
+
     pub fn read(&mut self, usage: &Value) -> Reading {
         let total = Counts::read(&usage["total"]);
         let last = Counts::read(&usage["last"]);
@@ -92,6 +98,7 @@ impl Meter {
             window: usage["modelContextWindow"]
                 .as_u64()
                 .filter(|window| *window > 0),
+            auto_compact_at: None,
         };
         Reading {
             spent: spent.usage(),
@@ -125,6 +132,7 @@ pub(super) fn limits(snapshot: &Value, now: Millis) -> Vec<LimitWindow> {
                 .as_i64()
                 .map(|seconds| seconds.saturating_mul(1000)),
             updated_at: now,
+            window_ms: None,
         })
     };
     [
@@ -158,10 +166,7 @@ fn duration_label(minutes: i64) -> String {
 pub(super) fn error_text(error: &Value) -> String {
     let message = plain(error["message"].as_str().unwrap_or_default());
     let message = message.trim();
-    let info = &error["codexErrorInfo"];
-    let kind = info
-        .as_str()
-        .or_else(|| info.as_object()?.keys().next().map(String::as_str));
+    let kind = error_kind(error);
     let known = match kind {
         Some("unauthorized") => {
             Some("Codex is signed out. Run `codex login` in a terminal, then try again.".to_owned())
@@ -187,6 +192,30 @@ pub(super) fn error_text(error: &Value) -> String {
         text.push_str(cut(details, DETAILS_CHARS));
     }
     text
+}
+
+pub(super) fn failure(error: &Value) -> Failure {
+    let class = match error_kind(error) {
+        Some("usageLimitExceeded") => FailureClass::UsageLimit,
+        Some("unauthorized") => FailureClass::Auth,
+        Some(
+            "serverOverloaded"
+            | "internalServerError"
+            | "httpConnectionFailed"
+            | "responseStreamConnectionFailed"
+            | "responseStreamDisconnected"
+            | "responseTooManyFailedAttempts",
+        ) => FailureClass::Network,
+        _ => FailureClass::Other,
+    };
+    Failure::new(class, error_text(error))
+}
+
+/// Codex names a kind of error, or wraps its details in an object of that name.
+fn error_kind(error: &Value) -> Option<&str> {
+    let info = &error["codexErrorInfo"];
+    info.as_str()
+        .or_else(|| info.as_object()?.keys().next().map(String::as_str))
 }
 
 /// Whether a failed turn hit a limit of the account, which the limits should show.
@@ -224,7 +253,8 @@ mod tests {
             first.context,
             Some(ContextUsage {
                 used: 45,
-                window: Some(258_400)
+                window: Some(258_400),
+                auto_compact_at: None,
             })
         );
         let second = meter.read(&usage(1100, 100, json!(258_400)));
@@ -246,7 +276,8 @@ mod tests {
             fresh.context,
             Some(ContextUsage {
                 used: 35,
-                window: None
+                window: None,
+                auto_compact_at: None,
             })
         );
     }

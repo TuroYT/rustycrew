@@ -38,13 +38,12 @@ async fn threads_are_renamed_pinned_settled_and_archived() {
     assert_eq!(thread.title, "é".repeat(200));
     let patch = ThreadPatch {
         title: Some("Two\n lines".into()),
-        pinned: Some(true),
         settled: Some(true),
         archived: Some(true),
         ..ThreadPatch::default()
     };
     let thread = world.update(&id, patch).await.unwrap();
-    assert_eq!((&*thread.title, thread.pinned), ("Two lines", true));
+    assert_eq!(thread.title, "Two lines");
     assert!(thread.settled_at.is_some() && thread.archived_at.is_some());
     let sent = world.deliver(&id, "hello", Delivery::Queue).await;
     assert!(is_refused(sent, ErrorCode::Conflict));

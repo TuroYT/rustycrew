@@ -1,12 +1,13 @@
 //! Where a thread works: the project folder, or a git worktree made for it.
 
-use super::{Engine, Reply, actor::Actor, invalid};
-use crate::{
-    Shared,
-    util::{internal, now},
+use super::{
+    Engine, Reply,
+    actor::Actor,
+    invalid,
+    setup::{self, Progress},
 };
+use crate::{Shared, util::internal};
 use rustix::process::{Pid, Signal, kill_process_group};
-use rustycrew_agents::AgentEvent;
 use rustycrew_git::{Repo, slug};
 use rustycrew_proto::*;
 use std::{
@@ -93,10 +94,15 @@ pub(super) fn is_missing(workspace: &Workspace, project: &Project) -> bool {
 pub(super) struct Created {
     pub workspace: Workspace,
     pub commands: Vec<ProjectAction>,
+    pub progress: Progress,
 }
 
 /// Creates the worktree of a thread, on a new branch named after its title.
-pub(super) async fn create(app: &Shared, thread: &Thread) -> Result<Created, String> {
+pub(super) async fn create(
+    app: &Shared,
+    thread: &Thread,
+    mut progress: Progress,
+) -> Result<Created, String> {
     let read = "The project could not be read.";
     let project = app.store.project(&thread.project_id).await;
     let project = project.ok().flatten().ok_or(read)?;
@@ -110,6 +116,20 @@ pub(super) async fn create(app: &Shared, thread: &Thread) -> Result<Created, Str
         .await
         .map_err(|error| format!("Cannot create the folder {}: {error}", folder.display()))?;
     let base = thread.workspace.base_branch.as_deref().unwrap_or("HEAD");
+    if repo.is_remote_branch(base).await.unwrap_or_default() {
+        progress.begin(setup::FETCH);
+        progress.show().await;
+        if let Err(error) = repo.fetch_remote_branch(base).await {
+            // What was fetched last is still a place to start from.
+            progress.end(SetupState::Failed);
+            let text = format!(
+                "The newest commits of {base} could not be fetched, so the worktree may start from older ones. {error}"
+            );
+            progress.warn("fetch", text).await;
+        }
+    }
+    progress.begin(setup::CHECK_OUT);
+    progress.show().await;
 
     // Two threads with the same title must not choose the same free name.
     let lock = app.engine.worktrees.get(&project.path);
@@ -136,6 +156,7 @@ pub(super) async fn create(app: &Shared, thread: &Thread) -> Result<Created, Str
                         base_branch: Some(base.to_owned()),
                     },
                     commands: commands(&project),
+                    progress,
                 });
             }
             Err(error) => {
@@ -196,68 +217,6 @@ impl Taken {
     }
 }
 
-/// Runs setup commands one after the other, each shown as a tool row. A failure is told
-/// and does not stop the next one.
-pub(super) async fn set_up(
-    turn: TurnId,
-    commands: Vec<ProjectAction>,
-    shell: String,
-    folder: PathBuf,
-    rows: mpsc::Sender<AgentEvent>,
-) {
-    for (index, action) in commands.into_iter().enumerate() {
-        let key = format!("setup:{turn}:{index}");
-        let mut call = ToolCall {
-            name: "Setup".into(),
-            kind: ToolKind::Command,
-            title: action.command.clone(),
-            status: ToolStatus::Running,
-            input: serde_json::json!({ "command": action.command, "description": action.name }),
-            output: String::new(),
-            output_truncated: false,
-            exit_code: None,
-            changes: Vec::new(),
-            ended_at: None,
-        };
-        // Sending fails only when the thread is gone, and this future with it.
-        let _ = rows.send(row(&key, &call)).await;
-        let ended = run(&action.command, &shell, &folder, &key, &mut call, &rows).await;
-        call.ended_at = Some(now());
-        call.exit_code = ended.as_ref().ok().copied();
-        let problem = match ended {
-            Ok(0) => None,
-            Ok(code) => Some(format!("ended with code {code}")),
-            Err(problem) => Some(problem),
-        };
-        call.status = match problem {
-            None => ToolStatus::Completed,
-            Some(_) => ToolStatus::Failed,
-        };
-        let _ = rows.send(row(&key, &call)).await;
-        if let Some(problem) = problem {
-            let body = ItemBody::Notice {
-                level: NoticeLevel::Warning,
-                text: format!("The setup command “{}” {problem}.", action.name),
-            };
-            let _ = rows
-                .send(AgentEvent::Item {
-                    key: format!("{key}:problem"),
-                    parent: None,
-                    body,
-                })
-                .await;
-        }
-    }
-}
-
-fn row(key: &str, call: &ToolCall) -> AgentEvent {
-    AgentEvent::Item {
-        key: key.to_owned(),
-        parent: None,
-        body: ItemBody::Tool(call.clone()),
-    }
-}
-
 /// Kills everything a command started when it is stopped before its end.
 struct Group(Option<Pid>);
 
@@ -270,13 +229,11 @@ impl Drop for Group {
 }
 
 /// Returns the exit code, or what went wrong.
-async fn run(
+pub(super) async fn run(
     command: &str,
     shell: &str,
     folder: &Path,
-    key: &str,
-    call: &mut ToolCall,
-    rows: &mpsc::Sender<AgentEvent>,
+    progress: &mut Progress,
 ) -> Result<i32, String> {
     let mut child = Command::new(shell)
         .args(["-l", "-c", command])
@@ -304,11 +261,7 @@ async fn run(
         tokio::select! {
             biased;
             piece = output.recv() => match piece {
-                Some(text) => {
-                    call.output.push_str(&text);
-                    super::limits::output(call);
-                    let _ = rows.send(AgentEvent::Append { key: key.to_owned(), text }).await;
-                }
+                Some(text) => progress.print(text).await,
                 None => break,
             },
             ended = child.wait(), if status.is_none() => {
@@ -371,6 +324,29 @@ pub(super) fn shell(settings: &Settings) -> String {
                 .filter(|shell| !shell.is_empty())
         })
         .unwrap_or_else(|| "/bin/sh".into())
+}
+
+/// The name of the remote's branch behind `branch`, e.g. `origin/main` for `main`.
+pub(super) async fn remote_base(project: &Project, branch: Option<String>) -> Reply<String> {
+    let repo = match Repo::discover(Path::new(&project.path)).await {
+        Ok(Some(repo)) => repo,
+        Ok(None) => return invalid(format!("{} is not a git repository.", project.name)),
+        Err(error) => return super::git_failed(error),
+    };
+    let branch = match branch {
+        Some(branch) => Some(branch),
+        None => repo.current_branch().await.or_else(super::git_failed)?,
+    };
+    let Some(branch) = branch else {
+        return invalid("Choose a branch to start from: no branch is checked out in this project.");
+    };
+    match repo.remote_branch(&branch).await {
+        Ok(Some(remote)) => Ok(remote),
+        Ok(None) => invalid(format!(
+            "The branch {branch} is not on a remote. Start from the local branch instead."
+        )),
+        Err(error) => super::git_failed(error),
+    }
 }
 
 impl Engine {

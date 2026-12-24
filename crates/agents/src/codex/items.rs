@@ -18,7 +18,7 @@ pub(super) enum Shape {
         thought: bool,
         text: String,
     },
-    Tool(ToolCall),
+    Tool(Box<ToolCall>),
     Compacted,
     /// The user's own message, and the items this driver does not draw.
     Ignore,
@@ -50,7 +50,7 @@ pub(super) fn shape(item: &Value, root: &Root, done: bool, now: Millis) -> Shape
         "imageView" => image_view(item, root, done),
         _ => return Shape::Ignore,
     };
-    Shape::Tool(ended(call, now))
+    Shape::Tool(Box::new(ended(call, now)))
 }
 
 fn reasoning(item: &Value) -> String {
@@ -105,16 +105,8 @@ pub(super) fn abandoned(mut call: ToolCall, now: Millis) -> ToolCall {
 
 fn call(name: &str, kind: ToolKind, title: String, status: ToolStatus) -> ToolCall {
     ToolCall {
-        name: name.to_owned(),
-        kind,
-        title,
         status,
-        input: Value::Null,
-        output: String::new(),
-        output_truncated: false,
-        exit_code: None,
-        changes: Vec::new(),
-        ended_at: None,
+        ..ToolCall::new(name, kind, title)
     }
 }
 
@@ -200,6 +192,11 @@ fn subagent(item: &Value, done: bool) -> ToolCall {
         one_line(prompt, TITLE_CHARS)
     };
     let mut row = call(tool, ToolKind::Subagent, title, status_of(item, done));
+    row.agent = Some(SubagentInfo {
+        title: row.title.clone(),
+        model: item["model"].as_str().map(str::to_owned),
+        ..SubagentInfo::default()
+    });
     row.input = json!({ "prompt": prompt });
     row
 }
@@ -256,7 +253,7 @@ mod tests {
 
     fn tool(item: &Value, done: bool) -> ToolCall {
         match shape_of(item, done) {
-            Shape::Tool(call) => call,
+            Shape::Tool(call) => *call,
             other => panic!("not a tool: {other:?}"),
         }
     }

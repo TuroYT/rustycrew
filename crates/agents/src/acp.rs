@@ -46,6 +46,10 @@ pub fn capabilities() -> Capabilities {
             PermissionMode::AcceptEdits,
             PermissionMode::FullAccess,
         ],
+        disabled_modes: vec![DisabledMode {
+            mode: PermissionMode::Auto,
+            reason: "This agent has no reviewer that approves actions by itself.".to_owned(),
+        }],
     }
 }
 
@@ -109,7 +113,7 @@ impl Driver {
                 return End::Dropped;
             }
             if let Some(failure) = self.machine.failure() {
-                return End::Failed(failure.text().to_owned());
+                return End::Failed(failure.message.clone());
             }
             tokio::select! {
                 command = self.inbox.recv() => match command {

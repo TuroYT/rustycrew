@@ -27,7 +27,7 @@ async fn stop_ends_a_turn_that_streams() {
     let view = world.settled(&id).await;
     assert_eq!(statuses(&view), [TurnStatus::Interrupted]);
     assert_eq!(view.turns[0].error, None);
-    assert!(!view.thread.unread, "the user was there");
+    assert!(!view.thread.is_unread(), "the user was there");
     assert!(said(&view)[0].starts_with("Line 1 of"), "the text stays");
     world.interrupt(&id).await;
     let view = world.turn(&id, "history").await;
@@ -43,7 +43,12 @@ async fn stop_closes_an_open_request() {
     let view = world.settled(&id).await;
     assert_eq!(statuses(&view), [TurnStatus::Interrupted]);
     assert_ne!(tools(&view)[0].status, ToolStatus::Completed);
-    let late = world.respond(&request, RequestAnswer::Allow { session: false });
+    let late = world.respond(
+        &request,
+        RequestAnswer::Allow {
+            scope: AllowScope::Once,
+        },
+    );
     assert!(is_refused(late.await, ErrorCode::Conflict));
     assert_eq!(world.file("notes.md"), None);
 }
@@ -73,15 +78,27 @@ async fn stop_before_the_agent_runs_ends_the_setup() {
     let mut new = world.options(PermissionMode::FullAccess, Some("hello"));
     new.workspace = WorkspaceKind::Worktree;
     let id = world.create(new).await.unwrap().id;
-    let begun = |view: &ThreadView| tools(view).iter().any(|call| call.output.contains("begun"));
+    let steps = |view: &ThreadView| -> Vec<SetupState> {
+        let ItemBody::Setup { steps, .. } = &view.items[1].body else {
+            panic!("{view:#?}");
+        };
+        steps.iter().map(|step| step.state).collect()
+    };
+    let begun = |view: &ThreadView| {
+        let last = view.items.get(1).map(|item| &item.body);
+        matches!(last, Some(ItemBody::Setup { output, .. }) if output.contains("\nbegun"))
+    };
     let view = world.until(&id, begun).await;
+    assert_eq!(view.thread.reason, Some(StatusReason::SettingUp));
     assert_eq!(view.thread.status, ThreadStatus::Starting);
     let stopped = Instant::now();
     world.interrupt(&id).await;
     let view = world.settled(&id).await;
     assert!(stopped.elapsed() < Duration::from_secs(10));
     assert_eq!(statuses(&view), [TurnStatus::Interrupted]);
-    assert_eq!(tools(&view)[0].status, ToolStatus::Cancelled);
+    assert_eq!(view.thread.reason, None);
+    let (done, skipped) = (SetupState::Done, SetupState::Skipped);
+    assert_eq!(steps(&view), [done, done, SetupState::Failed, skipped]);
     let view = world.turn(&id, "hello again").await;
     assert_eq!(view.turns[1].status, TurnStatus::Completed);
 }
@@ -108,7 +125,12 @@ async fn stop_while_the_worktree_is_created_keeps_it() {
 
 #[tokio::test]
 async fn shutdown_ends_everything_and_the_conversation_survives() {
-    let mut world = World::new().await;
+    // Whatever the machine is busy with: the time limit is not what this is about.
+    let timing = Timing {
+        last_job: PATIENCE,
+        ..Timing::default()
+    };
+    let mut world = World::with(timing).await;
     let id = world.start("long").await;
     world.until(&id, is_streaming).await;
     world.send(&id, "later").await;
@@ -198,8 +220,30 @@ async fn restarting_the_session_ends_the_turn() {
 }
 
 #[tokio::test]
+async fn shutdown_does_not_wait_forever_for_a_snapshot() {
+    let timing = Timing {
+        last_job: Duration::from_millis(50),
+        ..Timing::default()
+    };
+    let mut world = World::with(timing).await;
+    world.slow_snapshots(3.0);
+    let id = world.start("edit").await;
+    world
+        .until(&id, |view| view.turns[0].status == TurnStatus::Completed)
+        .await;
+    world.restart().await;
+    let view = world.settled(&id).await;
+    assert_eq!(statuses(&view), [TurnStatus::Completed]);
+    assert_eq!(view.turns[0].checkpoint, Checkpoint::Unavailable);
+}
+
+#[tokio::test]
 async fn shutdown_while_the_worktree_is_created_keeps_it() {
-    let mut world = World::new().await;
+    let timing = Timing {
+        last_job: PATIENCE,
+        ..Timing::default()
+    };
+    let mut world = World::with(timing).await;
     let mut new = world.options(PermissionMode::FullAccess, Some("hello"));
     new.workspace = WorkspaceKind::Worktree;
     let id = world.create(new).await.unwrap().id;

@@ -2,8 +2,8 @@
 
 use crate::Result;
 use rusqlite::{Connection, params};
-use rustycrew_proto::rpc::SearchHit;
-use rustycrew_proto::{ProjectId, ThreadId};
+use rustycrew_proto::rpc::{MessageHit, MessageRole, SearchHit};
+use rustycrew_proto::{ItemId, ProjectId, ThreadId};
 
 /// Words or phrases kept from a query. More add cost and no precision.
 const MAX_TERMS: usize = 32;
@@ -18,7 +18,8 @@ pub(crate) const TITLE_HITS: &str = "\
 /// The best message of each thread. `rank` is only available on the FTS row, so the
 /// snippet is computed afterwards for the few rows that are kept.
 pub(crate) const MESSAGE_HITS: &str = "\
-    SELECT t.id, t.title, t.project_id, i.seq, MIN(f.rank) \
+    SELECT t.id, t.title, t.project_id, i.seq, i.id, i.ordinal, i.kind = 'user', i.created_at, \
+           MIN(f.rank) \
     FROM items_fts f JOIN items i ON i.seq = f.rowid JOIN threads t ON t.id = i.thread_id \
     WHERE items_fts MATCH ?1 AND t.archived = 0 \
     GROUP BY t.id ORDER BY MIN(f.rank), t.last_activity_at DESC, t.id LIMIT ?2";
@@ -73,6 +74,7 @@ pub(crate) fn run(conn: &Connection, expression: &str, limit: u32) -> Result<Vec
             title: row.get(1)?,
             project_id: ProjectId::from(row.get::<_, String>(2)?),
             snippet: String::new(),
+            message: None,
         })
     })?;
     for hit in rows {
@@ -91,6 +93,16 @@ pub(crate) fn run(conn: &Connection, expression: &str, limit: u32) -> Result<Vec
                     title: row.get(1)?,
                     project_id: ProjectId::from(row.get::<_, String>(2)?),
                     snippet: String::new(),
+                    message: Some(MessageHit {
+                        item_id: ItemId::from(row.get::<_, String>(4)?),
+                        ordinal: row.get(5)?,
+                        role: if row.get(6)? {
+                            MessageRole::User
+                        } else {
+                            MessageRole::Assistant
+                        },
+                        created_at: row.get(7)?,
+                    }),
                 },
                 row.get::<_, i64>(3)?,
             ))

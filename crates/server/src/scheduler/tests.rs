@@ -65,29 +65,13 @@ impl Host for Arc<Fake> {
 }
 
 fn thread(id: &str, project: &ProjectId) -> Thread {
-    Thread {
-        id: id.into(),
-        project_id: project.clone(),
-        title: id.into(),
-        config: config(),
-        workspace: Workspace {
-            kind: WorkspaceKind::Local,
-            path: "/tmp/p".into(),
-            branch: None,
-            base_branch: None,
-        },
-        status: ThreadStatus::Idle,
-        origin: None,
-        pinned: false,
-        settled_at: None,
-        archived_at: None,
-        unread: false,
-        created_at: 1,
-        last_activity_at: 1,
-        queue_paused: false,
-        pull_request: None,
-        context: None,
-    }
+    let workspace = Workspace {
+        kind: WorkspaceKind::Local,
+        path: "/tmp/p".into(),
+        branch: None,
+        base_branch: None,
+    };
+    Thread::new(id.into(), project.clone(), id, config(), workspace, 1)
 }
 
 fn config() -> RunConfig {
@@ -111,6 +95,7 @@ async fn fake() -> Arc<Fake> {
         default_branch: None,
         missing: false,
         position: 0,
+        pinned: false,
         created_at: 1,
         default_config: None,
         default_workspace: None,
@@ -142,6 +127,7 @@ fn spec(recurrence: Recurrence) -> ScheduleSpec {
             workspace: WorkspaceKind::Local,
         },
         enabled: true,
+        time_zone: None,
     }
 }
 
@@ -655,4 +641,149 @@ async fn new_threads_carry_the_name_the_prompt_and_their_origin() {
         })
     );
     assert_eq!(new.project_id, ProjectId::new("p"));
+}
+
+async fn set_thread_status(host: &Arc<Fake>, id: &str, status: ThreadStatus) {
+    let mut thread = host.store.thread(&id.into()).await.unwrap().unwrap();
+    thread.status = status;
+    host.store.thread_save(&thread).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_run_is_running_while_its_thread_works_and_ends_with_it() {
+    let host = fake().await;
+    *host.status.lock().unwrap() = ThreadStatus::Running;
+    let saved = save(&host, spec(every(5))).await.unwrap();
+    assert_eq!(saved.last_status, RunStatus::Never);
+    assert!(!run::settle(&host).await.unwrap(), "nothing to follow yet");
+    let at = NOW + 5 * MINUTE;
+    fire(&host, &saved.id, Trigger::Due, at).await.unwrap();
+    assert_eq!(stored(&host, &saved.id).await.last_status, RunStatus::Running);
+    assert!(run::settle(&host).await.unwrap(), "still working");
+    assert_eq!(stored(&host, &saved.id).await.last_status, RunStatus::Running);
+
+    set_thread_status(&host, "made0", ThreadStatus::Idle).await;
+    assert!(!run::settle(&host).await.unwrap());
+    let done = stored(&host, &saved.id).await;
+    assert_eq!((done.last_status, done.last_error), (RunStatus::Succeeded, None));
+
+    // Settling again changes nothing and tells nobody.
+    let told = *host.published.lock().unwrap();
+    run::settle(&host).await.unwrap();
+    assert_eq!(*host.published.lock().unwrap(), told);
+}
+
+#[tokio::test]
+async fn a_thread_that_fails_or_vanishes_fails_the_run_with_a_reason() {
+    let host = fake().await;
+    *host.status.lock().unwrap() = ThreadStatus::Running;
+    let saved = save(&host, spec(every(5))).await.unwrap();
+    fire(&host, &saved.id, Trigger::Due, NOW + 5 * MINUTE).await.unwrap();
+    set_thread_status(&host, "made0", ThreadStatus::Failed).await;
+    run::settle(&host).await.unwrap();
+    let failed = stored(&host, &saved.id).await;
+    assert_eq!(failed.last_status, RunStatus::Failed);
+    assert!(failed.last_error.unwrap().contains("ended with an error"));
+
+    // The next run clears the error and runs again.
+    fire(&host, &saved.id, Trigger::Due, NOW + 10 * MINUTE).await.unwrap();
+    let again = stored(&host, &saved.id).await;
+    assert_eq!((again.last_status, again.last_error), (RunStatus::Running, None));
+    host.store.thread_delete(&"made1".into()).await.unwrap();
+    run::settle(&host).await.unwrap();
+    let gone = stored(&host, &saved.id).await;
+    assert_eq!(gone.last_status, RunStatus::Failed);
+    assert!(gone.last_error.unwrap().contains("no longer exists"));
+}
+
+#[tokio::test]
+async fn a_run_that_cannot_start_is_failed_and_one_that_waits_is_queued_once() {
+    let host = fake().await;
+    *host.status.lock().unwrap() = ThreadStatus::Running;
+    let saved = save(&host, spec(every(5))).await.unwrap();
+    let first = NOW + 5 * MINUTE;
+    fire(&host, &saved.id, Trigger::Due, first).await.unwrap();
+    let published = *host.published.lock().unwrap();
+    let second = first + 5 * MINUTE;
+    for step in 0..3 {
+        fire(&host, &saved.id, Trigger::Due, second + step).await.unwrap();
+    }
+    assert_eq!(stored(&host, &saved.id).await.last_status, RunStatus::Queued);
+    assert_eq!(*host.published.lock().unwrap(), published + 1, "told once");
+    assert!(run::settle(&host).await.unwrap(), "a waiting run is followed");
+
+    set_thread_status(&host, "made0", ThreadStatus::Idle).await;
+    *host.fail.lock().unwrap() = Some(RpcError::new(ErrorCode::External, "No agent."));
+    fire(&host, &saved.id, Trigger::Due, second + 10).await.unwrap();
+    let broken = stored(&host, &saved.id).await;
+    assert_eq!(broken.last_status, RunStatus::Failed);
+    assert_eq!(broken.last_error.as_deref(), Some("No agent."));
+}
+
+#[tokio::test]
+async fn a_schedule_reads_its_times_in_its_own_zone() {
+    let host = fake().await;
+    let daily = Recurrence::Daily {
+        hour: 9,
+        minute: 0,
+        weekdays: Vec::new(),
+    };
+    let utc = save(&host, spec(daily.clone())).await.unwrap();
+    let paris = save(
+        &host,
+        ScheduleSpec {
+            time_zone: Some(" Europe/Paris ".into()),
+            ..spec(daily.clone())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(paris.spec.time_zone.as_deref(), Some("Europe/Paris"));
+    // January: Paris is one hour ahead of UTC, so 09:00 there is 08:00 UTC.
+    let hour = 60 * MINUTE;
+    assert_eq!(utc.next_run_at.unwrap() - paris.next_run_at.unwrap(), hour);
+    // An empty name means the server's own zone.
+    let blank = save(
+        &host,
+        ScheduleSpec {
+            time_zone: Some("  ".into()),
+            ..spec(daily.clone())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(blank.spec.time_zone, None);
+    assert_eq!(blank.next_run_at, utc.next_run_at);
+
+    // Changing only the zone moves the next run.
+    let moved = run::save(
+        &host,
+        Some(utc.id.clone()),
+        ScheduleSpec {
+            time_zone: Some("America/New_York".into()),
+            ..spec(daily)
+        },
+        NOW,
+        &TimeZone::UTC,
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.next_run_at.unwrap() - utc.next_run_at.unwrap(), 5 * hour);
+}
+
+#[tokio::test]
+async fn a_bad_zone_name_is_refused_with_advice() {
+    let host = fake().await;
+    for name in ["Mars/Base", "../etc/passwd", "UTC+2", &"Europe/".repeat(20)] {
+        let message = invalid(
+            &host,
+            ScheduleSpec {
+                time_zone: Some(name.into()),
+                ..spec(every(5))
+            },
+        )
+        .await;
+        assert!(message.contains("is not a time zone"), "{name}: {message}");
+        assert!(message.chars().count() < 120, "a long name is cut in the message");
+    }
 }

@@ -141,7 +141,7 @@ mod private {
 mod tests {
     use super::*;
     use crate::{Store, StoreError};
-    use rustycrew_proto::ThreadId;
+    use rustycrew_proto::{ItemBody, MessageState, ThreadId, TurnOutcome};
 
     /// A file as the first release wrote it: the v1 script, then data through plain SQL.
     fn write_v1_file(path: &Path) {
@@ -159,9 +159,68 @@ mod tests {
             INSERT INTO items (id, thread_id, ordinal, created_at, kind, live, search_text, body)
               VALUES ('i1', 't', 1, 100, 'user', 0, 'remember the milk',
                 '{"type":"user","text":"remember the milk","attachments":[],"comments":[],"steered":false}');
+            INSERT INTO threads (id, project_id, title, branch, status, pinned, settled_at, unread, created_at, last_activity_at, queue_paused, data)
+              SELECT 'done', project_id, 'Unread thread', branch, status, 1, 950, 1, 100, 900, 1, data FROM threads WHERE id = 't';
+            INSERT INTO turns (id, thread_id, ordinal, status, started_at, ended_at, checkpoint, data)
+              SELECT column1, 'done', column2, column3, column4, column5, 'unavailable',
+                '{"config":{"agent":"claude","model":null,"effort":null,"mode":"supervised","plan":false},"usage":null}'
+              FROM (VALUES ('u1', 1, 'interrupted', 300, 400), ('u2', 2, 'failed', 500, 800));
+            INSERT INTO items (id, thread_id, turn_id, parent_id, ordinal, created_at, kind, live, body) VALUES
+              ('q1', 'done', 'u1', NULL, 1, 300, 'user', 0, '{"type":"user","text":"a","attachments":[],"comments":[],"steered":false}'),
+              ('a1', 'done', 'u1', NULL, 2, 310, 'assistant', 0, '{"type":"assistant","text":"b","streaming":false}'),
+              ('q2', 'done', 'u2', NULL, 3, 500, 'user', 0, '{"type":"user","text":"c","attachments":[],"comments":[],"steered":false}'),
+              ('r2', 'done', 'u2', NULL, 4, 510, 'reasoning', 0, '{"type":"reasoning","text":"d","streaming":false}'),
+              ('s2', 'done', 'u2', NULL, 5, 520, 'user', 0, '{"type":"user","text":"e","attachments":[],"comments":[],"steered":true}'),
+              ('c2', 'done', 'u2', NULL, 6, 530, 'tool', 0, '{"type":"tool","name":"Bash","kind":"command","title":"ls","status":"completed","ended_at":560}'),
+              ('w2', 'done', 'u2', 'c2', 7, 540, 'user', 0, '{"type":"user","text":"f","attachments":[],"comments":[],"steered":false}'),
+              ('k2', 'done', NULL, NULL, 8, 850, 'compacted', 0, '{"type":"compacted"}');
             "#,
         )
         .expect("rows");
+    }
+
+    #[tokio::test]
+    async fn a_v1_file_gets_the_dates_the_interface_needs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("v1.sqlite");
+        write_v1_file(&path);
+        let store = Store::open(&path).expect("open a v1 file");
+        let thread = async |id: &str| {
+            let thread = store.thread(&id.into()).await.expect("thread");
+            thread.expect("exists")
+        };
+
+        let read = thread("t").await;
+        assert_eq!(read.last_visited_at, Some(200));
+        assert_eq!(read.last_user_message_at, Some(100));
+        assert_eq!((read.turn_started_at, read.last_turn_outcome), (None, None));
+        assert!(!read.is_unread() && read.auto_settle && !read.pinned);
+
+        let unread = thread("done").await;
+        assert_eq!(unread.last_visited_at, Some(799));
+        assert_eq!(unread.last_user_message_at, Some(520));
+        assert_eq!(unread.turn_started_at, Some(500));
+        assert_eq!(unread.last_turn_ended_at, Some(800));
+        assert_eq!(unread.last_turn_outcome, Some(TurnOutcome::Failed));
+        assert!(unread.is_unread() && unread.pinned && unread.queue_paused);
+        assert_eq!(unread.settled_at, Some(950));
+
+        let (items, _) = store
+            .items_before(&"done".into(), None, 20)
+            .await
+            .expect("items");
+        let ends: Vec<_> = items.iter().map(|item| item.ended_at.unwrap()).collect();
+        assert_eq!(ends, [300, 400, 500, 520, 520, 560, 540, 850]);
+        let states: Vec<_> = items
+            .iter()
+            .filter_map(|item| match &item.body {
+                ItemBody::User { state, .. } => Some(*state),
+                _ => None,
+            })
+            .collect();
+        let sent = MessageState::Sent;
+        assert_eq!(states, [sent, sent, MessageState::Read, sent]);
+        assert_eq!(store.turns(&"done".into()).await.expect("turns").len(), 2);
     }
 
     #[test]

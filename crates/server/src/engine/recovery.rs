@@ -16,9 +16,7 @@ pub(super) async fn closed_rows(app: &App, thread: &ThreadId) -> Reply<Vec<Item>
         .await
         .map_err(internal)?;
     items.retain(|item| timeline::is_open(&item.body));
-    items
-        .iter_mut()
-        .for_each(|item| timeline::close(&mut item.body));
+    items.iter_mut().for_each(timeline::close);
     Ok(items)
 }
 
@@ -36,6 +34,8 @@ impl Actor {
         tracing::error!(thread = %self.id, "the task of this thread was lost");
         let rows = closed_rows(&self.app, &self.id).await?;
         self.save_rows(rows).await?;
+        self.thread.subagent_count = 0;
+        self.thread.reason = None;
         for request in self.app.store.requests(&self.id).await.map_err(internal)? {
             self.drop_request(request.id).await?;
         }
@@ -46,6 +46,8 @@ impl Actor {
         for mut turn in unfinished {
             if turn.status == TurnStatus::Running {
                 turn.status = TurnStatus::Interrupted;
+                self.thread.last_turn_ended_at = Some(now());
+                self.thread.last_turn_outcome = Some(TurnOutcome::Interrupted);
             }
             turn.ended_at.get_or_insert_with(now);
             turn.checkpoint = Checkpoint::Unavailable;

@@ -205,7 +205,7 @@ impl Client {
                 model,
             } => Some(Ended {
                 status,
-                error,
+                error: error.map(|error| error.message),
                 usage,
                 model,
             }),
@@ -263,4 +263,12 @@ impl Client {
         });
         calls.collect()
     }
+}
+
+pub fn efforts(model: &ModelInfo) -> Vec<&str> {
+    model
+        .efforts
+        .iter()
+        .map(|effort| effort.id.as_str())
+        .collect()
 }

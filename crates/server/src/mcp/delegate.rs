@@ -140,7 +140,7 @@ async fn deliver(app: &Shared, child: &Thread) {
     let key = format!("delegate:{}:{}", child.id, turn.id);
     if let Err(error) = app
         .engine
-        .send(app, &parent, &key, message, Delivery::Queue)
+        .relay(app, &parent, &key, message, Delivery::Queue)
         .await
     {
         tracing::info!(thread = %parent, "could not hand over the answer of {}: {}", child.id, error.message);
@@ -363,6 +363,7 @@ mod tests {
             ordinal: 1,
             status: TurnStatus::Failed,
             error: Some("boom".into()),
+            failure: None,
             config: thread.config.clone(),
             started_at: 0,
             ended_at: Some(1),

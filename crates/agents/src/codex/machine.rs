@@ -163,7 +163,7 @@ struct Turn {
     interrupt_sent: bool,
     usage: Option<TokenUsage>,
     model: Option<String>,
-    error: Option<String>,
+    error: Option<Failure>,
 }
 
 #[derive(Debug)]
@@ -177,7 +177,9 @@ struct TextRow {
 #[derive(Debug)]
 enum Row {
     Text(TextRow),
-    Tool(ToolCall),
+    Tool(Box<ToolCall>),
+    /// The conversation is being summarised. Holds the tokens it had.
+    Compacting(Option<u64>),
 }
 
 /// What answering a request means.
@@ -295,7 +297,8 @@ impl Machine {
             } else {
                 TurnStatus::Failed
             };
-            self.finish_turn(status, error.clone().filter(|_| !interrupted));
+            let error = error.clone().filter(|_| !interrupted);
+            self.finish_turn(status, error.map(Failure::from));
         }
         self.emit(AgentEvent::Exited { error });
     }
@@ -459,7 +462,7 @@ impl Machine {
     fn wanted_effort(&self, model: Option<&str>) -> Option<String> {
         let entry = model.and_then(|model| self.catalog.iter().find(|e| e.info.id == model));
         if let Some(effort) = &self.config.effort
-            && entry.is_none_or(|entry| entry.info.efforts.contains(effort))
+            && entry.is_none_or(|entry| entry.info.efforts.iter().any(|known| known.id == *effort))
         {
             return Some(effort.clone());
         }
@@ -531,7 +534,7 @@ impl Machine {
 /// How the user's answer reads to Codex, and the message to send after it.
 fn decide(kind: &AskKind, answer: RequestAnswer) -> (Value, Option<String>) {
     let (allowed, session, feedback) = match answer {
-        RequestAnswer::Allow { session } => (true, session, None),
+        RequestAnswer::Allow { scope } => (true, scope != AllowScope::Once, None),
         RequestAnswer::ApprovePlan { .. } => (true, false, None),
         RequestAnswer::Deny { feedback } => (false, false, feedback),
         RequestAnswer::RejectPlan { feedback } => (false, false, Some(feedback)),
@@ -809,7 +812,7 @@ impl Machine {
                 if interrupting {
                     self.finish_turn(TurnStatus::Interrupted, None);
                 } else {
-                    self.finish_turn(TurnStatus::Failed, Some(error.message));
+                    self.finish_turn(TurnStatus::Failed, Some(error.message.into()));
                 }
             }
         }
@@ -848,6 +851,15 @@ impl Machine {
     }
 }
 
+fn compacted(state: CompactState, before: Option<u64>) -> ItemBody {
+    ItemBody::Compacted {
+        state,
+        before,
+        after: None,
+        reason: None,
+    }
+}
+
 fn entry(model: &Value) -> Option<Entry> {
     if model["hidden"] == true {
         return None;
@@ -856,44 +868,19 @@ fn entry(model: &Value) -> Option<Entry> {
     fn text(value: &Value) -> Option<&str> {
         value.as_str().filter(|text| !text.is_empty())
     }
-    let mut efforts: Vec<String> = model["supportedReasoningEfforts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|effort| text(&effort["reasoningEffort"]).or_else(|| effort.as_str()))
-        .map(str::to_owned)
-        .collect();
-    efforts.sort_by_key(|effort| effort_rank(effort));
-    efforts.dedup();
     Some(Entry {
         info: ModelInfo {
             id: id.to_owned(),
             name: text(&model["displayName"]).unwrap_or(id).to_owned(),
             description: text(&model["description"]).map(str::to_owned),
-            efforts,
+            efforts: efforts::read(
+                &model["supportedReasoningEfforts"],
+                &model["defaultReasoningEffort"],
+            ),
             context_window: None,
         },
         default_effort: text(&model["defaultReasoningEffort"]).map(str::to_owned),
     })
-}
-
-/// Weakest first. Levels this driver does not know come last, in the order given.
-fn effort_rank(effort: &str) -> usize {
-    const ORDER: [&str; 9] = [
-        "none",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-        "ultra",
-        "persistent",
-    ];
-    ORDER
-        .iter()
-        .position(|known| *known == effort)
-        .unwrap_or(ORDER.len())
 }
 
 /// Lines from Codex.
@@ -987,8 +974,8 @@ impl Machine {
             Some("interrupted") => (TurnStatus::Interrupted, None),
             Some("failed") => {
                 let error = Some(turn["error"].as_object().map_or_else(
-                    || stored.unwrap_or_else(|| usage::error_text(&Value::Null)),
-                    |_| usage::error_text(&turn["error"]),
+                    || stored.unwrap_or_else(|| usage::failure(&Value::Null)),
+                    |_| usage::failure(&turn["error"]),
                 ));
                 (TurnStatus::Failed, error)
             }
@@ -998,7 +985,7 @@ impl Machine {
         self.finish_turn(status, error);
     }
 
-    fn finish_turn(&mut self, status: TurnStatus, error: Option<String>) {
+    fn finish_turn(&mut self, status: TurnStatus, error: Option<Failure>) {
         let Some(turn) = self.turn.take() else { return };
         self.cancel_asks();
         let now = now();
@@ -1006,7 +993,10 @@ impl Machine {
             match row {
                 Row::Text(row) if row.shown => self.item(&key, text_body(&row, false)),
                 Row::Tool(call) if call.status == ToolStatus::Running => {
-                    self.item(&key, ItemBody::Tool(items::abandoned(call, now)));
+                    self.item(&key, ItemBody::Tool(items::abandoned(*call, now)));
+                }
+                Row::Compacting(before) => {
+                    self.item(&key, compacted(CompactState::Stopped, before));
                 }
                 Row::Text(_) | Row::Tool(_) => {}
             }
@@ -1043,10 +1033,14 @@ impl Machine {
                 self.rows.insert(key, Row::Text(row));
             }
             Shape::Tool(call) => {
-                self.item(&key, ItemBody::Tool(call.clone()));
+                self.item(&key, ItemBody::Tool((*call).clone()));
                 self.rows.insert(key, Row::Tool(call));
             }
-            Shape::Compacted => self.compacted(params),
+            Shape::Compacted => {
+                let before = self.meter.used();
+                self.item(&key, compacted(CompactState::Running, before));
+                self.rows.insert(key, Row::Compacting(before));
+            }
             Shape::Ignore => {}
         }
     }
@@ -1085,16 +1079,17 @@ impl Machine {
                         call.output_truncated = before.output_truncated;
                     }
                 }
-                self.item(&key, ItemBody::Tool(call));
+                self.item(&key, ItemBody::Tool(*call));
             }
-            Shape::Compacted => self.compacted(params),
+            Shape::Compacted => {
+                let tokens = match before {
+                    Some(Row::Compacting(tokens)) => tokens,
+                    _ => None,
+                };
+                self.item(&key, compacted(CompactState::Done, tokens));
+            }
             Shape::Ignore => {}
         }
-    }
-
-    fn compacted(&mut self, params: &Value) {
-        let id = params["item"]["id"].as_str().unwrap_or_default();
-        self.item(&format!("compact:{id}"), ItemBody::Compacted);
     }
 
     /// The first text makes the row appear, the next ones are appended.
@@ -1187,7 +1182,7 @@ impl Machine {
         };
         call.title = patch::title(&changes);
         call.changes = changes;
-        let body = ItemBody::Tool(call.clone());
+        let body = ItemBody::Tool((**call).clone());
         self.item(&key, body);
     }
 
@@ -1239,7 +1234,7 @@ impl Machine {
             return self.item(&key, ItemBody::Notice { level, text });
         }
         if let Some(turn) = &mut self.turn {
-            turn.error = Some(text);
+            turn.error = Some(usage::failure(&params["error"]));
         }
         if usage::is_usage_limit(&params["error"]) {
             // The windows show how long it lasts.
@@ -1380,6 +1375,7 @@ impl Machine {
             input: json!({ "command": inner_command(command), "cwd": params["cwd"] }),
             changes: Vec::new(),
             can_allow_session: can_allow_session(params),
+            can_allow_project: false,
         };
         let kind = AskKind::Decision {
             session: can_allow_session(params),
@@ -1409,6 +1405,7 @@ impl Machine {
             input: Value::Null,
             changes,
             can_allow_session: can_allow_session(params),
+            can_allow_project: false,
         };
         let kind = AskKind::Decision {
             session: can_allow_session(params),
@@ -1445,6 +1442,7 @@ impl Machine {
             input: meta["tool_params"].clone(),
             changes: Vec::new(),
             can_allow_session: persist,
+            can_allow_project: false,
         };
         self.ask(id, AskKind::ToolCall { persist }, None, body);
     }
@@ -1458,6 +1456,7 @@ impl Machine {
             input: params["permissions"].clone(),
             changes: Vec::new(),
             can_allow_session: true,
+            can_allow_project: false,
         };
         let kind = AskKind::Permissions(params["permissions"].clone());
         let item_key = self.row_of(params);

@@ -160,7 +160,7 @@ rpcs! {
         base: Option<String>,
     } -> DiffTotals;
     /// Lines `from..=to` of the newer side of a file of the scope, for what hides between hunks.
-    read GitFileLines { thread_id: ThreadId, scope: DiffScope, path: String, from: u32, to: u32 } -> FileLines;
+    private GitFileLines { thread_id: ThreadId, scope: DiffScope, path: String, from: u32, to: u32 } -> FileLines;
     read GitCommits { thread_id: ThreadId, limit: u32 } -> Vec<Commit>;
     /// Branches whose name contains `query`, `limit` at a time (0 means 50, at most 200).
     read GitBranches {
@@ -191,7 +191,7 @@ rpcs! {
     read PrDetailGet { thread_id: ThreadId, #[serde(default)] number: Option<u64> } -> Option<PrDetail>;
     /// Pull requests of the project's repository whose title or number matches `query`,
     /// newest first. An empty query lists the open ones.
-    read PrSearch { project_id: ProjectId, query: String, limit: u32 } -> Vec<PrSummary>;
+    private PrSearch { project_id: ProjectId, query: String, limit: u32 } -> Vec<PrSummary>;
     /// Stops a push, a pull, a pull request creation or a clone that is running.
     write GitCancel { target: GitTarget } -> bool;
 

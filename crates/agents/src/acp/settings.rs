@@ -5,7 +5,7 @@
 //! reasoning has no effort option.
 
 use crate::acp::text::{cut, plain};
-use rustycrew_proto::ModelInfo;
+use rustycrew_proto::{EffortInfo, ModelInfo};
 use serde_json::Value;
 
 const NAME_CHARS: usize = 200;
@@ -71,7 +71,7 @@ pub(super) struct Settings {
     effort: Option<Setting>,
     mode: Option<Setting>,
     /// The levels the effort option had when it last existed.
-    efforts: Vec<String>,
+    efforts: Vec<EffortInfo>,
 }
 
 /// What the agent started with: what "no choice" means.
@@ -323,12 +323,16 @@ fn note_once(
 }
 
 /// The levels to offer: the agent's "default" is the absence of a choice.
-fn effort_levels(setting: &Setting) -> Vec<String> {
+fn effort_levels(setting: &Setting) -> Vec<EffortInfo> {
     setting
         .choices
         .iter()
         .filter(|choice| !choice.value.eq_ignore_ascii_case("default"))
-        .map(|choice| choice.value.clone())
+        .map(|choice| EffortInfo {
+            label: choice.name.clone(),
+            description: choice.description.clone(),
+            ..EffortInfo::new(choice.value.clone())
+        })
         .collect()
 }
 
@@ -389,6 +393,7 @@ fn collect(list: &Value, id: &str, into: &mut Vec<Choice>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::efforts;
     use serde_json::json;
 
     fn options(model: &str, with_effort: bool) -> Value {
@@ -439,12 +444,12 @@ mod tests {
         assert_eq!(ids, ["large", "small"]);
         assert_eq!(models[1].description.as_deref(), Some("Fast"));
         assert_eq!(
-            models[0].efforts,
+            efforts::ids(&models[0].efforts),
             ["low", "high"],
             "the default level is no level"
         );
         assert_eq!(
-            models[1].efforts,
+            efforts::ids(&models[1].efforts),
             ["low", "high"],
             "others show the same levels"
         );
@@ -458,7 +463,11 @@ mod tests {
         let (models, current) = settings.models().unwrap();
         assert_eq!(current.as_deref(), Some("small"));
         assert!(models[1].efforts.is_empty(), "the model in use has none");
-        assert_eq!(models[0].efforts, ["low", "high"], "the others keep theirs");
+        assert_eq!(
+            efforts::ids(&models[0].efforts),
+            ["low", "high"],
+            "the others keep theirs"
+        );
         assert!(
             !settings.replace_options(&json!(null)),
             "not a list: nothing changes"

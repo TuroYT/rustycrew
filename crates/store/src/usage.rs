@@ -31,23 +31,59 @@ pub(crate) fn add(
     Ok(())
 }
 
+/// Rows of one bucket kind. `?1` is the first moment, `?2` the client's offset in minutes.
+/// A row whose time is too large for a calendar date is left out. A bucket is unpriced
+/// when a turn in it used tokens and reported no cost.
+macro_rules! by_bucket {
+    ($bucket:literal, $window:literal) => {
+        concat!(
+            "SELECT day, agent, model, COUNT(*), TOTAL(input), TOTAL(output), TOTAL(cache_read), \
+                    TOTAL(cache_write), SUM(cost_usd), TOTAL(unpriced) \
+             FROM (SELECT ",
+            $bucket,
+            " AS day, agent, model, input, output, cache_read, cache_write, cost_usd, \
+                    (cost_usd IS NULL AND input + output + cache_read + cache_write > 0) AS unpriced \
+                  FROM usage WHERE at >= ?1",
+            $window,
+            ") WHERE day IS NOT NULL \
+             GROUP BY day, agent, model ORDER BY day, agent, model"
+        )
+    };
+}
+
 /// Days start at local midnight: `at` is shifted by the client's offset before its
-/// date is taken. A row whose time is too large for a calendar date is left out.
-pub(crate) const BY_DAY: &str = "\
-    SELECT day, agent, model, COUNT(*), TOTAL(input), TOTAL(output), TOTAL(cache_read), \
-           TOTAL(cache_write), SUM(cost_usd) \
-    FROM (SELECT date((at + ?2 * 60000) / 1000, 'unixepoch') AS day, agent, model, \
-                 input, output, cache_read, cache_write, cost_usd \
-          FROM usage WHERE at >= ?1) \
-    WHERE day IS NOT NULL \
-    GROUP BY day, agent, model ORDER BY day, agent, model";
+/// date is taken.
+pub(crate) const BY_DAY: &str = by_bucket!("date((at + ?2 * 60000) / 1000, 'unixepoch')", "");
+
+/// The 24 hours from `?1`, cut at local hours: `2026-12-24T09`.
+pub(crate) const BY_HOUR: &str = by_bucket!(
+    "strftime('%Y-%m-%dT%H', (at + ?2 * 60000) / 1000, 'unixepoch')",
+    " AND at < ?1 + 86400000"
+);
 
 pub(crate) fn by_day(
     conn: &Connection,
     since: Millis,
     utc_offset_minutes: i32,
 ) -> Result<Vec<UsageRow>> {
-    let mut stmt = conn.prepare_cached(BY_DAY)?;
+    rows(conn, BY_DAY, since, utc_offset_minutes)
+}
+
+pub(crate) fn by_hour(
+    conn: &Connection,
+    since: Millis,
+    utc_offset_minutes: i32,
+) -> Result<Vec<UsageRow>> {
+    rows(conn, BY_HOUR, since, utc_offset_minutes)
+}
+
+fn rows(
+    conn: &Connection,
+    sql: &str,
+    since: Millis,
+    utc_offset_minutes: i32,
+) -> Result<Vec<UsageRow>> {
+    let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(params![since, utc_offset_minutes], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -56,11 +92,12 @@ pub(crate) fn by_day(
             row.get::<_, u32>(3)?,
             [row.get::<_, f64>(4)?, row.get(5)?, row.get(6)?, row.get(7)?],
             row.get::<_, Option<f64>>(8)?,
+            row.get::<_, f64>(9)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (day, agent, model, turns, totals, cost_usd) = row?;
+        let (day, agent, model, turns, totals, cost_usd, unpriced) = row?;
         out.push(UsageRow {
             day,
             agent: agent.into(),
@@ -73,6 +110,7 @@ pub(crate) fn by_day(
                 cache_write: total("cache_write", totals[3])?,
                 cost_usd,
             },
+            unpriced: unpriced > 0.0,
         });
     }
     Ok(out)
@@ -96,6 +134,7 @@ pub(crate) fn limits(conn: &Connection) -> Result<Vec<LimitWindow>> {
                 used: row.get(2)?,
                 resets_at: row.get(3)?,
                 updated_at: row.get(4)?,
+                window_ms: None,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

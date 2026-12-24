@@ -1,11 +1,19 @@
 //! Messages waiting for their turn, and those handed to a running one.
 
 use super::{Reply, actor::Actor, conflict, message};
-use crate::util::internal;
+use crate::util::{internal, now};
 use rustycrew_agents::{AgentCommand, capabilities};
 use rustycrew_proto::{rpc::Delivery, *};
 
 const GONE: &str = "This message already left the queue.";
+
+/// Who a message comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sender {
+    User,
+    /// A schedule or an agent.
+    Machine,
+}
 
 /// A message given to a running turn.
 pub(super) struct Steer {
@@ -20,16 +28,21 @@ impl Actor {
         client_key: &str,
         message: QueuedMessage,
         delivery: Delivery,
+        sender: Sender,
     ) -> Reply<()> {
         self.available()?;
         let new = self
             .app
             .store
-            .claim_key(&self.id, client_key, crate::util::now())
+            .claim_key(&self.id, client_key, now())
             .await
             .map_err(internal)?;
         if !new {
             return Ok(());
+        }
+        if sender == Sender::User {
+            self.come_back(now());
+            self.thread.last_user_message_at = Some(message.created_at);
         }
         if self.is_idle() {
             return self.begin_turn(message).await;
@@ -43,7 +56,6 @@ impl Actor {
             self.urgent.push(message.id.clone());
         }
         self.queue.push(message);
-        self.thread.settled_at = None;
         self.save_queue().await
     }
 
@@ -81,7 +93,7 @@ impl Actor {
                 text: message.text.clone(),
                 attachments: message.attachments.clone(),
                 comments: message.comments.clone(),
-                steered: true,
+                state: MessageState::Pending,
             },
         );
         open.steers.push(Steer {
@@ -90,9 +102,11 @@ impl Actor {
         });
         self.save_rows(vec![item]).await?;
         if was_queued {
-            self.save_queue().await?;
+            self.save_queue().await
+        } else {
+            // Its last message has a new date.
+            self.save_alone().await
         }
-        Ok(())
     }
 
     /// The next message to start a turn with, if any may.
@@ -114,20 +128,35 @@ impl Actor {
         }
     }
 
-    pub(super) async fn queue_edit(&mut self, id: &QueuedId, text: String) -> Reply<()> {
-        message::check_length(&text)?;
+    pub(super) async fn queue_edit(&mut self, id: &QueuedId, new: QueuedMessage) -> Reply<()> {
         let message = self.queued(id)?;
-        let edited = QueuedMessage {
-            text,
-            ..message.clone()
+        *message = QueuedMessage {
+            id: message.id.clone(),
+            created_at: message.created_at,
+            ..new
         };
-        if edited.text.trim().is_empty()
-            && edited.attachments.is_empty()
-            && edited.comments.is_empty()
-        {
-            return super::invalid("A message cannot be empty. Remove it instead.");
+        self.save_queue().await
+    }
+
+    pub(super) async fn queue_move(
+        &mut self,
+        id: &QueuedId,
+        before: Option<&QueuedId>,
+    ) -> Reply<()> {
+        self.queued(id)?;
+        if before == Some(id) {
+            return Ok(());
         }
-        *message = edited;
+        if let Some(before) = before {
+            self.queued(before)?;
+        }
+        let (moved, mut queue): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|queued| queued.id == *id);
+        let place = before.and_then(|before| queue.iter().position(|queued| queued.id == *before));
+        let place = place.unwrap_or(queue.len());
+        queue.splice(place..place, moved);
+        self.queue = queue;
         self.save_queue().await
     }
 

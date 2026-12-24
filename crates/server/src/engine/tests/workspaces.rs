@@ -39,17 +39,27 @@ async fn a_worktree_is_created_and_prepared_before_the_first_prompt() {
         "crew/edit-the-notes"
     );
 
-    let calls = tools(&view);
+    let (steps, output) = setup(&view);
     assert_eq!(
-        (calls[0].status, calls[0].exit_code),
-        (ToolStatus::Completed, Some(0))
+        steps,
+        [
+            ("Check project and base branch", SetupState::Done),
+            ("Check out files", SetupState::Done),
+            ("Run setup script: Prepare", SetupState::Done),
+            ("Run setup script: Prepare", SetupState::Failed),
+            ("Start agent", SetupState::Done),
+        ]
     );
-    assert_eq!(calls[0].output.trim(), "🦀");
+    let printed: Vec<&str> = output.lines().collect();
     assert_eq!(
-        (calls[1].status, calls[1].exit_code),
-        (ToolStatus::Failed, Some(3))
+        printed,
+        [
+            "$ echo ready > ready.txt; echo 🦀",
+            "🦀",
+            "$ echo no >&2; exit 3",
+            "no"
+        ]
     );
-    assert_eq!(calls[1].output.trim(), "no");
     let [(NoticeLevel::Warning, notice)] = notices(&view)[..] else {
         panic!("{:?}", notices(&view));
     };
@@ -64,7 +74,69 @@ async fn a_worktree_is_created_and_prepared_before_the_first_prompt() {
 
     let view = world.turn(&id, "again").await;
     assert_eq!(view.thread.workspace, *workspace, "created once");
-    assert_eq!(tools(&view).len(), 3);
+    assert_eq!(tools(&view).len(), 1);
+}
+
+/// The steps of the setup and what its commands printed.
+fn setup(view: &ThreadView) -> (Vec<(&str, SetupState)>, &str) {
+    let mut rows = view.items.iter().filter_map(|item| match &item.body {
+        ItemBody::Setup { steps, output } => Some((steps, output)),
+        _ => None,
+    });
+    let (steps, output) = rows.next().expect("a setup row");
+    assert!(rows.next().is_none(), "one row for all of it");
+    let steps = steps.iter().map(|step| (step.label.as_str(), step.state));
+    (steps.collect(), output)
+}
+
+#[tokio::test]
+async fn a_worktree_starts_from_the_newest_commit_of_the_remote() {
+    let world = World::new().await;
+    let remote = world.dir.path().join("remote");
+    git(
+        world.dir.path(),
+        &["clone", "-q", "--bare", "project", "remote"],
+    );
+    let url = remote.to_str().unwrap();
+    git(world.folder(), &["remote", "add", "origin", url]);
+    git(world.folder(), &["fetch", "-q"]);
+    // Somebody else pushes.
+    git(world.dir.path(), &["clone", "-q", "remote", "other"]);
+    let other = world.dir.path().join("other");
+    std::fs::write(other.join("new.txt"), "new").unwrap();
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-q", "-m", "second"]);
+    git(&other, &["push", "-q"]);
+
+    let engine = &world.app.engine;
+    let base = |branch: Option<&str>| {
+        engine.remote_base(&world.app, &world.project.id, branch.map(str::to_owned))
+    };
+    assert_eq!(base(None).await.unwrap(), "origin/main");
+    assert_eq!(base(Some("origin/main")).await.unwrap(), "origin/main");
+    assert!(is_refused(base(Some("nope")).await, ErrorCode::Invalid));
+
+    let start = async |world: &World| {
+        let mut new = world.options(FullAccess, Some("hello"));
+        new.workspace = WorkspaceKind::Worktree;
+        new.base_branch = Some("origin/main".into());
+        let id = world.create(new).await.unwrap().id;
+        world.settled(&id).await
+    };
+    let view = start(&world).await;
+    assert!(
+        Path::new(&view.thread.workspace.path)
+            .join("new.txt")
+            .is_file()
+    );
+    assert_eq!(setup(&view).0[1], ("Fetch base branch", SetupState::Done));
+
+    // Offline, it starts from what is known.
+    std::fs::remove_dir_all(&remote).unwrap();
+    let view = start(&world).await;
+    assert_eq!(view.turns[0].status, TurnStatus::Completed);
+    assert_eq!(setup(&view).0[1], ("Fetch base branch", SetupState::Failed));
+    assert!(notices(&view)[0].1.contains("could not be fetched"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -100,6 +172,10 @@ async fn a_worktree_that_cannot_be_created_fails_the_turn() {
     let view = world.settled(&id).await;
     let error = view.turns[0].error.as_deref().unwrap();
     assert!(error.contains("could not be created"), "{error}");
+    assert_eq!(view.thread.reason, None);
+    let (steps, _) = setup(&view);
+    assert_eq!(steps[1], ("Check out files", SetupState::Failed));
+    assert_eq!(steps[2], ("Start agent", SetupState::Skipped));
     assert_eq!(world.branches(), ["main"]);
 
     std::fs::remove_dir_all(world.folder().join(".git")).unwrap();

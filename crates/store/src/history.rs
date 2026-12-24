@@ -4,7 +4,7 @@ use crate::Result;
 use crate::codec::new_id;
 use crate::db::begin;
 use rusqlite::{Connection, params};
-use rustycrew_proto::{ItemId, ThreadId, TurnId};
+use rustycrew_proto::{ItemId, Millis, ThreadId, TurnId};
 use std::collections::HashMap;
 
 /// Turns of a thread from an ordinal on.
@@ -20,11 +20,13 @@ fn cut_items(select: &str) -> String {
 }
 
 /// Deletes the turn with this ordinal and every later one, with their items and the
-/// requests waiting on them.
+/// requests waiting on them. Their attachments count as uploaded `now`, so that the user has
+/// time to send them again before they are pruned.
 pub(crate) fn truncate(
     conn: &mut Connection,
     thread: &ThreadId,
     turn_ordinal: u32,
+    now: Millis,
 ) -> Result<(Vec<TurnId>, Vec<ItemId>)> {
     let tx = begin(conn)?;
     let from = i64::from(turn_ordinal);
@@ -61,6 +63,12 @@ pub(crate) fn truncate(
         "DELETE FROM requests WHERE thread_id = ?1 AND turn_id IN ({TURNS_FROM})"
     ))?
     .execute(params![thread, from])?;
+    tx.prepare_cached(&format!(
+        "UPDATE attachments SET created_at = ?4 WHERE id IN \
+            (SELECT attachment_id FROM item_attachments WHERE item_seq IN ({}))",
+        cut_items("seq")
+    ))?
+    .execute(params![thread, from, boundary, now])?;
     tx.prepare_cached(&format!(
         "DELETE FROM items WHERE seq IN ({})",
         cut_items("seq")
@@ -111,9 +119,9 @@ pub(crate) fn copy(
         .collect();
 
     let mut insert = tx.prepare_cached(
-        "INSERT INTO items (id, thread_id, turn_id, parent_id, ordinal, created_at, kind, live, \
-                            search_text, body) \
-         SELECT ?3, ?2, ?4, ?5, ordinal, created_at, kind, live, search_text, body \
+        "INSERT INTO items (id, thread_id, turn_id, parent_id, ordinal, created_at, ended_at, \
+                            kind, live, search_text, body) \
+         SELECT ?3, ?2, ?4, ?5, ordinal, created_at, ended_at, kind, live, search_text, body \
          FROM items WHERE seq = ?1",
     )?;
     let mut link = tx.prepare_cached(

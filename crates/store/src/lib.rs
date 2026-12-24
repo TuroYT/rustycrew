@@ -201,15 +201,17 @@ impl Store {
     /// Deletes the turn with this ordinal, every later turn, and their items.
     ///
     /// Requests waiting on those turns go too. Items outside any turn go when they sit
-    /// after the first removed item.
+    /// after the first removed item. Attachments left without a use count as uploaded
+    /// `now`, which keeps them for as long as a fresh upload.
     pub async fn truncate(
         &self,
         thread: &ThreadId,
         turn_ordinal: u32,
+        now: Millis,
     ) -> Result<(Vec<TurnId>, Vec<ItemId>)> {
         let thread = thread.clone();
         self.db
-            .run(move |c| history::truncate(c, &thread, turn_ordinal))
+            .run(move |c| history::truncate(c, &thread, turn_ordinal, now))
             .await
     }
     /// Copies turns up to `turn_ordinal` and their items into `to`, under fresh ids.
@@ -355,6 +357,16 @@ impl Store {
     pub async fn usage(&self, since: Millis, utc_offset_minutes: i32) -> Result<Vec<UsageRow>> {
         self.db
             .run(move |c| usage::by_day(c, since, utc_offset_minutes))
+            .await
+    }
+    /// Like [`Store::usage`] for the 24 hours from `since`, cut at local hours.
+    pub async fn usage_by_hour(
+        &self,
+        since: Millis,
+        utc_offset_minutes: i32,
+    ) -> Result<Vec<UsageRow>> {
+        self.db
+            .run(move |c| usage::by_hour(c, since, utc_offset_minutes))
             .await
     }
     pub async fn usage_add(

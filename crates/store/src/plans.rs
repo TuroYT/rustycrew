@@ -16,8 +16,8 @@ fn database() -> (tempfile::TempDir, Connection) {
         .expect("project");
     for t in 0..THREADS {
         conn.execute(
-            "INSERT INTO threads (id, project_id, title, status, pinned, unread, created_at, \
-             last_activity_at, queue_paused, data) VALUES (?1, 'p', 'title', ?2, 0, 0, 0, ?3, 0, '{}')",
+            "INSERT INTO threads (id, project_id, title, status, pinned, created_at, \
+             last_activity_at, queue_paused, data) VALUES (?1, 'p', 'title', ?2, 0, 0, ?3, 0, '{}')",
             rusqlite::params![format!("t{t}"), if t % 5 == 0 { "running" } else { "idle" }, t],
         )
         .expect("thread");
@@ -97,6 +97,7 @@ fn a_streaming_save_finds_its_row_by_id() {
         0,
         "x",
         "{}",
+        5,
         "t3",
         "i3-1",
         1,

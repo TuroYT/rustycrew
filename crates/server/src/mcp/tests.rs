@@ -371,6 +371,7 @@ fn item(ordinal: i64, body: ItemBody) -> Item {
         parent_id: None,
         ordinal,
         created_at: 0,
+        ended_at: None,
         body,
     }
 }
@@ -380,7 +381,7 @@ fn user(text: &str) -> ItemBody {
         text: text.into(),
         attachments: Vec::new(),
         comments: Vec::new(),
-        steered: false,
+        state: MessageState::Sent,
     }
 }
 

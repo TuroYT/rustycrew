@@ -409,6 +409,18 @@ pub enum ItemBody {
     },
 }
 
+impl ItemBody {
+    /// The text that [`crate::ThreadChange::Append`] extends.
+    pub fn text_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Assistant { text, .. } | Self::Reasoning { text, .. } => Some(text),
+            Self::Tool(call) => Some(&mut call.output),
+            Self::Setup { output, .. } => Some(output),
+            _ => None,
+        }
+    }
+}
+
 /// One row of a conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {

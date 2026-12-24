@@ -45,27 +45,22 @@ impl Actor {
         let source = &self.thread;
         let room = super::writer::MAX_TITLE_CHARS - SUFFIX.len();
         let title = source.title.trim_end_matches(SUFFIX);
-        let now = now();
+        let origin = ThreadOrigin {
+            kind: OriginKind::Fork,
+            thread_id: Some(source.id.clone()),
+        };
         Thread {
-            id: new_id("thr").into(),
-            project_id: source.project_id.clone(),
-            title: format!("{}{SUFFIX}", first_chars(title, room)),
-            config: source.config.clone(),
-            workspace: source.workspace.clone(),
-            status: ThreadStatus::Idle,
-            origin: Some(ThreadOrigin {
-                kind: OriginKind::Fork,
-                thread_id: Some(source.id.clone()),
-            }),
-            pinned: false,
-            settled_at: None,
-            archived_at: None,
-            unread: false,
-            created_at: now,
-            last_activity_at: now,
-            queue_paused: false,
+            origin: Some(origin),
             pull_request: source.pull_request.clone(),
             context: source.context.filter(|_| whole),
+            ..Thread::new(
+                new_id("thr").into(),
+                source.project_id.clone(),
+                format!("{}{SUFFIX}", first_chars(title, room)),
+                source.config.clone(),
+                source.workspace.clone(),
+                now(),
+            )
         }
     }
 

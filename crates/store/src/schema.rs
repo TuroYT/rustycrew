@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -244,6 +244,56 @@ WHEN old.title IS NOT new.title OR old.branch IS NOT new.branch BEGIN
         VALUES ('delete', old.seq, old.title, old.branch);
     INSERT INTO threads_fts (rowid, title, branch) VALUES (new.seq, new.title, new.branch);
 END;
+"#;
+
+/// Dates and states the interface labels, sorts and snoozes threads with, the end of every
+/// row, and how far a message sent into a running turn got.
+const V2: &str = r#"
+ALTER TABLE items ADD COLUMN ended_at INTEGER;
+-- The end of older text was not kept: the next row of the turn, or the turn's end, is close.
+UPDATE items SET ended_at = CASE
+    WHEN live = 1 THEN NULL
+    WHEN kind = 'tool' THEN COALESCE(json_extract(body, '$.ended_at'), created_at)
+    WHEN kind IN ('assistant', 'reasoning') THEN MAX(created_at, COALESCE(
+        (SELECT CASE WHEN n.turn_id IS items.turn_id THEN n.created_at END FROM items n
+          WHERE n.thread_id = items.thread_id AND n.ordinal > items.ordinal
+          ORDER BY n.ordinal LIMIT 1),
+        (SELECT t.ended_at FROM turns t
+          WHERE t.thread_id = items.thread_id AND t.id = items.turn_id),
+        created_at))
+    ELSE created_at
+END;
+
+UPDATE items SET body = json_set(json_remove(body, '$.steered'), '$.state',
+    CASE json_extract(body, '$.steered') WHEN 1 THEN 'read' ELSE 'sent' END)
+WHERE kind = 'user';
+
+-- A thread that was unread was last seen before its latest turn ended.
+WITH latest AS (
+    SELECT thread_id, status, started_at, ended_at, MAX(ordinal) FROM turns GROUP BY thread_id
+), finished AS (
+    SELECT thread_id, status, ended_at, MAX(ordinal) FROM turns
+    WHERE ended_at IS NOT NULL AND status <> 'running' GROUP BY thread_id
+), written AS (
+    SELECT thread_id, MAX(created_at) AS at FROM items
+    WHERE kind = 'user' AND parent_id IS NULL GROUP BY thread_id
+), known AS (
+    SELECT th.id, json_object(
+        'last_visited_at', CASE th.unread
+            WHEN 0 THEN MAX(th.last_activity_at, COALESCE(finished.ended_at, 0))
+            ELSE finished.ended_at - 1 END,
+        'last_user_message_at', written.at,
+        'turn_started_at', latest.started_at,
+        'last_turn_ended_at', finished.ended_at,
+        'last_turn_outcome', finished.status) AS extra
+    FROM threads th
+    LEFT JOIN latest ON latest.thread_id = th.id
+    LEFT JOIN finished ON finished.thread_id = th.id
+    LEFT JOIN written ON written.thread_id = th.id
+)
+UPDATE threads SET data = json_set(data, '$.extra', json(known.extra))
+FROM known WHERE known.id = threads.id;
+ALTER TABLE threads DROP COLUMN unread;
 "#;
 
 /// Brings the database to the last version of `steps`.

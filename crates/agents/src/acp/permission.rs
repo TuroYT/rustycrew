@@ -60,12 +60,13 @@ pub(super) fn answer(offers: &[Offer], decision: &RequestAnswer) -> Value {
             .find_map(|kind| offers.iter().find(|offer| offer.kind == kind))
     };
     let chosen = match decision {
-        RequestAnswer::Allow { session: false } | RequestAnswer::ApprovePlan { .. } => {
+        RequestAnswer::Allow {
+            scope: AllowScope::Once,
+        }
+        | RequestAnswer::ApprovePlan { .. } => {
             first([OptionKind::AllowOnce, OptionKind::AllowAlways])
         }
-        RequestAnswer::Allow { session: true } => {
-            first([OptionKind::AllowAlways, OptionKind::AllowOnce])
-        }
+        RequestAnswer::Allow { .. } => first([OptionKind::AllowAlways, OptionKind::AllowOnce]),
         _ => first([OptionKind::RejectOnce, OptionKind::RejectAlways]),
     };
     chosen.map_or_else(cancelled, selected)
@@ -144,8 +145,18 @@ mod tests {
         );
         assert!(can_allow_session(&offers));
         let ask = |decision| id_of(&answer(&offers, &decision)).to_owned();
-        assert_eq!(ask(RequestAnswer::Allow { session: false }), "a");
-        assert_eq!(ask(RequestAnswer::Allow { session: true }), "c");
+        assert_eq!(
+            ask(RequestAnswer::Allow {
+                scope: AllowScope::Once
+            }),
+            "a"
+        );
+        assert_eq!(
+            ask(RequestAnswer::Allow {
+                scope: AllowScope::Session
+            }),
+            "c"
+        );
         assert_eq!(
             ask(RequestAnswer::ApprovePlan {
                 mode: PermissionMode::Supervised
@@ -165,7 +176,9 @@ mod tests {
     #[test]
     fn missing_kinds_fall_back_but_never_approve_by_accident() {
         let only = |kind: &str| offers(&json!([{ "optionId": "x", "kind": kind }]));
-        let allow = RequestAnswer::Allow { session: false };
+        let allow = RequestAnswer::Allow {
+            scope: AllowScope::Once,
+        };
         let deny = RequestAnswer::Deny { feedback: None };
 
         let always = only("allow_always");

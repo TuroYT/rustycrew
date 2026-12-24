@@ -1,19 +1,22 @@
 use crate::Result;
 use crate::codec::{corrupt, from_json, tag, to_json, untag};
 use rusqlite::{Connection, Row, params};
-use rustycrew_proto::{Checkpoint, RunConfig, ThreadId, TokenUsage, Turn};
+use rustycrew_proto::{Checkpoint, RunConfig, ThreadId, TokenUsage, Turn, TurnFailure};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 struct DataOut<'a> {
     config: &'a RunConfig,
     usage: &'a Option<TokenUsage>,
+    failure: &'a Option<TurnFailure>,
 }
 
 #[derive(Deserialize)]
 struct DataIn {
     config: RunConfig,
     usage: Option<TokenUsage>,
+    #[serde(default)]
+    failure: Option<TurnFailure>,
 }
 
 /// A turn as stored, JSON not yet decoded.
@@ -63,6 +66,7 @@ impl TurnRow {
             data: to_json(&DataOut {
                 config: &turn.config,
                 usage: &turn.usage,
+                failure: &turn.failure,
             })?,
         })
     }
@@ -92,6 +96,7 @@ impl TurnRow {
             ordinal,
             status: untag(&self.status)?,
             error: self.error,
+            failure: data.failure,
             config: data.config,
             started_at: self.started_at,
             ended_at: self.ended_at,

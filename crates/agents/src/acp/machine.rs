@@ -49,22 +49,6 @@ pub(super) struct Setup {
     pub mode: PermissionMode,
 }
 
-/// Why a session cannot go on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Failure {
-    /// The agent wants the user to sign in: the text says how.
-    SignedOut(String),
-    Other(String),
-}
-
-impl Failure {
-    pub fn text(&self) -> &str {
-        match self {
-            Self::SignedOut(text) | Self::Other(text) => text,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Open {
     New,
@@ -226,7 +210,7 @@ impl Machine {
         if self.start_by.is_some_and(|by| by <= now) {
             self.start_by = None;
             let seconds = START_LIMIT.as_secs();
-            self.fail(Failure::Other(format!(
+            self.fail(Failure::from(format!(
                 "{name} did not start within {seconds} seconds. Is it an Agent Client Protocol agent?"
             )));
         }
@@ -236,7 +220,7 @@ impl Machine {
             .filter(|turn| turn.cancel_by.is_some_and(|by| by <= now))
         {
             turn.cancel_by = None;
-            self.fail(Failure::Other(format!(
+            self.fail(Failure::from(format!(
                 "{name} did not stop when asked, so it was ended"
             )));
         }
@@ -280,10 +264,7 @@ impl Machine {
         self.over = true;
         self.peer.close();
         self.settle();
-        let error = error.map(|error| match &self.failure {
-            Some(failure) => failure.text().to_owned(),
-            None => error,
-        });
+        let error = error.map(|error| self.failure.clone().unwrap_or_else(|| error.into()));
         let cancelled = self.turn.as_ref().is_some_and(|turn| turn.cancelled);
         let (status, told) = if cancelled || error.is_none() {
             (TurnStatus::Interrupted, None)
@@ -296,6 +277,7 @@ impl Machine {
         for _ in std::mem::take(&mut self.held) {
             self.ended(status, told.clone(), None);
         }
+        let error = error.map(|failure| failure.message);
         self.emit(AgentEvent::Exited { error });
     }
 
@@ -416,7 +398,7 @@ impl Machine {
                 self.agent = Some(agent);
                 self.open_session();
             }
-            Err(error) => self.fail(Failure::Other(error)),
+            Err(error) => self.fail(error.into()),
         }
     }
 
@@ -504,7 +486,7 @@ impl Machine {
                     Some(session) => self.begin_session(session, &reply),
                     None => {
                         let name = self.name();
-                        self.fail(Failure::Other(format!(
+                        self.fail(Failure::from(format!(
                             "{name} did not say which session it opened"
                         )));
                     }
@@ -516,12 +498,12 @@ impl Machine {
                     .as_ref()
                     .map(|agent| agent.sign_in_hint(&error.message));
                 let hint = hint.unwrap_or_else(|| cut(&error.message, MESSAGE_CHARS).to_owned());
-                self.fail(Failure::SignedOut(hint));
+                self.fail(Failure::new(FailureClass::Auth, hint));
             }
             Err(error) if how == Open::New => {
                 let name = self.name();
                 let why = cut(&error.message, MESSAGE_CHARS);
-                self.fail(Failure::Other(format!(
+                self.fail(Failure::from(format!(
                     "{name} could not start a session: {why}"
                 )));
             }

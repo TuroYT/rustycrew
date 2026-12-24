@@ -38,6 +38,7 @@ pub fn capabilities() -> Capabilities {
         plan: true,
         mcp: true,
         modes: PermissionMode::ALL.to_vec(),
+        disabled_modes: Vec::new(),
     }
 }
 

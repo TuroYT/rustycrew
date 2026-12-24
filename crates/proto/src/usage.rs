@@ -70,8 +70,65 @@ pub struct LimitWindow {
     pub window_ms: Option<i64>,
 }
 
+impl LimitWindow {
+    /// The length of a window as its label tells it: `5 hours`, `Week`, `Week (opus)`,
+    /// `Plan: 2 days`, `30 minutes`. `None` when the label says nothing about time.
+    pub fn length_of_label(label: &str) -> Option<i64> {
+        const MINUTE: i64 = 60_000;
+        let label = label.rsplit_once(": ").map_or(label, |(_, label)| label);
+        let mut words = label.split_whitespace();
+        let first = words.next()?;
+        let (count, unit) = match first.parse::<i64>() {
+            Ok(count) => (count, words.next()?),
+            Err(_) => (1, first),
+        };
+        let unit = unit.to_ascii_lowercase();
+        let unit = unit.trim_end_matches('s');
+        let minutes = match unit {
+            "minute" | "min" => 1,
+            "hour" | "hr" => 60,
+            "day" => 24 * 60,
+            "week" => 7 * 24 * 60,
+            _ => return None,
+        };
+        count
+            .checked_mul(minutes)
+            .and_then(|minutes| minutes.checked_mul(MINUTE))
+            .filter(|length| *length > 0)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UsageReport {
     pub rows: Vec<UsageRow>,
     pub limits: Vec<LimitWindow>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_tells_how_long_the_window_is() {
+        let hour = 3_600_000;
+        for (label, length) in [
+            ("5 hours", Some(5 * hour)),
+            ("1 hour", Some(hour)),
+            ("Week", Some(168 * hour)),
+            ("Week (opus)", Some(168 * hour)),
+            ("Codex: 2 days", Some(48 * hour)),
+            ("Plan: Week", Some(168 * hour)),
+            ("30 minutes", Some(hour / 2)),
+            ("Day", Some(24 * hour)),
+            ("Extra usage", None),
+            ("Primary", None),
+            ("", None),
+            ("0 hours", None),
+            ("-3 hours", None),
+            ("5", None),
+            ("9223372036854775807 weeks", None),
+        ] {
+            assert_eq!(LimitWindow::length_of_label(label), length, "{label}");
+        }
+    }
 }

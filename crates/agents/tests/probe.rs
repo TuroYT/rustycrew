@@ -5,10 +5,7 @@ mod support;
 
 use rustycrew_agents::{probe::probe, *};
 use rustycrew_proto::*;
-use std::{
-    os::unix::fs::PermissionsExt,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use support::*;
 
 fn launch(world: &World, driver: Driver, args: &[&str], env: &[(&str, &str)]) -> Launch {
@@ -23,8 +20,13 @@ fn launch(world: &World, driver: Driver, args: &[&str], env: &[(&str, &str)]) ->
 /// An executable script, for agents that say things the fake does not.
 fn script(world: &World, name: &str, body: &str) -> String {
     let path = world.home.path().join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let draft = path.with_extension("draft");
+    std::fs::write(&draft, format!("#!/bin/sh\n{body}\n")).unwrap();
+    // Not written by this process: a test that starts a program at the same time would
+    // hold the file open for a moment, and Linux refuses to run a file open for writing.
+    let mut install = std::process::Command::new("install");
+    let made = install.args(["-m", "755"]).args([&draft, &path]).status();
+    assert!(made.unwrap().success());
     path.to_string_lossy().into_owned()
 }
 
@@ -270,7 +272,7 @@ async fn codex_is_asked_who_is_signed_in_and_which_models_exist() {
         "hidden models stay hidden"
     );
     assert_eq!(
-        found.models[2].efforts,
+        efforts(&found.models[2]),
         ["low", "medium", "xhigh"],
         "weakest first"
     );

@@ -2,7 +2,7 @@
 //! open an empty session in an empty folder, read what it says, and let it go.
 
 use super::{
-    machine::{Failure, Machine, Setup},
+    machine::{Machine, Setup},
     program_name,
     settings::Wanted,
     wait_until,
@@ -46,11 +46,10 @@ pub(crate) async fn detect(launch: &Launch, folder: &Path, found: &mut Probe) {
     let mut commands_by: Option<Instant> = None;
     loop {
         if let Some(failure) = machine.failure() {
-            found.status = match failure {
-                Failure::SignedOut(hint) => AgentStatus::SignedOut { hint: hint.clone() },
-                Failure::Other(message) => AgentStatus::Error {
-                    message: message.clone(),
-                },
+            let message = failure.message.clone();
+            found.status = match failure.class {
+                FailureClass::Auth => AgentStatus::SignedOut { hint: message },
+                _ => AgentStatus::Error { message },
             };
             break;
         }

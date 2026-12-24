@@ -45,6 +45,7 @@ pub async fn create(ctx: &Ctx, args: &Args) -> ToolResult {
         recurrence,
         target,
         enabled: args.flag("enabled")?.unwrap_or(true),
+        time_zone: None,
     };
     let saved = crate::scheduler::save(app, None, spec).await?;
     Ok(describe(&saved))

@@ -13,7 +13,10 @@ use crate::{
 };
 use rustycrew_proto::{rpc::Delivery, *};
 use serde_json::{Value, json};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Duration,
+};
 use tokio::sync::Mutex;
 
 const DEFAULT_LIST: u64 = 30;
@@ -283,8 +286,50 @@ fn full_text(body: &ItemBody) -> (&'static str, String) {
         ItemBody::Todo { steps } => ("todo", steps_text(steps)),
         ItemBody::Plan { markdown } => ("plan", markdown.clone()),
         ItemBody::Notice { text, .. } => ("notice", text.clone()),
-        ItemBody::Compacted => ("compacted", "Earlier messages were summarized.".into()),
+        ItemBody::Answered { questions, answers } => ("answers", answers_text(questions, answers)),
+        ItemBody::Compacted { state, reason, .. } => ("compacted", compacted_text(*state, reason)),
+        ItemBody::Setup { steps, output } => ("setup", setup_text(steps, output)),
     }
+}
+
+fn answers_text(questions: &[Question], answers: &BTreeMap<String, Vec<String>>) -> String {
+    let lines: Vec<String> = questions
+        .iter()
+        .map(|question| match answers.get(&question.id) {
+            Some(chosen) if !chosen.is_empty() => {
+                format!("{}\n{}", question.text, chosen.join(", "))
+            }
+            _ => format!("{}\n(not answered)", question.text),
+        })
+        .collect();
+    lines.join("\n\n")
+}
+
+fn compacted_text(state: CompactState, reason: &Option<String>) -> String {
+    match state {
+        CompactState::Running => "Earlier messages are being summarized.".into(),
+        CompactState::Done => "Earlier messages were summarized.".into(),
+        CompactState::Stopped => "Summarizing earlier messages was stopped.".into(),
+        CompactState::Failed => match reason {
+            Some(reason) => format!("Earlier messages could not be summarized: {reason}"),
+            None => "Earlier messages could not be summarized.".into(),
+        },
+    }
+}
+
+fn setup_text(steps: &[SetupStep], output: &str) -> String {
+    let state = |state| match state {
+        SetupState::Pending => "to do",
+        SetupState::Running => "running",
+        SetupState::Done => "done",
+        SetupState::Failed => "failed",
+        SetupState::Skipped => "skipped",
+    };
+    let mut text = String::new();
+    for step in steps {
+        text.push_str(&format!("{}: {}\n", step.label, state(step.state)));
+    }
+    text + output
 }
 
 fn steps_text(steps: &[PlanStep]) -> String {
@@ -306,8 +351,9 @@ fn describe(item: &Item, everything: bool, max_chars: usize) -> Option<Value> {
         ItemBody::User { .. }
         | ItemBody::Assistant { .. }
         | ItemBody::Plan { .. }
-        | ItemBody::Notice { .. } => full_text(&item.body),
-        ItemBody::Compacted => full_text(&item.body),
+        | ItemBody::Notice { .. }
+        | ItemBody::Answered { .. }
+        | ItemBody::Compacted { .. } => full_text(&item.body),
         _ if !everything => return None,
         other => full_text(other),
     };
@@ -494,7 +540,7 @@ pub async fn send(ctx: &Ctx, args: &Args) -> ToolResult {
         text,
         ..MessageInput::default()
     };
-    app.engine.send(app, &id, &key, message, delivery).await?;
+    app.engine.relay(app, &id, &key, message, delivery).await?;
     // A task handed over earlier is owed again when this message has been worked on.
     if delegate::parent_of(&id).as_ref() == Some(&ctx.me.id) {
         delegate::watch(app, &id);

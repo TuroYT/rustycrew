@@ -91,15 +91,21 @@ struct Turn {
     interrupting: bool,
     usage: Option<TokenUsage>,
     model: Option<String>,
-    api_error: Option<String>,
+    api_error: Option<Failure>,
 }
 
 #[derive(Debug)]
 struct ToolRow {
     call: ToolCall,
     parent: Option<String>,
-    /// The call returned, its work goes on.
-    background: bool,
+}
+
+/// A summary of the conversation being written.
+#[derive(Debug)]
+struct Compaction {
+    key: String,
+    /// Claude Code said that it went well. The counts may still follow.
+    done: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -160,6 +166,8 @@ pub(super) struct Machine {
     spending: Spending,
     commands: Vec<SlashCommand>,
     notices: u64,
+    compactions: u64,
+    compaction: Option<Compaction>,
     effects: Effects,
 }
 
@@ -186,6 +194,8 @@ impl Machine {
             spending: Spending::new(resumed),
             commands: Vec::new(),
             notices: 0,
+            compactions: 0,
+            compaction: None,
             effects: Effects::default(),
         }
     }
@@ -274,7 +284,8 @@ impl Machine {
             } else {
                 TurnStatus::Failed
             };
-            self.finish_turn(status, error.clone().filter(|_| !interrupted));
+            let error = error.clone().filter(|_| !interrupted);
+            self.finish_turn(status, error.map(Failure::from));
         }
         self.stop_background();
         self.emit(AgentEvent::Exited { error });
@@ -414,13 +425,8 @@ impl Machine {
         };
         let deny = |message: String| json!({ "behavior": "deny", "message": message });
         let response = match (answer, ask.tool.as_str()) {
-            (RequestAnswer::Allow { session }, _) => {
-                let permissions = if session {
-                    session_scope(&ask.suggestions)
-                } else {
-                    Vec::new()
-                };
-                allow(ask.input, permissions)
+            (RequestAnswer::Allow { scope }, _) => {
+                allow(ask.input, lasting(scope, &ask.suggestions))
             }
             (RequestAnswer::Answers { answers }, "AskUserQuestion") => {
                 allow(with_answers(ask.input, &answers), Vec::new())
@@ -490,18 +496,9 @@ impl Machine {
         match text("subtype") {
             "init" => self.init(frame),
             "commands_changed" => self.set_commands(&frame["commands"]),
-            "compact_boundary" => {
-                let key = format!("compact:{}", text("uuid"));
-                self.item(&key, None, ItemBody::Compacted);
-                self.ask_context();
-            }
-            "status" if frame["compact_result"] == "failed" => {
-                let reason = text("compact_error");
-                self.notice(
-                    NoticeLevel::Warning,
-                    format!("The conversation could not be compacted. {reason}").trim_end(),
-                );
-            }
+            "compact_boundary" => self.compacted(frame),
+            "status" => self.status(frame),
+            "task_progress" => self.progress(frame),
             "api_retry" => self.api_retry(frame),
             "informational" if text("level") == "warning" => {
                 self.notice(NoticeLevel::Warning, plain(text("content")));
@@ -517,6 +514,18 @@ impl Machine {
             }
             "permission_denied" => self.denied.push(text("tool_use_id").to_owned()),
             "task_notification" => self.background_done(frame),
+            _ => {}
+        }
+    }
+
+    fn status(&mut self, frame: &Value) {
+        let interrupting = self.turn.as_ref().is_some_and(|turn| turn.interrupting);
+        match frame["compact_result"].as_str() {
+            // The error then only says that it was stopped.
+            Some("failed") if interrupting => self.stop_compaction(),
+            Some("failed") => self.compaction_ended(CompactState::Failed, frame),
+            Some("success") => self.compaction_ended(CompactState::Done, frame),
+            _ if frame["status"] == "compacting" => self.compaction_started(),
             _ => {}
         }
     }
@@ -673,10 +682,16 @@ impl Machine {
     }
 
     fn note_model(&mut self, message: &Value, parent: Option<&str>) {
-        if let (Some(model), None, Some(turn)) = (message["model"].as_str(), parent, &mut self.turn)
-            && model != SYNTHETIC
-        {
-            turn.model = Some(model.to_owned());
+        let Some(model) = message["model"]
+            .as_str()
+            .filter(|model| *model != SYNTHETIC)
+        else {
+            return;
+        };
+        match (parent, &mut self.turn) {
+            (Some(parent), _) => self.note_subagent_model(parent, model),
+            (None, Some(turn)) => turn.model = Some(model.to_owned()),
+            (None, None) => {}
         }
     }
 
@@ -767,26 +782,16 @@ impl Machine {
     }
 
     fn open_row(&mut self, id: &str, name: &str, input: Value, parent: Option<&str>) {
+        let kind = tools::kind(name);
         let call = ToolCall {
-            name: name.to_owned(),
-            kind: tools::kind(name),
-            title: tools::title(name, &input, &self.root),
-            status: ToolStatus::Running,
             changes: tools::proposed(name, &input, &self.root),
-            input,
-            output: String::new(),
-            output_truncated: false,
-            exit_code: None,
-            ended_at: None,
+            agent: (kind == ToolKind::Subagent).then(|| tools::subagent(&input)),
+            ..ToolCall::new(name, kind, tools::title(name, &input, &self.root))
         };
+        let call = ToolCall { input, ..call };
         let parent = parent.map(str::to_owned);
         self.item(id, parent.clone(), ItemBody::Tool(call.clone()));
-        let row = ToolRow {
-            call,
-            parent,
-            background: false,
-        };
-        self.rows.insert(id.to_owned(), row);
+        self.rows.insert(id.to_owned(), ToolRow { call, parent });
     }
 
     fn todo(&mut self, parent: Option<&str>, steps: Vec<PlanStep>) {
@@ -860,33 +865,140 @@ impl Machine {
                 if let Some(report) = tools::report(result) {
                     call.output = report;
                 }
+                if let Some(agent) = &mut call.agent {
+                    agent.tokens = result["totalTokens"].as_u64().or(agent.tokens);
+                }
             }
             _ => {}
         }
-        row.background = !failed && tools::in_background(result);
-        if row.background {
+        call.background = !failed && tools::in_background(result);
+        if call.background {
+            call.status = ToolStatus::Running;
             call.exit_code = None;
         }
         self.settle_row(id);
     }
 
-    /// Publishes a finished row. It is forgotten unless a background task still owns it.
+    /// Publishes a row that returned. It is forgotten unless its work goes on.
     fn settle_row(&mut self, id: &str) {
         let Some(row) = self.rows.get_mut(id) else {
             return;
         };
-        row.call.ended_at = Some(usage::now());
+        if let Some(agent) = &mut row.call.agent {
+            agent.progress = None;
+        }
+        if !row.call.background {
+            row.call.ended_at = Some(usage::now());
+        }
         let (parent, call) = (row.parent.clone(), row.call.clone());
-        if !row.background {
+        if !call.background {
             self.rows.remove(id);
             self.streams.remove(&Some(id.to_owned()));
         }
         self.item(id, parent, ItemBody::Tool(call));
     }
 
+    /// What a subagent does now.
+    fn progress(&mut self, frame: &Value) {
+        let Some(id) = frame["tool_use_id"].as_str() else {
+            return;
+        };
+        let Some(row) = self.rows.get_mut(id) else {
+            return;
+        };
+        let Some(agent) = &mut row.call.agent else {
+            return;
+        };
+        let before = agent.clone();
+        if let Some(text) = frame["description"]
+            .as_str()
+            .filter(|text| !text.is_empty())
+        {
+            agent.progress = Some(text.to_owned());
+        }
+        agent.tokens = frame["usage"]["total_tokens"].as_u64().or(agent.tokens);
+        if *agent != before {
+            let (parent, call) = (row.parent.clone(), row.call.clone());
+            self.item(id, parent, ItemBody::Tool(call));
+        }
+    }
+
+    /// The model a subagent answers with.
+    fn note_subagent_model(&mut self, id: &str, model: &str) {
+        let Some(row) = self.rows.get_mut(id) else {
+            return;
+        };
+        let Some(agent) = &mut row.call.agent else {
+            return;
+        };
+        if agent.model.as_deref() != Some(model) {
+            agent.model = Some(model.to_owned());
+            let (parent, call) = (row.parent.clone(), row.call.clone());
+            self.item(id, parent, ItemBody::Tool(call));
+        }
+    }
+
+    fn show_compaction(&mut self, key: &str, state: CompactState, frame: &Value) {
+        let counts = &frame["compact_metadata"];
+        let reason = frame["compact_error"].as_str().map(plain);
+        let body = ItemBody::Compacted {
+            state,
+            before: counts["pre_tokens"].as_u64(),
+            after: counts["post_tokens"].as_u64(),
+            reason: reason.filter(|reason| !reason.trim().is_empty()),
+        };
+        self.item(key, None, body);
+    }
+
+    fn compaction_started(&mut self) {
+        if self.compaction.is_some() {
+            return;
+        }
+        let key = self.next_compaction();
+        self.show_compaction(&key, CompactState::Running, &Value::Null);
+        self.compaction = Some(Compaction { key, done: false });
+    }
+
+    fn next_compaction(&mut self) -> String {
+        self.compactions += 1;
+        format!("compact:{}", self.compactions)
+    }
+
+    /// Claude Code reports the result and the counts in two frames, in any order.
+    fn compaction_ended(&mut self, state: CompactState, frame: &Value) {
+        match (self.compaction.take(), state) {
+            (Some(open), CompactState::Done) => {
+                self.show_compaction(&open.key, state, frame);
+                self.compaction = Some(Compaction { done: true, ..open });
+            }
+            (Some(open), _) => self.show_compaction(&open.key, state, frame),
+            // The counts already told that it went well.
+            (None, CompactState::Done) => {}
+            (None, _) => {
+                let key = self.next_compaction();
+                self.show_compaction(&key, state, frame);
+            }
+        }
+    }
+
+    fn compacted(&mut self, frame: &Value) {
+        let key = match self.compaction.take() {
+            Some(open) => open.key,
+            None => self.next_compaction(),
+        };
+        self.show_compaction(&key, CompactState::Done, frame);
+        self.ask_context();
+    }
+
+    fn stop_compaction(&mut self) {
+        if let Some(open) = self.compaction.take().filter(|open| !open.done) {
+            self.show_compaction(&open.key, CompactState::Stopped, &Value::Null);
+        }
+    }
+
     fn stop_row(&mut self, id: &str) {
         if let Some(row) = self.rows.get_mut(id) {
-            row.background = false;
+            row.call.background = false;
             row.call.status = ToolStatus::Cancelled;
         }
         self.settle_row(id);
@@ -896,10 +1008,10 @@ impl Machine {
         let Some(id) = frame["tool_use_id"].as_str() else {
             return;
         };
-        let Some(row) = self.rows.get_mut(id).filter(|row| row.background) else {
+        let Some(row) = self.rows.get_mut(id).filter(|row| row.call.background) else {
             return;
         };
-        row.background = false;
+        row.call.background = false;
         row.call.status = match frame["status"].as_str() {
             Some("failed") => ToolStatus::Failed,
             Some("stopped") => ToolStatus::Cancelled,
@@ -932,14 +1044,15 @@ impl Machine {
         let aborted = frame["terminal_reason"]
             .as_str()
             .is_some_and(|reason| reason.starts_with("aborted"));
-        let error = turn.api_error.take().or(errors).filter(|_| failed);
+        let error = turn.api_error.take().or(errors.map(Failure::from));
+        let error = error.filter(|_| failed);
         if turn.interrupting || aborted {
             return self.finish_turn(TurnStatus::Interrupted, None);
         }
         if frame["queued_turn_count"].as_u64().unwrap_or_default() > 0 {
             // A message sent meanwhile was not read yet: the work goes on with it.
             if let Some(error) = error {
-                self.notice(NoticeLevel::Error, error);
+                self.notice(NoticeLevel::Error, error.message);
             }
             return;
         }
@@ -952,7 +1065,7 @@ impl Machine {
         }
     }
 
-    fn finish_turn(&mut self, status: TurnStatus, error: Option<String>) {
+    fn finish_turn(&mut self, status: TurnStatus, error: Option<Failure>) {
         let Some(turn) = self.turn.take() else {
             return;
         };
@@ -972,6 +1085,7 @@ impl Machine {
         for id in open {
             self.stop_row(&id);
         }
+        self.stop_compaction();
         self.quiet.clear();
         self.denied.clear();
         self.emit(AgentEvent::TurnEnded {
@@ -993,7 +1107,7 @@ impl Machine {
             let Some(row) = id.and_then(|id| self.rows.get(id)) else {
                 return false;
             };
-            if row.background {
+            if row.call.background {
                 return true;
             }
             id = row.parent.as_deref();
@@ -1052,12 +1166,14 @@ impl Machine {
             }
             _ => {
                 let title = tools::title(&tool, &input, &self.root);
+                let lasting =
+                    !suggestions.is_empty() && request["suppress_always_allow_rule"] != true;
                 RequestBody::Approval {
                     kind: tools::kind(&tool),
                     reason: reason(request).filter(|reason| *reason != title),
                     changes: tools::proposed(&tool, &input, &self.root),
-                    can_allow_session: !suggestions.is_empty()
-                        && request["suppress_always_allow_rule"] != true,
+                    can_allow_session: lasting,
+                    can_allow_project: lasting && suggestions.iter().any(fits_project),
                     title,
                     tool: tool.clone(),
                     input: input.clone(),
@@ -1117,8 +1233,14 @@ impl Machine {
             }
             (Control::Context, None) => {
                 if let Some(used) = answer["totalTokens"].as_u64() {
-                    let window = answer["maxTokens"].as_u64();
-                    self.emit(AgentEvent::Context(ContextUsage { used, window }));
+                    let compacts = answer["isAutoCompactEnabled"] == true;
+                    self.emit(AgentEvent::Context(ContextUsage {
+                        used,
+                        window: answer["maxTokens"].as_u64(),
+                        auto_compact_at: answer["autoCompactThreshold"]
+                            .as_u64()
+                            .filter(|_| compacts),
+                    }));
                 }
             }
             (Control::Model, None) | (Control::Context, Some(_)) | (Control::Other, _) => {}
@@ -1145,7 +1267,7 @@ impl Machine {
 
 /// Tools whose calls appear as something else than a tool row.
 fn is_quiet(name: &str) -> bool {
-    name == "ExitPlanMode" || tasks::is_task_tool(name)
+    matches!(name, "ExitPlanMode" | "AskUserQuestion") || tasks::is_task_tool(name)
 }
 
 fn row(block: &Block, parent: Option<&str>, streaming: bool) -> AgentEvent {
@@ -1192,15 +1314,32 @@ fn user_frame(prompt: &Prompt) -> Value {
     })
 }
 
-/// The agent's proposals may be written to settings files. An answer never reaches that far.
-fn session_scope(suggestions: &[Value]) -> Vec<Value> {
+/// The agent's proposals name where they are kept. The user's choice wins over it, and what
+/// is kept for the project stays on this machine: it is not in the shared settings file.
+fn lasting(scope: AllowScope, suggestions: &[Value]) -> Vec<Value> {
+    let destination = match scope {
+        AllowScope::Once => return Vec::new(),
+        AllowScope::Session => "session",
+        AllowScope::Project => "localSettings",
+    };
     let mut suggestions = suggestions.to_vec();
     for suggestion in &mut suggestions {
-        if suggestion.is_object() {
+        // A permission mode is the thread's own setting, never the project's.
+        if suggestion.is_object() && suggestion["type"] == "setMode" {
             suggestion["destination"] = "session".into();
+        } else if suggestion.is_object() {
+            suggestion["destination"] = destination.into();
         }
     }
     suggestions
+}
+
+/// Something to remember about a project: a rule, or a folder.
+fn fits_project(suggestion: &Value) -> bool {
+    matches!(
+        suggestion["type"].as_str(),
+        Some("addRules" | "replaceRules" | "addDirectories")
+    )
 }
 
 fn with_answers(
@@ -1237,15 +1376,22 @@ fn reason(request: &Value) -> Option<String> {
     (!reason.is_empty()).then_some(reason)
 }
 
-fn api_error(kind: &str, text: &str) -> String {
-    match kind {
+fn api_error(kind: &str, text: &str) -> Failure {
+    let class = match kind {
+        "authentication_failed" | "oauth_org_not_allowed" => FailureClass::Auth,
+        "rate_limit" | "billing_error" => FailureClass::UsageLimit,
+        "server_error" | "overloaded" => FailureClass::Network,
+        _ => FailureClass::Other,
+    };
+    let message = match kind {
         "authentication_failed" => {
             "Claude Code is signed out. Run `claude auth login` in a terminal, then try again."
                 .to_owned()
         }
         _ if text.is_empty() => format!("The Claude API failed: {}", kind.replace('_', " ")),
         _ => plain(text),
-    }
+    };
+    Failure::new(class, message)
 }
 
 fn result_errors(frame: &Value) -> Option<String> {
@@ -1286,12 +1432,7 @@ fn models(list: &Value) -> Vec<ModelInfo> {
             Some(ModelInfo {
                 name: text(&model["displayName"]).unwrap_or_else(|| id.clone()),
                 description: text(&model["description"]),
-                efforts: model["supportedEffortLevels"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(text)
-                    .collect(),
+                efforts: efforts::read(&model["supportedEffortLevels"], &Value::Null),
                 context_window: None,
                 id,
             })

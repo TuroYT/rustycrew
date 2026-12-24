@@ -25,6 +25,14 @@ pub(super) async fn before(
 }
 
 fn render(messages: &[Item], budget: usize) -> Option<String> {
+    let said = excerpt(messages, budget)?;
+    Some(format!(
+        "<earlier_conversation>\n{INTRO}\n\n{said}\n</earlier_conversation>"
+    ))
+}
+
+/// The first message and as many of the newest as fit. `None` when nothing was said.
+pub(super) fn excerpt(messages: &[Item], budget: usize) -> Option<String> {
     let messages: Vec<String> = messages.iter().filter_map(message).collect();
     let (first, rest) = messages.split_first()?;
     // The first message says what the work is about. Then the newest matter most.
@@ -39,19 +47,21 @@ fn render(messages: &[Item], budget: usize) -> Option<String> {
         })
         .count();
     let omitted = rest.len() - kept;
-    let mut parts = vec![INTRO.to_owned(), first.clone()];
+    let mut parts = vec![first.clone()];
     if omitted > 0 {
         parts.push(format!("[messages left out: {omitted}]"));
     }
     parts.extend_from_slice(&rest[omitted..]);
-    Some(format!(
-        "<earlier_conversation>\n{}\n</earlier_conversation>",
-        parts.join("\n\n")
-    ))
+    Some(parts.join("\n\n"))
 }
 
 fn message(item: &Item) -> Option<String> {
     let (who, mut text, attachments) = match &item.body {
+        // It went back to the queue, and is told again from there.
+        ItemBody::User {
+            state: MessageState::Cancelled,
+            ..
+        } => return None,
         ItemBody::User {
             text, attachments, ..
         } => ("User", text.trim().to_owned(), attachments.as_slice()),
@@ -84,12 +94,13 @@ mod tests {
             parent_id: None,
             ordinal: 0,
             created_at: 0,
+            ended_at: None,
             body: if user {
                 ItemBody::User {
                     text,
                     attachments: Vec::new(),
                     comments: Vec::new(),
-                    steered: false,
+                    state: MessageState::Sent,
                 }
             } else {
                 ItemBody::Assistant {

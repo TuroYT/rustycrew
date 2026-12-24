@@ -66,7 +66,26 @@ async fn saving_a_thread_again_keeps_its_history_and_session() {
     changed.context = Some(ContextUsage {
         used: 10,
         window: Some(100),
+        auto_compact_at: Some(80),
     });
+    changed.reason = Some(StatusReason::UsageLimited {
+        resets_at: Some(77),
+    });
+    changed.pinned = true;
+    changed.pin_order_key = Some("n".into());
+    changed.active_order_key = Some("b".into());
+    changed.active_order_at = Some(1);
+    changed.settled_at = Some(2);
+    changed.unsettled_at = Some(3);
+    changed.auto_settle = false;
+    changed.snoozed_until = Some(SNOOZE_FOREVER);
+    changed.snoozed_at = Some(4);
+    changed.woke_at = Some(5);
+    changed.last_visited_at = Some(6);
+    changed.last_user_message_at = Some(7);
+    changed.turn_started_at = Some(8);
+    changed.last_turn_ended_at = Some(9);
+    changed.last_turn_outcome = Some(TurnOutcome::Failed);
     changed.origin = Some(ThreadOrigin {
         kind: OriginKind::Fork,
         thread_id: Some("other".into()),
@@ -253,7 +272,7 @@ async fn every_kind_of_item_round_trips() {
                 excerpt: "x".into(),
                 text: "y".into(),
             }],
-            steered: true,
+            state: MessageState::Read,
         },
         ItemBody::Assistant {
             text: "answer".into(),
@@ -276,14 +295,34 @@ async fn every_kind_of_item_round_trips() {
             level: NoticeLevel::Warning,
             text: "careful".into(),
         },
-        ItemBody::Compacted,
+        compacted(),
+        ItemBody::Answered {
+            questions: vec![Question {
+                id: "q".into(),
+                header: "Where".into(),
+                text: "Which folder?".into(),
+                options: Vec::new(),
+                multiple: false,
+                allow_other: true,
+            }],
+            answers: [("q".to_owned(), vec!["src".to_owned()])].into(),
+        },
+        ItemBody::Setup {
+            steps: vec![SetupStep {
+                label: "Check out files".into(),
+                state: SetupState::Done,
+                started_at: Some(1),
+                ended_at: Some(2),
+            }],
+            output: "ok".into(),
+        },
     ];
     let mut items: Vec<Item> = bodies
         .into_iter()
         .enumerate()
         .map(|(n, b)| item(&format!("i{n}"), None, n as i64 + 1, b))
         .collect();
-    let mut call = tool("tool", None, 8, ToolStatus::Completed);
+    let mut call = tool("tool", None, 10, ToolStatus::Completed);
     call.parent_id = Some("i0".into());
     if let ItemBody::Tool(c) = &mut call.body {
         c.exit_code = Some(2);
@@ -294,6 +333,13 @@ async fn every_kind_of_item_round_trips() {
             patch: Some("+x".into()),
         }];
         c.ended_at = Some(9);
+        c.background = true;
+        c.agent = Some(SubagentInfo {
+            title: "Explore".into(),
+            model: Some("m".into()),
+            tokens: Some(5),
+            progress: None,
+        });
     }
     items.push(call);
     fx.store.items_save(&t, items.clone()).await.unwrap();
@@ -312,7 +358,7 @@ async fn messages_are_user_and_assistant_text_in_order() {
                 tool("tool", None, 2, ToolStatus::Completed),
                 assistant("a", None, 3, "answer", false),
                 user("u", None, 1, "question"),
-                item("n", None, 4, ItemBody::Compacted),
+                item("n", None, 4, compacted()),
             ],
         )
         .await
@@ -439,7 +485,7 @@ async fn three_turns(fx: &Fixture) {
         ));
     }
     // A note between turn 2 and 3 that belongs to no turn.
-    items.push(item("late", None, 25, ItemBody::Compacted));
+    items.push(item("late", None, 25, compacted()));
     fx.store.items_save(&t, items).await.unwrap();
 }
 
@@ -475,7 +521,7 @@ async fn truncate_removes_the_turn_the_later_ones_and_their_items() {
         .await
         .unwrap();
 
-    let (turns, items) = fx.store.truncate(&t, 2).await.unwrap();
+    let (turns, items) = fx.store.truncate(&t, 2, 9).await.unwrap();
     assert_eq!(turns, vec![TurnId::from("u2"), TurnId::from("u3")]);
     let items: Vec<_> = items.iter().map(ItemId::as_str).collect();
     assert_eq!(items, ["q2", "s2", "a2", "late", "q3", "s3", "a3"]);
@@ -504,15 +550,15 @@ async fn truncate_edges() {
     let fx = with_thread().await;
     three_turns(&fx).await;
     let t: ThreadId = "t".into();
-    let (turns, items) = fx.store.truncate(&t, 4).await.unwrap();
+    let (turns, items) = fx.store.truncate(&t, 4, 9).await.unwrap();
     assert!(turns.is_empty() && items.is_empty(), "past the last turn");
     assert_eq!(fx.store.turns(&t).await.unwrap().len(), 3);
-    let (turns, items) = fx.store.truncate(&"other".into(), 1).await.unwrap();
+    let (turns, items) = fx.store.truncate(&"other".into(), 1, 9).await.unwrap();
     assert!(turns.is_empty() && items.is_empty());
 
-    let (turns, items) = fx.store.truncate(&t, 3).await.unwrap();
+    let (turns, items) = fx.store.truncate(&t, 3, 9).await.unwrap();
     assert_eq!((turns.len(), items.len()), (1, 3), "the last turn alone");
-    let (turns, items) = fx.store.truncate(&t, 0).await.unwrap();
+    let (turns, items) = fx.store.truncate(&t, 0, 9).await.unwrap();
     assert_eq!(turns.len(), 2);
     assert_eq!(items.len(), 7, "everything from the first removed item on");
     let (left, _) = fx.store.items_before(&t, None, 50).await.unwrap();
@@ -616,6 +662,34 @@ async fn copy_history_edges() {
 }
 
 #[tokio::test]
+async fn files_of_a_removed_message_live_as_long_as_a_new_upload() {
+    let fx = with_thread().await;
+    let t: ThreadId = "t".into();
+    for (n, file) in [(1, "kept"), (2, "freed")] {
+        fx.store
+            .attachment_add(&attachment(file), 10)
+            .await
+            .unwrap();
+        let turn_id = format!("u{n}");
+        fx.store.turn_save(&turn("t", &turn_id, n)).await.unwrap();
+        let body = ItemBody::User {
+            text: "see".into(),
+            attachments: vec![attachment(file)],
+            comments: vec![],
+            state: MessageState::Sent,
+        };
+        let row = item(file, Some(&turn_id), i64::from(n), body);
+        fx.store.items_save(&t, vec![row]).await.unwrap();
+    }
+    fx.store.truncate(&t, 2, 500).await.unwrap();
+    assert!(fx.store.attachments_prune(500).await.unwrap().is_empty());
+    assert_eq!(
+        fx.store.attachments_prune(501).await.unwrap(),
+        vec![AttachmentId::from("freed")]
+    );
+}
+
+#[tokio::test]
 async fn copied_user_messages_keep_their_attachments_alive() {
     let fx = with_thread().await;
     let t: ThreadId = "t".into();
@@ -629,7 +703,7 @@ async fn copied_user_messages_keep_their_attachments_alive() {
         text: "see".into(),
         attachments: vec![attachment("pic")],
         comments: vec![],
-        steered: false,
+        state: MessageState::Sent,
     };
     fx.store
         .items_save(&t, vec![item("q", Some("u1"), 1, body)])
@@ -646,6 +720,26 @@ async fn copied_user_messages_keep_their_attachments_alive() {
         fx.store.attachments_prune(1_000).await.unwrap(),
         vec![AttachmentId::from("pic")]
     );
+}
+
+fn setup(states: [SetupState; 3]) -> ItemBody {
+    let step = |state| SetupStep {
+        label: "step".into(),
+        state,
+        started_at: None,
+        ended_at: None,
+    };
+    ItemBody::Setup {
+        steps: states.map(step).into(),
+        output: String::new(),
+    }
+}
+
+fn states(body: &ItemBody) -> Vec<SetupState> {
+    match body {
+        ItemBody::Setup { steps, .. } => steps.iter().map(|step| step.state).collect(),
+        other => panic!("not a setup: {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -705,6 +799,23 @@ async fn recover_closes_what_a_crash_left_open() {
                 },
             ),
             tool("running", Some("u1"), 3, ToolStatus::Running),
+            item(
+                "compact",
+                Some("u1"),
+                5,
+                ItemBody::Compacted {
+                    state: CompactState::Running,
+                    before: Some(9),
+                    after: None,
+                    reason: None,
+                },
+            ),
+            item(
+                "setup",
+                None,
+                6,
+                setup([SetupState::Done, SetupState::Running, SetupState::Pending]),
+            ),
             tool("finished", Some("u1"), 4, ToolStatus::Completed),
         ],
     )
@@ -722,6 +833,20 @@ async fn recover_closes_what_a_crash_left_open() {
     })
     .await
     .unwrap();
+    // What was left behind by a finished turn, and a limit that has not ended.
+    for (id, reason) in [
+        ("done", StatusReason::Background { count: 1 }),
+        ("calm", StatusReason::UsageLimited { resets_at: Some(7) }),
+    ] {
+        let mut resting = thread(id, "p");
+        resting.reason = Some(reason);
+        resting.subagent_count = 1;
+        s.thread_save(&resting).await.unwrap();
+        assert_eq!(s.thread(&id.into()).await.unwrap(), Some(resting));
+        s.items_save(&id.into(), vec![tool("left", None, 1, ToolStatus::Running)])
+            .await
+            .unwrap();
+    }
     let queued = |id: &str| QueuedMessage {
         id: id.into(),
         text: "later".into(),
@@ -745,6 +870,39 @@ async fn recover_closes_what_a_crash_left_open() {
         recovery.interrupted,
         vec![ThreadId::from("asks"), ThreadId::from("busy")]
     );
+
+    for (id, reason) in [
+        ("done", None),
+        (
+            "calm",
+            Some(StatusReason::UsageLimited { resets_at: Some(7) }),
+        ),
+    ] {
+        let resting = s.thread(&id.into()).await.unwrap().unwrap();
+        assert_eq!(
+            (resting.reason, resting.subagent_count),
+            (reason, 0),
+            "{id}"
+        );
+    }
+
+    let stopped = s.thread(&"busy".into()).await.unwrap().unwrap();
+    assert_eq!(stopped.last_turn_ended_at, Some(9_000));
+    assert_eq!(stopped.last_turn_outcome, Some(TurnOutcome::Interrupted));
+    let (rows, _) = s.items_before(&"busy".into(), None, 10).await.unwrap();
+    assert!(rows.iter().all(|row| row.ended_at.is_some()));
+    let body = |id: &str| rows.iter().find(|row| row.id.as_str() == id).unwrap();
+    assert!(matches!(
+        &body("compact").body,
+        ItemBody::Compacted {
+            state: CompactState::Stopped,
+            before: Some(9),
+            reason: None,
+            ..
+        }
+    ));
+    let ended = [SetupState::Done, SetupState::Failed, SetupState::Skipped];
+    assert_eq!(states(&body("setup").body), ended);
 
     let turns = s.turns(&"busy".into()).await.unwrap();
     assert_eq!(turns[0].status, TurnStatus::Interrupted);

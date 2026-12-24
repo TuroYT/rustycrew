@@ -69,7 +69,7 @@ async fn a_turn_and_what_clients_see_of_it() {
     assert_eq!(seen.turns, view.turns);
 
     assert_eq!(view.thread.title, "Please edit the notes");
-    assert!(view.thread.unread);
+    assert!(view.thread.is_unread());
     assert_eq!(wrote(&view), [("Please edit the notes", false)]);
     assert_eq!(said(&view), ["Done."]);
     assert_eq!(tools(&view)[0].status, ToolStatus::Completed);
@@ -110,7 +110,9 @@ async fn an_approval_is_allowed_once_or_denied_with_a_reason() {
         world.respond(&request, wrong).await,
         ErrorCode::Invalid
     ));
-    let allow = RequestAnswer::Allow { session: false };
+    let allow = RequestAnswer::Allow {
+        scope: AllowScope::Once,
+    };
     let (first, second) = tokio::join!(
         world.respond(&request, allow.clone()),
         world.respond(&request, allow.clone()),
@@ -170,6 +172,13 @@ async fn questions_are_answered() {
         answer.contains("SQLite") && answer.contains("Lints"),
         "{answer}"
     );
+    let kept = view.items.iter().find_map(|item| match &item.body {
+        ItemBody::Answered { questions, answers } => Some((questions, answers)),
+        _ => None,
+    });
+    let (kept, answers) = kept.expect("questions stay in the conversation");
+    assert_eq!(kept, questions);
+    assert_eq!(answers[&questions[0].id], ["SQLite"]);
 }
 
 #[tokio::test]
@@ -207,6 +216,8 @@ async fn a_failed_turn_tells_why_and_the_next_one_works() {
     assert_eq!(view.thread.status, ThreadStatus::Failed);
     let error = view.turns[0].error.as_deref().unwrap();
     assert!(error.contains("asked to fail"), "{error}");
+    let failure = view.turns[0].failure.as_ref();
+    assert!(failure.is_some_and(|failure| failure.retry_at.is_none()));
     let view = world.turn(&id, "history").await;
     assert_eq!(view.thread.status, ThreadStatus::Idle);
     assert_eq!(statuses(&view), [TurnStatus::Failed, TurnStatus::Completed]);
@@ -398,7 +409,9 @@ async fn settings_change_between_turns_and_the_mode_at_once() {
     let request = world.request(&id).await;
     supervised.mode = AcceptEdits;
     world.update(&id, patch(&supervised)).await.unwrap();
-    let allow = RequestAnswer::Allow { session: false };
+    let allow = RequestAnswer::Allow {
+        scope: AllowScope::Once,
+    };
     world.respond(&request, allow).await.unwrap();
     world.settled(&id).await;
     assert!(world.file("notes.md").is_some());

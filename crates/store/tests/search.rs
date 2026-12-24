@@ -1,6 +1,7 @@
 mod common;
 
 use common::*;
+use rustycrew_proto::rpc::{MessageHit, MessageRole};
 use rustycrew_proto::*;
 use rustycrew_store::SearchHit;
 
@@ -53,6 +54,24 @@ async fn corpus() -> Fixture {
 
 fn found(hits: &[SearchHit]) -> Vec<&str> {
     hits.iter().map(|h| h.thread_id.as_str()).collect()
+}
+
+#[tokio::test]
+async fn a_message_hit_says_where_it_is() {
+    let fx = corpus().await;
+    for (query, item, ordinal, role) in [
+        ("expires", "a1", 1, MessageRole::User),
+        ("lifetime", "a2", 2, MessageRole::Assistant),
+    ] {
+        let hits = fx.store.search(query, 5).await.unwrap();
+        let hit = MessageHit {
+            item_id: item.into(),
+            ordinal,
+            role,
+            created_at: 4_000 + ordinal,
+        };
+        assert_eq!(hits[0].message.as_ref(), Some(&hit), "{query}");
+    }
 }
 
 #[tokio::test]
@@ -132,6 +151,7 @@ async fn titles_match_and_come_first_without_a_snippet() {
     let hits = fx.store.search("cookie", 10).await.unwrap();
     assert_eq!(hits[0].thread_id.as_str(), "cook");
     assert_eq!(hits[0].snippet, "");
+    assert_eq!(hits[0].message, None);
     assert_eq!(hits.len(), 3);
 
     let by_title = fx.store.search("login", 10).await.unwrap();
@@ -389,7 +409,7 @@ async fn the_index_stays_consistent_with_its_content() {
     s.items_save(&"auth".into(), vec![user("a9", Some("u1"), 9, "gone soon")])
         .await
         .unwrap();
-    s.truncate(&"auth".into(), 1).await.unwrap();
+    s.truncate(&"auth".into(), 1, 9).await.unwrap();
     s.thread_delete(&"ui".into()).await.unwrap();
     let mut t = s.thread(&"db".into()).await.unwrap().unwrap();
     t.title = "renamed".into();

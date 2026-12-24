@@ -49,18 +49,7 @@ impl ToolRow {
             key,
             turn,
             acp_kind: String::new(),
-            call: ToolCall {
-                name: "tool".to_owned(),
-                kind: ToolKind::Other,
-                title: String::new(),
-                status: ToolStatus::Running,
-                input: Value::Null,
-                output: String::new(),
-                output_truncated: false,
-                exit_code: None,
-                changes: Vec::new(),
-                ended_at: None,
-            },
+            call: ToolCall::new("tool", ToolKind::Other, ""),
             paths: Vec::new(),
             denied: false,
             named: false,
@@ -342,6 +331,7 @@ impl Machine {
         let usage = ContextUsage {
             used,
             window: update["size"].as_u64().filter(|size| *size > 0),
+            auto_compact_at: None,
         };
         if self.context_sent != Some(usage) {
             self.context_sent = Some(usage);

@@ -21,6 +21,7 @@ fn approval(id: &str, thread: &str, at: i64) -> Request {
             input: serde_json::json!({"command": "rm -rf build"}),
             changes: vec![],
             can_allow_session: true,
+            can_allow_project: true,
         },
     }
 }
@@ -176,7 +177,7 @@ async fn attachments_keep_their_order_and_are_pruned_when_unused() {
         text: "see".into(),
         attachments: vec![attachment("a")],
         comments: vec![],
-        steered: false,
+        state: MessageState::Sent,
     };
     s.items_save(&t, vec![item("m", Some("u1"), 1, body)])
         .await
@@ -299,11 +300,13 @@ fn schedule(id: &str, name: &str) -> Schedule {
                 workspace: WorkspaceKind::Worktree,
             },
             enabled: true,
+            time_zone: Some("Europe/Paris".into()),
         },
         next_run_at: Some(99),
         last_run_at: None,
         last_thread_id: None,
         last_error: Some("boom".into()),
+        last_status: RunStatus::Failed,
     }
 }
 
@@ -552,6 +555,7 @@ fn limit(agent: &str, label: &str, used: f64) -> LimitWindow {
         used,
         resets_at: Some(10),
         updated_at: 5,
+        window_ms: None,
     }
 }
 

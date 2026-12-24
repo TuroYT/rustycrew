@@ -1,15 +1,18 @@
 //! Runs threads: one actor per active thread, reached through [`Engine`].
 
 mod actor;
+mod alarm;
 mod checkpoint;
 mod events;
 mod fork;
 mod housekeeping;
 mod limits;
 mod message;
+mod organize;
 mod queue;
 mod recovery;
 mod session;
+mod setup;
 mod timeline;
 mod transcript;
 mod turn;
@@ -27,6 +30,7 @@ use crate::{
 use actor::Actor;
 use checkpoint::Revert;
 use futures_util::future::{BoxFuture, join_all};
+use queue::Sender;
 use rustycrew_agents::capabilities;
 use rustycrew_git::GitError;
 use rustycrew_proto::{rpc::*, *};
@@ -55,6 +59,10 @@ pub struct Engine {
     timing: Timing,
     /// Woken whenever a thread was saved.
     changed: Notify,
+    /// Rung when a thread was snoozed.
+    alarm: Arc<Notify>,
+    /// Held while threads are put in order.
+    ordering: AsyncMutex<()>,
     /// Turns share their folder, a restore needs it alone. By path.
     folders: Keyed<RwLock<()>>,
     /// Held while a name is chosen and its worktree created. By project path.
@@ -76,8 +84,12 @@ struct Timing {
     stop_grace: Duration,
     /// How long a silent thread keeps its agent.
     idle: Duration,
+    /// The same while something it started still runs in the background.
+    background: Duration,
     /// How long streamed text may be missing from the store.
     flush: Duration,
+    /// How long git may take to finish its last work when the server stops.
+    last_job: Duration,
 }
 
 impl Default for Timing {
@@ -85,7 +97,9 @@ impl Default for Timing {
         Self {
             stop_grace: Duration::from_secs(10),
             idle: Duration::from_secs(15 * 60),
+            background: Duration::from_secs(4 * 60 * 60),
             flush: Duration::from_millis(500),
+            last_job: Duration::from_secs(5),
         }
     }
 }
@@ -136,6 +150,8 @@ impl Engine {
             actors: Mutex::default(),
             timing,
             changed: Notify::new(),
+            alarm: Arc::default(),
+            ordering: AsyncMutex::default(),
             folders: Keyed::default(),
             worktrees: Keyed::default(),
             forks: Mutex::default(),
@@ -151,6 +167,7 @@ impl Engine {
                 recovery.interrupted.len()
             );
         }
+        alarm::start(app).await;
         housekeeping::start(app);
         Ok(())
     }
@@ -281,25 +298,12 @@ impl Engine {
             None => None,
         };
         let workspace = workspace::plan(&project, new.workspace, new.base_branch).await?;
-        let now = now();
-        let thread = Thread {
-            id: new_id("thr").into(),
-            project_id: project.id,
-            title,
-            config,
-            workspace,
-            status: ThreadStatus::Idle,
-            origin: new.origin,
-            pinned: false,
-            settled_at: None,
-            archived_at: None,
-            unread: false,
-            created_at: now,
-            last_activity_at: now,
-            queue_paused: false,
-            pull_request: None,
-            context: None,
-        };
+        let id = new_id("thr").into();
+        let mut thread = Thread::new(id, project.id, title, config, workspace, now());
+        if new.origin.is_none() {
+            thread.last_user_message_at = message.as_ref().map(|message| message.created_at);
+        }
+        thread.origin = new.origin;
         app.store.thread_save(&thread).await.map_err(internal)?;
         let Some(message) = message else {
             app.hub.shell(ShellChange::Thread {
@@ -322,6 +326,19 @@ impl Engine {
             app.hub.shell(ShellChange::ThreadRemoved { id: thread.id });
         }
         sent
+    }
+
+    /// The branch of the remote to start a worktree from, instead of the local `branch`.
+    pub async fn remote_base(
+        &self,
+        app: &Shared,
+        project: &ProjectId,
+        branch: Option<String>,
+    ) -> Reply<String> {
+        match app.store.project(project).await.map_err(internal)? {
+            Some(project) => workspace::remote_base(&project, branch).await,
+            None => not_found("This project no longer exists."),
+        }
     }
 
     /// The configuration, limited to what the agent can do.
@@ -489,10 +506,36 @@ impl Engine {
         message: MessageInput,
         delivery: Delivery,
     ) -> Reply<()> {
+        self.deliver(app, id, client_key, message, delivery, Sender::User)
+            .await
+    }
+
+    /// Sends what a schedule or another agent says. A snoozed thread stays snoozed.
+    pub async fn relay(
+        &self,
+        app: &Shared,
+        id: &ThreadId,
+        client_key: &str,
+        message: MessageInput,
+        delivery: Delivery,
+    ) -> Reply<()> {
+        self.deliver(app, id, client_key, message, delivery, Sender::Machine)
+            .await
+    }
+
+    async fn deliver(
+        &self,
+        app: &Shared,
+        id: &ThreadId,
+        client_key: &str,
+        message: MessageInput,
+        delivery: Delivery,
+        sender: Sender,
+    ) -> Reply<()> {
         let message = message::check(app, message).await?;
         let key = client_key.to_owned();
         self.ask(app, id, move |actor| {
-            Box::pin(async move { actor.send(&key, message, delivery).await })
+            Box::pin(async move { actor.send(&key, message, delivery, sender).await })
         })
         .await
     }
@@ -520,11 +563,27 @@ impl Engine {
         app: &Shared,
         id: &ThreadId,
         queued: &QueuedId,
-        text: String,
+        message: MessageInput,
+    ) -> Reply<()> {
+        let message = message::check(app, message).await?;
+        let queued = queued.clone();
+        self.ask(app, id, move |actor| {
+            Box::pin(async move { actor.queue_edit(&queued, message).await })
+        })
+        .await
+    }
+
+    /// Puts a queued message right before another one, or last.
+    pub async fn queue_move(
+        &self,
+        app: &Shared,
+        id: &ThreadId,
+        queued: &QueuedId,
+        before: Option<QueuedId>,
     ) -> Reply<()> {
         let queued = queued.clone();
         self.ask(app, id, move |actor| {
-            Box::pin(async move { actor.queue_edit(&queued, text).await })
+            Box::pin(async move { actor.queue_move(&queued, before.as_ref()).await })
         })
         .await
     }

@@ -10,6 +10,7 @@ use super::{
     message,
     queue::Steer,
     session::Live,
+    setup::{self, Progress},
     timeline,
     workspace::{self, Created},
     writer,
@@ -18,7 +19,7 @@ use crate::{
     hub::Gate,
     util::{internal, new_id, now},
 };
-use rustycrew_agents::{AgentCommand, capabilities};
+use rustycrew_agents::{AgentCommand, Failure, capabilities};
 use rustycrew_proto::*;
 use tokio::time::Instant;
 
@@ -38,6 +39,8 @@ pub(super) struct OpenTurn {
     baseline: bool,
     /// Messages sent during the turn that the agent may not have read yet.
     pub steers: Vec<Steer>,
+    /// What was done in a new worktree, until the agent starts in it.
+    setup: Option<Progress>,
 }
 
 impl Actor {
@@ -54,7 +57,7 @@ impl Actor {
         }
         let first = self.last_turn == 0 && self.thread.title == writer::UNTITLED;
         if first {
-            self.thread.title = writer::heuristic_title(&message);
+            self.thread.title = writer::heuristic_title(&message.text, &message.attachments);
         }
         let turn = self.new_turn();
         let item = self.timeline.new_item(
@@ -63,11 +66,10 @@ impl Actor {
                 text: message.text.clone(),
                 attachments: message.attachments.clone(),
                 comments: message.comments.clone(),
-                steered: false,
+                state: MessageState::Sent,
             },
         );
         self.thread.status = ThreadStatus::Starting;
-        self.thread.settled_at = None;
         self.save_turn(&turn, vec![item]).await?;
         // Only now: a message in two places after a crash is better than in none.
         if self.queue.iter().any(|queued| queued.id == message.id) {
@@ -86,6 +88,7 @@ impl Actor {
             folder: None,
             baseline: false,
             steers: Vec::new(),
+            setup: None,
         });
         self.prepare().await
     }
@@ -97,7 +100,6 @@ impl Actor {
             turn.config = live.config.clone();
         }
         self.thread.status = ThreadStatus::Running;
-        self.thread.settled_at = None;
         self.save_turn(&turn, Vec::new()).await?;
         self.open = Some(OpenTurn {
             turn,
@@ -108,6 +110,7 @@ impl Actor {
             folder: None,
             baseline: false,
             steers: Vec::new(),
+            setup: None,
         });
         self.get_ready();
         Ok(())
@@ -117,12 +120,18 @@ impl Actor {
         self.last_turn += 1;
         let started_at = now();
         self.thread.last_activity_at = started_at;
+        self.thread.turn_started_at = Some(started_at);
+        self.thread.reason = None;
+        if self.thread.settled_at.take().is_some() {
+            self.thread.unsettled_at = Some(started_at);
+        }
         Turn {
             id: new_id("turn").into(),
             thread_id: self.id.clone(),
             ordinal: self.last_turn,
             status: TurnStatus::Running,
             error: None,
+            failure: None,
             config: self.thread.config.clone(),
             started_at,
             ended_at: None,
@@ -180,14 +189,18 @@ impl Actor {
         let missing = project
             .map_err(internal)?
             .is_some_and(|project| workspace::is_missing(&self.thread.workspace, &project));
-        if missing {
-            let (app, thread) = (self.app.clone(), self.thread.clone());
-            self.run_job(JobKind::Worktree, async move {
-                Done::Worktree(workspace::create(&app, &thread).await)
-            });
-        } else {
+        let Some(open) = self.open.as_ref().filter(|_| missing) else {
             self.get_ready();
-        }
+            return Ok(());
+        };
+        let progress = Progress::new(&open.turn.id, self.rows.clone());
+        self.thread.reason = Some(StatusReason::SettingUp);
+        self.save_alone().await?;
+        self.record(progress.key(), None, progress.body()).await?;
+        let (app, thread) = (self.app.clone(), self.thread.clone());
+        self.run_job(JobKind::Worktree, async move {
+            Done::Worktree(workspace::create(&app, &thread, progress).await)
+        });
         Ok(())
     }
 
@@ -200,7 +213,12 @@ impl Actor {
                     .await;
             }
         };
-        self.thread.workspace = created.workspace;
+        let Created {
+            workspace,
+            commands,
+            progress,
+        } = created;
+        self.thread.workspace = workspace;
         self.save_alone().await?;
         let Some(open) = &self.open else {
             return Ok(());
@@ -208,13 +226,11 @@ impl Actor {
         if open.interrupted {
             return self.finish_turn(TurnStatus::Interrupted, None).await;
         }
-        if created.commands.is_empty() {
-            self.get_ready();
-            return Ok(());
+        if commands.is_empty() {
+            return self.set_up(progress).await;
         }
-        let turn = open.turn.id.clone();
         if !self.may_set_up() {
-            self.get_ready();
+            self.set_up(progress).await?;
             return self
                 .notice(
                     NoticeLevel::Info,
@@ -225,11 +241,20 @@ impl Actor {
         let settings = self.app.store.settings().await.map_err(internal)?;
         let shell = workspace::shell(&settings);
         let folder = self.thread.workspace.path.clone().into();
-        let rows = self.rows.clone();
         self.run_job(JobKind::SetUp, async move {
-            workspace::set_up(turn, created.commands, shell, folder, rows).await;
-            Done::SetUp
+            Done::SetUp(setup::run_commands(progress, commands, shell, folder).await)
         });
+        Ok(())
+    }
+
+    /// The worktree is ready for the agent.
+    pub(super) async fn set_up(&mut self, mut progress: Progress) -> Reply<()> {
+        progress.begin(setup::START_AGENT);
+        self.record(progress.key(), None, progress.body()).await?;
+        if let Some(open) = &mut self.open {
+            open.setup = Some(progress);
+        }
+        self.get_ready();
         Ok(())
     }
 
@@ -287,11 +312,15 @@ impl Actor {
         // Fails when the agent just ended. Its last event, still to be read, tells why.
         let _ = live.session.commands.try_send(AgentCommand::Prompt(prompt));
         open.prompted = true;
+        if let Some(mut progress) = open.setup.take() {
+            progress.end(SetupState::Done);
+            self.record(progress.key(), None, progress.body()).await?;
+        }
         self.sync_status().await
     }
 
-    pub(super) async fn fail_turn(&mut self, error: impl Into<String>) -> Reply<()> {
-        self.finish_turn(TurnStatus::Failed, Some(error.into()))
+    pub(super) async fn fail_turn(&mut self, failure: impl Into<Failure>) -> Reply<()> {
+        self.finish_turn(TurnStatus::Failed, Some(failure.into()))
             .await
     }
 
@@ -300,22 +329,32 @@ impl Actor {
     pub(super) async fn finish_turn(
         &mut self,
         status: TurnStatus,
-        error: Option<String>,
+        failure: Option<Failure>,
     ) -> Reply<()> {
         self.cancel_job();
         let Some(open) = self.open.take() else {
             return Ok(());
         };
+        let now = now();
         let mut turn = open.turn;
         turn.status = status;
-        turn.error = error;
-        turn.ended_at = Some(now());
+        turn.ended_at = Some(now);
+        turn.failure = match failure.as_ref().filter(|_| status == TurnStatus::Failed) {
+            Some(failure) => Some(TurnFailure {
+                class: failure.class,
+                retry_at: self.retry_at(failure.class, &turn.config.agent).await,
+            }),
+            None => None,
+        };
+        turn.error = failure.map(|failure| failure.message);
         if !open.baseline {
             turn.checkpoint = Checkpoint::Unavailable;
         }
         let keep_background = self.live.is_some();
         let mut items = self.timeline.close(keep_background);
-        if status != TurnStatus::Completed && !open.steers.is_empty() {
+        if status == TurnStatus::Completed {
+            items.extend(mark(&open.steers, MessageState::Read));
+        } else if !open.steers.is_empty() {
             items.extend(self.take_back(open.steers).await?);
         }
         if status == TurnStatus::Failed {
@@ -327,8 +366,24 @@ impl Actor {
             TurnStatus::Failed => ThreadStatus::Failed,
             _ => ThreadStatus::Idle,
         };
-        self.thread.unread = !open.interrupted;
-        self.thread.last_activity_at = now();
+        self.thread.reason = match &turn.failure {
+            Some(failure) if failure.class == FailureClass::UsageLimit => {
+                let resets_at = failure.retry_at;
+                Some(StatusReason::UsageLimited { resets_at })
+            }
+            _ => None,
+        };
+        self.follow_rows();
+        self.thread.last_activity_at = now;
+        self.thread.last_turn_ended_at = Some(now);
+        self.thread.last_turn_outcome = outcome(status);
+        if open.interrupted {
+            // Whoever pressed Stop was looking.
+            self.see(now);
+        }
+        if status == TurnStatus::Failed {
+            self.wake_up();
+        }
         self.save_turn(&turn, items).await?;
         if open.baseline {
             let (thread, path) = (self.id.clone(), self.thread.workspace.path.clone());
@@ -349,23 +404,64 @@ impl Actor {
         Ok(())
     }
 
-    /// Puts messages the agent never read back in front of the queue. Their rows become
-    /// notes, so that they do not show up twice.
+    /// Puts messages the agent never read back in front of the queue. Their rows stay, and
+    /// say that they were cancelled.
     async fn take_back(&mut self, steers: Vec<Steer>) -> Reply<Vec<Item>> {
-        const NOTE: &str = "A message sent here did not reach the agent. It is back in the queue.";
-        let (items, messages): (Vec<Item>, Vec<QueuedMessage>) = steers
-            .into_iter()
-            .map(|Steer { item, message }| {
-                let level = NoticeLevel::Info;
-                let text = NOTE.to_owned();
-                let body = ItemBody::Notice { level, text };
-                (Item { body, ..item }, message)
-            })
-            .unzip();
+        let items = mark(&steers, MessageState::Cancelled);
+        let messages = steers.into_iter().map(|steer| steer.message);
         self.queue.splice(0..0, messages);
         self.pause_queue();
         self.save_queue().await?;
         Ok(items)
+    }
+
+    /// The agent goes on, so it has read what was sent to it.
+    pub(super) async fn steers_were_read(&mut self) -> Reply<()> {
+        let Some(open) = &mut self.open else {
+            return Ok(());
+        };
+        let read = mark(&open.steers, MessageState::Read);
+        open.steers.clear();
+        self.save_rows(read).await
+    }
+
+    /// When it makes sense to try again after a failure of this kind.
+    async fn retry_at(&self, class: FailureClass, agent: &AgentId) -> Option<Millis> {
+        if class != FailureClass::UsageLimit {
+            return None;
+        }
+        // Without them the user still sees that a limit was reached.
+        let limits = self.app.store.limits().await.unwrap_or_default();
+        next_reset(&limits, agent, now())
+    }
+
+    /// The agent told its limits after it had stopped because of one.
+    pub(super) async fn follow_limits(&mut self) -> Reply<()> {
+        if !matches!(self.thread.reason, Some(StatusReason::UsageLimited { .. })) {
+            return Ok(());
+        }
+        let agent = &self.thread.config.agent;
+        let resets_at = self.retry_at(FailureClass::UsageLimit, agent).await;
+        let reason = Some(StatusReason::UsageLimited { resets_at });
+        if resets_at.is_none() || reason == self.thread.reason {
+            return Ok(());
+        }
+        self.thread.reason = reason;
+        self.save_alone().await
+    }
+
+    /// Makes the thread tell what still runs. Returns whether that changed.
+    pub(super) fn follow_rows(&mut self) -> bool {
+        let subagents = self.timeline.subagent_count();
+        let mut changed = self.thread.subagent_count != subagents;
+        self.thread.subagent_count = subagents;
+        if self.open.is_none() && self.thread.status == ThreadStatus::Idle {
+            let count = self.timeline.background_count();
+            let reason = (count > 0).then_some(StatusReason::Background { count });
+            changed |= self.thread.reason != reason;
+            self.thread.reason = reason;
+        }
+        changed
     }
 
     /// Makes the thread's status follow what happens in the open turn.
@@ -397,8 +493,47 @@ impl Actor {
             return Ok(());
         }
         self.thread.status = status;
+        if status != ThreadStatus::Starting {
+            self.thread.reason = None;
+        }
         self.save_thread(gate).await
     }
+}
+
+/// The rows of messages sent into a turn, with what became of them.
+fn mark(steers: &[Steer], now: MessageState) -> Vec<Item> {
+    let marked = steers.iter().map(|steer| {
+        let mut item = steer.item.clone();
+        if let ItemBody::User { state, .. } = &mut item.body {
+            *state = now;
+        }
+        item
+    });
+    marked.collect()
+}
+
+/// `None` while the turn runs.
+pub(super) fn outcome(status: TurnStatus) -> Option<TurnOutcome> {
+    match status {
+        TurnStatus::Running => None,
+        TurnStatus::Completed => Some(TurnOutcome::Completed),
+        TurnStatus::Interrupted => Some(TurnOutcome::Interrupted),
+        TurnStatus::Failed => Some(TurnOutcome::Failed),
+    }
+}
+
+/// When an agent whose usage limit is reached can work again: once every full window has
+/// started anew. Agents do not always say which one is full, so else the fullest counts.
+fn next_reset(limits: &[LimitWindow], agent: &AgentId, now: Millis) -> Option<Millis> {
+    const FULL: f64 = 0.99;
+    let open: Vec<(f64, Millis)> = limits
+        .iter()
+        .filter(|limit| limit.agent == *agent)
+        .filter_map(|limit| Some((limit.used, limit.resets_at.filter(|at| *at > now)?)))
+        .collect();
+    let full = open.iter().filter(|(used, _)| *used >= FULL);
+    let fullest = open.iter().max_by(|a, b| a.0.total_cmp(&b.0));
+    full.map(|(_, at)| *at).max().or(fullest.map(|(_, at)| *at))
 }
 
 /// Whether a new row shows that the agent is at work.
@@ -408,4 +543,31 @@ pub(super) fn is_work(body: &ItemBody) -> bool {
             body,
             ItemBody::Assistant { .. } | ItemBody::Reasoning { .. } | ItemBody::Tool(_)
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_ends_with_the_last_full_window() {
+        let window = |agent: &str, used, resets_at| LimitWindow {
+            agent: agent.into(),
+            label: "Window".into(),
+            used,
+            resets_at,
+            updated_at: 0,
+            window_ms: None,
+        };
+        let agent = AgentId::new("a");
+        let next = |limits: &[LimitWindow]| next_reset(limits, &agent, 100);
+        assert_eq!(next(&[]), None);
+        assert_eq!(next(&[window("b", 1.0, Some(200))]), None, "another agent");
+        assert_eq!(next(&[window("a", 1.0, Some(100))]), None, "over already");
+        assert_eq!(next(&[window("a", 1.0, None)]), None);
+        let both = [window("a", 1.0, Some(200)), window("a", 0.99, Some(300))];
+        assert_eq!(next(&both), Some(300));
+        let one = [window("a", 0.5, Some(900)), window("a", 0.98, Some(300))];
+        assert_eq!(next(&one), Some(300), "the fullest");
+    }
 }

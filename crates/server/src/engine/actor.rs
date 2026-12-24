@@ -9,6 +9,7 @@ use super::{
     checkpoint::{Ready, Revert},
     conflict, invalid,
     session::{Closing, Live, wait},
+    setup::Progress,
     timeline::Timeline,
     turn::OpenTurn,
     workspace::{Cleanup, Created, is_missing},
@@ -25,15 +26,12 @@ use rustycrew_proto::{rpc::ThreadPatch, *};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Mutex, PoisonError},
-    time::Duration,
 };
 use tokio::{
     sync::{mpsc, oneshot},
     time::{Instant, sleep_until, timeout},
 };
 
-/// How long the last snapshot of a turn may take when the server stops.
-const LAST_SNAPSHOT: Duration = Duration::from_secs(5);
 /// Streamed text joined into one change while the agent is faster than us.
 const MAX_JOINED: usize = 64 * 1024;
 
@@ -51,7 +49,7 @@ pub(super) enum JobKind {
 /// How a job ended.
 pub(super) enum Done {
     Worktree(Result<Created, String>),
-    SetUp,
+    SetUp(Progress),
     Ready(Result<Ready, String>),
     Launched(Result<Box<Live>, String>),
     Measured(Box<Turn>),
@@ -132,20 +130,32 @@ impl Actor {
             // Callers whose request is dropped look up why.
             Ok(None) | Err(_) => return app.engine.remove(&id),
         };
-        let mut idle_at = Instant::now() + app.engine.timing.idle;
+        let mut idle_at = actor.idle_at();
         while !actor.ended {
             if actor.is_idle() && actor.go_on().await {
                 continue;
             }
             let wake = actor.sleep(&mut mailbox, idle_at).await;
             if !matches!(wake, Wake::Idle) {
-                idle_at = Instant::now() + app.engine.timing.idle;
+                idle_at = actor.idle_at();
             } else if actor.leave(&mailbox).await {
                 return;
             }
             // Already logged. The thread stays usable, as far as the store allows.
             let _ = actor.wake(wake).await;
         }
+    }
+
+    /// When to end the agent if nothing happens. Work it left behind gets more time.
+    fn idle_at(&self) -> Instant {
+        let timing = &self.app.engine.timing;
+        let working = self.timeline.background_count() > 0;
+        Instant::now()
+            + if working {
+                timing.background
+            } else {
+                timing.idle
+            }
     }
 
     async fn load(app: &Shared, id: &ThreadId) -> Reply<Option<Self>> {
@@ -258,10 +268,7 @@ impl Actor {
     async fn done(&mut self, done: Done) -> Reply<()> {
         match done {
             Done::Worktree(created) => self.worktree_created(created).await,
-            Done::SetUp => {
-                self.get_ready();
-                Ok(())
-            }
+            Done::SetUp(progress) => self.set_up(progress).await,
             Done::Ready(ready) => self.ready(ready).await,
             Done::Launched(live) => self.launched(live).await,
             Done::Measured(turn) => self.measured(*turn).await,
@@ -394,10 +401,10 @@ async fn at(time: Option<Instant>) {
 
 /// Calls.
 impl Actor {
-    pub(super) async fn update(&mut self, patch: ThreadPatch) -> Reply<Thread> {
+    pub(super) async fn update(&mut self, mut patch: ThreadPatch) -> Reply<Thread> {
         self.refuse_if_deleting()?;
         let title = patch.title.as_deref().map(clean_title).transpose()?;
-        let config = match patch.config {
+        let config = match patch.config.take() {
             Some(config) => {
                 let config = self.app.engine.supported(&self.app, config).await?;
                 self.refuse_above_parent(config.mode).await?;
@@ -408,20 +415,26 @@ impl Actor {
         if patch.archived == Some(true) && self.open.is_some() {
             return conflict("The agent is still working. Stop it before you archive this thread.");
         }
-        let thread = &mut self.thread;
+        self.check_place(&patch)?;
         if let Some(title) = title {
-            thread.title = title;
+            self.thread.title = title;
         }
-        thread.pinned = patch.pinned.unwrap_or(thread.pinned);
-        thread.unread = patch.unread.unwrap_or(thread.unread);
-        mark(&mut thread.settled_at, patch.settled);
-        mark(&mut thread.archived_at, patch.archived);
+        self.apply_place(&patch);
+        match patch.archived {
+            Some(true) => {
+                // Out of the list, it has nothing to come back for.
+                self.end_snooze();
+                self.thread.archived_at.get_or_insert_with(now);
+            }
+            Some(false) => self.thread.archived_at = None,
+            None => {}
+        }
         if let Some(config) = config {
-            thread.config = config;
+            self.thread.config = config;
             self.apply_mode();
         }
         self.save_alone().await?;
-        if patch.archived == Some(true) {
+        if patch.archived == Some(true) || patch.settled == Some(true) {
             self.retire().await?;
         }
         Ok(self.thread.clone())
@@ -463,6 +476,7 @@ impl Actor {
         let _ = lend.send(self.thread.clone());
         // An error means that the caller gave up.
         if let Ok(edited) = edited.await {
+            let was_open = !is_over(&self.thread);
             self.thread = Thread {
                 id: self.id.clone(),
                 status: self.thread.status,
@@ -470,6 +484,9 @@ impl Actor {
                 ..edited
             };
             self.save_alone().await?;
+            if was_open && is_over(&self.thread) {
+                self.settle_with_pull_request().await?;
+            }
         }
         Ok(self.thread.clone())
     }
@@ -481,16 +498,6 @@ impl Actor {
         }
         self.thread.title = new;
         self.save_alone().await
-    }
-
-    pub(super) async fn settle_if_untouched_since(&mut self, time: Millis) -> Reply<()> {
-        let thread = &mut self.thread;
-        let done = thread.status == ThreadStatus::Idle && self.queue.is_empty();
-        if done && thread.settled_at.is_none() && !thread.pinned && thread.last_activity_at < time {
-            thread.settled_at = Some(now());
-            return self.save_alone().await;
-        }
-        Ok(())
     }
 
     pub(super) async fn respond(&mut self, id: &RequestId, mut answer: RequestAnswer) -> Reply<()> {
@@ -519,6 +526,10 @@ impl Actor {
         if !sent {
             return conflict("The agent is no longer waiting for this answer.");
         }
+        if let Some(answered) = answered(&request, &answer) {
+            let item = self.timeline.new_item(Some(&request.turn_id), answered);
+            self.save_rows(vec![item]).await?;
+        }
         if let RequestAnswer::ApprovePlan { mode } = answer {
             // The agent changes its own mode when it gets this answer.
             for config in [
@@ -543,6 +554,10 @@ impl Actor {
             self.save_alone().await?;
         }
         let grace = self.app.engine.timing.stop_grace;
+        if self.open.is_none() && self.timeline.background_count() > 0 {
+            // What the last turn left behind ends with its agent.
+            return self.retire().await;
+        }
         let Some(open) = self.open.as_mut().filter(|open| !open.interrupted) else {
             return Ok(());
         };
@@ -596,9 +611,10 @@ impl Actor {
         }
         let _ = self.retire().await;
         let job = self.job.take();
+        let limit = self.app.engine.timing.last_job;
         let last = async {
             match job {
-                Some(mut job) => timeout(LAST_SNAPSHOT, job.work_mut()).await.ok(),
+                Some(mut job) => timeout(limit, job.work_mut()).await.ok(),
                 None => None,
             }
         };
@@ -618,7 +634,8 @@ impl Actor {
         else {
             return;
         };
-        if let Ok(Done::Worktree(Ok(created))) = timeout(LAST_SNAPSHOT, job.work_mut()).await {
+        let limit = self.app.engine.timing.last_job;
+        if let Ok(Done::Worktree(Ok(created))) = timeout(limit, job.work_mut()).await {
             self.thread.workspace = created.workspace;
         }
         self.job = None;
@@ -721,15 +738,25 @@ pub(super) fn clean_title(title: &str) -> Reply<String> {
     Ok(first_chars(&title, MAX_TITLE_CHARS).to_owned())
 }
 
-/// Keeps the original time when nothing changes.
-fn mark(time: &mut Option<Millis>, set: Option<bool>) {
-    match set {
-        Some(true) => {
-            time.get_or_insert_with(now);
-        }
-        Some(false) => *time = None,
-        None => {}
-    }
+/// Whether the pull request of a thread needs no more work.
+fn is_over(thread: &Thread) -> bool {
+    let state = thread.pull_request.as_ref().map(|known| known.state);
+    matches!(state, Some(PrState::Merged | PrState::Closed))
+}
+
+/// The row that keeps questions and their answers, which are gone with the request.
+fn answered(request: &Request, answer: &RequestAnswer) -> Option<ItemBody> {
+    let RequestBody::Questions { questions } = &request.body else {
+        return None;
+    };
+    let answers = match answer {
+        RequestAnswer::Answers { answers } => answers.clone(),
+        _ => Default::default(),
+    };
+    Some(ItemBody::Answered {
+        questions: questions.clone(),
+        answers,
+    })
 }
 
 /// Whether this kind of answer can be given to this kind of request.

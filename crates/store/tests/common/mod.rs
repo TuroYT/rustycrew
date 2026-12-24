@@ -56,6 +56,7 @@ pub fn project(id: &str, path: &str) -> Project {
         default_branch: Some("main".into()),
         missing: false,
         position: 0,
+        pinned: false,
         created_at: 1_000,
         default_config: Some(config()),
         default_workspace: Some(WorkspaceKind::Worktree),
@@ -68,29 +69,20 @@ pub fn project(id: &str, path: &str) -> Project {
 }
 
 pub fn thread(id: &str, project: &str) -> Thread {
-    Thread {
-        id: id.into(),
-        project_id: project.into(),
-        title: format!("Thread {id}"),
-        config: config(),
-        workspace: Workspace {
-            kind: WorkspaceKind::Local,
-            path: "/work/p".into(),
-            branch: None,
-            base_branch: None,
-        },
-        status: ThreadStatus::Idle,
-        origin: None,
-        pinned: false,
-        settled_at: None,
-        archived_at: None,
-        unread: false,
-        created_at: 1_000,
-        last_activity_at: 1_000,
-        queue_paused: false,
-        pull_request: None,
-        context: None,
-    }
+    let workspace = Workspace {
+        kind: WorkspaceKind::Local,
+        path: "/work/p".into(),
+        branch: None,
+        base_branch: None,
+    };
+    Thread::new(
+        id.into(),
+        project.into(),
+        format!("Thread {id}"),
+        config(),
+        workspace,
+        1_000,
+    )
 }
 
 pub fn turn(thread: &str, id: &str, ordinal: u32) -> Turn {
@@ -100,6 +92,7 @@ pub fn turn(thread: &str, id: &str, ordinal: u32) -> Turn {
         ordinal,
         status: TurnStatus::Completed,
         error: None,
+        failure: None,
         config: config(),
         started_at: 2_000 + i64::from(ordinal),
         ended_at: Some(3_000 + i64::from(ordinal)),
@@ -115,6 +108,7 @@ pub fn item(id: &str, turn: Option<&str>, ordinal: i64, body: ItemBody) -> Item 
         parent_id: None,
         ordinal,
         created_at: 4_000 + ordinal,
+        ended_at: Some(4_500 + ordinal),
         body,
     }
 }
@@ -128,7 +122,7 @@ pub fn user(id: &str, turn: Option<&str>, ordinal: i64, text: &str) -> Item {
             text: text.into(),
             attachments: Vec::new(),
             comments: Vec::new(),
-            steered: false,
+            state: MessageState::Sent,
         },
     )
 }
@@ -151,18 +145,21 @@ pub fn tool(id: &str, turn: Option<&str>, ordinal: i64, status: ToolStatus) -> I
         turn,
         ordinal,
         ItemBody::Tool(ToolCall {
-            name: "Bash".into(),
-            kind: ToolKind::Command,
-            title: "ls".into(),
             status,
             input: serde_json::json!({"command": "ls"}),
             output: "out".into(),
-            output_truncated: false,
-            exit_code: None,
-            changes: Vec::new(),
-            ended_at: None,
+            ..ToolCall::new("Bash", ToolKind::Command, "ls")
         }),
     )
+}
+
+pub fn compacted() -> ItemBody {
+    ItemBody::Compacted {
+        state: CompactState::Done,
+        before: Some(90_000),
+        after: Some(12_000),
+        reason: None,
+    }
 }
 
 pub fn attachment(id: &str) -> Attachment {

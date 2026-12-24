@@ -26,6 +26,7 @@ struct Place {
     parent_id: Option<ItemId>,
     ordinal: i64,
     created_at: Millis,
+    ended_at: Option<Millis>,
 }
 
 /// A row that still changes.
@@ -53,21 +54,34 @@ impl Timeline {
         self.places.get(key).map(|place| place.id.clone())
     }
 
-    /// Keys are only unique within one session.
+    /// Keys are only unique within one session. Rows still open are not the session's: see
+    /// [`Self::close_session`].
     pub fn forget_keys(&mut self) {
-        self.places.clear();
-        self.open.clear();
-        self.flush_at = None;
+        self.places.retain(|key, _| self.open.contains_key(key));
+    }
+
+    /// Closes what an agent that is gone left open. The setup of a worktree goes on: it is
+    /// done by the server, before the next agent starts.
+    pub fn close_session(&mut self) -> Vec<Item> {
+        let (setup, session): (HashMap<_, _>, HashMap<_, _>) = std::mem::take(&mut self.open)
+            .into_iter()
+            .partition(|(_, row)| matches!(row.item.body, ItemBody::Setup { .. }));
+        self.open = session;
+        let closed = self.close(false);
+        self.open = setup;
+        closed
     }
 
     pub fn new_item(&mut self, turn: Option<&TurnId>, body: ItemBody) -> Item {
         self.last_ordinal += 1;
+        let created_at = now();
         Item {
             id: new_id("item").into(),
             turn_id: turn.cloned(),
             parent_id: None,
             ordinal: self.last_ordinal,
-            created_at: now(),
+            created_at,
+            ended_at: ended_at(&body, None, created_at),
             body,
         }
     }
@@ -80,13 +94,16 @@ impl Timeline {
         turn: Option<&TurnId>,
         body: ItemBody,
     ) -> Item {
-        if let Some(place) = self.places.get(key).cloned() {
+        if let Some(place) = self.places.get_mut(key) {
+            place.ended_at = ended_at(&body, place.ended_at, now());
+            let place = place.clone();
             return Item {
                 id: place.id,
                 turn_id: place.turn_id,
                 parent_id: place.parent_id,
                 ordinal: place.ordinal,
                 created_at: place.created_at,
+                ended_at: place.ended_at,
                 body,
             };
         }
@@ -98,25 +115,57 @@ impl Timeline {
             parent_id: item.parent_id.clone(),
             ordinal: item.ordinal,
             created_at: item.created_at,
+            ended_at: item.ended_at,
         };
         self.places.insert(key.to_owned(), place);
         item
     }
 
-    /// Closes the rows still open and returns them. With `keep_background`, those of a
-    /// subagent whose call already returned stay open: its work goes on.
+    /// Tool rows the agent does not wait for.
+    fn background(&self) -> impl Iterator<Item = (&Item, &ToolCall)> {
+        self.open.values().filter_map(|row| match &row.item.body {
+            ItemBody::Tool(call) if call.background && call.is_running() => Some((&row.item, call)),
+            _ => None,
+        })
+    }
+
+    /// Commands and agents a turn left behind, not counting what those started themselves.
+    pub fn background_count(&self) -> u32 {
+        let own = self
+            .background()
+            .filter(|(item, _)| item.parent_id.is_none());
+        u32::try_from(own.count()).unwrap_or(u32::MAX)
+    }
+
+    /// Subagents at work.
+    pub fn subagent_count(&self) -> u32 {
+        let agents = self.open.values().filter(|row| {
+            matches!(&row.item.body, ItemBody::Tool(call)
+                if call.kind == ToolKind::Subagent && call.is_running())
+        });
+        u32::try_from(agents.count()).unwrap_or(u32::MAX)
+    }
+
+    /// Closes the rows still open and returns them. With `keep_background`, background
+    /// work stays open, with everything in it.
     pub fn close(&mut self, keep_background: bool) -> Vec<Item> {
-        let open: Vec<ItemId> = self.open.values().map(|row| row.item.id.clone()).collect();
-        let background = |item: &Item| {
-            let parent = item.parent_id.as_ref();
-            keep_background && parent.is_some_and(|parent| !open.contains(parent))
-        };
+        let mut kept: Vec<ItemId> = Vec::new();
+        if keep_background {
+            kept.extend(self.background().map(|(item, _)| item.id.clone()));
+            // A row and what is in it are at most a few levels deep.
+            while let Some(inside) = self.open.values().map(|row| &row.item).find(|item| {
+                let parent = item.parent_id.as_ref();
+                parent.is_some_and(|parent| kept.contains(parent)) && !kept.contains(&item.id)
+            }) {
+                kept.push(inside.id.clone());
+            }
+        }
         let (keep, done): (HashMap<_, _>, HashMap<_, _>) = std::mem::take(&mut self.open)
             .into_iter()
-            .partition(|(_, row)| background(&row.item));
+            .partition(|(_, row)| kept.contains(&row.item.id));
         self.open = keep;
         let mut closed: Vec<Item> = done.into_values().map(|row| row.item).collect();
-        closed.iter_mut().for_each(|item| close(&mut item.body));
+        closed.iter_mut().for_each(close);
         closed.sort_by_key(|item| item.ordinal);
         closed
     }
@@ -125,22 +174,56 @@ impl Timeline {
 pub(super) fn is_open(body: &ItemBody) -> bool {
     match body {
         ItemBody::Assistant { streaming, .. } | ItemBody::Reasoning { streaming, .. } => *streaming,
-        ItemBody::Tool(call) => call.status == ToolStatus::Running,
+        ItemBody::Tool(call) => call.is_running(),
+        ItemBody::Compacted { state, .. } => *state == CompactState::Running,
+        ItemBody::Setup { steps, .. } => steps
+            .iter()
+            .any(|step| matches!(step.state, SetupState::Pending | SetupState::Running)),
         _ => false,
     }
 }
 
-pub(super) fn close(body: &mut ItemBody) {
+/// When a row with this body was complete. A row that stays complete keeps its date.
+fn ended_at(body: &ItemBody, known: Option<Millis>, now: Millis) -> Option<Millis> {
+    if is_open(body) {
+        return None;
+    }
     match body {
+        ItemBody::Tool(call) => call.ended_at.or(known),
+        _ => known,
+    }
+    .or(Some(now))
+}
+
+/// Ends a row that nobody will finish.
+pub(super) fn close(item: &mut Item) {
+    let now = now();
+    match &mut item.body {
         ItemBody::Assistant { streaming, .. } | ItemBody::Reasoning { streaming, .. } => {
             *streaming = false;
         }
-        ItemBody::Tool(call) if call.status == ToolStatus::Running => {
+        ItemBody::Tool(call) if call.is_running() => {
             call.status = ToolStatus::Cancelled;
-            call.ended_at.get_or_insert_with(now);
+            call.ended_at.get_or_insert(now);
+        }
+        ItemBody::Compacted { state, .. } if *state == CompactState::Running => {
+            *state = CompactState::Stopped;
+        }
+        ItemBody::Setup { steps, .. } => {
+            for step in steps {
+                step.state = match step.state {
+                    SetupState::Pending => SetupState::Skipped,
+                    SetupState::Running => {
+                        step.ended_at = Some(now);
+                        SetupState::Failed
+                    }
+                    ended => ended,
+                };
+            }
         }
         _ => {}
     }
+    item.ended_at = ended_at(&item.body, item.ended_at, now);
 }
 
 impl Actor {
@@ -172,6 +255,9 @@ impl Actor {
         } else {
             self.timeline.open.remove(key);
         }
+        if self.follow_rows() {
+            self.save_thread(&gate).await?;
+        }
         Ok(())
     }
 
@@ -186,18 +272,12 @@ impl Actor {
             gate.live_set(row.item.clone());
             row.live = true;
         }
-        let mut replaced = false;
-        match &mut row.item.body {
-            ItemBody::Assistant { text: known, .. } | ItemBody::Reasoning { text: known, .. } => {
-                known.push_str(text);
-            }
-            ItemBody::Tool(call) => {
-                call.output.push_str(text);
-                // Not at the limit itself: every later piece would then rewrite the row.
-                replaced = call.output.len() > 2 * limits::OUTPUT && limits::output(call);
-            }
-            _ => return Ok(()),
-        }
+        let Some(known) = row.item.body.text_mut() else {
+            return Ok(());
+        };
+        known.push_str(text);
+        // Not at the limit itself: every later piece would then rewrite the row.
+        let replaced = known.len() > 2 * limits::OUTPUT && limits::output(&mut row.item.body);
         if replaced {
             self.app
                 .store
@@ -243,8 +323,12 @@ impl Actor {
 
     /// Closes rows whose agent is gone.
     pub(super) async fn close_rows(&mut self) -> Reply<()> {
-        let rows = self.timeline.close(false);
-        self.save_rows(rows).await
+        let rows = self.timeline.close_session();
+        self.save_rows(rows).await?;
+        if self.follow_rows() {
+            self.save_alone().await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn save_rows(&mut self, rows: Vec<Item>) -> Reply<()> {
@@ -285,17 +369,25 @@ mod tests {
 
     fn tool(status: ToolStatus) -> ItemBody {
         ItemBody::Tool(ToolCall {
-            name: "Bash".into(),
-            kind: ToolKind::Command,
-            title: "ls".into(),
             status,
-            input: serde_json::Value::Null,
-            output: String::new(),
-            output_truncated: false,
-            exit_code: None,
-            changes: Vec::new(),
-            ended_at: None,
+            ..ToolCall::new("Bash", ToolKind::Command, "ls")
         })
+    }
+
+    fn background(kind: ToolKind) -> ItemBody {
+        ItemBody::Tool(ToolCall {
+            background: true,
+            ..ToolCall::new("Task", kind, "look around")
+        })
+    }
+
+    fn compacted(state: CompactState) -> ItemBody {
+        ItemBody::Compacted {
+            state,
+            before: None,
+            after: None,
+            reason: None,
+        }
     }
 
     impl Timeline {
@@ -318,11 +410,57 @@ mod tests {
     fn a_key_keeps_its_place() {
         let mut timeline = Timeline::after(7);
         let first = timeline.item("a", None, Some(&"t1".into()), tool(ToolStatus::Running));
-        let child = timeline.item("b", Some("a"), None, ItemBody::Compacted);
+        let child = timeline.item("b", Some("a"), None, compacted(CompactState::Done));
         let again = timeline.item("a", None, Some(&"t2".into()), tool(ToolStatus::Completed));
         assert_eq!((first.ordinal, child.ordinal, again.ordinal), (8, 9, 8));
         assert_eq!((&again.id, again.turn_id), (&first.id, first.turn_id));
         assert_eq!(child.parent_id, Some(first.id));
+        assert_eq!(first.ended_at, None);
+        assert!(again.ended_at.is_some() && child.ended_at.is_some());
+    }
+
+    #[test]
+    fn a_complete_row_keeps_the_date_it_ended() {
+        let done = tool(ToolStatus::Completed);
+        assert_eq!(ended_at(&done, None, 9), Some(9));
+        assert_eq!(ended_at(&done, Some(5), 9), Some(5));
+        assert_eq!(ended_at(&tool(ToolStatus::Running), Some(5), 9), None);
+        let call = ItemBody::Tool(ToolCall {
+            status: ToolStatus::Failed,
+            ended_at: Some(3),
+            ..ToolCall::new("Bash", ToolKind::Command, "ls")
+        });
+        assert_eq!(ended_at(&call, None, 9), Some(3), "the agent knows better");
+    }
+
+    #[test]
+    fn rows_left_open_say_how_they_ended() {
+        let mut timeline = Timeline::default();
+        let step = |state| SetupStep {
+            label: "Step".into(),
+            state,
+            started_at: None,
+            ended_at: None,
+        };
+        let steps = vec![
+            step(SetupState::Done),
+            step(SetupState::Running),
+            step(SetupState::Pending),
+        ];
+        let output = String::new();
+        timeline.put("setup", None, ItemBody::Setup { steps, output });
+        timeline.put("compact", None, compacted(CompactState::Running));
+        let closed = timeline.close(true);
+        let ItemBody::Setup { steps, .. } = &closed[0].body else {
+            panic!("{closed:?}");
+        };
+        let states: Vec<_> = steps.iter().map(|step| step.state).collect();
+        assert_eq!(
+            states,
+            [SetupState::Done, SetupState::Failed, SetupState::Skipped]
+        );
+        assert_eq!(closed[1].body, compacted(CompactState::Stopped));
+        assert!(closed.iter().all(|item| item.ended_at.is_some()));
     }
 
     #[test]
@@ -330,17 +468,31 @@ mod tests {
         let mut timeline = Timeline::default();
         timeline.put("foreground", None, tool(ToolStatus::Running));
         timeline.put("inside", Some("foreground"), tool(ToolStatus::Running));
-        timeline.put("background", None, tool(ToolStatus::Completed));
+        timeline.put("background", None, background(ToolKind::Subagent));
         timeline.put(
             "still at work",
             Some("background"),
             tool(ToolStatus::Running),
         );
+        timeline.put("server", None, background(ToolKind::Command));
+        timeline.put("nested", Some("background"), background(ToolKind::Command));
+        assert_eq!(
+            (timeline.background_count(), timeline.subagent_count()),
+            (2, 1)
+        );
         let closed = timeline.close(true);
         assert_eq!(closed.len(), 2);
+        assert_eq!(
+            (timeline.background_count(), timeline.subagent_count()),
+            (2, 1)
+        );
         assert!(closed[0].ordinal < closed[1].ordinal);
         assert!(closed.iter().all(|item| !is_open(&item.body)));
-        assert_eq!(timeline.close(false).len(), 1);
+        assert_eq!(timeline.close(false).len(), 4);
         assert!(timeline.open.is_empty());
+        assert_eq!(
+            (timeline.background_count(), timeline.subagent_count()),
+            (0, 0)
+        );
     }
 }

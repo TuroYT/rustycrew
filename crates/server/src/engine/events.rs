@@ -5,7 +5,7 @@ use crate::{
     hub::Gate,
     util::{internal, new_id, now},
 };
-use rustycrew_agents::AgentEvent;
+use rustycrew_agents::{AgentEvent, Failure};
 use rustycrew_proto::*;
 use rustycrew_store::NativeSession;
 
@@ -70,10 +70,11 @@ impl Actor {
 
     async fn item(&mut self, key: &str, parent: Option<String>, body: ItemBody) -> Reply<()> {
         if parent.is_none() && !self.timeline.knows(key) && is_work(&body) {
-            match &mut self.open {
+            if self.open.is_some() {
                 // Agents read new messages between two steps, so before this one.
-                Some(open) => open.steers.clear(),
-                None => self.begin_agent_turn().await?,
+                self.steers_were_read().await?;
+            } else {
+                self.begin_agent_turn().await?;
             }
         }
         self.record(key, parent.as_deref(), body).await
@@ -109,6 +110,10 @@ impl Actor {
             request: request.clone(),
         });
         self.requests.insert(native, request);
+        if self.thread.is_snoozed() {
+            self.wake_up();
+            self.save_thread(&gate).await?;
+        }
         self.follow_requests(&gate).await
     }
 
@@ -144,18 +149,19 @@ impl Actor {
         self.save_alone().await
     }
 
-    async fn limits(&self, mut limits: Vec<LimitWindow>) -> Reply<()> {
+    async fn limits(&mut self, mut limits: Vec<LimitWindow>) -> Reply<()> {
         let agent = self.agent();
         for limit in &mut limits {
             limit.agent = agent.clone();
         }
-        self.app.store.limits_save(limits).await.map_err(internal)
+        self.app.store.limits_save(limits).await.map_err(internal)?;
+        self.follow_limits().await
     }
 
     async fn turn_ended(
         &mut self,
         status: TurnStatus,
-        error: Option<String>,
+        error: Option<Failure>,
         usage: Option<TokenUsage>,
         model: Option<String>,
     ) -> Reply<()> {

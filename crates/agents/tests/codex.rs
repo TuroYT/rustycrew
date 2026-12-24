@@ -8,7 +8,9 @@ use rustycrew_proto::*;
 use std::time::Duration;
 use support::*;
 
-const ALLOW: RequestAnswer = RequestAnswer::Allow { session: false };
+const ALLOW: RequestAnswer = RequestAnswer::Allow {
+    scope: AllowScope::Once,
+};
 
 fn spec(world: &World) -> SessionSpec {
     world.spec(Driver::Codex, &[])
@@ -78,9 +80,9 @@ async fn greets_and_answers() {
     // Two pages, the hidden model left out, efforts weakest first.
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["fake-large", "fake-small", "fake-xl"]);
-    assert_eq!(models[0].efforts, ["low", "medium", "high"]);
-    assert_eq!(models[1].efforts, ["minimal"]);
-    assert_eq!(models[2].efforts, ["low", "medium", "xhigh"]);
+    assert_eq!(efforts(&models[0]), ["low", "medium", "high"]);
+    assert_eq!(efforts(&models[1]), ["minimal"]);
+    assert_eq!(efforts(&models[2]), ["low", "medium", "xhigh"]);
     assert_eq!(models[0].name, "Fake fake-large");
     assert_eq!(current.as_deref(), Some("fake-large"));
 
@@ -161,7 +163,12 @@ async fn edit_is_approved_then_done() {
     assert!(world.file("é.md").is_none(), "not before the answer");
 
     client
-        .respond(&id, RequestAnswer::Allow { session: true })
+        .respond(
+            &id,
+            RequestAnswer::Allow {
+                scope: AllowScope::Session,
+            },
+        )
         .await;
     assert_eq!(client.ended().await.status, TurnStatus::Completed);
     assert!(world.file("é.md").is_some());
@@ -642,7 +649,12 @@ async fn requests_ids_are_echoed_and_unknown_ones_refused() {
         ("permissions", "Extra permissions", true)
     );
     client
-        .respond(&id, RequestAnswer::Allow { session: true })
+        .respond(
+            &id,
+            RequestAnswer::Allow {
+                scope: AllowScope::Session,
+            },
+        )
         .await;
     assert_eq!(client.ended().await.status, TurnStatus::Completed);
     let text = client.answers(0);
@@ -669,7 +681,9 @@ async fn an_mcp_tool_asks_like_any_other_approval() {
     let mut client = started(&world).await;
     for (answer, expected) in [
         (
-            RequestAnswer::Allow { session: true },
+            RequestAnswer::Allow {
+                scope: AllowScope::Session,
+            },
             r#"mcp: "accept" {"persist":"session"}"#,
         ),
         (ALLOW, "mcp: \"accept\" null"),
@@ -776,7 +790,7 @@ async fn unknown_conversations_and_models_are_explained() {
         error.contains("The model `gpt-nope` does not exist"),
         "{error}"
     );
-    let failed = |event: &AgentEvent| matches!(event, AgentEvent::TurnEnded { status: TurnStatus::Failed, error: Some(e), .. } if *e == error);
+    let failed = |event: &AgentEvent| matches!(event, AgentEvent::TurnEnded { status: TurnStatus::Failed, error: Some(e), .. } if e.message == error);
     assert_eq!(count(&client, failed), 1);
 }
 
@@ -1005,12 +1019,13 @@ async fn background_compaction_subagents_and_markdown() {
     let mut client = Client::start(unrestricted(&world)).await;
 
     client.say("compact").await;
-    assert!(
-        client
-            .rows
-            .iter()
-            .any(|row| row.key.starts_with("compact:") && matches!(row.body, ItemBody::Compacted))
-    );
+    assert!(client.rows.iter().any(|row| matches!(
+        row.body,
+        ItemBody::Compacted {
+            state: CompactState::Done,
+            ..
+        }
+    )));
 
     // What the subagent did is its own thread's: one row, then its report.
     assert_eq!(client.say("subagent").await, "The subagent is back.");

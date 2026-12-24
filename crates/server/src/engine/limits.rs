@@ -22,21 +22,26 @@ pub(super) fn cut_middle(text: &str, limit: usize) -> Option<String> {
     Some([&text[..head], CUT, &text[tail..]].concat())
 }
 
-/// Returns whether something was cut.
-pub(super) fn output(call: &mut ToolCall) -> bool {
-    match cut_middle(&call.output, OUTPUT) {
-        Some(short) => {
-            call.output = short;
-            call.output_truncated = true;
-            true
-        }
-        None => false,
+/// Shortens what a command printed. Returns whether something was cut.
+pub(super) fn output(body: &mut ItemBody) -> bool {
+    let printed = match body {
+        ItemBody::Tool(call) => &mut call.output,
+        ItemBody::Setup { output, .. } => output,
+        _ => return false,
+    };
+    let Some(short) = cut_middle(printed, OUTPUT) else {
+        return false;
+    };
+    *printed = short;
+    if let ItemBody::Tool(call) = body {
+        call.output_truncated = true;
     }
+    true
 }
 
 pub(super) fn body(body: &mut ItemBody) {
+    output(body);
     if let ItemBody::Tool(call) = body {
-        output(call);
         input(&mut call.input);
         for change in &mut call.changes {
             change.patch.take_if(|patch| patch.len() > PATCH);

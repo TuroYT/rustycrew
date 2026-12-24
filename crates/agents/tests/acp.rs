@@ -8,7 +8,9 @@ use rustycrew_proto::*;
 use std::time::{Duration, Instant};
 use support::*;
 
-const ALLOW: RequestAnswer = RequestAnswer::Allow { session: false };
+const ALLOW: RequestAnswer = RequestAnswer::Allow {
+    scope: AllowScope::Once,
+};
 const DENY: RequestAnswer = RequestAnswer::Deny { feedback: None };
 
 fn spec(world: &World, flags: &str) -> SessionSpec {
@@ -85,7 +87,7 @@ async fn greets_and_answers() {
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["large", "small"]);
     assert_eq!(
-        models[0].efforts,
+        efforts(&models[0]),
         ["low", "medium", "high"],
         "`default` is no level"
     );
@@ -249,7 +251,7 @@ async fn changing_the_model_changes_the_options_it_has() {
         "the model in use has no effort"
     );
     assert_eq!(
-        listed[0].efforts,
+        efforts(&listed[0]),
         ["low", "medium", "high"],
         "the other keeps its own"
     );
@@ -565,7 +567,12 @@ async fn a_missing_option_never_approves_by_accident() {
         }
     ));
     client
-        .respond(&id, RequestAnswer::Allow { session: true })
+        .respond(
+            &id,
+            RequestAnswer::Allow {
+                scope: AllowScope::Session,
+            },
+        )
         .await;
     client.ended().await;
     assert!(world.file("a.txt").is_some());
@@ -907,7 +914,7 @@ async fn a_recorded_opencode_that_never_answers_can_still_be_stopped() {
     let (listed, current) = models(&mut client).await;
     assert_eq!(listed.len(), 3);
     assert_eq!(current.as_deref(), Some("local/first"));
-    assert_eq!(listed[0].efforts, ["low", "medium", "high"]);
+    assert_eq!(efforts(&listed[0]), ["low", "medium", "high"]);
     client.prompt("hello").await;
     let said = retry_notice(&mut client, 2).await;
     assert!(said.contains("ECONNREFUSED"), "{said}");

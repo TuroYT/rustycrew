@@ -5,8 +5,12 @@ use super::{
     actor::{Actor, Deferred, Done, JobKind},
     conflict, git_failed, invalid, not_found,
     session::wait,
+    turn::outcome,
 };
-use crate::{Shared, util::internal};
+use crate::{
+    Shared,
+    util::{internal, now},
+};
 use rustycrew_git::{Compare, Repo};
 use rustycrew_proto::*;
 use std::path::Path;
@@ -202,11 +206,16 @@ impl Actor {
         // is worse than one that has to be told again.
         store.session_set(&self.id, None).await.map_err(internal)?;
         self.app.engine.forget_fork(&self.id);
+        let last = turns.iter().rfind(|turn| turn.ordinal < first.ordinal);
         self.thread.status = ThreadStatus::Idle;
+        self.thread.reason = None;
         self.thread.context = None;
+        self.thread.turn_started_at = last.map(|turn| turn.started_at);
+        self.thread.last_turn_ended_at = last.and_then(|turn| turn.ended_at);
+        self.thread.last_turn_outcome = last.and_then(|turn| outcome(turn.status));
         let mut gate = self.app.hub.gate(&self.id).await;
         let (turns, items) = store
-            .truncate(&self.id, first.ordinal)
+            .truncate(&self.id, first.ordinal, now())
             .await
             .map_err(internal)?;
         gate.publish(ThreadChange::TurnsRemoved { ids: turns });

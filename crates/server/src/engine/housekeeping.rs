@@ -1,6 +1,6 @@
 //! Slow chores: settling old threads and removing uploads nobody sent.
 
-use super::Reply;
+use super::{Reply, organize::is_forgotten};
 use crate::{
     App, Shared,
     util::{internal, now},
@@ -44,7 +44,7 @@ async fn settle(app: &Shared, now: Millis) -> Reply<()> {
     let threads = app.store.threads(false).await.map_err(internal)?;
     let old = threads
         .into_iter()
-        .filter(|thread| thread.settled_at.is_none() && thread.last_activity_at < limit);
+        .filter(|thread| thread.settled_at.is_none() && is_forgotten(thread, limit));
     for thread in old {
         // The actor looks again: a message may have arrived since.
         let settled = app.engine.ask(app, &thread.id, move |actor| {

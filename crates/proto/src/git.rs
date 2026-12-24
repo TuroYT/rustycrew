@@ -192,7 +192,8 @@ pub enum GitTarget {
     Thread {
         thread_id: ThreadId,
     },
-    /// The address given to `ProjectClone`, as sent.
+    /// The address given to `ProjectClone`. Any user name or password in it is removed, in
+    /// the progress frames and for `GitCancel` alike.
     Clone {
         url: String,
     },

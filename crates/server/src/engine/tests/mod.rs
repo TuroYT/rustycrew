@@ -2,6 +2,7 @@
 
 mod calls;
 mod history;
+mod list;
 mod queue;
 mod stops;
 mod turns;
@@ -313,6 +314,7 @@ fn project(id: &str, folder: &Path) -> Project {
         default_branch: None,
         missing: false,
         position: 0,
+        pinned: false,
         created_at: 0,
         default_config: None,
         default_workspace: None,
@@ -336,7 +338,7 @@ fn said(view: &ThreadView) -> Vec<&str> {
 /// What the user wrote, and whether during a turn.
 fn wrote(view: &ThreadView) -> Vec<(&str, bool)> {
     let texts = view.items.iter().filter_map(|item| match &item.body {
-        ItemBody::User { text, steered, .. } => Some((text.as_str(), *steered)),
+        ItemBody::User { text, state, .. } => Some((text.as_str(), state.is_steer())),
         _ => None,
     });
     texts.collect()

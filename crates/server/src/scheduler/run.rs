@@ -15,6 +15,7 @@ use tokio::sync::Mutex as AsyncMutex;
 const MAX_SCHEDULES: usize = 200;
 const MAX_NAME_CHARS: usize = 120;
 const MAX_ERROR_CHARS: usize = 400;
+const MAX_ZONE_BYTES: usize = 64;
 
 /// Held while a schedule is read, changed and saved, so edits, runs and repairs of the
 /// same schedule never overwrite each other. Never held while a thread is started.
@@ -39,7 +40,7 @@ impl Host for Shared {
     }
     async fn send(&self, thread: &ThreadId, key: &str, message: MessageInput) -> Reply<()> {
         self.engine
-            .send(self, thread, key, message, Delivery::Queue)
+            .relay(self, thread, key, message, Delivery::Queue)
             .await
     }
     fn publish(&self, schedules: Vec<Schedule>) {
@@ -74,6 +75,15 @@ impl Drop for Claim {
         let mut firing = FIRING.lock().unwrap_or_else(PoisonError::into_inner);
         firing.retain(|id| *id != self.0);
     }
+}
+
+/// The zone a schedule reads its times in: its own, else the server's. A name the system
+/// no longer knows falls back too, so the schedule keeps running.
+fn zone_of(spec: &ScheduleSpec, server: &TimeZone) -> TimeZone {
+    spec.time_zone
+        .as_deref()
+        .and_then(|name| TimeZone::get(name).ok())
+        .unwrap_or_else(|| server.clone())
 }
 
 fn failure(error: rustycrew_store::StoreError) -> RpcError {
@@ -130,7 +140,7 @@ pub(crate) async fn save<H: Host>(
             format!("There are already {MAX_SCHEDULES} schedules. Delete one first."),
         ));
     }
-    let next_run_at = plan_next(&spec, existing.as_ref(), now, zone)?;
+    let next_run_at = plan_next(&spec, existing.as_ref(), now, &zone_of(&spec, zone))?;
     let schedule = Schedule {
         id: id.unwrap_or_else(|| ScheduleId::new(new_id("sch"))),
         next_run_at,
@@ -141,6 +151,10 @@ pub(crate) async fn save<H: Host>(
             .as_ref()
             .filter(|old| old.spec.target == spec.target)
             .and_then(|old| old.last_error.clone()),
+        last_status: existing
+            .as_ref()
+            .map(|old| old.last_status)
+            .unwrap_or_default(),
         spec,
     };
     put(host, &schedule).await?;
@@ -164,6 +178,19 @@ fn normalize(spec: &mut ScheduleSpec) -> Reply<()> {
     if spec.prompt.chars().count() > MAX_MESSAGE_CHARS {
         return invalid(&format!(
             "The prompt can have {MAX_MESSAGE_CHARS} characters at most."
+        ));
+    }
+    spec.time_zone = spec
+        .time_zone
+        .take()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    if let Some(name) = &spec.time_zone
+        && (name.len() > MAX_ZONE_BYTES || TimeZone::get(name).is_err())
+    {
+        return invalid(&format!(
+            "“{}” is not a time zone. Use a name like Europe/Paris.",
+            first_chars(name, 40)
         ));
     }
     if let Recurrence::Daily { weekdays, .. } = &mut spec.recurrence {
@@ -213,6 +240,7 @@ fn plan_next(
 ) -> Reply<Option<Millis>> {
     if let Some(old) = old
         && old.spec.recurrence == spec.recurrence
+        && old.spec.time_zone == spec.time_zone
         && old.spec.enabled == spec.enabled
     {
         return Ok(old.next_run_at);
@@ -259,7 +287,9 @@ pub(crate) async fn repair<H: Host>(
             // Saved in the past and never run: the run is overdue, not lost.
             (Recurrence::Once { at }, None) => schedule.next_run_at = Some(*at),
             (Recurrence::Once { .. }, Some(_)) => schedule.spec.enabled = false,
-            (rule, _) => schedule.next_run_at = next_run(rule, now, zone),
+            (rule, _) => {
+                schedule.next_run_at = next_run(rule, now, &zone_of(&schedule.spec, zone));
+            }
         }
         host.store()
             .schedule_save(schedule)
@@ -327,13 +357,22 @@ async fn begin<H: Host>(
     };
     if previous_run_working(host, &schedule).await? {
         return match trigger {
-            Trigger::Due => Ok(None),
+            Trigger::Due => {
+                // Said once: the run is retried every few seconds.
+                if schedule.last_status != RunStatus::Queued {
+                    schedule.last_status = RunStatus::Queued;
+                    put(host, &schedule).await?;
+                }
+                Ok(None)
+            }
             Trigger::Manual => Err(still_working()),
         };
     }
     schedule.last_run_at = Some(now);
+    schedule.last_status = RunStatus::Running;
     if trigger == Trigger::Due {
-        schedule.next_run_at = next_run(&schedule.spec.recurrence, now, zone);
+        schedule.next_run_at =
+            next_run(&schedule.spec.recurrence, now, &zone_of(&schedule.spec, zone));
         if matches!(schedule.spec.recurrence, Recurrence::Once { .. }) {
             schedule.spec.enabled = false;
         }
@@ -342,12 +381,16 @@ async fn begin<H: Host>(
     Ok(Some((schedule, due_at)))
 }
 
-async fn previous_run_working<H: Host>(host: &H, schedule: &Schedule) -> Reply<bool> {
-    let thread = match &schedule.spec.target {
+/// The thread the latest run works in, when there was one.
+fn run_thread(schedule: &Schedule) -> Option<ThreadId> {
+    match &schedule.spec.target {
         ScheduleTarget::NewThread { .. } => schedule.last_thread_id.clone(),
         ScheduleTarget::Thread { thread_id } => Some(thread_id.clone()),
-    };
-    let Some(thread) = thread else {
+    }
+}
+
+async fn previous_run_working<H: Host>(host: &H, schedule: &Schedule) -> Reply<bool> {
+    let Some(thread) = run_thread(schedule) else {
         return Ok(false);
     };
     let found = host.store().thread(&thread).await.map_err(failure)?;
@@ -399,12 +442,72 @@ async fn finish<H: Host>(host: &H, id: &ScheduleId, outcome: &Reply<ThreadId>) -
         Ok(thread) => {
             schedule.last_thread_id = Some(thread.clone());
             schedule.last_error = None;
+            // Started is not over: `settle` ends the run when its thread stops working.
+            schedule.last_status = RunStatus::Running;
         }
         Err(error) => {
             schedule.last_error = Some(first_chars(&error.message, MAX_ERROR_CHARS).to_owned());
+            schedule.last_status = RunStatus::Failed;
         }
     }
     put(host, &schedule).await
+}
+
+/// Ends the runs whose thread stopped working: they succeeded, or failed when the thread
+/// did. A run being started is left alone. Says whether a run is still working or waiting.
+pub(crate) async fn settle<H: Host>(host: &H) -> Reply<bool> {
+    let _writing = WRITES.lock().await;
+    let firing = FIRING.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let mut all = host.store().schedules().await.map_err(failure)?;
+    let mut changed = false;
+    let mut waiting = false;
+    for schedule in &mut all {
+        let status = schedule.last_status;
+        if firing.contains(&schedule.id) {
+            waiting = true;
+            continue;
+        }
+        match status {
+            RunStatus::Queued => waiting = true,
+            RunStatus::Running => {
+                let ended = ended_run(host, schedule).await?;
+                waiting |= ended.is_none();
+                if let Some((status, error)) = ended {
+                    schedule.last_status = status;
+                    schedule.last_error = error.or(schedule.last_error.take());
+                    host.store().schedule_save(schedule).await.map_err(failure)?;
+                    changed = true;
+                }
+            }
+            RunStatus::Never | RunStatus::Succeeded | RunStatus::Failed => {}
+        }
+    }
+    if changed {
+        host.publish(all);
+    }
+    Ok(waiting)
+}
+
+/// How the latest run ended, `None` while its thread still works.
+async fn ended_run<H: Host>(
+    host: &H,
+    schedule: &Schedule,
+) -> Reply<Option<(RunStatus, Option<String>)>> {
+    let Some(id) = run_thread(schedule) else {
+        return Ok(Some((RunStatus::Succeeded, None)));
+    };
+    let Some(thread) = host.store().thread(&id).await.map_err(failure)? else {
+        let gone = "The thread of this run no longer exists.".to_owned();
+        return Ok(Some((RunStatus::Failed, Some(gone))));
+    };
+    Ok(match thread.status {
+        status if status.is_busy() => None,
+        ThreadStatus::Failed => {
+            let error = "The run ended with an error. Open its thread to see it.".to_owned();
+            Some((RunStatus::Failed, Some(error)))
+        }
+        _ => Some((RunStatus::Succeeded, None)),
+    })
 }
 
 pub(crate) async fn target_gone<H: Host>(

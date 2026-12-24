@@ -171,6 +171,7 @@ impl Machine {
                 input: call.input,
                 changes: call.changes,
                 can_allow_session: permission::can_allow_session(&offers),
+                can_allow_project: false,
             }
         };
         self.asked += 1;
@@ -223,13 +224,17 @@ impl Machine {
                     .map(|agent| agent.sign_in_hint(&error.message));
                 let hint =
                     hint.unwrap_or_else(|| cut(&plain(&error.message), MESSAGE_CHARS).to_owned());
-                (TurnStatus::Failed, Some(hint), None)
+                (
+                    TurnStatus::Failed,
+                    Some(Failure::new(FailureClass::Auth, hint)),
+                    None,
+                )
             }
             Err(error) => {
                 let why = cut(&plain(&error.message), MESSAGE_CHARS).trim().to_owned();
                 (
                     TurnStatus::Failed,
-                    Some(format!("{name} stopped with an error: {why}")),
+                    Some(format!("{name} stopped with an error: {why}").into()),
                     None,
                 )
             }
@@ -241,13 +246,13 @@ impl Machine {
         &mut self,
         reply: &Value,
         name: &str,
-    ) -> (TurnStatus, Option<String>, Option<TokenUsage>) {
+    ) -> (TurnStatus, Option<Failure>, Option<TokenUsage>) {
         let usage = token_usage(&reply["usage"]);
         match reply["stopReason"].as_str().unwrap_or("end_turn") {
             "cancelled" => (TurnStatus::Interrupted, None, usage),
             "refusal" => {
                 let error = format!("{name} refused to go on with this request.");
-                (TurnStatus::Failed, Some(error), usage)
+                (TurnStatus::Failed, Some(error.into()), usage)
             }
             "max_tokens" => {
                 self.notice(
@@ -268,7 +273,7 @@ impl Machine {
     pub(super) fn finish_turn(
         &mut self,
         status: TurnStatus,
-        error: Option<String>,
+        error: Option<Failure>,
         usage: Option<TokenUsage>,
     ) {
         self.close_text();
@@ -287,7 +292,7 @@ impl Machine {
     pub(super) fn ended(
         &mut self,
         status: TurnStatus,
-        error: Option<String>,
+        error: Option<Failure>,
         usage: Option<TokenUsage>,
     ) {
         let model = self.current_model();
@@ -303,17 +308,14 @@ impl Machine {
 /// A call the agent asked about without ever announcing it.
 fn unknown_call(call: &Value) -> ToolCall {
     let title = call["title"].as_str().map(tools::title).unwrap_or_default();
+    let kind = call["kind"].as_str();
     ToolCall {
-        name: call["kind"].as_str().unwrap_or("tool").to_owned(),
-        kind: tools::kind(call["kind"].as_str().unwrap_or_default()),
-        title,
-        status: ToolStatus::Running,
         input: call["rawInput"].clone(),
-        output: String::new(),
-        output_truncated: false,
-        exit_code: None,
-        changes: Vec::new(),
-        ended_at: None,
+        ..ToolCall::new(
+            kind.unwrap_or("tool"),
+            tools::kind(kind.unwrap_or_default()),
+            title,
+        )
     }
 }
 

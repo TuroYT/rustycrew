@@ -7,7 +7,9 @@ use rustycrew_proto::*;
 use std::time::Duration;
 use support::*;
 
-const ALLOW: RequestAnswer = RequestAnswer::Allow { session: false };
+const ALLOW: RequestAnswer = RequestAnswer::Allow {
+    scope: AllowScope::Once,
+};
 
 fn spec(world: &World) -> SessionSpec {
     world.spec(Driver::Claude, &[])
@@ -113,7 +115,12 @@ async fn edit_is_approved_then_done() {
     assert!(world.file("é.md").is_none(), "not before the answer");
 
     client
-        .respond(&id, RequestAnswer::Allow { session: true })
+        .respond(
+            &id,
+            RequestAnswer::Allow {
+                scope: AllowScope::Session,
+            },
+        )
         .await;
     assert_eq!(client.ended().await.status, TurnStatus::Completed);
     assert!(world.file("é.md").is_some());
@@ -417,7 +424,7 @@ async fn unknown_conversation_is_explained() {
             error,
             "No conversation found with session ID: 11111111-2222-4333-8444-555555555555"
         );
-        let failed = |event: &AgentEvent| matches!(event, AgentEvent::TurnEnded { status: TurnStatus::Failed, error: Some(e), .. } if *e == error);
+        let failed = |event: &AgentEvent| matches!(event, AgentEvent::TurnEnded { status: TurnStatus::Failed, error: Some(e), .. } if e.message == error);
         assert_eq!(client.events.iter().any(failed), prompt);
     }
 }
@@ -502,7 +509,15 @@ async fn compaction_leaves_a_mark() {
     let world = World::new();
     let mut client = started(&world).await;
     client.say("/compact").await;
-    let mark = |row: &&Row| row.body == ItemBody::Compacted;
+    let mark = |row: &&Row| {
+        matches!(
+            row.body,
+            ItemBody::Compacted {
+                state: CompactState::Done,
+                ..
+            }
+        )
+    };
     assert_eq!(client.rows.iter().filter(mark).count(), 1);
     assert!(client.say("/context").await.contains("Context Usage"));
 }

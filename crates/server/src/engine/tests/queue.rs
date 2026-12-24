@@ -57,8 +57,59 @@ async fn a_message_can_steer_the_running_turn() {
     let view = world.settled(&id).await;
     assert_eq!(wrote(&view), [("long", false), ("shorter", true)]);
     assert!(said(&view).contains(&"Noted: shorter"));
+    assert_eq!(delivered(&view)[1], ("shorter", MessageState::Read));
     assert_eq!(view.turns.len(), 1);
     assert_eq!(view.queue, []);
+}
+
+/// The user's messages and how far they got.
+fn delivered(view: &ThreadView) -> Vec<(&str, MessageState)> {
+    let texts = view.items.iter().filter_map(|item| match &item.body {
+        ItemBody::User { text, state, .. } => Some((text.as_str(), *state)),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[tokio::test]
+async fn queued_messages_change_places() {
+    let world = World::new().await;
+    let id = busy(&world).await;
+    for message in ["one", "two", "three"] {
+        world.send(&id, message).await;
+    }
+    let queue = world.view(&id).await.queue;
+    let [one, two, three] = [0, 1, 2].map(|n| queue[n].id.clone());
+    let place = async |id_: &QueuedId, before: Option<&QueuedId>| {
+        let engine = &world.app.engine;
+        let moved = engine.queue_move(&world.app, &id, id_, before.cloned());
+        moved.await?;
+        let view = world.view(&id).await;
+        Ok::<_, RpcError>(
+            queued(&view)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        place(&three, Some(&one)).await.unwrap(),
+        ["three", "one", "two"]
+    );
+    assert_eq!(
+        place(&three, Some(&three)).await.unwrap(),
+        ["three", "one", "two"]
+    );
+    assert_eq!(place(&three, None).await.unwrap(), ["one", "two", "three"]);
+    assert_eq!(
+        place(&one, Some(&three)).await.unwrap(),
+        ["two", "one", "three"]
+    );
+    let gone = place(&one, Some(&"nope".into())).await;
+    assert!(is_refused(gone, ErrorCode::Conflict));
+    let gone = place(&"nope".into(), Some(&two)).await;
+    assert!(is_refused(gone, ErrorCode::Conflict));
+    assert_eq!(queued(&world.view(&id).await), ["two", "one", "three"]);
 }
 
 #[tokio::test]
@@ -79,9 +130,13 @@ async fn a_steer_the_agent_never_read_goes_back_to_the_queue() {
     let view = world.settled(&id).await;
     assert_eq!(queued(&view), ["listen", "waiting"]);
     assert!(view.thread.queue_paused);
-    assert_eq!(wrote(&view), [("hang", false)], "shown in one place only");
-    let back = |(_, text): &(NoticeLevel, &str)| text.contains("back in the queue");
-    assert_eq!(notices(&view).into_iter().filter(back).count(), 1);
+    assert_eq!(
+        delivered(&view),
+        [
+            ("hang", MessageState::Sent),
+            ("listen", MessageState::Cancelled)
+        ]
+    );
 }
 
 #[tokio::test]
@@ -132,13 +187,13 @@ async fn queued_messages_can_be_edited_removed_and_sent_now() {
     let queue = world.view(&id).await.queue;
     let [one, two, three] = [0, 1, 2].map(|n| queue[n].id.clone());
 
-    let empty = engine.queue_edit(app, &id, &one, " ".into()).await;
+    let empty = engine.queue_edit(app, &id, &one, text(" ")).await;
     assert!(is_refused(empty, ErrorCode::Invalid));
     let long = "é".repeat(MAX_MESSAGE_CHARS + 1);
-    let long = engine.queue_edit(app, &id, &one, long).await;
+    let long = engine.queue_edit(app, &id, &one, text(&long)).await;
     assert!(is_refused(long, ErrorCode::Invalid));
     engine
-        .queue_edit(app, &id, &one, "first".into())
+        .queue_edit(app, &id, &one, text("first"))
         .await
         .unwrap();
     engine.queue_remove(app, &id, &two).await.unwrap();

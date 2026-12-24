@@ -12,6 +12,7 @@ struct DataOut<'a> {
     default_config: &'a Option<RunConfig>,
     default_workspace: &'a Option<WorkspaceKind>,
     actions: &'a [ProjectAction],
+    pinned: bool,
 }
 
 #[derive(Deserialize)]
@@ -19,6 +20,8 @@ struct DataIn {
     default_config: Option<RunConfig>,
     default_workspace: Option<WorkspaceKind>,
     actions: Vec<ProjectAction>,
+    #[serde(default)]
+    pinned: bool,
 }
 
 /// A project as stored, JSON not yet decoded.
@@ -40,6 +43,7 @@ impl ProjectRow {
             default_config: &project.default_config,
             default_workspace: &project.default_workspace,
             actions: &project.actions,
+            pinned: project.pinned,
         })?;
         Ok(Self {
             id: project.id.to_string(),
@@ -64,6 +68,7 @@ impl ProjectRow {
             default_branch: self.default_branch,
             missing: self.missing,
             position: self.position,
+            pinned: data.pinned,
             created_at: self.created_at,
             default_config: data.default_config,
             default_workspace: data.default_workspace,

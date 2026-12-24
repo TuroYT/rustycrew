@@ -85,7 +85,9 @@ fn client(machine: &mut Machine, frame: &Value, recorded: &mut HashMap<String, S
         }
         ("control_response", _) => machine.command(AgentCommand::Respond {
             request_id: frame["response"]["request_id"].as_str().unwrap().into(),
-            answer: RequestAnswer::Allow { session: false },
+            answer: RequestAnswer::Allow {
+                scope: AllowScope::Once,
+            },
         }),
         (_, "interrupt") => machine.command(AgentCommand::Interrupt),
         (_, "set_permission_mode") => machine.command(AgentCommand::Configure {
@@ -195,6 +197,7 @@ fn recorded_session_events() {
     assert!(events.contains(&AgentEvent::Context(ContextUsage {
         used: 23227,
         window: Some(400_000),
+        auto_compact_at: Some(367_000),
     })));
     let limits = events.iter().find_map(|event| match event {
         AgentEvent::Limits { limits } => Some(limits.len()),
@@ -287,7 +290,9 @@ fn result(more: Value) -> Value {
 
 fn ended(events: &[AgentEvent]) -> Option<(TurnStatus, Option<&str>)> {
     events.iter().find_map(|event| match event {
-        AgentEvent::TurnEnded { status, error, .. } => Some((*status, error.as_deref())),
+        AgentEvent::TurnEnded { status, error, .. } => {
+            Some((*status, error.as_ref().map(|error| error.message.as_str())))
+        }
         _ => None,
     })
 }
@@ -387,10 +392,13 @@ fn background_work_outlives_the_turn() {
     let agent = tool_use("a", "Agent", json!({"description": "Dig"}));
     events(&mut machine, assistant("1", None, agent));
     let launched = json!({"status": "async_launched", "agentId": "x"});
-    events(
+    let launched = events(
         &mut machine,
         tool_result("a", json!("Launched"), false, launched),
     );
+    let launched = rows(&launched);
+    let call = tool(&launched[0].1);
+    assert!(call.background && call.is_running() && call.ended_at.is_none());
     let child = tool_use("b", "Bash", json!({"command": "ls"}));
     events(&mut machine, assistant("2", Some("a"), child));
     let slow = tool_use("c", "Bash", json!({"command": "sleep"}));
@@ -407,7 +415,9 @@ fn background_work_outlives_the_turn() {
         "status": "completed", "summary": "Found it"});
     let done = events(&mut machine, done);
     let rows = rows(&done);
-    assert_eq!(tool(&rows[0].1).output, "Found it");
+    let call = tool(&rows[0].1);
+    assert_eq!(call.output, "Found it");
+    assert!(!call.background && !call.is_running() && call.ended_at.is_some());
 
     let answer = assistant("4", None, json!({"type": "text", "text": "It is done"}));
     let answer = events(&mut machine, answer);
@@ -501,14 +511,188 @@ fn session_permissions_never_reach_settings_files() {
     let input = json!({"command": "ls"});
     let hint = json!({"permission_suggestions": [rule]});
     ask(&mut machine, "Bash", input.clone(), hint.clone());
-    let once = respond(&mut machine, RequestAnswer::Allow { session: false });
+    let once = respond(
+        &mut machine,
+        RequestAnswer::Allow {
+            scope: AllowScope::Once,
+        },
+    );
     assert_eq!(once, json!({"behavior": "allow", "updatedInput": input}));
     ask(&mut machine, "Bash", input, hint);
-    let always = respond(&mut machine, RequestAnswer::Allow { session: true });
+    let always = respond(
+        &mut machine,
+        RequestAnswer::Allow {
+            scope: AllowScope::Session,
+        },
+    );
     assert_eq!(always["updatedPermissions"][0]["destination"], "session");
     // Answered already.
-    let again = respond(&mut machine, RequestAnswer::Allow { session: true });
+    let again = respond(
+        &mut machine,
+        RequestAnswer::Allow {
+            scope: AllowScope::Session,
+        },
+    );
     assert_eq!(again, Value::Null);
+}
+
+#[test]
+fn project_permissions_stay_on_this_machine() {
+    let mut machine = connected();
+    let hint = json!({"permission_suggestions": [
+        {"type": "addRules", "destination": "projectSettings", "rules": []},
+        {"type": "setMode", "mode": "acceptEdits", "destination": "session"},
+    ]});
+    ask(&mut machine, "Bash", json!({"command": "ls"}), hint);
+    let scope = AllowScope::Project;
+    let answer = respond(&mut machine, RequestAnswer::Allow { scope });
+    let kept = &answer["updatedPermissions"];
+    assert_eq!(kept[0]["destination"], "localSettings");
+    assert_eq!(kept[1]["destination"], "session", "a mode is not a rule");
+}
+
+#[test]
+fn only_rules_can_be_kept_for_the_project() {
+    for (kind, expected) in [
+        ("addRules", true),
+        ("addDirectories", true),
+        ("setMode", false),
+    ] {
+        let hint = json!({"permission_suggestions": [{"type": kind}]});
+        let events = ask(&mut connected(), "Bash", json!({"command": "ls"}), hint);
+        assert!(
+            matches!(&events[0], AgentEvent::Request { body: RequestBody::Approval {
+                can_allow_project, .. }, .. } if *can_allow_project == expected),
+            "{kind}"
+        );
+    }
+}
+
+fn status(more: Value) -> Value {
+    let mut frame = json!({"type": "system", "subtype": "status", "status": null});
+    for (key, value) in more.as_object().unwrap() {
+        frame[key] = value.clone();
+    }
+    frame
+}
+
+/// The state and counts of the last body of each compaction row.
+fn compactions(events: &[AgentEvent]) -> Vec<(CompactState, Option<u64>, Option<String>)> {
+    let bodies = rows(events).into_iter().filter_map(|(_, body)| match body {
+        ItemBody::Compacted {
+            state,
+            after,
+            reason,
+            ..
+        } => Some((state, after, reason)),
+        _ => None,
+    });
+    bodies.collect()
+}
+
+#[test]
+fn a_compaction_is_one_row_whatever_the_order_of_its_frames() {
+    let start = status(json!({"status": "compacting"}));
+    let success = status(json!({"compact_result": "success"}));
+    let counts = json!({"type": "system", "subtype": "compact_boundary",
+        "compact_metadata": {"trigger": "auto", "pre_tokens": 90, "post_tokens": 12}});
+    let done = (CompactState::Done, Some(12), None);
+    for frames in [
+        vec![&start, &counts, &success],
+        vec![&start, &start, &success, &counts],
+        vec![&counts],
+    ] {
+        let mut machine = connected();
+        prompt(&mut machine, "hi");
+        let mut seen = Vec::new();
+        for frame in frames {
+            seen.extend(events(&mut machine, frame.clone()));
+        }
+        seen.extend(events(&mut machine, result(json!({}))));
+        assert_eq!(compactions(&seen), std::slice::from_ref(&done));
+    }
+}
+
+#[test]
+fn a_compaction_that_fails_or_is_stopped_says_so() {
+    let start = status(json!({"status": "compacting"}));
+    let failed = status(json!({"compact_result": "failed", "compact_error": "too long"}));
+
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let mut seen = events(&mut machine, start.clone());
+    assert_eq!(compactions(&seen)[0].0, CompactState::Running);
+    seen.extend(events(&mut machine, failed.clone()));
+    seen.extend(events(&mut machine, result(json!({}))));
+    let reason = Some("too long".to_owned());
+    assert_eq!(compactions(&seen), [(CompactState::Failed, None, reason)]);
+
+    for stopped in [Some(failed), None] {
+        let mut machine = connected();
+        prompt(&mut machine, "hi");
+        let mut seen = events(&mut machine, start.clone());
+        machine.command(AgentCommand::Interrupt);
+        machine.take();
+        if let Some(frame) = stopped {
+            seen.extend(events(&mut machine, frame));
+        }
+        seen.extend(events(&mut machine, result(json!({}))));
+        assert_eq!(compactions(&seen), [(CompactState::Stopped, None, None)]);
+    }
+}
+
+#[test]
+fn a_subagent_shows_its_title_model_and_progress() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let agent = tool_use(
+        "a",
+        "Agent",
+        json!({"description": "Dig", "prompt": "Look"}),
+    );
+    let mut seen = events(&mut machine, assistant("1", None, agent));
+    let child = tool_use("b", "Bash", json!({"command": "ls"}));
+    seen.extend(events(&mut machine, assistant("2", Some("a"), child)));
+    let progress = json!({"type": "system", "subtype": "task_progress", "tool_use_id": "a",
+        "description": "Reading src", "usage": {"total_tokens": 7}});
+    seen.extend(events(&mut machine, progress.clone()));
+    assert_eq!(events(&mut machine, progress), [], "nothing new");
+    let shown = tool(&rows(&seen)[0].1).agent.clone();
+    let mut expected = SubagentInfo {
+        title: "Dig".into(),
+        model: Some("m".into()),
+        tokens: Some(7),
+        progress: Some("Reading src".into()),
+    };
+    assert_eq!(shown.as_ref(), Some(&expected));
+
+    let report = json!({"status": "completed", "totalTokens": 9});
+    let end = events(&mut machine, tool_result("a", json!("ok"), false, report));
+    expected.tokens = Some(9);
+    expected.progress = None;
+    assert_eq!(tool(&rows(&end)[0].1).agent.as_ref(), Some(&expected));
+}
+
+#[test]
+fn failures_have_a_class() {
+    for (error, class) in [
+        ("authentication_failed", FailureClass::Auth),
+        ("rate_limit", FailureClass::UsageLimit),
+        ("overloaded", FailureClass::Network),
+        ("something_new", FailureClass::Other),
+    ] {
+        let mut machine = connected();
+        prompt(&mut machine, "hi");
+        let message = json!({"id": "m", "model": "<synthetic>", "content": []});
+        let frame = json!({"type": "assistant", "error": error, "message": message});
+        events(&mut machine, frame);
+        let end = events(&mut machine, result(json!({"is_error": true})));
+        assert!(
+            end.iter().any(|event| matches!(event,
+                AgentEvent::TurnEnded { error: Some(failure), .. } if failure.class == class)),
+            "{error}: {end:?}"
+        );
+    }
 }
 
 #[test]

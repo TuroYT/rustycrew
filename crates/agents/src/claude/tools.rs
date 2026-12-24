@@ -318,6 +318,20 @@ pub(super) fn report(result: &Value) -> Option<String> {
     (!report.is_empty()).then_some(report)
 }
 
+pub(super) fn subagent(input: &Value) -> SubagentInfo {
+    let text = |key: &str| {
+        let text = input[key].as_str().map(str::trim);
+        text.filter(|text| !text.is_empty()).map(str::to_owned)
+    };
+    SubagentInfo {
+        title: text("description")
+            .or_else(|| text("subagent_type"))
+            .unwrap_or_else(|| "Subagent".to_owned()),
+        model: text("model"),
+        ..SubagentInfo::default()
+    }
+}
+
 /// A finished call whose work goes on in the background.
 pub(super) fn in_background(result: &Value) -> bool {
     matches!(

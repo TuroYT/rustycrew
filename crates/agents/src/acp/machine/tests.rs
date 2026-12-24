@@ -135,7 +135,9 @@ fn turn_end(events: &[AgentEvent]) -> (TurnStatus, Option<String>) {
     events
         .iter()
         .find_map(|event| match event {
-            AgentEvent::TurnEnded { status, error, .. } => Some((*status, error.clone())),
+            AgentEvent::TurnEnded { status, error, .. } => {
+                Some((*status, error.as_ref().map(|error| error.message.clone())))
+            }
             _ => None,
         })
         .expect("a turn ended")
@@ -205,9 +207,7 @@ fn a_session_the_agent_does_not_name_is_a_failure() {
     rig.reply(&id, json!({}));
     assert_eq!(
         rig.machine.failure(),
-        Some(&Failure::Other(
-            "agent did not say which session it opened".to_owned()
-        ))
+        Some(&Failure::from("agent did not say which session it opened"))
     );
 }
 
@@ -220,7 +220,7 @@ fn a_start_that_takes_too_long_fails_in_words() {
     assert!(rig.machine.failure().is_none(), "not yet");
     rig.machine.start_by = Some(Instant::now() - Duration::from_secs(1));
     rig.machine.expire();
-    let Some(Failure::Other(text)) = rig.machine.failure() else {
+    let Some(Failure { message: text, .. }) = rig.machine.failure() else {
         panic!("{:?}", rig.machine.failure());
     };
     assert!(text.contains("did not start within 60 seconds"), "{text}");
@@ -384,7 +384,7 @@ fn an_agent_that_does_not_stop_in_time_fails_the_session_and_the_turn_ends_inter
     );
     rig.machine.turn.as_mut().unwrap().cancel_by = Some(Instant::now() - Duration::from_secs(1));
     rig.machine.expire();
-    let Some(Failure::Other(text)) = rig.machine.failure().cloned() else {
+    let Some(Failure { message: text, .. }) = rig.machine.failure().cloned() else {
         panic!("a failure");
     };
     assert!(text.contains("did not stop when asked"), "{text}");
@@ -773,11 +773,13 @@ fn the_context_gauge_is_told_when_it_changes() {
         [
             AgentEvent::Context(ContextUsage {
                 used: 10,
-                window: Some(200)
+                window: Some(200),
+                auto_compact_at: None,
             }),
             AgentEvent::Context(ContextUsage {
                 used: 11,
-                window: None
+                window: None,
+                auto_compact_at: None,
             }),
         ]
     );
@@ -860,7 +862,9 @@ mod permissions {
         );
         rig.machine.command(AgentCommand::Respond {
             request_id: id.clone(),
-            answer: RequestAnswer::Allow { session: true },
+            answer: RequestAnswer::Allow {
+                scope: AllowScope::Session,
+            },
         });
         let answer = rig.answer_to(5).expect("an answer");
         assert_eq!(
@@ -870,7 +874,9 @@ mod permissions {
         // A second answer to the same request is not sent again.
         rig.machine.command(AgentCommand::Respond {
             request_id: id.clone(),
-            answer: RequestAnswer::Allow { session: false },
+            answer: RequestAnswer::Allow {
+                scope: AllowScope::Once,
+            },
         });
         assert!(rig.sent().is_empty());
     }
@@ -890,7 +896,9 @@ mod permissions {
         });
         rig.machine.command(AgentCommand::Respond {
             request_id: asked[0].0.clone(),
-            answer: RequestAnswer::Allow { session: false },
+            answer: RequestAnswer::Allow {
+                scope: AllowScope::Once,
+            },
         });
         let sent = rig.sent();
         let option = |id: i64| {
@@ -903,7 +911,9 @@ mod permissions {
         assert_eq!(requests(&rig.events()).len(), 1);
         rig.machine.command(AgentCommand::Respond {
             request_id: "ask:3".to_owned(),
-            answer: RequestAnswer::Allow { session: false },
+            answer: RequestAnswer::Allow {
+                scope: AllowScope::Once,
+            },
         });
         assert_eq!(rig.sent()[0]["id"], "perm-1");
     }
@@ -1032,7 +1042,9 @@ mod permissions {
         assert!(!can_allow_session);
         rig.machine.command(AgentCommand::Respond {
             request_id: asked[0].0.clone(),
-            answer: RequestAnswer::Allow { session: false },
+            answer: RequestAnswer::Allow {
+                scope: AllowScope::Once,
+            },
         });
         assert_eq!(
             rig.answer_to(2).unwrap()["result"]["outcome"],
@@ -1246,7 +1258,7 @@ mod opening {
         rig.reply(&id, json!({ "protocolVersion": 1, "authMethods": auth }));
         let id = rig.request("session/new")["id"].clone();
         rig.fail(&id, -32000, "Key is missing.");
-        let Some(Failure::SignedOut(hint)) = rig.machine.failure() else {
+        let Some(Failure { message: hint, .. }) = rig.machine.failure() else {
             panic!("{:?}", rig.machine.failure());
         };
         assert!(
@@ -1262,7 +1274,7 @@ mod opening {
         rig.machine.connect();
         let id = rig.request("initialize")["id"].clone();
         rig.fail(&id, -32603, &"é".repeat(LONG));
-        let Some(Failure::Other(text)) = rig.machine.failure() else {
+        let Some(Failure { message: text, .. }) = rig.machine.failure() else {
             panic!("a failure");
         };
         assert!(

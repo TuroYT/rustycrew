@@ -44,6 +44,10 @@ pub fn capabilities() -> Capabilities {
             PermissionMode::Auto,
             PermissionMode::FullAccess,
         ],
+        disabled_modes: vec![DisabledMode {
+            mode: PermissionMode::AcceptEdits,
+            reason: "Codex cannot accept edits and still ask before other actions.".to_owned(),
+        }],
     }
 }
 

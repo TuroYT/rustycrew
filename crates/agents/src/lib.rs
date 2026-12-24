@@ -7,6 +7,7 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+mod efforts;
 pub mod probe;
 mod process;
 pub mod rpc;
@@ -123,7 +124,7 @@ pub enum AgentEvent {
     TurnStarted,
     TurnEnded {
         status: TurnStatus,
-        error: Option<String>,
+        error: Option<Failure>,
         usage: Option<TokenUsage>,
         model: Option<String>,
     },
@@ -131,6 +132,35 @@ pub enum AgentEvent {
     Exited {
         error: Option<String>,
     },
+}
+
+/// Why a turn failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// For the user, as is.
+    pub message: String,
+    pub class: FailureClass,
+}
+
+impl Failure {
+    pub fn new(class: FailureClass, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            class,
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::new(FailureClass::Other, message)
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
 }
 
 /// A live agent process. Dropping it kills the process and its children.

@@ -5,7 +5,7 @@
 //! in an empty folder, asks what it can say about itself, and ends the process.
 
 use crate::{
-    AgentError, Launch, acp,
+    AgentError, Launch, acp, efforts,
     process::{Output, Process},
     rpc::{CallError, Incoming, Peer, RpcError},
 };
@@ -242,7 +242,7 @@ fn claude_models(list: &Value) -> Vec<ModelInfo> {
             Some(ModelInfo {
                 name: text(&model["displayName"]).unwrap_or_else(|| id.clone()),
                 description: text(&model["description"]),
-                efforts: strings(&model["supportedEffortLevels"]),
+                efforts: efforts::read(&model["supportedEffortLevels"], &Value::Null),
                 context_window: None,
                 id,
             })
@@ -348,40 +348,16 @@ fn codex_model(model: &Value) -> Option<ModelInfo> {
         return None;
     }
     let id = text(&model["model"]).or_else(|| text(&model["id"]))?;
-    let mut efforts: Vec<String> = model["supportedReasoningEfforts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|effort| text(&effort["reasoningEffort"]).or_else(|| text(effort)))
-        .collect();
-    efforts.sort_by_key(|effort| effort_rank(effort));
-    efforts.dedup();
     Some(ModelInfo {
         name: text(&model["displayName"]).unwrap_or_else(|| id.clone()),
         description: text(&model["description"]),
-        efforts,
+        efforts: efforts::read(
+            &model["supportedReasoningEfforts"],
+            &model["defaultReasoningEffort"],
+        ),
         context_window: None,
         id,
     })
-}
-
-/// Weakest first. Levels not known here come last, in the order given.
-fn effort_rank(effort: &str) -> usize {
-    const ORDER: [&str; 9] = [
-        "none",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-        "ultra",
-        "persistent",
-    ];
-    ORDER
-        .iter()
-        .position(|known| *known == effort)
-        .unwrap_or(ORDER.len())
 }
 
 /// `codex_cli_rs/0.46.0 (Linux 6.1; x86_64) terminal` is the version after the slash.
@@ -396,15 +372,6 @@ fn text(value: &Value) -> Option<String> {
         .as_str()
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
-}
-
-fn strings(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(text)
-        .collect()
 }
 
 #[cfg(test)]
@@ -424,7 +391,7 @@ mod tests {
         let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids, ["small", "big"]);
         assert_eq!(models[0].name, "small");
-        assert_eq!(models[1].efforts, ["low", "high"]);
+        assert_eq!(efforts::ids(&models[1].efforts), ["low", "high"]);
         assert_eq!(claude_default(&list).as_deref(), Some("big"));
         assert_eq!(claude_default(&json!([])), None);
         assert_eq!(claude_default(&json!([{ "value": "default" }])), None);
@@ -473,7 +440,10 @@ mod tests {
             ],
         });
         let info = codex_model(&model).unwrap();
-        assert_eq!(info.efforts, ["low", "medium", "xhigh", "weird"]);
+        assert_eq!(
+            efforts::ids(&info.efforts),
+            ["low", "medium", "xhigh", "weird"]
+        );
         assert!(codex_model(&json!({ "model": "m", "hidden": true })).is_none());
         assert!(codex_model(&json!({ "displayName": "no id" })).is_none());
         assert_eq!(

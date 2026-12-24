@@ -110,6 +110,7 @@ pub(super) fn limits(info: &Value, now: Millis) -> Vec<LimitWindow> {
                 .as_i64()
                 .map(|seconds| seconds.saturating_mul(1000)),
             updated_at: now,
+            window_ms: None,
         })
     };
     if let Some(windows) = info["unifiedWindows"].as_object() {

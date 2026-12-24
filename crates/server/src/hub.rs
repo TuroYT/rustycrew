@@ -25,12 +25,16 @@ pub struct ClientId(pub u64);
 #[derive(Clone, Default)]
 pub struct Hub {
     state: Arc<Mutex<State>>,
+    /// Git operations that run now. Kept here because they are reported to every client.
+    pub operations: crate::api::operations::Operations,
 }
 
 #[derive(Default)]
 struct State {
     last_client: u64,
     clients: HashMap<ClientId, Client>,
+    /// Clients whose browser runs on the server's own machine.
+    local: HashSet<ClientId>,
     threads: HashMap<ThreadId, Slot>,
     /// Highest sequence number used by any thread whose stream was released.
     seq_floor: u64,
@@ -116,6 +120,25 @@ impl Hub {
         Some(frames.max_capacity() - frames.capacity())
     }
 
+    /// The client's browser runs on the machine of the server.
+    pub fn mark_local(&self, client: ClientId) {
+        let mut state = self.state();
+        if state.clients.contains_key(&client) {
+            state.local.insert(client);
+        }
+    }
+
+    pub fn is_local(&self, client: ClientId) -> bool {
+        self.state().local.contains(&client)
+    }
+
+    /// Any frame, to every client.
+    pub fn broadcast(&self, frame: ServerFrame) {
+        for client in self.state().clients.values_mut() {
+            client.push(frame.clone());
+        }
+    }
+
     /// To every client.
     pub fn shell(&self, change: ShellChange) {
         for client in self.state().clients.values_mut() {
@@ -188,6 +211,7 @@ impl State {
     }
 
     fn disconnect(&mut self, client: ClientId) {
+        self.local.remove(&client);
         let Some(gone) = self.clients.remove(&client) else {
             return;
         };
@@ -285,14 +309,8 @@ impl Gate {
     /// Does nothing when the item is not live or its body has no text to grow.
     pub fn live_append(&mut self, id: &ItemId, text: &str) {
         let item = self.stream.live.iter_mut().find(|item| item.id == *id);
-        match item.map(|item| &mut item.body) {
-            Some(
-                ItemBody::Assistant { text: body, .. } | ItemBody::Reasoning { text: body, .. },
-            ) => {
-                body.push_str(text);
-            }
-            Some(ItemBody::Tool(tool)) => tool.output.push_str(text),
-            _ => {}
+        if let Some(shown) = item.and_then(|item| item.body.text_mut()) {
+            shown.push_str(text);
         }
     }
 
@@ -313,6 +331,7 @@ mod tests {
             parent_id: None,
             ordinal,
             created_at: 0,
+            ended_at: None,
             body: ItemBody::Assistant {
                 text: text.into(),
                 streaming: true,
