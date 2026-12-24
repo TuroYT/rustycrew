@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -299,6 +299,11 @@ ALTER TABLE threads DROP COLUMN unread;
 /// A pairing code goes with the device that made it, NULL for this machine itself.
 const V3: &str = r#"
 ALTER TABLE pairings ADD COLUMN created_by TEXT REFERENCES devices (id) ON DELETE CASCADE;
+"#;
+
+/// The thread whose agent made a schedule and the mode it had, NULL for a person's.
+const V4: &str = r#"
+ALTER TABLE schedules ADD COLUMN maker TEXT;
 "#;
 
 /// Brings the database to the last version of `steps`.

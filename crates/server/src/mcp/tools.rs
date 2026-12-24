@@ -210,7 +210,7 @@ pub fn all() -> Vec<Value> {
         tool(
             "schedule_delete",
             "Delete a schedule",
-            "Deletes a schedule. Threads it started stay.",
+            "Deletes a schedule made by this thread or by a thread it started. The threads it ran in stay.",
             object(json!({"schedule_id": {"type": "string"}}), &["schedule_id"]),
             false,
         ),

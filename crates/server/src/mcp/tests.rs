@@ -986,6 +986,31 @@ async fn schedules_are_made_listed_and_deleted_inside_the_callers_rights() {
     );
 
     let id = made["schedule_id"].as_str().unwrap();
+    // Neither a stranger nor the agent itself deletes what somebody else made.
+    let stranger = caller(&world, PermissionMode::FullAccess).await;
+    let text = tool_error(
+        &world,
+        &stranger,
+        "schedule_delete",
+        json!({ "schedule_id": id }),
+    )
+    .await;
+    assert!(text.contains("only delete"), "{text}");
+    let once_id = ScheduleId::new(once["schedule_id"].as_str().unwrap());
+    let all = world.app.store.schedules().await.unwrap();
+    let mut adopted = all.into_iter().find(|s| s.id == once_id).unwrap().spec;
+    adopted.name = "Mine now".into();
+    crate::scheduler::save(&world.app, Some(once_id.clone()), adopted)
+        .await
+        .unwrap();
+    let text = tool_error(
+        &world,
+        &me,
+        "schedule_delete",
+        json!({ "schedule_id": once_id }),
+    )
+    .await;
+    assert!(text.contains("only delete"), "{text}");
     assert_eq!(
         tool(&world, &me, "schedule_delete", json!({ "schedule_id": id })).await["deleted"],
         true

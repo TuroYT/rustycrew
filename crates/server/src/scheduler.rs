@@ -16,6 +16,7 @@ pub use next::{MAX_EVERY_MINUTES, check as check_recurrence, next_run};
 use crate::{Shared, engine::Reply};
 use run::Trigger;
 use rustycrew_proto::*;
+use rustycrew_store::ScheduleMaker;
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -35,6 +36,19 @@ pub fn start(app: &Shared) {
 pub async fn save(app: &Shared, id: Option<ScheduleId>, spec: ScheduleSpec) -> Reply<Schedule> {
     let zone = jiff::tz::TimeZone::system();
     let saved = run::save(app, id, spec, crate::util::now(), &zone).await?;
+    WAKE.notify_one();
+    Ok(saved)
+}
+
+/// A new schedule asked for by the agent of `maker`. It never sends to a thread that has
+/// more rights than that agent had.
+pub async fn save_for_agent(
+    app: &Shared,
+    maker: ScheduleMaker,
+    spec: ScheduleSpec,
+) -> Reply<Schedule> {
+    let zone = jiff::tz::TimeZone::system();
+    let saved = run::save_by(app, None, spec, Some(maker), crate::util::now(), &zone).await?;
     WAKE.notify_one();
     Ok(saved)
 }

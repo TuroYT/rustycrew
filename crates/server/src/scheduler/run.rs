@@ -4,11 +4,12 @@ use super::next::{check, next_run};
 use crate::{
     Shared,
     engine::{NewThread, Reply},
+    mcp::rules::rank,
     util::{first_chars, new_id},
 };
 use jiff::tz::TimeZone;
 use rustycrew_proto::{rpc::Delivery, *};
-use rustycrew_store::Store;
+use rustycrew_store::{ScheduleMaker, Store};
 use std::sync::{Mutex, PoisonError};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -114,10 +115,22 @@ async fn announce<H: Host>(host: &H) -> Reply<()> {
     Ok(())
 }
 
+/// Saves what a person wrote.
 pub(crate) async fn save<H: Host>(
     host: &H,
     id: Option<ScheduleId>,
+    spec: ScheduleSpec,
+    now: Millis,
+    zone: &TimeZone,
+) -> Reply<Schedule> {
+    save_by(host, id, spec, None, now, zone).await
+}
+
+pub(crate) async fn save_by<H: Host>(
+    host: &H,
+    id: Option<ScheduleId>,
     mut spec: ScheduleSpec,
+    maker: Option<ScheduleMaker>,
     now: Millis,
     zone: &TimeZone,
 ) -> Reply<Schedule> {
@@ -157,8 +170,26 @@ pub(crate) async fn save<H: Host>(
             .unwrap_or_default(),
         spec,
     };
-    put(host, &schedule).await?;
+    // Switching a schedule on or off says nothing about what is in it. Any other save by a
+    // person makes it theirs.
+    if existing.is_some_and(|old| only_switched(&old.spec, &schedule.spec)) {
+        put(host, &schedule).await?;
+        return Ok(schedule);
+    }
+    host.store()
+        .schedule_save_by(&schedule, maker.as_ref())
+        .await
+        .map_err(failure)?;
+    announce(host).await?;
     Ok(schedule)
+}
+
+fn only_switched(old: &ScheduleSpec, new: &ScheduleSpec) -> bool {
+    let same = ScheduleSpec {
+        enabled: new.enabled,
+        ..old.clone()
+    };
+    old.enabled != new.enabled && same == *new
 }
 
 fn normalize(spec: &mut ScheduleSpec) -> Reply<()> {
@@ -400,6 +431,27 @@ async fn previous_run_working<H: Host>(host: &H, schedule: &Schedule) -> Reply<b
     Ok(found.is_some_and(|thread| thread.status.is_busy()))
 }
 
+/// The agent that made a schedule could message this thread then. It must not reach it
+/// once the thread may do more than that agent could. Its own thread always stays its own.
+async fn check_rights<H: Host>(host: &H, id: &ScheduleId, target: &ThreadId) -> Reply<()> {
+    let maker = host.store().schedule_maker(id).await.map_err(failure)?;
+    let Some(maker) = maker.filter(|maker| maker.thread_id != *target) else {
+        return Ok(());
+    };
+    let thread = host.store().thread(target).await.map_err(failure)?;
+    match thread.map(|thread| thread.config.mode) {
+        Some(mode) if rank(mode) > rank(maker.mode) => Err(RpcError::new(
+            ErrorCode::Conflict,
+            format!(
+                "An agent made this schedule while it worked in the mode “{}”, and this thread now works in “{}”. Read the prompt, then save the schedule to send it anyway.",
+                maker.mode.label(),
+                mode.label()
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
 async fn start<H: Host>(host: &H, schedule: &Schedule, due_at: Millis) -> Reply<ThreadId> {
     let message = MessageInput {
         text: schedule.spec.prompt.clone(),
@@ -427,6 +479,7 @@ async fn start<H: Host>(host: &H, schedule: &Schedule, due_at: Millis) -> Reply<
         }
         ScheduleTarget::Thread { thread_id } => {
             check_target(host, &schedule.spec.target).await?;
+            check_rights(host, &schedule.id, thread_id).await?;
             // The same run sends the same key, so a retry never sends twice.
             let key = format!("schedule:{}:{due_at}", schedule.id);
             host.send(thread_id, &key, message).await?;

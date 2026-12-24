@@ -2,6 +2,7 @@ mod common;
 
 use common::*;
 use rustycrew_proto::*;
+use rustycrew_store::ScheduleMaker;
 use std::collections::BTreeMap;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -359,6 +360,28 @@ async fn schedules_keep_creation_order_across_edits() {
     s.schedule_delete(&"b".into()).await.unwrap();
     s.schedule_delete(&"b".into()).await.unwrap();
     assert_eq!(s.schedules().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_schedule_keeps_its_maker_until_somebody_else_saves_it() {
+    let fx = fixture();
+    let s = &fx.store;
+    let maker = ScheduleMaker {
+        thread_id: "t".into(),
+        mode: PermissionMode::AcceptEdits,
+    };
+    let id = "a".into();
+    assert_eq!(s.schedule_maker(&id).await.unwrap(), None);
+    s.schedule_save_by(&schedule("a", "one"), Some(&maker))
+        .await
+        .unwrap();
+    s.schedule_save(&schedule("a", "two")).await.unwrap();
+    assert_eq!(s.schedule_maker(&id).await.unwrap(), Some(maker));
+    s.schedule_save_by(&schedule("a", "three"), None)
+        .await
+        .unwrap();
+    assert_eq!(s.schedule_maker(&id).await.unwrap(), None);
+    assert_eq!(s.schedules().await.unwrap()[0].spec.name, "three");
 }
 
 #[tokio::test]

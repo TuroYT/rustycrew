@@ -3,7 +3,15 @@
 use crate::Result;
 use crate::codec::{from_json, to_json};
 use rusqlite::{Connection, OptionalExtension, params};
-use rustycrew_proto::{Schedule, ScheduleId, Settings};
+use rustycrew_proto::{PermissionMode, Schedule, ScheduleId, Settings, ThreadId};
+use serde::{Deserialize, Serialize};
+
+/// The thread whose agent made a schedule, with the mode it worked in at that time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleMaker {
+    pub thread_id: ThreadId,
+    pub mode: PermissionMode,
+}
 
 const SETTINGS_KEY: &str = "settings";
 
@@ -45,6 +53,26 @@ pub(crate) fn schedule_save(conn: &Connection, schedule: &Schedule) -> Result<()
          ON CONFLICT (id) DO UPDATE SET data = excluded.data",
     )?
     .execute(params![schedule.id.as_str(), to_json(schedule)?])?;
+    Ok(())
+}
+
+/// The agent that made a schedule, nothing for one that a person saved.
+pub(crate) fn schedule_maker(conn: &Connection, id: &ScheduleId) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached("SELECT maker FROM schedules WHERE id = ?1")?
+        .query_row([id.as_str()], |row| row.get(0))
+        .optional()?
+        .flatten())
+}
+
+pub(crate) fn schedule_set_maker(
+    conn: &Connection,
+    id: &ScheduleId,
+    maker: Option<&ScheduleMaker>,
+) -> Result<()> {
+    let maker = maker.map(to_json).transpose()?;
+    conn.prepare_cached("UPDATE schedules SET maker = ?2 WHERE id = ?1")?
+        .execute(params![id.as_str(), maker])?;
     Ok(())
 }
 

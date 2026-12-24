@@ -15,7 +15,7 @@ mod args;
 mod delegate;
 #[cfg(test)]
 mod fixtures;
-mod rules;
+pub(crate) mod rules;
 mod schedules;
 mod threads;
 mod tools;

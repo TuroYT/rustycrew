@@ -2,7 +2,7 @@ use super::run::{self, Host, Trigger};
 use crate::engine::{NewThread, Reply};
 use jiff::tz::TimeZone;
 use rustycrew_proto::*;
-use rustycrew_store::Store;
+use rustycrew_store::{ScheduleMaker, Store};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -611,6 +611,67 @@ async fn schedules_of_a_removed_project_or_thread_are_switched_off_with_a_reason
     let after = stored(&host, &project.id).await;
     assert!(!after.spec.enabled);
     assert!(after.last_error.unwrap().contains("project"));
+}
+
+async fn set_mode(host: &Arc<Fake>, id: &str, mode: PermissionMode) {
+    let mut thread = host.store.thread(&id.into()).await.unwrap().unwrap();
+    thread.config.mode = mode;
+    host.store.thread_save(&thread).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agents_schedule_never_reaches_a_thread_with_more_rights() {
+    let host = fake().await;
+    let mut to_thread = spec(every(5));
+    to_thread.target = ScheduleTarget::Thread {
+        thread_id: "t".into(),
+    };
+    let by = |thread: &str| {
+        Some(ScheduleMaker {
+            thread_id: thread.into(),
+            mode: PermissionMode::AcceptEdits,
+        })
+    };
+    let zone = TimeZone::UTC;
+    let made = run::save_by(&host, None, to_thread.clone(), by("maker"), NOW, &zone)
+        .await
+        .unwrap();
+    let own = run::save_by(&host, None, to_thread.clone(), by("t"), NOW, &zone)
+        .await
+        .unwrap();
+    let fire = async |id: &ScheduleId, now| run::fire(&host, id, Trigger::Manual, now, &zone).await;
+    let sent = || host.sent.lock().unwrap().len();
+
+    set_mode(&host, "t", PermissionMode::AcceptEdits).await;
+    fire(&made.id, NOW + 1).await.unwrap();
+    assert_eq!(sent(), 1);
+
+    set_mode(&host, "t", PermissionMode::FullAccess).await;
+    let error = fire(&made.id, NOW + 2).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(sent(), 1);
+    let kept = stored(&host, &made.id).await;
+    assert_eq!(kept.last_error.as_deref(), Some(error.message.as_str()));
+    // A thread's own schedule follows the thread.
+    fire(&own.id, NOW + 3).await.unwrap();
+    assert_eq!(sent(), 2);
+
+    // Switching it off and on again approves nothing, saving the form does.
+    for enabled in [false, true] {
+        let switched = ScheduleSpec {
+            enabled,
+            ..to_thread.clone()
+        };
+        run::save(&host, Some(made.id.clone()), switched, NOW, &zone)
+            .await
+            .unwrap();
+        fire(&made.id, NOW + 4).await.unwrap_err();
+    }
+    run::save(&host, Some(made.id.clone()), to_thread, NOW, &zone)
+        .await
+        .unwrap();
+    fire(&made.id, NOW + 5).await.unwrap();
+    assert_eq!(sent(), 3);
 }
 
 #[tokio::test]

@@ -9,6 +9,7 @@ use super::{
 use crate::util::internal;
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use rustycrew_proto::*;
+use rustycrew_store::ScheduleMaker;
 use serde_json::{Value, json};
 
 pub async fn create(ctx: &Ctx, args: &Args) -> ToolResult {
@@ -47,7 +48,11 @@ pub async fn create(ctx: &Ctx, args: &Args) -> ToolResult {
         enabled: args.flag("enabled")?.unwrap_or(true),
         time_zone: None,
     };
-    let saved = crate::scheduler::save(app, None, spec).await?;
+    let maker = ScheduleMaker {
+        thread_id: ctx.me.id.clone(),
+        mode: ctx.me.config.mode,
+    };
+    let saved = crate::scheduler::save_for_agent(app, maker, spec).await?;
     Ok(describe(&saved))
 }
 
@@ -59,6 +64,25 @@ pub async fn list(ctx: &Ctx) -> ToolResult {
 
 pub async fn delete(ctx: &Ctx, args: &Args) -> ToolResult {
     let id = ScheduleId::new(args.required_text("schedule_id")?);
+    let store = &ctx.app.store;
+    let all = store.schedules().await.map_err(internal)?;
+    if !all.iter().any(|schedule| schedule.id == id) {
+        return Err(ToolError::new("This schedule does not exist."));
+    }
+    let maker = store.schedule_maker(&id).await.map_err(internal)?;
+    let own = match maker.map(|maker| maker.thread_id) {
+        Some(thread) if thread == ctx.me.id => true,
+        Some(thread) => {
+            let made_by = store.thread(&thread).await.map_err(internal)?;
+            made_by.is_some_and(|thread| rules::is_child_of(&thread, &ctx.me.id))
+        }
+        None => false,
+    };
+    if !own {
+        return Err(ToolError::new(
+            "You can only delete the schedules that you or the threads you started made. Ask the user to delete this one.",
+        ));
+    }
     crate::scheduler::delete(&ctx.app, &id).await?;
     Ok(json!({ "schedule_id": id, "deleted": true }))
 }

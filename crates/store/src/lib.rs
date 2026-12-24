@@ -33,6 +33,8 @@ use rustycrew_proto::*;
 use std::path::Path;
 use std::sync::Arc;
 
+pub use settings::ScheduleMaker;
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("database error: {0}")]
@@ -302,6 +304,29 @@ impl Store {
         self.db
             .run(move |c| settings::schedule_save(c, &schedule))
             .await
+    }
+    /// Saves a schedule together with who made it: an agent, or a person (`None`).
+    /// [`Store::schedule_save`] leaves the maker as it is.
+    pub async fn schedule_save_by(
+        &self,
+        schedule: &Schedule,
+        maker: Option<&ScheduleMaker>,
+    ) -> Result<()> {
+        let (schedule, maker) = (schedule.clone(), maker.cloned());
+        self.db
+            .run(move |c| {
+                settings::schedule_save(c, &schedule)?;
+                settings::schedule_set_maker(c, &schedule.id, maker.as_ref())
+            })
+            .await
+    }
+    pub async fn schedule_maker(&self, id: &ScheduleId) -> Result<Option<ScheduleMaker>> {
+        let id = id.clone();
+        let stored = self
+            .db
+            .run(move |c| settings::schedule_maker(c, &id))
+            .await?;
+        stored.map(|json| codec::from_json(&json)).transpose()
     }
     pub async fn schedule_delete(&self, id: &ScheduleId) -> Result<()> {
         let id = id.clone();
