@@ -367,6 +367,8 @@ fn split<'a>(bytes: &mut &'a [u8], at: usize) -> &'a [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn pushed(assembler: &mut Assembler, mut bytes: &[u8]) -> Result<Vec<Vec<u8>>, BadLength> {
         let mut messages = Vec::new();

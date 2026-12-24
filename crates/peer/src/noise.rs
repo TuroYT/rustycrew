@@ -352,6 +352,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[derive(Clone, Default)]
     struct Spy(Arc<Mutex<Vec<u8>>>);
