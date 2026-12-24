@@ -1,12 +1,12 @@
 //! Settings: general.
 
-use super::controls::{Group, SettingField, SwitchSetting};
+use super::controls::{Block, ChoiceRow, Pref, Row, Server, SwitchRow, TextRow, choices};
+use super::index;
 use crate::app::use_app;
 use crate::notify;
-use crate::ui::Switch;
+use crate::prefs::{ProjectOrder, TimeFormat};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::Settings;
 
 /// What the browser lets this page do about notifications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,35 +66,51 @@ fn permission_now() -> Permission {
     Permission::from_browser(supported, secure, state)
 }
 
-/// Notifications, what agents may use, and the shell of the terminals.
+/// Notifications, the sidebar, confirmations, display, and what agents and terminals use.
 #[component]
 pub fn General() -> impl IntoView {
-    let app = use_app();
     view! {
-        <Notifications/>
-        <Group title="Agents and terminals">
-            <SwitchSetting
-                label="Give agents the RustyCrew tools"
-                hint="Lets an agent list threads, hand work to another thread and schedule prompts."
-                checked=Signal::derive(move || app.shell.settings.with(|s| s.agent_tools))
-                change=|settings: &mut Settings, on| settings.agent_tools = on
+        <Block title="Notifications">
+            <ThreadNotifications/>
+            <SwitchRow entry=&index::NOTIFY_WAITING binding=Pref::new(|p| p.notify_only_waiting, |p, v| p.notify_only_waiting = v)/>
+            <SwitchRow entry=&index::NOTIFY_IN_APP binding=Pref::new(|p| p.notify_in_app, |p, v| p.notify_in_app = v)/>
+        </Block>
+        <Block title="Sidebar">
+            <ChoiceRow
+                entry=&index::PROJECT_ORDER
+                binding=Pref::new(|p| p.project_order, |p, v| p.project_order = v)
+                options=choices(ProjectOrder::ALL, ProjectOrder::label)
             />
-            <SettingField
-                label="Shell for terminals"
-                hint="A path or a command name. Empty uses your login shell."
-                read=|settings: &Settings| settings.shell.clone()
-                write=|text: &str, settings: &mut Settings| {
-                    settings.shell = text.trim().to_owned();
-                    Ok(())
-                }
+            <SwitchRow entry=&index::WORKING_SHELF binding=Pref::new(|p| p.working_shelf, |p, v| p.working_shelf = v)/>
+        </Block>
+        <Block title="Confirmations">
+            <SwitchRow entry=&index::CONFIRM_UNPIN binding=Pref::new(|p| p.confirm_unpin, |p, v| p.confirm_unpin = v)/>
+            <SwitchRow entry=&index::CONFIRM_ARCHIVE binding=Pref::new(|p| p.confirm_archive, |p, v| p.confirm_archive = v)/>
+            <SwitchRow entry=&index::CONFIRM_DELETE binding=Pref::new(|p| p.confirm_delete, |p, v| p.confirm_delete = v)/>
+            <SwitchRow entry=&index::CONFIRM_TERMINAL binding=Pref::new(|p| p.confirm_terminal_close, |p, v| p.confirm_terminal_close = v)/>
+        </Block>
+        <Block title="Display">
+            <SwitchRow entry=&index::USAGE_USED binding=Pref::new(|p| p.usage_show_used, |p, v| p.usage_show_used = v)/>
+            <ChoiceRow
+                entry=&index::TIME_FORMAT
+                binding=Pref::new(|p| p.time_format, |p, v| p.time_format = v)
+                options=choices(TimeFormat::ALL, TimeFormat::label)
+            />
+        </Block>
+        <Block title="Agents and terminals">
+            <SwitchRow entry=&index::AGENT_TOOLS binding=Server::new(|s| s.agent_tools, |s, v| s.agent_tools = v)/>
+            <TextRow
+                words=&index::SHELL
+                binding=Server::new(|s| s.shell.clone(), |s, v| s.shell = v)
                 mono=true placeholder="/bin/zsh"
             />
-        </Group>
+        </Block>
     }
 }
 
+/// The switch for system notifications, which also needs the browser's permission.
 #[component]
-fn Notifications() -> impl IntoView {
+fn ThreadNotifications() -> impl IntoView {
     let app = use_app();
     let permission = RwSignal::new(permission_now());
     // The user may change the browser's setting while this page is open.
@@ -115,14 +131,18 @@ fn Notifications() -> impl IntoView {
         });
     };
     view! {
-        <Group title="Notifications">
-            <Switch
-                label="Notify me when the page is hidden"
-                hint="A notification says which thread wants an approval or an answer, failed, or finished. This device only."
-                checked=on on_change=set disabled=blocked
+        <Row
+            words=&index::NOTIFICATIONS
+            changed=wanted
+            on_reset=move |()| app.prefs.update(|p| p.notifications = false)
+            note=move || permission.get().problem().map(|text| view! { <span role="status">{text}</span> })
+        >
+            <input
+                type="checkbox" role="switch" class="toggle" aria-label=index::NOTIFICATIONS.title
+                prop:checked=on disabled=blocked
+                on:change=move |event| set(event_target_checked(&event))
             />
-            {move || permission.get().problem().map(|text| view! { <p class="note" role="status">{text}</p> })}
-        </Group>
+        </Row>
     }
 }
 

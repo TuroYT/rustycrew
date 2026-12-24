@@ -1,73 +1,268 @@
-//! Settings: appearance.
+//! Settings: appearance, and how code and changes are shown. All of it is kept on this
+//! device.
 
-use super::controls::Group;
+use super::controls::{
+    Block, ChoiceRow, Pref, SegmentedRow, SliderRow, SwitchRow, TextRow, choices,
+};
+use super::index;
+use super::swatches::{self, Swatch};
 use crate::app::use_app;
-use crate::prefs::{DiffLayout, Theme};
-use crate::ui::{Segmented, Select, SelectOption, Switch};
+use crate::prefs::{ChatWidth, DiffColors, DiffLayout, EffortDisplay, Palette, PrefsData, Theme};
+use crate::ui::{Button, Glyph, Icon, Kind, Size, unique};
 use leptos::prelude::*;
 
-const TERMINAL_SIZES: std::ops::RangeInclusive<u8> = 10..=20;
+fn set_terminal_size(prefs: &mut PrefsData, size: u16) {
+    prefs.terminal_font_size = u8::try_from(size).unwrap_or(u8::MAX);
+}
 
-/// Theme and terminal font size, both in `App::prefs`.
+fn terminal_size() -> Pref<u16> {
+    Pref::new(|p| u16::from(p.terminal_font_size), set_terminal_size)
+}
+
 #[component]
 pub fn Appearance() -> impl IntoView {
-    let app = use_app();
-    let sizes: Vec<SelectOption> = TERMINAL_SIZES
-        .map(|size| SelectOption::new(size.to_string(), format!("{size} px")))
-        .collect();
     view! {
-        <p class="note">"These choices are kept in this browser. Other devices have their own."</p>
-        <Group title="Theme">
-            <Segmented
-                label="Theme"
-                options=vec![(Theme::System, "System"), (Theme::Light, "Light"), (Theme::Dark, "Dark")]
-                value=app.prefs.memo(|p| p.theme)
-                on_change=move |theme| app.prefs.update(|p| p.theme = theme)
+        <ColorScheme/>
+        <Themes/>
+        <Block title="Interface">
+            <SliderRow
+                entry=&index::CONTRAST binding=Pref::new(|p| p.contrast, |p, v| p.contrast = v)
+                min=50 max=200 step=5 unit="%"
             />
-            <p class="note">"System follows the light or dark mode of your device."</p>
-        </Group>
-        <Group title="Terminal">
-            <div class="field">
-                <span class="setting-label">"Font size"</span>
-                <Select
-                    label="Terminal font size" options=sizes
-                    value=Signal::derive(move || app.prefs.with(|p| p.terminal_font_size.to_string()))
-                    on_change=move |size: String| {
-                        if let Ok(size) = size.parse::<u8>() {
-                            app.prefs.update(|p| p.terminal_font_size = size);
-                        }
-                    }
-                />
-            </div>
-        </Group>
+            <SliderRow
+                entry=&index::GLASS binding=Pref::new(|p| p.glass, |p, v| p.glass = v)
+                min=40 max=100 step=5 unit="%"
+            />
+            <SwitchRow entry=&index::SHARED_PANEL binding=Pref::new(|p| p.shared_panel_width, |p, v| p.shared_panel_width = v)/>
+            <ChoiceRow
+                entry=&index::CHAT_WIDTH binding=Pref::new(|p| p.chat_width, |p, v| p.chat_width = v)
+                options=choices(ChatWidth::ALL, ChatWidth::label)
+            />
+            <SegmentedRow
+                entry=&index::EFFORT_DISPLAY binding=Pref::new(|p| p.effort_display, |p, v| p.effort_display = v)
+                options=choices(EffortDisplay::ALL, EffortDisplay::label)
+            />
+            <SliderRow
+                entry=&index::PANEL_ANIMATION binding=Pref::new(|p| p.panel_animation_ms, |p, v| p.panel_animation_ms = v)
+                min=0 max=400 step=10 unit=" ms"
+            />
+            <SwitchRow entry=&index::COMPOSER_CONTEXT binding=Pref::new(|p| p.composer_context, |p, v| p.composer_context = v)/>
+        </Block>
+        <Block title="Typography">
+            <SliderRow
+                entry=&index::INTERFACE_SIZE binding=Pref::new(|p| p.interface_size, |p, v| p.interface_size = v)
+                min=12 max=20 step=1 unit=" px"
+            />
+            <SliderRow
+                entry=&index::PROMPT_SIZE binding=Pref::new(|p| p.prompt_size, |p, v| p.prompt_size = v)
+                min=12 max=20 step=1 unit=" px"
+            />
+            <SliderRow
+                entry=&index::CODE_SIZE binding=Pref::new(|p| p.code_size, |p, v| p.code_size = v)
+                min=10 max=18 step=1 unit=" px"
+            />
+            <SliderRow entry=&index::TERMINAL_SIZE binding=terminal_size() min=10 max=20 step=1 unit=" px"/>
+            <TextRow
+                words=&index::INTERFACE_FONT placeholder="Inter"
+                binding=Pref::new(|p| p.interface_font.clone(), |p, v| p.interface_font = v)
+            />
+            <TextRow
+                words=&index::PROMPT_FONT
+                binding=Pref::new(|p| p.prompt_font.clone(), |p, v| p.prompt_font = v)
+            />
+            <TextRow
+                words=&index::CODE_FONT placeholder="JetBrains Mono" mono=true
+                binding=Pref::new(|p| p.code_font.clone(), |p, v| p.code_font = v)
+            />
+            <TextRow
+                words=&index::TERMINAL_FONT mono=true
+                binding=Pref::new(|p| p.terminal_font.clone(), |p, v| p.terminal_font = v)
+            />
+            <SwitchRow entry=&index::FONT_SMOOTHING binding=Pref::new(|p| p.font_smoothing, |p, v| p.font_smoothing = v)/>
+            <SwitchRow entry=&index::WRAP_CODE binding=Pref::new(|p| p.wrap_code, |p, v| p.wrap_code = v)/>
+        </Block>
     }
 }
 
-/// How code and changes are shown, in `App::prefs`.
+/// A button that puts the values of a block back, shown only when they differ.
 #[component]
-pub fn Diffs() -> impl IntoView {
-    let app = use_app();
+fn ResetBlock(
+    #[prop(into)] changed: Signal<bool>,
+    label: &'static str,
+    #[prop(into)] on_click: Callback<()>,
+) -> impl IntoView {
     view! {
-        <Group title="Code and changes">
-            <Switch
-                label="Wrap long lines of code"
-                checked=app.prefs.memo(|p| p.wrap_code)
-                on_change=move |wrap| app.prefs.update(|p| p.wrap_code = wrap)
-            />
-            <div class="field">
-                <span class="setting-label">"Show changes"</span>
-                <Segmented
-                    label="Show changes"
-                    options=vec![(DiffLayout::Unified, "Unified"), (DiffLayout::Split, "Side by side")]
-                    value=app.prefs.memo(|p| p.diff_layout)
-                    on_change=move |layout| app.prefs.update(|p| p.diff_layout = layout)
+        <Show when=move || changed.get()>
+            <Button kind=Kind::Ghost size=Size::Xs attr:aria-label=label on:click=move |_| on_click.run(())>
+                <Glyph icon=Icon::Undo2/>
+                "Reset"
+            </Button>
+        </Show>
+    }
+}
+
+/// The wireframe of the app in the colours of one palette.
+#[component]
+fn Wire(swatch: Swatch) -> impl IntoView {
+    view! {
+        <div class="wire" style=swatch.style() aria-hidden="true">
+            <div class="wire-side"><i class="wire-pill"></i><i></i><i></i></div>
+            <div class="wire-main">
+                <i class="wire-bar wire-bar-end"></i>
+                <i class="wire-bar"></i>
+                <i class="wire-bar wire-bar-short"></i>
+                <div class="wire-card"><i></i><i></i><i></i></div>
+                <div class="wire-composer"><i></i><b></b></div>
+            </div>
+        </div>
+    }
+}
+
+/// System, light or dark, as three pictures.
+#[component]
+fn ColorScheme() -> impl IntoView {
+    let app = use_app();
+    let name = format!("mode-{}", unique());
+    let theme = app.prefs.memo(|p| p.theme);
+    let light = app.prefs.memo(|p| swatches::of(p.palette_light, false));
+    let dark = app.prefs.memo(|p| swatches::of(p.palette_dark, true));
+    let changed = Signal::derive(move || theme.get() != Theme::default());
+    let tile = move |mode: Theme, aria: &'static str| {
+        let name = name.clone();
+        view! {
+            <label class="tile">
+                <input
+                    type="radio" name=name class="unseen" aria-label=aria
+                    prop:checked=move || theme.get() == mode
+                    on:change=move |_| app.prefs.update(|p| p.theme = mode)
+                />
+                <div class="tile-art">
+                    {match mode {
+                        Theme::Light => view! { {move || view! { <Wire swatch=light.get()/> }} }.into_any(),
+                        Theme::Dark => view! { {move || view! { <Wire swatch=dark.get()/> }} }.into_any(),
+                        Theme::System => view! {
+                            {move || view! { <Wire swatch=light.get()/> }}
+                            <div class="wire-half">{move || view! { <Wire swatch=dark.get()/> }}</div>
+                        }
+                        .into_any(),
+                    }}
+                </div>
+                <span>{mode.label()}</span>
+            </label>
+        }
+    };
+    view! {
+        <section class="sblock" id=index::MODE.id>
+            <h2 class="unseen">{index::MODE.title}</h2>
+            <div class="tiles" role="radiogroup" aria-label="Appearance mode">
+                {tile(Theme::System, "Follow the system appearance")}
+                {tile(Theme::Light, "Use light mode")}
+                {tile(Theme::Dark, "Use dark mode")}
+            </div>
+            <div class="tiles-reset">
+                <ResetBlock
+                    changed label="Reset the color scheme to follow the system"
+                    on_click=move |()| app.prefs.update(|p| p.theme = Theme::default())
                 />
             </div>
-            <Switch
-                label="Ignore whitespace in changes"
-                checked=app.prefs.memo(|p| p.diff_ignore_whitespace)
-                on_change=move |ignore| app.prefs.update(|p| p.diff_ignore_whitespace = ignore)
+        </section>
+    }
+}
+
+/// The palettes, each with a sphere for light mode and one for dark mode.
+#[component]
+fn Themes() -> impl IntoView {
+    let app = use_app();
+    let light = app.prefs.memo(|p| p.palette_light);
+    let dark = app.prefs.memo(|p| p.palette_dark);
+    let default = PrefsData::default();
+    let changed = Signal::derive(move || {
+        light.get() != default.palette_light || dark.get() != default.palette_dark
+    });
+    let card = move |palette: Palette| {
+        let sphere = move |is_dark: bool| {
+            let chosen = move || if is_dark { dark.get() } else { light.get() } == palette;
+            let mode = if is_dark { "dark" } else { "light" };
+            let look = swatches::of(palette, is_dark);
+            view! {
+                <button
+                    type="button" class="sphere" class:chosen=chosen
+                    style=look.style()
+                    aria-pressed=move || chosen().to_string()
+                    aria-label=format!("Use {} in {mode} mode", palette.label())
+                    data-tip=format!("{} in {mode} mode", palette.label())
+                    on:click=move |_| app.prefs.update(|p| {
+                        if is_dark {
+                            p.palette_dark = palette;
+                        } else {
+                            p.palette_light = palette;
+                        }
+                    })
+                >
+                    <Glyph icon=if is_dark { Icon::Moon } else { Icon::Sun }/>
+                </button>
+            }
+        };
+        view! {
+            <li class="theme">
+                <div class="spheres">{sphere(false)}{sphere(true)}</div>
+                <span>{palette.label()}</span>
+            </li>
+        }
+    };
+    view! {
+        <section class="sblock" id=index::THEMES.id>
+            <header class="sblock-head">
+                <div>
+                    <h2>{index::THEMES.title}</h2>
+                    <p>{index::THEMES.hint}</p>
+                </div>
+                <ResetBlock
+                    changed label="Reset both themes to the standard one"
+                    on_click=move |()| app.prefs.update(|p| {
+                        p.palette_light = Palette::default();
+                        p.palette_dark = Palette::default();
+                    })
+                />
+            </header>
+            <ul class="themes">{Palette::ALL.iter().map(|palette| card(*palette)).collect_view()}</ul>
+        </section>
+    }
+}
+
+/// How code and changes are shown.
+#[component]
+pub fn Diffs() -> impl IntoView {
+    view! {
+        <Block title="Changes">
+            <SegmentedRow
+                entry=&index::DIFF_LAYOUT binding=Pref::new(|p| p.diff_layout, |p, v| p.diff_layout = v)
+                options=vec![(DiffLayout::Unified, "Unified"), (DiffLayout::Split, "Side by side")]
             />
-        </Group>
+            <ChoiceRow
+                entry=&index::DIFF_COLORS binding=Pref::new(|p| p.diff_colors, |p, v| p.diff_colors = v)
+                options=choices(DiffColors::ALL, DiffColors::label)
+            />
+            <SwitchRow entry=&index::DIFF_WHITESPACE binding=Pref::new(|p| p.diff_ignore_whitespace, |p, v| p.diff_ignore_whitespace = v)/>
+            <SwitchRow entry=&index::DIFF_COLLAPSED binding=Pref::new(|p| p.diff_files_collapsed, |p, v| p.diff_files_collapsed = v)/>
+            <SwitchRow entry=&index::PROACTIVE_PANELS binding=Pref::new(|p| p.proactive_panels, |p, v| p.proactive_panels = v)/>
+        </Block>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_terminal_size_is_stored_whole_and_never_wraps() {
+        let mut prefs = PrefsData::default();
+        set_terminal_size(&mut prefs, 14);
+        assert_eq!(prefs.terminal_font_size, 14);
+        set_terminal_size(&mut prefs, 256);
+        assert_eq!(prefs.terminal_font_size, u8::MAX);
+        set_terminal_size(&mut prefs, u16::MAX);
+        assert_eq!(prefs.terminal_font_size, u8::MAX);
+        assert_eq!(terminal_size().default_value(), 12);
     }
 }

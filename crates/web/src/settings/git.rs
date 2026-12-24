@@ -1,12 +1,13 @@
 //! Settings: git.
 
 use super::config::{agent_options, model_options};
-use super::controls::{Group, Setting, SettingField, locked};
+use super::controls::{Block, Row, Server, TextRow, locked};
+use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
-use crate::ui::{Select, SelectOption};
+use crate::ui::{Select, SelectOption, Size};
 use leptos::prelude::*;
-use rustycrew_proto::{AgentId, Settings, WriterConfig};
+use rustycrew_proto::{AgentId, WriterConfig};
 
 const MAX_PREFIX_CHARS: usize = 40;
 
@@ -65,23 +66,17 @@ fn check_folder(text: &str) -> Result<String, String> {
     }
 }
 
-/// Branch prefix, worktree folder, the writer of titles and commit messages, instructions.
+/// The writer of titles and commit messages, and instructions for them.
 #[component]
 pub fn SourceControl() -> impl IntoView {
     view! {
-        <Group title="Titles and commit messages">
+        <Block title="Titles and commit messages">
             <Writer/>
-            <SettingField
-                label="Instructions for commit messages and pull requests"
-                hint="Added to every request, for example the language, the format or what to leave out. Press Ctrl+Enter to save."
-                read=|settings: &Settings| settings.commit_instructions.clone()
-                write=|text: &str, settings: &mut Settings| {
-                    settings.commit_instructions = text.trim().to_owned();
-                    Ok(())
-                }
-                rows=5
+            <TextRow
+                words=&index::GIT_INSTRUCTIONS lines=5
+                binding=Server::new(|s| s.commit_instructions.clone(), |s, v| s.commit_instructions = v)
             />
-        </Group>
+        </Block>
     }
 }
 
@@ -89,28 +84,16 @@ pub fn SourceControl() -> impl IntoView {
 #[component]
 pub fn Worktrees() -> impl IntoView {
     view! {
-        <Group title="Branches and worktrees">
-            <SettingField
-                label="Branch prefix"
-                hint="New threads in a worktree get a branch named with this prefix, such as crew/fix-login."
-                read=|settings: &Settings| settings.branch_prefix.clone()
-                write=|text: &str, settings: &mut Settings| {
-                    settings.branch_prefix = check_prefix(text)?;
-                    Ok(())
-                }
-                mono=true placeholder="crew/"
+        <Block title="Branches and worktrees">
+            <TextRow
+                words=&index::GIT_BRANCH_PREFIX placeholder="crew/" mono=true check=check_prefix
+                binding=Server::new(|s| s.branch_prefix.clone(), |s, v| s.branch_prefix = v)
             />
-            <SettingField
-                label="Worktree folder"
-                hint="Where worktrees are created. Empty uses the RustyCrew data folder. Existing worktrees stay where they are."
-                read=|settings: &Settings| settings.worktree_root.clone()
-                write=|text: &str, settings: &mut Settings| {
-                    settings.worktree_root = check_folder(text)?;
-                    Ok(())
-                }
-                mono=true placeholder="/home/you/worktrees"
+            <TextRow
+                words=&index::GIT_WORKTREE_ROOT placeholder="/home/you/worktrees" mono=true check=check_folder
+                binding=Server::new(|s| s.worktree_root.clone(), |s, v| s.worktree_root = v)
             />
-        </Group>
+        </Block>
     }
 }
 
@@ -122,6 +105,7 @@ fn Writer() -> impl IntoView {
     let locked = locked();
     let status = RwSignal::new(Status::Idle);
     let writer = Memo::new(move |_| app.shell.settings.with(|s| s.writer.clone()));
+    let changed = Signal::derive(move || writer.with(Option::is_some));
     let agents = Signal::derive(move || {
         let current = writer.with(|w| w.as_ref().map(|w| w.agent.clone()));
         let mut options = vec![SelectOption::new("", "None, use simple rules")];
@@ -157,25 +141,25 @@ fn Writer() -> impl IntoView {
         });
     };
     view! {
-        <Setting
-            label="Who writes them" status
-            hint="An agent names new threads and drafts commit messages and pull requests. Without one, titles come from your first words and messages from the file names."
+        <Row
+            words=&index::GIT_WRITER changed status
+            on_reset=move |()| saver.apply(status, |settings| settings.writer = None)
         >
             <div class="config-picker">
                 <Select
-                    label="Writer" disabled=locked options=agents
+                    label="Writer" disabled=locked options=agents size=Size::Sm
                     value=Signal::derive(move || writer.with(|w| w.as_ref().map(|w| w.agent.to_string()).unwrap_or_default()))
                     on_change=pick_agent
                 />
                 <Show when=move || writer.with(Option::is_some)>
                     <Select
-                        label="Writer model" disabled=locked options=models
+                        label="Writer model" disabled=locked options=models size=Size::Sm
                         value=Signal::derive(move || writer.with(|w| w.as_ref().and_then(|w| w.model.clone()).unwrap_or_default()))
                         on_change=pick_model
                     />
                 </Show>
             </div>
-        </Setting>
+        </Row>
     }
 }
 

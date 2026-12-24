@@ -2,7 +2,8 @@
 //!
 //! Server settings are read from `Shell::settings` and saved whole with `SettingsSave`.
 //! Preferences of this device live in `App::prefs`. To add a page: a variant of
-//! [`Section`], its place in [`GROUPS`], and its component in [`page`].
+//! [`Section`], its place in [`GROUPS`], and its component in [`page`]. A row that the
+//! search should find is declared in [`index`].
 
 pub mod about;
 pub mod agents;
@@ -12,28 +13,50 @@ pub mod chat;
 pub mod config;
 pub mod controls;
 pub mod devices;
+pub mod device;
 pub mod general;
 pub mod git;
+pub mod index;
 pub mod keyboard;
 pub mod projects;
 pub mod save;
+pub mod shortcuts;
+pub mod swatches;
 pub mod threads;
 
 use crate::app::{App, use_app};
 use crate::layout::{Crumb, RouteModal};
 use crate::router::{Route, Section};
-use crate::ui::{Glyph, Icon};
+use crate::ui::{Button, Choice, Glyph, Icon, Kind, Question, Size};
+use index::Entry;
+use leptos::html;
 use leptos::prelude::*;
+use std::time::Duration;
 
 /// Opens the settings at a section, over the screen.
 pub fn open(app: App, section: Section) {
     app.router.go(Route::Settings(section));
 }
 
+/// Opens the settings at a row of the [`index`] and marks it.
+pub fn open_row(app: App, id: &'static str) {
+    if let Some(entry) = index::ALL.iter().find(|entry| entry.id == id) {
+        open(app, entry.section);
+        request_animation_frame(move || show_row(id, None, 30));
+    }
+}
+
+/// The row that the search sent the user to, until it has been shown.
+#[derive(Clone, Copy)]
+struct Target(RwSignal<Option<&'static str>>);
+
+/// How long a row stays marked after the search took the user to it.
+const MARK_FOR: Duration = Duration::from_millis(1400);
+
 /// The navigation: groups in order, with the title of those that show one.
 const GROUPS: [(&str, bool, &[Section]); 5] = [
     (
-        "Application",
+        "Preferences",
         false,
         &[
             Section::General,
@@ -93,6 +116,14 @@ fn changes_server(section: Section) -> bool {
     )
 }
 
+/// How wide the content may grow: readable, wide or expanded.
+fn width_class(section: Section) -> &'static str {
+    match section {
+        Section::Keybindings | Section::ScheduledTasks | Section::Providers => "page-wide",
+        _ => "",
+    }
+}
+
 fn page(section: Section) -> AnyView {
     match section {
         Section::General => view! { <general::General/> }.into_any(),
@@ -112,22 +143,57 @@ fn page(section: Section) -> AnyView {
     }
 }
 
+/// Scrolls to the row and marks it for a moment. The page may not be drawn yet when the
+/// search picks a row of another page, so it looks again on the next frames.
+fn show_row(id: &'static str, target: Option<Target>, tries: u8) {
+    let forget = move || {
+        if let Some(Target(target)) = target {
+            let _ = target.try_set(None);
+        }
+    };
+    let found = document().get_element_by_id(id);
+    let Some(row) = found else {
+        if tries == 0 {
+            forget();
+            return;
+        }
+        request_animation_frame(move || show_row(id, target, tries - 1));
+        return;
+    };
+    crate::ui::scroll_to(&row);
+    let _ = row.class_list().add_1("target");
+    set_timeout(
+        move || {
+            let _ = row.class_list().remove_1("target");
+            forget();
+        },
+        MARK_FOR,
+    );
+}
+
 /// The window: navigation on the left, the section of the address on the right.
 #[component]
 pub fn Settings() -> impl IntoView {
     let app = use_app();
     provide_context(save::Saver::new(app));
+    let target = Target(RwSignal::new(None));
+    provide_context(target);
     let section = Memo::new(move |_| {
         app.router.route.with(|route| match route {
             Route::Settings(section) => *section,
             _ => Section::General,
         })
     });
+    Effect::new(move || {
+        if let Some(id) = target.0.get() {
+            request_animation_frame(move || show_row(id, Some(target), 6));
+        }
+    });
     let read_only = move || !app.shell.full_access() && changes_server(section.get());
     view! {
         <RouteModal label="Settings">
             <div class="settings">
-                <Navigation section/>
+                <Navigation section target/>
                 <div class="settings-main">
                     <div class="modal-bar">
                         <nav class="crumbs" aria-label="Breadcrumb">
@@ -136,9 +202,10 @@ pub fn Settings() -> impl IntoView {
                                 <Crumb>{move || section.get().label()}</Crumb>
                             </ol>
                         </nav>
+                        <RestoreDefaults/>
                     </div>
                     <div class="page-scroll topbar-fade">
-                        <div class="page settings-body">
+                        <div class=move || format!("page settings-body {}", width_class(section.get()))>
                             <Show when=read_only>
                                 <p class="settings-lock">
                                     "This device is read-only, so these settings can be read but not changed. Pair it again with full access to edit them."
@@ -153,9 +220,42 @@ pub fn Settings() -> impl IntoView {
     }
 }
 
+/// Puts the preferences of this device back to their defaults.
 #[component]
-fn Navigation(section: Memo<Section>) -> impl IntoView {
+fn RestoreDefaults() -> impl IntoView {
     let app = use_app();
+    let changed = app.prefs.memo(device::differs);
+    let ask = move |_| {
+        app.ui.ask(
+            Question::new(
+                "Restore device defaults?",
+                "Look, confirmations, composer and notification choices of this device go back to their defaults. Settings saved on the server and your shortcuts stay as they are.",
+            ),
+            vec![Choice::danger("Restore defaults", move || {
+                app.prefs.update(|prefs| *prefs = device::restore(prefs));
+            })],
+        );
+    };
+    view! {
+        <div class="modal-bar-end">
+            <Button
+                kind=Kind::Ghost size=Size::Xs disabled=Signal::derive(move || !changed.get())
+                on:click=ask
+            >
+                <Glyph icon=Icon::RotateCcw/>
+                <span class="only-wide-label">"Restore device defaults"</span>
+            </Button>
+        </div>
+    }
+}
+
+#[component]
+fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
+    let app = use_app();
+    let query = RwSignal::new(String::new());
+    let search = NodeRef::<html::Input>::new();
+    let results = Memo::new(move |_| index::search(&query.get()));
+    let searching = move || !query.with(|text| text.trim().is_empty());
     let link = move |other: Section| {
         view! {
             <a
@@ -168,15 +268,49 @@ fn Navigation(section: Memo<Section>) -> impl IntoView {
             </a>
         }
     };
-    let groups = GROUPS.map(|(title, shown, sections)| {
-        view! {
-            <section aria-label=title>
-                {shown.then(|| view! { <h2>{title}</h2> })}
-                {sections.iter().map(|&other| link(other)).collect_view()}
-            </section>
+    let groups = move || {
+        GROUPS
+            .iter()
+            .map(|(title, shown, sections)| {
+                view! {
+                    <section aria-label=*title>
+                        <h2 class:unseen=!*shown>{*title}</h2>
+                        {sections.iter().map(|&other| link(other)).collect_view()}
+                    </section>
+                }
+            })
+            .collect_view()
+    };
+    let pick = move |entry: &'static Entry| {
+        query.set(String::new());
+        app.router.go(Route::Settings(entry.section));
+        target.0.set(Some(entry.id));
+    };
+    let found = move || {
+        let rows = results.get();
+        if rows.is_empty() {
+            return view! { <p class="settings-nav-empty">"No settings match that search."</p> }
+                .into_any();
         }
-    });
-    let on_key = move |event: web_sys::KeyboardEvent| {
+        rows.into_iter()
+            .map(|entry| {
+                view! {
+                    <a
+                        href=app.router.href(Route::Settings(entry.section))
+                        on:click=move |event| {
+                            event.prevent_default();
+                            pick(entry);
+                        }
+                    >
+                        <span class="result-title">{entry.title}</span>
+                        <span class="result-path">{entry.section.label()}</span>
+                    </a>
+                }
+            })
+            .collect_view()
+            .into_any()
+    };
+    let on_nav_key = move |event: web_sys::KeyboardEvent| {
         let step = match event.key().as_str() {
             "ArrowDown" => 1,
             "ArrowUp" => -1,
@@ -185,9 +319,65 @@ fn Navigation(section: Memo<Section>) -> impl IntoView {
         event.prevent_default();
         crate::ui::step_focus("[data-settings-nav] a", step);
     };
+    let on_search_key = move |event: web_sys::KeyboardEvent| match event.key().as_str() {
+        "Escape" if searching() => {
+            event.prevent_default();
+            event.stop_propagation();
+            query.set(String::new());
+        }
+        "ArrowDown" => {
+            event.prevent_default();
+            crate::ui::step_focus("[data-settings-nav] a", 1);
+        }
+        _ => {}
+    };
+    // "/" jumps to the search, unless the user is typing somewhere.
+    window_event_listener(leptos::ev::keydown, move |event| {
+        let typing = crate::ui::focused().is_some_and(|node| {
+            matches!(node.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                || node.is_content_editable()
+        });
+        if event.key() == "/" && !typing && !event.ctrl_key() && !event.meta_key() {
+            event.prevent_default();
+            if let Some(input) = search.get_untracked() {
+                let _ = input.focus();
+            }
+        }
+    });
     view! {
-        <nav class="settings-nav" data-settings-nav="" aria-label="Settings" on:keydown=on_key>
-            {groups.into_iter().collect_view()}
+        <nav class="settings-nav" data-settings-nav="" aria-label="Settings" on:keydown=on_nav_key>
+            <div class="settings-search">
+                <Glyph icon=Icon::Search/>
+                <input
+                    node_ref=search type="text" class="settings-search-input" placeholder="Search"
+                    aria-label="Search settings" autocomplete="off" spellcheck="false"
+                    prop:value=move || query.get()
+                    on:input=move |event| query.set(event_target_value(&event))
+                    on:keydown=on_search_key
+                />
+                <Show
+                    when=searching
+                    fallback=|| view! { <kbd class="settings-search-key" aria-hidden="true">"/"</kbd> }
+                >
+                    <button
+                        type="button" class="settings-search-clear" aria-label="Clear settings search"
+                        on:click=move |_| {
+                            query.set(String::new());
+                            if let Some(input) = search.get_untracked() {
+                                let _ = input.focus();
+                            }
+                        }
+                    >
+                        <Glyph icon=Icon::X/>
+                    </button>
+                </Show>
+            </div>
+            <Show
+                when=searching
+                fallback=move || view! { <div class="settings-groups">{groups()}</div> }
+            >
+                <div class="settings-results" role="region" aria-label="Search results">{found}</div>
+            </Show>
         </nav>
     }
 }
@@ -206,5 +396,21 @@ mod tests {
                 "{section:?}"
             );
         }
+    }
+
+    #[test]
+    fn every_searchable_row_belongs_to_a_page_of_the_navigation() {
+        for entry in index::ALL {
+            let listed = GROUPS
+                .iter()
+                .any(|(_, _, sections)| sections.contains(&entry.section));
+            assert!(listed, "{}", entry.id);
+        }
+    }
+
+    #[test]
+    fn the_first_and_the_last_group_have_no_visible_title() {
+        assert!(!GROUPS[0].1 && !GROUPS[GROUPS.len() - 1].1);
+        assert!(GROUPS[1..GROUPS.len() - 1].iter().all(|group| group.1));
     }
 }

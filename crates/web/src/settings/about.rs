@@ -1,5 +1,6 @@
 //! Settings: about.
 
+use super::controls::{Block, Row, Words};
 use crate::app::use_app;
 use crate::state::shell::ServerInfo;
 use crate::ui::{Button, Icon, copy};
@@ -31,45 +32,75 @@ fn browser() -> String {
     window().navigator().user_agent().unwrap_or_default()
 }
 
+/// What RustyCrew is, and where it comes from. The one place of the product that names T3 Code.
+const ORIGIN: &str = "RustyCrew is an unofficial Rust transcription of T3 Code, which is published under the MIT licence. It is not affiliated with the authors of T3 Code.";
+
+/// One line of facts: a name and its value, in the look of a settings row.
+#[component]
+fn Fact(label: &'static str, #[prop(into)] value: Signal<String>, #[prop(optional)] mono: bool) -> impl IntoView {
+    let words = Words::Text {
+        title: Signal::stored(label.to_owned()),
+        hint: Signal::stored(String::new()),
+    };
+    view! {
+        <Row words>
+            <span class="about-value" class:mono=mono dir="auto">{move || value.get()}</span>
+        </Row>
+    }
+}
+
 /// Version, server address and data folder. Data: `Shell::server`.
 #[component]
 pub fn About() -> impl IntoView {
     let app = use_app();
     let server = Memo::new(move |_| app.shell.server.get());
-    let rows = move || {
-        server.get().map(|server| {
-            let address = page_address();
-            let text = report(&server, &address, &browser());
-            view! {
-                <dl class="about">
-                    <dt>"Version"</dt>
-                    <dd>{server.version.clone()}</dd>
-                    <dt>"Protocol"</dt>
-                    <dd>{PROTOCOL_VERSION}</dd>
-                    <dt>"Server"</dt>
-                    <dd dir="auto">{server.name.clone()}</dd>
-                    <dt>"Address"</dt>
-                    <dd class="mono">{address}</dd>
-                    <dt>"This device"</dt>
-                    <dd>{access_label(server.access)}</dd>
-                    <dt>"Server user's home"</dt>
-                    <dd class="mono">{server.home.clone()}</dd>
-                </dl>
-                <p class="note">
-                    "Conversations, attachments and worktrees are kept in $RUSTYCREW_HOME, or else in $XDG_DATA_HOME/rustycrew, or else in ~/.local/share/rustycrew on the server."
-                </p>
-                <Button icon=Icon::Copy on:click=move |_| copy(app, text.clone(), "Details")>
-                    "Copy details for a bug report"
-                </Button>
-            }
-        })
+    let text = move |read: fn(&ServerInfo) -> String| {
+        Signal::derive(move || server.get().map(|server| read(&server)).unwrap_or_default())
     };
-    view! { {rows} }
+    let report_text = move || {
+        server
+            .get()
+            .map(|server| report(&server, &page_address(), &browser()))
+    };
+    view! {
+        <Block title="RustyCrew">
+            <p class="srow-plain" data-about-origin="">{ORIGIN}</p>
+        </Block>
+        <Block title="This installation">
+            <Fact label="Version" value=text(|s| s.version.clone())/>
+            <Fact label="Protocol" value=PROTOCOL_VERSION.to_string()/>
+            <Fact label="Server" value=text(|s| s.name.clone())/>
+            <Fact label="Address" value=page_address() mono=true/>
+            <Fact label="This device" value=text(|s| access_label(s.access).to_owned())/>
+            <Fact label="Server user's home" value=text(|s| s.home.clone()) mono=true/>
+        </Block>
+        <p class="note">
+            "Conversations, attachments and worktrees are kept in $RUSTYCREW_HOME, or else in $XDG_DATA_HOME/rustycrew, or else in ~/.local/share/rustycrew on the server."
+        </p>
+        <div>
+            <Button
+                icon=Icon::Copy disabled=Signal::derive(move || report_text().is_none())
+                on:click=move |_| {
+                    if let Some(text) = report_text() {
+                        copy(app, text, "Details");
+                    }
+                }
+            >
+                "Copy details for a bug report"
+            </Button>
+        </div>
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_origin_is_stated_plainly() {
+        assert!(ORIGIN.contains("unofficial") && ORIGIN.contains("MIT"));
+        assert!(ORIGIN.contains("not affiliated"));
+    }
 
     #[test]
     fn the_report_names_everything_needed_to_reproduce() {

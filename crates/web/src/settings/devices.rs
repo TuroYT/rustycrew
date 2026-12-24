@@ -1,15 +1,16 @@
 //! Settings: devices.
 
-use super::controls::Group;
+use super::controls::{Block, Row, Words};
 use crate::app::use_app;
 use crate::clock::{self, Ago, full_date};
 use crate::ui::{
-    Badge, BadgeKind, Button, Choice, Icon, Kind, Question, Select, SelectOption, Switch, copy,
+    Badge, BadgeKind, Button, Choice, Glyph, Icon, Kind, Question, Segmented, Select, SelectOption,
+    Size, copy,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{DeviceRevoke, DevicesList, PairingCreate, ServerAddresses};
-use rustycrew_proto::{Access, Device, DeviceId, Millis, Pairing};
+use rustycrew_proto::rpc::{DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses};
+use rustycrew_proto::{Access, Device, DeviceId, DeviceKind, DeviceStatus, Millis, Pairing};
 use std::time::Duration;
 
 /// Margin around the code that scanners need, in modules.
@@ -97,12 +98,32 @@ enum Load<T> {
     Failed(String),
 }
 
-/// Paired devices and new pairing links. Data: `DevicesList`, `PairingCreate`, `ServerAddresses`.
+/// What the server says about each device apart from its pairing: its kind, and whether it
+/// is connected now.
+type Statuses = std::collections::BTreeMap<DeviceId, DeviceStatus>;
+
+fn kind_label(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Desktop => "Desktop",
+        DeviceKind::Tablet => "Tablet",
+        DeviceKind::Mobile => "Mobile",
+    }
+}
+
+fn access_label(access: Access) -> &'static str {
+    match access {
+        Access::Full => "Full access",
+        Access::ReadOnly => "Read-only",
+    }
+}
+
+/// Paired devices and new pairing links. Data: `DevicesList`, `DevicesStatus`, `PairingCreate`, `ServerAddresses`.
 #[component]
 pub fn Devices() -> impl IntoView {
     let app = use_app();
     if !app.shell.full_access() {
         return view! {
+            <ThisServer/>
             <p class="settings-empty">
                 "A read-only device cannot list or pair devices. Use a device with full access."
             </p>
@@ -110,24 +131,29 @@ pub fn Devices() -> impl IntoView {
         .into_any();
     }
     let devices = RwSignal::new(Load::<Vec<Device>>::Loading);
+    let statuses = RwSignal::new(Statuses::new());
     // Only the newest request may fill the list: an older one may answer late.
     let latest = StoredValue::new(0u32);
     let load = move || {
         let ticket = latest.get_value() + 1;
         latest.set_value(ticket);
         let reply = app.net.call(DevicesList {});
+        let status = app.net.call(DevicesStatus {});
         spawn_local(async move {
             let result = match reply.await {
                 Ok(list) => Load::Ready(list),
                 Err(error) => Load::Failed(error.message),
             };
+            // The kind and the connection are a bonus: the list stands without them.
+            let known = status.await.unwrap_or_default();
             if latest.try_get_value() == Some(ticket) {
                 let _ = devices.try_set(result);
+                let _ = statuses.try_set(known.into_iter().map(|s| (s.id.clone(), s)).collect());
             }
         });
     };
     load();
-    let revoke = move |device: Device| {
+    let revoke_one = move |device: Device| {
         let text = if device.current {
             "This is the device you are using. It is signed out at once and needs a new pairing link to come back."
         } else {
@@ -148,59 +174,161 @@ pub fn Devices() -> impl IntoView {
             })],
         );
     };
+    let revoke_others = move |_| {
+        let others: Vec<DeviceId> = match devices.get_untracked() {
+            Load::Ready(list) => list
+                .into_iter()
+                .filter(|device| !device.current)
+                .map(|device| device.id)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let count = others.len();
+        app.ui.ask(
+            Question::new(
+                format!("Revoke {count} other device{}?", if count == 1 { "" } else { "s" }),
+                "They are signed out at once and need a new pairing link to come back. This device stays signed in.",
+            ),
+            vec![Choice::danger("Revoke others", move || {
+                let calls: Vec<_> = others
+                    .iter()
+                    .map(|id| app.net.call(DeviceRevoke { id: id.clone() }))
+                    .collect();
+                spawn_local(async move {
+                    let mut failed = None;
+                    for call in calls {
+                        if let Err(error) = call.await {
+                            failed = Some(error.message);
+                        }
+                    }
+                    match failed {
+                        None => app.ui.toasts.info("Other devices revoked"),
+                        Some(message) => app.ui.toasts.error(message),
+                    }
+                    load();
+                });
+            })],
+        );
+    };
+    let has_others = Signal::derive(move || {
+        matches!(devices.get(), Load::Ready(list) if list.iter().any(|device| !device.current))
+    });
     view! {
-        <Group title="Paired devices">
-            <div class="setting-actions">
-                <Button icon=Icon::RefreshCw on:click=move |_| load()>"Refresh"</Button>
-            </div>
+        <ThisServer/>
+        <Block
+            title="Authorized devices"
+            description="Devices that were paired with this server, and what each may do."
+            actions=move || view! {
+                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| load()>
+                    <Glyph icon=Icon::RefreshCw/>
+                    "Refresh"
+                </Button>
+                <Show when=move || has_others.get()>
+                    <Button kind=Kind::DestructiveOutline size=Size::Xs on:click=revoke_others>
+                        "Revoke others"
+                    </Button>
+                </Show>
+            }
+        >
             {move || match devices.get() {
-                Load::Loading => view! { <p class="settings-empty" role="status">"Loading devices"</p> }.into_any(),
+                Load::Loading => view! { <p class="srow-plain" role="status">"Loading devices"</p> }.into_any(),
                 Load::Failed(message) => view! {
-                    <p class="form-error" role="alert">{message}</p>
-                    <Button on:click=move |_| load()>"Try again"</Button>
+                    <div class="srow-plain">
+                        <p class="form-error" role="alert">{message}</p>
+                        <Button on:click=move |_| load()>"Try again"</Button>
+                    </div>
                 }.into_any(),
                 Load::Ready(list) if list.is_empty() => {
-                    view! { <p class="settings-empty">"No device is paired."</p> }.into_any()
+                    view! { <p class="srow-plain">"No pairing links or client sessions."</p> }.into_any()
                 }
-                Load::Ready(list) => view! {
-                    <ul class="device-list">
-                        {list.into_iter().map(|device| view! { <DeviceRow device revoke/> }).collect_view()}
-                    </ul>
-                }.into_any(),
+                Load::Ready(list) => list
+                    .into_iter()
+                    .map(|device| view! { <DeviceRow device statuses revoke=revoke_one/> })
+                    .collect_view()
+                    .into_any(),
             }}
-        </Group>
-        <Group title="Pair a phone or another computer">
+        </Block>
+        <Block title="Pair a phone or another computer">
             <Pair on_paired=load/>
-        </Group>
+        </Block>
     }
     .into_any()
 }
 
+/// The server this page talks to.
 #[component]
-fn DeviceRow(device: Device, revoke: impl Fn(Device) + Copy + 'static) -> impl IntoView {
-    let seen = device.last_seen_at;
+fn ThisServer() -> impl IntoView {
+    let app = use_app();
+    let server = Memo::new(move |_| app.shell.server.get());
+    view! {
+        <Block title="This server">
+            <div class="srow-plain server-row">
+                <Glyph icon=Icon::Server/>
+                <div>
+                    <p class="device-name" dir="auto">
+                        {move || server.get().map(|server| server.name).unwrap_or_default()}
+                    </p>
+                    <p class="note">
+                        {move || server.get().map(|server| format!("Version {}", server.version))}
+                        " · "
+                        <span class="mono">{window().location().origin().unwrap_or_default()}</span>
+                    </p>
+                </div>
+            </div>
+        </Block>
+    }
+}
+
+#[component]
+fn DeviceRow(
+    device: Device,
+    statuses: RwSignal<Statuses>,
+    revoke: impl Fn(Device) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
     let app = use_app();
     let current = device.current;
-    let access = match device.access {
-        Access::Full => "Full access",
-        Access::ReadOnly => "Read-only",
-    };
     let name = device.name.clone();
+    let id = device.id.clone();
+    let status = Memo::new(move |_| statuses.with(|all| all.get(&id).cloned()));
+    let fallback_kind = DeviceKind::from_name(&device.name);
+    let kind = move || {
+        let kind = status.get().map_or(fallback_kind, |s| s.kind);
+        kind_label(kind)
+    };
+    let connected = move || status.with(|s| s.as_ref().is_some_and(|s| s.connected));
+    let seen = device.last_seen_at;
+    let created = device.created_at;
+    let access = access_label(device.access);
+    let words = Words::Text {
+        title: Signal::stored(name.clone()),
+        hint: Signal::stored(String::new()),
+    };
+    let revoke_device = device.clone();
+    let line = move || {
+        view! {
+            {kind.clone()} " · " {access}
+            {current.then(|| view! { " · " <Badge kind=BadgeKind::Outline small=true>"This device"</Badge> })}
+            " · paired " {move || full_date(created, app.prefs.with(|p| p.time_format))}
+            " · "
+            {move || if connected() {
+                view! { <span class="connected">"Connected now"</span> }.into_any()
+            } else {
+                view! { "last connected " <Ago at=seen/> }.into_any()
+            }}
+        }
+    };
     view! {
-        <li class="device-row">
-            <div>
-                <p class="device-name" dir="auto">
-                    {name.clone()}
-                    {current.then(|| view! { " " <Badge kind=BadgeKind::Outline small=true>"This device"</Badge> })}
-                </p>
-                <p class="note">
-                    {access} " · paired " {move || full_date(device.created_at, app.prefs.with(|p| p.time_format))} " · seen " <Ago at=seen/>
-                </p>
+        <Row words note=line>
+            <div class="device-control">
+                <Button
+                    kind=Kind::DestructiveOutline size=Size::Xs
+                    attr:aria-label=format!("Revoke {name}")
+                    on:click=move |_| revoke(revoke_device.clone())
+                >
+                    "Revoke"
+                </Button>
             </div>
-            <Button kind=Kind::DestructiveOutline attr:aria-label=format!("Revoke {name}") on:click=move |_| revoke(device.clone())>
-                "Revoke"
-            </Button>
-        </li>
+        </Row>
     }
 }
 
@@ -254,10 +382,18 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
             let _ = creating.try_set(false);
         });
     };
+    let read_only_row = Words::Text {
+        title: Signal::stored("Permissions".to_owned()),
+        hint: Signal::stored("Limit what the paired device can do. Read-only can follow every thread but cannot change anything or open a terminal.".to_owned()),
+    };
+    let address_row = Words::Text {
+        title: Signal::stored("Reach this machine via".to_owned()),
+        hint: Signal::stored("The address the new device will open.".to_owned()),
+    };
     view! {
         {move || match addresses.get() {
-            Load::Loading => view! { <p class="settings-empty" role="status">"Looking for addresses"</p> }.into_any(),
-            Load::Failed(message) => view! { <p class="form-error" role="alert">{message}</p> }.into_any(),
+            Load::Loading => view! { <p class="srow-plain" role="status">"Looking for addresses"</p> }.into_any(),
+            Load::Failed(message) => view! { <p class="srow-plain form-error" role="alert">{message}</p> }.into_any(),
             Load::Ready(list) => {
                 let options: Vec<SelectOption> = list
                     .iter()
@@ -269,33 +405,34 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                         option
                     })
                     .collect();
+                let address_row = address_row.clone();
+                let read_only_row = read_only_row.clone();
                 view! {
-                    <div class="field">
-                        <span class="setting-label">"Address the new device will open"</span>
-                        <Select options=options value=address on_change=move |a: String| address.set(a) label="Address"/>
-                        {move || is_local_only(&address.get()).then(|| view! {
-                            <p class="note">
-                                "A phone cannot reach this address. Start RustyCrew on a network address, or use the address of a tunnel."
-                            </p>
-                        })}
-                    </div>
-                    <Switch
-                        label="Read-only" checked=read_only on_change=move |on| read_only.set(on)
-                        hint="The device can follow every thread but cannot change anything or open a terminal."
-                    />
-                    <div class="setting-actions">
+                    <Row
+                        words=address_row
+                        note=move || is_local_only(&address.get()).then(|| "A phone cannot reach this address. Start RustyCrew on a network address, or use the address of a tunnel.")
+                    >
+                        <Select options=options value=address on_change=move |a: String| address.set(a) label="Address" size=Size::Sm/>
+                    </Row>
+                    <Row words=read_only_row>
+                        <Segmented
+                            label="Permissions" options=vec![(false, "Full access"), (true, "Read only")]
+                            value=read_only on_change=move |on| read_only.set(on)
+                        />
+                    </Row>
+                    <div class="srow-plain">
                         <Button
                             kind=Kind::Primary busy=creating on:click=create
                             disabled=Signal::derive(move || address.with(String::is_empty))
                         >
-                            "Create pairing link"
+                            "Create link"
                         </Button>
                     </div>
                 }.into_any()
             }
         }}
-        {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
-        {move || pairing.get().map(|made| view! { <PairingCard made/> })}
+        {move || problem.get().map(|text| view! { <p class="srow-plain form-error" role="alert">{text}</p> })}
+        {move || pairing.get().map(|made| view! { <div class="srow-plain"><PairingCard made/></div> })}
     }
 }
 

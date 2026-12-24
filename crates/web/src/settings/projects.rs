@@ -1,11 +1,13 @@
 //! Settings: what each project does differently from the general defaults.
 
 use super::config::ConfigPicker;
-use super::controls::locked;
-use super::save::{Note, Status};
+use super::controls::{Block, Row, Words, locked};
+use super::save::Status;
 use crate::app::{App, use_app};
 use crate::router::Route;
-use crate::ui::{Button, Choice, Kind, Overlay, Question, Select, SelectOption, Switch};
+use crate::ui::{
+    Button, Choice, Icon, Kind, Overlay, Question, Select, SelectOption, Size, button_classes,
+};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{ProjectRemove, ProjectUpdate};
 use rustycrew_proto::{Project, ProjectId, RunConfig, WorkspaceKind};
@@ -67,34 +69,73 @@ fn count(actions: usize) -> String {
     }
 }
 
+/// A project name: not empty, one line.
+fn check_name(text: &str) -> Result<String, String> {
+    let name = text.trim();
+    if name.is_empty() {
+        return Err("A project needs a name.".to_owned());
+    }
+    if name.contains(['\n', '\r']) {
+        return Err("Write the name on one line.".to_owned());
+    }
+    Ok(name.to_owned())
+}
+
 #[component]
 pub fn Projects() -> impl IntoView {
     let app = use_app();
+    let locked = locked();
+    let picked = RwSignal::new(None::<ProjectId>);
     let ids = Memo::new(move |_| {
         app.shell
             .projects
             .with(|list| list.iter().map(|p| p.id.clone()).collect::<Vec<_>>())
     });
+    // The one picked, or else the first: this also covers a project removed meanwhile.
+    let shown = Memo::new(move |_| {
+        let list = ids.get();
+        picked
+            .get()
+            .filter(|id| list.contains(id))
+            .or_else(|| list.first().cloned())
+    });
+    let options = Signal::derive(move || {
+        app.shell.projects.with(|list| {
+            list.iter()
+                .map(|p| SelectOption::new(p.id.to_string(), p.name.clone()))
+                .collect::<Vec<_>>()
+        })
+    });
+    let add = move |_| app.ui.show(Overlay::AddProject);
     view! {
-        <Show
-            when=move || !ids.with(Vec::is_empty)
-            fallback=|| view! {
-                <div class="settings-empty">
-                    <p>"No project yet. Add a folder from the sidebar, then set its defaults here."</p>
-                </div>
+        <Block
+            title="Projects"
+            description="Choose a project to manage its name, defaults and actions."
+            actions=move || view! {
+                <Button size=Size::Sm icon=Icon::Plus on:click=add disabled=locked>"Add project"</Button>
             }
         >
-            <ul class="project-list">
-                <For each=move || ids.get() key=|id| id.clone() let:id>
-                    <li><ProjectCard id/></li>
-                </For>
-            </ul>
-        </Show>
+            <Show
+                when=move || !ids.with(Vec::is_empty)
+                fallback=|| view! {
+                    <p class="srow-plain">"No project yet. Add a folder, then set its defaults here."</p>
+                }
+            >
+                <div class="srow-plain">
+                    <Select
+                        label="Choose a project" options placeholder="Choose a project"
+                        value=Signal::derive(move || shown.get().map(|id| id.to_string()).unwrap_or_default())
+                        on_change=move |id: String| picked.set(Some(ProjectId::from(id.as_str())))
+                    />
+                </div>
+            </Show>
+        </Block>
+        {move || shown.get().map(|id| view! { <ProjectSettings id/> })}
     }
 }
 
 #[component]
-fn ProjectCard(id: ProjectId) -> impl IntoView {
+fn ProjectSettings(id: ProjectId) -> impl IntoView {
     let app = use_app();
     let locked = locked();
     let status = RwSignal::new(Status::Idle);
@@ -114,7 +155,7 @@ fn ProjectCard(id: ProjectId) -> impl IntoView {
     let name = move || project.with(|p| p.as_ref().map(|p| p.name.clone()).unwrap_or_default());
     let on_own = {
         let id = id.clone();
-        move |on: bool| {
+        Callback::new(move |on: bool| {
             let general = app
                 .shell
                 .settings
@@ -122,15 +163,15 @@ fn ProjectCard(id: ProjectId) -> impl IntoView {
             update(app, &id, status, |project| {
                 with_own_config(project, on, &general)
             });
-        }
+        })
     };
     let on_config = {
         let id = id.clone();
-        move |next: RunConfig| {
+        Callback::new(move |next: RunConfig| {
             update(app, &id, status, |project| {
                 project.default_config = Some(next)
             })
-        }
+        })
     };
     let on_workspace = {
         let id = id.clone();
@@ -165,31 +206,85 @@ fn ProjectCard(id: ProjectId) -> impl IntoView {
             })
         }
     };
+    let draft = RwSignal::new(name());
+    let editing = RwSignal::new(false);
+    Effect::new(move |_| {
+        let stored = name();
+        if !editing.get_untracked() {
+            draft.set(stored);
+        }
+    });
+    let commit_name = {
+        let id = id.clone();
+        move || {
+            let _ = editing.try_set(false);
+            match check_name(&draft.get_untracked()) {
+                Ok(next) if next == name() => {
+                    let _ = draft.try_set(next);
+                }
+                Ok(next) => update(app, &id, status, |project| project.name = next),
+                Err(message) => status.set(Status::Failed(message)),
+            }
+        }
+    };
+    let commit_on_enter = commit_name.clone();
+    let name_words = |title: &str, hint: &str| Words::Text {
+        title: Signal::stored(title.to_owned()),
+        hint: Signal::stored(hint.to_owned()),
+    };
     view! {
-        <article class="project-card" aria-label=name>
-            <header>
-                <h4 dir="auto">{name}</h4>
-                <Note status/>
-            </header>
-            <p class="mono project-path">
-                {move || project.with(|p| p.as_ref().map(|p| p.path.clone()))}
-            </p>
-            {move || project.with(|p| p.as_ref().is_some_and(|p| p.missing)).then(|| view! {
-                <p class="note-error" role="status">
-                    "This folder no longer exists on the server. Restore it, or remove the project."
-                </p>
-            })}
-            <Switch
-                label="Own defaults for new threads" checked=own on_change=on_own disabled=busy
-                hint="Off means the general defaults apply."
-            />
+        <Block title="Project">
+            <Row words=name_words("Name", "How the project is called in the sidebar and in menus.") status>
+                <input
+                    type="text" class="input input-sm" aria-label="Project name" autocomplete="off"
+                    disabled=locked prop:value=move || draft.get()
+                    on:input=move |event| {
+                        editing.set(true);
+                        draft.set(event_target_value(&event));
+                    }
+                    on:blur=move |_| commit_name()
+                    on:keydown=move |event| match event.key().as_str() {
+                        "Enter" => {
+                            event.prevent_default();
+                            commit_on_enter();
+                        }
+                        "Escape" if editing.get_untracked() => {
+                            event.prevent_default();
+                            event.stop_propagation();
+                            editing.set(false);
+                            draft.set(name());
+                            status.set(Status::Idle);
+                        }
+                        _ => {}
+                    }
+                />
+            </Row>
+            <Row
+                words=name_words("Folder", "Where the project is on the server.")
+                note=move || project.with(|p| p.as_ref().is_some_and(|p| p.missing)).then(|| "This folder no longer exists on the server. Restore it, or remove the project.")
+            >
+                <code class="project-path" dir="ltr">{move || project.with(|p| p.as_ref().map(|p| p.path.clone()))}</code>
+            </Row>
+        </Block>
+        <Block title="Defaults for new threads">
+            <Row
+                words=name_words("Own defaults", "Off means the general defaults apply.")
+                changed=own on_reset=move |()| on_own.run(false)
+            >
+                <input
+                    type="checkbox" role="switch" class="toggle" aria-label="Own defaults for new threads"
+                    prop:checked=own disabled=busy
+                    on:change=move |event| on_own.run(event_target_checked(&event))
+                />
+            </Row>
             <Show when=move || own.get()>
-                <ConfigPicker value=config on_change=on_config.clone() disabled=busy/>
+                <Row words=name_words("Agent, model and permissions", "Used when you start a thread in this project.") wide=true>
+                    <ConfigPicker value=config on_change=on_config disabled=busy/>
+                </Row>
             </Show>
-            <div class="field">
-                <span class="setting-label">"Where threads work"</span>
+            <Row words=name_words("Where threads work", "")>
                 <Select
-                    label="Where threads work" disabled=busy
+                    label="Where threads work" disabled=busy size=Size::Sm
                     options=vec![
                         SelectOption::new(SAME, "Like the general setting"),
                         SelectOption::new("local", "Project folder"),
@@ -200,15 +295,21 @@ fn ProjectCard(id: ProjectId) -> impl IntoView {
                     })
                     on_change=on_workspace
                 />
-            </div>
-            <div class="setting-actions">
-                <Button on:click=edit_actions disabled=locked>
+            </Row>
+        </Block>
+        <Block title="Actions">
+            <Row words=name_words("Project actions", "Commands that run in the project folder, with an icon and a shortcut.")>
+                <Button size=Size::Sm on:click=edit_actions disabled=locked>
                     {move || format!("Edit actions ({})", count(project.with(|p| p.as_ref().map_or(0, |p| p.actions.len()))))}
                 </Button>
-                <a class="button" href=new_thread>"New thread"</a>
-                <Button kind=Kind::DestructiveOutline on:click=remove disabled=locked>"Remove project"</Button>
-            </div>
-        </article>
+            </Row>
+            <Row words=name_words("New thread", "Start a thread in this project.")>
+                <a class=button_classes(Kind::Outline, Size::Sm) href=new_thread>"New thread"</a>
+            </Row>
+            <Row words=name_words("Remove project", "It disappears from RustyCrew. The folder on disk is never deleted.")>
+                <Button kind=Kind::DestructiveOutline size=Size::Sm on:click=remove disabled=locked>"Remove project"</Button>
+            </Row>
+        </Block>
     }
 }
 
@@ -273,6 +374,15 @@ mod tests {
             assert_eq!(workspace_from(workspace_value(kind)), kind);
         }
         assert_eq!(workspace_from("nonsense"), None);
+    }
+
+    #[test]
+    fn names_are_trimmed_and_cannot_be_empty_or_split() {
+        assert_eq!(check_name("  site "), Ok("site".to_owned()));
+        assert_eq!(check_name("é ü"), Ok("é ü".to_owned()));
+        for bad in ["", "   ", "\n", "a\nb", "a\rb"] {
+            assert!(check_name(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

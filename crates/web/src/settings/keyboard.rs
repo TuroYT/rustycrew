@@ -1,98 +1,112 @@
-//! Settings: keyboard.
+//! Settings: keybindings. One row for each rule in force, grouped by what the command does.
+//!
+//! The user's changes are the whole of `Settings::keybinding_rules`, saved as a list. See
+//! `shortcuts.rs` for how a click becomes a change of that list.
 
-use super::controls::locked;
-use super::save::{Note, Status, use_saver};
+use super::controls::{Block, Row, Words, locked};
+use super::save::{Status, use_saver};
+use super::shortcuts::{self, Line};
 use crate::app::use_app;
-use crate::commands::{CATALOG, Spec};
+use crate::commands::catalog::CATALOG;
+use crate::commands::rules::{is_reserved, spec};
+use crate::commands::when::NAMES;
 use crate::keys::{Chord, Stroke};
-use crate::ui::{Button, Choice, Dialog, Icon, IconButton, Kind, Question, TextField};
+use crate::ui::{
+    Button, Choice, Combobox, Dialog, Glyph, Icon, Kbd, Kind, MenuButton, MenuEntry, Question,
+    SelectOption, Size, TextField, button_classes,
+};
 use leptos::prelude::*;
-use std::collections::BTreeMap;
+use rustycrew_proto::Keybinding;
 
-type Bindings = BTreeMap<String, String>;
-
-fn default_chord(spec: &Spec) -> Option<Chord> {
-    spec.keys.first().and_then(|(key, _)| key.parse().ok())
+/// What the dialog changes.
+#[derive(Clone, Debug)]
+enum Editing {
+    /// A new rule, whose command is chosen in the dialog.
+    New,
+    /// An existing rule: its keys, or its condition.
+    Rule(Line),
 }
 
-/// The shortcut of a command: the user's choice, which may be none, else the default.
-fn chord_of(spec: &Spec, bindings: &Bindings) -> Option<Chord> {
-    match bindings.get(spec.id) {
-        Some(key) => key.parse().ok(),
-        None => default_chord(spec),
+/// A row of the page: the command, and its rule if it has one.
+#[derive(Clone)]
+struct Entry {
+    command: String,
+    group: &'static str,
+    /// Index into the lines in force.
+    line: Option<usize>,
+}
+
+/// Entries in the order of the catalog, then the rules of commands it does not know.
+fn entries(lines: &[Line]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for spec in CATALOG {
+        let mine: Vec<usize> = (0..lines.len())
+            .filter(|at| lines[*at].source.command == spec.id)
+            .collect();
+        if mine.is_empty() {
+            out.push(Entry {
+                command: spec.id.to_owned(),
+                group: spec.group,
+                line: None,
+            });
+        }
+        out.extend(mine.into_iter().map(|at| Entry {
+            command: spec.id.to_owned(),
+            group: spec.group,
+            line: Some(at),
+        }));
     }
-}
-
-/// Other commands that answer the same keys.
-pub fn conflicts(id: &str, chord: &Chord, bindings: &Bindings) -> Vec<&'static Spec> {
-    CATALOG
-        .iter()
-        .filter(|spec| spec.id != id && chord_of(spec, bindings).as_ref() == Some(chord))
-        .collect()
-}
-
-/// A shortcut made of one printable key would fire while typing.
-pub fn check_chord(chord: &Chord) -> Result<(), String> {
-    let modified = chord.primary || chord.ctrl || chord.meta || chord.alt;
-    let printable = chord.key.chars().count() == 1 || chord.key == "space";
-    if printable && !modified {
-        return Err(
-            "Add Ctrl, Alt or Cmd to this key, or typing it would trigger the command.".into(),
-        );
-    }
-    Ok(())
-}
-
-/// Stores `chord` for a command, or an unbound state for `None`. A choice that equals
-/// the default is stored as no choice at all, so that later changes of the default apply.
-pub fn bind(bindings: &mut Bindings, spec: &Spec, chord: Option<&Chord>) {
-    let default = default_chord(spec);
-    match chord {
-        Some(chord) if default.as_ref() == Some(chord) => {
-            bindings.remove(spec.id);
-        }
-        Some(chord) => {
-            bindings.insert(spec.id.to_owned(), chord.to_string());
-        }
-        None if default.is_none() => {
-            bindings.remove(spec.id);
-        }
-        None => {
-            bindings.insert(spec.id.to_owned(), String::new());
+    for (at, line) in lines.iter().enumerate() {
+        if !line.known {
+            out.push(Entry {
+                command: line.source.command.clone(),
+                group: "Other",
+                line: Some(at),
+            });
         }
     }
+    out
 }
 
-/// Gives `chord` to a command and takes it from the others that had it.
-fn rebind(bindings: &mut Bindings, spec: &Spec, chord: &Chord) {
-    for other in conflicts(spec.id, chord, bindings) {
-        bind(bindings, other, None);
-    }
-    bind(bindings, spec, Some(chord));
+fn title_of(command: &str) -> String {
+    spec(command).map_or_else(|| command.to_owned(), |spec| spec.title.to_owned())
 }
 
-fn label(spec: &Spec, bindings: &Bindings, mac: bool) -> Option<String> {
-    chord_of(spec, bindings).map(|chord| chord.label(mac))
-}
-
-fn names(specs: &[&Spec]) -> String {
-    specs
-        .iter()
-        .map(|spec| spec.title)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Whether a row matches the search box, by group, title or keys.
-fn matches(spec: &Spec, bindings: &Bindings, mac: bool, query: &str) -> bool {
+/// Whether an entry matches the search box: command, group, id, keys or condition.
+fn matches(entry: &Entry, lines: &[Line], mac: bool, query: &str) -> bool {
     let query = query.trim().to_lowercase();
-    let keys = label(spec, bindings, mac).unwrap_or_default();
-    [spec.group, spec.title, keys.as_str()]
-        .iter()
-        .any(|text| text.to_lowercase().contains(&query))
+    if query.is_empty() {
+        return true;
+    }
+    let line = entry.line.map(|at| &lines[at]);
+    let keys = line
+        .and_then(|line| line.chord.as_ref().ok())
+        .map(|chord| format!("{} {chord}", chord.label(mac)))
+        .unwrap_or_default();
+    let when = line.map(Line::when_text).unwrap_or_default();
+    [
+        title_of(&entry.command).as_str(),
+        entry.group,
+        entry.command.as_str(),
+        keys.as_str(),
+        when,
+    ]
+    .iter()
+    .any(|text| text.to_lowercase().contains(&query))
 }
 
-/// Every command of `commands::CATALOG` with its shortcut. Record one with `keys::Stroke::to_chord`, save it in `Settings::keybindings`.
+/// Groups of entries that follow each other under the same name.
+fn grouped(entries: Vec<Entry>) -> Vec<(&'static str, Vec<Entry>)> {
+    let mut groups: Vec<(&'static str, Vec<Entry>)> = Vec::new();
+    for entry in entries {
+        match groups.iter_mut().find(|(group, _)| *group == entry.group) {
+            Some((_, rows)) => rows.push(entry),
+            None => groups.push((entry.group, vec![entry])),
+        }
+    }
+    groups
+}
+
 #[component]
 pub fn Keyboard() -> impl IntoView {
     let app = use_app();
@@ -100,161 +114,289 @@ pub fn Keyboard() -> impl IntoView {
     let locked = locked();
     let status = RwSignal::new(Status::Idle);
     let query = RwSignal::new(String::new());
-    let recording = RwSignal::new(None::<&'static Spec>);
-    let bindings = Memo::new(move |_| app.shell.settings.with(|s| s.keybindings.clone()));
+    let editing = RwSignal::new(None::<Editing>);
+    let lines = Memo::new(move |_| app.shell.settings.with(shortcuts::lines));
+    let own = Memo::new(move |_| app.shell.settings.with(|s| s.keybinding_rules.len()));
     let mac = app.commands.is_mac();
     let reset_all = move |_| {
         app.ui.ask(
             Question::new(
                 "Reset all shortcuts?",
-                "Every shortcut goes back to its default.",
+                "Every shortcut goes back to its default, and the ones you added are deleted.",
             ),
             vec![Choice::danger("Reset all shortcuts", move || {
-                saver.apply(status, |settings| settings.keybindings.clear());
+                saver.apply(status, |settings| settings.keybinding_rules.clear());
             })],
         );
     };
     let groups = move || {
-        let mut groups: Vec<(&'static str, Vec<&'static Spec>)> = Vec::new();
-        let current = bindings.get();
+        let all = lines.get();
         let wanted = query.get();
-        for spec in CATALOG
-            .iter()
-            .filter(|s| matches(s, &current, mac, &wanted))
-        {
-            match groups.last_mut() {
-                Some((group, specs)) if *group == spec.group => specs.push(spec),
-                _ => groups.push((spec.group, vec![spec])),
-            }
-        }
-        groups
+        let shown: Vec<Entry> = entries(&all)
+            .into_iter()
+            .filter(|entry| matches(entry, &all, mac, &wanted))
+            .collect();
+        grouped(shown)
     };
     view! {
-        <p class="note">
-            "Shortcuts are shared by every device, and work when the page has the focus. Browsers keep some for themselves, such as Ctrl+T and Ctrl+W."
+        <p class="note keys-note">
+            "Shortcuts are shared by every device and work when the page has the focus. The browser may claim some of them first, such as Ctrl+T and Ctrl+W."
         </p>
-        <div class="setting-actions">
+        <div class="keys-toolbar">
             <div class="keys-search">
-                <TextField label="Search shortcuts" value=query placeholder="Command or keys"/>
+                <Glyph icon=Icon::Search/>
+                <input
+                    type="search" class="input input-sm" placeholder="Search keybindings"
+                    aria-label="Search keybindings" autocomplete="off" spellcheck="false"
+                    prop:value=move || query.get()
+                    on:input=move |event| query.set(event_target_value(&event))
+                />
             </div>
-            <Button on:click=reset_all disabled=Signal::derive(move || locked.get() || bindings.with(BTreeMap::is_empty))>
+            <Button
+                size=Size::Sm disabled=locked on:click=move |_| editing.set(Some(Editing::New))
+            >
+                <Glyph icon=Icon::Plus/>
+                "Add keybinding"
+            </Button>
+            <Button
+                size=Size::Sm kind=Kind::Ghost
+                disabled=Signal::derive(move || locked.get() || own.get() == 0)
+                on:click=reset_all
+            >
                 "Reset all"
             </Button>
-            <Note status/>
+            <crate::settings::save::Note status/>
         </div>
         {move || {
             let shown = groups();
             if shown.is_empty() {
-                return view! { <p class="settings-empty">"No command matches that search."</p> }.into_any();
+                return view! { <p class="keys-empty">"No keybindings match your search."</p> }.into_any();
             }
             shown
                 .into_iter()
-                .map(|(group, specs)| view! {
-                    <section class="keys-group">
-                        <h3>{group}</h3>
-                        <ul>
-                            {specs
-                                .into_iter()
-                                .map(|spec| view! { <Row spec bindings recording status locked/> })
-                                .collect_view()}
-                        </ul>
-                    </section>
+                .map(|(group, rows)| view! {
+                    <Block title=group>
+                        {rows
+                            .into_iter()
+                            .map(|entry| view! { <KeyRow entry lines editing status locked/> })
+                            .collect_view()}
+                    </Block>
                 })
                 .collect_view()
                 .into_any()
         }}
-        {move || recording.get().map(|spec| view! {
-            <Recorder spec status on_close=move || recording.set(None)/>
+        {move || editing.get().map(|what| view! {
+            <RuleDialog what status on_close=move || editing.set(None)/>
         })}
     }
 }
 
 #[component]
-fn Row(
-    spec: &'static Spec,
-    bindings: Memo<Bindings>,
-    recording: RwSignal<Option<&'static Spec>>,
+fn KeyRow(
+    entry: Entry,
+    lines: Memo<Vec<Line>>,
+    editing: RwSignal<Option<Editing>>,
     status: RwSignal<Status>,
     locked: Signal<bool>,
 ) -> impl IntoView {
     let app = use_app();
     let saver = use_saver();
     let mac = app.commands.is_mac();
-    let changed = move || bindings.with(|b| b.contains_key(spec.id));
-    let keys = move || bindings.with(|b| label(spec, b, mac));
-    let unbind = move |_| saver.apply(status, move |s| bind(&mut s.keybindings, spec, None));
-    let reset = move |_| {
+    let desktop = app.commands.is_desktop();
+    let command = entry.command.clone();
+    let title = title_of(&command);
+    let line = Memo::new(move |_| entry.line.and_then(|at| lines.with(|all| all.get(at).cloned())));
+    let changed_command = command.clone();
+    let changed = Signal::derive(move || {
+        app.shell
+            .settings
+            .with(|s| shortcuts::is_changed(&s.keybinding_rules, &changed_command))
+    });
+    let reset_command = command.clone();
+    let reset = move |()| {
+        let command = reset_command.clone();
         saver.apply(status, move |s| {
-            s.keybindings.remove(spec.id);
+            shortcuts::reset_command(&mut s.keybinding_rules, &command);
         });
     };
+    let problems = move || {
+        let Some(line) = line.get() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if !line.known {
+            out.push("RustyCrew has no command with this name.".to_owned());
+        }
+        if let Err(error) = &line.chord {
+            out.push(format!("The keys cannot be read: {error}."));
+        }
+        if let Err(error) = &line.when {
+            out.push(format!("The condition cannot be read: {error}."));
+        }
+        let (all, at) = lines.with(|all| (all.clone(), entry.line));
+        if let Some(at) = at {
+            let others = shortcuts::conflicts(&all, at);
+            if !others.is_empty() {
+                let names: Vec<String> = others.into_iter().map(title_of).collect();
+                out.push(format!("Conflicts with {}.", names.join(", ")));
+            }
+        }
+        if let Ok(chord) = &line.chord
+            && !desktop
+            && is_reserved(chord, mac)
+        {
+            out.push("Browsers keep this shortcut for themselves in a tab.".to_owned());
+        }
+        out
+    };
+    let note = move || {
+        let issues = problems();
+        let unassigned = line.with(Option::is_none);
+        view! {
+            {unassigned.then(|| view! {
+                <span>"No keyboard shortcut assigned. Click Unassigned to set one."</span>
+            })}
+            {issues
+                .into_iter()
+                .map(|issue| view! {
+                    <span class="key-problem" role="alert">
+                        <Glyph icon=Icon::TriangleAlert/>
+                        {issue}
+                    </span>
+                })
+                .collect_view()}
+        }
+    };
+    let new_command = command.clone();
+    let open_edit = move |_| {
+        let what = match line.get_untracked() {
+            Some(line) => Editing::Rule(line),
+            None => Editing::Rule(Line::unassigned(&new_command)),
+        };
+        editing.set(Some(what));
+    };
+    let remove = move || {
+        if let Some(line) = line.get_untracked() {
+            saver.apply(status, move |s| {
+                shortcuts::remove(&mut s.keybinding_rules, &line.source, line.own);
+            });
+        }
+    };
+    let keys = move || match line.get() {
+        Some(line) => match &line.chord {
+            Ok(chord) => view! { <Kbd keys=chord.label(mac)/> }.into_any(),
+            Err(_) => view! { <code class="key-raw">{line.source.key.clone()}</code> }.into_any(),
+        },
+        None => view! { <span class="keys-none">"Unassigned"</span> }.into_any(),
+    };
+    let when_label = move || {
+        line.with(|line| {
+            line.as_ref()
+                .map(|line| line.when_text())
+                .filter(|text| !text.is_empty())
+                .map_or_else(|| "Always".to_owned(), str::to_owned)
+        })
+    };
+    let words = Words::Text {
+        title: Signal::stored(title.clone()),
+        hint: Signal::stored(String::new()),
+    };
+    let tip = command.clone();
     view! {
-        <li class="keys-row">
-            <span class="keys-title">{spec.title}</span>
-            <span class="keys-keys">
-                {move || match keys() {
-                    Some(text) => view! { <kbd>{text}</kbd> }.into_any(),
-                    None => view! { <span class="keys-none">"Not set"</span> }.into_any(),
-                }}
-            </span>
-            <span class="keys-actions">
-                <IconButton
-                    icon=Icon::Pencil label=format!("Change the shortcut of {}", spec.title)
-                    disabled=locked on:click=move |_| recording.set(Some(spec))
-                />
-                <Show when=move || keys().is_some()>
-                    <IconButton
-                        icon=Icon::X label=format!("Remove the shortcut of {}", spec.title)
-                        disabled=locked on:click=unbind
-                    />
+        <Row words changed on_reset=reset note=note>
+            <div class="key-controls">
+                <button
+                    type="button" class="key-button" disabled=locked
+                    aria-label=format!("Change the shortcut of {title}")
+                    data-tip=tip
+                    on:click=open_edit.clone()
+                >
+                    {keys}
+                </button>
+                <Show when=move || line.with(Option::is_some)>
+                    <button
+                        type="button" class=format!("{} key-when", button_classes(Kind::Ghost, Size::Xs))
+                        disabled=locked aria-label="Change when this shortcut applies"
+                        on:click=open_edit.clone()
+                    >
+                        <span class="mono truncate">{when_label}</span>
+                        <Glyph icon=Icon::ChevronDown/>
+                    </button>
+                    <MenuButton
+                        label=format!("More for {title}") disabled=locked
+                        entries=move || {
+                            let remove = remove.clone();
+                            vec![MenuEntry::item("Remove", remove).icon(Icon::X).danger().into()]
+                        }
+                    >
+                        <Glyph icon=Icon::Ellipsis/>
+                    </MenuButton>
                 </Show>
-                <Show when=changed>
-                    <IconButton
-                        icon=Icon::Undo2 label=format!("Reset the shortcut of {}", spec.title)
-                        disabled=locked on:click=reset
-                    />
-                </Show>
-            </span>
-        </li>
+            </div>
+        </Row>
     }
 }
 
-/// A dialog that listens to the keys. Being a modal dialog, it also stops the page's own
-/// shortcuts, so pressing Ctrl+K here does not open the palette.
+/// Records keys and a condition for a rule, and saves it.
 #[component]
-fn Recorder(
-    spec: &'static Spec,
+fn RuleDialog(
+    what: Editing,
     status: RwSignal<Status>,
     #[prop(into)] on_close: Callback<()>,
 ) -> impl IntoView {
     let app = use_app();
     let saver = use_saver();
     let mac = app.commands.is_mac();
-    let typed = RwSignal::new(
-        app.shell
-            .settings
-            .with_untracked(|s| chord_of(spec, &s.keybindings))
-            .map(|chord| chord.to_string())
+    let (original, start) = match &what {
+        Editing::New => (None, None),
+        Editing::Rule(line) => (Some(line.clone()), Some(line.clone())),
+    };
+    let command = RwSignal::new(
+        start
+            .as_ref()
+            .map(|line| line.source.command.clone())
             .unwrap_or_default(),
     );
-    let chosen = Memo::new(move |_| -> Result<Chord, String> {
+    let typed = RwSignal::new(start.as_ref().map(|line| line.source.key.clone()).unwrap_or_default());
+    let when = RwSignal::new(
+        start
+            .as_ref()
+            .map(|line| line.when_text().to_owned())
+            .unwrap_or_default(),
+    );
+    let chord = Memo::new(move |_| -> Result<Chord, String> {
         let chord: Chord = typed
             .get()
             .parse()
-            .map_err(|e: crate::keys::ChordError| e.to_string())?;
-        check_chord(&chord)?;
+            .map_err(|error: crate::keys::ChordError| error.to_string())?;
+        shortcuts::check_chord(&chord, &when.get())?;
         Ok(chord)
     });
-    let taken = Signal::derive(move || {
-        chosen
-            .get()
-            .ok()
-            .map(|chord| {
-                app.shell
-                    .settings
-                    .with(|s| conflicts(spec.id, &chord, &s.keybindings))
-            })
-            .unwrap_or_default()
+    let condition = Memo::new(move |_| {
+        when.get()
+            .parse::<crate::commands::when::When>()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    });
+    let known = Memo::new(move |_| spec(&command.get()).is_some());
+    let preview = Memo::new(move |_| {
+        let (Ok(chord), true, Ok(())) = (chord.get(), known.get(), condition.get()) else {
+            return None;
+        };
+        let mut lines = app.shell.settings.with(shortcuts::lines);
+        let rule = Keybinding {
+            key: chord.to_string(),
+            command: command.get(),
+            when: (!when.get().trim().is_empty()).then(|| when.get().trim().to_owned()),
+        };
+        lines.push(Line::fresh(rule));
+        let at = lines.len() - 1;
+        Some(
+            shortcuts::conflicts(&lines, at)
+                .into_iter()
+                .map(title_of)
+                .collect::<Vec<_>>(),
+        )
     });
     let on_key = move |event: web_sys::KeyboardEvent| {
         let plain = !(event.ctrl_key() || event.meta_key() || event.alt_key() || event.shift_key());
@@ -268,42 +410,84 @@ fn Recorder(
             typed.set(chord.to_string());
         }
     };
+    let ready = Signal::derive(move || {
+        chord.with(Result::is_ok) && known.get() && condition.with(Result::is_ok)
+    });
     let save = move || {
-        let Ok(chord) = chosen.get_untracked() else {
+        let Ok(chord) = chord.get_untracked() else {
             return;
         };
+        let text = when.get_untracked();
+        let rule = Keybinding {
+            key: chord.to_string(),
+            command: command.get_untracked(),
+            when: (!text.trim().is_empty()).then(|| text.trim().to_owned()),
+        };
+        let original = original.clone();
         saver.save(
             status,
             move |settings| {
-                rebind(&mut settings.keybindings, spec, &chord);
+                let list = &mut settings.keybinding_rules;
+                match &original {
+                    Some(line) if line.source.key.is_empty() => shortcuts::add(list, rule),
+                    Some(line) => shortcuts::replace(list, &line.source, line.own, rule),
+                    None => shortcuts::add(list, rule),
+                }
                 Ok(())
             },
             move || on_close.run(()),
         );
     };
-    let footer = move || {
-        view! {
-            <Button on:click=move |_| on_close.run(())>"Cancel"</Button>
-            <Button
-                kind=Kind::Primary
-                disabled=Signal::derive(move || chosen.with(Result::is_err))
-                on:click=move |_| save()
-            >
-                {move || {
-                    let others = taken.get();
-                    if others.is_empty() { "Save shortcut".to_owned() } else { format!("Use it here instead of {}", names(&others)) }
-                }}
-            </Button>
+    let commands: Vec<SelectOption> = CATALOG
+        .iter()
+        .map(|spec| {
+            let mut option = SelectOption::new(spec.id, spec.title);
+            option.group = spec.group.to_owned();
+            option
+        })
+        .collect();
+    let footer = {
+        let save = save.clone();
+        move || {
+            view! {
+                <Button on:click=move |_| on_close.run(())>"Cancel"</Button>
+                <Button
+                    kind=Kind::Primary disabled=Signal::derive(move || !ready.get())
+                    busy=Signal::derive(move || status.get() == Status::Saving)
+                    on:click=move |_| save()
+                >
+                    "Save"
+                </Button>
+            }
+            .into_any()
         }
-        .into_any()
+    };
+    let title = match &what {
+        Editing::New => "New keybinding".to_owned(),
+        Editing::Rule(line) => format!("Shortcut for {}", title_of(&line.source.command)),
     };
     view! {
-        <Dialog title=format!("Shortcut for {}", spec.title) on_close=move |()| on_close.run(()) footer=Box::new(footer)>
+        <Dialog title on_close=move |()| on_close.run(()) footer=Box::new(footer)>
+            {matches!(what, Editing::New).then(|| view! {
+                <div class="field">
+                    <span class="field-label">"Command"</span>
+                    <Combobox
+                        options=commands value=command on_change=move |id: String| command.set(id)
+                        label="Command" search="Search commands" empty="No results found."
+                        class=format!("{} select", button_classes(Kind::Outline, Size::Normal))
+                    >
+                        <span class="select-value truncate">
+                            {move || if known.get() { title_of(&command.get()) } else { "Choose a command".to_owned() }}
+                        </span>
+                        <Glyph icon=Icon::ChevronDown/>
+                    </Combobox>
+                </div>
+            })}
             <div class="recorder" tabindex="0" autofocus on:keydown=on_key>
                 <p class="recorder-keys" aria-live="polite">
-                    {move || match chosen.get() {
+                    {move || match chord.get() {
                         Ok(chord) => view! { <kbd>{chord.label(mac)}</kbd> }.into_any(),
-                        Err(_) => view! { <span class="keys-none">"Press the keys you want"</span> }.into_any(),
+                        Err(_) => view! { <span class="keys-none">"Press shortcut"</span> }.into_any(),
                     }}
                 </p>
                 <p class="note">"Click here, then press the keys. Escape closes this window."</p>
@@ -311,114 +495,18 @@ fn Recorder(
             <TextField
                 label="Or type it" value=typed mono=true placeholder="mod+shift+k"
                 hint="mod is Cmd on a Mac and Ctrl elsewhere. Example: mod+shift+k, alt+arrowdown, f2."
-                error=Signal::derive(move || chosen.get().err())
+                error=Signal::derive(move || chord.get().err().filter(|_| !typed.with(String::is_empty)))
             />
-            {move || {
-                let others = taken.get();
-                (!others.is_empty()).then(|| view! {
-                    <p class="note-error" role="alert">
-                        {format!("Already used by {}. Saving takes it away from there.", names(&others))}
-                    </p>
-                })
-            }}
+            <TextField
+                label="When" value=when mono=true placeholder="Always"
+                hint=format!("Leave empty to always apply. Names: {}.", NAMES.join(", "))
+                error=Signal::derive(move || condition.get().err())
+            />
+            {move || preview.get().filter(|names| !names.is_empty()).map(|names| view! {
+                <p class="note-error" role="alert">
+                    {format!("Conflicts with {}. Both would answer these keys.", names.join(", "))}
+                </p>
+            })}
         </Dialog>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn chord(text: &str) -> Chord {
-        text.parse().unwrap()
-    }
-
-    fn spec(id: &str) -> &'static Spec {
-        CATALOG.iter().find(|spec| spec.id == id).unwrap()
-    }
-
-    #[test]
-    fn a_default_shortcut_is_found_as_a_conflict() {
-        let found = conflicts("usage.open", &chord("mod+k"), &Bindings::new());
-        assert_eq!(
-            found.iter().map(|s| s.id).collect::<Vec<_>>(),
-            ["palette.open"]
-        );
-        assert!(conflicts("palette.open", &chord("mod+k"), &Bindings::new()).is_empty());
-        assert!(conflicts("usage.open", &chord("mod+shift+9"), &Bindings::new()).is_empty());
-    }
-
-    #[test]
-    fn unbound_and_moved_shortcuts_are_free() {
-        let mut bindings = Bindings::new();
-        bindings.insert("palette.open".into(), String::new());
-        assert!(conflicts("usage.open", &chord("mod+k"), &bindings).is_empty());
-        bindings.insert("palette.open".into(), "mod+shift+9".into());
-        assert!(conflicts("usage.open", &chord("mod+k"), &bindings).is_empty());
-        let found = conflicts("usage.open", &chord("mod+shift+9"), &bindings);
-        assert_eq!(found.len(), 1);
-    }
-
-    #[test]
-    fn a_lone_printable_key_is_refused() {
-        for bad in ["k", "space", "plus", "shift+k", "1"] {
-            assert!(check_chord(&chord(bad)).is_err(), "{bad}");
-        }
-        for ok in [
-            "mod+k",
-            "alt+1",
-            "f2",
-            "escape",
-            "arrowdown",
-            "shift+f2",
-            "mod+space",
-        ] {
-            assert!(check_chord(&chord(ok)).is_ok(), "{ok}");
-        }
-    }
-
-    #[test]
-    fn choosing_the_default_clears_the_override() {
-        let mut bindings = Bindings::new();
-        bind(&mut bindings, spec("palette.open"), Some(&chord("mod+p")));
-        assert_eq!(bindings["palette.open"], "mod+p");
-        bind(&mut bindings, spec("palette.open"), Some(&chord("mod+k")));
-        assert!(bindings.is_empty());
-    }
-
-    #[test]
-    fn unbinding_a_default_stores_an_empty_choice_but_a_free_command_stores_nothing() {
-        let mut bindings = Bindings::new();
-        bind(&mut bindings, spec("palette.open"), None);
-        assert_eq!(bindings["palette.open"], "");
-        bind(&mut bindings, spec("usage.open"), None);
-        bind(&mut bindings, spec("schedules.open"), None);
-        assert!(!bindings.contains_key("schedules.open"));
-        assert!(chord_of(spec("palette.open"), &bindings).is_none());
-    }
-
-    #[test]
-    fn rebinding_takes_the_keys_from_their_owner() {
-        let mut bindings = Bindings::new();
-        rebind(&mut bindings, spec("schedules.open"), &chord("mod+k"));
-        assert_eq!(bindings["schedules.open"], "mod+k");
-        assert_eq!(bindings["palette.open"], "");
-        let owners: Vec<_> = CATALOG
-            .iter()
-            .filter(|s| chord_of(s, &bindings) == Some(chord("mod+k")))
-            .map(|s| s.id)
-            .collect();
-        assert_eq!(owners, ["schedules.open"]);
-    }
-
-    #[test]
-    fn search_looks_at_group_title_and_keys() {
-        let bindings = Bindings::new();
-        let palette = spec("palette.open");
-        for query in ["palette", "GENERAL", "ctrl+k", "  ", ""] {
-            assert!(matches(palette, &bindings, false, query), "{query:?}");
-        }
-        assert!(!matches(palette, &bindings, false, "zzz"));
-        assert!(matches(palette, &bindings, true, "⌘K"));
     }
 }

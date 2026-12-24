@@ -1,9 +1,11 @@
 //! Settings: agents.
 
-use super::controls::{SettingField, SwitchSetting, locked};
+use super::controls::{Block, Dynamic, SwitchRow, TextRow, Words, locked};
 use super::save::{Note, Status, use_saver};
 use crate::app::{App, use_app};
-use crate::ui::{Button, Choice, Dialog, Glyph, Icon, Kind, Question, TextField, copy};
+use crate::ui::{
+    AgentLogo, Button, Choice, Dialog, Glyph, Icon, Kind, Question, Size, TextField, copy,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::AgentsRefresh;
@@ -153,6 +155,48 @@ fn advice(status: &AgentStatus) -> Option<&str> {
     }
 }
 
+fn set_name(agent: &mut AgentSettings, text: &str) -> Result<(), String> {
+    agent.name = text.trim().to_owned();
+    Ok(())
+}
+
+fn set_command(agent: &mut AgentSettings, text: &str) -> Result<(), String> {
+    agent.command = text.trim().to_owned();
+    Ok(())
+}
+
+fn set_args(agent: &mut AgentSettings, text: &str) -> Result<(), String> {
+    agent.args = lines(text);
+    Ok(())
+}
+
+fn set_models(agent: &mut AgentSettings, text: &str) -> Result<(), String> {
+    agent.extra_models = model_ids(text);
+    Ok(())
+}
+
+/// Words of a row that exists once for each agent.
+fn words(title: &str, hint: &str) -> Words {
+    Words::Text {
+        title: Signal::stored(title.to_owned()),
+        hint: Signal::stored(hint.to_owned()),
+    }
+}
+
+/// A binding to a text field of the settings of one agent.
+fn agent_text(
+    id: &AgentId,
+    read: fn(&AgentSettings) -> String,
+    write: fn(&mut AgentSettings, &str) -> Result<(), String>,
+) -> Dynamic<String> {
+    let (reader, writer) = (id.clone(), id.clone());
+    Dynamic::new(
+        String::new(),
+        move |settings: &Settings| settings.agents.get(&reader).map(read).unwrap_or_default(),
+        move |settings: &mut Settings, text: String| write(entry(settings, &writer), &text),
+    )
+}
+
 /// Status, sign-in hints, executables, custom agents and models. Data: `Shell::agents`, `AgentsRefresh`.
 #[component]
 pub fn Agents() -> impl IntoView {
@@ -160,10 +204,19 @@ pub fn Agents() -> impl IntoView {
     let locked = locked();
     let refreshing = RwSignal::new(false);
     let adding = RwSignal::new(false);
+    let picked = RwSignal::new(None::<AgentId>);
     let ids = Memo::new(move |_| {
         app.shell
             .agents
             .with(|agents| agents.iter().map(|a| a.id.clone()).collect::<Vec<_>>())
+    });
+    // The one the user picked, or else the first, which also covers a removed one.
+    let shown = Memo::new(move |_| {
+        let list = ids.get();
+        picked
+            .get()
+            .filter(|id| list.contains(id))
+            .or_else(|| list.first().cloned())
     });
     let refresh = move |_| {
         refreshing.set(true);
@@ -177,9 +230,9 @@ pub fn Agents() -> impl IntoView {
         });
     };
     view! {
-        <div class="setting-actions">
-            <Button icon=Icon::RefreshCw busy=refreshing on:click=refresh disabled=locked>"Check again"</Button>
-            <Button icon=Icon::Plus on:click=move |_| adding.set(true) disabled=locked>"Add an agent"</Button>
+        <div class="agents-bar">
+            <Button size=Size::Sm icon=Icon::RefreshCw busy=refreshing on:click=refresh disabled=locked>"Check again"</Button>
+            <Button size=Size::Sm icon=Icon::Plus on:click=move |_| adding.set(true) disabled=locked>"Add an agent"</Button>
         </div>
         <Show
             when=move || !ids.with(Vec::is_empty)
@@ -189,11 +242,25 @@ pub fn Agents() -> impl IntoView {
                 </div>
             }
         >
-            <ul class="agent-list">
-                <For each=move || ids.get() key=|id| id.clone() let:id>
-                    <li><AgentCard id/></li>
-                </For>
-            </ul>
+            <div class="agents-layout">
+                <ul class="agents-list" aria-label="Agents">
+                    <For each=move || ids.get() key=|id| id.clone() let:id>
+                        <AgentListRow id shown picked/>
+                    </For>
+                    <li>
+                        <button
+                            type="button" class="agents-add" disabled=locked
+                            on:click=move |_| adding.set(true)
+                        >
+                            <Glyph icon=Icon::Plus/>
+                            "Add an agent"
+                        </button>
+                    </li>
+                </ul>
+                <div class="agents-detail">
+                    {move || shown.get().map(|id| view! { <AgentDetail id/> })}
+                </div>
+            </div>
         </Show>
         <Show when=move || adding.get()>
             <AddAgent on_close=move || adding.set(false)/>
@@ -201,8 +268,83 @@ pub fn Agents() -> impl IntoView {
     }
 }
 
+/// The state of an agent as a small dot, for list rows.
+fn dot(status: &AgentStatus) -> &'static str {
+    match status {
+        AgentStatus::Ready => "ready",
+        AgentStatus::Checking => "checking",
+        AgentStatus::Missing { .. } | AgentStatus::SignedOut { .. } => "warning",
+        AgentStatus::Error { .. } => "error",
+        AgentStatus::Disabled => "off",
+    }
+}
+
 #[component]
-fn AgentCard(id: AgentId) -> impl IntoView {
+fn AgentListRow(
+    id: AgentId,
+    shown: Memo<Option<AgentId>>,
+    picked: RwSignal<Option<AgentId>>,
+) -> impl IntoView {
+    let app = use_app();
+    let saver = use_saver();
+    let info = {
+        let id = id.clone();
+        Memo::new(move |_| app.shell.agent(&id))
+    };
+    let name = move || info.with(|i| i.as_ref().map(|i| i.name.clone()).unwrap_or_default());
+    let enabled = {
+        let id = id.clone();
+        Memo::new(move |_| {
+            app.shell
+                .settings
+                .with(|s| s.agents.get(&id).is_none_or(|agent| agent.enabled))
+        })
+    };
+    let status = RwSignal::new(Status::Idle);
+    let current = {
+        let id = id.clone();
+        Memo::new(move |_| shown.get().as_ref() == Some(&id))
+    };
+    let pick = {
+        let id = id.clone();
+        move |_| picked.set(Some(id.clone()))
+    };
+    let toggle_id = id.clone();
+    view! {
+        <li class="agents-row" class:current=current>
+            <button
+                type="button" class="agents-pick" aria-current=move || current.get().then_some("true")
+                on:click=pick
+            >
+                <span class="agents-logo"><AgentLogo agent=info/></span>
+                <span class="agents-text">
+                    <span class="agents-name truncate" dir="auto">{name}</span>
+                    <span class="agents-line">
+                        <i class=move || format!("dot dot-{}", info.with(|i| i.as_ref().map_or("off", |i| dot(&i.status))))></i>
+                        <code class="truncate">
+                            {move || info.with(|i| i.as_ref().and_then(|i| i.version.clone()).unwrap_or_else(|| {
+                                i.as_ref().map_or("", |i| state_label(&i.status).0).to_owned()
+                            }))}
+                        </code>
+                    </span>
+                </span>
+            </button>
+            <input
+                type="checkbox" role="switch" class="toggle toggle-sm"
+                aria-label=move || format!("Enable {}", name())
+                prop:checked=enabled disabled=locked()
+                on:change=move |event| {
+                    let on = event_target_checked(&event);
+                    let id = toggle_id.clone();
+                    saver.apply(status, move |settings| entry(settings, &id).enabled = on);
+                }
+            />
+        </li>
+    }
+}
+
+#[component]
+fn AgentDetail(id: AgentId) -> impl IntoView {
     let app = use_app();
     let saver = use_saver();
     let info = {
@@ -212,14 +354,6 @@ fn AgentCard(id: AgentId) -> impl IntoView {
     let custom = {
         let id = id.clone();
         Memo::new(move |_| app.shell.settings.with(|s| is_custom(&id, s)))
-    };
-    let enabled = {
-        let id = id.clone();
-        Signal::derive(move || {
-            app.shell
-                .settings
-                .with(|s| s.agents.get(&id).is_none_or(|agent| agent.enabled))
-        })
     };
     let name = move || info.with(|i| i.as_ref().map(|i| i.name.clone()).unwrap_or_default());
     let remove = {
@@ -240,24 +374,41 @@ fn AgentCard(id: AgentId) -> impl IntoView {
             );
         }
     };
-    let field = |id: &AgentId| id.clone();
-    let (id_name, id_command, id_args, id_env, id_models) =
-        (field(&id), field(&id), field(&id), field(&id), field(&id));
-    let (id_env_read, id_env_write) = (id_env.clone(), id_env);
-    let (id_name_read, id_command_read, id_args_read, id_models_read) = (
-        id_name.clone(),
-        id_command.clone(),
-        id_args.clone(),
-        id_models.clone(),
+    let offer = {
+        let (reader, writer) = (id.clone(), id.clone());
+        Dynamic::new(
+            true,
+            move |s: &Settings| s.agents.get(&reader).is_none_or(|agent| agent.enabled),
+            move |s: &mut Settings, on| {
+                entry(s, &writer).enabled = on;
+                Ok(())
+            },
+        )
+    };
+    let env_id = id.clone();
+    let environment = Dynamic::new(
+        String::new(),
+        {
+            let id = env_id.clone();
+            move |s: &Settings| s.agents.get(&id).map(|a| env_text(&a.env)).unwrap_or_default()
+        },
+        move |s: &mut Settings, text: String| {
+            let agent = entry(s, &env_id);
+            agent.env = parse_env(&text, &agent.env)?;
+            Ok(())
+        },
     );
-    let enable_id = id.clone();
+    let set_name_text = agent_text(&id, |a| a.name.clone(), set_name);
+    let command_text = agent_text(&id, |a| a.command.clone(), set_command);
+    let args_text = agent_text(&id, |a| a.args.join("\n"), set_args);
+    let models_text = agent_text(&id, |a| a.extra_models.join("\n"), set_models);
     view! {
-        <article class="agent-card" aria-label=name>
-            <header>
-                <h4 dir="auto">{name}</h4>
+        <article class="agent-detail" aria-label=name>
+            <header class="agent-head">
+                <h2 dir="auto">{name}</h2>
                 {move || info.get().map(|info| view! {
                     <span class="agent-driver">{driver_name(info.driver)}</span>
-                    {info.version.map(|v| view! { <span class="agent-version mono">{v}</span> })}
+                    {info.version.map(|v| view! { <code class="agent-version">{v}</code> })}
                 })}
                 {move || info.get().map(|info| {
                     let (label, icon) = state_label(&info.status);
@@ -268,71 +419,44 @@ fn AgentCard(id: AgentId) -> impl IntoView {
                 let command = command_in(&text);
                 view! { <AgentAdvice text command/> }
             })}
-            <SwitchSetting
-                label="Offer this agent"
-                hint="A turned-off agent stays configured but cannot start threads."
-                checked=enabled
-                change=move |settings: &mut Settings, on| entry(settings, &enable_id).enabled = on
-            />
-            <details class="agent-more">
-                <summary>"Launch settings"</summary>
-                <SettingField
-                    label="Name"
-                    hint="Empty keeps the built-in name."
-                    read=move |s: &Settings| s.agents.get(&id_name_read).map(|a| a.name.clone()).unwrap_or_default()
-                    write=move |text: &str, s: &mut Settings| {
-                        entry(s, &id_name).name = text.trim().to_owned();
-                        Ok(())
-                    }
+            <Block title="Setup">
+                <SwitchRow
+                    entry=words("Offer this agent", "A turned-off agent stays configured but cannot start threads.")
+                    binding=offer
                 />
-                <SettingField
-                    label="Command"
-                    hint="The executable name or its full path. Empty uses the built-in one."
-                    read=move |s: &Settings| s.agents.get(&id_command_read).map(|a| a.command.clone()).unwrap_or_default()
-                    write=move |text: &str, s: &mut Settings| {
-                        entry(s, &id_command).command = text.trim().to_owned();
-                        Ok(())
-                    }
+                <TextRow
+                    words=words("Name", "Empty keeps the built-in name.")
+                    binding=set_name_text
+                />
+                <TextRow
+                    words=words("Command", "The executable name or its full path. Empty uses the built-in one.")
+                    binding=command_text
                     mono=true
                 />
-                <SettingField
-                    label="Arguments"
-                    hint="One per line, added to the ones RustyCrew passes itself. Press Ctrl+Enter to save."
-                    read=move |s: &Settings| {
-                        s.agents.get(&id_args_read).map(|a| a.args.join("\n")).unwrap_or_default()
-                    }
-                    write=move |text: &str, s: &mut Settings| {
-                        entry(s, &id_args).args = lines(text);
-                        Ok(())
-                    }
-                    rows=3 mono=true
+                <TextRow
+                    words=words("Arguments", "One per line, added to the ones RustyCrew passes itself.")
+                    binding=args_text
+                    mono=true lines=3
                 />
-                <SettingField
-                    label="Environment variables"
-                    hint="NAME=value, one per line. Values are write-only: a line that shows •••••• keeps its stored value. Retype the value to change it, delete the line to remove it."
-                    read=move |s: &Settings| s.agents.get(&id_env_read).map(|a| env_text(&a.env)).unwrap_or_default()
-                    write=move |text: &str, s: &mut Settings| {
-                        let agent = entry(s, &id_env_write);
-                        agent.env = parse_env(text, &agent.env)?;
-                        Ok(())
-                    }
-                    rows=4 mono=true
+            </Block>
+            <Block title="Environment">
+                <TextRow
+                    words=words(
+                        "Variables",
+                        "NAME=value, one per line. Values are write-only: a line that shows \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} keeps its stored value. Retype the value to change it, delete the line to remove it.",
+                    )
+                    binding=environment mono=true lines=4
                 />
-                <SettingField
-                    label="More models"
-                    hint="Model ids to offer besides the ones the agent lists, one per line."
-                    read=move |s: &Settings| {
-                        s.agents.get(&id_models_read).map(|a| a.extra_models.join("\n")).unwrap_or_default()
-                    }
-                    write=move |text: &str, s: &mut Settings| {
-                        entry(s, &id_models).extra_models = model_ids(text);
-                        Ok(())
-                    }
-                    rows=3 mono=true
+            </Block>
+            <Block title="Models">
+                <TextRow
+                    words=words("More models", "Model ids to offer besides the ones the agent lists, one per line.")
+                    binding=models_text
+                    mono=true lines=3
                 />
-            </details>
+            </Block>
             <Show when=move || custom.get()>
-                <div class="setting-actions">
+                <div class="agent-remove">
                     <Button kind=Kind::DestructiveOutline on:click=remove.clone() disabled=locked()>"Remove agent"</Button>
                 </div>
             </Show>
