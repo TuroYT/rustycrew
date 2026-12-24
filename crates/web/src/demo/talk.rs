@@ -120,6 +120,10 @@ impl Demo {
         }
         turns.retain(|known| known.ordinal <= last.ordinal);
         items.retain(|item| turns.iter().any(|t| item.turn_id.as_ref() == Some(&t.id)));
+        // Background work goes on in the original only.
+        for item in items.iter_mut().filter(|item| item.body.is_open()) {
+            item.close(now);
+        }
         let mut fork = Thread::new(
             self.unique("fork").into(),
             source.project_id.clone(),
