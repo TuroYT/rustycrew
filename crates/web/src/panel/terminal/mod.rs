@@ -343,11 +343,9 @@ impl Deck {
             self.arrange(|layout| layout.remove(&id));
             // The one that takes its place gets the keyboard.
             self.focus();
-            // Nothing is left to show.
-            if self
-                .layout
-                .with_untracked(|layout| layout.groups.is_empty())
-            {
+            // The server has yet to say that it is gone.
+            let is_other = |info: &TerminalInfo| info.id != id;
+            if !self.terminals.with_untracked(|list| list.iter().any(is_other)) {
                 self.leave();
             }
         });

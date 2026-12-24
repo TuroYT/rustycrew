@@ -119,7 +119,7 @@ fn spans(colours: Runs, marks: &[Mark]) -> impl IntoView + use<> {
             ("", None) => text.into_any(),
             (class, None) => view! { <span class=class>{text}</span> }.into_any(),
             (class, Some(now)) => {
-                view! { <mark class=class class:now=now>{text}</mark> }.into_any()
+                view! { <mark class=class class:match-now=now>{text}</mark> }.into_any()
             }
         })
         .collect_view()

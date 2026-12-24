@@ -427,7 +427,7 @@
   background: light-dark(#ff963288, #ff963266);
   color: inherit;
 }
-.code-line mark.now {
+.code-line mark.match-now {
   background: var(--search-match-active);
   color: var(--search-match-active-foreground);
 }
