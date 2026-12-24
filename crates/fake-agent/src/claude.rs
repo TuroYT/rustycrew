@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::mpsc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const PRICE_PER_TOKEN: f64 = 0.00001;
@@ -188,6 +188,14 @@ impl Claude {
                 self.synthetic(&error, Some("server_error"));
                 self.end_turn(Some(&error));
             }
+            Ok(End::Limited(error)) => {
+                self.end_message("end_turn");
+                self.synthetic(&error, Some("rate_limit"));
+                let now = SystemTime::now().duration_since(UNIX_EPOCH);
+                let now = now.unwrap_or_default().as_secs();
+                self.rate_limits(1.0, now + 3 * 60 * 60);
+                self.report(Some(&error));
+            }
             Ok(End::Crash) => {
                 eprintln!("fake agent: crashed as asked");
                 print!("{{\"type\":\"assistant\",\"mess");
@@ -215,16 +223,26 @@ impl Claude {
 
     fn end_turn(&mut self, error: Option<&str>) {
         self.end_message("end_turn");
+        self.rate_limits(0.25, 1_798_042_200);
+        self.report(error);
+    }
+
+    fn rate_limits(&mut self, used: f64, resets_at: u64) {
+        let status = if used < 1.0 { "allowed" } else { "rejected" };
         self.emit(json!({
             "type": "rate_limit_event",
             "rate_limit_info": {
-                "status": "allowed", "rateLimitType": "five_hour", "resetsAt": 1_798_042_200,
+                "status": status, "rateLimitType": "five_hour", "resetsAt": resets_at,
                 "unifiedWindows": {
-                    "five_hour": { "utilization": 0.25, "resetsAt": 1_798_042_200, "status": "allowed" },
+                    "five_hour": { "utilization": used, "resetsAt": resets_at, "status": status },
                     "seven_day": { "utilization": 0.5, "resetsAt": 1_798_552_800, "status": "allowed" },
                 },
             },
         }));
+    }
+
+    /// The last frame of a turn.
+    fn report(&mut self, error: Option<&str>) {
         let mut result = json!({
             "subtype": "success", "is_error": error.is_some(), "terminal_reason": "completed",
             "stop_reason": "end_turn", "result": error.unwrap_or("Done."),

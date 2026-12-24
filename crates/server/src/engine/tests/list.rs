@@ -200,6 +200,43 @@ async fn background_work_is_shown_and_ends_with_stop() {
 }
 
 #[tokio::test]
+async fn an_agent_with_background_work_is_kept_longer() {
+    let timing = Timing {
+        idle: Duration::from_millis(50),
+        ..Timing::default()
+    };
+    let world = World::with(timing).await;
+    let id = world.start("background").await;
+    let told = |view: &ThreadView| said(view).last() == Some(&"The background task is done.");
+    let view = world.until(&id, told).await;
+    assert_eq!(tools(&view)[0].status, ToolStatus::Completed);
+}
+
+#[tokio::test]
+async fn a_usage_limit_says_when_it_ends_also_after_a_restart() {
+    let mut world = World::new().await;
+    let id = world.start("limit").await;
+    let view = world.settled(&id).await;
+    assert_eq!(view.thread.status, ThreadStatus::Failed);
+    let Some(StatusReason::UsageLimited {
+        resets_at: Some(at),
+    }) = view.thread.reason
+    else {
+        panic!("{:?}", view.thread);
+    };
+    assert!(at > now() + 2 * 60 * 60 * 1000, "{at}");
+    world.restart().await;
+    assert_eq!(world.view(&id).await.thread.reason, view.thread.reason);
+    let view = world.turn(&id, "hello").await;
+    assert_eq!(view.thread.reason, None);
+    let failure = TurnFailure {
+        class: FailureClass::UsageLimit,
+        retry_at: Some(at),
+    };
+    assert_eq!(view.turns[0].failure, Some(failure));
+}
+
+#[tokio::test]
 async fn a_snooze_ends_on_time_also_after_a_restart() {
     let mut world = World::new().await;
     let id = world.empty_thread().await;

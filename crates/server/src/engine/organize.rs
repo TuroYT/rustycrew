@@ -6,7 +6,7 @@ use crate::{
     Shared,
     util::{internal, now},
 };
-use rustycrew_proto::{order::*, rpc::*, *};
+use rustycrew_proto::{rpc::*, *};
 
 /// A place in the pinned or the active threads.
 enum Place {
@@ -24,33 +24,15 @@ impl Engine {
         } = call;
         // The place of one thread depends on the keys of its neighbours.
         let _alone = self.ordering.lock().await;
-        let mut others = app.store.threads(false).await.map_err(internal)?;
-        others.retain(|thread| thread.id != id && is_in(thread, section));
-        match section {
-            ThreadSection::Pinned => others.sort_by(Thread::cmp_pinned),
-            ThreadSection::Active => others.sort_by(Thread::cmp_active),
-        }
-        let index = match before {
-            None => others.len(),
-            Some(before) => match others.iter().position(|other| other.id == before) {
-                Some(index) => index,
-                None => {
-                    return conflict(
-                        "The thread at that place has moved meanwhile. Drop this one again.",
-                    );
-                }
-            },
+        let threads = app.store.threads(false).await.map_err(internal)?;
+        let Some(moved) = arrange(&threads, &id, section, before.as_ref(), now()) else {
+            return conflict("The thread at that place has moved meanwhile. Drop this one again.");
         };
-        if let Some(key) = key_at(&others, index, section, now()) {
-            return self.place(app, &id, section, key).await;
+        let thread = self.place(app, &id, section, moved.key).await?;
+        for (other, key) in moved.others {
+            self.place(app, &other, section, key).await?;
         }
-        let mut keys = spread_keys(others.len() + 1);
-        let own = keys.remove(index);
-        let moved = self.place(app, &id, section, own).await?;
-        for (other, key) in others.iter().zip(keys) {
-            self.place(app, &other.id, section, key).await?;
-        }
-        Ok(moved)
+        Ok(thread)
     }
 
     async fn place(
@@ -70,41 +52,6 @@ impl Engine {
 
     pub async fn visit(&self, app: &Shared, id: &ThreadId) -> Reply<Thread> {
         self.ask(app, id, |actor| Box::pin(actor.visit())).await
-    }
-}
-
-fn is_in(thread: &Thread, section: ThreadSection) -> bool {
-    let listed = !thread.is_snoozed() && thread.settled_at.is_none();
-    listed && thread.pinned == (section == ThreadSection::Pinned)
-}
-
-/// The key for a thread put at `index` of a sorted section. `None` when there is no room:
-/// every thread of the section then needs a new key.
-fn key_at(others: &[Thread], index: usize, section: ThreadSection, now: Millis) -> Option<String> {
-    let above = index.checked_sub(1).and_then(|above| others.get(above));
-    let below = others.get(index);
-    match section {
-        ThreadSection::Pinned => {
-            // Threads never moved come first, by date: nothing fits among them.
-            if below.is_some_and(|below| below.pin_order_key.is_none()) {
-                return None;
-            }
-            let key = |thread: &Thread| thread.pin_order_key.clone();
-            key_between(
-                above.and_then(key).as_deref(),
-                below.and_then(key).as_deref(),
-            )
-        }
-        ThreadSection::Active => {
-            let below = below.map(Thread::active_key);
-            let Some(above) = above else {
-                // Threads that come back later still go above this one.
-                let top = implied_key(now);
-                return key_between(Some(&top), below.as_deref())
-                    .or_else(|| key_between(None, below.as_deref()));
-            };
-            key_between(Some(&above.active_key()), below.as_deref())
-        }
     }
 }
 
@@ -346,33 +293,6 @@ mod tests {
         };
         let config = Settings::default().default_config;
         Thread::new(id.into(), "p".into(), "T", config, workspace, created_at)
-    }
-
-    #[test]
-    fn pinned_threads_never_moved_leave_no_room_between_them() {
-        let mut others = [thread("a", 2), thread("b", 1)];
-        let at = |others: &[Thread], index| key_at(others, index, ThreadSection::Pinned, 9);
-        assert_eq!(at(&others, 0), None);
-        assert_eq!(at(&others, 1), None);
-        assert!(at(&others, 2).is_some(), "the end is free");
-        assert!(at(&[], 0).is_some());
-        others[1].pin_order_key = Some("n".into());
-        assert!(at(&others, 1).unwrap().as_str() < "n");
-        others[0].pin_order_key = Some("n".into());
-        assert_eq!(at(&others, 1), None, "two threads with the same key");
-    }
-
-    #[test]
-    fn a_thread_dropped_on_top_stays_below_later_returns() {
-        let others = [thread("a", 1_000)];
-        let key = key_at(&others, 0, ThreadSection::Active, 5_000).unwrap();
-        assert!(key < others[0].active_key());
-        assert!(key > implied_key(5_001));
-        // Two things in the same millisecond still have an order.
-        let key = key_at(&others, 0, ThreadSection::Active, 1_000).unwrap();
-        assert!(key < others[0].active_key());
-        let last = key_at(&others, 1, ThreadSection::Active, 5_000).unwrap();
-        assert!(last > others[0].active_key());
     }
 
     #[test]

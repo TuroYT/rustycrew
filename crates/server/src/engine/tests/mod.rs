@@ -262,7 +262,7 @@ impl World {
         assert_eq!(view.requests, []);
         let running = |turn: &Turn| turn.status == TurnStatus::Running || turn.ended_at.is_none();
         assert!(!view.turns.iter().any(running), "{view:#?}");
-        let open = |item: &Item| timeline::is_open(&item.body);
+        let open = |item: &Item| item.body.is_open();
         assert!(!view.items.iter().any(open), "{view:#?}");
         view
     }

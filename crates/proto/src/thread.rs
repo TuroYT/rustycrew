@@ -240,6 +240,15 @@ impl Thread {
         }
     }
 
+    /// Listed in this section, or on the shelf of working threads taken from it.
+    pub fn is_in(&self, section: rpc::ThreadSection) -> bool {
+        let listed = !self.is_snoozed()
+            && self.settled_at.is_none()
+            && self.archived_at.is_none()
+            && self.parent().is_none();
+        listed && self.pinned == (section == rpc::ThreadSection::Pinned)
+    }
+
     pub fn cmp_active(&self, other: &Self) -> Ordering {
         (self.active_key(), &self.id).cmp(&(other.active_key(), &other.id))
     }
@@ -255,9 +264,85 @@ impl Thread {
     }
 }
 
+/// The keys to write to move a thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Move {
+    /// Of the thread itself.
+    pub key: String,
+    /// Of the others in its new section, when there was no room between two of them.
+    pub others: Vec<(ThreadId, String)>,
+}
+
+/// Puts a thread right above `before`, or last. `None` when `before` is not in the section.
+pub fn arrange<'a>(
+    threads: impl IntoIterator<Item = &'a Thread>,
+    id: &ThreadId,
+    section: rpc::ThreadSection,
+    before: Option<&ThreadId>,
+    now: Millis,
+) -> Option<Move> {
+    let threads = threads.into_iter();
+    let mut others: Vec<&Thread> = threads
+        .filter(|thread| thread.id != *id && thread.is_in(section))
+        .collect();
+    match section {
+        rpc::ThreadSection::Pinned => others.sort_by(|a, b| a.cmp_pinned(b)),
+        rpc::ThreadSection::Active => others.sort_by(|a, b| a.cmp_active(b)),
+    }
+    let index = match before {
+        None => others.len(),
+        Some(before) => others.iter().position(|other| other.id == *before)?,
+    };
+    if let Some(key) = key_at(&others, index, section, now) {
+        let others = Vec::new();
+        return Some(Move { key, others });
+    }
+    let mut keys = order::spread_keys(others.len() + 1);
+    let key = keys.remove(index);
+    let others = others.iter().map(|other| other.id.clone()).zip(keys);
+    let others = others.collect();
+    Some(Move { key, others })
+}
+
+/// The key for a thread put at `index` of a sorted section. `None` when there is no room:
+/// every thread of the section then needs a new key.
+fn key_at(
+    others: &[&Thread],
+    index: usize,
+    section: rpc::ThreadSection,
+    now: Millis,
+) -> Option<String> {
+    let above = index.checked_sub(1).and_then(|above| others.get(above));
+    let below = others.get(index);
+    match section {
+        rpc::ThreadSection::Pinned => {
+            // Threads never moved come first, by date: nothing fits among them.
+            if below.is_some_and(|below| below.pin_order_key.is_none()) {
+                return None;
+            }
+            let above = above.and_then(|above| above.pin_order_key.as_deref());
+            order::key_between(
+                above,
+                below.and_then(|below| below.pin_order_key.as_deref()),
+            )
+        }
+        rpc::ThreadSection::Active => {
+            let below = below.map(|below| below.active_key());
+            let Some(above) = above else {
+                // Threads that come back later still go above this one.
+                let top = order::implied_key(now);
+                return order::key_between(Some(&top), below.as_deref())
+                    .or_else(|| order::key_between(None, below.as_deref()));
+            };
+            order::key_between(Some(&above.active_key()), below.as_deref())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rpc::ThreadSection;
 
     fn thread(id: &str, created_at: Millis) -> Thread {
         let workspace = Workspace {
@@ -349,6 +434,78 @@ mod tests {
         assert_eq!(
             all.map(|thread| thread.id.as_str().to_owned()),
             ["b", "a", "c", "d"]
+        );
+    }
+
+    #[test]
+    fn pinned_threads_never_moved_leave_no_room_between_them() {
+        let mut others = [thread("a", 2), thread("b", 1)];
+        let at = |others: &[Thread], index| {
+            let others: Vec<&Thread> = others.iter().collect();
+            key_at(&others, index, ThreadSection::Pinned, 9)
+        };
+        assert_eq!(at(&others, 0), None);
+        assert_eq!(at(&others, 1), None);
+        assert!(at(&others, 2).is_some(), "the end is free");
+        assert!(at(&[], 0).is_some());
+        others[1].pin_order_key = Some("n".into());
+        assert!(at(&others, 1).unwrap().as_str() < "n");
+        others[0].pin_order_key = Some("n".into());
+        assert_eq!(at(&others, 1), None, "two threads with the same key");
+    }
+
+    #[test]
+    fn a_thread_dropped_on_top_stays_below_later_returns() {
+        let other = thread("a", 1_000);
+        let at = |index, now| key_at(&[&other], index, ThreadSection::Active, now).unwrap();
+        let key = at(0, 5_000);
+        assert!(key < other.active_key());
+        assert!(key > order::implied_key(5_001));
+        // Two things in the same millisecond still have an order.
+        assert!(at(0, 1_000) < other.active_key());
+        assert!(at(1, 5_000) > other.active_key());
+    }
+
+    #[test]
+    fn a_move_without_room_gives_every_thread_a_key() {
+        let mut all = [
+            thread("a", 3),
+            thread("b", 2),
+            thread("c", 1),
+            thread("d", 4),
+        ];
+        all[..3].iter_mut().for_each(|thread| thread.pinned = true);
+        let go = |all: &[Thread], section, before: Option<&str>| {
+            let before = before.map(ThreadId::new);
+            arrange(all, &"d".into(), section, before.as_ref(), 9)
+        };
+        let moved = go(&all, ThreadSection::Pinned, Some("b")).unwrap();
+        assert_eq!(moved.others.len(), 3);
+        for (id, key) in &moved.others {
+            let known = all.iter_mut().find(|thread| thread.id == *id).unwrap();
+            known.pin_order_key = Some(key.clone());
+        }
+        all[3].pinned = true;
+        all[3].pin_order_key = Some(moved.key);
+        all.sort_by(Thread::cmp_pinned);
+        assert_eq!(
+            all.each_ref().map(|thread| thread.id.as_str()),
+            ["a", "d", "b", "c"]
+        );
+        // From now on one key is enough.
+        let again = go(&all, ThreadSection::Pinned, Some("c")).unwrap();
+        assert!(again.others.is_empty());
+
+        assert!(
+            go(&all, ThreadSection::Active, None)
+                .unwrap()
+                .others
+                .is_empty()
+        );
+        assert_eq!(
+            go(&all, ThreadSection::Active, Some("a")),
+            None,
+            "a is pinned"
         );
     }
 }

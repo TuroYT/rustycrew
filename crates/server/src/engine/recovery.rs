@@ -15,7 +15,7 @@ pub(super) async fn closed_rows(app: &App, thread: &ThreadId) -> Reply<Vec<Item>
         .items_before(thread, None, u32::MAX)
         .await
         .map_err(internal)?;
-    items.retain(|item| timeline::is_open(&item.body));
+    items.retain(|item| item.body.is_open());
     items.iter_mut().for_each(timeline::close);
     Ok(items)
 }

@@ -11,7 +11,6 @@ use super::{
     queue::Steer,
     session::Live,
     setup::{self, Progress},
-    timeline,
     workspace::{self, Created},
     writer,
 };
@@ -538,7 +537,7 @@ fn next_reset(limits: &[LimitWindow], agent: &AgentId, now: Millis) -> Option<Mi
 
 /// Whether a new row shows that the agent is at work.
 pub(super) fn is_work(body: &ItemBody) -> bool {
-    timeline::is_open(body)
+    body.is_open()
         || matches!(
             body,
             ItemBody::Assistant { .. } | ItemBody::Reasoning { .. } | ItemBody::Tool(_)

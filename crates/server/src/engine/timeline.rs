@@ -171,21 +171,9 @@ impl Timeline {
     }
 }
 
-pub(super) fn is_open(body: &ItemBody) -> bool {
-    match body {
-        ItemBody::Assistant { streaming, .. } | ItemBody::Reasoning { streaming, .. } => *streaming,
-        ItemBody::Tool(call) => call.is_running(),
-        ItemBody::Compacted { state, .. } => *state == CompactState::Running,
-        ItemBody::Setup { steps, .. } => steps
-            .iter()
-            .any(|step| matches!(step.state, SetupState::Pending | SetupState::Running)),
-        _ => false,
-    }
-}
-
 /// When a row with this body was complete. A row that stays complete keeps its date.
 fn ended_at(body: &ItemBody, known: Option<Millis>, now: Millis) -> Option<Millis> {
-    if is_open(body) {
+    if body.is_open() {
         return None;
     }
     match body {
@@ -245,7 +233,7 @@ impl Actor {
             .map_err(internal)?;
         gate.live_clear(&item.id);
         gate.publish(ThreadChange::Item { item: item.clone() });
-        if is_open(&item.body) {
+        if item.body.is_open() {
             let row = OpenRow {
                 item,
                 live: false,
@@ -393,7 +381,7 @@ mod tests {
     impl Timeline {
         fn put(&mut self, key: &str, parent: Option<&str>, body: ItemBody) {
             let item = self.item(key, parent, None, body);
-            if is_open(&item.body) {
+            if item.body.is_open() {
                 let row = OpenRow {
                     item,
                     live: false,
@@ -487,7 +475,7 @@ mod tests {
             (2, 1)
         );
         assert!(closed[0].ordinal < closed[1].ordinal);
-        assert!(closed.iter().all(|item| !is_open(&item.body)));
+        assert!(closed.iter().all(|item| !item.body.is_open()));
         assert_eq!(timeline.close(false).len(), 4);
         assert!(timeline.open.is_empty());
         assert_eq!(

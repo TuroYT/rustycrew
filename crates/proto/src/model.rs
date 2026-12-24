@@ -410,6 +410,19 @@ pub enum ItemBody {
 }
 
 impl ItemBody {
+    /// The row still changes: text streams, a tool runs, a summary is being written.
+    pub fn is_open(&self) -> bool {
+        match self {
+            Self::Assistant { streaming, .. } | Self::Reasoning { streaming, .. } => *streaming,
+            Self::Tool(call) => call.is_running(),
+            Self::Compacted { state, .. } => *state == CompactState::Running,
+            Self::Setup { steps, .. } => steps
+                .iter()
+                .any(|step| matches!(step.state, SetupState::Pending | SetupState::Running)),
+            _ => false,
+        }
+    }
+
     /// The text that [`crate::ThreadChange::Append`] extends.
     pub fn text_mut(&mut self) -> Option<&mut String> {
         match self {

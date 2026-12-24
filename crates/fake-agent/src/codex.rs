@@ -95,6 +95,10 @@ impl From<End> for Finish {
                 error: data::error(&message, &json!("other")),
                 carried: true,
             },
+            End::Limited(message) => Self::Failed {
+                error: data::error(&message, &json!("usageLimitExceeded")),
+                carried: true,
+            },
             End::Crash => Self::Crash,
         }
     }

@@ -29,9 +29,10 @@ use std::{
 /// - `background`: ends the turn, then starts one by itself
 /// - `compact`: compacts the conversation
 /// - `fail`: ends with an error
+/// - `limit`: ends because the usage limit is reached, for three hours
 /// - `crash`: exits in the middle of the turn
 /// - `hang`: never ends and ignores interrupts
-pub const KEYWORDS: [&str; 15] = [
+pub const KEYWORDS: [&str; 16] = [
     "edit",
     "run",
     "ask",
@@ -45,6 +46,7 @@ pub const KEYWORDS: [&str; 15] = [
     "background",
     "compact",
     "fail",
+    "limit",
     "crash",
     "hang",
 ];
@@ -63,6 +65,8 @@ pub type Step<T = ()> = Result<T, Stop>;
 pub enum End {
     Done,
     Failed(String),
+    /// The account has nothing left to use for now.
+    Limited(String),
     /// The process must exit at once.
     Crash,
 }
@@ -245,6 +249,9 @@ fn play_one(stage: &mut dyn Stage, scene: &str, prompt: &str) -> Step<End> {
         "fail" => {
             say(stage, "This will not go well.")?;
             return Ok(End::Failed("The fake agent was asked to fail".to_owned()));
+        }
+        "limit" => {
+            return Ok(End::Limited("You have reached your usage limit".to_owned()));
         }
         "crash" => {
             say(stage, "Goodbye")?;

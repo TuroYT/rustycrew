@@ -2,7 +2,7 @@ use crate::Result;
 use crate::codec::{from_json, to_json};
 use crate::db::begin;
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use rustycrew_proto::{CompactState, Item, ItemBody, SetupState, ThreadId};
+use rustycrew_proto::{Item, ItemBody, ThreadId};
 
 /// The newest page: a descending index scan that stops after `limit + 1` rows.
 pub(crate) const BEFORE: &str = "SELECT id, turn_id, parent_id, ordinal, created_at, ended_at, body \
@@ -59,7 +59,7 @@ impl NewItem {
             created_at: item.created_at,
             ended_at: item.ended_at,
             kind: kind(&item.body),
-            live: is_live(&item.body),
+            live: item.body.is_open(),
             search_text: search_text(&item.body),
             body: to_json(&item.body)?,
             attachments: attachments(&item.body),
@@ -79,17 +79,6 @@ fn kind(body: &ItemBody) -> &'static str {
         ItemBody::Answered { .. } => "answered",
         ItemBody::Compacted { .. } => "compacted",
         ItemBody::Setup { .. } => "setup",
-    }
-}
-
-/// Still being written by an agent: recovery closes such rows after a crash.
-fn is_live(body: &ItemBody) -> bool {
-    match body {
-        ItemBody::Assistant { streaming, .. } | ItemBody::Reasoning { streaming, .. } => *streaming,
-        ItemBody::Tool(call) => call.is_running(),
-        ItemBody::Compacted { state, .. } => *state == CompactState::Running,
-        ItemBody::Setup { steps, .. } => steps.iter().any(|step| step.state == SetupState::Running),
-        _ => false,
     }
 }
 

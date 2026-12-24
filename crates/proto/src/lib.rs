@@ -39,7 +39,7 @@ pub use wire::*;
 /// Product name shown in every user-facing place.
 pub const PRODUCT: &str = "RustyCrew";
 /// Bumped when a client and a server can no longer talk to each other.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Longest message a user can send, in characters.
 pub const MAX_MESSAGE_CHARS: usize = 120_000;
 /// Largest single upload, in bytes.

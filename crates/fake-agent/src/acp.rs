@@ -387,7 +387,7 @@ impl Fake {
                 self.finish_turn(id, "end_turn");
                 None
             }
-            Ok(End::Failed(error)) => {
+            Ok(End::Failed(error) | End::Limited(error)) => {
                 fail(id, -32603, &error);
                 None
             }

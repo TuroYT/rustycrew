@@ -222,6 +222,36 @@ async fn attachments_keep_their_order_and_are_pruned_when_unused() {
 }
 
 #[tokio::test]
+async fn attachments_freed_by_a_revert_live_as_long_as_a_new_upload() {
+    let fx = with_thread().await;
+    let (s, t) = (&fx.store, ThreadId::from("t"));
+    for id in ["kept", "freed", "unsent"] {
+        s.attachment_add(&attachment(id), 5).await.unwrap();
+    }
+    for (ordinal, id) in [(1, "kept"), (2, "freed")] {
+        let turn_id = format!("u{ordinal}");
+        s.turn_save(&turn("t", &turn_id, ordinal)).await.unwrap();
+        let body = ItemBody::User {
+            text: "look".into(),
+            attachments: vec![attachment(id)],
+            comments: vec![],
+            state: MessageState::Sent,
+        };
+        let message = item(id, Some(&turn_id), i64::from(ordinal), body);
+        s.items_save(&t, vec![message]).await.unwrap();
+    }
+    s.truncate(&t, 2, 1_000).await.unwrap();
+    assert_eq!(
+        s.attachments_prune(1_000).await.unwrap(),
+        vec![AttachmentId::from("unsent")],
+    );
+    assert_eq!(
+        s.attachments_prune(1_001).await.unwrap(),
+        vec![AttachmentId::from("freed")],
+    );
+}
+
+#[tokio::test]
 async fn pruning_returns_ids_oldest_first() {
     let fx = fixture();
     for (id, at) in [("z", 1), ("y", 2), ("x", 3)] {
