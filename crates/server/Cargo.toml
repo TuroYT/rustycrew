@@ -22,7 +22,10 @@ base64.workspace = true
 futures-util.workspace = true
 gethostname = "1.1"
 getrandom = "0.4"
+if-addrs = "0.16"
+jiff = "1.1"
 qrcodegen = "1.8"
+rustix = { version = "1.1", features = ["process"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

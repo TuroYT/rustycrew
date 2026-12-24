@@ -1,0 +1,230 @@
+//! What the agent says, turned into rows, requests and turn ends.
+
+use super::{Reply, actor::Actor, turn::is_work};
+use crate::{
+    hub::Gate,
+    util::{internal, new_id, now},
+};
+use rustycrew_agents::AgentEvent;
+use rustycrew_proto::*;
+use rustycrew_store::NativeSession;
+
+impl Actor {
+    pub(super) async fn event(&mut self, event: AgentEvent) -> Reply<()> {
+        match event {
+            AgentEvent::SessionReady { native_id } => self.session_ready(native_id).await,
+            AgentEvent::Models { models, .. } => {
+                self.learn(Some(models), None);
+                Ok(())
+            }
+            AgentEvent::Commands { commands } => {
+                self.learn(None, Some(commands));
+                Ok(())
+            }
+            AgentEvent::Item { key, parent, body } => self.item(&key, parent, body).await,
+            AgentEvent::Append { key, text } => self.append(&key, &text).await,
+            AgentEvent::Request { id, item_key, body } => self.request(id, item_key, body).await,
+            AgentEvent::RequestCancelled { id } => self.close_request(&id).await,
+            AgentEvent::Context(context) => self.context(context).await,
+            AgentEvent::Limits { limits } => self.limits(limits).await,
+            AgentEvent::TurnStarted => match self.open {
+                Some(_) => Ok(()),
+                None => self.begin_agent_turn().await,
+            },
+            AgentEvent::TurnEnded {
+                status,
+                error,
+                usage,
+                model,
+            } => self.turn_ended(status, error, usage, model).await,
+            AgentEvent::Exited { error } => self.agent_gone(error).await,
+        }
+    }
+
+    fn agent(&self) -> AgentId {
+        let live = self.live.as_ref().map(|live| &live.config.agent);
+        live.unwrap_or(&self.thread.config.agent).clone()
+    }
+
+    fn learn(&self, models: Option<Vec<ModelInfo>>, commands: Option<Vec<SlashCommand>>) {
+        let agent = self.agent();
+        self.app.catalog.learn(&self.app, &agent, models, commands);
+    }
+
+    async fn session_ready(&mut self, native_id: String) -> Reply<()> {
+        if let Some(live) = &mut self.live {
+            live.ready = true;
+        }
+        let session = NativeSession {
+            agent: self.agent(),
+            native_id,
+        };
+        self.app
+            .store
+            .session_set(&self.id, Some(session))
+            .await
+            .map_err(internal)?;
+        self.app.engine.forget_fork(&self.id);
+        Ok(())
+    }
+
+    async fn item(&mut self, key: &str, parent: Option<String>, body: ItemBody) -> Reply<()> {
+        if parent.is_none() && !self.timeline.knows(key) && is_work(&body) {
+            match &mut self.open {
+                // Agents read new messages between two steps, so before this one.
+                Some(open) => open.steers.clear(),
+                None => self.begin_agent_turn().await?,
+            }
+        }
+        self.record(key, parent.as_deref(), body).await
+    }
+
+    async fn request(
+        &mut self,
+        native: String,
+        item_key: Option<String>,
+        body: RequestBody,
+    ) -> Reply<()> {
+        if self.open.is_none() {
+            self.begin_agent_turn().await?;
+        }
+        let Some(open) = &self.open else {
+            return Ok(());
+        };
+        let request = Request {
+            id: new_id("req").into(),
+            thread_id: self.id.clone(),
+            turn_id: open.turn.id.clone(),
+            item_id: item_key.and_then(|key| self.timeline.item_id(&key)),
+            created_at: now(),
+            body,
+        };
+        let mut gate = self.app.hub.gate(&self.id).await;
+        self.app
+            .store
+            .request_save(&request)
+            .await
+            .map_err(internal)?;
+        gate.publish(ThreadChange::Request {
+            request: request.clone(),
+        });
+        self.requests.insert(native, request);
+        self.follow_requests(&gate).await
+    }
+
+    /// Does nothing when it was answered already.
+    pub(super) async fn close_request(&mut self, native: &str) -> Reply<()> {
+        if let Some(request) = self.requests.remove(native) {
+            let gate = self.drop_request(request.id).await?;
+            self.follow_requests(&gate).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn close_requests(&mut self) -> Reply<()> {
+        for (_, request) in std::mem::take(&mut self.requests) {
+            self.drop_request(request.id).await?;
+        }
+        Ok(())
+    }
+
+    /// Returns the gate, for what changes along with it.
+    pub(super) async fn drop_request(&self, id: RequestId) -> Reply<Gate> {
+        let mut gate = self.app.hub.gate(&self.id).await;
+        self.app.store.request_delete(&id).await.map_err(internal)?;
+        gate.publish(ThreadChange::RequestClosed { id });
+        Ok(gate)
+    }
+
+    async fn context(&mut self, context: ContextUsage) -> Reply<()> {
+        if self.thread.context == Some(context) {
+            return Ok(());
+        }
+        self.thread.context = Some(context);
+        self.save_alone().await
+    }
+
+    async fn limits(&self, mut limits: Vec<LimitWindow>) -> Reply<()> {
+        let agent = self.agent();
+        for limit in &mut limits {
+            limit.agent = agent.clone();
+        }
+        self.app.store.limits_save(limits).await.map_err(internal)
+    }
+
+    async fn turn_ended(
+        &mut self,
+        status: TurnStatus,
+        error: Option<String>,
+        usage: Option<TokenUsage>,
+        model: Option<String>,
+    ) -> Reply<()> {
+        if let Some(usage) = &usage {
+            let model = model.or_else(|| self.live.as_ref()?.config.model.clone());
+            let model = model.unwrap_or_else(|| "unknown".into());
+            let agent = self.agent();
+            let store = &self.app.store;
+            store
+                .usage_add(now(), &agent, &model, usage)
+                .await
+                .map_err(internal)?;
+        }
+        // Without a prompt, this is the end of something the agent did before.
+        let Some(open) = self.open.as_mut().filter(|open| open.prompted) else {
+            return Ok(());
+        };
+        open.turn.usage = usage;
+        if status == TurnStatus::Failed && self.lost_conversation() {
+            return self.start_over().await;
+        }
+        self.finish_turn(status, error).await
+    }
+
+    /// The process ended, or its last event was read.
+    pub(super) async fn agent_gone(&mut self, error: Option<String>) -> Reply<()> {
+        if self.lost_conversation() {
+            return self.start_over().await;
+        }
+        self.live = None;
+        self.next_event = None;
+        self.close_rows().await?;
+        self.timeline.forget_keys();
+        // A turn that is still being prepared gets a new agent.
+        let Some(open) = self.open.as_ref().filter(|open| open.prompted) else {
+            return Ok(());
+        };
+        if open.interrupted {
+            return self.finish_turn(TurnStatus::Interrupted, None).await;
+        }
+        let error = error.unwrap_or_else(|| "The agent ended unexpectedly.".into());
+        self.fail_turn(error).await
+    }
+
+    /// The agent gave up on continuing its earlier conversation, before doing anything.
+    fn lost_conversation(&self) -> bool {
+        let asked = self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.prompted && !open.interrupted);
+        asked
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.resumed && !live.ready)
+    }
+
+    /// Asks again in a new conversation that is told about the old one.
+    async fn start_over(&mut self) -> Reply<()> {
+        self.live = None;
+        self.next_event = None;
+        if let Some(open) = &mut self.open {
+            open.prompted = false;
+        }
+        self.notice(
+            NoticeLevel::Info,
+            "The agent could not find its earlier conversation, so it starts a new one with a copy of the messages.",
+        )
+        .await?;
+        self.connect(true).await
+    }
+}

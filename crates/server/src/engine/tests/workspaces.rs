@@ -1,0 +1,202 @@
+//! Worktrees, their setup and their end.
+
+use super::*;
+use rustycrew_proto::PermissionMode::*;
+
+impl World {
+    async fn in_worktree(&self, message: &str) -> ThreadId {
+        let mut new = self.options(FullAccess, Some(message));
+        new.workspace = WorkspaceKind::Worktree;
+        self.create(new).await.unwrap().id
+    }
+
+    fn branches(&self) -> Vec<String> {
+        let names = git(self.folder(), &["branch", "--format=%(refname:short)"]);
+        names.lines().map(str::to_owned).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_is_created_and_prepared_before_the_first_prompt() {
+    let mut world = World::new().await;
+    world
+        .set_actions(&["echo ready > ready.txt; echo 🦀", "echo no >&2; exit 3"])
+        .await;
+    let id = world.in_worktree("Edit: the notes!").await;
+    let view = world.settled(&id).await;
+    let workspace = &view.thread.workspace;
+    assert_eq!(workspace.branch.as_deref(), Some("crew/edit-the-notes"));
+    assert_eq!(workspace.base_branch.as_deref(), Some("main"));
+    let folder = Path::new(&workspace.path);
+    assert!(
+        folder.ends_with("worktrees/my-project/edit-the-notes"),
+        "{folder:?}"
+    );
+    assert!(folder.join("notes.md").is_file());
+    assert_eq!(world.file("notes.md"), None, "the project is left alone");
+    assert_eq!(
+        git(folder, &["branch", "--show-current"]),
+        "crew/edit-the-notes"
+    );
+
+    let calls = tools(&view);
+    assert_eq!(
+        (calls[0].status, calls[0].exit_code),
+        (ToolStatus::Completed, Some(0))
+    );
+    assert_eq!(calls[0].output.trim(), "🦀");
+    assert_eq!(
+        (calls[1].status, calls[1].exit_code),
+        (ToolStatus::Failed, Some(3))
+    );
+    assert_eq!(calls[1].output.trim(), "no");
+    let [(NoticeLevel::Warning, notice)] = notices(&view)[..] else {
+        panic!("{:?}", notices(&view));
+    };
+    assert!(notice.contains("ended with code 3"), "{notice}");
+    // The setup is not part of what the agent changed.
+    let turn = &view.turns[0];
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert!(matches!(
+        turn.checkpoint,
+        Checkpoint::Ready { files: 1, .. }
+    ));
+
+    let view = world.turn(&id, "again").await;
+    assert_eq!(view.thread.workspace, *workspace, "created once");
+    assert_eq!(tools(&view).len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn threads_with_the_same_title_get_their_own_worktree() {
+    let world = World::new().await;
+    git(world.folder(), &["branch", "crew/same"]);
+    let ids = join_all((0..4).map(|_| world.in_worktree("same"))).await;
+    let mut branches = Vec::new();
+    for id in &ids {
+        let view = world.settled(id).await;
+        assert_eq!(
+            view.turns[0].status,
+            TurnStatus::Completed,
+            "{:?}",
+            view.turns
+        );
+        branches.push(view.thread.workspace.branch.unwrap());
+    }
+    branches.sort();
+    assert_eq!(
+        branches,
+        ["crew/same-2", "crew/same-3", "crew/same-4", "crew/same-5"]
+    );
+}
+
+#[tokio::test]
+async fn a_worktree_that_cannot_be_created_fails_the_turn() {
+    let world = World::new().await;
+    let mut new = world.options(FullAccess, Some("hello"));
+    new.workspace = WorkspaceKind::Worktree;
+    new.base_branch = Some("nowhere".into());
+    let id = world.create(new).await.unwrap().id;
+    let view = world.settled(&id).await;
+    let error = view.turns[0].error.as_deref().unwrap();
+    assert!(error.contains("could not be created"), "{error}");
+    assert_eq!(world.branches(), ["main"]);
+
+    std::fs::remove_dir_all(world.folder().join(".git")).unwrap();
+    let mut new = world.options(FullAccess, None);
+    new.workspace = WorkspaceKind::Worktree;
+    assert!(is_refused(world.create(new).await, ErrorCode::Invalid));
+}
+
+#[tokio::test]
+async fn deleting_a_thread_keeps_or_removes_its_worktree() {
+    let world = World::new().await;
+    let kept = world.in_worktree("edit kept").await;
+    let gone = world.in_worktree("edit gone").await;
+    let folder = |view: ThreadView| PathBuf::from(view.thread.workspace.path);
+    let kept_folder = folder(world.settled(&kept).await);
+    let gone_folder = folder(world.settled(&gone).await);
+
+    world.delete(&kept, false).await.unwrap();
+    assert!(kept_folder.join("notes.md").is_file());
+    world.delete(&gone, true).await.unwrap();
+    assert!(!gone_folder.exists());
+    assert_eq!(
+        world.branches(),
+        ["crew/edit-gone", "crew/edit-kept", "main"]
+    );
+    for id in [kept, gone] {
+        let view = world.app.engine.view(&world.app, &id, None).await;
+        assert!(is_refused(view, ErrorCode::NotFound));
+        assert!(is_refused(
+            world.delete(&id, true).await,
+            ErrorCode::NotFound
+        ));
+        let sent = world.deliver(&id, "x", Delivery::Queue).await;
+        assert!(is_refused(sent, ErrorCode::NotFound));
+    }
+    assert_eq!(git(world.folder(), &["for-each-ref", "refs/rustycrew"]), "");
+    assert!(lock(&world.app.engine.actors).mailboxes.is_empty());
+}
+
+#[tokio::test]
+async fn a_shared_worktree_outlives_all_threads_but_the_last() {
+    let world = World::new().await;
+    let id = world.in_worktree("edit").await;
+    let view = world.settled(&id).await;
+    let folder = PathBuf::from(&view.thread.workspace.path);
+    let engine = &world.app.engine;
+    let fork = engine.fork(&world.app, &id, &view.turns[0].id).await;
+    let fork = fork.unwrap();
+    assert_eq!(fork.workspace, view.thread.workspace);
+    let refused = world.delete(&id, true).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert!(refused.message.contains(&fork.title), "{}", refused.message);
+    world.delete(&fork.id, false).await.unwrap();
+    world.delete(&id, true).await.unwrap();
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn a_working_thread_can_be_deleted() {
+    let world = World::new().await;
+    let id = world.in_worktree("long").await;
+    let view = world.until(&id, |view| !said(view).is_empty()).await;
+    world.send(&id, "later").await;
+    let (first, second) = tokio::join!(world.delete(&id, true), world.delete(&id, true));
+    assert!(first.is_ok() || second.is_ok(), "{first:?} {second:?}");
+    assert!(!Path::new(&view.thread.workspace.path).exists());
+    assert_eq!(world.app.store.threads(false).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_delegated_thread_never_has_more_rights_than_its_parent() {
+    let mut world = World::new().await;
+    world.set_actions(&["touch setup.txt"]).await;
+    let new = world.options(AcceptEdits, None);
+    let parent = world.create(new).await.unwrap().id;
+    let mut new = world.options(FullAccess, Some("hello"));
+    new.workspace = WorkspaceKind::Worktree;
+    new.origin = Some(ThreadOrigin {
+        kind: OriginKind::Delegate,
+        thread_id: Some(parent.clone()),
+    });
+    let child = world.create(new).await.unwrap();
+    assert_eq!(child.config.mode, AcceptEdits);
+    let view = world.settled(&child.id).await;
+    assert!(tools(&view).is_empty(), "no command runs without approval");
+    assert!(notices(&view)[0].1.contains("were not run"));
+
+    let patch = |mode| ThreadPatch {
+        config: Some(config(mode)),
+        ..ThreadPatch::default()
+    };
+    let more = world.update(&child.id, patch(FullAccess)).await;
+    assert!(is_refused(more, ErrorCode::Conflict));
+    world.update(&child.id, patch(AcceptEdits)).await.unwrap();
+
+    // A parent that loses rights takes them from its children too.
+    world.update(&parent, patch(Supervised)).await.unwrap();
+    let view = world.turn(&child.id, "hello").await;
+    assert_eq!(view.turns[1].config.mode, Supervised);
+}

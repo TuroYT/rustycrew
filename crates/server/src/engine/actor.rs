@@ -1,0 +1,757 @@
+//! The task that owns one thread. Everything that changes a thread runs here, one step
+//! at a time, so nothing in it needs a lock.
+//!
+//! Slow work (git, starting an agent) is a [`Job`] polled next to the mailbox: Stop is
+//! always heard at once.
+
+use super::{
+    Op, Reply,
+    checkpoint::{Ready, Revert},
+    conflict, invalid,
+    session::{Closing, Live, wait},
+    timeline::Timeline,
+    turn::OpenTurn,
+    workspace::{Cleanup, Created, is_missing},
+    writer::MAX_TITLE_CHARS,
+};
+use crate::{
+    Shared,
+    hub::Gate,
+    util::{first_chars, internal, now},
+};
+use futures_util::future::BoxFuture;
+use rustycrew_agents::{AgentCommand, AgentEvent};
+use rustycrew_proto::{rpc::ThreadPatch, *};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::{Instant, sleep_until, timeout},
+};
+
+/// How long the last snapshot of a turn may take when the server stops.
+const LAST_SNAPSHOT: Duration = Duration::from_secs(5);
+/// Streamed text joined into one change while the agent is faster than us.
+const MAX_JOINED: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum JobKind {
+    Worktree,
+    SetUp,
+    Ready,
+    Launch,
+    Measure,
+    Revert,
+    Delete,
+}
+
+/// How a job ended.
+pub(super) enum Done {
+    Worktree(Result<Created, String>),
+    SetUp,
+    Ready(Result<Ready, String>),
+    Launched(Result<Box<Live>, String>),
+    Measured(Box<Turn>),
+    Reverted {
+        revert: Revert,
+        result: Reply<()>,
+    },
+    Deleted {
+        reply: oneshot::Sender<Reply<()>>,
+        result: Reply<()>,
+    },
+}
+
+pub(super) struct Job {
+    pub kind: JobKind,
+    /// Never locked: the mutex only makes the actor `Sync`, which its futures need.
+    work: Mutex<BoxFuture<'static, Done>>,
+}
+
+/// A call that waits for the job to end.
+pub(super) enum Deferred {
+    Revert(Revert),
+    Delete {
+        worktree: bool,
+        reply: oneshot::Sender<Reply<()>>,
+    },
+}
+
+impl Job {
+    fn work_mut(&mut self) -> &mut BoxFuture<'static, Done> {
+        self.work.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub(super) struct Actor {
+    pub app: Shared,
+    pub id: ThreadId,
+    pub thread: Thread,
+    pub queue: Vec<QueuedMessage>,
+    /// Queued messages that start as soon as they can, also while the queue is paused.
+    pub urgent: Vec<QueuedId>,
+    /// Requests by the agent's id.
+    pub requests: HashMap<String, Request>,
+    pub timeline: Timeline,
+    /// Ordinal of the newest turn.
+    pub last_turn: u32,
+    pub open: Option<OpenTurn>,
+    pub live: Option<Box<Live>>,
+    /// The agent used before, on its way out.
+    pub closing: Option<Closing>,
+    pub job: Option<Job>,
+    /// Rows written by jobs.
+    pub rows: mpsc::Sender<AgentEvent>,
+    written: mpsc::Receiver<AgentEvent>,
+    /// Read from the agent but not handled yet.
+    pub next_event: Option<AgentEvent>,
+    pub deferred: VecDeque<Deferred>,
+    deleting: bool,
+    ended: bool,
+}
+
+/// What woke the actor up.
+enum Wake {
+    Op(Option<Op>),
+    Row(AgentEvent),
+    Done(Done),
+    /// `None` when the agent ended without a word.
+    Event(Option<AgentEvent>),
+    Flush,
+    Kill,
+    Idle,
+}
+
+impl Actor {
+    pub async fn run(app: Shared, id: ThreadId, mut mailbox: mpsc::UnboundedReceiver<Op>) {
+        let mut actor = match Self::load(&app, &id).await {
+            Ok(Some(actor)) => actor,
+            // Callers whose request is dropped look up why.
+            Ok(None) | Err(_) => return app.engine.remove(&id),
+        };
+        let mut idle_at = Instant::now() + app.engine.timing.idle;
+        while !actor.ended {
+            if actor.is_idle() && actor.go_on().await {
+                continue;
+            }
+            let wake = actor.sleep(&mut mailbox, idle_at).await;
+            if !matches!(wake, Wake::Idle) {
+                idle_at = Instant::now() + app.engine.timing.idle;
+            } else if actor.leave(&mailbox).await {
+                return;
+            }
+            // Already logged. The thread stays usable, as far as the store allows.
+            let _ = actor.wake(wake).await;
+        }
+    }
+
+    async fn load(app: &Shared, id: &ThreadId) -> Reply<Option<Self>> {
+        let store = &app.store;
+        let Some(thread) = store.thread(id).await.map_err(internal)? else {
+            return Ok(None);
+        };
+        let (rows, written) = mpsc::channel(64);
+        let turns = store.turns(id).await.map_err(internal)?;
+        let mut actor = Self {
+            queue: store.queue(id).await.map_err(internal)?,
+            timeline: Timeline::after(store.last_ordinal(id).await.map_err(internal)?),
+            last_turn: turns.last().map_or(0, |turn| turn.ordinal),
+            app: app.clone(),
+            id: id.clone(),
+            thread,
+            urgent: Vec::new(),
+            requests: HashMap::new(),
+            open: None,
+            live: None,
+            closing: None,
+            job: None,
+            rows,
+            written,
+            next_event: None,
+            deferred: VecDeque::new(),
+            deleting: false,
+            ended: false,
+        };
+        actor.clean_up(turns).await?;
+        Ok(Some(actor))
+    }
+
+    async fn sleep(&mut self, mailbox: &mut mpsc::UnboundedReceiver<Op>, idle_at: Instant) -> Wake {
+        let idle = self.is_idle();
+        // Between turns the end snapshot comes first: what an agent does on its own
+        // meanwhile belongs to the next turn.
+        let listening = self.open.is_some() || self.job.is_none();
+        if listening && let Some(event) = self.next_event.take() {
+            return Wake::Event(Some(event));
+        }
+        let kill_at = self.open.as_ref().and_then(|open| open.kill_at);
+        tokio::select! {
+            biased;
+            op = mailbox.recv() => Wake::Op(op),
+            Some(event) = self.written.recv() => Wake::Row(event),
+            done = finish(&mut self.job) => {
+                self.job = None;
+                Wake::Done(done)
+            }
+            () = at(self.timeline.flush_at) => Wake::Flush,
+            () = at(kill_at) => Wake::Kill,
+            event = next(&mut self.live), if listening => Wake::Event(event),
+            () = sleep_until(idle_at), if idle => Wake::Idle,
+        }
+    }
+
+    async fn wake(&mut self, wake: Wake) -> Reply<()> {
+        match wake {
+            Wake::Op(Some(op)) => {
+                op(self).await;
+                Ok(())
+            }
+            // The registry only lets go of an actor that asked for it.
+            Wake::Op(None) => {
+                self.ended = true;
+                Ok(())
+            }
+            Wake::Row(event) => self.event(event).await,
+            Wake::Done(done) => {
+                while let Ok(event) = self.written.try_recv() {
+                    self.event(event).await?;
+                }
+                self.done(done).await
+            }
+            Wake::Event(Some(event)) => {
+                let event = self.join(event);
+                self.event(event).await
+            }
+            Wake::Event(None) => self.agent_gone(None).await,
+            Wake::Flush => self.flush().await,
+            Wake::Kill => self.kill().await,
+            Wake::Idle => Ok(()),
+        }
+    }
+
+    /// Joins pieces of the same text that already arrived, to publish them as one.
+    fn join(&mut self, event: AgentEvent) -> AgentEvent {
+        let AgentEvent::Append { key, mut text } = event else {
+            return event;
+        };
+        while text.len() < MAX_JOINED
+            && let Some(live) = &mut self.live
+            && let Ok(next) = live.session.events.try_recv()
+        {
+            match next {
+                AgentEvent::Append {
+                    key: other,
+                    text: more,
+                } if other == key => text.push_str(&more),
+                other => {
+                    self.next_event = Some(other);
+                    break;
+                }
+            }
+        }
+        AgentEvent::Append { key, text }
+    }
+
+    async fn done(&mut self, done: Done) -> Reply<()> {
+        match done {
+            Done::Worktree(created) => self.worktree_created(created).await,
+            Done::SetUp => {
+                self.get_ready();
+                Ok(())
+            }
+            Done::Ready(ready) => self.ready(ready).await,
+            Done::Launched(live) => self.launched(live).await,
+            Done::Measured(turn) => self.measured(*turn).await,
+            Done::Reverted { revert, result } => {
+                self.reverted(revert, result).await;
+                Ok(())
+            }
+            Done::Deleted { reply, result } => {
+                self.deleted(reply, result).await;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn run_job(&mut self, kind: JobKind, work: impl Future<Output = Done> + Send + 'static) {
+        self.job = Some(Job {
+            kind,
+            work: Mutex::new(Box::pin(work)),
+        });
+    }
+
+    /// Drops the job, and what it wrote that nobody read.
+    pub fn cancel_job(&mut self) {
+        self.job = None;
+        while self.written.try_recv().is_ok() {}
+    }
+
+    /// No turn, and nothing left to do for the last one.
+    pub fn is_idle(&self) -> bool {
+        self.open.is_none() && self.job.is_none()
+    }
+
+    /// The user sees the agent working, and did not ask it to stop.
+    pub fn is_working(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| !open.interrupted)
+    }
+
+    /// Starts what was waiting for the thread to be idle. False when nothing was.
+    async fn go_on(&mut self) -> bool {
+        match self.deferred.pop_front() {
+            Some(Deferred::Revert(revert)) => {
+                self.revert(revert).await;
+                return true;
+            }
+            Some(Deferred::Delete { worktree, reply }) => {
+                self.delete(worktree, reply).await;
+                return true;
+            }
+            None => {}
+        }
+        if self.thread.archived_at.is_some() {
+            return false;
+        }
+        match self.next_message() {
+            // On failure the message is still queued. Trying again at once would not help.
+            Some(message) => match self.begin_turn(message).await {
+                Ok(()) => true,
+                Err(_) => {
+                    self.thread.queue_paused = true;
+                    false
+                }
+            },
+            None => false,
+        }
+    }
+
+    /// Ends the agent after a long silence. False when a call came in meanwhile.
+    async fn leave(&mut self, mailbox: &mpsc::UnboundedReceiver<Op>) -> bool {
+        let _ = self.retire().await;
+        wait(self.closing.clone()).await;
+        self.app.engine.remove_if_unused(&self.id, mailbox)
+    }
+
+    /// Publishes the thread to every client. The caller holds its gate.
+    pub async fn save_thread(&self, _gate: &Gate) -> Reply<()> {
+        self.app
+            .store
+            .thread_save(&self.thread)
+            .await
+            .map_err(internal)?;
+        self.app.hub.shell(ShellChange::Thread {
+            thread: self.thread.clone(),
+        });
+        self.app.engine.changed.notify_waiters();
+        Ok(())
+    }
+
+    pub async fn save_alone(&self) -> Reply<()> {
+        let gate = self.app.hub.gate(&self.id).await;
+        self.save_thread(&gate).await
+    }
+
+    /// Whether it takes messages.
+    pub fn available(&self) -> Reply<()> {
+        self.refuse_if_deleting()?;
+        if self.thread.archived_at.is_some() {
+            return conflict("This thread is archived. Restore it to go on.");
+        }
+        Ok(())
+    }
+
+    pub fn refuse_if_deleting(&self) -> Reply<()> {
+        if self.deleting {
+            return conflict("This thread is being deleted.");
+        }
+        Ok(())
+    }
+}
+
+async fn finish(job: &mut Option<Job>) -> Done {
+    match job {
+        Some(job) => job.work_mut().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next(live: &mut Option<Box<Live>>) -> Option<AgentEvent> {
+    match live {
+        Some(live) => live.session.events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn at(time: Option<Instant>) {
+    match time {
+        Some(time) => sleep_until(time).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Calls.
+impl Actor {
+    pub(super) async fn update(&mut self, patch: ThreadPatch) -> Reply<Thread> {
+        self.refuse_if_deleting()?;
+        let title = patch.title.as_deref().map(clean_title).transpose()?;
+        let config = match patch.config {
+            Some(config) => {
+                let config = self.app.engine.supported(&self.app, config).await?;
+                self.refuse_above_parent(config.mode).await?;
+                Some(config)
+            }
+            None => None,
+        };
+        if patch.archived == Some(true) && self.open.is_some() {
+            return conflict("The agent is still working. Stop it before you archive this thread.");
+        }
+        let thread = &mut self.thread;
+        if let Some(title) = title {
+            thread.title = title;
+        }
+        thread.pinned = patch.pinned.unwrap_or(thread.pinned);
+        thread.unread = patch.unread.unwrap_or(thread.unread);
+        mark(&mut thread.settled_at, patch.settled);
+        mark(&mut thread.archived_at, patch.archived);
+        if let Some(config) = config {
+            thread.config = config;
+            self.apply_mode();
+        }
+        self.save_alone().await?;
+        if patch.archived == Some(true) {
+            self.retire().await?;
+        }
+        Ok(self.thread.clone())
+    }
+
+    /// The agent gets a new permission mode at once, everything else next turn.
+    pub(super) fn apply_mode(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        if live.config.agent == self.thread.config.agent {
+            let config = RunConfig {
+                mode: self.thread.config.mode,
+                ..live.config.clone()
+            };
+            live.configure(&config);
+        }
+    }
+
+    async fn refuse_above_parent(&self, mode: PermissionMode) -> Reply<()> {
+        let limit = self
+            .app
+            .engine
+            .parent_mode(&self.app, self.thread.origin.as_ref())
+            .await?;
+        match limit {
+            Some(limit) if super::rank(mode) > super::rank(limit) => conflict(format!(
+                "Another thread started this one, so it cannot have more rights than that thread: at most “{}”.",
+                limit.label()
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Lends the thread to a caller that edits it. Its status stays ours.
+    pub(super) async fn touch(
+        &mut self,
+        lend: oneshot::Sender<Thread>,
+        edited: oneshot::Receiver<Thread>,
+    ) -> Reply<Thread> {
+        let _ = lend.send(self.thread.clone());
+        // An error means that the caller gave up.
+        if let Ok(edited) = edited.await {
+            self.thread = Thread {
+                id: self.id.clone(),
+                status: self.thread.status,
+                queue_paused: self.thread.queue_paused,
+                ..edited
+            };
+            self.save_alone().await?;
+        }
+        Ok(self.thread.clone())
+    }
+
+    /// Replaces a title nobody chose.
+    pub(super) async fn retitle(&mut self, old: &str, new: String) -> Reply<()> {
+        if self.thread.title != old {
+            return Ok(());
+        }
+        self.thread.title = new;
+        self.save_alone().await
+    }
+
+    pub(super) async fn settle_if_untouched_since(&mut self, time: Millis) -> Reply<()> {
+        let thread = &mut self.thread;
+        let done = thread.status == ThreadStatus::Idle && self.queue.is_empty();
+        if done && thread.settled_at.is_none() && !thread.pinned && thread.last_activity_at < time {
+            thread.settled_at = Some(now());
+            return self.save_alone().await;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn respond(&mut self, id: &RequestId, mut answer: RequestAnswer) -> Reply<()> {
+        let found = self.requests.iter().find(|(_, request)| request.id == *id);
+        let Some((native, request)) = found.map(|(native, r)| (native.clone(), r.clone())) else {
+            return conflict("This request was already answered or is no longer needed.");
+        };
+        fits(&request.body, &answer)?;
+        if let RequestAnswer::ApprovePlan { mode } = &mut answer {
+            self.refuse_above_parent(*mode).await?;
+            if let Some(live) = &self.live {
+                let config = RunConfig {
+                    mode: *mode,
+                    ..live.config.clone()
+                };
+                *mode = self.app.engine.supported(&self.app, config).await?.mode;
+            }
+        }
+        let sent = self.live.as_ref().is_some_and(|live| {
+            let command = AgentCommand::Respond {
+                request_id: native.clone(),
+                answer: answer.clone(),
+            };
+            live.session.commands.try_send(command).is_ok()
+        });
+        if !sent {
+            return conflict("The agent is no longer waiting for this answer.");
+        }
+        if let RequestAnswer::ApprovePlan { mode } = answer {
+            // The agent changes its own mode when it gets this answer.
+            for config in [
+                Some(&mut self.thread.config),
+                self.live.as_mut().map(|live| &mut live.config),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                config.mode = mode;
+                config.plan = false;
+            }
+        }
+        self.close_request(&native).await
+    }
+
+    /// Stops the agent and holds the queue.
+    pub(super) async fn interrupt(&mut self) -> Reply<()> {
+        if !self.queue.is_empty() {
+            self.pause_queue();
+            self.urgent.clear();
+            self.save_alone().await?;
+        }
+        let grace = self.app.engine.timing.stop_grace;
+        let Some(open) = self.open.as_mut().filter(|open| !open.interrupted) else {
+            return Ok(());
+        };
+        open.interrupted = true;
+        if open.prompted {
+            open.kill_at = Some(Instant::now() + grace);
+            let told = self.live.as_ref().is_some_and(|live| {
+                let commands = &live.session.commands;
+                commands.try_send(AgentCommand::Interrupt).is_ok()
+            });
+            return if told { Ok(()) } else { self.kill().await };
+        }
+        // A worktree is on its way: the thread has to know about it before it stops.
+        if self.job.as_ref().map(|job| job.kind) == Some(JobKind::Worktree) {
+            return Ok(());
+        }
+        self.finish_turn(TurnStatus::Interrupted, None).await
+    }
+
+    /// The agent does not react: its process has to go.
+    async fn kill(&mut self) -> Reply<()> {
+        self.live = None;
+        self.next_event = None;
+        self.close_rows().await?;
+        self.notice(
+            NoticeLevel::Warning,
+            "The agent did not stop when asked, so its process was ended. The next message continues the conversation in a new one.",
+        )
+        .await?;
+        self.finish_turn(TurnStatus::Interrupted, None).await
+    }
+
+    pub(super) async fn restart_session(&mut self) -> Reply<()> {
+        if let Some(open) = self.open.as_mut().filter(|open| open.prompted) {
+            open.interrupted = true;
+            self.pause_queue();
+            self.finish_turn(TurnStatus::Interrupted, None).await?;
+        }
+        self.retire().await
+    }
+
+    /// The server is stopping.
+    pub(super) async fn shut_down(&mut self) {
+        self.pause_queue();
+        self.ended = true;
+        self.await_worktree().await;
+        if self.open.is_some() {
+            let _ = self.finish_turn(TurnStatus::Interrupted, None).await;
+        } else {
+            let _ = self.save_alone().await;
+        }
+        let _ = self.retire().await;
+        let job = self.job.take();
+        let last = async {
+            match job {
+                Some(mut job) => timeout(LAST_SNAPSHOT, job.work_mut()).await.ok(),
+                None => None,
+            }
+        };
+        let ((), done) = tokio::join!(wait(self.closing.clone()), last);
+        // Without it, the next start marks the snapshot as missing.
+        if let Some(done) = done {
+            let _ = self.done(done).await;
+        }
+    }
+
+    /// Git finishes a worktree even if nobody waits, so the thread has to know about it.
+    async fn await_worktree(&mut self) {
+        let Some(job) = self
+            .job
+            .as_mut()
+            .filter(|job| job.kind == JobKind::Worktree)
+        else {
+            return;
+        };
+        if let Ok(Done::Worktree(Ok(created))) = timeout(LAST_SNAPSHOT, job.work_mut()).await {
+            self.thread.workspace = created.workspace;
+        }
+        self.job = None;
+    }
+
+    pub(super) async fn delete(&mut self, worktree: bool, reply: oneshot::Sender<Reply<()>>) {
+        let cleanup = match self.prepare_delete(worktree).await {
+            Ok(cleanup) => cleanup,
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                return;
+            }
+        };
+        let Some(cleanup) = cleanup else {
+            self.deferred
+                .push_back(Deferred::Delete { worktree, reply });
+            return;
+        };
+        self.deleting = true;
+        self.app
+            .terminals
+            .close_for(&self.app, Some(&self.id), None);
+        let closing = self.closing.clone();
+        self.run_job(JobKind::Delete, async move {
+            wait(closing).await;
+            let result = cleanup.run().await;
+            Done::Deleted { reply, result }
+        });
+    }
+
+    /// Stops what runs for this thread. `None` while its last work has yet to end.
+    async fn prepare_delete(&mut self, worktree: bool) -> Reply<Option<Cleanup>> {
+        if self.deleting {
+            return conflict("This thread is already being deleted.");
+        }
+        if self.job.as_ref().map(|job| job.kind) == Some(JobKind::Worktree) {
+            return conflict(
+                "The worktree of this thread is being created. Try again in a moment.",
+            );
+        }
+        let project = self.app.store.project(&self.thread.project_id).await;
+        let project = project.map_err(internal)?;
+        let workspace = &self.thread.workspace;
+        let created = project
+            .as_ref()
+            .is_none_or(|project| !is_missing(workspace, project));
+        let worktree = (worktree && created && workspace.kind == WorkspaceKind::Worktree)
+            .then(|| workspace.path.clone());
+        if worktree.is_some()
+            && let Some(other) = self.app.engine.neighbour(&self.app, &self.thread).await?
+        {
+            return conflict(format!(
+                "“{}” works in the same worktree. Delete that thread first, or keep the worktree.",
+                other.title
+            ));
+        }
+        if self.open.is_some() {
+            self.pause_queue();
+            self.urgent.clear();
+            self.finish_turn(TurnStatus::Interrupted, None).await?;
+        }
+        self.retire().await?;
+        Ok(self.job.is_none().then(|| Cleanup {
+            project,
+            thread: self.id.clone(),
+            worktree,
+        }))
+    }
+
+    async fn deleted(&mut self, reply: oneshot::Sender<Reply<()>>, result: Reply<()>) {
+        let result = match result {
+            Ok(()) => self.forget().await,
+            Err(error) => Err(error),
+        };
+        self.ended = result.is_ok();
+        self.deleting = false;
+        let _ = reply.send(result);
+    }
+
+    async fn forget(&self) -> Reply<()> {
+        let app = &self.app;
+        let _gate = app.hub.gate(&self.id).await;
+        app.store.thread_delete(&self.id).await.map_err(internal)?;
+        app.auth.mcp_revoke(&self.id);
+        app.engine.forget_fork(&self.id);
+        app.engine.remove(&self.id);
+        app.hub.shell(ShellChange::ThreadRemoved {
+            id: self.id.clone(),
+        });
+        app.engine.changed.notify_waiters();
+        Ok(())
+    }
+}
+
+pub(super) fn clean_title(title: &str) -> Reply<String> {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return invalid("A title cannot be empty.");
+    }
+    Ok(first_chars(&title, MAX_TITLE_CHARS).to_owned())
+}
+
+/// Keeps the original time when nothing changes.
+fn mark(time: &mut Option<Millis>, set: Option<bool>) {
+    match set {
+        Some(true) => {
+            time.get_or_insert_with(now);
+        }
+        Some(false) => *time = None,
+        None => {}
+    }
+}
+
+/// Whether this kind of answer can be given to this kind of request.
+fn fits(body: &RequestBody, answer: &RequestAnswer) -> Reply<()> {
+    let fits = match (body, answer) {
+        (RequestBody::Approval { .. }, RequestAnswer::Allow { .. }) => true,
+        (
+            RequestBody::Approval { .. } | RequestBody::Questions { .. },
+            RequestAnswer::Deny { .. },
+        ) => true,
+        (RequestBody::Questions { questions }, RequestAnswer::Answers { answers }) => answers
+            .keys()
+            .all(|id| questions.iter().any(|question| question.id == *id)),
+        (
+            RequestBody::Plan { .. },
+            RequestAnswer::ApprovePlan { .. } | RequestAnswer::RejectPlan { .. },
+        ) => true,
+        _ => false,
+    };
+    if fits {
+        Ok(())
+    } else {
+        invalid("This answer does not fit the question.")
+    }
+}

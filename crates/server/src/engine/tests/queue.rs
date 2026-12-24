@@ -1,0 +1,200 @@
+//! Messages sent while the agent works.
+
+use super::*;
+
+fn queued(view: &ThreadView) -> Vec<&str> {
+    view.queue.iter().map(|message| &*message.text).collect()
+}
+
+/// A thread whose agent streams for a second at least.
+async fn busy(world: &World) -> ThreadId {
+    let id = world.start("long").await;
+    world.until(&id, |view| !said(view).is_empty()).await;
+    id
+}
+
+#[tokio::test]
+async fn messages_run_one_after_the_other_in_order() {
+    let world = World::new().await;
+    let id = world.start("run `sleep 0.3`").await;
+    for message in ["one", "two", "three"] {
+        world.send(&id, message).await;
+    }
+    let view = world.view(&id).await;
+    assert_eq!(queued(&view), ["one", "two", "three"]);
+    let view = world.settled(&id).await;
+    let order = ["run `sleep 0.3`", "one", "two", "three"].map(|text| (text, false));
+    assert_eq!(wrote(&view), order);
+    assert_eq!(statuses(&view), [TurnStatus::Completed; 4]);
+    let turns: Vec<u32> = view.turns.iter().map(|turn| turn.ordinal).collect();
+    assert_eq!(turns, [1, 2, 3, 4]);
+}
+
+#[tokio::test]
+async fn a_message_sent_twice_counts_once() {
+    let world = World::new().await;
+    let new = world.options(PermissionMode::FullAccess, None);
+    let id = world.create(new).await.unwrap().id;
+    let engine = &world.app.engine;
+    let send =
+        |key: &'static str| engine.send(&world.app, &id, key, text("hello"), Delivery::Queue);
+    let sent = tokio::join!(send("same"), send("same"), send("same"));
+    assert_eq!(sent, (Ok(()), Ok(()), Ok(())));
+    let view = world.settled(&id).await;
+    assert_eq!(wrote(&view).len(), 1);
+    send("same").await.unwrap();
+    assert_eq!(world.settled(&id).await.turns.len(), 1);
+    send("new").await.unwrap();
+    assert_eq!(world.settled(&id).await.turns.len(), 2);
+}
+
+#[tokio::test]
+async fn a_message_can_steer_the_running_turn() {
+    let world = World::new().await;
+    let id = busy(&world).await;
+    let sent = world.deliver(&id, "shorter", Delivery::Steer).await;
+    sent.unwrap();
+    let view = world.settled(&id).await;
+    assert_eq!(wrote(&view), [("long", false), ("shorter", true)]);
+    assert!(said(&view).contains(&"Noted: shorter"));
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.queue, []);
+}
+
+#[tokio::test]
+async fn a_steer_the_agent_never_read_goes_back_to_the_queue() {
+    let timing = Timing {
+        stop_grace: Duration::from_millis(200),
+        ..Timing::default()
+    };
+    let world = World::with(timing).await;
+    let id = world.start("hang").await;
+    let running = |view: &ThreadView| view.thread.status == ThreadStatus::Running;
+    world.until(&id, running).await;
+    world.send(&id, "waiting").await;
+    let sent = world.deliver(&id, "listen", Delivery::Steer).await;
+    sent.unwrap();
+    assert_eq!(wrote(&world.view(&id).await).len(), 2);
+    world.interrupt(&id).await;
+    let view = world.settled(&id).await;
+    assert_eq!(queued(&view), ["listen", "waiting"]);
+    assert!(view.thread.queue_paused);
+    assert_eq!(wrote(&view), [("hang", false)], "shown in one place only");
+    let back = |(_, text): &(NoticeLevel, &str)| text.contains("back in the queue");
+    assert_eq!(notices(&view).into_iter().filter(back).count(), 1);
+}
+
+#[tokio::test]
+async fn stop_holds_the_queue_until_it_is_resumed() {
+    let world = World::new().await;
+    let id = busy(&world).await;
+    world.send(&id, "one").await;
+    world.send(&id, "two").await;
+    world.interrupt(&id).await;
+    let view = world.settled(&id).await;
+    assert!(view.thread.queue_paused);
+    assert_eq!(queued(&view), ["one", "two"]);
+
+    // What the user writes now is meant for now.
+    let view = world.turn(&id, "now").await;
+    assert_eq!(wrote(&view).last(), Some(&("now", false)));
+    assert_eq!(queued(&view), ["one", "two"]);
+    assert!(view.thread.queue_paused);
+
+    let engine = &world.app.engine;
+    engine.queue_resume(&world.app, &id).await.unwrap();
+    let view = world.settled(&id).await;
+    assert_eq!(view.queue, []);
+    assert!(!view.thread.queue_paused);
+    let last: Vec<&str> = wrote(&view).iter().rev().take(2).map(|(t, _)| *t).collect();
+    assert_eq!(last, ["two", "one"]);
+}
+
+#[tokio::test]
+async fn a_failed_turn_holds_the_queue() {
+    let world = World::new().await;
+    let id = world.start("run `sleep 0.3` then fail").await;
+    world.send(&id, "next").await;
+    let view = world.settled(&id).await;
+    assert_eq!(view.thread.status, ThreadStatus::Failed);
+    assert_eq!(queued(&view), ["next"]);
+    assert!(view.thread.queue_paused);
+}
+
+#[tokio::test]
+async fn queued_messages_can_be_edited_removed_and_sent_now() {
+    let world = World::new().await;
+    let id = busy(&world).await;
+    for message in ["one", "two", "three"] {
+        world.send(&id, message).await;
+    }
+    let (app, engine) = (&world.app, &world.app.engine);
+    let queue = world.view(&id).await.queue;
+    let [one, two, three] = [0, 1, 2].map(|n| queue[n].id.clone());
+
+    let empty = engine.queue_edit(app, &id, &one, " ".into()).await;
+    assert!(is_refused(empty, ErrorCode::Invalid));
+    let long = "é".repeat(MAX_MESSAGE_CHARS + 1);
+    let long = engine.queue_edit(app, &id, &one, long).await;
+    assert!(is_refused(long, ErrorCode::Invalid));
+    engine
+        .queue_edit(app, &id, &one, "first".into())
+        .await
+        .unwrap();
+    engine.queue_remove(app, &id, &two).await.unwrap();
+    let again = engine.queue_remove(app, &id, &two).await;
+    assert!(is_refused(again, ErrorCode::Conflict));
+    assert_eq!(queued(&world.view(&id).await), ["first", "three"]);
+
+    engine.queue_send_now(app, &id, &three).await.unwrap();
+    let view = world.view(&id).await;
+    assert_eq!(queued(&view), ["first"]);
+    assert_eq!(wrote(&view).last(), Some(&("three", true)), "it steers");
+    let view = world.settled(&id).await;
+    assert_eq!(wrote(&view).last(), Some(&("first", false)));
+
+    // With an idle agent, it starts a turn even if the queue is held.
+    world.send(&id, "long").await;
+    world.send(&id, "held").await;
+    world.interrupt(&id).await;
+    let held = world.settled(&id).await.queue[0].id.clone();
+    engine.queue_send_now(app, &id, &held).await.unwrap();
+    let view = world.settled(&id).await;
+    assert_eq!(wrote(&view).last(), Some(&("held", false)));
+    assert_eq!(view.queue, []);
+}
+
+#[tokio::test]
+async fn a_message_sent_during_the_last_snapshot_waits_for_it() {
+    let world = World::new().await;
+    world.slow_snapshots(0.5);
+    let id = world.start("edit one.md").await;
+    let measuring = |view: &ThreadView| {
+        let turn = &view.turns[0];
+        turn.status == TurnStatus::Completed && turn.checkpoint == Checkpoint::Pending
+    };
+    world.until(&id, measuring).await;
+    world.send(&id, "edit two.md").await;
+    let view = world.view(&id).await;
+    assert_eq!(queued(&view), ["edit two.md"], "accepted, not started");
+    let view = world.settled(&id).await;
+    let one_file = |turn: &Turn| matches!(turn.checkpoint, Checkpoint::Ready { files: 1, .. });
+    assert_eq!(view.turns.len(), 2);
+    assert!(view.turns.iter().all(one_file), "{:#?}", view.turns);
+}
+
+#[tokio::test]
+async fn a_message_sent_while_the_agent_stops_starts_after_it() {
+    let world = World::new().await;
+    let id = busy(&world).await;
+    world.send(&id, "held").await;
+    world.interrupt(&id).await;
+    world.send(&id, "urgent").await;
+    let view = world
+        .until(&id, |view| {
+            view.turns.len() == 2 && !view.thread.status.is_busy()
+        })
+        .await;
+    assert_eq!(wrote(&view), [("long", false), ("urgent", false)]);
+    assert_eq!(queued(&view), ["held"]);
+}

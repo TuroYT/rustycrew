@@ -1,0 +1,56 @@
+//! Puts a thread at rest after the task that ran it was lost. `Store::recover` does the
+//! same for all threads when the server starts.
+
+use super::{Reply, actor::Actor, timeline};
+use crate::{
+    App,
+    util::{internal, now},
+};
+use rustycrew_proto::*;
+
+/// The rows of a thread that nobody will finish, closed but not saved.
+pub(super) async fn closed_rows(app: &App, thread: &ThreadId) -> Reply<Vec<Item>> {
+    let (mut items, _) = app
+        .store
+        .items_before(thread, None, u32::MAX)
+        .await
+        .map_err(internal)?;
+    items.retain(|item| timeline::is_open(&item.body));
+    items
+        .iter_mut()
+        .for_each(|item| timeline::close(&mut item.body));
+    Ok(items)
+}
+
+fn is_unfinished(turn: &Turn) -> bool {
+    turn.status == TurnStatus::Running || turn.checkpoint == Checkpoint::Pending
+}
+
+impl Actor {
+    /// Does nothing after a normal end: an actor only leaves a thread at rest.
+    pub(super) async fn clean_up(&mut self, turns: Vec<Turn>) -> Reply<()> {
+        let unfinished: Vec<Turn> = turns.into_iter().filter(is_unfinished).collect();
+        if unfinished.is_empty() && !self.thread.status.is_busy() {
+            return Ok(());
+        }
+        tracing::error!(thread = %self.id, "the task of this thread was lost");
+        let rows = closed_rows(&self.app, &self.id).await?;
+        self.save_rows(rows).await?;
+        for request in self.app.store.requests(&self.id).await.map_err(internal)? {
+            self.drop_request(request.id).await?;
+        }
+        if self.thread.status.is_busy() {
+            self.thread.status = ThreadStatus::Idle;
+        }
+        self.pause_queue();
+        for mut turn in unfinished {
+            if turn.status == TurnStatus::Running {
+                turn.status = TurnStatus::Interrupted;
+            }
+            turn.ended_at.get_or_insert_with(now);
+            turn.checkpoint = Checkpoint::Unavailable;
+            self.measured(turn).await?;
+        }
+        self.save_alone().await
+    }
+}

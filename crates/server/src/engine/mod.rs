@@ -1,11 +1,111 @@
 //! Runs threads: one actor per active thread, reached through [`Engine`].
 
-use crate::Shared;
+mod actor;
+mod checkpoint;
+mod events;
+mod fork;
+mod housekeeping;
+mod limits;
+mod message;
+mod queue;
+mod recovery;
+mod session;
+mod timeline;
+mod transcript;
+mod turn;
+mod workspace;
+mod writer;
+
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    Shared,
+    hub::ClientId,
+    util::{internal, new_id, now},
+};
+use actor::Actor;
+use checkpoint::Revert;
+use futures_util::future::{BoxFuture, join_all};
+use rustycrew_agents::capabilities;
+use rustycrew_git::GitError;
 use rustycrew_proto::{rpc::*, *};
+use session::ForkPoint;
+use std::{
+    collections::HashMap,
+    fmt::Display,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex as AsyncMutex, Notify, RwLock, mpsc, oneshot},
+    time::{Instant, timeout_at},
+};
+
+/// Items in the first page of a thread.
+const PAGE: u32 = 200;
 
 pub type Reply<T> = Result<T, RpcError>;
 
-pub struct Engine {}
+/// Work for an actor. It runs alone: nothing else changes the thread meanwhile.
+type Op = Box<dyn for<'a> FnOnce(&'a mut Actor) -> BoxFuture<'a, ()> + Send>;
+
+pub struct Engine {
+    actors: Mutex<Actors>,
+    timing: Timing,
+    /// Woken whenever a thread was saved.
+    changed: Notify,
+    /// Turns share their folder, a restore needs it alone. By path.
+    folders: Keyed<RwLock<()>>,
+    /// Held while a name is chosen and its worktree created. By project path.
+    worktrees: Keyed<AsyncMutex<()>>,
+    /// Forked threads that may still branch the native conversation of their source.
+    forks: Mutex<HashMap<ThreadId, ForkPoint>>,
+}
+
+#[derive(Default)]
+struct Actors {
+    mailboxes: HashMap<ThreadId, mpsc::UnboundedSender<Op>>,
+    stopped: bool,
+}
+
+/// Shorter in tests.
+#[derive(Clone, Copy, Debug)]
+struct Timing {
+    /// How long an agent may take to stop before its process is killed.
+    stop_grace: Duration,
+    /// How long a silent thread keeps its agent.
+    idle: Duration,
+    /// How long streamed text may be missing from the store.
+    flush: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            stop_grace: Duration::from_secs(10),
+            idle: Duration::from_secs(15 * 60),
+            flush: Duration::from_millis(500),
+        }
+    }
+}
+
+/// One lock per name, for as long as somebody uses it.
+#[derive(Default)]
+struct Keyed<T>(Mutex<HashMap<String, Weak<T>>>);
+
+impl<T: Default> Keyed<T> {
+    fn get(&self, name: &str) -> Arc<T> {
+        let mut locks = lock(&self.0);
+        if let Some(lock) = locks.get(name).and_then(Weak::upgrade) {
+            return lock;
+        }
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let lock = Arc::default();
+        locks.insert(name.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+}
 
 /// Options of a thread started by the server itself (MCP, schedules).
 #[derive(Clone, Debug)]
@@ -19,42 +119,368 @@ pub struct NewThread {
     pub message: Option<MessageInput>,
 }
 
-#[allow(unused_variables, clippy::todo)]
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Life of the engine.
 impl Engine {
     pub fn new() -> Self {
-        todo!()
-    }
-    /// Recovers from the previous run, then starts housekeeping (idle sessions, auto-settle, uploads).
-    pub async fn start(app: &Shared) -> anyhow::Result<()> {
-        todo!()
-    }
-    /// Interrupts turns and ends every agent process. Used on Ctrl+C and SIGTERM.
-    pub async fn shutdown(&self, app: &Shared) {
-        todo!()
+        Self::with_timing(Timing::default())
     }
 
+    fn with_timing(timing: Timing) -> Self {
+        Self {
+            actors: Mutex::default(),
+            timing,
+            changed: Notify::new(),
+            folders: Keyed::default(),
+            worktrees: Keyed::default(),
+            forks: Mutex::default(),
+        }
+    }
+
+    /// Recovers from the previous run, then starts housekeeping (idle sessions, auto-settle, uploads).
+    pub async fn start(app: &Shared) -> anyhow::Result<()> {
+        let recovery = app.store.recover(now()).await?;
+        if !recovery.interrupted.is_empty() {
+            tracing::info!(
+                "{} threads were interrupted by the last stop",
+                recovery.interrupted.len()
+            );
+        }
+        housekeeping::start(app);
+        Ok(())
+    }
+
+    /// Interrupts turns and ends every agent process. Used on Ctrl+C and SIGTERM.
+    pub async fn shutdown(&self, _app: &Shared) {
+        let ended: Vec<_> = {
+            let mut actors = lock(&self.actors);
+            actors.stopped = true;
+            let mailboxes = std::mem::take(&mut actors.mailboxes);
+            mailboxes
+                .into_values()
+                .map(|mailbox| {
+                    let (done, ended) = oneshot::channel::<()>();
+                    // Fails when the actor is gone, which drops `done` too.
+                    let _ = mailbox.send(Box::new(move |actor| {
+                        Box::pin(async move {
+                            actor.shut_down().await;
+                            drop(done);
+                        })
+                    }));
+                    ended
+                })
+                .collect()
+        };
+        join_all(ended).await;
+    }
+
+    /// Hands work to the thread's actor, which is started if needed.
+    fn post(&self, app: &Shared, id: &ThreadId, op: Op) -> Reply<()> {
+        let mut actors = lock(&self.actors);
+        if actors.stopped {
+            return conflict("The server is stopping.");
+        }
+        let op = match actors.mailboxes.get(id) {
+            Some(mailbox) => match mailbox.send(op) {
+                Ok(()) => return Ok(()),
+                // It panicked. A new one starts from what is stored.
+                Err(returned) => returned.0,
+            },
+            None => op,
+        };
+        let (sender, mailbox) = mpsc::unbounded_channel();
+        let _ = sender.send(op);
+        actors.mailboxes.insert(id.clone(), sender);
+        tokio::spawn(Actor::run(app.clone(), id.clone(), mailbox));
+        Ok(())
+    }
+
+    /// Runs `work` in the thread's actor and returns its result.
+    async fn ask<T, F>(&self, app: &Shared, id: &ThreadId, work: F) -> Reply<T>
+    where
+        T: Send + 'static,
+        F: for<'a> FnOnce(&'a mut Actor) -> BoxFuture<'a, Reply<T>> + Send + 'static,
+    {
+        let (reply, answer) = oneshot::channel();
+        self.post(
+            app,
+            id,
+            Box::new(move |actor| {
+                Box::pin(async move {
+                    let _ = reply.send(work(actor).await);
+                })
+            }),
+        )?;
+        self.answer(app, id, answer).await
+    }
+
+    async fn answer<T>(
+        &self,
+        app: &Shared,
+        id: &ThreadId,
+        answer: oneshot::Receiver<Reply<T>>,
+    ) -> Reply<T> {
+        if let Ok(answer) = answer.await {
+            return answer;
+        }
+        match app.store.thread(id).await.map_err(internal)? {
+            None => not_found(NO_THREAD),
+            Some(_) if lock(&self.actors).stopped => conflict("The server is stopping."),
+            Some(_) => Err(internal(format!("the actor of {id} ended during a call"))),
+        }
+    }
+
+    fn remove(&self, id: &ThreadId) {
+        lock(&self.actors).mailboxes.remove(id);
+    }
+
+    /// Lets go of an actor, unless a call is waiting for it.
+    fn remove_if_unused(&self, id: &ThreadId, mailbox: &mpsc::UnboundedReceiver<Op>) -> bool {
+        // Calls are posted under the same lock, so none can come in between.
+        let mut actors = lock(&self.actors);
+        let unused = mailbox.is_empty();
+        if unused {
+            actors.mailboxes.remove(id);
+        }
+        unused
+    }
+
+    fn fork_point(&self, thread: &ThreadId) -> Option<ForkPoint> {
+        lock(&self.forks).get(thread).cloned()
+    }
+
+    fn forget_fork(&self, thread: &ThreadId) {
+        lock(&self.forks).remove(thread);
+    }
+}
+
+const NO_THREAD: &str = "This thread no longer exists.";
+
+/// Threads.
+impl Engine {
     pub async fn create(&self, app: &Shared, new: NewThread) -> Reply<Thread> {
-        todo!()
+        let project = app.store.project(&new.project_id).await.map_err(internal)?;
+        let Some(project) = project else {
+            return not_found("This project no longer exists.");
+        };
+        let mut config = self.supported(app, new.config).await?;
+        if let Some(limit) = self.parent_mode(app, new.origin.as_ref()).await? {
+            config.mode = lower(config.mode, limit);
+        }
+        let title = match &new.title {
+            Some(title) => actor::clean_title(title)?,
+            None => writer::UNTITLED.into(),
+        };
+        let message = match new.message {
+            Some(message) => Some(message::check(app, message).await?),
+            None => None,
+        };
+        let workspace = workspace::plan(&project, new.workspace, new.base_branch).await?;
+        let now = now();
+        let thread = Thread {
+            id: new_id("thr").into(),
+            project_id: project.id,
+            title,
+            config,
+            workspace,
+            status: ThreadStatus::Idle,
+            origin: new.origin,
+            pinned: false,
+            settled_at: None,
+            archived_at: None,
+            unread: false,
+            created_at: now,
+            last_activity_at: now,
+            queue_paused: false,
+            pull_request: None,
+            context: None,
+        };
+        app.store.thread_save(&thread).await.map_err(internal)?;
+        let Some(message) = message else {
+            app.hub.shell(ShellChange::Thread {
+                thread: thread.clone(),
+            });
+            return Ok(thread);
+        };
+        // Clients first hear about the thread when its turn starts.
+        let sent = self
+            .ask(app, &thread.id, move |actor| {
+                Box::pin(async move {
+                    actor.begin_turn(message).await?;
+                    Ok(actor.thread.clone())
+                })
+            })
+            .await;
+        if sent.is_err() {
+            let _ = app.store.thread_delete(&thread.id).await;
+            self.remove(&thread.id);
+            app.hub.shell(ShellChange::ThreadRemoved { id: thread.id });
+        }
+        sent
     }
+
+    /// The configuration, limited to what the agent can do.
+    async fn supported(&self, app: &Shared, mut config: RunConfig) -> Reply<RunConfig> {
+        let settings = app.store.settings().await.map_err(internal)?;
+        let launch = app.catalog.launch(&config.agent, &settings);
+        let known = launch.map(|launch| capabilities(launch.driver));
+        // An agent that is turned off keeps its place in a thread, until it has to run.
+        let known = known.or_else(|| Some(app.catalog.get(&config.agent)?.capabilities));
+        let Some(capabilities) = known else {
+            return invalid(format!(
+                "There is no agent called {}. Choose another one.",
+                config.agent
+            ));
+        };
+        let modes = &capabilities.modes;
+        if !modes.is_empty() && !modes.contains(&config.mode) {
+            let wanted = rank(config.mode);
+            let safer = modes.iter().filter(|mode| rank(**mode) < wanted);
+            let lowest = modes.iter().min_by_key(|mode| rank(**mode));
+            let mode = safer.max_by_key(|mode| rank(**mode)).or(lowest);
+            config.mode = mode.copied().unwrap_or(config.mode);
+        }
+        config.plan &= capabilities.plan;
+        config.model.take_if(|model| model.trim().is_empty());
+        config.effort.take_if(|effort| effort.trim().is_empty());
+        Ok(config)
+    }
+
+    /// The most a thread may do when the agent of another one started it.
+    async fn parent_mode(
+        &self,
+        app: &Shared,
+        origin: Option<&ThreadOrigin>,
+    ) -> Reply<Option<PermissionMode>> {
+        let parent = origin
+            .filter(|origin| origin.kind == OriginKind::Delegate)
+            .and_then(|origin| origin.thread_id.as_ref());
+        let Some(parent) = parent else {
+            return Ok(None);
+        };
+        let parent = app.store.thread(parent).await.map_err(internal)?;
+        Ok(parent.map(|parent| parent.config.mode))
+    }
+
     pub async fn update(&self, app: &Shared, id: &ThreadId, patch: ThreadPatch) -> Reply<Thread> {
-        todo!()
+        self.ask(app, id, |actor| Box::pin(actor.update(patch)))
+            .await
     }
+
+    /// Deletes the conversation. The worktree goes only if asked, with its uncommitted
+    /// changes. Its branch always stays.
     pub async fn delete(&self, app: &Shared, id: &ThreadId, delete_worktree: bool) -> Reply<()> {
-        todo!()
+        let (reply, answer) = oneshot::channel();
+        let op: Op = Box::new(move |actor| Box::pin(actor.delete(delete_worktree, reply)));
+        self.post(app, id, op)?;
+        self.answer(app, id, answer).await
     }
+
     pub async fn fork(&self, app: &Shared, id: &ThreadId, turn: &TurnId) -> Reply<Thread> {
-        todo!()
+        let turn = turn.clone();
+        self.ask(app, id, |actor| {
+            Box::pin(async move { actor.fork(&turn).await })
+        })
+        .await
     }
+
     /// Snapshot taken under the thread's gate.
     pub async fn view(
         &self,
         app: &Shared,
         id: &ThreadId,
-        subscriber: Option<crate::hub::ClientId>,
+        subscriber: Option<ClientId>,
     ) -> Reply<ThreadView> {
-        todo!()
+        let store = &app.store;
+        let mut gate = app.hub.gate(id).await;
+        let Some(thread) = store.thread(id).await.map_err(internal)? else {
+            return not_found(NO_THREAD);
+        };
+        let turns = store.turns(id).await.map_err(internal)?;
+        let page = store.items_before(id, None, PAGE).await;
+        let (mut items, has_older) = page.map_err(internal)?;
+        for live in gate.live() {
+            if let Some(item) = items.iter_mut().find(|item| item.id == live.id) {
+                *item = live;
+            }
+        }
+        let requests = store.requests(id).await.map_err(internal)?;
+        let queue = store.queue(id).await.map_err(internal)?;
+        if let Some(client) = subscriber {
+            gate.subscribe(client);
+        }
+        Ok(ThreadView {
+            thread,
+            seq: gate.seq(),
+            turns,
+            items,
+            has_older,
+            requests,
+            queue,
+        })
     }
 
+    /// Saves and publishes a change made to a thread outside a turn (branch switched, pull request found).
+    /// The status and the queue belong to the engine: changes to them are ignored.
+    pub async fn touch(
+        &self,
+        app: &Shared,
+        id: &ThreadId,
+        change: impl FnOnce(&mut Thread) + Send,
+    ) -> Reply<Thread> {
+        let (lend, lent) = oneshot::channel();
+        let (give_back, edited) = oneshot::channel();
+        let touched = self.ask(app, id, |actor| Box::pin(actor.touch(lend, edited)));
+        let edit = async {
+            if let Ok(mut thread) = lent.await {
+                change(&mut thread);
+                let _ = give_back.send(thread);
+            }
+        };
+        tokio::join!(touched, edit).0
+    }
+
+    /// Resolves once the thread is idle, failed or waiting for the user. After `timeout`
+    /// it returns the thread as it is: its status tells the two apart.
+    pub async fn wait_settled(
+        &self,
+        app: &Shared,
+        id: &ThreadId,
+        timeout: Duration,
+    ) -> Reply<Thread> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            // From here on no change is missed.
+            changed.as_mut().enable();
+            let Some(thread) = app.store.thread(id).await.map_err(internal)? else {
+                return not_found(NO_THREAD);
+            };
+            if thread.status.needs_user() {
+                return Ok(thread);
+            }
+            if !thread.status.is_busy() {
+                // Between two turns, the next message is about to start.
+                let queue = app.store.queue(id).await.map_err(internal)?;
+                if queue.is_empty() || thread.queue_paused {
+                    return Ok(thread);
+                }
+            }
+            if timeout_at(deadline, changed).await.is_err() {
+                return Ok(thread);
+            }
+        }
+    }
+}
+
+/// Turns.
+impl Engine {
     pub async fn send(
         &self,
         app: &Shared,
@@ -63,11 +489,18 @@ impl Engine {
         message: MessageInput,
         delivery: Delivery,
     ) -> Reply<()> {
-        todo!()
+        let message = message::check(app, message).await?;
+        let key = client_key.to_owned();
+        self.ask(app, id, move |actor| {
+            Box::pin(async move { actor.send(&key, message, delivery).await })
+        })
+        .await
     }
+
     pub async fn interrupt(&self, app: &Shared, id: &ThreadId) -> Reply<()> {
-        todo!()
+        self.ask(app, id, |actor| Box::pin(actor.interrupt())).await
     }
+
     pub async fn respond(
         &self,
         app: &Shared,
@@ -75,8 +508,13 @@ impl Engine {
         request: &RequestId,
         answer: RequestAnswer,
     ) -> Reply<()> {
-        todo!()
+        let request = request.clone();
+        self.ask(app, id, move |actor| {
+            Box::pin(async move { actor.respond(&request, answer).await })
+        })
+        .await
     }
+
     pub async fn queue_edit(
         &self,
         app: &Shared,
@@ -84,22 +522,39 @@ impl Engine {
         queued: &QueuedId,
         text: String,
     ) -> Reply<()> {
-        todo!()
+        let queued = queued.clone();
+        self.ask(app, id, move |actor| {
+            Box::pin(async move { actor.queue_edit(&queued, text).await })
+        })
+        .await
     }
+
     pub async fn queue_remove(&self, app: &Shared, id: &ThreadId, queued: &QueuedId) -> Reply<()> {
-        todo!()
+        let queued = queued.clone();
+        self.ask(app, id, move |actor| {
+            Box::pin(async move { actor.queue_remove(&queued).await })
+        })
+        .await
     }
+
     pub async fn queue_send_now(
         &self,
         app: &Shared,
         id: &ThreadId,
         queued: &QueuedId,
     ) -> Reply<()> {
-        todo!()
+        let queued = queued.clone();
+        self.ask(app, id, move |actor| {
+            Box::pin(async move { actor.queue_send_now(&queued).await })
+        })
+        .await
     }
+
     pub async fn queue_resume(&self, app: &Shared, id: &ThreadId) -> Reply<()> {
-        todo!()
+        self.ask(app, id, |actor| Box::pin(actor.queue_resume()))
+            .await
     }
+
     pub async fn revert(
         &self,
         app: &Shared,
@@ -107,43 +562,62 @@ impl Engine {
         turn: &TurnId,
         restore_files: bool,
     ) -> Reply<()> {
-        todo!()
+        let (reply, answer) = oneshot::channel();
+        let revert = Revert {
+            turn: turn.clone(),
+            restore_files,
+            reply,
+        };
+        self.post(
+            app,
+            id,
+            Box::new(move |actor| Box::pin(actor.revert(revert))),
+        )?;
+        self.answer(app, id, answer).await
     }
+
     pub async fn restart_session(&self, app: &Shared, id: &ThreadId) -> Reply<()> {
-        todo!()
+        self.ask(app, id, |actor| Box::pin(actor.restart_session()))
+            .await
     }
+}
 
-    /// Saves and publishes a change made to a thread outside a turn (branch switched, pull request found).
-    pub async fn touch(
-        &self,
-        app: &Shared,
-        id: &ThreadId,
-        change: impl FnOnce(&mut Thread) + Send,
-    ) -> Reply<Thread> {
-        todo!()
-    }
-    /// Resolves once the thread is idle, failed or waiting for the user.
-    pub async fn wait_settled(
-        &self,
-        app: &Shared,
-        id: &ThreadId,
-        timeout: std::time::Duration,
-    ) -> Reply<Thread> {
-        todo!()
-    }
+/// Position from the most careful mode to the freest.
+fn rank(mode: PermissionMode) -> usize {
+    let mut modes = PermissionMode::ALL.iter();
+    modes.position(|known| *known == mode).unwrap_or(0)
+}
 
-    /// Asks the configured writer agent for a short text, outside any thread. `Ok(None)` when no writer is set.
-    pub async fn write_text(
-        &self,
-        app: &Shared,
-        cwd: &std::path::Path,
-        prompt: &str,
-    ) -> Reply<Option<String>> {
-        todo!()
-    }
+/// The more careful of two modes.
+fn lower(a: PermissionMode, b: PermissionMode) -> PermissionMode {
+    if rank(a) <= rank(b) { a } else { b }
+}
 
-    /// The two checkpoints around a turn: `(before, after)`.
-    pub fn checkpoint_names(turn: &TurnId) -> (String, String) {
-        todo!()
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Nothing panics halfway through an update, so the state is sound even if poisoned.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn invalid<T>(message: impl Into<String>) -> Reply<T> {
+    Err(RpcError::new(ErrorCode::Invalid, message))
+}
+
+fn conflict<T>(message: impl Into<String>) -> Reply<T> {
+    Err(RpcError::new(ErrorCode::Conflict, message))
+}
+
+fn not_found<T>(message: impl Into<String>) -> Reply<T> {
+    Err(RpcError::new(ErrorCode::NotFound, message))
+}
+
+/// Another program did not do its part.
+fn failed(error: impl Display) -> RpcError {
+    RpcError::new(ErrorCode::External, error.to_string())
+}
+
+fn git_failed<T>(error: GitError) -> Reply<T> {
+    match error {
+        GitError::Invalid(message) => conflict(message),
+        error => Err(failed(error)),
     }
 }
