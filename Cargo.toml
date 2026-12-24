@@ -19,7 +19,6 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 authors = ["Romain Pinsolle"]
-description = "Run a crew of coding agents from any browser. One Rust binary."
 
 [workspace.dependencies]
 rustycrew-proto = { path = "crates/proto" }
@@ -30,7 +29,6 @@ rustycrew-term = { path = "crates/term" }
 rustycrew-server = { path = "crates/server" }
 
 anyhow = "1"
-async-trait = "0.1"
 axum = { version = "0.8.9", features = ["ws", "multipart", "macros"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
@@ -60,6 +58,10 @@ debug = "line-tables-only"
 incremental = true
 
 [profile.dev.package."*"]
+debug = false
+
+# Its component types make debug information enormous.
+[profile.dev.package.rustycrew-web]
 debug = false
 
 [profile.release]
