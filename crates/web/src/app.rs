@@ -6,6 +6,7 @@ use crate::net::{self, Connection, Net};
 use crate::prefs::Prefs;
 use crate::router::{PanelTab, Route, Router, Section};
 use crate::state::open::OpenThreads;
+use crate::state::review::{DiffTarget, FileTarget, Review};
 use crate::state::shell::Shell;
 use crate::state::sidebar::{Groups, group, page_title};
 use crate::state::terminals::Terminals;
@@ -26,6 +27,8 @@ pub struct App {
     pub open: OpenThreads,
     /// Terminal output.
     pub terminals: Terminals,
+    /// Comments waiting to be sent, and what the panel should show.
+    pub review: Review,
     pub prefs: Prefs,
     pub router: Router,
     pub commands: Commands,
@@ -92,6 +95,31 @@ impl App {
         self.router.set_panel((!open).then_some(tab));
     }
 
+    /// Shows a file of the thread's workspace in the Files tab. `line` is 1-based.
+    pub fn open_file(&self, thread_id: &ThreadId, path: impl Into<String>, line: Option<u32>) {
+        self.review.file.set(Some(FileTarget {
+            thread_id: thread_id.clone(),
+            path: path.into(),
+            line,
+        }));
+        self.show_panel(PanelTab::Files);
+    }
+
+    /// Shows changes in the Changes tab, at one file if `path` says so.
+    pub fn open_diff(&self, thread_id: &ThreadId, scope: DiffScope, path: Option<String>) {
+        self.review.diff.set(Some(DiffTarget {
+            thread_id: thread_id.clone(),
+            scope,
+            path,
+        }));
+        self.show_panel(PanelTab::Diff);
+    }
+
+    fn show_panel(&self, tab: PanelTab) {
+        self.prefs.update(|prefs| prefs.last_panel = tab);
+        self.router.set_panel(Some(tab));
+    }
+
     /// Runs a command in a new terminal of the project and shows it. `None` opens a
     /// plain shell.
     pub fn open_terminal(&self, project: &ProjectId, command: Option<String>) {
@@ -141,6 +169,7 @@ fn boot() -> App {
         shell,
         open: OpenThreads::new(net, shell),
         terminals: Terminals::new(net),
+        review: Review::new(),
         prefs: Prefs::start(),
         router,
         commands: Commands::new(shell.settings),

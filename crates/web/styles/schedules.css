@@ -1,1 +1,96 @@
 /* src/schedules.rs */
+
+.schedules {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.schedule-list {
+  display: grid;
+  width: min(880px, 100%);
+  margin: 0 auto;
+  padding: 8px 20px 24px;
+}
+.schedule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 20px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.schedule-main {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  min-width: 0;
+}
+.schedule-main h2 {
+  font-size: var(--text-prose);
+  overflow-wrap: anywhere;
+}
+.schedule-next {
+  font-weight: 550;
+}
+.schedule-paused .schedule-main h2,
+.schedule-paused .schedule-next {
+  color: var(--ink-2);
+}
+.schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.schedule-field {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.schedule-field legend {
+  padding: 0 8px 0 0;
+  font-weight: 700;
+}
+.schedule-every {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  min-width: 48px;
+  min-height: var(--control);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+  color: var(--ink-2);
+  transition: background-color var(--fast), color var(--fast);
+}
+.chip:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--selected);
+  color: var(--ink);
+  font-weight: 550;
+}
+@media (max-width: 639px) {
+  .schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .schedule-actions {
+    justify-content: flex-start;
+  }
+}

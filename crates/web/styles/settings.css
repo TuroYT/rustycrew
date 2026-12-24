@@ -57,3 +57,302 @@
     overflow-x: auto;
   }
 }
+
+/* Groups, rows and the result of a save */
+.settings-body > * {
+  max-width: 100%;
+}
+.settings-body h3 {
+  font-size: var(--text-ui);
+  font-weight: 700;
+}
+.settings-body h4 {
+  font-size: var(--text-prose);
+  font-weight: 700;
+}
+.settings-lock {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.setting-group {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  width: 100%;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.setting,
+.setting-group > .field {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  width: 100%;
+}
+.setting-field {
+  max-width: 560px;
+}
+.setting-field .input {
+  width: 100%;
+}
+.setting-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.setting-label,
+.setting-field > label {
+  font-weight: 550;
+}
+.setting-switch {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  max-width: 560px;
+}
+.setting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.save-status {
+  min-width: 4em;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+.save-ok {
+  color: var(--ok);
+}
+.save-failed {
+  color: var(--bad);
+}
+.settings-empty {
+  color: var(--ink-2);
+}
+.config-picker {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.config-picker .field {
+  justify-items: start;
+}
+
+/* Agents and projects */
+.agent-list,
+.project-list,
+.device-list,
+.archive-list {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.agent-card,
+.project-card {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-layer);
+  background: var(--surface);
+}
+.agent-card > header,
+.project-card > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.agent-driver,
+.agent-version {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+.agent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-small);
+  font-weight: 550;
+}
+.agent-advice {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.command-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.command-line code {
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.agent-more {
+  width: 100%;
+}
+.agent-more > summary {
+  min-height: var(--control);
+  display: flex;
+  align-items: center;
+  font-weight: 550;
+  cursor: pointer;
+}
+.agent-more[open] {
+  display: grid;
+  gap: 16px;
+}
+.project-path {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* Keyboard */
+.keys-search {
+  flex: 1;
+  min-width: 200px;
+  max-width: 360px;
+}
+.keys-group {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+.keys-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--control);
+  border-bottom: 1px solid var(--line);
+}
+.keys-keys kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  color: var(--ink);
+}
+.keys-none {
+  color: var(--ink-2);
+}
+.keys-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+.recorder {
+  display: grid;
+  gap: 8px;
+  place-items: center;
+  padding: 24px 12px;
+  border: 1px dashed var(--ink-2);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  text-align: center;
+}
+.recorder:focus-visible {
+  border-style: solid;
+  border-color: var(--accent);
+}
+.recorder-keys kbd {
+  font-size: var(--text-title);
+  color: var(--ink);
+}
+.note-error {
+  font-size: var(--text-small);
+  color: var(--bad);
+}
+
+/* Devices, archive, about */
+.device-row,
+.archive-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.device-row > div,
+.archive-row > div {
+  flex: 1;
+  min-width: 200px;
+}
+.device-name,
+.archive-title {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.badge {
+  margin-inline-start: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+.pairing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-layer);
+}
+.pairing-text {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  flex: 1;
+  min-width: 220px;
+}
+.pairing-url {
+  overflow-wrap: anywhere;
+}
+.pairing-expired .qr {
+  opacity: 0.25;
+}
+/* A QR code must be dark on light in both themes, or many scanners fail. A light
+   color scheme gives the system's own white and black, whatever the theme. */
+.qr {
+  flex: none;
+  width: 208px;
+  color-scheme: light;
+  background: Canvas;
+  color: CanvasText;
+  border-radius: var(--radius);
+}
+.qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.qr path {
+  fill: currentColor;
+}
+.about {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 20px;
+}
+.about dt {
+  color: var(--ink-2);
+}
+.about dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
