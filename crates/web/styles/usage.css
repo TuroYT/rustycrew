@@ -40,7 +40,12 @@
   }
 }
 .usage-selects .select {
-  min-width: 6rem;
+  min-width: 0;
+}
+@media (min-width: 640px) {
+  .usage-selects .select {
+    min-width: 6rem;
+  }
 }
 .usage-loading {
   display: flex;
