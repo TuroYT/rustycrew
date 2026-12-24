@@ -39,6 +39,23 @@ pub struct ScheduleSpec {
     pub recurrence: Recurrence,
     pub target: ScheduleTarget,
     pub enabled: bool,
+    /// IANA name (`Europe/Paris`) that `Recurrence::Daily` is read in. `None` is the server's own.
+    #[serde(default)]
+    pub time_zone: Option<String>,
+}
+
+/// How the latest run ended up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    #[default]
+    Never,
+    /// Due, but its previous thread is still working.
+    Queued,
+    Running,
+    Succeeded,
+    /// See `Schedule::last_error`.
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,4 +66,6 @@ pub struct Schedule {
     pub last_run_at: Option<Millis>,
     pub last_thread_id: Option<ThreadId>,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub last_status: RunStatus,
 }

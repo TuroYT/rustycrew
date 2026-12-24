@@ -11,6 +11,8 @@ use std::fs::File;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+pub(crate) mod lines;
+
 /// Beyond this git is stopped; the list of files comes before the patches, so it is complete.
 const READ_LIMIT: usize = 32 * 1024 * 1024;
 
@@ -61,6 +63,34 @@ impl Repo {
             truncated: true,
         }));
         Ok(Diff { files })
+    }
+
+    /// What [`Repo::diff`] adds up to, without reading any patch. Untracked files too large to
+    /// read count as files and add no line, as in the diff.
+    pub async fn diff_totals(&self, compare: &Compare) -> Result<DiffTotals> {
+        let sides = self.sides(compare).await?;
+        let run = self
+            .diff_run(&sides)
+            .args(["--numstat", "-z"])
+            .args(&sides.revisions)
+            .arg("--")
+            .limit(READ_LIMIT);
+        let command = run.describe();
+        let output = run.output().await?;
+        if !output.ok() && !output.truncated {
+            return Err(crate::exec::failure(command, &output));
+        }
+        let (files, additions, deletions) = patch::totals(&output.stdout);
+        let left_out = u32::try_from(sides.left_out.len()).unwrap_or(u32::MAX);
+        Ok(DiffTotals {
+            base: match compare {
+                Compare::Since { base } => Some(base.clone()),
+                _ => None,
+            },
+            files: files.saturating_add(left_out),
+            additions,
+            deletions,
+        })
     }
 
     /// The same diff as text for a model, cut to `max_bytes` on a line boundary.

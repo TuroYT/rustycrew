@@ -1,9 +1,11 @@
 //! Against real git, in temporary folders.
 
+mod branches;
 mod changes;
 mod checkpoints;
 mod diffs;
 mod github;
+mod lines;
 mod process;
 mod remotes;
 mod repositories;

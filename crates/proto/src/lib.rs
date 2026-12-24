@@ -6,24 +6,33 @@
 
 pub mod agent;
 pub mod auth;
+pub mod files;
 pub mod git;
 pub mod ids;
+pub mod keys;
 pub mod model;
+pub mod order;
+pub mod pr;
 pub mod request;
 pub mod rpc;
 pub mod schedule;
 pub mod settings;
+pub mod thread;
 pub mod usage;
 pub mod wire;
 
 pub use agent::*;
 pub use auth::*;
+pub use files::*;
 pub use git::*;
 pub use ids::*;
+pub use keys::Keybinding;
 pub use model::*;
+pub use pr::*;
 pub use request::*;
 pub use schedule::*;
 pub use settings::*;
+pub use thread::*;
 pub use usage::*;
 pub use wire::*;
 

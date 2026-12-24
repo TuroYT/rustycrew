@@ -25,6 +25,10 @@ pub struct Settings {
     pub commit_instructions: String,
     /// Settle threads idle for this many days. 0 disables it.
     pub settle_after_days: u32,
+    /// Settle a thread once its pull request is merged or closed.
+    pub settle_on_merge: bool,
+    /// Models the user starred, in the order they were added.
+    pub favorite_models: Vec<FavoriteModel>,
     /// Give agents the RustyCrew tools (list threads, delegate work, schedule).
     pub agent_tools: bool,
     /// Shell for terminals. Empty uses the login shell.
@@ -33,6 +37,10 @@ pub struct Settings {
     pub agents: BTreeMap<AgentId, AgentSettings>,
     /// Command name to shortcut, e.g. `palette.open` to `mod+k`. Empty string unbinds.
     pub keybindings: BTreeMap<String, String>,
+    /// Shortcuts as an ordered list, several per command, each with its own condition. Once a
+    /// client saves rules, the server drops `keybindings`: [`Settings::shortcuts`] holds
+    /// everything the old map said, so nothing is lost.
+    pub keybinding_rules: Vec<Keybinding>,
 }
 
 impl Default for Settings {
@@ -51,15 +59,32 @@ impl Default for Settings {
             writer: None,
             commit_instructions: String::new(),
             settle_after_days: 7,
+            settle_on_merge: true,
+            favorite_models: Vec::new(),
             agent_tools: true,
             shell: String::new(),
             agents: BTreeMap::new(),
             keybindings: BTreeMap::new(),
+            keybinding_rules: Vec::new(),
         }
     }
 }
 
 impl Settings {
+    /// The user's shortcuts in force: the old map first, then the rules, removals applied.
+    pub fn shortcuts(&self) -> Vec<Keybinding> {
+        let mut rules = keys::from_map(&self.keybindings);
+        rules.extend(self.keybinding_rules.iter().cloned());
+        keys::resolve(&rules)
+    }
+
+    /// Moves what the old map says into the rules, once rules exist.
+    pub fn migrate_keybindings(&mut self) {
+        if !self.keybinding_rules.is_empty() {
+            self.keybindings.clear();
+        }
+    }
+
     /// The copy to send to a client. Read-only devices do not see launch arguments either.
     pub fn for_client(&self, access: Access) -> Self {
         let mut shown = self.clone();
@@ -92,6 +117,12 @@ impl Settings {
         }
         self
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FavoriteModel {
+    pub agent: AgentId,
+    pub model: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

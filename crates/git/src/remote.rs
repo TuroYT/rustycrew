@@ -1,5 +1,6 @@
 //! Clone, push and pull.
 
+use crate::exec::Watch;
 use crate::exec::{CLONE, Run, SLOW, failure, finish};
 use crate::files::lossy;
 use crate::{GitError, Repo, Result, invalid};
@@ -13,7 +14,7 @@ struct Tracking {
     reference: String,
 }
 
-pub(crate) async fn clone(url: &str, parent: &Path) -> Result<Repo> {
+pub(crate) async fn clone(url: &str, parent: &Path, watch: &Watch) -> Result<Repo> {
     let name = folder_name(url)?;
     if !parent.is_dir() {
         return invalid(format!("The folder {} does not exist.", parent.display()));
@@ -22,26 +23,45 @@ pub(crate) async fn clone(url: &str, parent: &Path) -> Result<Repo> {
     if tokio::fs::symlink_metadata(&target).await.is_ok() {
         return invalid(format!("{} already exists.", target.display()));
     }
-    if let Err(error) = clone_into(url, parent, name).await {
+    watch.step("Cloning");
+    if let Err(error) = clone_into(url, parent, name, watch).await {
         // The machine may only be set up for the other protocol.
         let Some(other) = other_protocol(url).filter(|_| is_access_error(&error)) else {
             return Err(error);
         };
         tracing::info!("clone refused, trying the other protocol");
-        if clone_into(&other, parent, name).await.is_err() {
+        if clone_into(&other, parent, name, watch).await.is_err() {
             return Err(error);
         }
     }
     Repo::open(&target).await
 }
 
-async fn clone_into(url: &str, parent: &Path, name: &str) -> Result<()> {
-    Run::git(parent)
-        .args(["clone", "--quiet", "--", url, name])
+async fn clone_into(url: &str, parent: &Path, name: &str, watch: &Watch) -> Result<()> {
+    let run = Run::git(parent)
+        .args(["clone", "--progress", "--", url, name])
         .timeout(CLONE)
-        .stdout()
-        .await
-        .map(drop)
+        .watched(watch);
+    let command = run.describe();
+    match run.output().await {
+        Ok(output) if output.ok() => Ok(()),
+        // Git removes what it started by itself, and a folder that was there before made
+        // it stop at once, so nothing is deleted here.
+        Ok(output) => Err(failure(command, &output)),
+        // Stopped while running: the half-written folder is ours, it did not exist before.
+        Err(error) => {
+            remove_partial(&parent.join(name)).await;
+            Err(error)
+        }
+    }
+}
+
+async fn remove_partial(target: &Path) {
+    if let Err(error) = tokio::fs::remove_dir_all(target).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "could not remove the folder of a failed clone");
+    }
 }
 
 fn folder_name(url: &str) -> Result<&str> {
@@ -150,7 +170,12 @@ impl Repo {
                     || (tracking.remote == remote && tracking.reference != reference)
             }
         };
-        let mut run = self.git().args(["push", "--quiet"]).timeout(SLOW);
+        self.watch.step("Pushing");
+        let mut run = self
+            .git()
+            .args(["push", "--progress"])
+            .timeout(SLOW)
+            .watched(&self.watch);
         if set_upstream {
             run = run.arg("--set-upstream");
         }
@@ -171,6 +196,76 @@ impl Repo {
         Err(failure(command, &output))
     }
 
+    /// Whether this is a branch of a remote as last fetched, like `origin/main`, and not a
+    /// local one.
+    pub async fn is_remote_branch(&self, name: &str) -> Result<bool> {
+        let remotes = self.remotes().await?;
+        let (Some(_), _) = crate::history::split_remote(name, &remotes) else {
+            return Ok(false);
+        };
+        let known = self.commit_id(&format!("refs/remotes/{name}")).await?;
+        Ok(known.is_some() && !self.has_branch(name).await?)
+    }
+
+    /// The branch of the remote behind a branch: `origin/main` for `main`, and for itself.
+    pub async fn remote_branch(&self, name: &str) -> Result<Option<String>> {
+        if self.is_remote_branch(name).await? {
+            return Ok(Some(name.to_owned()));
+        }
+        let tracked = self.tracking(name).await?.and_then(|tracking| {
+            let branch = tracking.reference.strip_prefix("refs/heads/")?;
+            Some(format!("{}/{branch}", tracking.remote))
+        });
+        let same_name = self
+            .main_remote()
+            .await?
+            .map(|remote| format!("{remote}/{name}"));
+        for candidate in [tracked, same_name].into_iter().flatten() {
+            if self.is_remote_branch(&candidate).await? {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Fetches the branch `base` (`origin/feat`, or `feat` from the main remote) and returns
+    /// its name as the remote-tracking branch, `origin/feat`, now at the remote's tip.
+    pub async fn fetch_remote_branch(&self, base: &str) -> Result<String> {
+        let repo = self.clone();
+        let base = base.trim().to_owned();
+        finish(async move { repo.fetch_tracking(&base).await }).await
+    }
+
+    async fn fetch_tracking(&self, base: &str) -> Result<String> {
+        let remotes = self.remotes().await?;
+        let (remote, branch) = match crate::history::split_remote(base, &remotes) {
+            (Some(remote), branch) => (remote.to_owned(), branch),
+            (None, branch) => match self.main_remote().await? {
+                Some(remote) => (remote, branch),
+                None => return invalid("This repository has no remote to fetch from."),
+            },
+        };
+        self.check_branch_name(branch).await?;
+        let target = format!("{remote}/{branch}");
+        self.watch.step("Fetching");
+        let refspec = format!("+refs/heads/{branch}:refs/remotes/{target}");
+        let run = self
+            .git()
+            .args(["fetch", "--progress", "--", &remote])
+            .arg(&refspec)
+            .timeout(SLOW)
+            .watched(&self.watch);
+        let command = run.describe();
+        let output = run.output().await?;
+        if output.ok() {
+            return Ok(target);
+        }
+        if output.stderr.contains("couldn't find remote ref") {
+            return invalid(format!("The branch `{branch}` does not exist on {remote}."));
+        }
+        Err(failure(command, &output))
+    }
+
     /// Fast-forward only.
     pub async fn pull(&self) -> Result<()> {
         let repo = self.clone();
@@ -184,10 +279,12 @@ impl Repo {
         let Some(tracking) = self.tracking(&branch).await? else {
             return invalid(format!("`{branch}` does not follow a remote branch yet."));
         };
+        self.watch.step("Fetching");
         self.git()
-            .args(["fetch", "--quiet", "--", &tracking.remote])
+            .args(["fetch", "--progress", "--", &tracking.remote])
             .arg(&tracking.reference)
             .timeout(SLOW)
+            .watched(&self.watch)
             .stdout()
             .await?;
         let Some(new) = self.commit_id("FETCH_HEAD").await? else {
@@ -195,6 +292,7 @@ impl Repo {
         };
         let lock = crate::checkpoint::tree_lock(&self.top);
         let _alone = lock.write().await;
+        self.watch.step("Updating the files");
         let run = self
             .git()
             // By default git overwrites ignored files that the new commits contain.

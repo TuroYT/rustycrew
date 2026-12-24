@@ -1,0 +1,117 @@
+//! Pull requests in detail, for the summary tab and the `#` menu.
+
+use crate::{Millis, PrState, PullRequest};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mergeable {
+    Mergeable,
+    Conflicting,
+    #[default]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+    /// The repository does not require reviews, or nobody reviewed yet.
+    #[default]
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Queued,
+    Running,
+    Passed,
+    Failed,
+    Skipped,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrCheck {
+    pub name: String,
+    pub status: CheckStatus,
+    pub started_at: Option<Millis>,
+    pub completed_at: Option<Millis>,
+    /// Page of the run, when the check has one.
+    pub url: Option<String>,
+}
+
+impl PrCheck {
+    /// How long it ran, `None` while it has not finished or when a time is missing.
+    pub fn duration_ms(&self) -> Option<u64> {
+        let (start, end) = (self.started_at?, self.completed_at?);
+        u64::try_from(end - start).ok()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrComment {
+    pub author: String,
+    pub body: String,
+    pub created_at: Millis,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrDetail {
+    /// A draft has `pr.state == Draft`.
+    pub pr: PullRequest,
+    pub author: String,
+    pub body: String,
+    pub mergeable: Mergeable,
+    pub review: ReviewDecision,
+    pub reviewers: Vec<String>,
+    pub labels: Vec<String>,
+    pub checks: Vec<PrCheck>,
+    pub comments: Vec<PrComment>,
+    pub files: u32,
+    pub additions: u32,
+    pub deletions: u32,
+    /// The body or the comments were cut to a size a screen can show.
+    pub truncated: bool,
+}
+
+/// A line of the pull request list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrSummary {
+    pub number: u64,
+    pub title: String,
+    pub state: PrState,
+    pub url: String,
+    pub head: String,
+    pub author: String,
+    pub updated_at: Option<Millis>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(started: Option<Millis>, completed: Option<Millis>) -> PrCheck {
+        PrCheck {
+            name: "build".into(),
+            status: CheckStatus::Passed,
+            started_at: started,
+            completed_at: completed,
+            url: None,
+        }
+    }
+
+    #[test]
+    fn a_check_lasts_from_its_start_to_its_end() {
+        assert_eq!(check(Some(1_000), Some(61_000)).duration_ms(), Some(60_000));
+        assert_eq!(check(Some(1_000), Some(1_000)).duration_ms(), Some(0));
+        assert_eq!(check(Some(1_000), None).duration_ms(), None);
+        assert_eq!(check(None, Some(1_000)).duration_ms(), None);
+        // A clock that went back is not a negative duration.
+        assert_eq!(check(Some(2_000), Some(1_000)).duration_ms(), None);
+    }
+}

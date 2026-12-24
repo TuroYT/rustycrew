@@ -86,6 +86,22 @@ pub(crate) fn parse(output: &[u8], cut: bool, limits: &Limits) -> Vec<FileDiff> 
     .read(patches, cut)
 }
 
+/// Files, added lines and deleted lines of `git diff --numstat -z`. A binary file counts
+/// as a file and adds no line.
+pub(crate) fn totals(output: &[u8]) -> (u32, u32, u32) {
+    let mut rest = output;
+    let (mut files, mut additions, mut deletions) = (0u32, 0u32, 0u32);
+    while !rest.is_empty() {
+        let Some((_, counts)) = numstat(&mut rest) else {
+            break;
+        };
+        files = files.saturating_add(1);
+        additions = additions.saturating_add(counts.additions);
+        deletions = deletions.saturating_add(counts.deletions);
+    }
+    (files, additions, deletions)
+}
+
 struct Change<'a> {
     kind: ChangeKind,
     old: Option<&'a [u8]>,

@@ -7,6 +7,11 @@ use rustycrew_proto::*;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+/// Branches in a page when the client does not say.
+pub const DEFAULT_PAGE: u32 = 50;
+/// The most branches in a page.
+pub const MAX_PAGE: u32 = 200;
+
 pub(crate) async fn create(path: &Path) -> Result<Repo> {
     if tokio::fs::symlink_metadata(path).await.is_ok() {
         let empty = tokio::fs::read_dir(path)
@@ -119,6 +124,54 @@ impl Repo {
         Ok(branches)
     }
 
+    /// One page of [`Repo::branches`] whose name contains `query`: the current branch
+    /// first, then the default one, then the order of `branches`. Each branch says whether it
+    /// is the default one and which open pull request it has, when `gh` can tell quickly.
+    ///
+    /// `cursor` is the `next_cursor` of the previous page. `limit` is 0 for
+    /// [`DEFAULT_PAGE`], and at most [`MAX_PAGE`].
+    pub async fn branch_page(
+        &self,
+        query: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<BranchPage> {
+        let start = match cursor {
+            None => 0,
+            Some(cursor) => match cursor.parse::<usize>() {
+                Ok(start) => start,
+                Err(_) => {
+                    return invalid("This page of branches is not valid. Load the list again.");
+                }
+            },
+        };
+        let size = match limit {
+            0 => DEFAULT_PAGE,
+            limit => limit.min(MAX_PAGE),
+        } as usize;
+        let (all, default, remotes, open) = tokio::try_join!(
+            self.branches(),
+            self.default_branch(),
+            self.remotes(),
+            async { Ok::<_, crate::GitError>(self.open_pull_requests().await) }
+        )?;
+        let mut found = matching(all, query);
+        for branch in &mut found {
+            let short = match branch.remote {
+                true => split_remote(&branch.name, &remotes).1.to_owned(),
+                false => branch.name.clone(),
+            };
+            branch.default = default.as_deref() == Some(short.as_str());
+            branch.pr = open
+                .iter()
+                .find(|(head, _)| *head == short)
+                .map(|(_, pr)| *pr);
+        }
+        // Stable: what is not current or default keeps the order of `branches`.
+        found.sort_by_key(|branch| (!branch.current, !branch.default));
+        Ok(page(found, start, size))
+    }
+
     /// The commits leading to HEAD, newest first; only those that touch our folder when it
     /// is a part of the repository.
     pub async fn commits(&self, limit: u32) -> Result<Vec<Commit>> {
@@ -147,6 +200,32 @@ impl Repo {
                 })
             })
             .collect())
+    }
+
+    /// Commits of HEAD that `base` lacks, counting the remote's copy of `base` when there is
+    /// one: the local branch may be behind it. 0 before the first commit or without `base`.
+    pub(crate) async fn commits_ahead_of(&self, base: &str) -> Result<u32> {
+        let mut tip = None;
+        if let Some(remote) = self.main_remote().await? {
+            tip = self
+                .commit_id(&format!("refs/remotes/{remote}/{base}"))
+                .await?
+                .map(|_| format!("refs/remotes/{remote}/{base}"));
+        }
+        if tip.is_none() && self.has_branch(base).await? {
+            tip = Some(format!("refs/heads/{base}"));
+        }
+        let Some(tip) = tip else { return Ok(0) };
+        if self.head().await?.is_none() {
+            return Ok(0);
+        }
+        let count = self
+            .git()
+            .args(["rev-list", "--count"])
+            .arg(format!("{tip}..HEAD"))
+            .line()
+            .await?;
+        Ok(count.parse().unwrap_or(0))
     }
 
     pub(crate) async fn has_branch(&self, name: &str) -> Result<bool> {
@@ -186,6 +265,31 @@ pub(crate) fn split_remote<'a>(name: &'a str, remotes: &[String]) -> (Option<&'a
         .unwrap_or((None, name))
 }
 
+/// Branches whose name contains `query`, ignoring case. All of them for an empty query.
+fn matching(branches: Vec<Branch>, query: &str) -> Vec<Branch> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return branches;
+    }
+    branches
+        .into_iter()
+        .filter(|branch| branch.name.to_lowercase().contains(&query))
+        .collect()
+}
+
+/// `size` branches from `start`, and where the next page starts. A `start` past the end
+/// gives an empty last page: branches may have been deleted since the previous one.
+fn page(found: Vec<Branch>, start: usize, size: usize) -> BranchPage {
+    let total = u32::try_from(found.len()).unwrap_or(u32::MAX);
+    let branches: Vec<Branch> = found.into_iter().skip(start).take(size).collect();
+    let end = start.saturating_add(branches.len());
+    BranchPage {
+        next_cursor: (end < total as usize).then(|| end.to_string()),
+        branches,
+        total,
+    }
+}
+
 fn parse_branches(output: &str, folder: &str, remote: bool) -> Vec<Branch> {
     output
         .lines()
@@ -203,6 +307,8 @@ fn parse_branches(output: &str, folder: &str, remote: bool) -> Vec<Branch> {
                 current,
                 checked_out_at: (!path.is_empty()).then(|| path.to_owned()),
                 committed_at,
+                default: false,
+                pr: None,
             })
         })
         .collect()

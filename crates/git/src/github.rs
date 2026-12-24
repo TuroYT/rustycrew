@@ -49,8 +49,13 @@ impl Repo {
         let run = self.gh().args(["pr", "view", "--json", FIELDS]);
         let command = run.describe();
         let output = run.output().await.map_err(explain_missing)?;
+        let branch = self.current_branch().await?;
         if output.ok() {
-            return read_view(&output.stdout).map(Some);
+            let found = read_view(&output.stdout)?;
+            if let Some(branch) = &branch {
+                self.remember_pull_request(branch, Some(&found));
+            }
+            return Ok(Some(found));
         }
         let nothing = [
             "no pull requests found",
@@ -58,6 +63,9 @@ impl Repo {
             "none of the git remotes",
         ];
         if nothing.iter().any(|sign| output.stderr.contains(sign)) {
+            if let Some(branch) = &branch {
+                self.remember_pull_request(branch, None);
+            }
             return Ok(None);
         }
         Err(explain(output.code, failure(command, &output)))
@@ -107,10 +115,12 @@ impl Repo {
             .args(["pr", "create", "--body-file=-"])
             .arg(format!("--title={title}"))
             .arg(format!("--base={base}"))
-            .stdin(body);
+            .stdin(body)
+            .watched(&self.watch);
         if draft {
             run = run.arg("--draft");
         }
+        self.watch.step("Opening the pull request");
         let command = run.describe();
         let output = run.output().await.map_err(explain_missing)?;
         if !output.ok() {
@@ -234,7 +244,7 @@ impl Repo {
         })
     }
 
-    fn gh(&self) -> Run {
+    pub(crate) fn gh(&self) -> Run {
         Run::new(&self.gh, &self.root)
     }
 }
@@ -250,7 +260,7 @@ async fn signed_in(gh: &OsString, host: &str) -> Result<bool> {
 }
 
 /// The host of a remote address, and whether it goes through SSH. `None` for a local path.
-fn host_of(url: &str) -> Option<(String, bool)> {
+pub(crate) fn host_of(url: &str) -> Option<(String, bool)> {
     let (over_ssh, authority) = match url.split_once("://") {
         Some(("file", _)) => return None,
         Some((scheme, rest)) => (scheme.ends_with("ssh"), rest.split('/').next()?),
@@ -275,7 +285,7 @@ fn pull_request_url(line: &str) -> Option<(String, u64)> {
     Some((url.to_owned(), number.1.parse().ok()?))
 }
 
-fn read_view(json: &[u8]) -> Result<PullRequest> {
+pub(crate) fn read_view(json: &[u8]) -> Result<PullRequest> {
     let view: View = serde_json::from_slice(json)
         .map_err(|error| GitError::Invalid(format!("Unexpected answer from `gh`: {error}")))?;
     Ok(PullRequest {
@@ -321,7 +331,7 @@ fn check_state(checks: &[Check]) -> CheckState {
     state
 }
 
-fn explain_missing(error: GitError) -> GitError {
+pub(crate) fn explain_missing(error: GitError) -> GitError {
     match error {
         GitError::Io(error) if error.kind() == std::io::ErrorKind::NotFound => GitError::Invalid(
             "The GitHub command `gh` is not installed on the server. Get it from https://cli.github.com, then run `gh auth login`.".into(),
@@ -330,7 +340,7 @@ fn explain_missing(error: GitError) -> GitError {
     }
 }
 
-fn explain(code: Option<i32>, error: GitError) -> GitError {
+pub(crate) fn explain(code: Option<i32>, error: GitError) -> GitError {
     let signed_out = code == Some(NOT_SIGNED_IN)
         || matches!(&error, GitError::Failed { message, .. }
             if message.contains("gh auth login") || message.contains("HTTP 401"));

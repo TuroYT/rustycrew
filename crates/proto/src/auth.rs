@@ -59,6 +59,39 @@ pub struct Device {
     pub current: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    #[default]
+    Desktop,
+    Tablet,
+    Mobile,
+}
+
+impl DeviceKind {
+    /// Guessed from the name a device gave when it paired, e.g. `Firefox on Android`.
+    pub fn from_name(name: &str) -> Self {
+        let name = name.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+        if has(&["ipad", "tablet"]) {
+            Self::Tablet
+        } else if has(&["iphone", "android", "mobile", "phone"]) {
+            Self::Mobile
+        } else {
+            Self::Desktop
+        }
+    }
+}
+
+/// What the device list shows besides [`Device`] itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceStatus {
+    pub id: DeviceId,
+    pub kind: DeviceKind,
+    /// Has an open connection to the server right now.
+    pub connected: bool,
+}
+
 /// Returned once. The code is never shown again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pairing {

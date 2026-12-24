@@ -85,6 +85,7 @@ pub(crate) fn useful(output: &str) -> String {
         // Progress lines overwrite themselves with carriage returns.
         .map(|line| line.trim_end().rsplit('\r').next().unwrap_or_default())
         .filter(|line| !line.trim().is_empty() && !line.starts_with("hint:"))
+        .filter(|line| !is_progress(line))
         .map(|line| {
             ["fatal: ", "error: "]
                 .iter()
@@ -95,6 +96,24 @@ pub(crate) fn useful(output: &str) -> String {
     let text = lines.join("\n");
     let start = text.ceil_char_boundary(text.len().saturating_sub(MESSAGE_LIMIT));
     text[start..].to_owned()
+}
+
+/// A line git prints to show how far a transfer is, which tells nothing about a failure.
+fn is_progress(line: &str) -> bool {
+    const STAGES: &[&str] = &[
+        "Enumerating objects",
+        "Counting objects",
+        "Compressing objects",
+        "Writing objects",
+        "Receiving objects",
+        "Resolving deltas",
+        "Unpacking objects",
+        "Delta compression using",
+        "Total ",
+        "Cloning into",
+    ];
+    let line = line.strip_prefix("remote: ").unwrap_or(line);
+    STAGES.iter().any(|stage| line.starts_with(stage))
 }
 
 /// Writes any bytes with letters, digits, `-` and `_`, and `%XX` for the rest. Always a
@@ -190,6 +209,14 @@ mod tests {
         );
         let long = format!("é{}", "x".repeat(MESSAGE_LIMIT - 1));
         assert_eq!(useful(&long), "x".repeat(MESSAGE_LIMIT - 1));
+        // What a push prints around its refusal is not part of the reason.
+        let push = "Enumerating objects: 5, done.\nWriting objects: 100% (3/3), done.\n\
+                    remote: Total 3 (delta 0)\nremote: error: GH006: Protected branch\n\
+                    ! [remote rejected] main -> main\n";
+        assert_eq!(
+            useful(push),
+            "remote: error: GH006: Protected branch\n! [remote rejected] main -> main"
+        );
         let exact = format!("é{}", "x".repeat(MESSAGE_LIMIT - 2));
         assert_eq!(useful(&exact), exact);
     }

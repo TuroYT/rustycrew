@@ -1,13 +1,16 @@
 //! Runs `git`, `gh` and `ssh` with a timeout, bounded output and no way to prompt.
 
+use crate::lines::Lines;
 use crate::text;
 use crate::{GitError, Result};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until, timeout};
 
 pub(crate) const QUICK: Duration = Duration::from_secs(60);
@@ -19,6 +22,70 @@ const STDERR_KEPT: usize = 64 * 1024;
 /// A hook may leave a daemon behind that keeps the pipes open after git has exited.
 const PIPE_GRACE: Duration = Duration::from_millis(500);
 const STOP_GRACE: Duration = Duration::from_secs(3);
+
+/// What a long run reports while it goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update<'a> {
+    /// The step that starts, e.g. `Pushing`.
+    Step(&'a str),
+    /// The latest line a program printed, e.g. `Writing objects:  40% (12/30)`.
+    Line(&'a str),
+}
+
+type Report = Arc<dyn Fn(Update<'_>) + Send + Sync>;
+
+/// Follows a run and can stop it. The default one does neither.
+#[derive(Clone, Default)]
+pub struct Watch {
+    report: Option<Report>,
+    stop: Option<watch::Receiver<bool>>,
+}
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watch")
+            .field("report", &self.report.is_some())
+            .field("stop", &self.stop.is_some())
+            .finish()
+    }
+}
+
+impl Watch {
+    /// `stop` turns true to stop the run: its program is ended and the run fails with
+    /// [`GitError::Cancelled`].
+    pub fn new(
+        report: impl Fn(Update<'_>) + Send + Sync + 'static,
+        stop: watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            report: Some(Arc::new(report)),
+            stop: Some(stop),
+        }
+    }
+
+    pub(crate) fn step(&self, step: &str) {
+        if let Some(report) = &self.report {
+            report(Update::Step(step));
+        }
+    }
+
+    /// Returns once a stop was asked, and never when no one can ask.
+    async fn stopped(&self) {
+        match self.stop.clone() {
+            Some(mut stop) => {
+                if stop.wait_for(|stopped| *stopped).await.is_ok() {
+                    return;
+                }
+                std::future::pending::<()>().await;
+            }
+            None => std::future::pending::<()>().await,
+        }
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(|stop| *stop.borrow())
+    }
+}
 
 /// Set when the server is started from a hook, an alias or an editor terminal. They would
 /// point git at another repository, change its output, or make `gh` print its tokens.
@@ -55,6 +122,7 @@ pub(crate) struct Run {
     stdin: Vec<u8>,
     timeout: Duration,
     limit: usize,
+    watch: Watch,
 }
 
 pub(crate) struct Output {
@@ -82,7 +150,14 @@ impl Run {
             stdin: Vec::new(),
             timeout: QUICK,
             limit: STDOUT_LIMIT,
+            watch: Watch::default(),
         }
+    }
+
+    /// Reports the lines the program prints on stderr, and ends it when asked to.
+    pub fn watched(mut self, watch: &Watch) -> Self {
+        self.watch = watch.clone();
+        self
     }
 
     pub fn git(dir: &Path) -> Self {
@@ -151,22 +226,38 @@ impl Run {
 
     /// Whatever the exit code is.
     pub async fn output(self) -> Result<Output> {
+        if self.watch.is_stopped() {
+            return Err(GitError::Cancelled);
+        }
         let mut child = self.spawn().await?;
-        match timeout(self.timeout, pump(&mut child, &self.stdin, self.limit)).await {
-            Ok(Ok(mut output)) => {
+        let report = self.watch.report.as_deref();
+        let work = timeout(
+            self.timeout,
+            pump(&mut child, &self.stdin, self.limit, report),
+        );
+        let finished = tokio::select! {
+            finished = work => Some(finished),
+            () = self.watch.stopped() => None,
+        };
+        match finished {
+            Some(Ok(Ok(mut output))) => {
                 if output.truncated {
                     stop(&mut child).await;
                 }
                 output.stderr = text::redact(&output.stderr);
                 Ok(output)
             }
-            Ok(Err(error)) => {
+            Some(Ok(Err(error))) => {
                 stop(&mut child).await;
                 Err(error.into())
             }
-            Err(_) => {
+            Some(Err(_)) => {
                 stop(&mut child).await;
                 Err(GitError::Timeout(self.describe()))
+            }
+            None => {
+                stop(&mut child).await;
+                Err(GitError::Cancelled)
             }
         }
     }
@@ -260,7 +351,18 @@ fn no_prompts(command: &mut Command) {
 }
 
 /// Feeds stdin and drains both outputs together, so that no pipe can fill up and block.
-async fn pump(child: &mut Child, input: &[u8], limit: usize) -> std::io::Result<Output> {
+async fn pump(
+    child: &mut Child,
+    input: &[u8],
+    limit: usize,
+    report: Option<&(dyn Fn(Update<'_>) + Send + Sync)>,
+) -> std::io::Result<Output> {
+    let mut unfinished = Lines::default();
+    let mut say = |line: &str| {
+        if let Some(report) = report {
+            report(Update::Line(line));
+        }
+    };
     let mut stdin = child.stdin.take();
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
@@ -292,8 +394,14 @@ async fn pump(child: &mut Child, input: &[u8], limit: usize) -> std::io::Result<
                 }
             },
             count = read_some(&mut stderr, &mut err_chunk), if stderr.is_some() => match count? {
-                0 => stderr = None,
+                0 => {
+                    stderr = None;
+                    unfinished.finish(&mut say);
+                }
                 count => {
+                    if report.is_some() {
+                        unfinished.push(&err_chunk[..count], &mut say);
+                    }
                     err.extend_from_slice(&err_chunk[..count]);
                     if err.len() > 2 * STDERR_KEPT {
                         err.drain(..err.len() - STDERR_KEPT);

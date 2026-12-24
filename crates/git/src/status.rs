@@ -34,10 +34,27 @@ pub(crate) struct Snapshot {
 impl Repo {
     pub async fn status(&self) -> Result<GitStatus> {
         let (snapshot, remotes) = tokio::try_join!(self.changes(), self.remotes())?;
-        let can_open_pr = match snapshot.branch.as_deref() {
-            Some(branch) if !remotes.is_empty() => self.can_open_pr(branch, &remotes).await?,
-            _ => false,
+        let (can_open_pr, host) = match snapshot.branch.as_deref() {
+            Some(branch) if !remotes.is_empty() => {
+                let can_open_pr = self.can_open_pr(branch, &remotes).await?;
+                (
+                    can_open_pr,
+                    self.hosting(branch, &remotes, can_open_pr).await?,
+                )
+            }
+            _ => (false, GitHost::Other),
         };
+        let default_branch = self.default_branch().await?;
+        let ahead_of_default = match (&snapshot.branch, &default_branch) {
+            (Some(branch), Some(default)) if branch != default => {
+                self.commits_ahead_of(default).await?
+            }
+            _ => 0,
+        };
+        let pr = snapshot
+            .branch
+            .as_deref()
+            .and_then(|branch| self.remembered_pull_request(branch));
         Ok(GitStatus {
             files: snapshot.entries.iter().map(Entry::to_proto).collect(),
             branch: snapshot.branch,
@@ -46,6 +63,10 @@ impl Repo {
             behind: snapshot.behind,
             has_remote: !remotes.is_empty(),
             can_open_pr,
+            default_branch,
+            ahead_of_default,
+            host,
+            pr,
         })
     }
 

@@ -10,8 +10,11 @@ mod diff;
 mod exec;
 mod files;
 mod github;
+mod grep;
 mod history;
+mod lines;
 mod patch;
+mod pulls;
 mod remote;
 mod restore;
 mod status;
@@ -21,9 +24,14 @@ mod worktree;
 #[cfg(test)]
 mod tests;
 
+pub use diff::lines::MAX_LINES;
+pub use grep::{DEFAULT_MATCHES, GrepSpec, MAX_MATCHES, grep};
+pub use history::{DEFAULT_PAGE, MAX_PAGE};
+pub use pulls::MAX_SEARCH;
 pub use text::slug;
 
 use exec::Run;
+pub use exec::{Update, Watch};
 use files::path_of;
 use rustycrew_proto::*;
 use std::ffi::OsString;
@@ -36,6 +44,9 @@ pub enum GitError {
     /// `message` is the useful part of stderr, credentials removed.
     #[error("{message}")]
     Failed { command: String, message: String },
+    /// Stopped by a `Watch` on request.
+    #[error("Cancelled.")]
+    Cancelled,
     #[error("git took too long: {0}")]
     Timeout(String),
     #[error("{0}")]
@@ -61,6 +72,8 @@ pub struct Repo {
     /// Own to each worktree.
     git_dir: PathBuf,
     gh: OsString,
+    /// Told about pushes, pulls and pull requests, and able to stop them.
+    watch: Watch,
 }
 
 /// What a diff compares. Turn scopes are resolved to checkpoint names by the caller.
@@ -111,6 +124,7 @@ impl Repo {
             prefix: ask("--show-prefix").await?,
             git_dir: path_of(&ask("--absolute-git-dir").await?),
             gh: "gh".into(),
+            watch: Watch::default(),
             root,
         }))
     }
@@ -123,12 +137,26 @@ impl Repo {
 
     /// Clones into `parent/<name from url>`.
     pub async fn clone(url: &str, parent: &Path) -> Result<Self> {
+        Self::clone_watched(url, parent, Watch::default()).await
+    }
+
+    /// Like [`Repo::clone`], told how far the transfer is and stopped when `watch` says so.
+    /// A stopped clone removes the folder it started.
+    pub async fn clone_watched(url: &str, parent: &Path, watch: Watch) -> Result<Self> {
         let (url, parent) = (url.trim().to_owned(), parent.to_owned());
-        exec::finish(async move { remote::clone(&url, &parent).await }).await
+        exec::finish(async move { remote::clone(&url, &parent, &watch).await }).await
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The same repository, whose pushes, pulls and pull request creations tell `watch`
+    /// what they do and stop when it says so.
+    #[must_use]
+    pub fn watched(mut self, watch: Watch) -> Self {
+        self.watch = watch;
+        self
     }
 
     fn git(&self) -> Run {

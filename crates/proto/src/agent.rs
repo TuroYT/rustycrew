@@ -39,7 +39,7 @@ impl PermissionMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::Supervised => "Supervised",
-            Self::AcceptEdits => "Accept edits",
+            Self::AcceptEdits => "Auto-accept edits",
             Self::Auto => "Auto",
             Self::FullAccess => "Full access",
         }
@@ -47,10 +47,10 @@ impl PermissionMode {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Supervised => "Asks before commands and file changes",
-            Self::AcceptEdits => "Edits files freely, asks before commands",
-            Self::Auto => "The agent's reviewer approves routine actions",
-            Self::FullAccess => "Never asks",
+            Self::Supervised => "Ask before commands and file changes.",
+            Self::AcceptEdits => "Auto-approve edits, ask before other actions.",
+            Self::Auto => "Supported providers approve routine actions; others still ask.",
+            Self::FullAccess => "Allow commands and edits without prompts.",
         }
     }
 }
@@ -71,7 +71,27 @@ pub struct Capabilities {
     pub plan: bool,
     /// Can load RustyCrew's MCP server.
     pub mcp: bool,
+    /// Modes the driver has.
     pub modes: Vec<PermissionMode>,
+    /// The other ones, with the reason to show.
+    pub disabled_modes: Vec<DisabledMode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisabledMode {
+    pub mode: PermissionMode,
+    pub reason: String,
+}
+
+impl Capabilities {
+    /// Why this mode cannot be chosen. `None` when it can.
+    pub fn disabled_reason(&self, mode: PermissionMode) -> Option<&str> {
+        if self.modes.contains(&mode) {
+            return None;
+        }
+        let known = self.disabled_modes.iter().find(|off| off.mode == mode);
+        Some(known.map_or("This agent does not have this mode.", |off| &off.reason))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,9 +121,49 @@ pub struct ModelInfo {
     pub description: Option<String>,
     /// Reasoning levels, weakest first. Empty when the model has none.
     #[serde(default)]
-    pub efforts: Vec<String>,
+    pub efforts: Vec<EffortInfo>,
     #[serde(default)]
     pub context_window: Option<u64>,
+}
+
+/// A reasoning level of a model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffortInfo {
+    /// Value passed to the agent.
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Used when the user picks none.
+    #[serde(default)]
+    pub default: bool,
+}
+
+impl EffortInfo {
+    /// A level known only by its id.
+    pub fn new(id: impl Into<String>) -> Self {
+        let id = id.into();
+        Self {
+            label: effort_label(&id),
+            id,
+            description: None,
+            default: false,
+        }
+    }
+}
+
+/// `xhigh` reads "Extra High", and `very_high` "Very High".
+pub fn effort_label(id: &str) -> String {
+    if id == "xhigh" {
+        return "Extra High".to_owned();
+    }
+    let words = id.split(['_', '-', ' ']).filter(|word| !word.is_empty());
+    let titled = words.map(|word| {
+        let mut chars = word.chars();
+        let first = chars.next().into_iter().flat_map(char::to_uppercase);
+        first.chain(chars).collect::<String>()
+    });
+    titled.collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,4 +203,38 @@ pub struct RunConfig {
     /// Plan first, change nothing until the plan is approved.
     #[serde(default)]
     pub plan: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effort_levels_read_as_titles() {
+        for (id, label) in [
+            ("low", "Low"),
+            ("xhigh", "Extra High"),
+            ("very_high", "Very High"),
+            ("émile", "Émile"),
+            ("", ""),
+        ] {
+            assert_eq!(effort_label(id), label);
+        }
+    }
+
+    #[test]
+    fn a_mode_is_offered_or_says_why_not() {
+        let capabilities = Capabilities {
+            modes: vec![PermissionMode::Supervised],
+            disabled_modes: vec![DisabledMode {
+                mode: PermissionMode::Auto,
+                reason: "No reviewer.".into(),
+            }],
+            ..Default::default()
+        };
+        let reason = |mode| capabilities.disabled_reason(mode);
+        assert_eq!(reason(PermissionMode::Supervised), None);
+        assert_eq!(reason(PermissionMode::Auto), Some("No reviewer."));
+        assert!(reason(PermissionMode::FullAccess).is_some());
+    }
 }

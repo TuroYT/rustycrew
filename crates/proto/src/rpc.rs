@@ -92,10 +92,21 @@ rpcs! {
         workspace: WorkspaceKind,
         /// Branch to start the worktree from. `None` uses the project's current branch.
         base_branch: Option<String>,
+        /// `base_branch` is a branch of the remote: fetch it and start from its tip, not from
+        /// a local branch of the same name that may be behind.
+        #[serde(default)]
+        start_from_remote: bool,
         /// First message, sent right away.
         message: Option<MessageInput>,
     } -> Thread;
     write ThreadUpdate { id: ThreadId, patch: ThreadPatch } -> Thread;
+    /// The user looked at the thread: it is no longer Done, Failed or Woke.
+    write ThreadVisit { id: ThreadId } -> Thread;
+    /// Puts the thread right above `before`, or last. Moving to another section also pins it,
+    /// or unpins, wakes and reopens it.
+    write ThreadReorder { id: ThreadId, section: ThreadSection, before: Option<ThreadId> } -> Thread;
+    /// Names the thread again from its conversation.
+    write ThreadRetitle { id: ThreadId } -> Thread;
     write ThreadDelete { id: ThreadId, delete_worktree: bool } -> ();
     /// New thread holding the conversation up to and including `turn_id`.
     write ThreadFork { id: ThreadId, turn_id: TurnId } -> Thread;
@@ -118,7 +129,9 @@ rpcs! {
     } -> ();
     write TurnInterrupt { thread_id: ThreadId } -> ();
     write RequestRespond { thread_id: ThreadId, request_id: RequestId, answer: RequestAnswer } -> ();
-    write QueueEdit { thread_id: ThreadId, id: QueuedId, text: String } -> ();
+    write QueueEdit { thread_id: ThreadId, id: QueuedId, message: MessageInput } -> ();
+    /// Puts the message right before another one, or last.
+    write QueueMove { thread_id: ThreadId, id: QueuedId, before: Option<QueuedId> } -> ();
     write QueueRemove { thread_id: ThreadId, id: QueuedId } -> ();
     /// Sends it into the running turn, or starts a turn with it.
     write QueueSendNow { thread_id: ThreadId, id: QueuedId } -> ();
@@ -130,9 +143,36 @@ rpcs! {
 
     // Git
     read GitStatusGet { thread_id: ThreadId } -> GitStatus;
-    read GitDiffGet { thread_id: ThreadId, scope: DiffScope, ignore_whitespace: bool } -> Diff;
+    read GitDiffGet {
+        thread_id: ThreadId,
+        scope: DiffScope,
+        ignore_whitespace: bool,
+        /// For [`DiffScope::Branch`]: the branch to compare with instead of the one the
+        /// thread started from.
+        #[serde(default)]
+        base: Option<String>,
+    } -> Diff;
+    /// Files and lines of a scope without its text: cheap on large repositories.
+    read GitTotals {
+        thread_id: ThreadId,
+        scope: DiffScope,
+        #[serde(default)]
+        base: Option<String>,
+    } -> DiffTotals;
+    /// Lines `from..=to` of the newer side of a file of the scope, for what hides between hunks.
+    read GitFileLines { thread_id: ThreadId, scope: DiffScope, path: String, from: u32, to: u32 } -> FileLines;
     read GitCommits { thread_id: ThreadId, limit: u32 } -> Vec<Commit>;
-    read GitBranches { project_id: ProjectId } -> Vec<Branch>;
+    /// Branches whose name contains `query`, `limit` at a time (0 means 50, at most 200).
+    read GitBranches {
+        project_id: ProjectId,
+        #[serde(default)]
+        query: String,
+        /// The `next_cursor` of the previous page.
+        #[serde(default)]
+        cursor: Option<String>,
+        #[serde(default)]
+        limit: u32,
+    } -> BranchPage;
     write GitSwitch { thread_id: ThreadId, branch: String, create: bool } -> GitStatus;
     /// Drafts a commit message for the uncommitted changes.
     write GitDraftMessage { thread_id: ThreadId } -> String;
@@ -147,6 +187,13 @@ rpcs! {
     /// Pushes if needed, then opens the pull request.
     write PrCreate { thread_id: ThreadId, text: PrText, draft: bool } -> PullRequest;
     read PrRefresh { thread_id: ThreadId } -> Option<PullRequest>;
+    /// The pull request of the thread's branch, or the one with this number, in full.
+    read PrDetailGet { thread_id: ThreadId, #[serde(default)] number: Option<u64> } -> Option<PrDetail>;
+    /// Pull requests of the project's repository whose title or number matches `query`,
+    /// newest first. An empty query lists the open ones.
+    read PrSearch { project_id: ProjectId, query: String, limit: u32 } -> Vec<PrSummary>;
+    /// Stops a push, a pull, a pull request creation or a clone that is running.
+    write GitCancel { target: GitTarget } -> bool;
 
     // Files, relative to the thread's workspace
     private FilesList { thread_id: ThreadId, path: String } -> Vec<DirEntry>;
@@ -155,8 +202,30 @@ rpcs! {
     private FileRead { thread_id: ThreadId, path: String } -> FileContent;
     /// Fails with `Conflict` when the file no longer matches `version`. `None` creates it.
     write FileWrite { thread_id: ThreadId, path: String, text: String, version: Option<String> } -> String;
+    /// Searches the text of the files git would list: `.gitignore` is respected.
+    private FilesGrep {
+        project_id: ProjectId,
+        thread_id: Option<ThreadId>,
+        query: String,
+        case_sensitive: bool,
+        whole_word: bool,
+        /// `query` is a regular expression. Its running time grows with the text, never faster.
+        regex: bool,
+        /// Matches to return, at most 500.
+        limit: u32,
+    } -> GrepResult;
+    /// Editors that can open files on the server's machine. Empty for a browser on another one.
+    private EditorsList {} -> Vec<Editor>;
+    /// Opens a file of the thread's workspace, or the workspace itself, in `editor`.
+    write EditorOpen { thread_id: ThreadId, editor: String, path: Option<String>, line: Option<u32> } -> ();
+    /// Skills the agent offers in this project, and the user's own.
+    private SkillsList { project_id: ProjectId, agent: Option<AgentId> } -> Vec<Skill>;
+    /// Repositories on the machine that are not projects yet. Reads, never changes.
+    private ProjectsScan {} -> Vec<RepoCandidate>;
 
     // Terminals
+    /// The terminals of a thread, or of every thread and project with `None`.
+    private TerminalList { thread_id: Option<ThreadId> } -> Vec<TerminalInfo>;
     write TerminalOpen {
         project_id: ProjectId,
         thread_id: Option<ThreadId>,
@@ -182,8 +251,15 @@ rpcs! {
     write SettingsSave { settings: Settings } -> Settings;
     write AgentsRefresh {} -> Vec<AgentInfo>;
     /// `utc_offset_minutes` is east-positive and sets where days begin.
-    read UsageGet { since: Millis, utc_offset_minutes: i32 } -> UsageReport;
+    read UsageGet {
+        since: Millis,
+        utc_offset_minutes: i32,
+        #[serde(default)]
+        bucket: UsageBucket,
+    } -> UsageReport;
     private DevicesList {} -> Vec<Device>;
+    /// What kind each device is and which ones are connected now.
+    private DevicesStatus {} -> Vec<DeviceStatus>;
     write DeviceRevoke { id: DeviceId } -> ();
     /// `origin` is the address the new device will open, e.g. `http://192.168.1.4:4577`.
     write PairingCreate { origin: String, access: Access } -> Pairing;
@@ -211,7 +287,29 @@ pub struct ThreadPatch {
     pub pinned: Option<bool>,
     pub settled: Option<bool>,
     pub archived: Option<bool>,
+    /// Marks the thread unread, or read like [`ThreadVisit`].
     pub unread: Option<bool>,
+    /// Snoozes until this date, or wakes the thread with `Some(None)`.
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<Option<Millis>>,
+    pub auto_settle: Option<bool>,
+}
+
+/// Tells `null` from a missing field.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// Where threads can be arranged by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadSection {
+    Pinned,
+    Active,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +333,24 @@ pub struct SearchHit {
     pub project_id: ProjectId,
     /// Matching text around the hit, empty when the title matched.
     pub snippet: String,
+    /// The matching message, `None` when the title or branch matched.
+    pub message: Option<MessageHit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageHit {
+    pub item_id: ItemId,
+    /// To load the page around it, see [`ItemsBefore`].
+    pub ordinal: i64,
+    pub role: MessageRole,
+    pub created_at: Millis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageRole {
+    User,
+    Assistant,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +435,21 @@ mod tests {
                 frame,
                 "{json}"
             );
+        }
+    }
+
+    #[test]
+    fn a_patch_tells_waking_from_not_touching_the_snooze() {
+        let read = |json: &str| serde_json::from_str::<ThreadPatch>(json).unwrap();
+        assert_eq!(read("{}").snoozed_until, None);
+        assert_eq!(read(r#"{"snoozed_until":null}"#).snoozed_until, Some(None));
+        for snoozed_until in [None, Some(None), Some(Some(5))] {
+            let patch = ThreadPatch {
+                snoozed_until,
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&patch).unwrap();
+            assert_eq!(read(&json), patch);
         }
     }
 

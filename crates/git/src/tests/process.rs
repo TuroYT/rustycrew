@@ -109,3 +109,35 @@ async fn passwords_never_reach_an_error() {
     assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
     assert_eq!(error.to_string(), "https://h/x");
 }
+
+#[tokio::test]
+async fn progress_lines_never_carry_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = told.clone();
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let watch = crate::Watch::new(
+        move |update| {
+            if let crate::Update::Line(line) = update {
+                sink.lock().unwrap().push(line.to_owned());
+            }
+        },
+        stopped,
+    );
+    let script = "printf 'Cloning https://user:secret@host.test/r.git\\r' >&2; \
+                  printf 'fatal: https://tok@host.test/x' >&2";
+    let output = sh(dir.path(), script)
+        .watched(&watch)
+        .output()
+        .await
+        .unwrap();
+    let told = told.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        [
+            "Cloning https://host.test/r.git",
+            "fatal: https://host.test/x"
+        ]
+    );
+    assert!(!output.stderr.contains("secret") && !output.stderr.contains("tok@"));
+}

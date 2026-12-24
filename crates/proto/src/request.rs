@@ -29,6 +29,9 @@ pub enum RequestBody {
         changes: Vec<FileChange>,
         /// The agent can stop asking for similar actions in this session.
         can_allow_session: bool,
+        /// The agent can stop asking for similar actions in this project, for good.
+        #[serde(default)]
+        can_allow_project: bool,
     },
     Questions {
         questions: Vec<Question>,
@@ -57,12 +60,24 @@ pub struct QuestionOption {
     pub description: String,
 }
 
+/// How far a permission reaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AllowScope {
+    /// This action only.
+    #[default]
+    Once,
+    /// Similar actions until the session ends.
+    Session,
+    /// Similar actions in this project from now on.
+    Project,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RequestAnswer {
     Allow {
-        /// Also allow similar actions until the session ends.
-        session: bool,
+        scope: AllowScope,
     },
     Deny {
         feedback: Option<String>,

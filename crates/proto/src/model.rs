@@ -1,5 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +33,9 @@ pub struct Project {
     /// The folder no longer exists.
     pub missing: bool,
     pub position: i64,
+    /// Shown first where projects are listed.
+    #[serde(default)]
+    pub pinned: bool,
     pub created_at: Millis,
     pub default_config: Option<RunConfig>,
     pub default_workspace: Option<WorkspaceKind>,
@@ -48,74 +52,6 @@ pub struct Workspace {
     pub base_branch: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThreadStatus {
-    #[default]
-    Idle,
-    /// Creating the worktree or launching the agent.
-    Starting,
-    Running,
-    NeedsApproval,
-    NeedsAnswer,
-    /// The last turn failed.
-    Failed,
-}
-
-impl ThreadStatus {
-    pub fn is_busy(self) -> bool {
-        !matches!(self, Self::Idle | Self::Failed)
-    }
-    pub fn needs_user(self) -> bool {
-        matches!(self, Self::NeedsApproval | Self::NeedsAnswer)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OriginKind {
-    Fork,
-    /// Started by another thread's agent through the MCP server.
-    Delegate,
-    Schedule,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadOrigin {
-    pub kind: OriginKind,
-    pub thread_id: Option<ThreadId>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextUsage {
-    pub used: u64,
-    pub window: Option<u64>,
-}
-
-/// A conversation, as listed in the sidebar.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Thread {
-    pub id: ThreadId,
-    pub project_id: ProjectId,
-    pub title: String,
-    pub config: RunConfig,
-    pub workspace: Workspace,
-    pub status: ThreadStatus,
-    pub origin: Option<ThreadOrigin>,
-    pub pinned: bool,
-    /// Done for now. Any new message clears it.
-    pub settled_at: Option<Millis>,
-    /// Hidden, and refuses messages until restored.
-    pub archived_at: Option<Millis>,
-    pub unread: bool,
-    pub created_at: Millis,
-    pub last_activity_at: Millis,
-    /// Queued messages wait for the user, e.g. after Stop or a restart.
-    pub queue_paused: bool,
-    pub pull_request: Option<PullRequest>,
-    pub context: Option<ContextUsage>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnStatus {
@@ -123,6 +59,26 @@ pub enum TurnStatus {
     Completed,
     Interrupted,
     Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClass {
+    /// The account has no allowance left for now.
+    UsageLimit,
+    /// Signed out, or refused by the provider.
+    Auth,
+    /// The provider could not be reached or was overloaded.
+    Network,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnFailure {
+    pub class: FailureClass,
+    /// When trying again can work, if known.
+    #[serde(default)]
+    pub retry_at: Option<Millis>,
 }
 
 /// Files changed by one turn, measured after it ends.
@@ -147,6 +103,9 @@ pub struct Turn {
     pub ordinal: u32,
     pub status: TurnStatus,
     pub error: Option<String>,
+    /// What went wrong, for failures the user can act on or wait out.
+    #[serde(default)]
+    pub failure: Option<TurnFailure>,
     pub config: RunConfig,
     pub started_at: Millis,
     pub ended_at: Option<Millis>,
@@ -207,6 +166,16 @@ pub struct QueuedMessage {
     pub created_at: Millis,
 }
 
+impl From<&QueuedMessage> for MessageInput {
+    fn from(queued: &QueuedMessage) -> Self {
+        Self {
+            text: queued.text.clone(),
+            attachments: queued.attachments.iter().map(|a| a.id.clone()).collect(),
+            comments: queued.comments.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolStatus {
@@ -239,6 +208,19 @@ pub struct FileChange {
     pub patch: Option<String>,
 }
 
+/// What is known of the agent behind a subagent call. Its prompt is in the call's input, and
+/// its rows carry the call as their parent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubagentInfo {
+    pub title: String,
+    pub model: Option<String>,
+    /// Tokens used so far.
+    pub tokens: Option<u64>,
+    /// What it does right now, in one line.
+    pub progress: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     /// The agent's own tool name, e.g. `Bash`.
@@ -260,6 +242,36 @@ pub struct ToolCall {
     pub changes: Vec<FileChange>,
     #[serde(default)]
     pub ended_at: Option<Millis>,
+    /// Still running, but the agent goes on without waiting for it, even past the turn's end.
+    #[serde(default)]
+    pub background: bool,
+    /// Set for subagents.
+    #[serde(default)]
+    pub agent: Option<SubagentInfo>,
+}
+
+impl ToolCall {
+    /// A call that just started.
+    pub fn new(name: impl Into<String>, kind: ToolKind, title: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            title: title.into(),
+            status: ToolStatus::Running,
+            input: serde_json::Value::Null,
+            output: String::new(),
+            output_truncated: false,
+            exit_code: None,
+            changes: Vec::new(),
+            ended_at: None,
+            background: false,
+            agent: None,
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.status == ToolStatus::Running
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +296,60 @@ pub enum NoticeLevel {
     Error,
 }
 
+/// How far a message of the user got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageState {
+    /// It started a turn.
+    #[default]
+    Sent,
+    /// Sent into a running turn, which has not read it yet.
+    Pending,
+    /// Sent into a running turn, which has read it.
+    Read,
+    /// Sent into a running turn, which ended without reading it.
+    Cancelled,
+}
+
+impl MessageState {
+    /// Sent while the turn was already running.
+    pub fn is_steer(self) -> bool {
+        self != Self::Sent
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactState {
+    Running,
+    #[default]
+    Done,
+    Failed,
+    /// The user stopped the turn meanwhile.
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Skipped,
+}
+
+/// One stage of preparing a worktree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupStep {
+    pub label: String,
+    pub state: SetupState,
+    #[serde(default)]
+    pub started_at: Option<Millis>,
+    #[serde(default)]
+    pub ended_at: Option<Millis>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ItemBody {
@@ -291,8 +357,8 @@ pub enum ItemBody {
         text: String,
         attachments: Vec<Attachment>,
         comments: Vec<ReviewComment>,
-        /// Sent while the turn was already running.
-        steered: bool,
+        #[serde(default)]
+        state: MessageState,
     },
     Assistant {
         text: String,
@@ -315,8 +381,32 @@ pub enum ItemBody {
         level: NoticeLevel,
         text: String,
     },
-    /// The agent summarised earlier messages to free context.
-    Compacted,
+    /// Questions of the agent, with what the user answered.
+    Answered {
+        questions: Vec<Question>,
+        /// Question id to chosen labels or typed text. Empty when the user skipped them.
+        answers: BTreeMap<String, Vec<String>>,
+    },
+    /// The agent summarises earlier messages to free context.
+    Compacted {
+        #[serde(default)]
+        state: CompactState,
+        /// Tokens in the context before and after.
+        #[serde(default)]
+        before: Option<u64>,
+        #[serde(default)]
+        after: Option<u64>,
+        /// Why it failed.
+        #[serde(default)]
+        reason: Option<String>,
+    },
+    /// The worktree is being prepared.
+    Setup {
+        steps: Vec<SetupStep>,
+        /// What the project's own commands print, cut in the middle past the server's limit.
+        #[serde(default)]
+        output: String,
+    },
 }
 
 /// One row of a conversation.
@@ -329,6 +419,9 @@ pub struct Item {
     /// Strictly increasing within a thread. Items render in this order.
     pub ordinal: i64,
     pub created_at: Millis,
+    /// When the row was complete. `None` while it still changes.
+    #[serde(default)]
+    pub ended_at: Option<Millis>,
     pub body: ItemBody,
 }
 
@@ -345,4 +438,35 @@ pub struct ThreadView {
     pub has_older: bool,
     pub requests: Vec<Request>,
     pub queue: Vec<QueuedMessage>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_written_by_older_versions_still_read() {
+        let read = |json| serde_json::from_str::<ItemBody>(json).unwrap();
+        assert_eq!(
+            read(r#"{"type":"compacted"}"#),
+            ItemBody::Compacted {
+                state: CompactState::Done,
+                before: None,
+                after: None,
+                reason: None,
+            }
+        );
+        let call = read(
+            r#"{"type":"tool","name":"Bash","kind":"command","title":"ls","status":"completed"}"#,
+        );
+        assert!(matches!(call, ItemBody::Tool(call) if !call.background && call.agent.is_none()));
+        let user = read(r#"{"type":"user","text":"hi","attachments":[],"comments":[]}"#);
+        assert!(matches!(
+            user,
+            ItemBody::User {
+                state: MessageState::Sent,
+                ..
+            }
+        ));
+    }
 }

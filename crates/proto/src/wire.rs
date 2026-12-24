@@ -49,6 +49,9 @@ impl std::error::Error for RpcError {}
 /// Sent by the server as a JSON text frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// A shell change holds a whole thread. Frames are built once and sent at once: boxing it would
+// change every sender and receiver for nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum ServerFrame {
     /// Always the first frame. Sent again after [`Self::Lagged`]: replace the shell state with it.
     Hello(Box<Hello>),
@@ -69,6 +72,10 @@ pub enum ServerFrame {
     Terminal {
         terminal_id: TerminalId,
         event: TerminalEvent,
+    },
+    /// A push, pull, pull request creation or clone moved on or ended. Sent to every client.
+    GitProgress {
+        progress: GitProgress,
     },
     /// The client fell too far behind and missed frames. Subscribe again to everything.
     Lagged,
@@ -104,6 +111,7 @@ pub struct Hello {
 /// Replaces or removes whole entities, so applying one twice is harmless.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum ShellChange {
     Project {
         project: Project,
@@ -146,7 +154,7 @@ pub enum ThreadChange {
     Item {
         item: Item,
     },
-    /// Append to the text of an assistant or reasoning item, or to the output of a tool.
+    /// Append to the text of an assistant or reasoning item, or to the output of a tool or setup.
     Append {
         item_id: ItemId,
         text: String,
@@ -174,7 +182,12 @@ pub struct TerminalInfo {
     pub project_id: ProjectId,
     /// `None` for a terminal opened from the project itself.
     pub thread_id: Option<ThreadId>,
+    /// The program in front while one runs, else `Terminal 1`, `Terminal 2`, … in opening
+    /// order for the thread. A change arrives as [`ShellChange::Terminal`].
     pub title: String,
+    /// A program other than the shell is in front.
+    #[serde(default)]
+    pub busy: bool,
     pub cwd: String,
     pub cols: u16,
     pub rows: u16,

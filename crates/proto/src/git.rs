@@ -1,4 +1,4 @@
-use crate::{Millis, TurnId};
+use crate::{Millis, ThreadId, TurnId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -30,6 +30,28 @@ pub struct GitStatus {
     pub has_remote: bool,
     /// Hosted on GitHub and `gh` is usable.
     pub can_open_pr: bool,
+    /// The branch new work is compared with: the remote's default, else `main` or `master`.
+    #[serde(default)]
+    pub default_branch: Option<String>,
+    /// Commits of HEAD that the default branch lacks. 0 on the default branch itself.
+    #[serde(default)]
+    pub ahead_of_default: u32,
+    #[serde(default)]
+    pub host: GitHost,
+    /// The pull request of the branch, as last seen. `PrRefresh` asks `gh` again.
+    #[serde(default)]
+    pub pr: Option<PullRequest>,
+}
+
+/// Where the repository lives, which decides whether the change request is a pull request
+/// or a merge request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitHost {
+    #[default]
+    Other,
+    GitHub,
+    GitLab,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +62,29 @@ pub struct Branch {
     /// Path of the worktree that has it checked out.
     pub checked_out_at: Option<String>,
     pub committed_at: Millis,
+    /// The branch of the remote that new work starts from.
+    #[serde(default)]
+    pub default: bool,
+    /// The open pull request of this branch, when `gh` knows one.
+    #[serde(default)]
+    pub pr: Option<BranchPr>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchPr {
+    pub number: u64,
+    pub state: PrState,
+}
+
+/// One page of branches, the current one first, then the default one, then local ones and
+/// remote ones without a local twin, newest commit first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchPage {
+    pub branches: Vec<Branch>,
+    /// Send it back as `cursor` for the next page. `None` on the last one.
+    pub next_cursor: Option<String>,
+    /// Branches matching the query, all pages together.
+    pub total: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +162,71 @@ impl Diff {
             (f + 1, a + file.additions, d + file.deletions)
         })
     }
+}
+
+/// What a diff scope adds up to, without the text of the changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffTotals {
+    /// The branch or commit the changes are measured from, when the scope has one.
+    pub base: Option<String>,
+    pub files: u32,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// Lines of a file's newer side, to show what lies between two hunks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileLines {
+    /// Number of the first line in `lines`, starting at 1.
+    pub from: u32,
+    /// Fewer than asked when the file ends first. Without line breaks.
+    pub lines: Vec<String>,
+    /// Lines in the whole file.
+    pub total: u32,
+}
+
+/// What a long git or `gh` operation works on, to follow it and to stop it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GitTarget {
+    Thread {
+        thread_id: ThreadId,
+    },
+    /// The address given to `ProjectClone`, as sent.
+    Clone {
+        url: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitOperation {
+    Push,
+    Pull,
+    PullRequest,
+    Clone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressPhase {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// Sent while an operation runs, then once more with its end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitProgress {
+    pub target: GitTarget,
+    pub operation: GitOperation,
+    pub phase: ProgressPhase,
+    /// What is happening, e.g. `Pushing`.
+    pub label: String,
+    /// The last line git printed, e.g. `Writing objects: 40% (12/30)`.
+    pub detail: Option<String>,
+    pub started_at: Millis,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
