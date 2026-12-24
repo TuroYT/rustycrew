@@ -345,7 +345,10 @@ impl Deck {
             self.focus();
             // The server has yet to say that it is gone.
             let is_other = |info: &TerminalInfo| info.id != id;
-            if !self.terminals.with_untracked(|list| list.iter().any(is_other)) {
+            if !self
+                .terminals
+                .with_untracked(|list| list.iter().any(is_other))
+            {
                 self.leave();
             }
         });
