@@ -2,7 +2,7 @@
 
 use super::controls::{Row, Words, locked};
 use crate::app::{App, use_app};
-use crate::clock::Ago;
+use crate::clock::AgoLong;
 use crate::router::Route;
 use crate::ui::{Button, Choice, Glyph, Icon, IconButton, Kind, MenuEntry, Question};
 use leptos::prelude::*;
@@ -268,7 +268,7 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
         move || restore(app, threads, id.clone())
     };
     let note = move || {
-        view! { "Archived " <Ago at=archived/> " \u{b7} Created " <Ago at=created/> }
+        view! { "Archived " <AgoLong at=archived/> " \u{b7} Created " <AgoLong at=created/> }
     };
     let words = Words::Text {
         title: Signal::stored(title.clone()),

@@ -1,7 +1,7 @@
 //! Settings: how threads start, and when they are settled.
 
 use super::config::ConfigPicker;
-use super::controls::{Block, NumberRow, Row, SegmentedRow, Server, SwitchRow, locked};
+use super::controls::{Block, ChoiceRow, NumberRow, Row, Server, SwitchRow, locked};
 use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
@@ -52,7 +52,7 @@ fn NewThreads() -> impl IntoView {
                     }
                 />
             </Row>
-            <SegmentedRow
+            <ChoiceRow
                 entry=&index::NEW_WORKSPACE
                 binding=Server::new(|s| s.default_workspace, |s, v| s.default_workspace = v)
                 options=vec![(WorkspaceKind::Local, "Project folder"), (WorkspaceKind::Worktree, "Worktree")]

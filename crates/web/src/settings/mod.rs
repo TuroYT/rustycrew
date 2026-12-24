@@ -116,14 +116,6 @@ fn changes_server(section: Section) -> bool {
     )
 }
 
-/// How wide the content may grow: readable, wide or expanded.
-fn width_class(section: Section) -> &'static str {
-    match section {
-        Section::Keybindings | Section::ScheduledTasks | Section::Providers => "page-wide",
-        _ => "",
-    }
-}
-
 fn page(section: Section) -> AnyView {
     match section {
         Section::General => view! { <general::General/> }.into_any(),
@@ -202,10 +194,12 @@ pub fn Settings() -> impl IntoView {
                                 <Crumb>{move || section.get().label()}</Crumb>
                             </ol>
                         </nav>
-                        <RestoreDefaults/>
+                        <Show when=move || section.get() == Section::General>
+                            <RestoreDefaults/>
+                        </Show>
                     </div>
                     <div class="page-scroll topbar-fade">
-                        <div class=move || format!("page settings-body {}", width_class(section.get()))>
+                        <div class="page settings-body">
                             <Show when=read_only>
                                 <p class="settings-lock">
                                     "This device is read-only, so these settings can be read but not changed. Pair it again with full access to edit them."

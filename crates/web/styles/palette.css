@@ -8,6 +8,18 @@
   margin-top: max(1rem, 4dvh);
   margin-bottom: 0;
 }
+/* Other dialogs are sheets at the bottom of a phone; this one stays under the finger's way. */
+@media (max-width: 639px) {
+  .palette[open] {
+    animation-name: dialog-in;
+  }
+  .palette {
+    margin-inline: auto;
+    padding-bottom: 0;
+    border-width: 1px;
+    border-radius: var(--radius-2xl);
+  }
+}
 @media (min-width: 640px) {
   .palette {
     --top: max(min(25dvh, 90dvh - 26.25rem), 10dvh);

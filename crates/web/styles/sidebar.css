@@ -1089,6 +1089,10 @@
   flex: 1;
   min-width: 0;
 }
+/* Over the whole stepper, not only over its field. */
+.snooze-amount .field label {
+  margin-inline-start: calc(-1 * (var(--control-height) + 0.25rem));
+}
 .snooze-amount .input {
   text-align: center;
 }

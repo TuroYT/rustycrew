@@ -2,7 +2,7 @@
 
 use super::controls::{Block, Row, Words};
 use crate::app::use_app;
-use crate::clock::{self, Ago, full_date};
+use crate::clock::{self, AgoLong, full_date};
 use crate::ui::{
     Badge, BadgeKind, Button, Choice, Glyph, Icon, Kind, Question, Segmented, Select, SelectOption,
     Size, copy,
@@ -123,7 +123,7 @@ fn access_label(access: Access) -> &'static str {
 #[component]
 pub fn Devices() -> impl IntoView {
     let app = use_app();
-    if !app.shell.full_access() {
+    if !untrack(|| app.shell.full_access()) {
         return view! {
             <ThisServer/>
             <p class="settings-empty">
@@ -315,7 +315,7 @@ fn DeviceRow(
             {move || if connected() {
                 view! { <span class="connected">"Connected now"</span> }.into_any()
             } else {
-                view! { "last connected " <Ago at=seen/> }.into_any()
+                view! { "last connected " <AgoLong at=seen/> }.into_any()
             }}
         }
     };

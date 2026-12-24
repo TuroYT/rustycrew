@@ -1,9 +1,7 @@
 //! Settings: appearance, and how code and changes are shown. All of it is kept on this
 //! device.
 
-use super::controls::{
-    Block, ChoiceRow, Pref, SegmentedRow, SliderRow, SwitchRow, TextRow, choices,
-};
+use super::controls::{Block, ChoiceRow, Pref, SliderRow, SwitchRow, TextRow, choices};
 use super::index;
 use super::swatches::{self, Swatch};
 use crate::app::use_app;
@@ -38,7 +36,7 @@ pub fn Appearance() -> impl IntoView {
                 entry=&index::CHAT_WIDTH binding=Pref::new(|p| p.chat_width, |p, v| p.chat_width = v)
                 options=choices(ChatWidth::ALL, ChatWidth::label)
             />
-            <SegmentedRow
+            <ChoiceRow
                 entry=&index::EFFORT_DISPLAY binding=Pref::new(|p| p.effort_display, |p, v| p.effort_display = v)
                 options=choices(EffortDisplay::ALL, EffortDisplay::label)
             />
@@ -153,17 +151,17 @@ fn ColorScheme() -> impl IntoView {
     };
     view! {
         <section class="sblock" id=index::MODE.id>
-            <h2 class="unseen">{index::MODE.title}</h2>
-            <div class="tiles" role="radiogroup" aria-label="Appearance mode">
-                {tile(Theme::System, "Follow the system appearance")}
-                {tile(Theme::Light, "Use light mode")}
-                {tile(Theme::Dark, "Use dark mode")}
-            </div>
-            <div class="tiles-reset">
+            <header class="sblock-head">
+                <h2>{index::MODE.title}</h2>
                 <ResetBlock
                     changed label="Reset the color scheme to follow the system"
                     on_click=move |()| app.prefs.update(|p| p.theme = Theme::default())
                 />
+            </header>
+            <div class="tiles" role="radiogroup" aria-label="Appearance mode">
+                {tile(Theme::System, "Follow the system appearance")}
+                {tile(Theme::Light, "Use light mode")}
+                {tile(Theme::Dark, "Use dark mode")}
             </div>
         </section>
     }
@@ -213,10 +211,7 @@ fn Themes() -> impl IntoView {
     view! {
         <section class="sblock" id=index::THEMES.id>
             <header class="sblock-head">
-                <div>
-                    <h2>{index::THEMES.title}</h2>
-                    <p>{index::THEMES.hint}</p>
-                </div>
+                <h2>{index::THEMES.title}</h2>
                 <ResetBlock
                     changed label="Reset both themes to the standard one"
                     on_click=move |()| app.prefs.update(|p| {
@@ -235,7 +230,7 @@ fn Themes() -> impl IntoView {
 pub fn Diffs() -> impl IntoView {
     view! {
         <Block title="Changes">
-            <SegmentedRow
+            <ChoiceRow
                 entry=&index::DIFF_LAYOUT binding=Pref::new(|p| p.diff_layout, |p, v| p.diff_layout = v)
                 options=vec![(DiffLayout::Unified, "Unified"), (DiffLayout::Split, "Side by side")]
             />

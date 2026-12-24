@@ -202,7 +202,6 @@ fn KeyRow(
     let app = use_app();
     let saver = use_saver();
     let mac = app.commands.is_mac();
-    let desktop = app.commands.is_desktop();
     let command = entry.command.clone();
     let title = title_of(&command);
     let line = Memo::new(move |_| {
@@ -246,7 +245,7 @@ fn KeyRow(
             }
         }
         if let Ok(chord) = &line.chord
-            && !desktop
+            && !app.commands.is_desktop()
             && is_reserved(chord, mac)
         {
             out.push("Browsers keep this shortcut for themselves in a tab.".to_owned());

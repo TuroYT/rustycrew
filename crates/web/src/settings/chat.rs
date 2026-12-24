@@ -1,7 +1,7 @@
 //! Settings: writing to an agent and reading what it does. All of it is kept on this
 //! device.
 
-use super::controls::{Block, ChoiceRow, Pref, Row, SegmentedRow, SwitchRow, choices};
+use super::controls::{Block, ChoiceRow, Pref, Row, SwitchRow, choices};
 use super::index;
 use crate::app::use_app;
 use crate::prefs::{SendKey, ToolCalls};
@@ -20,23 +20,29 @@ pub fn Chat() -> impl IntoView {
     };
     view! {
         <Block title="Composer">
-            <SegmentedRow
+            <ChoiceRow
                 entry=&index::SEND_KEY binding=Pref::new(|p| p.send_key, |p, v| p.send_key = v)
                 options=vec![(SendKey::Enter, "Enter"), (SendKey::ModEnter, mod_enter)]
             />
-            <SegmentedRow
+            <SwitchRow entry=&index::RESIZE_IMAGES binding=Pref::new(|p| p.resize_images, |p, v| p.resize_images = v)/>
+        </Block>
+        <Block title="Follow-ups">
+            <ChoiceRow
                 entry=&index::FOLLOW_UP binding=Pref::new(|p| p.follow_up, |p, v| p.follow_up = v)
                 options=vec![(Delivery::Steer, "Steer"), (Delivery::Queue, "Queue")]
             />
-            <SwitchRow entry=&index::RESIZE_IMAGES binding=Pref::new(|p| p.resize_images, |p, v| p.resize_images = v)/>
         </Block>
-        <Block title="Conversation">
+        <Block title="Activity">
             <ChoiceRow
                 entry=&index::TOOL_CALLS binding=Pref::new(|p| p.tool_calls, |p, v| p.tool_calls = v)
                 options=choices(ToolCalls::ALL, ToolCalls::label)
             />
-            <SwitchRow entry=&index::OPEN_AT_LAST binding=Pref::new(|p| p.open_at_last_message, |p, v| p.open_at_last_message = v)/>
+        </Block>
+        <Block title="File links">
             <EditorRow/>
+        </Block>
+        <Block title="Opening threads">
+            <SwitchRow entry=&index::OPEN_AT_LAST binding=Pref::new(|p| p.open_at_last_message, |p, v| p.open_at_last_message = v)/>
         </Block>
     }
 }
@@ -46,7 +52,7 @@ pub fn Chat() -> impl IntoView {
 fn EditorRow() -> impl IntoView {
     let app = use_app();
     let editors = RwSignal::new(None::<Vec<SelectOption>>);
-    if app.shell.full_access() {
+    if untrack(|| app.shell.full_access()) {
         spawn_local(async move {
             let list = app.net.call(EditorsList {}).await.unwrap_or_default();
             let options = list

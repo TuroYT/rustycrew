@@ -232,6 +232,18 @@ pub fn Ago(#[prop(into)] at: Signal<Millis>) -> impl IntoView {
     }
 }
 
+/// [`Ago`] for the middle of a sentence: `5m ago`.
+#[component]
+pub fn AgoLong(#[prop(into)] at: Signal<Millis>) -> impl IntoView {
+    let app = crate::app::use_app();
+    let text = Memo::new(move |_| ago_long(app.clock.now.get(), at.get()));
+    view! {
+        <time class="ago" data-tip=move || full_date(at.get(), app.prefs.with(|p| p.time_format))>
+            {text}
+        </time>
+    }
+}
+
 /// The time something happened, as [`timestamp`] writes it, with the full date as a tooltip.
 #[component]
 pub fn Timestamp(#[prop(into)] at: Signal<Millis>) -> impl IntoView {

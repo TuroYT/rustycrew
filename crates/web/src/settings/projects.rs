@@ -206,7 +206,7 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
             })
         }
     };
-    let draft = RwSignal::new(name());
+    let draft = RwSignal::new(untrack(name));
     let editing = RwSignal::new(false);
     Effect::new(move |_| {
         let stored = name();
@@ -219,7 +219,7 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
         move || {
             let _ = editing.try_set(false);
             match check_name(&draft.get_untracked()) {
-                Ok(next) if next == name() => {
+                Ok(next) if next == untrack(name) => {
                     let _ = draft.try_set(next);
                 }
                 Ok(next) => update(app, &id, status, |project| project.name = next),
@@ -252,7 +252,7 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
                             event.prevent_default();
                             event.stop_propagation();
                             editing.set(false);
-                            draft.set(name());
+                            draft.set(untrack(name));
                             status.set(Status::Idle);
                         }
                         _ => {}

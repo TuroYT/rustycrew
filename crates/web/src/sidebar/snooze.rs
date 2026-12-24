@@ -369,6 +369,8 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
                                     on:click=move |_| amount.update(|amount| *amount = stepped(amount, 1.0))
                                 />
                             </div>
+                            <div class="field">
+                            <span class="field-label">"Unit"</span>
                             <Select
                                 label="Unit"
                                 options=Unit::ALL.map(|unit| SelectOption::new(unit.name(), unit.name())).to_vec()
@@ -378,6 +380,7 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
                                     unit.set(chosen.unwrap_or(Unit::Hours));
                                 }
                             />
+                            </div>
                         </div>
                     }.into_any(),
                 }}

@@ -3,7 +3,7 @@
 mod data;
 
 use crate::app::{App, use_app};
-use crate::clock::{Ago, full_date, now, until};
+use crate::clock::{AgoLong, full_date, now, until};
 use crate::router::Route;
 use crate::settings::config::ConfigPicker;
 use crate::settings::controls::{Block, locked};
@@ -91,7 +91,7 @@ pub fn Schedules() -> impl IntoView {
                 description="Each task sends its prompt to an agent on its own, and shows up in the sidebar as a thread when it runs."
                 actions=move || view! {
                     <Button
-                        size=Size::Sm icon=Icon::Plus disabled=locked
+                        kind=Kind::Ghost size=Size::Xs icon=Icon::Plus disabled=locked
                         on:click=move |_| editing.set(Some(Draft::Blank))
                     >
                         "New task"
@@ -288,12 +288,12 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) 
             .map(|label| view! { <Badge kind=badge_kind(status) small=true>{label}</Badge> });
         let thread = current.last_thread_id.map(|id| {
             view! {
-                <a href=app.router.href(Route::Thread(id))>"Open thread"</a>
+                <span><a href=app.router.href(Route::Thread(id))>"Open thread"</a></span>
             }
         });
         let last = current
             .last_run_at
-            .map(|at| view! { <span>"Ran " <Ago at/></span> });
+            .map(|at| view! { <span>"Ran " <AgoLong at/></span> });
         let failed = (status == RunStatus::Failed)
             .then_some(current.last_error)
             .flatten()

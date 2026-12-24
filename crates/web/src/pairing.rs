@@ -59,7 +59,7 @@ pub fn Pairing() -> impl IntoView {
                 </div>
             </form>
             <div class="standalone-note">
-                "Get a code from a device that is already paired, under Settings, Devices. Or run this on the computer:"
+                "Get a code from a device that is already paired, under Settings, Sharing & access. Or run this on the computer:"
                 <pre class="command">"rustycrew pair"</pre>
             </div>
         </Standalone>

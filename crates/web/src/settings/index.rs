@@ -88,9 +88,9 @@ entries! {
     WRAP_CODE = Appearance, "wrap-code", "Word wrap",
         "Wrap long lines of code instead of scrolling sideways.";
 
-    SEND_KEY = Chat, "send-key", "Send shortcut", "The key that sends a message.";
+    SEND_KEY = Chat, "send-key", "Send shortcut", "Choose when Enter sends a prompt or inserts a new line.";
     FOLLOW_UP = Chat, "follow-up", "Follow-up behavior",
-        "What the send key does during a turn. Holding Alt does the other one.";
+        "Queue follow-ups while the agent runs or steer the current run. Press Alt+Enter to do the opposite for one message.";
     TOOL_CALLS = Chat, "tool-calls", "Tool calls in chat",
         "Choose which tool calls the conversation shows.";
     OPEN_AT_LAST = Chat, "open-at-last", "Open threads at your last message",

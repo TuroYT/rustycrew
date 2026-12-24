@@ -413,7 +413,7 @@ textarea.input {
 .toggle:checked::before {
   translate: calc(var(--thumb) - 2px) 0;
   transform-origin: right;
-  background: #fff;
+  background: var(--background);
 }
 .toggle:active:not(:disabled)::before {
   scale: 1.1 1;

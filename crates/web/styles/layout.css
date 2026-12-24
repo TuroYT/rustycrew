@@ -110,6 +110,10 @@
 .titlebar-end > * {
   pointer-events: auto;
 }
+/* The toggle says it is on with its icon. */
+.titlebar-start > .button-ghost[aria-expanded="true"]:not(:hover) {
+  background: transparent;
+}
 .titlebar-start {
   left: calc(env(safe-area-inset-left) + var(--titlebar-left));
 }
@@ -131,7 +135,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--background) var(--grain);
+  background: var(--background);
 }
 .main:focus,
 .panel:focus,

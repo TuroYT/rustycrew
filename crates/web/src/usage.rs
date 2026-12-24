@@ -242,7 +242,7 @@ fn Controls(page: Page, #[prop(into)] refresh: Callback<()>) -> impl IntoView {
     });
     view! {
         <div class="usage-controls">
-            <div class="only-wide usage-segments">
+            <div class="usage-segments">
                 <Segmented
                     label="Period" options=periods value=period
                     on_change=move |range: Range| app.prefs.update(|p| p.usage_period = range.period())
@@ -252,9 +252,9 @@ fn Controls(page: Page, #[prop(into)] refresh: Callback<()>) -> impl IntoView {
                     on_change=move |next| app.prefs.update(|p| p.usage_metric = next)
                 />
             </div>
-            <div class="only-narrow usage-selects">
+            <div class="usage-selects">
                 <Select
-                    label="Period" options=period_options
+                    size=Size::Sm label="Period" options=period_options
                     value=Signal::derive(move || page.range().label().to_owned())
                     on_change=move |text: String| {
                         if let Some(range) = Range::ALL.into_iter().find(|r| r.label() == text) {
@@ -263,7 +263,7 @@ fn Controls(page: Page, #[prop(into)] refresh: Callback<()>) -> impl IntoView {
                     }
                 />
                 <Select
-                    label="Measure" options=metric_options
+                    size=Size::Sm label="Measure" options=metric_options
                     value=Signal::derive(move || metric.get().label().to_owned())
                     on_change=move |text: String| {
                         if let Some(next) = UsageMetric::ALL.iter().copied().find(|m| m.label() == text) {
@@ -278,7 +278,7 @@ fn Controls(page: Page, #[prop(into)] refresh: Callback<()>) -> impl IntoView {
                     class=button_classes(Kind::Ghost, Size::Sm)
                 >
                     <Glyph icon=Icon::Bot/>
-                    <span class="only-wide">"Providers"</span>
+                    <span class="usage-providers">"Providers"</span>
                     {move || {
                         let hidden = page.hidden.with(Vec::len);
                         (hidden > 0).then(|| view! { <Badge small=true kind=BadgeKind::Secondary>{hidden}</Badge> })
@@ -777,7 +777,7 @@ fn Limits(app: App, limits: Memo<Vec<LimitWindow>>) -> impl IntoView {
                 </p>
             }
         >
-            <ul class="limits">
+            <ul class="usage-limits">
                 {move || {
                     limits
                         .get()
@@ -811,7 +811,7 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
         let now = app.clock.now.get();
         match (state(), resets_at) {
             (LimitState::Reset, _) => {
-                "This window has reset since the last report, so the figure is out of date."
+                "This window has reset since the last report, so the figure is out of date"
                     .to_owned()
             }
             (_, Some(at)) => format!(
@@ -819,28 +819,28 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
                 full_date(at, app.prefs.with(|p| p.time_format)),
                 until(now, at)
             ),
-            (_, None) => "No reset time reported.".to_owned(),
+            (_, None) => "No reset time reported".to_owned(),
         }
     };
     let nearly_full = move || data::percent(used) >= 90;
     view! {
-        <li class="limit" class:limit-stale=move || state() == LimitState::Reset>
-            <div class="limit-head">
+        <li class="usage-limit" class:usage-limit-stale=move || state() == LimitState::Reset>
+            <div class="usage-limit-head">
                 <span dir="auto">{label}</span>
-                <span class="limit-percent">
+                <span class="usage-limit-percent">
                     {move || nearly_full().then(|| view! { <Glyph icon=Icon::TriangleAlert/> })}
                     {reading}
                     {move || left().map(|left| format!(" \u{b7} {}% of the window left", (left * 100.0).round() as u32))}
                 </span>
             </div>
             <div
-                class="limit-bar" role="progressbar" aria-label=label
+                class="usage-limit-bar" role="progressbar" aria-label=label
                 aria-valuemin="0" aria-valuemax="100" aria-valuenow=percent
             >
-                <span style=move || format!("width: {}%", percent()) class:limit-full=nearly_full></span>
+                <span style=move || format!("width: {}%", percent()) class:usage-limit-full=nearly_full></span>
                 {move || left().map(|left| view! {
                     <i
-                        class="limit-pace" style=format!("inset-inline-start: {}%", data::pace_percent(left, show_used.get()))
+                        class="usage-limit-pace" style=format!("inset-inline-start: {}%", data::pace_percent(left, show_used.get()))
                         data-tip="The line is where even spending would be."
                     ></i>
                 })}
@@ -848,8 +848,8 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
             <p class="note">
                 {status}
                 {move || match crate::clock::ago(app.clock.now.get(), updated_at).as_str() {
-                    "now" => " Reported just now.".to_owned(),
-                    age => format!(" Reported {age} ago."),
+                    "now" => " \u{b7} Reported just now".to_owned(),
+                    age => format!(" \u{b7} Reported {age} ago"),
                 }}
             </p>
         </li>

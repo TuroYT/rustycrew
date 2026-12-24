@@ -8,7 +8,7 @@ use super::index::Entry;
 use super::save::{Note, Saver, Status, use_saver};
 use crate::app::{App, use_app};
 use crate::prefs::PrefsData;
-use crate::ui::{Glyph, Icon, Segmented, Select, SelectOption, Size, unique};
+use crate::ui::{Glyph, Icon, Select, SelectOption, Size, unique};
 use leptos::children::ViewFn;
 use leptos::prelude::*;
 use rustycrew_proto::Settings;
@@ -189,7 +189,7 @@ pub fn Block(
                         {(!title.is_empty()).then(|| view! { <h2>{title}</h2> })}
                         {(!description.is_empty()).then(|| view! { <p>{description}</p> })}
                     </div>
-                    {actions.map(|actions| actions.run())}
+                    {actions.map(|actions| view! { <div class="sblock-actions">{actions.run()}</div> })}
                 </header>
             })}
             <div class:srows=card>{children()}</div>
@@ -378,34 +378,6 @@ where
             <Select
                 options=choices value=Signal::derive(position) on_change=pick
                 label=entry.title size=Size::Sm disabled=locked
-            />
-        </Row>
-    }
-}
-
-/// A few choices, all visible.
-#[component]
-pub fn SegmentedRow<T, B>(
-    entry: &'static Entry,
-    binding: B,
-    options: Vec<(T, &'static str)>,
-) -> impl IntoView
-where
-    T: Copy + PartialEq + Send + Sync + 'static,
-    B: Binding<T>,
-{
-    let ctx = Ctx::get();
-    let status = RwSignal::new(Status::Idle);
-    let (value, changed) = track(binding, ctx);
-    let locked = disabled_for::<T, B>(ctx);
-    view! {
-        <Row
-            words=entry changed status
-            on_reset=move |()| binding.write(ctx, status, binding.default_value())
-        >
-            <Segmented
-                label=entry.title options value=value disabled=locked
-                on_change=move |next| binding.write(ctx, status, next)
             />
         </Row>
     }

@@ -430,7 +430,7 @@ fn Corner(row: Row, in_card: bool) -> impl IntoView {
                     <span class="corner-controls"><Controls row in_card/></span>
                 </Show>
             </Show>
-            {move || number.get().map(|keys| view! { <span class="corner-number"><Kbd keys/></span> })}
+            {move || number.get().map(|keys| view! { <Kbd keys/> })}
         </span>
     }
 }

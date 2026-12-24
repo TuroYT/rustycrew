@@ -1,10 +1,11 @@
 //! Settings: agents.
 
-use super::controls::{Block, Dynamic, SwitchRow, TextRow, Words, locked};
+use super::controls::{Block, Dynamic, TextRow, Words, locked};
 use super::save::{Note, Status, use_saver};
 use crate::app::{App, use_app};
 use crate::ui::{
-    AgentLogo, Button, Choice, Dialog, Glyph, Icon, Kind, Question, Size, TextField, copy,
+    AgentLogo, Button, Choice, Dialog, Glyph, Icon, IconButton, Kind, Question, Size, TextField,
+    copy,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -135,14 +136,14 @@ fn driver_name(driver: Driver) -> &'static str {
     }
 }
 
-fn state_label(status: &AgentStatus) -> (&'static str, Icon) {
+fn state_label(status: &AgentStatus) -> &'static str {
     match status {
-        AgentStatus::Checking => ("Checking", Icon::RefreshCw),
-        AgentStatus::Ready => ("Ready", Icon::Check),
-        AgentStatus::Missing { .. } => ("Not installed", Icon::TriangleAlert),
-        AgentStatus::SignedOut { .. } => ("Signed out", Icon::Lock),
-        AgentStatus::Error { .. } => ("Error", Icon::TriangleAlert),
-        AgentStatus::Disabled => ("Turned off", Icon::Pause),
+        AgentStatus::Checking => "Checking",
+        AgentStatus::Ready => "Ready",
+        AgentStatus::Missing { .. } => "Not installed",
+        AgentStatus::SignedOut { .. } => "Signed out",
+        AgentStatus::Error { .. } => "Error",
+        AgentStatus::Disabled => "Turned off",
     }
 }
 
@@ -223,27 +224,39 @@ pub fn Agents() -> impl IntoView {
         let reply = app.net.call(AgentsRefresh {});
         spawn_local(async move {
             match reply.await {
-                Ok(_) => app.ui.toasts.info("Agents checked"),
+                Ok(_) => app.ui.toasts.info("Providers checked"),
                 Err(error) => app.ui.toasts.error(error.message),
             }
             let _ = refreshing.try_set(false);
         });
     };
     view! {
-        <div class="agents-bar">
-            <Button size=Size::Sm icon=Icon::RefreshCw busy=refreshing on:click=refresh disabled=locked>"Check again"</Button>
-            <Button size=Size::Sm icon=Icon::Plus on:click=move |_| adding.set(true) disabled=locked>"Add an agent"</Button>
-        </div>
+        <section class="sblock">
+        <header class="sblock-head">
+            <div class="sblock-actions">
+                <h2>"Providers"</h2>
+                <IconButton
+                    icon=Icon::Plus label="Add provider" size=Size::Xs disabled=locked
+                    on:click=move |_| adding.set(true)
+                />
+            </div>
+            <Button
+                kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=refreshing disabled=locked
+                on:click=refresh
+            >
+                "Check again"
+            </Button>
+        </header>
         <Show
             when=move || !ids.with(Vec::is_empty)
             fallback=|| view! {
                 <div class="settings-empty">
-                    <p>"No agent was found. Install one, then check again, or add your own with a command that speaks the Agent Client Protocol."</p>
+                    <p>"No provider was found. Install one, then check again, or add your own with a command that speaks the Agent Client Protocol."</p>
                 </div>
             }
         >
             <div class="agents-layout">
-                <ul class="agents-list" aria-label="Agents">
+                <ul class="agents-list" aria-label="Providers">
                     <For each=move || ids.get() key=|id| id.clone() let:id>
                         <AgentListRow id shown picked/>
                     </For>
@@ -253,7 +266,7 @@ pub fn Agents() -> impl IntoView {
                             on:click=move |_| adding.set(true)
                         >
                             <Glyph icon=Icon::Plus/>
-                            "Add an agent"
+                            "Add provider"
                         </button>
                     </li>
                 </ul>
@@ -262,6 +275,7 @@ pub fn Agents() -> impl IntoView {
                 </div>
             </div>
         </Show>
+        </section>
         <Show when=move || adding.get()>
             <AddAgent on_close=move || adding.set(false)/>
         </Show>
@@ -323,7 +337,7 @@ fn AgentListRow(
                         <i class=move || format!("dot dot-{}", info.with(|i| i.as_ref().map_or("off", |i| dot(&i.status))))></i>
                         <code class="truncate">
                             {move || info.with(|i| i.as_ref().and_then(|i| i.version.clone()).unwrap_or_else(|| {
-                                i.as_ref().map_or("", |i| state_label(&i.status).0).to_owned()
+                                i.as_ref().map_or("", |i| state_label(&i.status)).to_owned()
                             }))}
                         </code>
                     </span>
@@ -365,7 +379,7 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     format!("Remove {}?", name()),
                     "Its settings are deleted. Threads that used it keep their history but cannot send new messages until you pick another agent.",
                 ),
-                vec![Choice::danger("Remove agent", move || {
+                vec![Choice::danger("Remove provider", move || {
                     let id = id.clone();
                     saver.apply(RwSignal::new(Status::Idle), move |settings| {
                         settings.agents.remove(&id);
@@ -373,17 +387,6 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                 })],
             );
         }
-    };
-    let offer = {
-        let (reader, writer) = (id.clone(), id.clone());
-        Dynamic::new(
-            true,
-            move |s: &Settings| s.agents.get(&reader).is_none_or(|agent| agent.enabled),
-            move |s: &mut Settings, on| {
-                entry(s, &writer).enabled = on;
-                Ok(())
-            },
-        )
     };
     let env_id = id.clone();
     let environment = Dynamic::new(
@@ -408,8 +411,9 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
     let args_text = agent_text(&id, |a| a.args.join("\n"), set_args);
     let models_text = agent_text(&id, |a| a.extra_models.join("\n"), set_models);
     view! {
-        <article class="agent-detail" aria-label=name>
+        <article class="provider-detail" aria-label=name>
             <header class="agent-head">
+                <AgentLogo agent=info/>
                 <h2 dir="auto">{name}</h2>
                 {move || info.get().map(|info| {
                     let driver = driver_name(info.driver);
@@ -419,8 +423,8 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     }
                 })}
                 {move || info.get().map(|info| {
-                    let (label, icon) = state_label(&info.status);
-                    view! { <span class="agent-state"><Glyph icon/>{label}</span> }
+                    let label = state_label(&info.status);
+                    view! { <span class="agent-state"><i class=format!("dot dot-{}", dot(&info.status))></i>{label}</span> }
                 })}
             </header>
             {move || info.get().and_then(|info| advice(&info.status).map(str::to_owned)).map(|text| {
@@ -428,12 +432,8 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                 view! { <AgentAdvice text command/> }
             })}
             <Block title="Setup">
-                <SwitchRow
-                    entry=words("Offer this agent", "A turned-off agent stays configured but cannot start threads.")
-                    binding=offer
-                />
                 <TextRow
-                    words=words("Name", "Empty keeps the built-in name.")
+                    words=words("Display name", "Empty keeps the built-in name.")
                     binding=set_name_text
                     placeholder="Built-in name"
                 />
@@ -467,7 +467,7 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
             </Block>
             <Show when=move || custom.get()>
                 <div class="agent-remove">
-                    <Button kind=Kind::DestructiveOutline on:click=remove.clone() disabled=locked()>"Remove agent"</Button>
+                    <Button kind=Kind::DestructiveOutline on:click=remove.clone() disabled=locked()>"Remove provider"</Button>
                 </div>
             </Show>
         </article>
@@ -491,7 +491,7 @@ fn AgentAdvice(text: String, command: Option<String>) -> impl IntoView {
             {command.map(|command| {
                 let to_copy = command.clone();
                 view! {
-                    <div class="command-line">
+                    <div class="agent-command">
                         <code>{command}</code>
                         <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), "Command")>"Copy"</Button>
                         {terminal.map(|(project, command)| view! {
@@ -563,13 +563,13 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
             <Note status/>
             <Button on:click=move |_| on_close.run(())>"Cancel"</Button>
             <Button kind=Kind::Primary busy=Signal::derive(move || status.get() == Status::Saving) on:click=move |_| add()>
-                "Add agent"
+                "Add provider"
             </Button>
         }
         .into_any()
     };
     view! {
-        <Dialog title="Add an agent" on_close=move |()| on_close.run(()) footer=Box::new(footer)>
+        <Dialog title="Add provider" on_close=move |()| on_close.run(()) footer=Box::new(footer)>
             <p>"Any program that speaks the Agent Client Protocol over standard input and output can be added."</p>
             <TextField
                 label="Id" value=id mono=true placeholder="my-agent" autofocus=true

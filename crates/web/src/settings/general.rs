@@ -5,6 +5,7 @@ use super::index;
 use crate::app::use_app;
 use crate::notify;
 use crate::prefs::{ProjectOrder, TimeFormat};
+use crate::ui::{Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -31,7 +32,7 @@ impl Permission {
         }
     }
 
-    /// Why the switch cannot be used, if it cannot.
+    /// Why the choice cannot be used, if it cannot.
     pub fn problem(self) -> Option<&'static str> {
         match self {
             Self::Unsupported => Some("This browser has no notifications."),
@@ -108,7 +109,7 @@ pub fn General() -> impl IntoView {
     }
 }
 
-/// The switch for system notifications, which also needs the browser's permission.
+/// The choice for system notifications, which also needs the browser's permission.
 #[component]
 fn ThreadNotifications() -> impl IntoView {
     let app = use_app();
@@ -137,10 +138,11 @@ fn ThreadNotifications() -> impl IntoView {
             on_reset=move |()| app.prefs.update(|p| p.notifications = false)
             note=move || permission.get().problem().map(|text| view! { <span role="status">{text}</span> })
         >
-            <input
-                type="checkbox" role="switch" class="toggle" aria-label=index::NOTIFICATIONS.title
-                prop:checked=on disabled=blocked
-                on:change=move |event| set(event_target_checked(&event))
+            <Select
+                options=vec![SelectOption::new("off", "Off"), SelectOption::new("on", "Notifications")]
+                value=Signal::derive(move || if on.get() { "on" } else { "off" }.to_owned())
+                on_change=move |choice: String| set(choice == "on")
+                label=index::NOTIFICATIONS.title size=Size::Sm disabled=blocked
             />
         </Row>
     }

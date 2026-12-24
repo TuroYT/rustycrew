@@ -30,7 +30,7 @@ pub fn Folders(dragging: Memo<bool>) -> impl IntoView {
             <Show when=move || dragging.get()>
                 <Boundary name="Active" place=Place::Active empty=false/>
             </Show>
-            <ul class="folders">
+            <ul>
                 <For each=move || ids.get() key=Clone::clone let:id>
                     <FolderOf id/>
                 </For>

@@ -345,7 +345,7 @@ pub fn RecentSearches(search: Search) -> impl IntoView {
                     </button>
                 </For>
                 <button
-                    type="button" class="recent-search recent-clear" tabindex="-1"
+                    type="button" class="recent-search" tabindex="-1"
                     on:mousedown=|event| event.prevent_default()
                     on:click=move |_| {
                         search.recent.set(Vec::new());

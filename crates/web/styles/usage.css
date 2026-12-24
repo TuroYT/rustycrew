@@ -16,8 +16,31 @@
   align-items: center;
   gap: 0.5rem;
 }
+/* Below this the header has no room for every choice side by side. */
+.usage-selects {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .usage-segments {
+    display: none;
+  }
+  .usage-selects {
+    display: flex;
+  }
+}
+@media (max-width: 639px) {
+  .usage-controls .usage-providers {
+    display: none;
+  }
+  .usage-controls {
+    gap: 0.25rem;
+  }
+  .usage-selects {
+    gap: 0.25rem;
+  }
+}
 .usage-selects .select {
-  min-width: 7.5rem;
+  min-width: 6rem;
 }
 .usage-loading {
   display: flex;
@@ -294,11 +317,11 @@
 }
 
 /* Limits: one card for each window */
-.limits {
+.usage-limits {
   display: grid;
   gap: 0.75rem;
 }
-.limit {
+.usage-limit {
   display: grid;
   gap: 0.5rem;
   padding: 1rem;
@@ -306,7 +329,7 @@
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--card) 40%, transparent);
 }
-.limit-head {
+.usage-limit-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -314,7 +337,7 @@
   font-size: var(--text-sm);
   font-weight: 500;
 }
-.limit-percent {
+.usage-limit-percent {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -322,26 +345,26 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.limit-percent .icon {
+.usage-limit-percent .icon {
   color: var(--warning-foreground);
 }
-.limit-bar {
+.usage-limit-bar {
   position: relative;
   height: 0.5rem;
   border-radius: 999px;
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
 }
-.limit-bar > span {
+.usage-limit-bar > span {
   display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--primary);
   transition: width var(--slow);
 }
-.limit-bar > .limit-full {
+.usage-limit-bar > .usage-limit-full {
   background: var(--destructive);
 }
-.limit-pace {
+.usage-limit-pace {
   position: absolute;
   inset-block: -0.25rem;
   width: 2px;
@@ -350,6 +373,6 @@
   background: var(--foreground);
   opacity: 0.55;
 }
-.limit-stale .limit-bar > span {
+.usage-limit-stale .usage-limit-bar > span {
   opacity: 0.35;
 }

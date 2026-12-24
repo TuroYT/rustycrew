@@ -179,7 +179,14 @@ pub fn HoverCard(
             node_ref=trigger
             style="display: contents"
             on:pointerover=move |event| {
-                if event.pointer_type() == "mouse" {
+                // A control with its own tooltip speaks for itself.
+                let on_control = event
+                    .target()
+                    .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                    .is_some_and(|target| target.closest("[data-tip]").is_ok_and(|tip| tip.is_some()));
+                if on_control {
+                    after(CLOSE_AFTER, Box::new(hide));
+                } else if event.pointer_type() == "mouse" {
                     after(OPEN_AFTER, Box::new(show));
                 }
             }
