@@ -4,13 +4,15 @@ use crate::app::use_app;
 use leptos::html;
 use leptos::prelude::*;
 
-/// Replaces a row while its name is edited. Enter or leaving the field keeps the new
-/// name, Escape drops it.
+/// Replaces a name while it is edited. Enter or leaving the field keeps the new one, Escape
+/// drops it.
 #[component]
 pub fn RenameField(
     name: String,
     label: &'static str,
-    /// CSS selector of the row to focus afterwards.
+    /// Said when the field is left empty: the name stays as it was.
+    empty: &'static str,
+    /// CSS selector of the element to focus afterwards.
     row: String,
     /// Called with a name that is neither empty nor the old one.
     on_rename: impl Fn(String) + 'static,
@@ -31,7 +33,9 @@ pub fn RenameField(
         }
         let typed = value.get_untracked().trim().to_owned();
         app.ui.renaming.set(None);
-        if keep && !typed.is_empty() && typed != name {
+        if keep && typed.is_empty() {
+            app.ui.toasts.error(empty);
+        } else if keep && typed != name {
             on_rename(typed);
         }
         if back_to_row {
@@ -45,10 +49,12 @@ pub fn RenameField(
     let finish = StoredValue::new_local(finish);
     view! {
         <input
-            type="text" class="input row-rename" aria-label=label dir="auto"
+            type="text" class="rename" aria-label=label dir="auto"
             autocomplete="off" maxlength="200"
             node_ref=input
             bind:value=value
+            on:click=|event| event.stop_propagation()
+            on:dblclick=|event| event.stop_propagation()
             on:keydown=move |event| {
                 event.stop_propagation();
                 match event.key().as_str() {

@@ -28,9 +28,11 @@ pub use small::{
     Badge, BadgeKind, CollapsibleSectionHeader, HeaderTone, Kbd, ScrollFade, Skeleton, Spinner,
 };
 pub use splitter::{Axis, Splitter};
-pub use status::{PrMark, StatusMark};
+pub use status::PrMark;
 pub use toast::Toast;
 
+use crate::palette::{CommandPalette, Page};
+use crate::panel::git::{GitDialog, GitDialogHost};
 use float::Anchor;
 use leptos::prelude::*;
 use rustycrew_proto::{ProjectId, TerminalId, ThreadId};
@@ -40,8 +42,19 @@ use wasm_bindgen::{JsCast, JsValue};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
     Palette,
+    /// The palette where a project is added.
     AddProject,
+    /// The palette where the project of a new thread is chosen.
+    NewThread,
+    /// The palette where a theme is chosen.
+    Themes,
     ProjectActions(ProjectId),
+    /// Opens a file by its name.
+    GoToFile,
+    /// Finds text in the files of the workspace.
+    ProjectSearch,
+    /// A dialog about the repository of a thread.
+    Git(ThreadId, GitDialog),
 }
 
 /// The sidebar entry whose name is being edited.
@@ -68,6 +81,8 @@ pub struct Ui {
     pub kept_unread: RwSignal<Option<ThreadId>>,
     /// The picker of the composer is open, so its shortcuts apply.
     pub model_picker: RwSignal<bool>,
+    /// Words to look for in a conversation, once it is on screen.
+    pub find: RwSignal<Option<(ThreadId, String)>>,
 }
 
 impl Ui {
@@ -82,6 +97,7 @@ impl Ui {
             terminal: RwSignal::new(None),
             kept_unread: RwSignal::new(None),
             model_picker: RwSignal::new(false),
+            find: RwSignal::new(None),
         }
     }
 
@@ -125,12 +141,22 @@ pub fn Hosts() -> impl IntoView {
     let ui = crate::app::use_app().ui;
     view! {
         {move || ui.overlay.get().map(|overlay| match overlay {
-            Overlay::Palette => view! { <crate::palette::Palette/> }.into_any(),
-            Overlay::AddProject => view! { <crate::sidebar::add_project::AddProject/> }.into_any(),
+            Overlay::Palette => view! { <CommandPalette/> }.into_any(),
+            Overlay::AddProject => view! { <CommandPalette page=Page::AddProject/> }.into_any(),
+            Overlay::NewThread => view! { <CommandPalette page=Page::NewThread/> }.into_any(),
+            Overlay::Themes => view! { <CommandPalette page=Page::Themes/> }.into_any(),
             Overlay::ProjectActions(id) => {
                 view! { <crate::sidebar::project_actions::ProjectActions id/> }.into_any()
             }
+            Overlay::GoToFile => view! { <crate::panel::files::finder::FilePicker/> }.into_any(),
+            Overlay::ProjectSearch => {
+                view! { <crate::panel::files::finder::ProjectSearch/> }.into_any()
+            }
+            Overlay::Git(thread_id, dialog) => {
+                view! { <GitDialogHost thread_id dialog/> }.into_any()
+            }
         })}
+        <crate::sidebar::snooze::SnoozeHost/>
         <confirm::QuestionHost/>
         <menu::MenuHost/>
         <toast::ToastHost/>
@@ -172,6 +198,15 @@ pub fn step_focus(selector: &str, step: i32) {
     refocus(element(next).as_ref());
 }
 
+/// Whether the user asked the system for less movement.
+pub fn reduced_motion() -> bool {
+    window()
+        .match_media("(prefers-reduced-motion: reduce)")
+        .ok()
+        .flatten()
+        .is_some_and(|query| query.matches())
+}
+
 /// Scrolls as little as needed to show an element.
 pub fn scroll_to(element: &web_sys::Element) {
     let options = web_sys::ScrollIntoViewOptions::new();
@@ -193,7 +228,8 @@ pub fn copy(app: crate::app::App, text: String, what: &'static str) {
     });
 }
 
-async fn write_clipboard(text: &str) -> bool {
+/// Copies text without a word about it. Returns whether the browser let it.
+pub async fn write_clipboard(text: &str) -> bool {
     let navigator = window().navigator();
     let has_api = js_sys::Reflect::get(&navigator, &JsValue::from_str("clipboard"))
         .is_ok_and(|clipboard| !clipboard.is_undefined());

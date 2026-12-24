@@ -11,7 +11,7 @@ mod header;
 mod modal;
 mod panel;
 mod sidebar;
-mod titlebar;
+pub mod titlebar;
 
 pub use details::DetailsToggle;
 pub use header::{Crumb, WorkspaceHeader};
@@ -128,7 +128,7 @@ pub fn media(query: &str) -> Signal<bool> {
 
 /// Runs `then` when Escape is pressed while `active` holds, unless something nearer to the
 /// user took it: a menu, a dialog, a field being emptied. A held key counts once.
-fn on_escape(active: impl Fn() -> bool + 'static, then: impl Fn() + 'static) {
+pub fn on_escape(active: impl Fn() -> bool + 'static, then: impl Fn() + 'static) {
     let listener = window_event_listener(leptos::ev::keydown, move |event| {
         let taken = event.default_prevented() || event.repeat() || event.is_composing();
         if event.key() == "Escape" && !taken && untrack(&active) {

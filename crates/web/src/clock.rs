@@ -185,6 +185,17 @@ pub fn timestamp(now: Millis, at: Millis, format: TimeFormat) -> String {
     }
 }
 
+/// `18:00` later today, `Mon 9:00 AM` within a week, `Jan 5 9:00 AM` after: when a snooze ends.
+pub fn upcoming(now: Millis, at: Millis, format: TimeFormat) -> String {
+    let time = time_of_day(at, format);
+    let day: &[(&str, JsValue)] = match local_day(at).1 - local_day(now).1 {
+        0 => return time,
+        1..7 => &[("weekday", "short".into())],
+        _ => &[("month", "short".into()), ("day", "numeric".into())],
+    };
+    format!("{} {time}", localized(at, day))
+}
+
 /// Ticks often enough for [`ago`], and at once when the page becomes visible again.
 #[derive(Clone, Copy)]
 pub struct Clock {

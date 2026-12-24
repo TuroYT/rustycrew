@@ -7,9 +7,9 @@
 //! app.commands.on("thread.stop", move || app.run(TurnInterrupt { thread_id: id.clone() }));
 //! ```
 
-mod catalog;
+pub mod catalog;
 pub mod rules;
-mod when;
+pub mod when;
 
 pub use catalog::{CATALOG, Spec};
 pub use when::{Context, NAMES, When, WhenError};
@@ -93,12 +93,9 @@ impl Commands {
         handler.is_some()
     }
 
-    /// Commands that would do something now, for the palette.
-    pub fn available(&self) -> Vec<&'static Spec> {
-        CATALOG
-            .iter()
-            .filter(|spec| self.handler(spec.id).is_some())
-            .collect()
+    /// Whether a command would do something now.
+    pub fn answers(&self, id: &str) -> bool {
+        self.handler(id).is_some()
     }
 
     /// Every rule in force, defaults first. Tracks the settings.

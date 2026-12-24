@@ -10,7 +10,8 @@ use crate::state::git::GitWork;
 use crate::state::open::OpenThreads;
 use crate::state::review::Review;
 use crate::state::shell::Shell;
-use crate::state::sidebar::{Groups, group, page_title};
+use crate::sidebar::SidebarState;
+use crate::state::sidebar::page_title;
 use crate::state::terminals::Terminals;
 use crate::ui::Ui;
 use leptos::prelude::*;
@@ -40,10 +41,8 @@ pub struct App {
     pub commands: Commands,
     pub ui: Ui,
     pub clock: Clock,
-    /// Text of the sidebar's filter.
-    pub filter: RwSignal<String>,
-    /// Threads as grouped in the sidebar.
-    pub groups: Memo<Groups>,
+    /// Which threads the sidebar lists, and what is going on in it.
+    pub sidebar: SidebarState,
 }
 
 /// The app of the running page.
@@ -146,8 +145,8 @@ impl App {
 fn boot() -> App {
     let (net, woken) = Net::new();
     let shell = Shell::default();
-    let filter = RwSignal::new(String::new());
     let router = Router::start();
+    let prefs = Prefs::start();
     let app = App {
         net,
         shell,
@@ -155,20 +154,13 @@ fn boot() -> App {
         terminals: Terminals::new(net),
         git: GitWork::new(),
         review: Review::new(),
-        prefs: Prefs::start(),
+        prefs,
         router,
         panels: Panels::start(router),
         commands: Commands::new(shell.settings),
         ui: Ui::new(),
         clock: Clock::start(),
-        filter,
-        groups: Memo::new(move |_| {
-            let threads = shell.threads.get();
-            let threads: Vec<Thread> = threads.values().map(|thread| thread.get()).collect();
-            shell
-                .projects
-                .with(|projects| filter.with(|filter| group(projects, &threads, filter)))
-        }),
+        sidebar: SidebarState::new(shell, prefs),
     };
     router.intercept_links();
     app.commands.listen(move || app.key_context());
@@ -228,13 +220,23 @@ fn Main() -> impl IntoView {
     follow_title(app);
     mark_read(app);
     crate::notify::follow(app);
-    view! { <crate::layout::Layout/> }
+    let welcome = RwSignal::new(crate::welcome::starts(app));
+    let done = Callback::new(move |()| welcome.set(false));
+    view! {
+        <Show when=move || !welcome.get() fallback=move || view! { <crate::welcome::Welcome on_done=done/> }>
+            <crate::layout::Layout/>
+        </Show>
+    }
 }
 
 fn global_commands(app: App) {
     let commands = app.commands;
     commands.on("palette.open", move || {
         app.ui.show(crate::ui::Overlay::Palette)
+    });
+    commands.on("files.go", move || app.ui.show(crate::ui::Overlay::GoToFile));
+    commands.on("project.search", move || {
+        app.ui.show(crate::ui::Overlay::ProjectSearch)
     });
     commands.on("project.add", move || {
         app.ui.show(crate::ui::Overlay::AddProject)
@@ -249,11 +251,9 @@ fn global_commands(app: App) {
     commands.on("pull_requests.open", move || {
         app.router.go(Route::PullRequests)
     });
-    commands.on("thread.new", move || {
-        let project = untrack(|| app.current_project());
-        app.router.go(Route::New { project });
-        app.ui.nav_open.set(false);
-    });
+    commands.on("thread.new", move || crate::sidebar::new_thread(app));
+    commands.on("thread.new_here", move || crate::sidebar::new_thread_here(app));
+    commands.on("theme.choose", move || app.ui.show(crate::ui::Overlay::Themes));
     commands.on("theme.next", move || {
         use crate::prefs::Theme;
         app.prefs.update(|prefs| {

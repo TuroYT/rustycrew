@@ -1324,21 +1324,6 @@ body:has(.dialog-alert[open]) .dialog:not(.dialog-alert) {
   background: var(--ring);
 }
 
-/* What a thread is doing. */
-.mark {
-  --icon: 0.75rem;
-  flex: none;
-  display: inline-flex;
-}
-.mark-running {
-  color: var(--info-foreground);
-}
-.mark-needs-you {
-  color: var(--question-foreground);
-}
-.mark-failed {
-  color: var(--destructive-foreground);
-}
 .pr-mark {
   flex: none;
   display: inline-flex;
@@ -1354,7 +1339,4 @@ body:has(.dialog-alert[open]) .dialog:not(.dialog-alert) {
 }
 .pr-closed {
   color: var(--pr-closed);
-}
-.mark-unread {
-  color: var(--primary);
 }

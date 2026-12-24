@@ -1,0 +1,640 @@
+//! The command palette: actions, threads, projects and settings behind one search field,
+//! and the steps some of them need. [`items`] says what is listed, [`score`] in which order,
+//! [`add_project`] how a folder is chosen. Styles: `styles/palette.css`.
+
+mod add_project;
+pub mod cursor;
+mod items;
+mod row;
+mod score;
+
+use crate::app::{App, use_app};
+use crate::commands::Commands;
+use crate::router::{Route, Section};
+use crate::sidebar::search::{Hits, search_messages};
+use crate::thread_actions;
+use crate::ui::dialog::Modal;
+use crate::ui::{Button, Glyph, Icon, IconButton, Kbd, Kind, Size, Spinner, Toast, refocus};
+use add_project::{Browser, Goal, HOME, is_path, next_goal};
+use cursor::Cursor;
+use items::{Group, Item, Run, Sources, count_use};
+use leptos::html;
+use leptos::prelude::*;
+use rustycrew_proto::ProjectId;
+use rustycrew_proto::rpc::SearchHit;
+
+/// What the palette shows. Every page but the first has a way back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Root,
+    NewThread,
+    Themes,
+    Appearance,
+    AddProject,
+    /// The name of a new project.
+    Name,
+    /// The address of a repository.
+    Url,
+    /// The owner and the name of a repository on GitHub.
+    GitHub,
+    /// The folder of a project, or the one that will hold it.
+    Folder(Goal),
+}
+
+impl Page {
+    /// Whether the field takes an answer instead of searching a list.
+    fn is_form(&self) -> bool {
+        matches!(self, Self::Name | Self::Url | Self::GitHub)
+    }
+
+    fn placeholder(&self) -> &'static str {
+        match self {
+            Self::Root => "Search commands, projects, and threads...",
+            Self::Name => "Enter project name (e.g. my-app)",
+            Self::Url => "Enter Git clone URL",
+            Self::GitHub => "Enter repository (e.g. owner/name)",
+            Self::Folder(_) => "Enter path (e.g. ~/projects/my-app)",
+            _ => "Search...",
+        }
+    }
+
+    /// What a form expects.
+    fn hint(&self) -> &'static str {
+        match self {
+            Self::Name => "Enter a name for the project and press Enter to continue.",
+            Self::Url => "Enter a Git clone URL and press Enter to continue.",
+            _ => "Enter a repository path and press Enter to continue.",
+        }
+    }
+}
+
+struct Step {
+    page: Page,
+    /// What was typed, for the way back.
+    text: String,
+}
+
+/// `Copy`: hand it to the rows.
+#[derive(Clone, Copy)]
+struct Palette {
+    app: App,
+    steps: RwSignal<Vec<Step>>,
+    page: Memo<Page>,
+    text: RwSignal<String>,
+    cursor: Cursor,
+    groups: Memo<Vec<Group>>,
+    browser: Browser,
+    /// Why the answer of a form was refused.
+    error: RwSignal<Option<&'static str>>,
+    field: NodeRef<html::Input>,
+}
+
+impl Palette {
+    fn new(app: App, page: Page) -> Self {
+        let sources = StoredValue::new(Sources::gather(app, app.prefs.dark.get_untracked()));
+        let mut steps = vec![Step {
+            page: Page::Root,
+            text: String::new(),
+        }];
+        if page != Page::Root {
+            steps.push(Step {
+                page,
+                text: String::new(),
+            });
+        }
+        let steps = RwSignal::new(steps);
+        let page = Memo::new(move |_| {
+            steps.with(|steps| {
+                steps
+                    .last()
+                    .map(|step| step.page.clone())
+                    .unwrap_or_default()
+            })
+        });
+        let text = RwSignal::new(String::new());
+        let browser = Browser::new(
+            app,
+            text.into(),
+            Signal::derive(move || page.with(|page| matches!(page, Page::Folder(_)))),
+        );
+        let hits = search_messages(app, move || {
+            let is_searched = page.with(|page| *page == Page::Root);
+            let text = text.get();
+            if is_searched && !text.starts_with('>') {
+                text
+            } else {
+                String::new()
+            }
+        });
+        let groups = Memo::new(move |_| {
+            page.with(|page| match page {
+                Page::Folder(_) => {
+                    let (items, _) = browser.rows.get();
+                    if items.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![Group {
+                            name: "Directories",
+                            items,
+                        }]
+                    }
+                }
+                page => {
+                    let found: Vec<SearchHit> = match hits.get() {
+                        Hits::Found(found) => found,
+                        _ => Vec::new(),
+                    };
+                    sources.with_value(|sources| text.with(|text| sources.list(page, text, &found)))
+                }
+            })
+        });
+        let count =
+            Memo::new(move |_| groups.with(|groups| groups.iter().map(|g| g.items.len()).sum()));
+        let palette = Self {
+            app,
+            steps,
+            page,
+            text,
+            cursor: Cursor::new(count),
+            groups,
+            browser,
+            error: RwSignal::new(None),
+            field: NodeRef::new(),
+        };
+        provide_context(Searching(hits));
+        palette
+    }
+
+    fn is_deep(self) -> bool {
+        self.steps.with(|steps| steps.len() > 1)
+    }
+
+    fn close(self) {
+        self.app.ui.close_overlay();
+    }
+
+    fn write(self, text: String) {
+        self.text.set(text);
+        self.error.set(None);
+        // In a path, Enter is about what is typed until a folder is picked.
+        self.cursor.reset(
+            !self
+                .page
+                .with_untracked(|page| matches!(page, Page::Folder(_))),
+        );
+        if let Some(field) = self.field.get_untracked() {
+            refocus(Some(&field));
+        }
+    }
+
+    /// Goes one step further. `left` is what the step before shows on the way back.
+    fn enter(self, page: Page, left: String) {
+        let text = if matches!(page, Page::Folder(_)) {
+            HOME.to_owned()
+        } else {
+            String::new()
+        };
+        self.steps.update(|steps| {
+            if let Some(last) = steps.last_mut() {
+                last.text = left;
+            }
+            steps.push(Step {
+                page,
+                text: String::new(),
+            });
+        });
+        self.write(text);
+    }
+
+    /// One step back, or out.
+    fn back(self) {
+        if !untrack(|| self.is_deep()) {
+            return self.close();
+        }
+        self.steps.update(|steps| {
+            steps.pop();
+        });
+        let text = self
+            .steps
+            .with_untracked(|steps| steps.last().map(|step| step.text.clone()));
+        self.write(text.unwrap_or_default());
+    }
+
+    fn typed(self, text: String) {
+        let takes_paths = self
+            .page
+            .with_untracked(|page| matches!(page, Page::Root | Page::AddProject));
+        if takes_paths && is_path(&text) && untrack(|| self.app.shell.full_access()) {
+            self.enter(Page::Folder(Goal::Add), String::new());
+        }
+        self.write(text);
+    }
+
+    fn item(self, at: usize) -> Option<Item> {
+        self.groups.with_untracked(|groups| {
+            groups
+                .iter()
+                .flat_map(|group| &group.items)
+                .nth(at)
+                .cloned()
+        })
+    }
+
+    fn choose(self, at: usize) {
+        if self.browser.is_busy.get_untracked() {
+            return;
+        }
+        let Some(item) = self.item(at) else {
+            return;
+        };
+        match item.run {
+            Run::Page(page) => self.enter(page, self.text.get_untracked()),
+            Run::Browse(path) => self.write(path),
+            run => {
+                self.close();
+                self.app.ui.nav_open.set(false);
+                self.app.prefs.update(|prefs| count_use(prefs, &item.key));
+                let app = self.app;
+                // Once the palette is gone, since commands may move the focus.
+                request_animation_frame(move || do_run(app, run));
+            }
+        }
+    }
+
+    /// Takes the answer of a form, or adds the folder of the field.
+    fn submit(self) {
+        match self.page.get_untracked() {
+            Page::Folder(goal) => self.browser.submit(&goal),
+            page if page.is_form() => {
+                let text = self.text.get_untracked();
+                match next_goal(&page, &text) {
+                    Ok(goal) => self.enter(Page::Folder(goal), text),
+                    Err(why) => self.error.set(Some(why)),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_key(self, event: &web_sys::KeyboardEvent) {
+        if event.is_composing() {
+            return;
+        }
+        let commands = self.app.commands;
+        let is_busy = self.browser.is_busy.get_untracked();
+        let is_empty = self.text.with_untracked(String::is_empty);
+        let is_folder = self
+            .page
+            .with_untracked(|page| matches!(page, Page::Folder(_)));
+        let picked = untrack(|| self.cursor.picked());
+        match event.key().as_str() {
+            "Escape" => self.back(),
+            // Pressed again, the shortcut that opened the palette closes it.
+            "k" if is_primary(commands, event) => self.close(),
+            _ if is_busy => return,
+            "Backspace" if is_empty && !event.repeat() && untrack(|| self.is_deep()) => self.back(),
+            "Tab" if is_folder && !event.shift_key() => {
+                let entered = picked
+                    .and_then(|at| self.item(at))
+                    .and_then(|item| match item.run {
+                        Run::Browse(path) => Some(path),
+                        _ => None,
+                    });
+                // Without a folder to go to, Tab leaves the field as it does elsewhere.
+                match entered.or_else(|| self.browser.complete()) {
+                    Some(path) => self.write(path),
+                    None => return,
+                }
+            }
+            "Enter" => match picked {
+                Some(at) if !is_primary(commands, event) => self.choose(at),
+                _ => self.submit(),
+            },
+            _ => {
+                let nth = digit(&event.code()).filter(|_| {
+                    let numbered = self.page.with_untracked(|page| *page == Page::NewThread);
+                    numbered && (event.alt_key() || is_primary(commands, event))
+                });
+                match nth {
+                    Some(at) => self.choose(at),
+                    None => {
+                        self.cursor.on_key(event);
+                        return;
+                    }
+                }
+            }
+        }
+        event.prevent_default();
+        event.stop_propagation();
+    }
+}
+
+/// The position of a key among the digits from 1, wherever the layout puts them.
+fn digit(code: &str) -> Option<usize> {
+    let digit: usize = code.strip_prefix("Digit")?.parse().ok()?;
+    digit.checked_sub(1)
+}
+
+fn is_primary(commands: Commands, event: &web_sys::KeyboardEvent) -> bool {
+    if commands.is_mac() {
+        event.meta_key()
+    } else {
+        event.ctrl_key()
+    }
+}
+
+/// Opens the last thread of a project that is still going on, else a new one.
+fn open_project(app: App, id: ProjectId) {
+    let last = app.shell.threads.with_untracked(|threads| {
+        let threads = threads.values().map(|thread| thread.get_untracked());
+        threads
+            .filter(|t| t.project_id == id && t.archived_at.is_none() && t.settled_at.is_none())
+            .filter(|t| t.snoozed_until.is_none())
+            .max_by_key(|t| t.last_activity_at)
+            .map(|t| t.id)
+    });
+    app.router.go(match last {
+        Some(thread) => Route::Thread(thread),
+        None => Route::New { project: Some(id) },
+    });
+}
+
+fn do_run(app: App, run: Run) {
+    let project = |id: &ProjectId| untrack(|| app.shell.project(id));
+    match run {
+        Run::Command(id) => {
+            if !app.commands.run(id) {
+                app.ui.toasts.show(
+                    Toast::error("Unable to run command")
+                        .text("It is not available on this screen."),
+                );
+            }
+        }
+        Run::Thread(id) => app.router.go(Route::Thread(id)),
+        Run::Message(id, words) => {
+            app.router.go(Route::Thread(id.clone()));
+            app.ui.find.set(Some((id, words)));
+        }
+        Run::NewThread(id) => app.router.go(Route::New { project: Some(id) }),
+        Run::Project(id) => open_project(app, id),
+        Run::PinProject(id) => {
+            if let Some(project) = project(&id) {
+                crate::sidebar::toggle_project_pinned(app, &project);
+            }
+        }
+        Run::ProjectSettings => app.router.go(Route::Settings(Section::Projects)),
+        Run::CopyLink(id) => thread_actions::copy_link(app, &id),
+        Run::Restart(id) => thread_actions::restart_agent(app, id),
+        Run::FolderMode => app
+            .prefs
+            .update(|prefs| prefs.folder_mode = !prefs.folder_mode),
+        Run::Theme(theme) => app.prefs.update(|prefs| prefs.theme = theme),
+        Run::Palette(palette) => app.prefs.update(|prefs| {
+            prefs.palette_light = palette;
+            prefs.palette_dark = palette;
+        }),
+        Run::Setting(id) => crate::settings::open_row(app, id),
+        Run::Script(id, command) => app.open_terminal(&id, Some(command)),
+        // These stay in the palette.
+        Run::Page(_) | Run::Browse(_) => {}
+    }
+}
+
+/// How far the server is with the messages.
+#[derive(Clone, Copy)]
+struct Searching(RwSignal<Hits>);
+
+#[component]
+pub fn CommandPalette(#[prop(optional)] page: Page) -> impl IntoView {
+    let palette = Palette::new(use_app(), page);
+    let cursor = palette.cursor;
+    let label = move || if palette.is_deep() { "Back" } else { "Close" };
+    view! {
+        <Modal label="Command palette" class="dialog dialog-glass palette" on_close=move |()| palette.close()>
+            <div class="palette-field">
+                {move || if palette.is_deep() {
+                    view! { <IconButton icon=Icon::ArrowLeft label="Back" on:click=move |_| palette.back()/> }.into_any()
+                } else {
+                    view! { <span class="palette-lens"><Glyph icon=Icon::Search/></span> }.into_any()
+                }}
+                <input
+                    type="text" autofocus=true autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"
+                    class="palette-input" node_ref=palette.field
+                    placeholder=move || palette.page.with(Page::placeholder)
+                    aria-label=move || palette.page.with(Page::placeholder)
+                    role="combobox" aria-expanded="true" aria-autocomplete="list"
+                    aria-controls=cursor.list_id()
+                    aria-activedescendant=move || cursor.active()
+                    aria-invalid=move || palette.error.get().map(|_| "true")
+                    readonly=palette.browser.is_busy
+                    prop:value=palette.text
+                    on:input=move |event| palette.typed(event_target_value(&event))
+                    on:keydown=move |event| palette.on_key(&event)
+                />
+                <Submit palette/>
+            </div>
+            <Summary palette/>
+            <div class="palette-list" role="listbox" id=cursor.list_id() aria-label="Results">
+                {move || rows(palette, palette.groups.get())}
+            </div>
+            <Note palette/>
+            <footer class="palette-foot">
+                {move || (!palette.page.with(Page::is_form)).then(|| view! {
+                    <span class="kbd-group"><Kbd keys="↑"/><Kbd keys="↓"/><span>"Navigate"</span></span>
+                })}
+                <span class="kbd-group"><Kbd keys="Enter"/><span>{move || enter_label(palette)}</span></span>
+                {move || palette.is_deep().then(|| view! {
+                    <span class="kbd-group"><Kbd keys="Backspace"/><span>"Back"</span></span>
+                })}
+                <span class="kbd-group"><Kbd keys="Esc"/><span>{label}</span></span>
+            </footer>
+        </Modal>
+    }
+}
+
+fn rows(palette: Palette, groups: Vec<Group>) -> impl IntoView {
+    let mut at = 0;
+    groups
+        .into_iter()
+        .map(|group| {
+            let first = at;
+            at += group.items.len();
+            let rows = group.items.into_iter().enumerate();
+            let rows =
+                rows.map(|(offset, item)| view! { <row::Row palette at=first + offset item/> });
+            view! {
+                <div class="palette-group" role="group" aria-label=group.name>
+                    <div class="palette-heading" aria-hidden="true">{group.name}</div>
+                    {rows.collect_view()}
+                </div>
+            }
+        })
+        .collect_view()
+}
+
+/// What Enter does now.
+fn enter_label(palette: Palette) -> &'static str {
+    palette.page.with(|page| match page {
+        Page::Folder(goal) if palette.cursor.picked().is_none() => palette.browser.action(goal),
+        page if page.is_form() => "Continue",
+        _ => "Select",
+    })
+}
+
+/// The button at the end of the field, on the pages where Enter takes what is typed.
+#[component]
+fn Submit(palette: Palette) -> impl IntoView {
+    let browser = palette.browser;
+    let is_shown = Memo::new(move |_| {
+        palette
+            .page
+            .with(|page| page.is_form() || matches!(page, Page::Folder(_)))
+    });
+    let label = move || {
+        palette.page.with(|page| match page {
+            Page::Folder(goal) => browser.action(goal),
+            _ => "Continue",
+        })
+    };
+    let disabled = Signal::derive(move || {
+        palette.page.with(|page| match page {
+            Page::Folder(goal) => !browser.is_ready(goal),
+            _ => palette.text.with(|text| text.trim().is_empty()),
+        })
+    });
+    let keys = move || match palette.cursor.picked() {
+        Some(_) if palette.app.commands.is_mac() => "⌘Enter",
+        Some(_) => "Ctrl+Enter",
+        None => "Enter",
+    };
+    view! {
+        <Show when=move || is_shown.get()>
+            <Button
+                kind=Kind::Outline size=Size::Xs disabled busy=browser.is_busy
+                on:mousedown=|event: web_sys::MouseEvent| event.prevent_default()
+                on:click=move |_| palette.submit()
+            >
+                {label}
+                <Kbd keys/>
+            </Button>
+        </Show>
+    }
+}
+
+/// The project that the chosen folder will hold.
+#[component]
+fn Summary(palette: Palette) -> impl IntoView {
+    let known = move || {
+        palette.page.with(|page| match page {
+            Page::Folder(goal) => palette.browser.summary(goal),
+            _ => None,
+        })
+    };
+    move || {
+        known().map(|(name, about)| {
+            view! {
+                <div class="palette-summary">
+                    <Glyph icon=Icon::FolderGit2/>
+                    <span class="palette-text">
+                        <span class="palette-title truncate" dir="auto">{name}</span>
+                        <span class="palette-below truncate" dir="auto">{about}</span>
+                    </span>
+                </div>
+            }
+        })
+    }
+}
+
+/// What the list cannot say: that it waits, that it is empty, or what went wrong.
+#[component]
+fn Note(palette: Palette) -> impl IntoView {
+    let Searching(hits) = expect_context();
+    let is_empty = Memo::new(move |_| palette.groups.with(Vec::is_empty));
+    let browser = palette.browser;
+    let folder = move |goal: &Goal| {
+        if browser.is_busy.get() {
+            let label = browser
+                .progress(goal)
+                .unwrap_or_else(|| format!("{}...", busy_label(goal)));
+            return Some((label, Tone::Busy));
+        }
+        let more = browser.rows.with(|(_, more)| *more);
+        if more > 0 {
+            return Some((
+                format!("{more} more. Type to narrow the list."),
+                Tone::Quiet,
+            ));
+        }
+        let (note, is_wrong) = browser.note(goal);
+        let tone = if is_wrong { Tone::Wrong } else { Tone::Quiet };
+        (is_empty.get() && !note.is_empty()).then_some((note, tone))
+    };
+    let note = move || -> Option<(String, Tone)> {
+        palette.page.with(|page| {
+            let quiet = |text: &str| Some((text.to_owned(), Tone::Quiet));
+            match page {
+                Page::Folder(goal) => folder(goal),
+                page if page.is_form() => match palette.error.get() {
+                    Some(why) => Some((why.to_owned(), Tone::Wrong)),
+                    None => quiet(page.hint()),
+                },
+                _ => match hits.get() {
+                    Hits::Asked if is_empty.get() => {
+                        Some(("Searching thread messages…".into(), Tone::Busy))
+                    }
+                    Hits::Asked => Some(("Searching messages…".into(), Tone::Busy)),
+                    Hits::Failed => Some(("Couldn't search thread messages.".into(), Tone::Wrong)),
+                    _ if !is_empty.get() => None,
+                    _ if palette.text.with(|text| text.trim_start().starts_with('>')) => {
+                        quiet("No matching actions.")
+                    }
+                    _ if palette.text.with(|text| text.trim().is_empty()) => {
+                        quiet("There are no projects yet.")
+                    }
+                    _ => quiet("No matching commands, projects, or threads."),
+                },
+            }
+        })
+    };
+    let note = Memo::new(move |_| note());
+    view! {
+        <div role="status">
+            {move || note.get().map(|(text, tone)| view! {
+                <p class="palette-note" class:wrong=tone == Tone::Wrong class:alone=move || is_empty.get()>
+                    {(tone == Tone::Busy).then(|| view! { <Spinner/> })}
+                    {text}
+                </p>
+            })}
+        </div>
+    }
+}
+
+fn busy_label(goal: &Goal) -> &'static str {
+    match goal {
+        Goal::Add => "Adding the project",
+        Goal::Create { .. } => "Creating the project",
+        Goal::Clone { .. } => "Cloning",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Quiet,
+    Busy,
+    Wrong,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digits_count_from_the_first() {
+        assert_eq!(digit("Digit1"), Some(0));
+        assert_eq!(digit("Digit9"), Some(8));
+        assert_eq!(digit("Digit0"), None);
+        assert_eq!(digit("KeyA"), None);
+        assert_eq!(digit(""), None);
+    }
+}

@@ -30,7 +30,7 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 |---|---|
 | `app.rs` | `App`, everything a component can reach, and the root component |
 | `net/` | The WebSocket, calls, reconnection. `net/http.rs`: session, pairing, uploads |
-| `state/` | `shell` (projects, threads, agents, settings…), `thread` and `open` (conversations), `terminals`, `git` (running operations), `sidebar` (grouping, page title), `review` |
+| `state/` | `shell` (projects, threads, agents, settings…), `thread` and `open` (conversations), `terminals`, `git` (running operations), `sidebar` (sections, order, status labels, page title), `review` |
 | `prefs/` | Preferences of this device. `look.rs` puts them on the page, `storage.rs` is the browser's storage |
 | `router.rs` | Addresses, history, links |
 | `commands/` | `catalog` of commands with their default shortcuts, `rules` in force, `when` conditions |
@@ -39,11 +39,13 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 | `ui/` | Buttons, fields, menus, pickers, dialogs, toasts, tooltips, icons |
 | `panel/` | The right panel: tabs, and `diff/`, `files/`, `git/`, `terminal/` |
 | `thread/`, `composer/`, `new_thread.rs` | The conversation, the message field, the form of a new thread |
-| `sidebar/`, `thread_actions.rs` | The sidebar, and what can be done to a thread |
-| `palette.rs`, `fuzzy.rs` | Command palette, matching and ranking |
+| `sidebar/` | `list` and `row` (cards and shelves), `folder` (folder mode), `filter`, `search`, `drafts`, `snooze`, `drag`, `undo`, `state` |
+| `thread_actions.rs` | What can be done to threads: changes that show at once, menus, commands |
+| `palette/` | The command palette: `items` (what is listed), `score` (in which order), `add_project` (folder, new, clone), `cursor` (the highlighted row, shared with other lists) |
+| `fuzzy.rs` | Matching and ranking for the other searches |
 | `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs` | The other pages |
 | `clock.rs` | `Ago`, `Timestamp`, `Elapsed`, durations and dates |
-| `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, banner, pairing |
+| `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, lost connection, pairing |
 | `demo/` | The made-up server |
 
 ## From one area to another

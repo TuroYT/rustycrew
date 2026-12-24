@@ -2,28 +2,37 @@
 
 use crate::app::use_app;
 use crate::net::Connection;
-use crate::ui::{Button, Glyph, Icon, Kind};
+use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
 use rustycrew_proto::{Millis, PRODUCT};
 use std::time::Duration;
 
+/// What is wrong, and what is done about it.
+type Trouble = (String, Option<String>);
+
 /// `None` when all is well.
-fn describe(connection: &Connection, now: Millis) -> Option<String> {
-    Some(match connection {
-        Connection::Live | Connection::Unpaired => return None,
-        Connection::Connecting => "Connecting to the server".into(),
-        Connection::Retrying => "Connecting again".into(),
+fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
+    let reconnecting = |next: String| Some(("The server is reconnecting".to_owned(), Some(next)));
+    match connection {
+        Connection::Live | Connection::Unpaired => None,
+        Connection::Connecting => Some(("Connecting to the server".into(), None)),
+        Connection::Retrying => reconnecting("Trying again".into()),
         Connection::Waiting { retry_at } => match (retry_at - now).max(0) / 1000 {
-            0 => "Connection lost. Trying again".into(),
-            seconds => format!("Connection lost. Trying again in {seconds} s"),
+            0 => reconnecting("Trying again".into()),
+            seconds => reconnecting(format!("Trying again in {seconds} s")),
         },
-        Connection::Offline => "This device has no network".into(),
-        Connection::Incompatible { .. } => format!("This page and {PRODUCT} do not match"),
-    })
+        Connection::Offline => Some((
+            "This device is offline".into(),
+            Some("The conversation goes on once the network is back.".into()),
+        )),
+        Connection::Incompatible { .. } => {
+            Some((format!("This page and {PRODUCT} do not match"), None))
+        }
+    }
 }
 
 /// The state of the connection in words, counting down to the next attempt.
-fn status_line() -> Memo<Option<String>> {
+fn trouble() -> Memo<Option<Trouble>> {
     let status = use_app().net.status;
     let now = RwSignal::new(crate::clock::now());
     Effect::new(move || {
@@ -39,12 +48,13 @@ fn status_line() -> Memo<Option<String>> {
     Memo::new(move |_| status.with(|status| describe(status, now.get())))
 }
 
-/// Over the conversation while the connection is down. What is on screen stays readable.
+/// Over the conversation while the connection is down. It floats, so that nothing moves, and
+/// what is on screen stays readable.
 #[component]
 pub fn Banner() -> impl IntoView {
     let app = use_app();
-    let line = status_line();
-    // Short cuts, such as a server restart, are not worth a jump of the page.
+    let trouble = trouble();
+    // Short cuts, such as a server restart, are not worth a word.
     let shown = RwSignal::new(false);
     Effect::new(move || {
         let down = app.net.status.with(|status| *status != Connection::Live);
@@ -57,14 +67,35 @@ pub fn Banner() -> impl IntoView {
             on_cleanup(move || timer.clear());
         }
     });
+    let title = move || trouble.get().map(|(title, _)| title);
+    let next = move || trouble.get().and_then(|(_, next)| next);
     view! {
         <Show when=move || shown.get()>
-            <div class="banner" role="status">
+            <div class="banner">
                 <Glyph icon=Icon::Unplug/>
-                <span>{line}</span>
-                <Button kind=Kind::Ghost on:click=move |_| app.net.wake()>"Try now"</Button>
+                // Only the title is read out: the count changes every second.
+                <strong role="status">{title}</strong>
+                <span class="muted tabular truncate">{next}</span>
+                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| app.net.wake()>"Retry now"</Button>
             </div>
         </Show>
+    }
+}
+
+/// A page of its own, for what comes before the app.
+#[component]
+pub fn Standalone(#[prop(into)] title: Signal<String>, children: Children) -> impl IntoView {
+    view! {
+        <main class="standalone">
+            <section class="standalone-card dialog-glass">
+                <div class="standalone-brand">
+                    <img src="/icon.svg" alt="" width="20" height="20"/>
+                    <span>{PRODUCT}</span>
+                </div>
+                <h1>{title}</h1>
+                {children()}
+            </section>
+        </main>
     }
 }
 
@@ -72,33 +103,55 @@ pub fn Banner() -> impl IntoView {
 #[component]
 pub fn Splash() -> impl IntoView {
     let app = use_app();
-    let line = status_line();
-    let state = Memo::new(move |_| match app.net.status.get() {
-        Connection::Incompatible { .. } => 2,
-        Connection::Connecting => 0,
-        _ => 1,
-    });
-    view! {
-        <main class="splash">
-            <h1>{move || line.get().unwrap_or_else(|| "Connecting to the server".into())}</h1>
-            {move || match state.get() {
-                0 => ().into_any(),
-                1 => view! {
-                    <p>
-                        {format!("{PRODUCT} does not answer at this address. Start it on the computer that runs your agents:")}
-                    </p>
-                    <pre class="command">"rustycrew"</pre>
-                    <Button kind=Kind::Primary on:click=move |_| app.net.wake()>"Try now"</Button>
-                }.into_any(),
-                _ => view! {
-                    <p>"One of them was updated. Reload the page to get the version that matches."</p>
-                    <Button kind=Kind::Primary on:click=|_| {
-                        let _ = location().reload();
-                    }>"Reload the page"</Button>
-                }.into_any(),
-            }}
-        </main>
+    let trouble = trouble();
+    // An answer usually comes before anyone could read a page about it.
+    let late = RwSignal::new(false);
+    if let Ok(timer) = set_timeout_with_handle(move || late.set(true), Duration::from_millis(400)) {
+        on_cleanup(move || timer.clear());
     }
+    let state = Memo::new(move |_| match app.net.status.get() {
+        Connection::Incompatible { .. } => Some(false),
+        Connection::Connecting => None,
+        _ => Some(true),
+    });
+    let next = move || trouble.get().and_then(|(_, next)| next);
+    let body = move || {
+        match state.get() {
+        None if !late.get() => ().into_any(),
+        None => view! {
+            <main class="standalone" role="status">
+                <span class="standalone-wait"><Spinner/>"Connecting to the server"</span>
+            </main>
+        }
+        .into_any(),
+        Some(true) => view! {
+            <Standalone title=format!("{PRODUCT} does not answer")>
+                <p class="muted">"Start it on the computer that runs your agents. This page goes on by itself."</p>
+                <pre class="command">"rustycrew"</pre>
+                <div class="standalone-actions">
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Retry now"</Button>
+                    <span class="muted tabular">{next}</span>
+                </div>
+            </Standalone>
+        }
+        .into_any(),
+        Some(false) => view! {
+            <Standalone title=format!("This page and {PRODUCT} do not match")>
+                <p class="muted">"One of them was updated. Reload the page to get the version that matches."</p>
+                <div class="standalone-actions">
+                    <Button
+                        kind=Kind::Primary size=Size::Sm
+                        on:click=|_| {
+                            let _ = location().reload();
+                        }
+                    >"Reload the page"</Button>
+                </div>
+            </Standalone>
+        }
+        .into_any(),
+    }
+    };
+    body
 }
 
 #[cfg(test)]
@@ -108,10 +161,11 @@ mod tests {
     #[test]
     fn the_countdown_never_goes_below_zero() {
         let waiting = Connection::Waiting { retry_at: 5_000 };
-        let at = |now| describe(&waiting, now).unwrap();
-        assert_eq!(at(1_500), "Connection lost. Trying again in 3 s");
-        assert_eq!(at(4_500), "Connection lost. Trying again");
-        assert_eq!(at(60_000), "Connection lost. Trying again");
+        let at = |now| describe(&waiting, now).unwrap().1.unwrap();
+        assert_eq!(at(1_500), "Trying again in 3 s");
+        assert_eq!(at(4_000), "Trying again in 1 s");
+        assert_eq!(at(4_001), "Trying again");
+        assert_eq!(at(60_000), "Trying again");
         assert_eq!(describe(&Connection::Live, 0), None);
     }
 }

@@ -1,198 +1,117 @@
 //! The list of threads, and the way to everything else.
 
-pub mod add_project;
-mod folders;
+mod details;
+mod drafts;
+mod drag;
+mod filter;
+mod folder;
 mod footer;
-mod project;
+pub mod icon;
+mod jumps;
+mod list;
+mod motion;
 pub mod project_actions;
 mod rename;
 mod row;
+pub mod search;
+pub mod snooze;
+pub mod state;
+pub mod status;
+mod undo;
 
-use crate::app::use_app;
-use crate::ui::{Button, Glyph, Icon, IconButton, Overlay};
-use leptos::html;
+pub use folder::toggle_pinned as toggle_project_pinned;
+pub use state::SidebarState;
+pub use undo::Done;
+
+use crate::app::{App, use_app};
+use crate::router::Route;
+use crate::ui::{Glyph, Icon, Kind, Overlay, Size, button_classes};
 use leptos::prelude::*;
-use project::ProjectSection;
-use row::ThreadRow;
-use rustycrew_proto::{PRODUCT, ThreadId};
-use wasm_bindgen::JsCast;
+use rustycrew_proto::{PRODUCT, ProjectId};
+use search::{RecentSearches, Results, Search, SearchField};
+
+/// Begins a thread: in the only project the sidebar lists, else in the one the user picks.
+pub fn new_thread(app: App) {
+    let only = untrack(|| {
+        let filter = app.sidebar.filter.get();
+        app.shell.projects.with(|projects| {
+            let mut listed = projects
+                .iter()
+                .filter(|project| filter.is_empty() || filter.contains(&project.id));
+            match (listed.next(), listed.next()) {
+                (Some(one), None) => Ok(Some(one.id.clone())),
+                (None, _) => Ok(None),
+                _ => Err(()),
+            }
+        })
+    });
+    match only {
+        Ok(project) => app.router.go(Route::New { project }),
+        Err(()) => app.ui.show(Overlay::NewThread),
+    }
+}
+
+/// Begins a thread in the project on screen, or the last one used.
+pub fn new_thread_here(app: App) {
+    let project: Option<ProjectId> = untrack(|| app.current_project())
+        .or_else(|| app.prefs.with_untracked(|prefs| prefs.last_project.clone()));
+    app.router.go(Route::New { project });
+}
 
 #[component]
 pub fn Sidebar() -> impl IntoView {
     let app = use_app();
-    let list = NodeRef::<html::Nav>::new();
-    let search = NodeRef::<html::Input>::new();
-    let filtering = Memo::new(move |_| app.filter.with(|filter| !filter.trim().is_empty()));
-    let needs_you = Memo::new(move |_| app.groups.with(|groups| groups.needs_you.clone()));
-    let pinned = Memo::new(move |_| app.groups.with(|groups| groups.pinned.clone()));
-    let projects = Memo::new(move |_| {
-        app.groups.with(|groups| {
-            groups
-                .projects
-                .iter()
-                .map(|p| p.id.clone())
-                .collect::<Vec<_>>()
-        })
-    });
-    let has_projects = Memo::new(move |_| app.shell.projects.with(|list| !list.is_empty()));
-    let nothing_found = move || {
-        filtering.get()
-            && needs_you.with(Vec::is_empty)
-            && pinned.with(Vec::is_empty)
-            && projects.with(Vec::is_empty)
+    let search = Search::new(app);
+    app.commands.on("sidebar.filter", move || search.focus());
+    jumps::follow(app);
+    crate::layout::on_escape(
+        move || app.sidebar.selected.with(|selected| !selected.is_empty()),
+        move || app.sidebar.clear_selection(),
+    );
+    let no_project = Memo::new(move |_| app.shell.projects.with(Vec::is_empty));
+    let tip = move || {
+        let keys = |id| {
+            let keys = app.commands.shortcut(id);
+            keys.map(|keys| format!(" ({keys})")).unwrap_or_default()
+        };
+        let (new, here) = (keys("thread.new"), keys("thread.new_here"));
+        format!("New thread{new}\nIn the current project: Shift+click{here}")
     };
-
-    app.commands.on("sidebar.filter", move || {
-        app.prefs.update(|prefs| prefs.sidebar_open = true);
-        app.ui.nav_open.set(true);
-        request_animation_frame(move || {
-            if let Some(input) = search.get_untracked() {
-                let _ = input.focus();
-                input.select();
-            }
-        });
-    });
-
     view! {
-        <aside class="sidebar" aria-label="Threads">
+        <div class="sidebar" class:selecting=move || app.sidebar.selected.with(|s| !s.is_empty())>
             <header class="sidebar-top">
-                <a class="wordmark" href="/" on:click=move |_| app.ui.nav_open.set(false)>{PRODUCT}</a>
-                <IconButton
-                    icon=Icon::Search label="Search everything" command="palette.open"
-                    on:click=move |_| app.ui.show(Overlay::Palette)
-                />
+                <a class="brand" href=move || app.router.href(Route::New { project: None })>
+                    <img src="/icon.svg" alt="" width="16" height="16"/>
+                    <span>{PRODUCT}</span>
+                </a>
             </header>
             <div class="sidebar-tools">
-                <input
-                    type="search" class="input" placeholder="Filter threads" aria-label="Filter threads"
-                    autocomplete="off" spellcheck="false"
-                    node_ref=search
-                    bind:value=app.filter
-                    on:keydown=move |event| match event.key().as_str() {
-                        "ArrowDown" => {
-                            event.prevent_default();
-                            focus_row(list, Step::First);
-                        }
-                        "Escape" => app.filter.set(String::new()),
-                        _ => {}
-                    }
-                />
+                <SearchField search/>
+                <filter::FilterButton/>
                 <Show when=move || app.shell.full_access()>
-                    <IconButton
-                        icon=Icon::Plus label="New thread" command="thread.new"
-                        on:click=move |_| { app.commands.run("thread.new"); }
-                    />
-                </Show>
-            </div>
-            <nav class="threads" node_ref=list on:keydown=move |event| on_list_key(list, &event)>
-                <Section title="Needs you" class="section-needs-you" threads=needs_you/>
-                <Section title="Pinned" class="" threads=pinned/>
-                <For each=move || projects.get() key=Clone::clone let:id>
-                    <ProjectSection id filtering/>
-                </For>
-                <Show when=nothing_found>
-                    <div class="sidebar-empty">
-                        <p>"No thread matches"</p>
-                        <Button on:click=move |_| app.filter.set(String::new())>"Clear the filter"</Button>
-                    </div>
-                </Show>
-                <Show when=move || !has_projects.get() && !filtering.get()>
-                    <div class="sidebar-empty">
-                        <p>"A project is a folder on the server where agents work."</p>
-                    </div>
-                </Show>
-                <Show when=move || app.shell.full_access() && !filtering.get()>
                     <button
-                        type="button" class="row-link row-add" data-row=""
-                        on:click=move |_| app.ui.show(Overlay::AddProject)
+                        type="button" class=format!("{} button-icon", button_classes(Kind::Ghost, Size::Sm))
+                        aria-label="New thread" data-tip=tip disabled=no_project
+                        on:click=move |event| {
+                            if event.shift_key() {
+                                new_thread_here(app);
+                            } else {
+                                new_thread(app);
+                            }
+                        }
                     >
-                        <Glyph icon=Icon::Plus/>
-                        <span>"Add a project"</span>
+                        <Glyph icon=Icon::SquarePen/>
                     </button>
                 </Show>
-            </nav>
+            </div>
+            <filter::ScopeChip/>
+            <RecentSearches search/>
+            {move || if search.on.get() {
+                view! { <Results search/> }.into_any()
+            } else {
+                view! { <list::List/> }.into_any()
+            }}
             <footer::Footer/>
-        </aside>
-    }
-}
-
-/// Threads gathered from every project. Hidden when there are none.
-#[component]
-fn Section(
-    title: &'static str,
-    class: &'static str,
-    threads: Memo<Vec<ThreadId>>,
-) -> impl IntoView {
-    view! {
-        <Show when=move || threads.with(|threads| !threads.is_empty())>
-            <section class=format!("section {class}") aria-label=title>
-                <h2 class="section-title">{title}</h2>
-                <For each=move || threads.get() key=Clone::clone let:id>
-                    <ThreadRow id show_project=true/>
-                </For>
-            </section>
-        </Show>
-    }
-}
-
-/// A project heading or fold: the row above a thread that Left goes to.
-const HEADINGS: &str = "[data-row][aria-expanded]";
-
-enum Step {
-    First,
-    Last,
-    By(isize),
-    /// Up to the closest heading.
-    Heading,
-}
-
-fn on_list_key(list: NodeRef<html::Nav>, event: &web_sys::KeyboardEvent) {
-    let Some(row) = event
-        .target()
-        .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
-    else {
-        return;
-    };
-    // Not from the name being edited, nor from the buttons beside a row.
-    if !row.has_attribute("data-row") || event.ctrl_key() || event.alt_key() || event.meta_key() {
-        return;
-    }
-    let expanded = row.get_attribute("aria-expanded");
-    match (event.key().as_str(), expanded.as_deref()) {
-        ("ArrowDown", _) => focus_row(list, Step::By(1)),
-        ("ArrowUp", _) => focus_row(list, Step::By(-1)),
-        ("Home", _) => focus_row(list, Step::First),
-        ("End", _) => focus_row(list, Step::Last),
-        ("ArrowRight", Some("false")) | ("ArrowLeft", Some("true")) => row.click(),
-        ("ArrowRight", Some(_)) => focus_row(list, Step::By(1)),
-        ("ArrowLeft", _) => focus_row(list, Step::Heading),
-        _ => return,
-    }
-    event.prevent_default();
-}
-
-fn focus_row(list: NodeRef<html::Nav>, step: Step) {
-    let Some(found) = list
-        .get_untracked()
-        .and_then(|list| list.query_selector_all("[data-row]").ok())
-    else {
-        return;
-    };
-    let rows: Vec<web_sys::HtmlElement> = (0..found.length())
-        .filter_map(|at| found.item(at)?.dyn_into().ok())
-        .collect();
-    let focused = crate::ui::focused();
-    let at = rows.iter().position(|row| Some(row) == focused.as_ref());
-    let to = match (step, at) {
-        (Step::First, _) => Some(0),
-        (Step::Last, _) => rows.len().checked_sub(1),
-        (Step::By(step), Some(at)) => at.checked_add_signed(step),
-        (Step::Heading, Some(at)) => rows[..at]
-            .iter()
-            .rposition(|row| row.matches(HEADINGS).unwrap_or(false)),
-        (_, None) => None,
-    };
-    if let Some(row) = to.and_then(|to| rows.get(to)) {
-        let _ = row.focus();
+        </div>
     }
 }

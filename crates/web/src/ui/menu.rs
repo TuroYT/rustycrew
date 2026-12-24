@@ -18,6 +18,8 @@ pub enum MenuEntry {
     Item(Box<MenuItem>),
     /// Names the entries that follow.
     Heading(String),
+    /// A warning under the entries.
+    Note(String),
     Separator,
 }
 
@@ -98,6 +100,10 @@ impl MenuEntry {
 
     pub fn heading(label: impl Into<String>) -> Self {
         Self::Heading(label.into())
+    }
+
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note(text.into())
     }
 
     fn enabled(&self) -> bool {
@@ -599,6 +605,9 @@ fn Menu(
                 }
                 MenuEntry::Heading(label) => {
                     view! { <div class="menu-heading" role="presentation">{label}</div> }.into_any()
+                }
+                MenuEntry::Note(text) => {
+                    view! { <p class="menu-note" role="presentation">{text}</p> }.into_any()
                 }
                 MenuEntry::Item(item) => view! {
                     <Row

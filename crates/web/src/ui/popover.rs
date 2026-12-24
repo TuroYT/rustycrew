@@ -23,11 +23,46 @@ pub fn Popover(
     #[prop(optional)] side: Side,
     #[prop(optional)] align: Align,
     #[prop(optional, into)] disabled: Signal<bool>,
+    /// More classes for the panel, to give it another shape.
+    #[prop(optional)]
+    panel: &'static str,
+    /// Says more about the button on hover.
+    #[prop(optional, into)]
+    tip: MaybeProp<String>,
+    /// Set to true to open or close it from elsewhere, such as a shortcut.
+    #[prop(optional)]
+    opener: Option<RwSignal<bool>>,
+    /// Called when the panel opens and closes.
+    #[prop(optional, into)]
+    on_toggle: Option<Callback<bool>>,
     /// What the button shows.
     children: Children,
 ) -> impl IntoView {
     let button = NodeRef::<html::Button>::new();
     let open = RwSignal::new(None::<Anchor>);
+    let toggle = move || {
+        let anchor = button.get_untracked().map(|button| Anchor::of(&button));
+        open.update(|open| *open = if open.is_some() { None } else { anchor });
+    };
+    if let Some(opener) = opener {
+        Effect::new(move || {
+            if opener.get() {
+                opener.set(false);
+                toggle();
+            }
+        });
+    }
+    if let Some(on_toggle) = on_toggle {
+        let is_open = Memo::new(move |_| open.get().is_some());
+        Effect::new(move |before: Option<bool>| {
+            let now = is_open.get();
+            if before.unwrap_or_default() != now {
+                on_toggle.run(now);
+            }
+            now
+        });
+        on_cleanup(move || on_toggle.run(false));
+    }
     let content = StoredValue::new(content);
     let dismiss = Callback::new(move |()| open.set(None));
     let close = Callback::new(move |()| {
@@ -43,17 +78,15 @@ pub fn Popover(
             aria-label=label
             aria-haspopup="dialog"
             aria-expanded=move || if open.get().is_some() { "true" } else { "false" }
-            on:click=move |_| {
-                let anchor = button.get_untracked().map(|button| Anchor::of(&button));
-                open.update(|open| *open = if open.is_some() { None } else { anchor });
-            }
+            data-tip=move || tip.get()
+            on:click=move |_| toggle()
         >
             {children()}
         </button>
         {move || open.get().map(|anchor| {
             let opener = button.get_untracked().map(|button| button.unchecked_into());
             view! {
-                <Panel anchor place=(side, align) opener label on_dismiss=dismiss on_escape=close>
+                <Panel anchor place=(side, align) class=panel opener label on_dismiss=dismiss on_escape=close>
                     {content.with_value(|content| content(close))}
                 </Panel>
             }
@@ -65,6 +98,7 @@ pub fn Popover(
 fn Panel(
     anchor: Anchor,
     place: (Side, Align),
+    class: &'static str,
     opener: Option<web_sys::Element>,
     label: Signal<String>,
     on_dismiss: Callback<()>,
@@ -82,7 +116,7 @@ fn Panel(
     });
     view! {
         <div
-            class="layer popover dropdown-glass"
+            class=format!("layer popover dropdown-glass {class}")
             popover="manual"
             role="dialog"
             tabindex="-1"

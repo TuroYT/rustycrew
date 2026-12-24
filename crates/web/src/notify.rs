@@ -1,7 +1,8 @@
-//! System notifications while the page is hidden.
+//! Tells the user when a thread ends or needs them.
 
 use crate::app::App;
 use crate::router::Route;
+use crate::ui::Toast;
 use leptos::prelude::*;
 use rustycrew_proto::{Thread, ThreadId, ThreadStatus};
 use std::collections::HashMap;
@@ -9,19 +10,48 @@ use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
-/// What to say about a thread whose status changed, if anything.
-fn news(before: Option<ThreadStatus>, thread: &Thread) -> Option<&'static str> {
-    let now = thread.status;
-    if before? == now || thread.archived_at.is_some() {
-        return None;
+/// What a new status means for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum News {
+    Approval,
+    Question,
+    Failed,
+    Finished,
+}
+
+impl News {
+    /// What to say about a thread whose status changed, if anything.
+    fn of(before: Option<ThreadStatus>, thread: &Thread) -> Option<Self> {
+        let now = thread.status;
+        if before? == now || thread.archived_at.is_some() {
+            return None;
+        }
+        match now {
+            ThreadStatus::NeedsApproval => Some(Self::Approval),
+            ThreadStatus::NeedsAnswer => Some(Self::Question),
+            ThreadStatus::Failed => Some(Self::Failed),
+            // Stopping before it began is not worth an interruption.
+            ThreadStatus::Idle if before != Some(ThreadStatus::Starting) => Some(Self::Finished),
+            _ => None,
+        }
     }
-    match now {
-        ThreadStatus::NeedsApproval => Some("Wants your approval"),
-        ThreadStatus::NeedsAnswer => Some("Asks you a question"),
-        ThreadStatus::Failed => Some("Failed"),
-        // Stopping before it began is not worth an interruption.
-        ThreadStatus::Idle if before != Some(ThreadStatus::Starting) => Some("Finished"),
-        _ => None,
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::Approval => "Wants your approval",
+            Self::Question => "Asks you a question",
+            Self::Failed => "Failed",
+            Self::Finished => "Finished",
+        }
+    }
+
+    fn toast(self, title: &str) -> Toast {
+        let toast = match self {
+            Self::Approval | Self::Question => Toast::warning(title),
+            Self::Failed => Toast::error(title),
+            Self::Finished => Toast::success(title),
+        };
+        toast.text(self.text())
     }
 }
 
@@ -39,26 +69,40 @@ pub async fn ask_permission() -> bool {
     Notification::permission() == NotificationPermission::Granted
 }
 
-/// Watches every thread and notifies when the preference is on.
+/// Watches every thread. The system is told while the page is hidden, and a toast says it
+/// while the page shows another thread, each if the user wants it.
 pub fn follow(app: App) {
-    let enabled = app.prefs.memo(|prefs| prefs.notifications);
     Effect::new(move |before: Option<HashMap<ThreadId, ThreadStatus>>| {
         let threads = app.shell.threads.get();
         let mut now = HashMap::with_capacity(threads.len());
         for (id, thread) in threads {
             thread.with(|thread| {
                 let before = before.as_ref().and_then(|before| before.get(&id).copied());
-                if let Some(news) = news(before, thread)
-                    && enabled.get_untracked()
-                    && document().hidden()
-                {
-                    show(app, thread, news);
+                if let Some(news) = News::of(before, thread) {
+                    tell(app, thread, news);
                 }
                 now.insert(id.clone(), thread.status);
             });
         }
         now
     });
+}
+
+fn tell(app: App, thread: &Thread, news: News) {
+    let (system, only_waiting, in_app) = app
+        .prefs
+        .with_untracked(|p| (p.notifications, p.notify_only_waiting, p.notify_in_app));
+    if document().hidden() {
+        if system && !(only_waiting && news == News::Finished) {
+            show(app, thread, news.text());
+        }
+    } else if in_app && app.router.thread_untracked().as_ref() != Some(&thread.id) {
+        let id = thread.id.clone();
+        let open = move || app.router.go(Route::Thread(id.clone()));
+        app.ui
+            .toasts
+            .show(news.toast(&thread.title).action("Open", open));
+    }
 }
 
 fn show(app: App, thread: &Thread, body: &str) {
@@ -92,17 +136,17 @@ mod tests {
         for (before, now, expected) in [
             (None, NeedsApproval, None),
             (Some(Running), Running, None),
-            (Some(Running), NeedsApproval, Some("Wants your approval")),
-            (Some(Running), NeedsAnswer, Some("Asks you a question")),
+            (Some(Running), NeedsApproval, Some(News::Approval)),
+            (Some(Running), NeedsAnswer, Some(News::Question)),
             (Some(NeedsAnswer), Running, None),
-            (Some(Running), Idle, Some("Finished")),
+            (Some(Running), Idle, Some(News::Finished)),
             (Some(Starting), Idle, None),
-            (Some(Running), Failed, Some("Failed")),
+            (Some(Running), Failed, Some(News::Failed)),
         ] {
             t.status = now;
-            assert_eq!(news(before, &t), expected, "{before:?} to {now:?}");
+            assert_eq!(News::of(before, &t), expected, "{before:?} to {now:?}");
         }
         t.archived_at = Some(1);
-        assert_eq!(news(Some(Running), &t), None);
+        assert_eq!(News::of(Some(Running), &t), None);
     }
 }
