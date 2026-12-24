@@ -12,6 +12,7 @@ use super::button::{Button, Kind};
 use super::dialog::AlertDialog;
 use crate::app::use_app;
 use leptos::prelude::*;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct Question {
@@ -30,12 +31,13 @@ impl Question {
 }
 
 /// One way to go ahead. Cancelling is always offered besides.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Choice {
     /// Says what happens: `Delete thread and worktree`.
     label: String,
     kind: Kind,
-    run: Callback<()>,
+    /// Not a `Callback`: the menu that asks is often gone before the answer.
+    run: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Choice {
@@ -43,7 +45,7 @@ impl Choice {
         Self {
             label: label.into(),
             kind,
-            run: Callback::new(move |()| run()),
+            run: Arc::new(run),
         }
     }
     pub fn primary(label: impl Into<String>, run: impl Fn() + Send + Sync + 'static) -> Self {
@@ -55,9 +57,13 @@ impl Choice {
     pub fn danger(label: impl Into<String>, run: impl Fn() + Send + Sync + 'static) -> Self {
         Self::new(Kind::Destructive, label, run)
     }
+    /// Destroys something too, beside a milder choice that is the usual one.
+    pub fn quiet_danger(label: impl Into<String>, run: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::new(Kind::DestructiveOutline, label, run)
+    }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Asked {
     question: Question,
     choices: Vec<Choice>,
@@ -82,7 +88,7 @@ pub fn QuestionHost() -> impl IntoView {
                     .map(|choice| {
                         let run = move |_| {
                             close();
-                            choice.run.run(());
+                            (choice.run)();
                         };
                         view! { <Button kind=choice.kind on:click=run>{choice.label}</Button> }
                     })

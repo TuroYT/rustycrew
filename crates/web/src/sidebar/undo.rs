@@ -39,11 +39,11 @@ fn summary(done: Done, count: usize) -> String {
     }
 }
 
-#[derive(Clone, Copy)]
 struct Step {
     done: Done,
     count: usize,
-    undo: Callback<()>,
+    /// Not a `Callback`: the row that made the change is often gone by then.
+    undo: Box<dyn Fn() + Send + Sync>,
 }
 
 /// The last changes, newest last. All of them expire together, after the last one.
@@ -62,7 +62,7 @@ impl Undo {
     }
 
     pub fn offer(&self, done: Done, count: usize, undo: impl Fn() + Send + Sync + 'static) {
-        let undo = Callback::new(move |()| undo());
+        let undo = Box::new(undo);
         self.steps
             .update(|steps| steps.push(Step { done, count, undo }));
         self.restart();
@@ -88,7 +88,7 @@ impl Undo {
             return false;
         };
         self.restart();
-        step.undo.run(());
+        (step.undo)();
         true
     }
 }

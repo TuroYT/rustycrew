@@ -14,6 +14,7 @@ use crate::app::use_app;
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::ThreadId;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +27,10 @@ pub enum Tone {
     Loading,
 }
 
-#[derive(Clone, Debug)]
+/// Not a `Callback`: the screen that shows a message is often gone before its button is pressed.
+type Action = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone)]
 pub struct Toast {
     id: u64,
     /// Changes when another toast takes its place.
@@ -35,7 +39,7 @@ pub struct Toast {
     title: String,
     text: Option<String>,
     details: Option<String>,
-    actions: Vec<(String, Callback<()>)>,
+    actions: Vec<(String, Action)>,
     /// Only shown while this thread is open.
     thread: Option<ThreadId>,
     stays: bool,
@@ -88,8 +92,7 @@ impl Toast {
         label: impl Into<String>,
         run: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        let run = Callback::new(move |()| run());
-        self.actions.push((label.into(), run));
+        self.actions.push((label.into(), Arc::new(run)));
         self
     }
     /// Shown only while this thread is on screen.
@@ -447,7 +450,7 @@ fn Card(
                     {actions.into_iter().map(|(label, run)| view! {
                         <Button kind=Kind::Outline size=Size::Xs on:click=move |_| {
                             toasts.dismiss(id);
-                            run.run(());
+                            run();
                         }>{label}</Button>
                     }).collect_view()}
                     {long.then(|| view! {
