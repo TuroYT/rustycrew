@@ -34,7 +34,7 @@ pub mod strip;
 pub mod text;
 pub mod upload;
 
-pub use branches::FromRemote;
+pub use branches::{BranchButton, FromRemote};
 pub use desk::After;
 pub use dock::{arrive_focused, remember_place};
 
@@ -372,7 +372,7 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
         stopper: Stopper::new(busy.into(), stop),
         on_resume: resume,
         context: Signal::derive(move || {
-            thread.with(|thread| thread.as_ref().and_then(|thread| thread.context.clone()))
+            thread.with(|thread| thread.as_ref().and_then(|thread| thread.context))
         }),
     };
 

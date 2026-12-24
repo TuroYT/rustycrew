@@ -6,6 +6,14 @@
 .crumb-source {
   max-width: 40%;
 }
+/* The path of a file in the panel is a list of the same kind, and scrolls. */
+.topbar .crumbs {
+  overflow: visible;
+}
+.topbar .crumbs > ol {
+  width: auto;
+  font-size: inherit;
+}
 .crumbs li:last-child {
   min-width: 2.5rem;
 }
@@ -116,6 +124,10 @@
 .timeline-column {
   display: flow-root;
   padding-top: 1.5rem;
+}
+/* Its scroll bar has room on both sides, which the message field does not. */
+.main.details-beside .timeline-column {
+  --details-room: calc(var(--details-width) + var(--floating-inset) + 2rem - 6px);
 }
 .timeline-foot {
   height: calc(var(--foot-height, 0px) + 0.75rem);
@@ -610,6 +622,8 @@ button.remark-place:hover {
   }
 }
 .turn-files {
+  order: -1;
+  margin-inline-start: -0.375rem;
   --icon: 0.75rem;
   display: flex;
   align-items: center;

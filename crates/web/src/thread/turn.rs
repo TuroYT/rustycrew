@@ -61,12 +61,16 @@ pub fn TurnHead(head: ArcRwSignal<Head>) -> impl IntoView {
         let usage = chat.turn(&head.with(|head| head.turn.clone()))?.usage?;
         (usage.total() > 0).then(|| cost(&usage))
     });
+    let rows = RwSignal::from(chat.state().rows);
+    // Until the row that tells the steps is there.
     let preparing = Memo::new(move |_| {
-        chat.thread.with(|thread| {
+        let is_setting_up = chat.thread.with(|thread| {
             thread
                 .as_ref()
                 .is_some_and(|t| t.reason == Some(StatusReason::SettingUp))
-        })
+        });
+        let is_setup = |body: &ItemBody| matches!(body, ItemBody::Setup { .. }) && body.is_open();
+        is_setting_up && !rows.with(|rows| rows.iter().any(|row| row.body.with_untracked(is_setup)))
     });
     let toggle = move |_| {
         let (key, open) = head.with_untracked(|head| (head.key.clone(), head.open));
@@ -499,11 +503,19 @@ mod tests {
     }
 
     fn failed(class: Option<FailureClass>, retry_at: Option<Millis>, error: &str) -> Turn {
-        let mut turn = crate::demo::views::turn("a", &"t".into(), 1, 0);
-        turn.status = TurnStatus::Failed;
-        turn.error = Some(error.to_owned());
-        turn.failure = class.map(|class| TurnFailure { class, retry_at });
-        turn
+        Turn {
+            id: "a".into(),
+            thread_id: "t".into(),
+            ordinal: 1,
+            status: TurnStatus::Failed,
+            error: Some(error.to_owned()),
+            failure: class.map(|class| TurnFailure { class, retry_at }),
+            config: Settings::default().default_config,
+            started_at: 0,
+            ended_at: None,
+            usage: None,
+            checkpoint: Checkpoint::Pending,
+        }
     }
 
     #[test]
