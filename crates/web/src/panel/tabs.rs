@@ -216,6 +216,8 @@ struct Strip {
     range: RwSignal<Option<(ThreadId, String, String)>>,
     selected: Memo<Vec<String>>,
     press: RwSignal<Option<Press>>,
+    /// Not every tab has room.
+    overflows: RwSignal<bool>,
 }
 
 /// The tabs from one to the other, both included, whichever comes first.
@@ -387,6 +389,7 @@ pub fn TabStrip() -> impl IntoView {
         range,
         selected,
         press: RwSignal::new(None),
+        overflows: RwSignal::new(false),
     };
     let adding = RwSignal::new(false);
     app.commands.on("panel.new", move || adding.set(true));
@@ -401,7 +404,7 @@ pub fn TabStrip() -> impl IntoView {
             .with(|press| press.as_ref().is_some_and(|press| press.drag.is_some()))
     };
     view! {
-        <Scroller>
+        <Scroller overflows=strip.overflows>
             <div
                 class="panel-tab-list" class:dragging=dragging node_ref=strip.list
                 role="tablist" aria-label="Panel tabs"
@@ -456,13 +459,12 @@ fn sideways(event: &web_sys::WheelEvent, width: f64) -> Option<f64> {
 /// A row that scrolls sideways without a bar. Its ends fade and arrows show while there
 /// is more.
 #[component]
-fn Scroller(children: Children) -> impl IntoView {
+fn Scroller(overflows: RwSignal<bool>, children: Children) -> impl IntoView {
     let outer = NodeRef::<html::Div>::new();
     let node = NodeRef::<html::Div>::new();
     let inner = NodeRef::<html::Div>::new();
     // Whether there is more to the left and to the right.
     let more = RwSignal::new((false, false));
-    let overflows = RwSignal::new(false);
     let look = move || {
         let Some(Some(node)) = node.try_get_untracked() else {
             return;
@@ -584,8 +586,10 @@ fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
     };
     let node = NodeRef::<html::Div>::new();
     Effect::new(move || {
+        // The arrows take their room when the strip begins to overflow.
+        strip.overflows.track();
         if let Some(node) = node.get().filter(|_| chosen()) {
-            crate::ui::scroll_to(&node);
+            request_animation_frame(move || crate::ui::scroll_to(&node));
         }
     });
     let shut = move || close(app, vec![id.get_value()]);

@@ -110,6 +110,8 @@ fn line(check: PrCheck) -> impl IntoView {
         view! { <span role="img" aria-label=words><Glyph icon/></span> }.into_any()
     };
     let took = match (check.duration_ms(), check.started_at) {
+        // One that never ran.
+        (Some(0), _) => None,
         (Some(took), _) => i64::try_from(took)
             .ok()
             .map(|took| duration(took).into_any()),

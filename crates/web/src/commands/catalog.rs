@@ -226,7 +226,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 1",
         &[
             ("mod+1", "!terminalFocus && !modelPickerOpen"),
-            ("alt+1", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+1",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -235,7 +238,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 2",
         &[
             ("mod+2", "!terminalFocus && !modelPickerOpen"),
-            ("alt+2", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+2",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -244,7 +250,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 3",
         &[
             ("mod+3", "!terminalFocus && !modelPickerOpen"),
-            ("alt+3", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+3",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -253,7 +262,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 4",
         &[
             ("mod+4", "!terminalFocus && !modelPickerOpen"),
-            ("alt+4", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+4",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -262,7 +274,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 5",
         &[
             ("mod+5", "!terminalFocus && !modelPickerOpen"),
-            ("alt+5", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+5",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -271,7 +286,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 6",
         &[
             ("mod+6", "!terminalFocus && !modelPickerOpen"),
-            ("alt+6", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+6",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -280,7 +298,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 7",
         &[
             ("mod+7", "!terminalFocus && !modelPickerOpen"),
-            ("alt+7", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+7",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -289,7 +310,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 8",
         &[
             ("mod+8", "!terminalFocus && !modelPickerOpen"),
-            ("alt+8", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+8",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -298,7 +322,10 @@ pub const CATALOG: &[Spec] = &[
         "Go to thread 9",
         &[
             ("mod+9", "!terminalFocus && !modelPickerOpen"),
-            ("alt+9", "!terminalFocus && !modelPickerOpen"),
+            (
+                "alt+9",
+                "!terminalFocus && !modelPickerOpen && !questionOpen",
+            ),
         ],
     ),
     spec(
@@ -320,7 +347,7 @@ pub const CATALOG: &[Spec] = &[
         "thread.find",
         "This thread",
         "Find in the conversation",
-        &[("mod+f", PAGE)],
+        &[("mod+f", "!terminalFocus && !findFocus")],
     ),
     spec(
         "thread.settle",

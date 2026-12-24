@@ -442,8 +442,18 @@
   padding-inline: 0.75rem;
   border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
+.checks li > span:first-child {
+  flex: none;
+  display: grid;
+}
 .checks li > .truncate {
   flex: 1;
+}
+.checks li > a {
+  color: var(--primary);
+}
+.checks li > a:hover {
+  text-decoration: underline;
 }
 .checks > .button {
   margin: 0.25rem 0.5rem;

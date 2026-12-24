@@ -268,7 +268,7 @@ impl Painter {
         let left = f64::from(cursor.col) * width;
         let wide = f64::from(cursor.width) * width;
         let line = ratio.round().max(1.0);
-        let colour = css(palette.text);
+        let colour = css(palette.cursor);
         self.fill(&colour);
         match cursor.shape {
             CursorShape::Block => {

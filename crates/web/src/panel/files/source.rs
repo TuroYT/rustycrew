@@ -359,7 +359,7 @@ pub fn SourceView(
         }
     };
     view! {
-        <div class="source-main" on:keydown=on_key>
+        <div class="source-main" data-keys="find" on:keydown=on_key>
             <Show when=move || find.open.get()>
                 <FindBar
                     label="Find in file" query=find.query asked=find.asked at=find.at

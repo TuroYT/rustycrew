@@ -166,7 +166,13 @@ fn is_mac() -> bool {
 
 /// The part of [`Context`] that the document tells: where the focus is.
 pub fn focus() -> Context {
-    let mut context = Context::default();
+    let mut context = Context {
+        question_open: matches!(
+            document().query_selector("[data-takes-digits]"),
+            Ok(Some(_))
+        ),
+        ..Context::default()
+    };
     let Some(element) = document().active_element() else {
         return context;
     };
@@ -177,6 +183,7 @@ pub fn focus() -> Context {
         .and_then(|zone| zone.get_attribute("data-keys"));
     let text = typed_text(&element);
     context.terminal_focus = zone.as_deref() == Some("terminal");
+    context.find_focus = zone.as_deref() == Some("find");
     context.composer_focus = zone.as_deref() == Some("composer") && text.is_some();
     context.composer_empty = text.as_ref().is_some_and(|text| text.trim().is_empty());
     context.composer_selection = context.composer_focus && has_selection(&element);

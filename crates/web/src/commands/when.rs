@@ -7,6 +7,8 @@ use std::fmt;
 pub struct Context {
     /// The focus is inside an element marked `data-keys="terminal"`.
     pub terminal_focus: bool,
+    /// The focus is inside an element marked `data-keys="find"`, which has a search of its own.
+    pub find_focus: bool,
     /// The terminal drawer shows.
     pub terminal_open: bool,
     /// The focus is in an element marked `data-keys="composer"`.
@@ -17,6 +19,8 @@ pub struct Context {
     /// The focus is in something one types in, the composer included.
     pub editable_focus: bool,
     pub model_picker_open: bool,
+    /// The options of a question show: Alt and a digit pick one.
+    pub question_open: bool,
     pub right_panel_open: bool,
     /// A thread shows, and no settings or usage over it.
     pub thread_open: bool,
@@ -42,12 +46,14 @@ impl Context {
 /// The names conditions may use, for the settings.
 pub const NAMES: &[&str] = &[
     "terminalFocus",
+    "findFocus",
     "terminalOpen",
     "composerFocus",
     "composerEmpty",
     "composerSelection",
     "editableFocus",
     "modelPickerOpen",
+    "questionOpen",
     "rightPanelOpen",
     "threadOpen",
     "draftThreadRoute",
@@ -63,12 +69,14 @@ impl Context {
     fn get(&self, name: &str) -> Option<bool> {
         Some(match name {
             "terminalFocus" => self.terminal_focus,
+            "findFocus" => self.find_focus,
             "terminalOpen" => self.terminal_open,
             "composerFocus" => self.composer_focus,
             "composerEmpty" => self.composer_empty,
             "composerSelection" => self.composer_selection,
             "editableFocus" => self.editable_focus,
             "modelPickerOpen" => self.model_picker_open,
+            "questionOpen" => self.question_open,
             "rightPanelOpen" => self.right_panel_open,
             "threadOpen" => self.thread_open,
             "draftThreadRoute" => self.draft_thread_route,

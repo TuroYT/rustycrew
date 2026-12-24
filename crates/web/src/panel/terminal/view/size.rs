@@ -36,6 +36,7 @@ impl View {
             let palette = &mut live.palette;
             palette.text = read("--terminal-foreground").unwrap_or(palette.text);
             palette.background = read("--terminal-background").unwrap_or(palette.background);
+            palette.cursor = read("--terminal-cursor").unwrap_or(palette.text);
             palette.selection = read("--terminal-selection").unwrap_or(palette.selection);
             let palette = palette.clone();
             live.emulator.set_colours(&palette);

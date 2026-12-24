@@ -394,7 +394,7 @@ fn GitChanges(thread_id: ThreadId) -> impl IntoView {
         )
     };
     view! {
-        <div class="diff" on:keydown=on_key>
+        <div class="diff" tabindex="-1" data-keys="find" on:keydown=on_key>
             <Toolbar changes/>
             {move || match wanted.get() {
                 Wanted::Diff(_) => view! { <Loaded changes/> }.into_any(),

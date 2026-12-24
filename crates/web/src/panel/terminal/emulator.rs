@@ -474,6 +474,7 @@ mod tests {
             named: [(180, 180, 180); 16],
             text: (230, 230, 230),
             background: (10, 10, 10),
+            cursor: (230, 230, 230),
             selection: (40, 60, 60),
         }
     }

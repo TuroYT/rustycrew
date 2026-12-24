@@ -309,11 +309,16 @@ pub fn MenuButton(
         }
     };
     if let Some(opener) = opener {
+        // What the entries hold has to outlive the effect, which runs again at once.
+        let owner = Owner::current();
         Effect::new(move || {
             if opener.get() {
                 opener.set(false);
                 refocus(button.get_untracked().as_deref());
-                show();
+                match &owner {
+                    Some(owner) => owner.with(show),
+                    None => show(),
+                }
             }
         });
     }

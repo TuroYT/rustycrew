@@ -1,6 +1,6 @@
 //! The bar that finds text in a terminal or in changes.
 
-use crate::ui::{Icon, IconButton, Size};
+use crate::ui::{Icon, IconButton, Size, focused, refocus};
 use leptos::html;
 use leptos::prelude::*;
 
@@ -43,6 +43,12 @@ pub fn FindBar(
     #[prop(into)] on_close: Callback<()>,
 ) -> impl IntoView {
     let field = NodeRef::<html::Input>::new();
+    let before = StoredValue::new_local(focused());
+    // The focus goes back first: a terminal takes it for itself as it closes the bar.
+    let close = move || {
+        before.with_value(|before| refocus(before.as_ref()));
+        on_close.run(());
+    };
     Effect::new(move || {
         asked.track();
         if let Some(field) = field.get() {
@@ -62,7 +68,7 @@ pub fn FindBar(
         });
         match event.key().as_str() {
             "Enter" if in_field => on_step.run(!event.shift_key()),
-            "Escape" => on_close.run(()),
+            "Escape" => close(),
             _ => return,
         }
         event.prevent_default();
@@ -90,7 +96,7 @@ pub fn FindBar(
             />
             <IconButton
                 icon=Icon::X label="Close find" size=Size::Xs
-                on:click=move |_| on_close.run(())
+                on:click=move |_| close()
             />
         </div>
     }

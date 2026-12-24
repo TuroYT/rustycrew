@@ -284,6 +284,7 @@ pub fn Terminal(
             named: [(128, 128, 128); 16],
             text: (128, 128, 128),
             background: (0, 0, 0),
+            cursor: (128, 128, 128),
             selection: (64, 64, 64),
         },
         fitting: None,

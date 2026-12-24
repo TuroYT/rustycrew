@@ -10,6 +10,7 @@ pub struct Palette {
     pub named: [Rgb; 16],
     pub text: Rgb,
     pub background: Rgb,
+    pub cursor: Rgb,
     pub selection: Rgb,
 }
 
@@ -154,6 +155,7 @@ mod tests {
             named,
             text: (230, 230, 230),
             background: (10, 10, 10),
+            cursor: (230, 230, 230),
             selection: (40, 60, 60),
         }
     }

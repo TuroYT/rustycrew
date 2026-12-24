@@ -127,7 +127,16 @@
   line-height: 1.5rem;
   text-align: start;
 }
+.panel-tab-title:focus-visible {
+  outline: none;
+}
+.panel-tab:has(> .panel-tab-title:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
 .panel-tab-title.preview {
+  /* Room for the lean of the last letter, which would be cut off. */
+  padding-inline-end: 0.125rem;
   font-style: italic;
 }
 

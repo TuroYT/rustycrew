@@ -1,5 +1,6 @@
 //! The terminals under the conversation, or under the form of a new thread.
 
+use super::titlebar::focus_is_lost;
 use crate::app::use_app;
 use crate::prefs::PrefsData;
 use crate::ui::{Axis, Splitter};
@@ -14,6 +15,18 @@ pub fn Drawer() -> impl IntoView {
     let open = app.prefs.memo(|p| p.drawer_open);
     let shown = Memo::new(move |_| {
         open.get() && app.shell.full_access() && app.current_project().is_some()
+    });
+    // The drawer had the focus and took it along.
+    Effect::new(move |before: Option<bool>| {
+        let shown = shown.get();
+        if before == Some(true) && !shown {
+            request_animation_frame(move || {
+                if focus_is_lost() {
+                    app.commands.run("composer.focus");
+                }
+            });
+        }
+        shown
     });
     // Open since the page loaded: it leaves the focus to the composer the first time.
     let was_open = StoredValue::new(open.get_untracked());

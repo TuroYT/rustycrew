@@ -343,17 +343,26 @@ impl Deck {
             self.arrange(|layout| layout.remove(&id));
             // The one that takes its place gets the keyboard.
             self.focus();
-            if let Home::Tab(tab) = self.home.get_value()
-                && self
-                    .layout
-                    .with_untracked(|layout| layout.groups.is_empty())
+            // Nothing is left to show.
+            if self
+                .layout
+                .with_untracked(|layout| layout.groups.is_empty())
             {
-                let tab = Surface::Terminal(tab).id();
-                self.app
-                    .panels
-                    .update_current(|panel| panel.close(std::slice::from_ref(&tab)));
+                self.leave();
             }
         });
+    }
+
+    fn leave(self) {
+        let app = self.app;
+        match self.home.get_value() {
+            Home::Drawer => app.prefs.update(|prefs| prefs.drawer_open = false),
+            Home::Tab(tab) => {
+                let tab = Surface::Terminal(tab).id();
+                app.panels
+                    .update_current(|panel| panel.close(std::slice::from_ref(&tab)));
+            }
+        }
     }
 
     fn restart(self, id: &TerminalId) {
@@ -383,7 +392,13 @@ pub fn TerminalDeck(
     let app = use_app();
     let deck = Deck::new(app, Home::Drawer);
     if takes_focus {
-        deck.focus();
+        let is_empty = deck.terminals.with_untracked(Vec::is_empty);
+        // One that is about to show was started elsewhere.
+        if is_empty && app.ui.terminal.with_untracked(Option::is_none) {
+            deck.open(None, Place::New);
+        } else {
+            deck.focus();
+        }
     }
     // Something asked to see one of them: a thread, the palette, a project.
     Effect::new(move || {
