@@ -33,6 +33,7 @@ pub fn project(id: &str, name: &str, position: i64) -> Project {
         default_branch: Some("main".into()),
         missing: false,
         position,
+        pinned: false,
         created_at: 0,
         default_config: None,
         default_workspace: None,
@@ -41,31 +42,40 @@ pub fn project(id: &str, name: &str, position: i64) -> Project {
 }
 
 pub fn thread(now: Millis, id: &str, project: &str, title: &str) -> Thread {
-    Thread {
-        id: id.into(),
-        project_id: project.into(),
-        title: title.into(),
-        config: config(),
-        workspace: Workspace {
-            kind: WorkspaceKind::Local,
-            path: format!("/home/ada/code/{project}"),
-            branch: Some("main".into()),
-            base_branch: None,
-        },
-        status: ThreadStatus::Idle,
-        origin: None,
-        pinned: false,
-        settled_at: None,
-        archived_at: None,
-        unread: false,
-        created_at: now - 3 * DAY,
-        last_activity_at: now,
-        queue_paused: false,
-        pull_request: None,
-        context: Some(ContextUsage {
-            used: 84_000,
-            window: Some(200_000),
-        }),
+    let workspace = Workspace {
+        kind: WorkspaceKind::Local,
+        path: format!("/home/ada/code/{project}"),
+        branch: Some("main".into()),
+        base_branch: None,
+    };
+    let created = now - 3 * DAY;
+    let mut thread = Thread::new(
+        id.into(),
+        project.into(),
+        title,
+        config(),
+        workspace,
+        created,
+    );
+    thread.last_activity_at = now;
+    thread.last_visited_at = Some(now);
+    thread.context = Some(ContextUsage {
+        used: 84_000,
+        window: Some(200_000),
+        auto_compact_at: Some(160_000),
+    });
+    thread
+}
+
+fn pull_request() -> PullRequest {
+    PullRequest {
+        number: 128,
+        url: "https://github.com/ada/ledger/pull/128".into(),
+        title: "Import CAMT.053 statements".into(),
+        state: PrState::Open,
+        checks: CheckState::Passing,
+        base: "main".into(),
+        head: "crew/review".into(),
     }
 }
 
@@ -119,16 +129,9 @@ fn threads(now: Millis) -> Vec<Thread> {
             "Import bank statements in CAMT.053",
             40 * MINUTE,
             |t| {
-                t.unread = true;
-                t.pull_request = Some(PullRequest {
-                    number: 128,
-                    url: "https://github.com/ada/ledger/pull/128".into(),
-                    title: "Import CAMT.053 statements".into(),
-                    state: PrState::Open,
-                    checks: CheckState::Passing,
-                    base: "main".into(),
-                    head: "crew/review".into(),
-                });
+                t.last_turn_ended_at = Some(t.last_activity_at);
+                t.last_visited_at = Some(t.last_activity_at - 1);
+                t.pull_request = Some(pull_request());
             },
         ),
         make(
@@ -193,7 +196,7 @@ fn agents() -> Vec<AgentInfo> {
         id: id.into(),
         name: name.into(),
         description: None,
-        efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+        efforts: efforts.iter().map(|e| EffortInfo::new(*e)).collect(),
         context_window: Some(200_000),
     };
     let all = ["low", "medium", "high"];
@@ -205,6 +208,7 @@ fn agents() -> Vec<AgentInfo> {
         plan: true,
         mcp: true,
         modes: PermissionMode::ALL.to_vec(),
+        disabled_modes: Vec::new(),
     };
     let command = |name: &str, description: &str| SlashCommand {
         name: name.into(),
@@ -272,6 +276,7 @@ pub fn terminal(now: Millis, id: &str, project: &str, title: &str) -> TerminalIn
         cols: 80,
         rows: 24,
         exit_code: None,
+        busy: false,
         created_at: now,
     }
 }
@@ -323,11 +328,13 @@ pub fn hello(now: Millis) -> Hello {
                     workspace: WorkspaceKind::Worktree,
                 },
                 enabled: true,
+                time_zone: None,
             },
             next_run_at: Some(now + 9 * HOUR),
             last_run_at: Some(now - 15 * HOUR),
             last_thread_id: Some("review".into()),
             last_error: None,
+            last_status: RunStatus::Succeeded,
         }],
         terminals: vec![terminal(now, "term-1", "ledger", "zsh")],
     }
@@ -340,6 +347,7 @@ pub fn turn(id: &str, thread: &ThreadId, ordinal: u32, started_at: Millis) -> Tu
         ordinal,
         status: TurnStatus::Running,
         error: None,
+        failure: None,
         config: config(),
         started_at,
         ended_at: None,
@@ -372,6 +380,7 @@ pub fn item(turn: &TurnId, ordinal: i64, at: Millis, body: ItemBody) -> Item {
         parent_id: None,
         ordinal,
         created_at: at,
+        ended_at: None,
         body,
     }
 }
@@ -381,7 +390,7 @@ pub fn user(text: &str) -> ItemBody {
         text: text.into(),
         attachments: Vec::new(),
         comments: Vec::new(),
-        steered: false,
+        state: MessageState::Sent,
     }
 }
 
@@ -408,6 +417,8 @@ fn tool(name: &str, kind: ToolKind, title: &str, status: ToolStatus, output: &st
         },
         changes: Vec::new(),
         ended_at: None,
+        background: false,
+        agent: None,
     })
 }
 
@@ -552,6 +563,7 @@ fn approval(thread: &ThreadId, turn: &TurnId, now: Millis) -> Request {
             input: json!({ "command": "rm -r migrations/2024" }),
             changes: Vec::new(),
             can_allow_session: true,
+            can_allow_project: true,
         },
     }
 }
@@ -656,6 +668,10 @@ pub fn git_status() -> GitStatus {
         ],
         has_remote: true,
         can_open_pr: true,
+        default_branch: Some("main".into()),
+        ahead_of_default: 2,
+        host: GitHost::GitHub,
+        pr: Some(pull_request()),
     }
 }
 
@@ -759,8 +775,8 @@ pub fn commits(now: Millis) -> Vec<Commit> {
     .collect()
 }
 
-pub fn branches(now: Millis) -> Vec<Branch> {
-    [
+pub fn branches(now: Millis) -> BranchPage {
+    let branches: Vec<Branch> = [
         ("main", false),
         ("crew/review", true),
         ("crew/approve", false),
@@ -772,8 +788,15 @@ pub fn branches(now: Millis) -> Vec<Branch> {
         current: *current,
         checked_out_at: None,
         committed_at: now - DAY,
+        default: *name == "main",
+        pr: None,
     })
-    .collect()
+    .collect();
+    BranchPage {
+        total: branches.len() as u32,
+        branches,
+        next_cursor: None,
+    }
 }
 
 pub const FILES: &[&str] = &[
@@ -832,20 +855,25 @@ pub fn usage(now: Millis) -> UsageReport {
                         cache_write: size * 22_000,
                         cost_usd: Some(size as f64 * 0.41),
                     },
+                    unpriced: false,
                 }
             })
         })
         .collect();
-    let limit = |label: &str, used, hours| LimitWindow {
+    let limit = |label: &str, used, hours, window| LimitWindow {
         agent: "claude".into(),
         label: label.into(),
         used,
         resets_at: Some(now + hours * HOUR),
         updated_at: now,
+        window_ms: Some(window),
     };
     UsageReport {
         rows,
-        limits: vec![limit("5 hours", 0.42, 3), limit("Week", 0.81, 60)],
+        limits: vec![
+            limit("5 hours", 0.42, 3, 5 * HOUR),
+            limit("Week", 0.81, 60, 7 * DAY),
+        ],
     }
 }
 

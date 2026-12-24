@@ -3,17 +3,19 @@
 use crate::clock::Clock;
 use crate::commands::{Commands, Context};
 use crate::net::{self, Connection, Net};
+use crate::panel::Panels;
 use crate::prefs::Prefs;
-use crate::router::{PanelTab, Route, Router, Section};
+use crate::router::{Route, Router, Section};
+use crate::state::git::GitWork;
 use crate::state::open::OpenThreads;
-use crate::state::review::{DiffTarget, FileTarget, Review};
+use crate::state::review::Review;
 use crate::state::shell::Shell;
 use crate::state::sidebar::{Groups, group, page_title};
 use crate::state::terminals::Terminals;
 use crate::ui::Ui;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{Rpc, TerminalOpen, ThreadPatch, ThreadUpdate};
+use rustycrew_proto::rpc::{Rpc, TerminalOpen, ThreadPatch, ThreadUpdate, ThreadVisit};
 use rustycrew_proto::*;
 
 /// `Copy`: move it into closures freely. Get it with [`use_app`] in a component's
@@ -27,10 +29,14 @@ pub struct App {
     pub open: OpenThreads,
     /// Terminal output.
     pub terminals: Terminals,
+    /// Pushes, pulls and clones under way.
+    pub git: GitWork,
     /// Comments waiting to be sent, and what the panel should show.
     pub review: Review,
     pub prefs: Prefs,
     pub router: Router,
+    /// The tabs of the right panel, thread by thread.
+    pub panels: Panels,
     pub commands: Commands,
     pub ui: Ui,
     pub clock: Clock,
@@ -74,50 +80,18 @@ impl App {
         });
     }
 
-    /// The thread on screen. Tracked.
+    /// The thread on screen, also under the settings. Tracked.
     pub fn current_thread(&self) -> Option<Thread> {
         self.router.thread().and_then(|id| self.shell.thread(&id))
     }
 
     /// The project of the screen: the open thread's, or the one a new thread is for.
     pub fn current_project(&self) -> Option<ProjectId> {
-        self.router.route.with(|route| match route {
+        self.router.workspace.with(|route| match route {
             Route::Thread(id) => self.shell.thread(id).map(|thread| thread.project_id),
             Route::New { project } => project.clone(),
             _ => None,
         })
-    }
-
-    /// Opens a panel tab, or closes the panel if that tab is already showing.
-    pub fn toggle_panel(&self, tab: PanelTab) {
-        let open = self.router.panel.get_untracked() == Some(tab);
-        self.prefs.update(|prefs| prefs.last_panel = tab);
-        self.router.set_panel((!open).then_some(tab));
-    }
-
-    /// Shows a file of the thread's workspace in the Files tab. `line` is 1-based.
-    pub fn open_file(&self, thread_id: &ThreadId, path: impl Into<String>, line: Option<u32>) {
-        self.review.file.set(Some(FileTarget {
-            thread_id: thread_id.clone(),
-            path: path.into(),
-            line,
-        }));
-        self.show_panel(PanelTab::Files);
-    }
-
-    /// Shows changes in the Changes tab, at one file if `path` says so.
-    pub fn open_diff(&self, thread_id: &ThreadId, scope: DiffScope, path: Option<String>) {
-        self.review.diff.set(Some(DiffTarget {
-            thread_id: thread_id.clone(),
-            scope,
-            path,
-        }));
-        self.show_panel(PanelTab::Diff);
-    }
-
-    fn show_panel(&self, tab: PanelTab) {
-        self.prefs.update(|prefs| prefs.last_panel = tab);
-        self.router.set_panel(Some(tab));
     }
 
     /// Runs a command in a new terminal of the project and shows it. `None` opens a
@@ -143,18 +117,28 @@ impl App {
         });
     }
 
+    /// Where a keystroke happens, to choose what it does.
     fn key_context(&self) -> Context {
-        let thread = untrack(|| self.current_thread());
+        let route = self.router.route.get_untracked();
+        let modal = route.is_modal();
+        let thread = untrack(|| self.current_thread()).filter(|_| !modal);
+        let panel_open = self
+            .panels
+            .current
+            .with_untracked(|panel| panel.as_ref().is_some_and(|panel| panel.open));
         Context {
-            focus: crate::commands::focus(),
-            thread: self.router.thread_untracked().is_some(),
-            busy: thread.is_some_and(|thread| thread.status.is_busy()),
+            terminal_open: self.prefs.with_untracked(|prefs| prefs.drawer_open),
+            model_picker_open: self.ui.model_picker.get_untracked(),
+            right_panel_open: panel_open,
+            thread_open: thread.is_some(),
+            draft_thread_route: matches!(route, Route::New { .. }),
+            // Escape closes what lies over the conversation before it stops the agent.
+            turn_running: thread.is_some_and(|thread| thread.status.is_busy())
+                && !crate::layout::is_covered(),
+            usage_page_open: route == Route::Usage,
+            modal_open: modal,
+            ..crate::commands::focus()
         }
-    }
-
-    /// The commands that would do something now.
-    pub fn available_commands(&self) -> Vec<&'static crate::commands::Spec> {
-        self.commands.available(&self.key_context())
     }
 }
 
@@ -169,9 +153,11 @@ fn boot() -> App {
         shell,
         open: OpenThreads::new(net, shell),
         terminals: Terminals::new(net),
+        git: GitWork::new(),
         review: Review::new(),
         prefs: Prefs::start(),
         router,
+        panels: Panels::start(router),
         commands: Commands::new(shell.settings),
         ui: Ui::new(),
         clock: Clock::start(),
@@ -257,7 +243,12 @@ fn global_commands(app: App) {
         app.router.go(Route::Settings(Section::General))
     });
     commands.on("usage.open", move || app.router.go(Route::Usage));
-    commands.on("schedules.open", move || app.router.go(Route::Schedules));
+    commands.on("schedules.open", move || {
+        app.router.go(Route::Settings(Section::ScheduledTasks))
+    });
+    commands.on("pull_requests.open", move || {
+        app.router.go(Route::PullRequests)
+    });
     commands.on("thread.new", move || {
         let project = untrack(|| app.current_project());
         app.router.go(Route::New { project });
@@ -294,14 +285,15 @@ fn follow_title(app: App) {
             Route::New { .. } => Some("New thread".to_owned()),
             Route::Settings(section) => Some(section.label().to_owned()),
             Route::Usage => Some("Usage".to_owned()),
-            Route::Schedules => Some("Schedules".to_owned()),
+            Route::PullRequests => Some("Pull requests".to_owned()),
             Route::NotFound => None,
         };
         document().set_title(&page_title(waiting, screen.as_deref()));
     });
 }
 
-/// Clears the unread mark of the thread on screen, unless the user just set it there.
+/// Tells the server that the thread on screen was looked at, unless the user just marked it
+/// unread there.
 fn mark_read(app: App) {
     Effect::new(move |previous: Option<Option<ThreadId>>| {
         let open = app.router.thread();
@@ -313,18 +305,13 @@ fn mark_read(app: App) {
         let unread = open
             .as_ref()
             .and_then(|id| app.shell.thread(id))
-            .is_some_and(|thread| thread.unread);
+            .is_some_and(|thread| thread.is_unread());
         let kept = app.ui.kept_unread.get();
         if let Some(id) = open.as_ref().filter(|id| {
             unread && kept.as_ref() != Some(id) && !document().hidden() && app.shell.full_access()
         }) {
-            let patch = ThreadPatch {
-                unread: Some(false),
-                ..ThreadPatch::default()
-            };
-            let id = id.clone();
             // Not worth a message: the next tick of the clock tries again.
-            app.net.call_then(ThreadUpdate { id, patch }, |_| {});
+            app.net.call_then(ThreadVisit { id: id.clone() }, |_| {});
         }
         open
     });

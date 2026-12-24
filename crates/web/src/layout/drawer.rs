@@ -1,0 +1,40 @@
+//! The terminals under the conversation, or under the form of a new thread.
+
+use crate::app::use_app;
+use crate::prefs::PrefsData;
+use crate::ui::{Axis, Splitter};
+use leptos::prelude::*;
+
+const MIN: f64 = 180.0;
+
+#[component]
+pub fn Drawer() -> impl IntoView {
+    let app = use_app();
+    let height = app.prefs.memo(|p| p.drawer_height);
+    let open = app.prefs.memo(|p| p.drawer_open);
+    let shown = Memo::new(move |_| {
+        open.get() && app.shell.full_access() && app.current_project().is_some()
+    });
+    // Three quarters of the window; the styles hold it to those of the screen.
+    let limit = Signal::derive(|| {
+        let window = window().inner_height().ok();
+        let window = window.and_then(|height| height.as_f64()).unwrap_or(800.0);
+        (window * 0.75).max(MIN).round()
+    });
+    view! {
+        <Show when=move || shown.get()>
+            <section
+                class="drawer" aria-label="Terminal drawer" data-area="Terminal" tabindex="-1"
+                style:--drawer-height=move || format!("{}px", height.get())
+            >
+                <Splitter
+                    axis=Axis::Vertical after=true label="Terminal height" size=height
+                    min=MIN max=limit default=PrefsData::default().drawer_height
+                    on_resize=move |size| app.prefs.preview(|p| p.drawer_height = size)
+                    on_done=move |()| app.prefs.update(|_| {})
+                />
+                <crate::panel::terminal::TerminalDeck/>
+            </section>
+        </Show>
+    }
+}

@@ -67,7 +67,27 @@ fn check_folder(text: &str) -> Result<String, String> {
 
 /// Branch prefix, worktree folder, the writer of titles and commit messages, instructions.
 #[component]
-pub fn Git() -> impl IntoView {
+pub fn SourceControl() -> impl IntoView {
+    view! {
+        <Group title="Titles and commit messages">
+            <Writer/>
+            <SettingField
+                label="Instructions for commit messages and pull requests"
+                hint="Added to every request, for example the language, the format or what to leave out. Press Ctrl+Enter to save."
+                read=|settings: &Settings| settings.commit_instructions.clone()
+                write=|text: &str, settings: &mut Settings| {
+                    settings.commit_instructions = text.trim().to_owned();
+                    Ok(())
+                }
+                rows=5
+            />
+        </Group>
+    }
+}
+
+/// Names and places of the branches that threads work on.
+#[component]
+pub fn Worktrees() -> impl IntoView {
     view! {
         <Group title="Branches and worktrees">
             <SettingField
@@ -89,19 +109,6 @@ pub fn Git() -> impl IntoView {
                     Ok(())
                 }
                 mono=true placeholder="/home/you/worktrees"
-            />
-        </Group>
-        <Group title="Titles and commit messages">
-            <Writer/>
-            <SettingField
-                label="Instructions for commit messages and pull requests"
-                hint="Added to every request, for example the language, the format or what to leave out. Press Ctrl+Enter to save."
-                read=|settings: &Settings| settings.commit_instructions.clone()
-                write=|text: &str, settings: &mut Settings| {
-                    settings.commit_instructions = text.trim().to_owned();
-                    Ok(())
-                }
-                rows=5
             />
         </Group>
     }

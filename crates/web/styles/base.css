@@ -1,15 +1,19 @@
-/* Elements. Nothing here has a class, but for the few utilities at the end. */
+/* Elements, and the few utilities every screen may use. */
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
+* {
+  outline-offset: -2px;
+}
 
 html {
-  /* The rem follows the size chosen in the browser. */
+  /* The rem follows the size chosen in the browser, and the interface size setting. */
   font-size: 100%;
   height: 100%;
+  background: var(--background);
   -webkit-text-size-adjust: 100%;
 }
 
@@ -17,10 +21,16 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg);
-  color: var(--ink);
-  font: 400 var(--text-ui) / 1.45 var(--sans);
+  background: var(--background) var(--grain);
+  color: var(--foreground);
+  font: 400 var(--text-sm) / 1.25rem var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
+}
+[data-font-smoothing="off"] body {
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
 }
 
 h1, h2, h3, h4, p, ul, ol, pre, figure, blockquote {
@@ -29,22 +39,23 @@ h1, h2, h3, h4, p, ul, ol, pre, figure, blockquote {
 }
 h1, h2, h3, h4 {
   font-size: inherit;
-  font-weight: 700;
+  font-weight: 600;
   text-wrap: balance;
 }
 ul, ol {
   list-style: none;
 }
 b, strong {
-  font-weight: 700;
+  font-weight: 600;
 }
 small {
-  font-size: var(--text-small);
-  color: var(--ink-2);
+  font-size: var(--text-xs);
+  line-height: 1rem;
+  color: var(--muted-foreground);
 }
 
-code, pre, kbd, samp, .mono {
-  font-family: var(--mono);
+code, pre, samp, .mono {
+  font-family: var(--font-mono);
   font-size: var(--text-code);
   font-variant-ligatures: none;
 }
@@ -57,24 +68,19 @@ pre {
   overflow: auto;
   tab-size: 4;
 }
-kbd {
-  font-family: var(--sans);
-  font-size: var(--text-small);
-  color: var(--ink-2);
-  white-space: nowrap;
-}
 mark {
-  background: none;
-  color: var(--accent);
-  font-weight: 700;
+  border-radius: 2px;
+  background: var(--search-match);
+  color: var(--search-match-foreground);
 }
 
 a {
-  color: var(--accent);
-  text-underline-offset: 2px;
+  color: inherit;
+  text-decoration: none;
 }
 
 button, input, textarea, select {
+  margin: 0;
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
@@ -94,35 +100,57 @@ textarea {
   resize: none;
   display: block;
 }
-input[type="search"] {
-  appearance: none;
-}
+input[type="search"],
 input[type="search"]::-webkit-search-cancel-button {
   appearance: none;
 }
 ::placeholder {
-  color: var(--ink-2);
+  color: var(--placeholder);
   opacity: 1;
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
 }
 ::selection {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--primary) 30%, transparent);
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--ink-2) 45%, transparent) transparent;
+/* Thin bars over a transparent track. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--scrollbar);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
 }
 
 /* Phones zoom into fields whose text is smaller than this. */
 @media (pointer: coarse) {
   input, textarea, select {
-    font-size: 1rem;
+    font-size: max(1em, 16px);
   }
+}
+
+/* A new theme shows at once. */
+[data-switching] *,
+[data-switching] *::before,
+[data-switching] *::after {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -130,17 +158,97 @@ input[type="search"]::-webkit-search-cancel-button {
   *::before,
   *::after {
     animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }
 
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes skeleton {
+  0%, 42% {
+    opacity: 1;
+  }
+  50%, 92% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes status-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes status-ping {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.75);
+  }
+  40%, 100% {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes shine {
+  from {
+    mask-position: -72px 0;
+  }
+  to {
+    mask-position: calc(100% + 72px) 0;
+  }
+}
+@keyframes point-out {
+  50% {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary) 70%, transparent);
+  }
+}
+
 /* Utilities */
 
+.truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* A title in another script keeps its own direction. */
+  unicode-bidi: plaintext;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--muted-foreground);
+}
 .offscreen {
   position: fixed;
   top: 0;
   left: -200vw;
+}
+/* For screen readers only. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .only-narrow {
   display: none;
@@ -154,5 +262,71 @@ input[type="search"]::-webkit-search-cancel-button {
   }
   .only-wide {
     display: none;
+  }
+}
+
+.status-pulse {
+  animation: status-pulse 2s steps(6) infinite;
+}
+/* The place a link or a setting points to. */
+.pointed-out {
+  animation: point-out 650ms ease-in-out 2;
+}
+
+/* Text that something is being done to. */
+.shine {
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shine::after {
+    content: attr(data-text);
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    color: var(--foreground);
+    mask: linear-gradient(90deg, transparent, #000 50%, transparent) no-repeat 0 0 / 72px 100%;
+    animation: shine 2.2s steps(30) infinite;
+  }
+}
+
+/* Materials */
+
+.surface-glass {
+  background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+.dropdown-glass {
+  border: 1px solid var(--glass-line);
+  background: color-mix(
+    in srgb,
+    var(--popover) 18%,
+    color-mix(in srgb, var(--popover) var(--glass-opacity), transparent)
+  );
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+}
+.dialog-glass {
+  border: 1px solid var(--dialog-line);
+  background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: var(--shadow-dialog);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-opacity: 100% !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-opacity: 100% !important;
+  }
+  .surface-glass,
+  .dropdown-glass,
+  .dialog-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }

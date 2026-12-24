@@ -82,7 +82,7 @@ pub fn Viewer(files: Files, path: String) -> impl IntoView {
         }
         entries.push(
             MenuEntry::item("Read again", move || again.update(|n| *n += 1))
-                .icon(Icon::Refresh)
+                .icon(Icon::RefreshCw)
                 .into(),
         );
         entries
@@ -103,7 +103,7 @@ pub fn Viewer(files: Files, path: String) -> impl IntoView {
                 <Show when=move || may_edit() && !editing.get()>
                     <Button icon=Icon::Pencil on:click=move |_| editing.set(true)>"Edit"</Button>
                 </Show>
-                <MenuButton label="File actions" entries><Glyph icon=Icon::More/></MenuButton>
+                <MenuButton label="File actions" entries><Glyph icon=Icon::Ellipsis/></MenuButton>
             </span>
         </div>
         <Show when=move || asking.get()>

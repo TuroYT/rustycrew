@@ -8,7 +8,7 @@ use leptos::prelude::*;
 use rustycrew_proto::{DiffScope, ReviewComment, ThreadId};
 use std::collections::BTreeMap;
 
-/// A file to show in the Files tab. See `App::open_file`.
+/// A file to show in the Files tab. Set by `panel::open`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileTarget {
     pub thread_id: ThreadId,
@@ -18,7 +18,7 @@ pub struct FileTarget {
     pub line: Option<u32>,
 }
 
-/// A set of changes to show in the Changes tab. See `App::open_diff`.
+/// A set of changes to show in the Diff tab. Set by `panel::open`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffTarget {
     pub thread_id: ThreadId,

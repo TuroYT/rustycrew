@@ -1,14 +1,13 @@
-//! The schedules screen. Styles: `styles/schedules.css`.
+//! The scheduled tasks, a page of the settings. Styles: `styles/schedules.css`.
 
 mod data;
 
 use crate::app::{App, use_app};
 use crate::clock::{Ago, full_date, now, until};
-use crate::layout::TopBar;
 use crate::router::Route;
 use crate::settings::config::ConfigPicker;
 use crate::ui::{
-    Button, Choice, Dialog, Icon, Kind, Question, Segmented, Select, SelectOption, Switch,
+    Button, Choice, Dialog, Icon, Kind, Question, Segmented, Select, SelectOption, Size, Switch,
     TextField,
 };
 use data::{Form, Unit, When, Where};
@@ -58,12 +57,10 @@ pub fn Schedules() -> impl IntoView {
     });
     let full = move || app.shell.full_access();
     view! {
-        <TopBar title="Schedules">
-            <Show when=full>
-                <Button icon=Icon::Plus on:click=move |_| editing.set(Some(None))>"New schedule"</Button>
-            </Show>
-        </TopBar>
         <div class="schedules">
+            <Show when=move || full() && !ids.with(Vec::is_empty)>
+                <Button icon=Icon::Plus size=Size::Sm on:click=move |_| editing.set(Some(None))>"New schedule"</Button>
+            </Show>
             <Show
                 when=move || !ids.with(Vec::is_empty)
                 fallback=move || view! {
@@ -184,10 +181,16 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl Int
         let spec = current.spec.clone();
         let enabled = spec.enabled;
         let clock = app.clock.now;
-        let when = data::recurrence_text(&spec.recurrence, full_date);
+        let when = data::recurrence_text(&spec.recurrence, |at| {
+            full_date(at, app.prefs.with(|p| p.time_format))
+        });
         let next = move || match (enabled, current.next_run_at) {
             (false, _) => "Paused".to_owned(),
-            (true, Some(at)) => format!("Next run {} ({})", full_date(at), until(clock.get(), at)),
+            (true, Some(at)) => format!(
+                "Next run {} ({})",
+                full_date(at, app.prefs.with(|p| p.time_format)),
+                until(clock.get(), at)
+            ),
             (true, None) => "No run is planned".to_owned(),
         };
         let last = current.last_run_at.map(|at| {
@@ -229,7 +232,7 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Option<Schedule>>>) -> impl Int
                     }}
                     <Button icon=Icon::Play busy=running disabled=Signal::derive(move || !full()) on:click=run_now.clone()>"Run now"</Button>
                     <Button icon=Icon::Pencil disabled=Signal::derive(move || !full()) on:click=edit>"Edit"</Button>
-                    <Button icon=Icon::Trash kind=Kind::Danger disabled=Signal::derive(move || !full()) on:click=remove.clone()>
+                    <Button icon=Icon::Trash2 kind=Kind::DestructiveOutline disabled=Signal::derive(move || !full()) on:click=remove.clone()>
                         "Delete"
                     </Button>
                 </div>
@@ -304,6 +307,7 @@ fn Editor(existing: Option<Schedule>, #[prop(into)] on_close: Callback<()>) -> i
             )
         }
     };
+    let time_zone = StoredValue::new(spec.as_ref().and_then(|s| s.time_zone.clone()));
     let name = RwSignal::new(spec.as_ref().map(|s| s.name.clone()).unwrap_or_default());
     let prompt = RwSignal::new(spec.as_ref().map(|s| s.prompt.clone()).unwrap_or_default());
     let enabled = RwSignal::new(spec.as_ref().is_none_or(|s| s.enabled));
@@ -341,6 +345,7 @@ fn Editor(existing: Option<Schedule>, #[prop(into)] on_close: Callback<()>) -> i
             config: config.get_untracked(),
             workspace: workspace.get_untracked(),
             thread: thread.get_untracked(),
+            time_zone: time_zone.get_value(),
         };
         let spec = match data::build(&form, now(), local_millis) {
             Ok(spec) => spec,

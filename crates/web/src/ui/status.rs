@@ -1,29 +1,47 @@
-//! The shape left of a thread's title.
+//! What a thread is doing, as an icon.
 
+use super::icon::{Filled, FilledGlyph, Glyph, Icon};
+use super::small::Spinner;
 use crate::state::sidebar::Mark;
 use leptos::prelude::*;
+use rustycrew_proto::PrState;
 
-/// A turning arc, a rust flag, a cross, a disc, or nothing. Always 10 px wide, so that
-/// titles stay aligned.
 #[component]
 pub fn StatusMark(#[prop(into)] mark: Signal<Mark>) -> impl IntoView {
     move || {
         let mark = mark.get();
-        let shape = match mark {
-            Mark::Running => Some(("mark-running", "M9 5a4 4 0 1 1-4-4")),
-            Mark::NeedsYou => Some(("mark-needs-you", "M1.5 1h7.5L7 3.75 9 6.5H3V10H1.5z")),
-            Mark::Failed => Some(("mark-failed", "M2 2l6 6M8 2L2 8")),
-            Mark::Unread => Some(("mark-unread", "M5 8.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z")),
-            Mark::Idle => None,
+        let (class, shape) = match mark {
+            Mark::Running => ("mark mark-running", view! { <Spinner/> }.into_any()),
+            Mark::NeedsYou => (
+                "mark mark-needs-you",
+                view! { <FilledGlyph icon=Filled::Help/> }.into_any(),
+            ),
+            Mark::Failed => (
+                "mark mark-failed",
+                view! { <FilledGlyph icon=Filled::Alert/> }.into_any(),
+            ),
+            Mark::Unread => (
+                "mark mark-unread",
+                view! { <Glyph icon=Icon::CircleDot/> }.into_any(),
+            ),
+            Mark::Idle => return None,
         };
-        view! {
-            <span class="mark">
-                {shape.map(|(class, path)| view! {
-                    <svg class=class viewBox="0 0 10 10" width="10" height="10" role="img" aria-label=mark.label()>
-                        <path d=path/>
-                    </svg>
-                })}
-            </span>
-        }
+        Some(view! { <span class=class role="img" aria-label=mark.label()>{shape}</span> })
+    }
+}
+
+/// The state of a pull request, as an icon in its colour.
+#[component]
+pub fn PrMark(#[prop(into)] state: Signal<PrState>) -> impl IntoView {
+    let drawn = move || match state.get() {
+        PrState::Draft => (Icon::GitPullRequestDraft, "pr-mark pr-draft", "Draft"),
+        PrState::Open => (Icon::GitPullRequestArrow, "pr-mark pr-open", "Open"),
+        PrState::Merged => (Icon::GitMerge, "pr-mark pr-merged", "Merged"),
+        PrState::Closed => (Icon::GitPullRequestClosed, "pr-mark pr-closed", "Closed"),
+    };
+    view! {
+        <span class=move || drawn().1 role="img" aria-label=move || drawn().2>
+            <Glyph icon=Signal::derive(move || drawn().0)/>
+        </span>
     }
 }

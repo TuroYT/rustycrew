@@ -195,7 +195,7 @@ where
                     "Save"
                 </Button>
                 <Show when=move || dirty.get()>
-                    <Button kind=Kind::Quiet attr:aria-label=format!("Revert {label}") on:click=revert>
+                    <Button kind=Kind::Ghost attr:aria-label=format!("Revert {label}") on:click=revert>
                         "Revert"
                     </Button>
                 </Show>

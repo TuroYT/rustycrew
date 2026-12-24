@@ -9,7 +9,7 @@
 
 use super::Ui;
 use super::button::{Button, Kind};
-use super::dialog::Dialog;
+use super::dialog::AlertDialog;
 use crate::app::use_app;
 use leptos::prelude::*;
 
@@ -50,10 +50,10 @@ impl Choice {
         Self::new(Kind::Primary, label, run)
     }
     pub fn secondary(label: impl Into<String>, run: impl Fn() + Send + Sync + 'static) -> Self {
-        Self::new(Kind::Secondary, label, run)
+        Self::new(Kind::Outline, label, run)
     }
     pub fn danger(label: impl Into<String>, run: impl Fn() + Send + Sync + 'static) -> Self {
-        Self::new(Kind::Danger, label, run)
+        Self::new(Kind::Destructive, label, run)
     }
 }
 
@@ -95,9 +95,9 @@ pub fn QuestionHost() -> impl IntoView {
                 .into_any()
             };
             view! {
-                <Dialog title=question.title size="small" on_close=move |()| close() footer=Box::new(footer)>
-                    <p class="question">{question.body}</p>
-                </Dialog>
+                <AlertDialog title=question.title on_close=move |()| close() footer=Box::new(footer)>
+                    {question.body}
+                </AlertDialog>
             }
         })
     }

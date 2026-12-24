@@ -4,26 +4,46 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>RustyCrew</title>
-    <meta name="theme-color" content="#f3f6f5" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#101716" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fcfcfc" />
     <script>
-      // The only script of the page: the theme must be known before the first paint.
-      // Same key and values as src/prefs.rs.
-      try {
-        const theme = JSON.parse(localStorage.getItem("rustycrew.prefs")).theme;
-        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-      } catch {}
+      // The only script of the page: the look must be known before the first paint.
+      // Same key, names and values as src/prefs/, which takes over once loaded.
+      {
+        const root = document.documentElement;
+        let prefs = {};
+        try {
+          prefs = JSON.parse(localStorage.getItem("rustycrew.prefs")) ?? {};
+        } catch {}
+        const dark =
+          prefs.theme === "dark" ||
+          (prefs.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        root.dataset.theme = dark ? "dark" : "light";
+        const palette = dark ? prefs.palette_dark : prefs.palette_light;
+        if (palette && palette !== "standard") root.dataset.palette = palette;
+        if (prefs.font_smoothing === false) root.dataset.fontSmoothing = "off";
+        if (prefs.interface_size) root.style.fontSize = (prefs.interface_size / 16) * 100 + "%";
+        if (prefs.contrast) {
+          const over = Math.max(prefs.contrast - 100, 0);
+          root.style.setProperty("--contrast-base", Math.min(prefs.contrast, 100) + "%");
+          root.style.setProperty("--contrast-boost", over + "%");
+          root.style.setProperty("--contrast-line-boost", over / 4 + "%");
+        }
+        if (dark) document.querySelector("meta[name=theme-color]").content = "#000000";
+      }
     </script>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="preload" href="/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link data-trunk rel="rust" data-bin="rustycrew-web" data-wasm-opt="s" />
     <link data-trunk rel="css" href="styles/tokens.css" />
+    <link data-trunk rel="css" href="styles/palettes.css" />
     <link data-trunk rel="css" href="styles/base.css" />
     <link data-trunk rel="css" href="styles/ui.css" />
     <link data-trunk rel="css" href="styles/layout.css" />
     <link data-trunk rel="css" href="styles/sidebar.css" />
+    <link data-trunk rel="css" href="styles/palette.css" />
     <link data-trunk rel="css" href="styles/thread.css" />
+    <link data-trunk rel="css" href="styles/details.css" />
     <link data-trunk rel="css" href="styles/composer.css" />
+    <link data-trunk rel="css" href="styles/panel.css" />
     <link data-trunk rel="css" href="styles/diff.css" />
     <link data-trunk rel="css" href="styles/files.css" />
     <link data-trunk rel="css" href="styles/terminal.css" />
@@ -31,7 +51,6 @@
     <link data-trunk rel="css" href="styles/settings.css" />
     <link data-trunk rel="css" href="styles/usage.css" />
     <link data-trunk rel="css" href="styles/schedules.css" />
-    <link data-trunk rel="copy-dir" href="public/fonts" />
     <link data-trunk rel="copy-file" href="public/icon.svg" />
   </head>
   <body></body>

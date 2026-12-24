@@ -1,9 +1,12 @@
-//! A picker: a button that opens a searchable list.
+//! Pickers: a button that opens a list to choose from, searchable when it is long.
 
-use super::float::{Anchor, float};
+use super::button::{Kind, Size, button_classes};
+use super::float::{Align, Anchor, Side, float};
 use super::icon::{Glyph, Icon};
+use super::menu::SearchRow;
 use super::{refocus, unique};
 use crate::fuzzy;
+use leptos::children::ViewFn;
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -14,8 +17,11 @@ pub struct SelectOption {
     pub label: String,
     /// A second, quieter line. Searched too.
     pub hint: String,
+    /// Quieter text on the right.
+    pub detail: String,
     /// Options of one group follow each other under its name.
     pub group: String,
+    pub icon: Option<Icon>,
     pub disabled: bool,
 }
 
@@ -66,14 +72,13 @@ pub fn Select(
     #[prop(default = "Choose")]
     placeholder: &'static str,
     #[prop(optional, into)] icon: Option<Icon>,
-    /// `quiet` drops the line around the button, for toolbars.
+    /// Drops the line around the button, for toolbars.
     #[prop(optional)]
     quiet: bool,
+    #[prop(optional)] size: Size,
     #[prop(optional, into)] disabled: Signal<bool>,
 ) -> impl IntoView {
-    let button = NodeRef::<html::Button>::new();
-    let open = RwSignal::new(None::<Anchor>);
-    let shown = move || {
+    let shown = Memo::new(move |_| {
         let value = value.get();
         options.with(|options| {
             options
@@ -81,15 +86,55 @@ pub fn Select(
                 .find(|option| option.value == value)
                 .map_or_else(|| placeholder.to_owned(), |option| option.label.clone())
         })
-    };
-    let toggle = move |event: web_sys::MouseEvent| {
-        event.prevent_default();
-        let next = match (open.get_untracked(), button.get_untracked()) {
-            (None, Some(button)) => Some(Anchor::of(&button)),
-            _ => None,
-        };
-        open.set(next);
-    };
+    });
+    let kind = if quiet { Kind::Ghost } else { Kind::Outline };
+    view! {
+        <Combobox
+            options value on_change disabled
+            label=Signal::derive(move || format!("{}: {}", label.get(), shown.get()))
+            class=format!("{} select", button_classes(kind, size))
+            always_search=false
+        >
+            {icon.map(|icon| view! { <Glyph icon/> })}
+            <span class="select-value truncate">{shown}</span>
+            <Glyph icon=Icon::ChevronDown/>
+        </Combobox>
+    }
+}
+
+/// A button of any look that opens a searchable list.
+#[component]
+pub fn Combobox(
+    #[prop(into)] options: Signal<Vec<SelectOption>>,
+    #[prop(into)] value: Signal<String>,
+    #[prop(into)] on_change: Callback<String>,
+    /// Names the button and the list.
+    #[prop(into)]
+    label: Signal<String>,
+    /// Classes of the button, from `button_classes`.
+    #[prop(into)]
+    class: String,
+    #[prop(default = "Search")] search: &'static str,
+    /// Without it, short lists have no search field.
+    #[prop(default = true)]
+    always_search: bool,
+    /// Said when nothing matches.
+    #[prop(default = "Nothing matches")]
+    empty: &'static str,
+    /// A line under the list: what is still loading, or what went wrong.
+    #[prop(optional, into)]
+    status: Option<ViewFn>,
+    /// Shown on hover.
+    #[prop(optional, into)]
+    tip: MaybeProp<String>,
+    #[prop(optional)] side: Side,
+    #[prop(optional)] align: Align,
+    #[prop(optional, into)] disabled: Signal<bool>,
+    children: Children,
+) -> impl IntoView {
+    let button = NodeRef::<html::Button>::new();
+    let open = RwSignal::new(None::<Anchor>);
+    let show = move || open.set(button.get_untracked().map(|button| Anchor::of(&button)));
     let close = move |give_back: bool| {
         open.set(None);
         if give_back {
@@ -99,32 +144,38 @@ pub fn Select(
     view! {
         <button
             type="button"
-            class="button select"
-            class:button-quiet=quiet
+            class=class
             node_ref=button
             disabled=disabled
             aria-haspopup="listbox"
             aria-expanded=move || if open.get().is_some() { "true" } else { "false" }
-            aria-label=move || format!("{}: {}", label.get(), shown())
-            on:click=toggle
+            aria-label=label
+            data-tip=move || tip.get()
+            on:click=move |event| {
+                event.prevent_default();
+                if open.get_untracked().is_some() {
+                    open.set(None);
+                } else {
+                    show();
+                }
+            }
             on:keydown=move |event| {
                 if open.get_untracked().is_none()
                     && matches!(event.key().as_str(), "ArrowDown" | "ArrowUp")
                 {
                     event.prevent_default();
-                    open.set(button.get_untracked().map(|button| Anchor::of(&button)));
+                    show();
                 }
             }
         >
-            {icon.map(|icon| view! { <Glyph icon/> })}
-            <span class="select-value">{shown}</span>
-            <Glyph icon=Icon::ChevronDown/>
+            {children()}
         </button>
         {move || open.get().map(|anchor| {
             let opener = button.get_untracked().map(|button| button.unchecked_into());
             view! {
                 <Picker
-                    anchor opener options label
+                    anchor place=(side, align) opener options label search always_search empty
+                    status=status.clone()
                     value=value.get_untracked()
                     on_pick=move |picked| {
                         close(true);
@@ -140,10 +191,15 @@ pub fn Select(
 #[component]
 fn Picker(
     anchor: Anchor,
+    place: (Side, Align),
     opener: Option<web_sys::Element>,
     options: Signal<Vec<SelectOption>>,
     value: String,
     label: Signal<String>,
+    search: &'static str,
+    always_search: bool,
+    empty: &'static str,
+    status: Option<ViewFn>,
     on_pick: impl Fn(String) + Copy + Send + Sync + 'static,
     /// Told whether the button should get the focus back.
     on_close: impl Fn(bool) + Copy + Send + Sync + 'static,
@@ -151,7 +207,8 @@ fn Picker(
     let layer = NodeRef::<html::Div>::new();
     let id = unique();
     let query = RwSignal::new(String::new());
-    let searchable = options.with_untracked(|options| options.len() >= SEARCH_FROM);
+    let searchable =
+        always_search || options.with_untracked(|options| options.len() >= SEARCH_FROM);
     let found =
         Memo::new(move |_| options.with(|options| query.with(|query| matching(options, query))));
     let selected = StoredValue::new(value);
@@ -175,14 +232,13 @@ fn Picker(
     Effect::new(move || {
         let selector = format!("#option-{id}-{}", current.get());
         if let Ok(Some(option)) = document().query_selector(&selector) {
-            let options = web_sys::ScrollIntoViewOptions::new();
-            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
-            option.scroll_into_view_with_scroll_into_view_options(&options);
+            super::scroll_to(&option);
         }
     });
     float(
         layer,
         anchor,
+        place,
         opener,
         Callback::new(move |()| on_close(false)),
     );
@@ -240,7 +296,7 @@ fn Picker(
                         role="option"
                         id=format!("option-{id}-{at}")
                         class:current=move || current.get() == at
-                        class:disabled=option.disabled
+                        class:chosen=is_selected
                         aria-selected=if is_selected { "true" } else { "false" }
                         aria-disabled=option.disabled.then_some("true")
                         on:pointermove=move |_| {
@@ -250,11 +306,12 @@ fn Picker(
                         }
                         on:click=move |_| pick(at)
                     >
-                        <span class="menu-icon">{is_selected.then(|| view! { <Glyph icon=Icon::Check/> })}</span>
+                        {option.icon.map(|icon| view! { <Glyph icon/> })}
                         <span class="menu-label">
                             {option.label}
                             {(!option.hint.is_empty()).then(|| view! { <small>{option.hint}</small> })}
                         </span>
+                        {(!option.detail.is_empty()).then(|| view! { <span class="menu-detail">{option.detail}</span> })}
                     </div>
                 }
             })
@@ -263,7 +320,8 @@ fn Picker(
     let active = move || format!("option-{id}-{}", current.get());
     view! {
         <div
-            class="layer picker"
+            class="layer picker dropdown-glass"
+            class:combobox=searchable
             popover="manual"
             data-layer="picker"
             node_ref=layer
@@ -271,33 +329,27 @@ fn Picker(
             on:click=|event| event.stop_propagation()
         >
             {searchable.then(|| view! {
-                <input
-                    type="search"
-                    class="picker-search"
-                    placeholder="Search"
-                    role="combobox"
-                    aria-expanded="true"
-                    aria-controls=format!("list-{id}")
-                    aria-activedescendant=active
-                    aria-label=label
-                    autocomplete="off"
-                    spellcheck="false"
-                    bind:value=query
+                <SearchRow
+                    query placeholder=search label controls=format!("list-{id}")
+                    active=Signal::derive(move || Some(active()))
                 />
             })}
-            <div
-                class="picker-list"
-                role="listbox"
-                tabindex="-1"
-                id=format!("list-{id}")
-                aria-label=label
-                aria-activedescendant=active
-            >
-                {rows}
-                <Show when=move || found.with(Vec::is_empty)>
-                    <p class="picker-empty">"Nothing matches"</p>
-                </Show>
-            </div>
+            <super::small::ScrollFade class="picker-list">
+                <div
+                    role="listbox"
+                    class="picker-options"
+                    tabindex="-1"
+                    id=format!("list-{id}")
+                    aria-label=label
+                    aria-activedescendant=active
+                >
+                    {rows}
+                    <Show when=move || found.with(Vec::is_empty)>
+                        <p class="picker-empty">{empty}</p>
+                    </Show>
+                </div>
+            </super::small::ScrollFade>
+            {status.map(|status| view! { <div class="picker-status">{status.run()}</div> })}
         </div>
     }
 }

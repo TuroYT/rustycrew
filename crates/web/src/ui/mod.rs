@@ -7,21 +7,29 @@ pub mod field;
 pub mod float;
 pub mod icon;
 pub mod menu;
+pub mod popover;
 pub mod select;
+pub mod small;
 pub mod splitter;
 pub mod status;
 pub mod toast;
 pub mod tooltip;
 
-pub use button::{Button, IconButton, Kind};
+pub use button::{Button, IconButton, InlineButton, InlineTone, Kind, Size, button_classes};
 pub use confirm::{Choice, Question};
-pub use dialog::Dialog;
-pub use field::{Segmented, Switch, TextField};
-pub use icon::{Glyph, Icon};
+pub use dialog::{AlertDialog, Dialog, Sheet};
+pub use field::{Checkbox, Segmented, Switch, TextField};
+pub use float::{Align, Side};
+pub use icon::{AgentLogo, Brand, Filled, FilledGlyph, Glyph, Icon, Logo};
 pub use menu::{MenuButton, MenuEntry, MenuRequest};
-pub use select::{Select, SelectOption};
+pub use popover::{HoverCard, Popover};
+pub use select::{Combobox, Select, SelectOption};
+pub use small::{
+    Badge, BadgeKind, CollapsibleSectionHeader, HeaderTone, Kbd, ScrollFade, Skeleton, Spinner,
+};
 pub use splitter::{Axis, Splitter};
-pub use status::StatusMark;
+pub use status::{PrMark, StatusMark};
+pub use toast::Toast;
 
 use float::Anchor;
 use leptos::prelude::*;
@@ -58,6 +66,8 @@ pub struct Ui {
     pub terminal: RwSignal<Option<TerminalId>>,
     /// Thread marked unread by hand while it was open.
     pub kept_unread: RwSignal<Option<ThreadId>>,
+    /// The picker of the composer is open, so its shortcuts apply.
+    pub model_picker: RwSignal<bool>,
 }
 
 impl Ui {
@@ -71,6 +81,7 @@ impl Ui {
             renaming: RwSignal::new(None),
             terminal: RwSignal::new(None),
             kept_unread: RwSignal::new(None),
+            model_picker: RwSignal::new(false),
         }
     }
 
@@ -139,11 +150,41 @@ pub fn refocus(element: Option<&web_sys::HtmlElement>) {
     }
 }
 
-/// Copies text and says so. Works without HTTPS too, unlike the browser's clipboard API.
+/// Moves the focus by `step` among the elements of the page that match, going round.
+pub fn step_focus(selector: &str, step: i32) {
+    let Ok(found) = document().query_selector_all(selector) else {
+        return;
+    };
+    let count = found.length() as i32;
+    if count == 0 {
+        return;
+    }
+    let element = |at: i32| -> Option<web_sys::HtmlElement> {
+        found.item(at.unsigned_abs())?.dyn_into().ok()
+    };
+    let focused = focused();
+    let at = focused.and_then(|now| (0..count).find(|&at| element(at).as_ref() == Some(&now)));
+    let next = match at {
+        Some(at) => (at + step).rem_euclid(count),
+        None if step > 0 => 0,
+        None => count - 1,
+    };
+    refocus(element(next).as_ref());
+}
+
+/// Scrolls as little as needed to show an element.
+pub fn scroll_to(element: &web_sys::Element) {
+    let options = web_sys::ScrollIntoViewOptions::new();
+    options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+    options.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+    element.scroll_into_view_with_scroll_into_view_options(&options);
+}
+
+/// Copies text and says so next to the button that did it. Works without HTTPS too, unlike the browser's clipboard API.
 pub fn copy(app: crate::app::App, text: String, what: &'static str) {
     leptos::task::spawn_local(async move {
         if write_clipboard(&text).await {
-            app.ui.toasts.info(format!("{what} copied"));
+            app.ui.toasts.at_focus(format!("{what} copied"));
         } else {
             app.ui
                 .toasts

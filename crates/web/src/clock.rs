@@ -1,37 +1,44 @@
-//! The current time as a signal, and short ways to write times.
+//! The current time as a signal, and the ways to write times and durations.
 
+use crate::prefs::TimeFormat;
 use leptos::prelude::*;
 use rustycrew_proto::Millis;
 use std::time::Duration;
+use wasm_bindgen::JsValue;
 
 const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
-/// `now`, `5 min`, `3 h`, `2 d`, `3 wk`, `4 mo`, `2 y`. Times ahead of this
-/// device's clock read as `now`.
+/// `now`, `5m`, `3h`, `2d`: never weeks or months. Times ahead of this device's clock
+/// read as `now`.
 pub fn ago(now: Millis, at: Millis) -> String {
     let age = now.saturating_sub(at);
-    let days = age / DAY;
     if age < MINUTE {
         "now".into()
     } else if age < HOUR {
-        format!("{} min", age / MINUTE)
+        format!("{}m", age / MINUTE)
     } else if age < DAY {
-        format!("{} h", age / HOUR)
-    } else if days < 14 {
-        format!("{days} d")
-    } else if days < 61 {
-        format!("{} wk", days / 7)
-    } else if days < 730 {
-        format!("{} mo", days / 30)
+        format!("{}h", age / HOUR)
     } else {
-        format!("{} y", days / 365)
+        format!("{}d", age / DAY)
     }
 }
 
-/// `in 5 min`, `in 3 h`, `in 2 d`, or `now` once the time has come.
+/// `just now`, `42s ago`, `5m ago`, `2d ago`: [`ago`] for the middle of a sentence.
+pub fn ago_long(now: Millis, at: Millis) -> String {
+    let age = now.saturating_sub(at);
+    if age < 5 * SECOND {
+        "just now".into()
+    } else if age < MINUTE {
+        format!("{}s ago", age / SECOND)
+    } else {
+        format!("{} ago", ago(now, at))
+    }
+}
+
+/// `in 5m`, `in 3h`, `in 2d`, or `now` once the time has come.
 pub fn until(now: Millis, at: Millis) -> String {
     match ago(at, now) {
         soon if soon == "now" => soon,
@@ -39,16 +46,38 @@ pub fn until(now: Millis, at: Millis) -> String {
     }
 }
 
-/// `0 s`, `42 s`, `3 min 05 s`, `1 h 12 min`.
-pub fn duration(millis: i64) -> String {
+/// `42s`, `5m`, `1h 5m`: how long a thread has been at it, in the sidebar.
+pub fn short_duration(millis: i64) -> String {
+    let millis = millis.max(0);
+    let (minutes, hours) = (millis / MINUTE, millis / HOUR);
+    match (hours, minutes) {
+        (0, 0) => format!("{}s", millis / SECOND),
+        (0, _) => format!("{minutes}m"),
+        _ => format!("{hours}h {}m", minutes % 60),
+    }
+}
+
+/// `42s`, `3m 5s`, `1h 12m 9s`, `2h`: a duration that is still growing.
+pub fn live_duration(millis: i64) -> String {
     let seconds = millis.max(0) / SECOND;
-    let (minutes, hours) = (seconds / 60, seconds / 3600);
-    if hours > 0 {
-        format!("{hours} h {:02} min", minutes % 60)
-    } else if minutes > 0 {
-        format!("{minutes} min {:02} s", seconds % 60)
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (hours, minutes, seconds) {
+        (0, 0, _) => format!("{seconds}s"),
+        (0, _, _) => format!("{minutes}m {seconds}s"),
+        (_, 0, 0) => format!("{hours}h"),
+        _ => format!("{hours}h {minutes}m {seconds}s"),
+    }
+}
+
+/// `350ms`, `4.2s`, `42s`, `3m 5s`: a duration that is known.
+pub fn duration(millis: i64) -> String {
+    let millis = millis.max(0);
+    if millis < SECOND {
+        format!("{millis}ms")
+    } else if millis < 10 * SECOND {
+        format!("{}.{}s", millis / SECOND, millis % SECOND / 100)
     } else {
-        format!("{seconds} s")
+        live_duration(millis)
     }
 }
 
@@ -56,11 +85,104 @@ pub fn now() -> Millis {
     js_sys::Date::now() as Millis
 }
 
-/// `23 Dec 2026, 18:48` in the browser's language and time zone.
-pub fn full_date(at: Millis) -> String {
+fn date(at: Millis) -> js_sys::Date {
     js_sys::Date::new(&(at as f64).into())
-        .to_locale_string("default", &wasm_bindgen::JsValue::UNDEFINED)
-        .into()
+}
+
+/// Writes a date in the browser's language and time zone.
+fn localized(at: Millis, options: &[(&str, JsValue)]) -> String {
+    let all = js_sys::Object::new();
+    for (name, value) in options {
+        let _ = js_sys::Reflect::set(&all, &(*name).into(), value);
+    }
+    date(at).to_locale_string("default", &all).into()
+}
+
+fn hour12(format: TimeFormat) -> JsValue {
+    match format {
+        TimeFormat::System => JsValue::UNDEFINED,
+        TimeFormat::Twelve => true.into(),
+        TimeFormat::TwentyFour => false.into(),
+    }
+}
+
+/// `14:05`, or `2:05 PM`.
+pub fn time_of_day(at: Millis, format: TimeFormat) -> String {
+    let two = || "2-digit".into();
+    let hour = if format == TimeFormat::TwentyFour {
+        two()
+    } else {
+        "numeric".into()
+    };
+    localized(
+        at,
+        &[
+            ("hour", hour),
+            ("minute", two()),
+            ("hour12", hour12(format)),
+        ],
+    )
+}
+
+/// `14:05, 24 December 2026`: the whole date, for a tooltip.
+pub fn full_date(at: Millis, format: TimeFormat) -> String {
+    let day = localized(
+        at,
+        &[
+            ("day", "numeric".into()),
+            ("month", "long".into()),
+            ("year", "numeric".into()),
+        ],
+    );
+    format!("{}, {day}", time_of_day(at, format))
+}
+
+/// How a day is named from another one.
+#[derive(Debug, PartialEq, Eq)]
+enum Day {
+    Today,
+    Yesterday,
+    Tomorrow,
+    /// Whether the year is another one.
+    Other {
+        year: bool,
+    },
+}
+
+/// Days are `(year, number of the day since a fixed date)` in local time.
+fn day_from(today: (u32, i64), day: (u32, i64)) -> Day {
+    match day.1 - today.1 {
+        0 => Day::Today,
+        -1 => Day::Yesterday,
+        1 => Day::Tomorrow,
+        _ => Day::Other {
+            year: today.0 != day.0,
+        },
+    }
+}
+
+fn local_day(at: Millis) -> (u32, i64) {
+    let date = date(at);
+    let shifted = at - (date.get_timezone_offset() as i64) * MINUTE;
+    (date.get_full_year(), shifted.div_euclid(DAY))
+}
+
+/// `14:05`, `yesterday at 14:05`, `12/24 14:05`, with the year when it is another one.
+pub fn timestamp(now: Millis, at: Millis, format: TimeFormat) -> String {
+    let time = time_of_day(at, format);
+    match day_from(local_day(now), local_day(at)) {
+        Day::Today => time,
+        Day::Yesterday => format!("yesterday at {time}"),
+        Day::Tomorrow => format!("tomorrow at {time}"),
+        Day::Other { year } => {
+            let mut parts: Vec<(&str, JsValue)> =
+                vec![("day", "2-digit".into()), ("month", "2-digit".into())];
+            if year {
+                parts.push(("year", "numeric".into()));
+            }
+            format!("{} {time}", localized(at, &parts))
+        }
+    }
 }
 
 /// Ticks often enough for [`ago`], and at once when the page becomes visible again.
@@ -90,11 +212,23 @@ pub fn document_visible(f: impl Fn() + 'static) {
 /// How long ago something happened, kept up to date, with the full date as a tooltip.
 #[component]
 pub fn Ago(#[prop(into)] at: Signal<Millis>) -> impl IntoView {
-    let clock = crate::app::use_app().clock;
+    let app = crate::app::use_app();
+    let text = Memo::new(move |_| ago(app.clock.now.get(), at.get()));
     view! {
-        <time class="ago" data-tip=move || full_date(at.get())>
-            {move || ago(clock.now.get(), at.get())}
+        <time class="ago" data-tip=move || full_date(at.get(), app.prefs.with(|p| p.time_format))>
+            {text}
         </time>
+    }
+}
+
+/// The time something happened, as [`timestamp`] writes it, with the full date as a tooltip.
+#[component]
+pub fn Timestamp(#[prop(into)] at: Signal<Millis>) -> impl IntoView {
+    let app = crate::app::use_app();
+    let format = app.prefs.memo(|p| p.time_format);
+    let text = Memo::new(move |_| timestamp(app.clock.now.get(), at.get(), format.get()));
+    view! {
+        <time class="ago" data-tip=move || full_date(at.get(), format.get())>{text}</time>
     }
 }
 
@@ -102,7 +236,10 @@ pub fn Ago(#[prop(into)] at: Signal<Millis>) -> impl IntoView {
 #[component]
 pub fn Elapsed(
     #[prop(into)] start: Signal<Millis>,
-    #[prop(into)] end: Signal<Option<Millis>>,
+    #[prop(optional, into)] end: Signal<Option<Millis>>,
+    /// As [`short_duration`] writes it.
+    #[prop(optional)]
+    short: bool,
 ) -> impl IntoView {
     let tick = RwSignal::new(now());
     Effect::new(move || {
@@ -115,7 +252,17 @@ pub fn Elapsed(
             on_cleanup(move || timer.clear());
         }
     });
-    move || duration(end.get().unwrap_or_else(|| tick.get()) - start.get())
+    // A memo, so that the page is only touched when the text changes.
+    let text = Memo::new(move |_| {
+        let ended = end.get();
+        let took = ended.unwrap_or_else(|| tick.get()) - start.get();
+        match (short, ended) {
+            (true, _) => short_duration(took),
+            (false, None) => live_duration(took),
+            (false, Some(_)) => duration(took),
+        }
+    });
+    view! { <span class="tabular">{text}</span> }
 }
 
 #[cfg(test)]
@@ -129,44 +276,69 @@ mod tests {
             (-5 * DAY, "now"),
             (0, "now"),
             (MINUTE - 1, "now"),
-            (MINUTE, "1 min"),
-            (HOUR - 1, "59 min"),
-            (HOUR, "1 h"),
-            (DAY - 1, "23 h"),
-            (DAY, "1 d"),
-            (14 * DAY - 1, "13 d"),
-            (14 * DAY, "2 wk"),
-            (61 * DAY, "2 mo"),
-            (729 * DAY, "24 mo"),
-            (730 * DAY, "2 y"),
+            (MINUTE, "1m"),
+            (HOUR - 1, "59m"),
+            (HOUR, "1h"),
+            (DAY - 1, "23h"),
+            (DAY, "1d"),
+            (45 * DAY, "45d"),
+            (800 * DAY, "800d"),
         ] {
             assert_eq!(ago(at + age, at), expected, "{age}");
         }
-        assert_eq!(
-            ago(i64::MAX, i64::MIN),
-            format!("{} y", i64::MAX / DAY / 365)
-        );
+        assert_eq!(ago(i64::MAX, i64::MIN), format!("{}d", i64::MAX / DAY));
+    }
+
+    #[test]
+    fn long_ages_count_seconds() {
+        for (age, expected) in [
+            (-1, "just now"),
+            (4_999, "just now"),
+            (5_000, "5s ago"),
+            (59_999, "59s ago"),
+            (60_000, "1m ago"),
+            (3 * DAY, "3d ago"),
+        ] {
+            assert_eq!(ago_long(age, 0), expected);
+        }
     }
 
     #[test]
     fn upcoming_times_read_forwards() {
-        assert_eq!(until(0, 5 * MINUTE), "in 5 min");
+        assert_eq!(until(0, 5 * MINUTE), "in 5m");
         assert_eq!(until(5 * MINUTE, 0), "now");
     }
 
     #[test]
-    fn durations_keep_two_units() {
-        for (millis, expected) in [
-            (-1, "0 s"),
-            (999, "0 s"),
-            (59_999, "59 s"),
-            (60_000, "1 min 00 s"),
-            (185_000, "3 min 05 s"),
-            (3_599_999, "59 min 59 s"),
-            (3_600_000, "1 h 00 min"),
-            (90_000_000, "25 h 00 min"),
+    fn durations_of_each_kind() {
+        for (millis, short, live, known) in [
+            (-1, "0s", "0s", "0ms"),
+            (999, "0s", "0s", "999ms"),
+            (1_000, "1s", "1s", "1.0s"),
+            (9_999, "9s", "9s", "9.9s"),
+            (10_000, "10s", "10s", "10s"),
+            (59_999, "59s", "59s", "59s"),
+            (60_000, "1m", "1m 0s", "1m 0s"),
+            (185_000, "3m", "3m 5s", "3m 5s"),
+            (3_599_999, "59m", "59m 59s", "59m 59s"),
+            (3_600_000, "1h 0m", "1h", "1h"),
+            (3_905_000, "1h 5m", "1h 5m 5s", "1h 5m 5s"),
+            (90_000_000, "25h 0m", "25h", "25h"),
         ] {
-            assert_eq!(duration(millis), expected);
+            assert_eq!(short_duration(millis), short, "{millis}");
+            assert_eq!(live_duration(millis), live, "{millis}");
+            assert_eq!(duration(millis), known, "{millis}");
         }
+    }
+
+    #[test]
+    fn days_are_named_from_today() {
+        let today = (2026, 100);
+        assert_eq!(day_from(today, (2026, 100)), Day::Today);
+        assert_eq!(day_from(today, (2026, 99)), Day::Yesterday);
+        assert_eq!(day_from(today, (2026, 101)), Day::Tomorrow);
+        assert_eq!(day_from(today, (2026, 98)), Day::Other { year: false });
+        assert_eq!(day_from((2027, 1), (2026, 0)), Day::Yesterday);
+        assert_eq!(day_from((2027, 1), (2026, -1)), Day::Other { year: true });
     }
 }

@@ -258,7 +258,7 @@ pub fn CommentBox(
                 }
             ></textarea>
             <div class="comment-actions">
-                <Button kind=Kind::Quiet on:click=move |_| notes.cancel()>"Cancel"</Button>
+                <Button kind=Kind::Ghost on:click=move |_| notes.cancel()>"Cancel"</Button>
                 <Button
                     kind=Kind::Primary on:click=move |_| add()
                     disabled=Signal::derive(move || notes.text.with(|text| text.trim().is_empty()))

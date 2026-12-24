@@ -1,5 +1,6 @@
-//! Text fields, switches and segmented controls.
+//! Text fields, switches, checkboxes and segmented controls.
 
+use super::icon::{Glyph, Icon};
 use super::unique;
 use leptos::prelude::*;
 
@@ -67,12 +68,50 @@ pub fn Switch(
             <input
                 type="checkbox"
                 role="switch"
+                class="toggle"
                 prop:checked=checked
                 disabled=disabled
                 on:change=move |event| {
                     on_change.run(event_target_checked(&event));
                 }
             />
+        </label>
+    }
+}
+
+/// A box to tick, for one item among several. A setting that applies at once is a
+/// [`Switch`].
+#[component]
+pub fn Checkbox(
+    /// Read out, and shown unless `bare`.
+    #[prop(into)]
+    label: Signal<String>,
+    #[prop(into)] checked: Signal<bool>,
+    /// Some of what it stands for is ticked: a dash instead of a tick.
+    #[prop(optional, into)]
+    partly: Signal<bool>,
+    #[prop(into)] on_change: Callback<bool>,
+    #[prop(optional)] bare: bool,
+    #[prop(optional, into)] disabled: Signal<bool>,
+) -> impl IntoView {
+    view! {
+        <label class="check">
+            <span class="check-box">
+                <input
+                    type="checkbox"
+                    aria-label=move || bare.then(|| label.get())
+                    prop:checked=checked
+                    prop:indeterminate=partly
+                    disabled=disabled
+                    on:change=move |event| on_change.run(event_target_checked(&event))
+                />
+                {move || match (partly.get(), checked.get()) {
+                    (true, _) => Some(view! { <Glyph icon=Icon::Minus/> }),
+                    (false, true) => Some(view! { <Glyph icon=Icon::Check/> }),
+                    (false, false) => None,
+                }}
+            </span>
+            {(!bare).then_some(label)}
         </label>
     }
 }

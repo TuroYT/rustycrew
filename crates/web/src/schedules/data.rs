@@ -183,6 +183,8 @@ pub struct Form {
     pub config: RunConfig,
     pub workspace: WorkspaceKind,
     pub thread: Option<ThreadId>,
+    /// `None` is the server's own.
+    pub time_zone: Option<String>,
 }
 
 /// Checks the form and builds what the server stores. `parse_local` turns a date-time
@@ -269,6 +271,7 @@ pub fn build(
         recurrence,
         target,
         enabled: form.enabled,
+        time_zone: form.time_zone.clone(),
     })
 }
 
@@ -340,6 +343,7 @@ mod tests {
             config: config(),
             workspace: WorkspaceKind::Worktree,
             thread: None,
+            time_zone: Some("Europe/Paris".into()),
         }
     }
 
@@ -578,6 +582,7 @@ mod tests {
             last_run_at: None,
             last_thread_id: None,
             last_error: None,
+            last_status: rustycrew_proto::RunStatus::Never,
         }
     }
 

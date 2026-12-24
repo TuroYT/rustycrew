@@ -62,7 +62,7 @@ pub fn Banner() -> impl IntoView {
             <div class="banner" role="status">
                 <Glyph icon=Icon::Unplug/>
                 <span>{line}</span>
-                <Button kind=Kind::Quiet on:click=move |_| app.net.wake()>"Try now"</Button>
+                <Button kind=Kind::Ghost on:click=move |_| app.net.wake()>"Try now"</Button>
             </div>
         </Show>
     }

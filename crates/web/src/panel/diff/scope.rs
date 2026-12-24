@@ -166,6 +166,7 @@ mod tests {
             ended_at: None,
             usage: None,
             checkpoint,
+            failure: None,
         }
     }
 

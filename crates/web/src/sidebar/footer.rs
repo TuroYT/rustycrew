@@ -71,7 +71,7 @@ pub fn Footer() -> impl IntoView {
                     {server}
                 </span>
                 <a
-                    href=move || app.router.href(Route::Settings(Section::Agents))
+                    href=move || app.router.href(Route::Settings(Section::Providers))
                     class:problem=move || agents.with(|(_, problem)| *problem)
                     on:click=move |_| app.ui.nav_open.set(false)
                 >
@@ -80,7 +80,7 @@ pub fn Footer() -> impl IntoView {
             </p>
             <div class="sidebar-links">
                 {link(Route::Usage, "Usage", "usage.open")}
-                {link(Route::Schedules, "Schedules", "schedules.open")}
+                {link(Route::Settings(Section::ScheduledTasks), "Schedules", "schedules.open")}
                 {link(Route::Settings(Section::General), "Settings", "settings.open")}
             </div>
         </footer>

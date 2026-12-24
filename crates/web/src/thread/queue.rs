@@ -5,7 +5,7 @@ use crate::ui::{Button, Glyph, Icon, IconButton, Kind};
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{QueueEdit, QueueRemove, QueueResume, QueueSendNow};
-use rustycrew_proto::{MAX_MESSAGE_CHARS, QueuedMessage};
+use rustycrew_proto::{MAX_MESSAGE_CHARS, MessageInput, QueuedMessage};
 
 /// `1 message waits for this turn to end`
 fn heading(count: usize, paused: bool) -> String {
@@ -78,8 +78,9 @@ fn Queued(message: QueuedMessage) -> impl IntoView {
     let app = chat.app;
     let editing = RwSignal::new(false);
     let extra = enclosed(&message);
-    let text = StoredValue::new(message.text);
-    let id = StoredValue::new(message.id);
+    let text = StoredValue::new(message.text.clone());
+    let id = StoredValue::new(message.id.clone());
+    let queued = StoredValue::new(message);
     let send_now = move |_| {
         app.run(QueueSendNow {
             thread_id: chat.id(),
@@ -99,13 +100,13 @@ fn Queued(message: QueuedMessage) -> impl IntoView {
                 fallback=move || view! {
                     <p class="queued-text" dir="auto">{text.get_value()}</p>
                     {extra.clone().map(|extra| view! {
-                        <small class="queued-extra"><Glyph icon=Icon::Attach/>{extra}</small>
+                        <small class="queued-extra"><Glyph icon=Icon::Paperclip/>{extra}</small>
                     })}
                     <Show when=move || chat.can_act()>
                         <span class="queued-actions">
                             <IconButton icon=Icon::ArrowUp label="Send now" on:click=send_now/>
                             <IconButton icon=Icon::Pencil label="Edit" on:click=move |_| editing.set(true)/>
-                            <IconButton icon=Icon::Close label="Remove from the queue" on:click=remove/>
+                            <IconButton icon=Icon::X label="Remove from the queue" on:click=remove/>
                         </span>
                     </Show>
                 }
@@ -115,7 +116,12 @@ fn Queued(message: QueuedMessage) -> impl IntoView {
                     on_save=move |text: String| {
                         // The list brings the new text, or a message says why not.
                         editing.set(false);
-                        app.run(QueueEdit { thread_id: chat.id(), id: id.get_value(), text });
+                        let kept = queued.with_value(|queued| MessageInput::from(queued));
+                        app.run(QueueEdit {
+                            thread_id: chat.id(),
+                            id: id.get_value(),
+                            message: MessageInput { text, ..kept },
+                        });
                     }
                     on_cancel=move |()| editing.set(false)
                 />

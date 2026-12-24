@@ -1,0 +1,103 @@
+/* The tabs of the right panel and its launcher. See src/panel/tabs.rs; the frame is in
+   layout.css. */
+
+.panel-strip {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.panel-strip::-webkit-scrollbar {
+  display: none;
+}
+.panel-tab {
+  --icon: 0.75rem;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  height: 1.5rem;
+  max-width: 9rem;
+  padding-inline: 0.375rem 0.5rem;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.panel-tab:hover {
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--foreground);
+}
+.panel-tab.chosen {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.panel-tab-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1rem;
+  height: 1rem;
+  border-radius: var(--radius-sm);
+}
+.panel-tab-close:hover {
+  background: var(--muted);
+}
+/* The icon of the tab turns into the button that closes it. */
+.panel-tab-close > .icon:last-child,
+.panel-tab:hover .panel-tab-close > .icon:first-child,
+.panel-tab:focus-within .panel-tab-close > .icon:first-child {
+  display: none;
+}
+.panel-tab:hover .panel-tab-close > .icon:last-child,
+.panel-tab:focus-within .panel-tab-close > .icon:last-child {
+  display: block;
+}
+.panel-tab-title {
+  line-height: 1.5rem;
+}
+.panel-tab-title.preview {
+  font-style: italic;
+}
+
+.launcher {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 1.5rem var(--topbar-height);
+  overflow-y: auto;
+}
+.launcher > div {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  max-width: 20rem;
+  padding-block: 1.5rem;
+}
+.launcher h3 {
+  margin-bottom: 0.625rem;
+  font-weight: 500;
+  text-align: center;
+}
+.launcher-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: var(--radius-lg);
+}
+.launcher-row > .truncate {
+  flex: 1;
+}
+.launcher-row:is(:hover, :focus-visible):not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.launcher-row[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}

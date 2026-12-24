@@ -7,7 +7,7 @@ use super::chat::Chat;
 use super::groups::Kind as RowKind;
 use super::markdown::Markdown;
 use super::tool::{Changes, Command, given};
-use crate::commands::{Focus, focus};
+use crate::commands::focus;
 use crate::thread::code::CodeBlock;
 use crate::ui::{Button, Kind, Select, SelectOption, focused, refocus};
 use leptos::html;
@@ -35,7 +35,7 @@ pub fn Requests() -> impl IntoView {
             && let Some(before) = before.try_update_value(Option::take).flatten()
         {
             request_animation_frame(move || {
-                if focus() == Focus::Page {
+                if focus().is_on_page() {
                     refocus(Some(&before));
                 }
             });
@@ -96,7 +96,8 @@ fn Card(
         let Some(card) = card.get() else { return };
         // Someone who just sent a message is still in the empty field. The card takes the
         // focus so that its keys work; what they type next goes back to the field.
-        if matches!(focus(), Focus::Composer { empty: true }) {
+        let place = focus();
+        if place.composer_focus && place.composer_empty {
             let from = focused();
             before.update_value(|before| *before = before.take().or(from));
             let _ = card.focus();
@@ -207,7 +208,7 @@ impl Keys {
         };
         let listener = window_event_listener(leptos::ev::keydown, move |event| {
             let held = event.ctrl_key() || event.meta_key() || event.alt_key() || event.repeat();
-            if event.default_prevented() || event.is_composing() || held || focus() != Focus::Page {
+            if event.default_prevented() || event.is_composing() || held || !focus().is_on_page() {
                 return;
             }
             if matches!(document().query_selector("[data-layer]"), Ok(Some(_))) {
@@ -346,15 +347,15 @@ fn Approval(
 ) -> impl IntoView {
     let chat = reply.chat;
     let explaining = RwSignal::new(false);
-    let allow = move |session| reply.send(RequestAnswer::Allow { session });
+    let allow = move |scope| reply.send(RequestAnswer::Allow { scope });
     let deny = move || reply.send(RequestAnswer::Deny { feedback: None });
     // Numbers follow the buttons on screen.
     let after = if can_allow_session { 2 } else { 1 };
     keys.on(move |press| match press {
         // The numbered buttons are not there.
         _ if explaining.get_untracked() => {}
-        Press::Confirm | Press::Choice(0) => allow(false),
-        Press::Choice(1) if can_allow_session => allow(true),
+        Press::Confirm | Press::Choice(0) => allow(AllowScope::Once),
+        Press::Choice(1) if can_allow_session => allow(AllowScope::Session),
         Press::Choice(at) if at == after => deny(),
         Press::Choice(at) if at == after + 1 => explaining.set(true),
         Press::Choice(_) => {}
@@ -386,9 +387,9 @@ fn Approval(
                 when=move || explaining.get()
                 fallback=move || view! {
                     <div class="request-choices">
-                        <Numbered number=1 label="Allow once" kind=Kind::Primary busy on_press=move |()| allow(false)/>
+                        <Numbered number=1 label="Allow once" kind=Kind::Primary busy on_press=move |()| allow(AllowScope::Once)/>
                         <Show when=move || can_allow_session>
-                            <Numbered number=2 label="Allow for this session" busy on_press=move |()| allow(true)/>
+                            <Numbered number=2 label="Allow for this session" busy on_press=move |()| allow(AllowScope::Session)/>
                         </Show>
                         <Numbered number=after + 1 label="Deny" busy on_press=move |()| deny()/>
                         <Numbered

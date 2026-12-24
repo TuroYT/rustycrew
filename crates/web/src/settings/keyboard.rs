@@ -3,13 +3,25 @@
 use super::controls::locked;
 use super::save::{Note, Status, use_saver};
 use crate::app::use_app;
-use crate::commands::{CATALOG, Spec, chord_of};
+use crate::commands::{CATALOG, Spec};
 use crate::keys::{Chord, Stroke};
 use crate::ui::{Button, Choice, Dialog, Icon, IconButton, Kind, Question, TextField};
 use leptos::prelude::*;
 use std::collections::BTreeMap;
 
 type Bindings = BTreeMap<String, String>;
+
+fn default_chord(spec: &Spec) -> Option<Chord> {
+    spec.keys.first().and_then(|(key, _)| key.parse().ok())
+}
+
+/// The shortcut of a command: the user's choice, which may be none, else the default.
+fn chord_of(spec: &Spec, bindings: &Bindings) -> Option<Chord> {
+    match bindings.get(spec.id) {
+        Some(key) => key.parse().ok(),
+        None => default_chord(spec),
+    }
+}
 
 /// Other commands that answer the same keys.
 pub fn conflicts(id: &str, chord: &Chord, bindings: &Bindings) -> Vec<&'static Spec> {
@@ -34,7 +46,7 @@ pub fn check_chord(chord: &Chord) -> Result<(), String> {
 /// Stores `chord` for a command, or an unbound state for `None`. A choice that equals
 /// the default is stored as no choice at all, so that later changes of the default apply.
 pub fn bind(bindings: &mut Bindings, spec: &Spec, chord: Option<&Chord>) {
-    let default: Option<Chord> = spec.keys.parse().ok();
+    let default = default_chord(spec);
     match chord {
         Some(chord) if default.as_ref() == Some(chord) => {
             bindings.remove(spec.id);
@@ -192,13 +204,13 @@ fn Row(
                 />
                 <Show when=move || keys().is_some()>
                     <IconButton
-                        icon=Icon::Close label=format!("Remove the shortcut of {}", spec.title)
+                        icon=Icon::X label=format!("Remove the shortcut of {}", spec.title)
                         disabled=locked on:click=unbind
                     />
                 </Show>
                 <Show when=changed>
                     <IconButton
-                        icon=Icon::Undo label=format!("Reset the shortcut of {}", spec.title)
+                        icon=Icon::Undo2 label=format!("Reset the shortcut of {}", spec.title)
                         disabled=locked on:click=reset
                     />
                 </Show>
@@ -341,9 +353,10 @@ mod tests {
         let mut bindings = Bindings::new();
         bindings.insert("palette.open".into(), String::new());
         assert!(conflicts("usage.open", &chord("mod+k"), &bindings).is_empty());
-        bindings.insert("palette.open".into(), "mod+p".into());
+        bindings.insert("palette.open".into(), "mod+shift+9".into());
         assert!(conflicts("usage.open", &chord("mod+k"), &bindings).is_empty());
-        assert_eq!(conflicts("usage.open", &chord("mod+p"), &bindings).len(), 1);
+        let found = conflicts("usage.open", &chord("mod+shift+9"), &bindings);
+        assert_eq!(found.len(), 1);
     }
 
     #[test]

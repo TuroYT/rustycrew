@@ -475,7 +475,7 @@ fn Exit(code: i32, on_restart: Callback<()>, on_close: Callback<()>) -> impl Int
     view! {
         <div class="terminal-exit" role="status">
             <p>{text}</p>
-            <Button kind=Kind::Quiet on:click=move |_| on_close.run(())>"Close"</Button>
+            <Button kind=Kind::Ghost on:click=move |_| on_close.run(())>"Close"</Button>
             <Button on:click=move |_| on_restart.run(())>"Start again"</Button>
         </div>
     }

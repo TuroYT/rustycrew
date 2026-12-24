@@ -4,13 +4,13 @@ pub(crate) mod data;
 
 use crate::app::{App, use_app};
 use crate::clock::{full_date, until};
-use crate::layout::TopBar;
+use crate::layout::{Crumb, RouteModal};
 use crate::ui::{Button, Glyph, Icon, IconButton, Segmented};
 use data::{Chart, Day, Group, LimitState, Metric, Range, Totals};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::UsageGet;
-use rustycrew_proto::{AgentId, LimitWindow, UsageReport};
+use rustycrew_proto::{AgentId, LimitWindow, UsageBucket, UsageReport};
 
 const WIDTH: f64 = 720.0;
 const HEIGHT: f64 = 260.0;
@@ -67,6 +67,7 @@ pub fn Usage() -> impl IntoView {
         let reply = app.net.call(UsageGet {
             since: range.since(now, offset),
             utc_offset_minutes: offset,
+            bucket: UsageBucket::Day,
         });
         spawn_local(async move {
             let result = match reply.await {
@@ -84,10 +85,15 @@ pub fn Usage() -> impl IntoView {
     });
     let periods: Vec<(Range, &'static str)> = Range::ALL.iter().map(|r| (*r, r.label())).collect();
     view! {
-        <TopBar title="Usage">
-            <IconButton icon=Icon::Refresh label="Refresh" on:click=move |_| fetch()/>
-        </TopBar>
-        <div class="usage">
+        <RouteModal label="Usage">
+        <div class="modal-bar">
+            <nav class="crumbs" aria-label="Breadcrumb"><ol><Crumb>"Usage"</Crumb></ol></nav>
+            <div class="topbar-actions">
+                <IconButton icon=Icon::RefreshCw label="Refresh usage" on:click=move |_| fetch()/>
+            </div>
+        </div>
+        <div class="page-scroll topbar-fade">
+        <div class="page page-expanded usage">
             <div class="usage-controls">
                 <Segmented
                     label="Period" options=periods
@@ -105,6 +111,8 @@ pub fn Usage() -> impl IntoView {
                 }.into_any(),
             }}
         </div>
+        </div>
+        </RouteModal>
     }
 }
 
@@ -452,7 +460,11 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
                 "This window has reset since the last report, so the figure is out of date."
                     .to_owned()
             }
-            (_, Some(at)) => format!("Resets {} ({})", full_date(at), until(now, at)),
+            (_, Some(at)) => format!(
+                "Resets {} ({})",
+                full_date(at, app.prefs.with(|p| p.time_format)),
+                until(now, at)
+            ),
             (_, None) => "No reset time reported.".to_owned(),
         }
     };
@@ -461,7 +473,7 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
             <div class="limit-head">
                 <span dir="auto">{label.clone()}</span>
                 <span class="limit-percent">
-                    {(percent >= 90).then(|| view! { <Glyph icon=Icon::Warning/> })}
+                    {(percent >= 90).then(|| view! { <Glyph icon=Icon::TriangleAlert/> })}
                     {format!("{percent}% used")}
                     {(percent >= 100).then_some(", limit reached")}
                 </span>

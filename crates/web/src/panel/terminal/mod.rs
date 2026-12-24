@@ -145,16 +145,13 @@ impl Deck {
 
 /// The terminals of the current project, with tabs.
 #[component]
-pub fn TerminalDeck(
-    /// Under the conversation instead of in the right panel.
-    in_drawer: bool,
-) -> impl IntoView {
+pub fn TerminalDeck() -> impl IntoView {
     let app = use_app();
     let deck = Deck::new(app);
     let shown = Memo::new(move |_| deck.shown());
     view! {
         <div class="terminal-deck" data-keys="terminal">
-            <Bar deck shown in_drawer/>
+            <Bar deck shown/>
             {move || match shown.get() {
                 Some(id) => {
                     let (again, gone) = (id.clone(), id.clone());
@@ -173,8 +170,35 @@ pub fn TerminalDeck(
     }
 }
 
+/// One terminal alone, for a tab of the right panel.
 #[component]
-fn Bar(deck: Deck, shown: Memo<Option<TerminalId>>, in_drawer: bool) -> impl IntoView {
+pub fn SingleTerminal(
+    id: TerminalId,
+    /// It was closed, or takes its place elsewhere after a restart.
+    #[prop(into)]
+    on_close: Callback<()>,
+) -> impl IntoView {
+    let deck = Deck::new(use_app());
+    let (again, gone) = (id.clone(), id.clone());
+    view! {
+        <div class="terminal-deck" data-keys="terminal">
+            <Terminal
+                id
+                on_restart=move |()| {
+                    deck.restart(&again);
+                    on_close.run(());
+                }
+                on_close=move |()| {
+                    deck.close(&gone);
+                    on_close.run(());
+                }
+            />
+        </div>
+    }
+}
+
+#[component]
+fn Bar(deck: Deck, shown: Memo<Option<TerminalId>>) -> impl IntoView {
     let app = deck.app;
     view! {
         <div class="terminal-bar">
@@ -188,16 +212,14 @@ fn Bar(deck: Deck, shown: Memo<Option<TerminalId>>, in_drawer: bool) -> impl Int
                 on:click=move |_| deck.open(None, None)
             />
             <Show when=move || deck.terminals.with(|list| !list.is_empty())>
-                <div class="terminal-actions"><Actions deck kind=Kind::Quiet/></div>
+                <div class="terminal-actions"><Actions deck kind=Kind::Ghost/></div>
             </Show>
-            {in_drawer.then(|| view! {
-                <span class="terminal-hide">
-                    <IconButton
-                        icon=Icon::ChevronDown label="Hide the terminal" command="drawer.toggle"
-                        on:click=move |_| app.prefs.update(|prefs| prefs.drawer_open = false)
-                    />
-                </span>
-            })}
+            <span class="terminal-hide">
+                <IconButton
+                    icon=Icon::ChevronDown label="Hide the terminal" command="drawer.toggle"
+                    on:click=move |_| app.prefs.update(|prefs| prefs.drawer_open = false)
+                />
+            </span>
         </div>
     }
 }
@@ -232,7 +254,7 @@ fn Tab(deck: Deck, shown: Memo<Option<TerminalId>>, id: TerminalId) -> impl Into
                 type="button" class="terminal-tab-close"
                 aria-label=move || format!("Close {}", title())
                 on:click=move |_| close()
-            ><Glyph icon=Icon::Close/></button>
+            ><Glyph icon=Icon::X/></button>
         </div>
     }
 }
@@ -264,7 +286,7 @@ fn Nothing(deck: Deck) -> impl IntoView {
                 <Button kind=Kind::Primary icon=Icon::Terminal busy=deck.opening on:click=move |_| deck.open(None, None)>
                     "Open a terminal"
                 </Button>
-                <Actions deck kind=Kind::Secondary/>
+                <Actions deck kind=Kind::Outline/>
             </div>
         </div>
     }
@@ -284,6 +306,7 @@ mod tests {
             cols: 80,
             rows: 24,
             exit_code: None,
+            busy: false,
             created_at: 0,
         }
     }

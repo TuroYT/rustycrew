@@ -489,6 +489,7 @@ mod tests {
             agent: agent.into(),
             model: model.into(),
             turns: 1,
+            unpriced: false,
             usage: TokenUsage {
                 input,
                 output: 1,
@@ -564,8 +565,8 @@ mod tests {
             Day::of(midnight.start(OFFSET_PARIS) - 1, OFFSET_PARIS),
             midnight.minus(1)
         );
-        assert_eq!(Day::of(i64::MAX, i32::MAX).0 > 0, true);
-        assert_eq!(Day::of(i64::MIN, i32::MIN).0 < 0, true);
+        assert!(Day::of(i64::MAX, i32::MAX).0 > 0);
+        assert!(Day::of(i64::MIN, i32::MIN).0 < 0);
     }
 
     #[test]
@@ -790,6 +791,7 @@ mod tests {
             used: 0.5,
             resets_at,
             updated_at: 0,
+            window_ms: None,
         };
         assert_eq!(limit_state(limit(None).resets_at, 10), LimitState::Reported);
         assert_eq!(

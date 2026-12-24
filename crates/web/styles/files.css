@@ -34,7 +34,7 @@
 @container (min-width: 620px) {
   .files-side {
     flex: 0 0 min(260px, 36%);
-    border-inline-end: 1px solid var(--line);
+    border-inline-end: 1px solid var(--border);
   }
   .files-back {
     display: none;
@@ -51,17 +51,17 @@
   width: 100%;
   min-height: 26px;
   padding: 2px 8px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
 }
 .tree-row > .icon {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .tree-row:hover {
-  background: var(--hover);
+  background: var(--accent);
 }
 .tree-row[aria-selected="true"],
 .tree-row.current {
-  background: var(--selected);
+  background: var(--accent);
 }
 .tree-row:focus-visible {
   outline-offset: -2px;
@@ -77,24 +77,24 @@
   overflow-wrap: anywhere;
 }
 .tree-more {
-  color: var(--accent);
+  color: var(--primary);
 }
 .tree-edited {
   flex: none;
   margin-inline-start: auto;
-  font-size: var(--text-small);
-  color: var(--accent);
+  font-size: var(--text-xs);
+  color: var(--primary);
 }
 .tree-note {
   padding: 4px 14px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .tree-note.panel-failure {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 @media (pointer: coarse) {
   .tree-row {
-    min-height: var(--control);
+    min-height: var(--control-height-sm);
   }
 }
 
@@ -135,10 +135,10 @@
   max-height: 100%;
   object-fit: contain;
   /* Shows where the image is transparent. */
-  background: repeating-conic-gradient(var(--sunken) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px;
+  background: repeating-conic-gradient(var(--muted) 0 25%, var(--background) 0 50%) 0 0 / 16px 16px;
 }
 .files-image figcaption {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
@@ -153,14 +153,14 @@
   min-height: 80px;
   padding: 8px 14px;
   border: 0;
-  background: var(--surface);
+  background: var(--background);
   line-height: 20px;
   tab-size: 4;
   white-space: pre;
   overflow: auto;
 }
 .editor-field:focus {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
 .editor-foot {
@@ -169,14 +169,14 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px 6px 14px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 .editor-foot .note {
   flex: 1;
 }
 .editor-problem {
   padding: 8px 14px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 .conflict {
   flex: 0 1 auto;
@@ -185,8 +185,8 @@
   gap: 10px;
   min-height: 0;
   padding: 10px 14px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--sunken);
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
 }
 .conflict-actions {
   display: flex;
@@ -196,8 +196,8 @@
 .conflict-diff {
   max-height: 40dvh;
   overflow: auto;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid var(--border);
+  background: var(--background);
 }
 .conflict-diff > .note {
   padding: 6px 14px;

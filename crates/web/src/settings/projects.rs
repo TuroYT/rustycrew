@@ -206,7 +206,7 @@ fn ProjectCard(id: ProjectId) -> impl IntoView {
                     {move || format!("Edit actions ({})", count(project.with(|p| p.as_ref().map_or(0, |p| p.actions.len()))))}
                 </Button>
                 <a class="button" href=new_thread>"New thread"</a>
-                <Button kind=Kind::Danger on:click=remove disabled=locked>"Remove project"</Button>
+                <Button kind=Kind::DestructiveOutline on:click=remove disabled=locked>"Remove project"</Button>
             </div>
         </article>
     }
@@ -236,6 +236,7 @@ mod tests {
             default_branch: None,
             missing: false,
             position: 0,
+            pinned: false,
             created_at: 0,
             default_config: own,
             default_workspace: None,

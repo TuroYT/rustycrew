@@ -4,6 +4,7 @@
 //! conversation. The rules that apply server frames to them have no browser
 //! dependency and are tested on the host.
 
+pub mod git;
 pub mod open;
 pub mod review;
 pub mod shell;

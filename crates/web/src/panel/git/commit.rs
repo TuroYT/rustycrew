@@ -1,6 +1,7 @@
 //! Changed files, and the commit made of them.
 
 use super::{Action, Failure, Repo, Section};
+use crate::panel::Surface;
 use crate::panel::diff::file::{KindMark, ask_discard};
 use crate::panel::drafts::{self, Field};
 use crate::panel::{Path, copy_path, count};
@@ -110,8 +111,13 @@ fn Row(repo: Repo, excluded: RwSignal<BTreeSet<String>>, file: FileStatus) -> im
         });
     };
     let show = move |_| {
-        let id = repo.thread();
-        app.open_diff(&id, DiffScope::Uncommitted, Some(path.get_value()));
+        crate::panel::open(
+            app,
+            Surface::Diff {
+                scope: Some(DiffScope::Uncommitted),
+                path: Some(path.get_value()),
+            },
+        );
     };
     let entries = move || {
         let mut entries = vec![path.with_value(|path| copy_path(app, path))];
@@ -123,7 +129,7 @@ fn Row(repo: Repo, excluded: RwSignal<BTreeSet<String>>, file: FileStatus) -> im
             };
             entries.push(
                 MenuEntry::item("Discard changes", discard)
-                    .icon(Icon::Undo)
+                    .icon(Icon::Undo2)
                     .danger()
                     .into(),
             );
@@ -143,7 +149,7 @@ fn Row(repo: Repo, excluded: RwSignal<BTreeSet<String>>, file: FileStatus) -> im
                 <Path path=file.path.clone()/>
                 {file.conflicted.then(|| view! { <small class="git-conflict">"Conflict"</small> })}
             </button>
-            <MenuButton label="File actions" entries><Glyph icon=Icon::More/></MenuButton>
+            <MenuButton label="File actions" entries><Glyph icon=Icon::Ellipsis/></MenuButton>
         </li>
     }
 }
@@ -231,7 +237,7 @@ fn Message(
                 <p class="note">{format!("The first line is longer than {SUBJECT} characters. Lists of commits cut it.")}</p>
             </Show>
             <div class="git-actions">
-                <Button kind=Kind::Quiet busy=repo.runs(Action::DraftMessage) disabled=busy on:click=draft>
+                <Button kind=Kind::Ghost busy=repo.runs(Action::DraftMessage) disabled=busy on:click=draft>
                     "Draft message"
                 </Button>
                 <span class="git-actions-end">

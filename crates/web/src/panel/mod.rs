@@ -1,4 +1,4 @@
-//! The tabs of the right panel. `layout::Panel` mounts the one that is open.
+//! The right panel: its tabs and what they show. Open something in it with [`open`].
 
 mod code;
 pub mod diff;
@@ -7,13 +7,65 @@ pub mod files;
 pub mod git;
 mod lazy;
 mod notes;
+mod state;
+pub mod tabs;
 pub mod terminal;
+
+pub use state::{Panels, Surface, Tab, ThreadPanel};
 
 use crate::app::App;
 use crate::net::Connection;
+use crate::state::review::{DiffTarget, FileTarget};
 use crate::ui::{Icon, MenuEntry, copy};
 use leptos::prelude::*;
 use rustycrew_proto::{Checkpoint, RpcError, ThreadId, TurnStatus};
+
+/// Opens a surface in the right panel of the thread on screen, or goes to its tab. A file
+/// opens to be looked at: the next one takes its place unless the user keeps it. Nothing
+/// happens without a thread.
+pub fn open(app: App, surface: Surface) {
+    let Some(thread_id) = app.router.thread_untracked() else {
+        return;
+    };
+    aim(app, &thread_id, &surface);
+    app.panels
+        .update(&thread_id, |panel| panel.show(surface, true));
+}
+
+/// Closes a surface when it shows, else opens it.
+pub fn toggle(app: App, surface: Surface) {
+    let shows = app.panels.current.with_untracked(|panel| {
+        let panel = panel.as_ref().filter(|panel| panel.open);
+        panel
+            .and_then(ThreadPanel::active)
+            .is_some_and(|tab| tab.id() == surface.id())
+    });
+    if shows {
+        app.panels.update_current(|panel| panel.open = false);
+    } else {
+        open(app, surface);
+    }
+}
+
+/// Tells the views of files and changes what to scroll to.
+fn aim(app: App, thread_id: &ThreadId, surface: &Surface) {
+    match surface {
+        Surface::Diff {
+            scope: Some(scope),
+            path,
+        } => app.review.diff.set(Some(DiffTarget {
+            thread_id: thread_id.clone(),
+            scope: scope.clone(),
+            path: path.clone(),
+        })),
+        Surface::File { path, line } => app.review.file.set(Some(FileTarget {
+            thread_id: thread_id.clone(),
+            path: path.clone(),
+            line: *line,
+        })),
+        _ => {}
+    }
+}
 
 /// Something asked from the server.
 #[derive(Clone, Debug, PartialEq, Eq)]

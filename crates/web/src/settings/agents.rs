@@ -135,11 +135,11 @@ fn driver_name(driver: Driver) -> &'static str {
 
 fn state_label(status: &AgentStatus) -> (&'static str, Icon) {
     match status {
-        AgentStatus::Checking => ("Checking", Icon::Refresh),
+        AgentStatus::Checking => ("Checking", Icon::RefreshCw),
         AgentStatus::Ready => ("Ready", Icon::Check),
-        AgentStatus::Missing { .. } => ("Not installed", Icon::Warning),
+        AgentStatus::Missing { .. } => ("Not installed", Icon::TriangleAlert),
         AgentStatus::SignedOut { .. } => ("Signed out", Icon::Lock),
-        AgentStatus::Error { .. } => ("Error", Icon::Warning),
+        AgentStatus::Error { .. } => ("Error", Icon::TriangleAlert),
         AgentStatus::Disabled => ("Turned off", Icon::Pause),
     }
 }
@@ -178,7 +178,7 @@ pub fn Agents() -> impl IntoView {
     };
     view! {
         <div class="setting-actions">
-            <Button icon=Icon::Refresh busy=refreshing on:click=refresh disabled=locked>"Check again"</Button>
+            <Button icon=Icon::RefreshCw busy=refreshing on:click=refresh disabled=locked>"Check again"</Button>
             <Button icon=Icon::Plus on:click=move |_| adding.set(true) disabled=locked>"Add an agent"</Button>
         </div>
         <Show
@@ -333,7 +333,7 @@ fn AgentCard(id: AgentId) -> impl IntoView {
             </details>
             <Show when=move || custom.get()>
                 <div class="setting-actions">
-                    <Button kind=Kind::Danger on:click=remove.clone() disabled=locked()>"Remove agent"</Button>
+                    <Button kind=Kind::DestructiveOutline on:click=remove.clone() disabled=locked()>"Remove agent"</Button>
                 </div>
             </Show>
         </article>

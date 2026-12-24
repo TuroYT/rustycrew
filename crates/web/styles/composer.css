@@ -20,21 +20,21 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
   transition: background-color var(--fast), border-color var(--fast);
 }
 .composer-box:hover {
-  border-color: color-mix(in srgb, var(--ink-2) 55%, var(--line));
+  border-color: color-mix(in srgb, var(--muted-foreground) 55%, var(--border));
 }
 .composer-box:focus-within {
-  border-color: var(--accent);
-  background: var(--surface);
-  outline: 1px solid var(--accent);
+  border-color: var(--primary);
+  background: var(--background);
+  outline: 1px solid var(--primary);
 }
 .composer-dropping {
-  border-color: var(--accent);
+  border-color: var(--primary);
 }
 
 .composer-input {
@@ -59,11 +59,11 @@
   z-index: 2;
   display: grid;
   place-items: center;
-  border: 1px dashed var(--accent);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  color: var(--accent);
-  font-weight: 550;
+  border: 1px dashed var(--primary);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+  color: var(--primary);
+  font-weight: 500;
   pointer-events: none;
 }
 
@@ -96,31 +96,31 @@
   padding-inline: 8px;
 }
 .composer-plan[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--accent);
-  font-weight: 550;
+  background: var(--accent);
+  color: var(--primary);
+  font-weight: 500;
 }
 
 .composer-count {
   margin-inline: 6px;
-  color: var(--ink-2);
-  font-size: var(--text-small);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 .composer-count-over {
-  color: var(--bad);
-  font-weight: 550;
+  color: var(--destructive-foreground);
+  font-weight: 500;
 }
 
 .composer-status {
   min-height: 1.45em;
   padding-inline: 2px;
-  color: var(--ink-2);
-  font-size: var(--text-small);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 .composer-status-bad {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 
 /* What was said about the paste or the files, inside the box */
@@ -131,8 +131,8 @@
   gap: 8px;
   margin: 4px 4px 0;
   padding-inline: 8px 0;
-  color: var(--ink-2);
-  font-size: var(--text-small);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
 }
 .composer-note > span {
   flex: 1;
@@ -152,19 +152,19 @@
   align-items: flex-start;
   gap: 8px 12px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
 }
 .composer-notice > .icon {
   margin-top: 2px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .composer-notice-bad {
-  border-color: var(--bad);
+  border-color: var(--destructive-foreground);
 }
 .composer-notice-bad > .icon {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .composer-notice-text {
   flex: 1 1 260px;
@@ -174,13 +174,13 @@
   overflow-wrap: anywhere;
 }
 .composer-notice-hint {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .composer-notice .command {
   display: inline-block;
   padding: 1px 6px;
-  background: var(--surface);
-  color: var(--ink);
+  background: var(--background);
+  color: var(--foreground);
 }
 .composer-notice-actions {
   display: flex;
@@ -206,9 +206,9 @@
   display: flex;
   align-items: center;
   max-width: min(280px, 100%);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
   overflow: hidden;
 }
 .attachment-open {
@@ -229,7 +229,7 @@ a.attachment-open:hover .attachment-name {
   width: 40px;
   height: 40px;
   border-radius: 3px;
-  background: var(--sunken);
+  background: var(--muted);
   object-fit: cover;
 }
 .attachment-icon {
@@ -238,7 +238,7 @@ a.attachment-open:hover .attachment-name {
   place-items: center;
   width: 28px;
   height: 28px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .attachment-text {
   min-width: 0;
@@ -252,33 +252,33 @@ a.attachment-open:hover .attachment-name {
   white-space: nowrap;
 }
 .attachment-state {
-  color: var(--ink-2);
-  font-size: var(--text-small);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
 }
 .attachment-failed {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .attachment-retry {
   flex: none;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding-inline: 8px;
-  color: var(--accent);
-  font-weight: 550;
-  border-radius: var(--radius);
+  color: var(--primary);
+  font-weight: 500;
+  border-radius: var(--radius-md);
 }
 .attachment-retry:hover {
-  background: var(--hover);
+  background: var(--accent);
 }
 .attachment-bar {
   position: absolute;
   inset: auto 0 0;
   height: 3px;
-  background: var(--sunken);
+  background: var(--muted);
 }
 .attachment-bar > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--primary);
   transition: width var(--fast);
 }
 
@@ -291,10 +291,10 @@ a.attachment-open:hover .attachment-name {
   z-index: 5;
   max-height: min(320px, 45dvh);
   padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-layer);
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+  box-shadow: var(--shadow-menu);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -314,7 +314,7 @@ a.attachment-open:hover .attachment-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .suggest-why {
   flex: none;
@@ -326,15 +326,15 @@ a.attachment-open:hover .attachment-name {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding-inline: 6px;
-  border-radius: var(--radius);
-  color: var(--ink-2);
-  font-size: var(--text-small);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 .meter-full {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .meter-track,
 .meter-fill {
@@ -342,7 +342,7 @@ a.attachment-open:hover .attachment-name {
   stroke-width: 2;
 }
 .meter-track {
-  stroke: var(--line);
+  stroke: var(--border);
 }
 .meter-fill {
   stroke: currentColor;
@@ -383,16 +383,16 @@ a.attachment-open:hover .attachment-name {
   min-width: 0;
 }
 .new-thread-label {
-  color: var(--ink-2);
-  font-size: var(--text-small);
-  font-weight: 550;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
 }
 .new-thread-field .select {
   min-width: 180px;
 }
 .new-thread-note {
-  color: var(--ink-2);
-  font-size: var(--text-small);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 .new-thread-empty {
@@ -404,14 +404,14 @@ a.attachment-open:hover .attachment-name {
   padding: 24px 20px;
 }
 .new-thread-empty > .icon {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .new-thread-empty h2 {
-  font-size: var(--text-title);
+  font-size: var(--text-xl);
   line-height: 1.25;
 }
 .new-thread-empty p {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 @media (max-width: 639px) {
   .new-thread-form {

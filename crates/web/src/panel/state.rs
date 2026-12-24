@@ -1,0 +1,494 @@
+//! What the right panel shows, remembered for each thread.
+
+use crate::prefs::storage;
+use crate::router::Router;
+use crate::ui::Icon;
+use leptos::prelude::*;
+use rustycrew_proto::{DiffScope, Millis, TerminalId, ThreadId};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Something that opens as a tab of the right panel, through [`super::open`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    /// The changes of the thread.
+    Diff {
+        /// `None` keeps the scope chosen last.
+        scope: Option<DiffScope>,
+        /// Scrolls to this file.
+        path: Option<String>,
+    },
+    /// The tree of files.
+    Files,
+    File {
+        /// Relative to the thread's workspace.
+        path: String,
+        /// 1-based.
+        line: Option<u32>,
+    },
+    Terminal(TerminalId),
+    PullRequest(u64),
+}
+
+impl Surface {
+    pub const DIFF: Self = Self::Diff {
+        scope: None,
+        path: None,
+    };
+
+    /// Two surfaces with the same id are the same tab.
+    pub fn id(&self) -> String {
+        match self {
+            Self::Diff { .. } => "diff".into(),
+            Self::Files => "files".into(),
+            Self::File { path, .. } => format!("file:{path}"),
+            Self::Terminal(id) => format!("terminal:{id}"),
+            Self::PullRequest(number) => format!("pull-request:{number}"),
+        }
+    }
+
+    /// The title of the tab. That of a terminal is live: see `tabs::title`.
+    pub fn title(&self) -> String {
+        match self {
+            Self::Diff { .. } => "Diff".into(),
+            Self::Files => "Files".into(),
+            Self::File { path, .. } => super::split_path(path).1.to_owned(),
+            Self::Terminal(_) => "Terminal".into(),
+            Self::PullRequest(number) => format!("#{number}"),
+        }
+    }
+
+    pub fn icon(&self) -> Icon {
+        match self {
+            Self::Diff { .. } => Icon::FileDiff,
+            Self::Files => Icon::Files,
+            Self::File { .. } => Icon::File,
+            Self::Terminal(_) => Icon::SquareTerminal,
+            Self::PullRequest(_) => Icon::GitPullRequestArrow,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    pub surface: Surface,
+    /// A file only looked at: the next one takes its place, until it is kept.
+    #[serde(default)]
+    pub preview: bool,
+}
+
+impl Tab {
+    pub fn id(&self) -> String {
+        self.surface.id()
+    }
+}
+
+/// How many closed tabs can be reopened.
+const REMEMBERED: usize = 20;
+
+/// The right panel of one thread.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadPanel {
+    pub open: bool,
+    pub tabs: Vec<Tab>,
+    /// Id of the tab that shows. `None` shows the launcher.
+    pub active: Option<String>,
+    /// The panel takes the place of the conversation.
+    pub maximized: bool,
+    /// Whether the thread details card shows, once the user chose.
+    pub details: Option<bool>,
+    /// Width in pixels, once changed.
+    pub width: Option<f64>,
+    /// The last ones closed, newest last.
+    closed: Vec<Surface>,
+    used_at: Millis,
+}
+
+impl ThreadPanel {
+    pub fn active(&self) -> Option<&Tab> {
+        let active = self.active.as_ref()?;
+        self.tabs.iter().find(|tab| tab.id() == *active)
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id() == id)
+    }
+
+    /// Opens the panel on a surface. With `preview` a file takes the place of the last one
+    /// that was only looked at.
+    pub fn show(&mut self, surface: Surface, preview: bool) {
+        let id = surface.id();
+        let preview = preview && matches!(surface, Surface::File { .. });
+        let known = self.position(&id);
+        let looked_at = || self.tabs.iter().position(|tab| tab.preview);
+        match known.or_else(|| looked_at().filter(|_| preview)) {
+            Some(at) => {
+                let tab = &mut self.tabs[at];
+                tab.preview &= preview;
+                tab.surface = surface;
+            }
+            None => self.tabs.push(Tab { surface, preview }),
+        }
+        self.active = Some(id);
+        self.open = true;
+    }
+
+    pub fn activate(&mut self, id: &str) {
+        if self.position(id).is_some() {
+            self.active = Some(id.to_owned());
+        }
+    }
+
+    /// Makes a tab that was only looked at stay.
+    pub fn keep(&mut self, id: &str) {
+        if let Some(at) = self.position(id) {
+            self.tabs[at].preview = false;
+        }
+    }
+
+    /// Closes tabs. The one that takes the place of the active one shows, and closing the
+    /// last one closes the panel.
+    pub fn close(&mut self, ids: &[String]) {
+        let at = self.active.as_ref().and_then(|id| self.position(id));
+        let kept_before = at.map(|at| {
+            let before = self.tabs[..at].iter();
+            before.filter(|tab| !ids.contains(&tab.id())).count()
+        });
+        let (gone, kept): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut self.tabs)
+            .into_iter()
+            .partition(|tab| ids.contains(&tab.id()));
+        self.tabs = kept;
+        // A closed terminal is gone.
+        let gone = gone.into_iter().map(|tab| tab.surface);
+        self.closed
+            .extend(gone.filter(|surface| !matches!(surface, Surface::Terminal(_))));
+        let excess = self.closed.len().saturating_sub(REMEMBERED);
+        self.closed.drain(..excess);
+        if self.active().is_none() {
+            let next = kept_before.and_then(|at| self.tabs.get(at).or(self.tabs.last()));
+            self.active = next.map(Tab::id);
+        }
+        if self.tabs.is_empty() {
+            self.open = false;
+            self.maximized = false;
+        }
+    }
+
+    pub fn close_others(&mut self, id: &str) {
+        let others: Vec<String> = self.ids().into_iter().filter(|other| other != id).collect();
+        self.close(&others);
+        self.activate(id);
+    }
+
+    pub fn close_right(&mut self, id: &str) {
+        let Some(at) = self.position(id) else { return };
+        let active_goes = self.active.as_ref().and_then(|id| self.position(id)) > Some(at);
+        let right = self.ids().split_off(at + 1);
+        self.close(&right);
+        if active_goes {
+            self.activate(id);
+        }
+    }
+
+    pub fn close_all(&mut self) {
+        self.close(&self.ids());
+    }
+
+    /// Opens again the tab closed last. False when there is none.
+    pub fn reopen(&mut self) -> bool {
+        let Some(surface) = self.closed.pop() else {
+            return false;
+        };
+        self.show(surface, false);
+        true
+    }
+
+    /// Puts tabs right before another one, or last, in the order they have.
+    pub fn move_before(&mut self, ids: &[String], before: Option<&str>) {
+        let (moved, mut rest): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut self.tabs)
+            .into_iter()
+            .partition(|tab| ids.contains(&tab.id()));
+        let at = before
+            .and_then(|before| rest.iter().position(|tab| tab.id() == before))
+            .unwrap_or(rest.len());
+        rest.splice(at..at, moved);
+        self.tabs = rest;
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.tabs.iter().map(Tab::id).collect()
+    }
+
+    /// Whether there is nothing worth remembering.
+    fn is_untouched(&self) -> bool {
+        let same = Self {
+            used_at: 0,
+            ..self.clone()
+        };
+        same == Self::default()
+    }
+}
+
+const KEY: &str = "rustycrew:right-panel-state:v2";
+/// The panels of the threads left alone longest are forgotten beyond this.
+const MOST: usize = 100;
+
+type All = BTreeMap<ThreadId, ThreadPanel>;
+
+fn prune(all: &mut All) {
+    all.retain(|_, panel| !panel.is_untouched());
+    let excess = all.len().saturating_sub(MOST);
+    let mut ages: Vec<(Millis, ThreadId)> =
+        all.iter().map(|(id, p)| (p.used_at, id.clone())).collect();
+    ages.sort();
+    for (_, id) in ages.into_iter().take(excess) {
+        all.remove(&id);
+    }
+}
+
+/// The right panels of every thread.
+#[derive(Clone, Copy)]
+pub struct Panels {
+    all: RwSignal<All>,
+    router: Router,
+    /// The one of the thread on screen. `None` when no thread is.
+    pub current: Memo<Option<ThreadPanel>>,
+}
+
+impl Panels {
+    pub fn start(router: Router) -> Self {
+        let mut stored: All = storage::get_json(KEY).unwrap_or_default();
+        prune(&mut stored);
+        let all = RwSignal::new(stored);
+        let current = Memo::new(move |_| {
+            let id = router.thread()?;
+            Some(all.with(|all| all.get(&id).cloned().unwrap_or_default()))
+        });
+        Self {
+            all,
+            router,
+            current,
+        }
+    }
+
+    /// Reads one thing of the current panel. Tracked, but a view depending on it runs
+    /// again at each change: put it in a memo.
+    pub fn read<T: Default>(&self, read: impl FnOnce(&ThreadPanel) -> T) -> T {
+        self.current
+            .with(|panel| panel.as_ref().map(read).unwrap_or_default())
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.read(|panel| panel.open)
+    }
+
+    /// Changes the panel of a thread, and remembers it.
+    pub fn update(&self, id: &ThreadId, change: impl FnOnce(&mut ThreadPanel)) {
+        self.preview(id, change);
+        self.all.update_untracked(prune);
+        self.all.with_untracked(|all| storage::set(KEY, all));
+    }
+
+    /// Same, without writing it down yet: while a border is dragged.
+    pub fn preview(&self, id: &ThreadId, change: impl FnOnce(&mut ThreadPanel)) {
+        self.all.update(|all| {
+            let panel = all.entry(id.clone()).or_default();
+            change(panel);
+            panel.used_at = crate::clock::now();
+        });
+    }
+
+    /// Changes the panel of the thread on screen. Nothing happens without one.
+    pub fn update_current(&self, change: impl FnOnce(&mut ThreadPanel)) {
+        if let Some(id) = self.router.thread_untracked() {
+            self.update(&id, change);
+        }
+    }
+
+    /// Whether the details card shows. `by_default` tells for a thread where the user
+    /// never chose. Tracked.
+    pub fn details(&self, by_default: bool) -> bool {
+        self.read(|panel| Some(panel.details.unwrap_or(by_default)))
+            .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> Surface {
+        Surface::File {
+            path: path.into(),
+            line: None,
+        }
+    }
+
+    /// Files named by one letter each, the last one active.
+    fn panel(files: &str) -> ThreadPanel {
+        let mut panel = ThreadPanel::default();
+        for name in files.chars() {
+            panel.show(file(&name.to_string()), false);
+        }
+        panel
+    }
+
+    fn id(name: &str) -> String {
+        file(name).id()
+    }
+
+    /// The names of the tabs, with the active one after a colon.
+    fn look(panel: &ThreadPanel) -> String {
+        let names: String = panel.tabs.iter().map(|tab| tab.surface.title()).collect();
+        let active = panel.active().map(|tab| tab.surface.title());
+        format!("{names}:{}", active.unwrap_or_default())
+    }
+
+    #[test]
+    fn a_surface_opens_once() {
+        let mut panel = panel("ab");
+        panel.show(Surface::DIFF, false);
+        panel.show(file("a"), false);
+        assert_eq!(look(&panel), "abDiff:a");
+        let at_path = Surface::Diff {
+            scope: None,
+            path: Some("a".into()),
+        };
+        panel.show(at_path.clone(), false);
+        assert_eq!(look(&panel), "abDiff:Diff");
+        assert_eq!(panel.active().unwrap().surface, at_path);
+        assert!(panel.open);
+    }
+
+    #[test]
+    fn a_file_looked_at_gives_way_to_the_next_one() {
+        let mut panel = panel("a");
+        panel.show(file("b"), true);
+        panel.show(file("c"), true);
+        assert_eq!(look(&panel), "ac:c");
+        // Looking again at a tab that stays does not make it leave.
+        panel.show(file("a"), true);
+        panel.show(file("d"), true);
+        assert_eq!(look(&panel), "ad:d");
+        panel.keep(&id("d"));
+        panel.show(file("e"), true);
+        assert_eq!(look(&panel), "ade:e");
+        // Opening it for good keeps it.
+        panel.show(file("e"), false);
+        panel.show(file("f"), true);
+        assert_eq!(look(&panel), "adef:f");
+        // Only files are looked at.
+        panel.show(Surface::Files, true);
+        assert!(!panel.active().unwrap().preview);
+    }
+
+    #[test]
+    fn closing_shows_what_comes_after_or_the_last() {
+        let mut panel = panel("abc");
+        panel.activate(&id("b"));
+        panel.close(&[id("b")]);
+        assert_eq!(look(&panel), "ac:c");
+        panel.close(&[id("c")]);
+        assert_eq!(look(&panel), "a:a");
+        panel.close(&[id("nope")]);
+        assert_eq!(look(&panel), "a:a");
+        panel.maximized = true;
+        panel.close(&[id("a")]);
+        assert_eq!(look(&panel), ":");
+        assert!(!panel.open && !panel.maximized);
+    }
+
+    #[test]
+    fn closing_another_tab_keeps_the_active_one() {
+        let mut panel = panel("abc");
+        panel.close(&[id("a")]);
+        assert_eq!(look(&panel), "bc:c");
+        let mut panel = self::panel("abcd");
+        panel.activate(&id("c"));
+        panel.close(&[id("a"), id("c")]);
+        assert_eq!(look(&panel), "bd:d");
+    }
+
+    #[test]
+    fn others_and_those_to_the_right_close() {
+        let mut others = panel("abc");
+        others.close_others(&id("a"));
+        assert_eq!(look(&others), "a:a");
+        let mut right = panel("abcd");
+        right.close_right(&id("b"));
+        assert_eq!(look(&right), "ab:b");
+        let mut right = panel("abc");
+        right.activate(&id("a"));
+        right.close_right(&id("b"));
+        assert_eq!(look(&right), "ab:a");
+        right.close_right(&id("b"));
+        assert_eq!(look(&right), "ab:a");
+        right.close_all();
+        assert!(!right.open && right.tabs.is_empty());
+    }
+
+    #[test]
+    fn closed_tabs_come_back_but_not_terminals() {
+        let mut panel = panel("ab");
+        panel.show(Surface::Terminal("t".into()), false);
+        panel.close_all();
+        assert!(panel.reopen());
+        assert_eq!(look(&panel), "b:b");
+        assert!(panel.reopen());
+        assert_eq!(look(&panel), "ba:a");
+        assert!(!panel.reopen());
+        for n in 0..REMEMBERED + 1 {
+            panel.show(file(&n.to_string()), false);
+        }
+        panel.close_all();
+        assert_eq!(panel.closed.len(), REMEMBERED);
+    }
+
+    #[test]
+    fn tabs_move_together_in_their_order() {
+        let mut panel = panel("abcd");
+        panel.move_before(&[id("c"), id("a")], Some(&id("d")));
+        assert_eq!(look(&panel), "bacd:d");
+        panel.move_before(&[id("b")], None);
+        assert_eq!(look(&panel), "acdb:d");
+        // Before itself, or before one that is gone: last.
+        panel.move_before(&[id("a")], Some(&id("a")));
+        assert_eq!(look(&panel), "cdba:d");
+    }
+
+    #[test]
+    fn only_so_many_threads_are_remembered() {
+        let mut all = All::new();
+        for n in 0..MOST + 3 {
+            let mut panel = panel("a");
+            panel.used_at = n as Millis;
+            all.insert(format!("{n}").into(), panel);
+        }
+        all.insert(
+            "untouched".into(),
+            ThreadPanel {
+                used_at: 9999,
+                ..Default::default()
+            },
+        );
+        prune(&mut all);
+        assert_eq!(all.len(), MOST);
+        assert!(!all.contains_key(&"2".into()) && all.contains_key(&"3".into()));
+        assert!(!all.contains_key(&"untouched".into()));
+    }
+
+    #[test]
+    fn what_was_stored_reads_back() {
+        let mut panel = panel("é");
+        panel.show(Surface::DIFF, false);
+        panel.show(Surface::Terminal("t".into()), false);
+        let text = serde_json::to_string(&panel).unwrap();
+        assert_eq!(serde_json::from_str::<ThreadPanel>(&text).unwrap(), panel);
+        assert_eq!(
+            serde_json::from_str::<ThreadPanel>("{}").unwrap(),
+            ThreadPanel::default()
+        );
+    }
+}

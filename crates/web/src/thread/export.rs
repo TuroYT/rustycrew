@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::ItemsBefore;
 use rustycrew_proto::*;
+use std::collections::BTreeMap;
 
 const PAGE: u32 = 500;
 
@@ -103,12 +104,17 @@ fn markdown(title: &str, agent: &str, items: &[ItemBody]) -> String {
             ItemBody::Plan { markdown } => (agent, format!("Plan:\n\n{}", markdown.trim()), false),
             ItemBody::Todo { steps } => (agent, checklist(steps), false),
             ItemBody::Tool(call) => (agent, tool(call), true),
+            ItemBody::Answered { questions, answers } => {
+                ("You", answered(questions, answers), false)
+            }
             ItemBody::Notice { text, .. } => (
                 agent,
                 format!("> {}", text.trim().replace('\n', "\n> ")),
                 false,
             ),
-            ItemBody::Reasoning { .. } | ItemBody::Compacted => continue,
+            ItemBody::Reasoning { .. } | ItemBody::Compacted { .. } | ItemBody::Setup { .. } => {
+                continue;
+            }
         };
         if text.is_empty() {
             continue;
@@ -149,6 +155,20 @@ fn said(text: &str, attachments: &[Attachment], comments: &[ReviewComment]) -> S
         )
     }));
     parts.join("\n\n")
+}
+
+/// Each question with what was answered.
+pub fn answered(questions: &[Question], answers: &BTreeMap<String, Vec<String>>) -> String {
+    let lines = questions.iter().map(|question| {
+        let given = answers.get(&question.id).map(|given| given.join(", "));
+        let given = given.filter(|given| !given.trim().is_empty());
+        format!(
+            "**{}** {}",
+            question.text.trim(),
+            given.as_deref().unwrap_or("Skipped")
+        )
+    });
+    lines.collect::<Vec<_>>().join("\n\n")
 }
 
 fn checklist(steps: &[PlanStep]) -> String {
@@ -213,6 +233,8 @@ mod tests {
             exit_code: None,
             changes: Vec::new(),
             ended_at: None,
+            background: false,
+            agent: None,
         })
     }
 
@@ -244,7 +266,7 @@ mod tests {
                     excerpt: "```\n".into(),
                     text: "why".into(),
                 }],
-                steered: false,
+                state: MessageState::Sent,
             },
             ItemBody::Reasoning {
                 text: "hidden".into(),

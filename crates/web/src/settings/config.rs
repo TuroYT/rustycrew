@@ -4,7 +4,9 @@
 use crate::app::use_app;
 use crate::ui::{Segmented, Select, SelectOption, Switch};
 use leptos::prelude::*;
-use rustycrew_proto::{AgentId, AgentInfo, AgentSettings, AgentStatus, PermissionMode, RunConfig};
+use rustycrew_proto::{
+    AgentId, AgentInfo, AgentSettings, AgentStatus, EffortInfo, PermissionMode, RunConfig,
+};
 use std::collections::BTreeMap;
 
 /// The value that stands for "let the agent pick".
@@ -86,7 +88,7 @@ pub fn switch_agent(config: &RunConfig, agent: &AgentInfo) -> RunConfig {
 }
 
 /// Reasoning levels of the chosen model.
-pub fn efforts_of(agent: Option<&AgentInfo>, model: Option<&str>) -> Vec<String> {
+pub fn efforts_of(agent: Option<&AgentInfo>, model: Option<&str>) -> Vec<EffortInfo> {
     let Some(agent) = agent else {
         return Vec::new();
     };
@@ -177,7 +179,7 @@ pub fn ConfigPicker(
                         label="Reasoning effort" disabled
                         options=Signal::derive(move || {
                             let mut options = vec![SelectOption::new("", "Model's default")];
-                            options.extend(efforts.get().into_iter().map(|e| SelectOption::new(e.clone(), e)));
+                            options.extend(efforts.get().into_iter().map(|e| SelectOption::new(e.id, e.label)));
                             options
                         })
                         value=Signal::derive(move || value.with(|c| c.effort.clone().unwrap_or_default()))
@@ -237,7 +239,7 @@ mod tests {
                 id: "m1".into(),
                 name: "M1".into(),
                 description: None,
-                efforts: vec!["low".into(), "high".into()],
+                efforts: vec![EffortInfo::new("low"), EffortInfo::new("high")],
                 context_window: None,
             }],
             default_model: Some("m1".into()),
@@ -348,8 +350,12 @@ mod tests {
     #[test]
     fn efforts_use_the_chosen_model_or_the_agents_default() {
         let info = agent("a", AgentStatus::Ready, vec![], false);
-        assert_eq!(efforts_of(Some(&info), None), ["low", "high"]);
-        assert_eq!(efforts_of(Some(&info), Some("m1")), ["low", "high"]);
+        let ids = |model| -> Vec<String> {
+            let efforts = efforts_of(Some(&info), model).into_iter();
+            efforts.map(|effort| effort.id).collect()
+        };
+        assert_eq!(ids(None), ["low", "high"]);
+        assert_eq!(ids(Some("m1")), ["low", "high"]);
         assert!(efforts_of(Some(&info), Some("other")).is_empty());
         assert!(efforts_of(None, None).is_empty());
     }

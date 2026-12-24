@@ -616,7 +616,7 @@ pub fn Editor(
                 };
                 view! {
                     <div class="composer-notice composer-notice-bad" role="alert">
-                        <Glyph icon=Icon::Warning/>
+                        <Glyph icon=Icon::TriangleAlert/>
                         <div class="composer-notice-text"><p>{headline}</p></div>
                         <div class="composer-notice-actions">
                             {unsure.then(|| view! {
@@ -624,7 +624,7 @@ pub fn Editor(
                                     {if duplicates { "Start anyway" } else { "Send again" }}
                                 </Button>
                             })}
-                            <Button kind=Kind::Quiet on:click=move |_| handle.with_value(Draft::dismiss_failure)>
+                            <Button kind=Kind::Ghost on:click=move |_| handle.with_value(Draft::dismiss_failure)>
                                 "Dismiss"
                             </Button>
                         </div>
@@ -637,7 +637,7 @@ pub fn Editor(
                         <Glyph icon=Icon::Info/>
                         <span>{item.1}</span>
                         <IconButton
-                            icon=Icon::Close label="Dismiss the note"
+                            icon=Icon::X label="Dismiss the note"
                             on:click=move |_| notes.update(|notes| {
                                 if item.0 < notes.len() {
                                     notes.remove(item.0);
@@ -698,12 +698,12 @@ pub fn Editor(
                         }
                     />
                     <IconButton
-                        icon=Icon::Attach label="Attach files" command="composer.attach"
+                        icon=Icon::Paperclip label="Attach files" command="composer.attach"
                         disabled=Signal::derive(move || read_only.get())
                         on:click=move |_| { app.commands.run("composer.attach"); }
                     />
                     <IconButton
-                        icon=Icon::At label="Mention a file"
+                        icon=Icon::AtSign label="Mention a file"
                         disabled=Signal::derive(move || read_only.get() || project_id.with(Option::is_none))
                         on:click=mention_here
                     />
@@ -716,7 +716,7 @@ pub fn Editor(
                     <span class="composer-actions">
                         {on_stop.map(|stop| view! {
                             <Show when=move || running.get()>
-                                <Button icon=Icon::Stop on:click=move |_| stop.run(())>"Stop"</Button>
+                                <Button icon=Icon::Square on:click=move |_| stop.run(())>"Stop"</Button>
                             </Show>
                         })}
                         <Button

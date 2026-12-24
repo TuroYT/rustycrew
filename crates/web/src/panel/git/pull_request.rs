@@ -141,7 +141,7 @@ fn Shown(repo: Repo, request: PullRequest) -> impl IntoView {
     };
     view! {
         <div class="pr">
-            <Glyph icon=Icon::PullRequest/>
+            <Glyph icon=Icon::GitPullRequestArrow/>
             <div class="pr-text">
                 <a href=request.url.clone() target="_blank" rel="noopener noreferrer" dir="auto">
                     {request.title}" "<span class="pr-number">{format!("#{}", request.number)}</span>
@@ -153,7 +153,7 @@ fn Shown(repo: Repo, request: PullRequest) -> impl IntoView {
                 {checks.map(|(text, class)| view! { <p class=class>{text}</p> })}
             </div>
             <IconButton
-                icon=Icon::Refresh label="Check again" disabled=repo.runs(Action::CheckRequest) on:click=check
+                icon=Icon::RefreshCw label="Check again" disabled=repo.runs(Action::CheckRequest) on:click=check
             />
         </div>
     }
@@ -226,7 +226,7 @@ fn Form(repo: Repo, another: RwSignal<bool>) -> impl IntoView {
                 <p class="note">{move || format!("{} not committed will not be in it.", count(left_out.get(), "file"))}</p>
             </Show>
             <div class="git-actions">
-                <Button kind=Kind::Quiet busy=repo.runs(Action::DraftRequest) disabled=busy on:click=draft>
+                <Button kind=Kind::Ghost busy=repo.runs(Action::DraftRequest) disabled=busy on:click=draft>
                     "Draft text"
                 </Button>
                 <span class="git-actions-end">

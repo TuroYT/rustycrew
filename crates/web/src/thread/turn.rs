@@ -6,6 +6,7 @@ use super::tool::Counts;
 use crate::clock::duration;
 use crate::composer::client_key;
 use crate::composer::meter::compact;
+use crate::panel::Surface;
 use crate::router::Route;
 use crate::state::thread::Row;
 use crate::ui::{Button, Choice, Glyph, Icon, IconButton, Question, copy};
@@ -14,7 +15,7 @@ use leptos::prelude::*;
 use rustycrew_proto::rpc::{Delivery, MessageSend, ThreadFork, ThreadRevert};
 use rustycrew_proto::*;
 
-/// `Worked for 3 min 05 s`
+/// `Worked for 3m 5s`
 fn summary(turn: &Turn) -> String {
     let took = turn.ended_at.map(|end| duration(end - turn.started_at));
     let (verb, alone) = match turn.status {
@@ -74,9 +75,10 @@ fn Facts(turn: Turn) -> impl IntoView {
         _ => None,
     };
     let show_changes = move |_| {
-        let turn_id = id.get_value();
-        chat.app
-            .open_diff(&chat.id(), DiffScope::Turn { turn_id }, None);
+        let scope = Some(DiffScope::Turn {
+            turn_id: id.get_value(),
+        });
+        crate::panel::open(chat.app, Surface::Diff { scope, path: None });
     };
     let can_restore = matches!(turn.checkpoint, Checkpoint::Ready { .. });
     let answer = move |_| match last_answer(&chat, &id.get_value()) {
@@ -93,7 +95,7 @@ fn Facts(turn: Turn) -> impl IntoView {
             {cost.map(|cost| view! { <span data-tip="Estimate at API prices">{money(cost)}</span> })}
             {changed.map(|(files, added, removed)| view! {
                 <button type="button" class="facts-files" data-tip="Show what this turn changed" on:click=show_changes>
-                    <Glyph icon=Icon::Diff/>
+                    <Glyph icon=Icon::FileDiff/>
                     {if files == 1 { "1 file".to_owned() } else { format!("{files} files") }}
                     " "
                     <Counts added removed/>
@@ -104,13 +106,13 @@ fn Facts(turn: Turn) -> impl IntoView {
             <IconButton icon=Icon::Copy label="Copy the answer" on:click=answer/>
             <Show when=move || chat.can_act()>
                 <IconButton
-                    icon=Icon::Fork label="Fork from here"
+                    icon=Icon::GitFork label="Fork from here"
                     on:click=move |_| fork(&chat, id.get_value())
                 />
             </Show>
             <Show when=move || idle.get()>
                 <IconButton
-                    icon=Icon::Undo label="Go back to before this turn"
+                    icon=Icon::Undo2 label="Go back to before this turn"
                     on:click=move |_| ask_revert(chat, id.get_value(), can_restore)
                 />
             </Show>
@@ -210,10 +212,10 @@ fn Failure(turn: Turn) -> impl IntoView {
     };
     view! {
         <div class="failure">
-            <Glyph icon=Icon::Warning/>
+            <Glyph icon=Icon::TriangleAlert/>
             <p dir="auto">{error}</p>
             <Show when=move || newest.get()>
-                <Button icon=Icon::Refresh busy=sent on:click=retry>"Send the message again"</Button>
+                <Button icon=Icon::RefreshCw busy=sent on:click=retry>"Send the message again"</Button>
             </Show>
         </div>
     }
@@ -297,18 +299,19 @@ mod tests {
             ended_at,
             usage: None,
             checkpoint: Checkpoint::Pending,
+            failure: None,
         }
     }
 
     #[test]
     fn a_turn_says_how_it_ended() {
         for (status, ended, expected) in [
-            (TurnStatus::Completed, Some(4_000), "Worked for 3 s"),
-            (TurnStatus::Interrupted, Some(1_000), "Stopped after 0 s"),
-            (TurnStatus::Failed, Some(66_000), "Failed after 1 min 05 s"),
+            (TurnStatus::Completed, Some(4_000), "Worked for 3.0s"),
+            (TurnStatus::Interrupted, Some(1_000), "Stopped after 0ms"),
+            (TurnStatus::Failed, Some(66_000), "Failed after 1m 5s"),
             (TurnStatus::Failed, None, "Failed"),
             // A clock that went backwards.
-            (TurnStatus::Completed, Some(0), "Worked for 0 s"),
+            (TurnStatus::Completed, Some(0), "Worked for 0ms"),
         ] {
             assert_eq!(summary(&turn(status, ended)), expected);
         }

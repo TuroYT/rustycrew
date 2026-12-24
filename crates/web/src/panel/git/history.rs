@@ -3,6 +3,7 @@
 use super::Repo;
 use crate::clock::Ago;
 use crate::panel::Latest;
+use crate::panel::Surface;
 use crate::ui::{Button, Kind};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -49,7 +50,7 @@ pub fn Commits(repo: Repo) -> impl IntoView {
                     </For>
                 </ul>
                 <Show when=may_have_more>
-                    <Button kind=Kind::Quiet on:click=move |_| limit.set(MORE)>"Show more"</Button>
+                    <Button kind=Kind::Ghost on:click=move |_| limit.set(MORE)>"Show more"</Button>
                 </Show>
             </section>
         </Show>
@@ -62,7 +63,13 @@ fn Row(repo: Repo, commit: Commit) -> impl IntoView {
     let short: String = sha.chars().take(7).collect();
     let show = move |_| {
         let scope = DiffScope::Commit { sha: sha.clone() };
-        repo.app.open_diff(&repo.thread(), scope, None);
+        crate::panel::open(
+            repo.app,
+            Surface::Diff {
+                scope: Some(scope),
+                path: None,
+            },
+        );
     };
     view! {
         <li>

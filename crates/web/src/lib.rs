@@ -20,6 +20,7 @@ mod pairing;
 mod palette;
 pub mod panel;
 pub mod prefs;
+mod pull_requests;
 pub mod router;
 mod schedules;
 pub mod settings;

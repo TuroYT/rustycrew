@@ -162,6 +162,9 @@ impl Demo {
             Call::ThreadUpdate(call) => {
                 self.edit_thread(&call.id, |thread| apply_patch(thread, call.patch, now))
             }
+            Call::ThreadVisit(call) => self.edit_thread(&call.id, |thread| {
+                thread.last_visited_at = Some(now);
+            }),
             Call::ThreadDelete(call) => {
                 self.shell(ShellChange::ThreadRemoved { id: call.id });
                 ok(())
@@ -279,6 +282,7 @@ impl Demo {
                 title: thread.title,
                 project_id: thread.project_id,
                 snippet: format!("… {query} is mentioned in the last answer …"),
+                message: None,
             })
             .collect()
     }
@@ -395,7 +399,8 @@ impl Demo {
         self.change(id, ThreadChange::Turn { turn });
         let _ = self.edit_thread(id, |thread| {
             thread.status = ThreadStatus::Idle;
-            thread.unread = true;
+            thread.last_turn_ended_at = Some(now());
+            thread.last_visited_at = Some(now());
         });
     }
 
@@ -491,6 +496,9 @@ fn apply_patch(thread: &mut Thread, patch: ThreadPatch, now: Millis) {
         thread.archived_at = when(archived);
     }
     if let Some(unread) = patch.unread {
-        thread.unread = unread;
+        thread.last_visited_at = if unread { None } else { Some(now) };
+        if unread && thread.last_turn_ended_at.is_none() {
+            thread.last_turn_ended_at = Some(now);
+        }
     }
 }

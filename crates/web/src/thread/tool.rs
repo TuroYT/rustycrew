@@ -155,7 +155,7 @@ pub fn icon(kind: ToolKind) -> Icon {
         ToolKind::Search => Icon::Search,
         ToolKind::Web => Icon::Globe,
         ToolKind::Mcp => Icon::Unplug,
-        ToolKind::Subagent => Icon::Agent,
+        ToolKind::Subagent => Icon::Bot,
         ToolKind::Other => Icon::Settings,
     }
 }
@@ -168,7 +168,7 @@ fn kind_label(icon: Icon) -> &'static str {
         Icon::File => "Read",
         Icon::Search => "Search",
         Icon::Globe => "Web",
-        Icon::Agent => "Subagent",
+        Icon::Bot => "Subagent",
         _ => "Tool",
     }
 }
@@ -571,6 +571,8 @@ mod tests {
             exit_code: Some(0),
             changes: Vec::new(),
             ended_at: None,
+            background: false,
+            agent: None,
         }
     }
 

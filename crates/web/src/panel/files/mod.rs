@@ -210,7 +210,7 @@ pub fn FilesPanel(
                             />
                         </span>
                     </Show>
-                    <IconButton icon=Icon::Refresh label="Refresh" on:click=move |_| files.refresh()/>
+                    <IconButton icon=Icon::RefreshCw label="Refresh" on:click=move |_| files.refresh()/>
                 </div>
                 <div class="files-list">
                     {move || if searching.get() {

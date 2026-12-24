@@ -1,10 +1,10 @@
 //! Addresses: pure parsing and formatting, and the browser history behind them.
 //!
-//! The path says which screen is open, the query which panel tab is.
+//! Settings and usage open over the screen before them, which stays as it was:
+//! [`Router::workspace`] still names it.
 
 use leptos::prelude::*;
 use rustycrew_proto::{ProjectId, ThreadId};
-use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -19,17 +19,23 @@ pub enum Route {
     Settings(Section),
     /// `/usage`
     Usage,
-    /// `/schedules`
-    Schedules,
+    /// `/pull-requests`
+    PullRequests,
     NotFound,
 }
 
-/// Names a fixed set of values in addresses and on screen.
-macro_rules! named {
+impl Route {
+    /// Whether it opens over the current screen instead of replacing it.
+    pub fn is_modal(&self) -> bool {
+        matches!(self, Self::Settings(_) | Self::Usage)
+    }
+}
+
+/// Names the sections in addresses and on screen.
+macro_rules! sections {
     ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident = $slug:literal, $label:literal;)+ }) => {
         $(#[$doc])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        #[serde(rename_all = "snake_case")]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum $name { $($(#[$vdoc])* $variant),+ }
 
         impl $name {
@@ -47,34 +53,43 @@ macro_rules! named {
     };
 }
 
-named! {
-    /// A page of the settings.
+sections! {
+    /// A page of the settings, in the order of their navigation.
     Section {
         General = "general", "General";
         Appearance = "appearance", "Appearance";
-        Agents = "agents", "Agents";
-        Git = "git", "Git";
-        Keyboard = "keyboard", "Keyboard";
-        Devices = "devices", "Devices";
-        Archive = "archive", "Archive";
+        Chat = "chat", "Chat";
+        Diffs = "diffs", "Diffs & pull requests";
+        Keybindings = "keybindings", "Keybindings";
+        Providers = "providers", "Providers";
+        Threads = "threads", "Threads";
+        ScheduledTasks = "scheduled-tasks", "Scheduled tasks";
+        Projects = "projects", "Projects";
+        SourceControl = "source-control", "Source control";
+        Worktrees = "worktrees", "Worktrees";
+        Access = "access", "Sharing & access";
         About = "about", "About";
+        Archive = "archived", "Archive";
     }
 }
 
-named! {
-    /// A tab of the right panel.
-    PanelTab {
-        Diff = "diff", "Changes";
-        Files = "files", "Files";
-        Git = "git", "Git";
-        Terminal = "terminal", "Terminal";
+impl Section {
+    /// The slug, or one that an older version used.
+    fn from_address(slug: &str) -> Option<Self> {
+        Self::from_slug(slug).or(match slug {
+            "agents" => Some(Self::Providers),
+            "git" => Some(Self::SourceControl),
+            "keyboard" => Some(Self::Keybindings),
+            "devices" => Some(Self::Access),
+            "archive" => Some(Self::Archive),
+            _ => None,
+        })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
     pub route: Route,
-    pub panel: Option<PanelTab>,
     /// Keeps the debug-only demo mode across navigation.
     pub demo: bool,
 }
@@ -102,14 +117,16 @@ impl Address {
             },
             ["t", id] => Route::Thread(id.into()),
             ["settings"] => Route::Settings(Section::General),
-            ["settings", slug] => Section::from_slug(slug).map_or(Route::NotFound, Route::Settings),
+            ["settings", slug] => {
+                Section::from_address(slug).map_or(Route::NotFound, Route::Settings)
+            }
             ["usage"] => Route::Usage,
-            ["schedules"] => Route::Schedules,
+            ["schedules"] => Route::Settings(Section::ScheduledTasks),
+            ["pull-requests"] => Route::PullRequests,
             _ => Route::NotFound,
         };
         Self {
             route,
-            panel: get("panel").and_then(PanelTab::from_slug),
             demo: get("demo") == Some("1"),
         }
     }
@@ -120,15 +137,12 @@ impl Address {
             Route::Thread(id) => (format!("/t/{}", encode(id.as_str())), None),
             Route::Settings(section) => (format!("/settings/{}", section.slug()), None),
             Route::Usage => ("/usage".to_owned(), None),
-            Route::Schedules => ("/schedules".to_owned(), None),
+            Route::PullRequests => ("/pull-requests".to_owned(), None),
             Route::NotFound => ("/not-found".to_owned(), None),
         };
         let mut pairs = Vec::new();
         if let Some(project) = project {
             pairs.push(format!("project={}", encode(project.as_str())));
-        }
-        if let Some(panel) = self.panel {
-            pairs.push(format!("panel={}", panel.slug()));
         }
         if self.demo {
             pairs.push("demo=1".to_owned());
@@ -193,12 +207,24 @@ pub fn pairing_code(fragment: &str) -> Option<String> {
         .map(|(_, code)| code.trim().to_owned())
 }
 
-/// The open address. Reading `route` or `panel` in a view tracks only that part.
+/// The open address.
 #[derive(Clone, Copy)]
 pub struct Router {
     address: RwSignal<Address>,
     pub route: Memo<Route>,
-    pub panel: Memo<Option<PanelTab>>,
+    /// The screen under the settings or the usage when they are open, else the route.
+    pub workspace: Memo<Route>,
+    /// The open modal was opened from this page, so Back closes it.
+    modal_pushed: StoredValue<bool>,
+}
+
+/// The screen to show under `route`, after `before`.
+fn under(route: &Route, before: Option<&Route>) -> Route {
+    match before {
+        _ if !route.is_modal() => route.clone(),
+        Some(before) => before.clone(),
+        None => Route::New { project: None },
+    }
 }
 
 impl Router {
@@ -206,10 +232,16 @@ impl Router {
     pub fn start() -> Self {
         let address = RwSignal::new(current());
         window_event_listener(leptos::ev::popstate, move |_| address.set(current()));
+        let workspace = Memo::new(move |before: Option<&Route>| {
+            address.with(|address| under(&address.route, before))
+        });
+        // Read at each change, or it could miss a screen that nobody looked at.
+        Effect::new(move || workspace.track());
         Self {
             address,
             route: Memo::new(move |_| address.with(|a| a.route.clone())),
-            panel: Memo::new(move |_| address.with(|a| a.panel)),
+            workspace,
+            modal_pushed: StoredValue::new(false),
         }
     }
 
@@ -217,9 +249,9 @@ impl Router {
         self.address.with_untracked(|a| a.demo)
     }
 
-    /// The open thread, if a thread is open.
+    /// The thread on screen, also while settings or usage cover it.
     pub fn thread(&self) -> Option<ThreadId> {
-        self.route.with(|route| match route {
+        self.workspace.with(|route| match route {
             Route::Thread(id) => Some(id.clone()),
             _ => None,
         })
@@ -230,19 +262,16 @@ impl Router {
         untrack(|| self.thread())
     }
 
-    /// The link to a screen. The panel stays open from one thread to another.
+    /// The link to a screen.
     pub fn href(&self, route: Route) -> String {
         self.address_of(route).href()
     }
 
     fn address_of(&self, route: Route) -> Address {
-        self.address.with_untracked(|now| Address {
-            panel: now
-                .panel
-                .filter(|_| matches!((&now.route, &route), (Route::Thread(_), Route::Thread(_)))),
-            demo: now.demo,
+        Address {
+            demo: self.is_demo(),
             route,
-        })
+        }
     }
 
     /// Opens a screen as a new history entry.
@@ -255,12 +284,31 @@ impl Router {
         self.write(self.address_of(route), true);
     }
 
-    /// Opens, switches or closes (`None`) the right panel. No history entry is
-    /// added: Back leaves the thread and does not replay every tab.
-    pub fn set_panel(&self, panel: Option<PanelTab>) {
-        let mut address = self.address.get_untracked();
-        address.panel = panel;
-        self.write(address, true);
+    /// Goes back to the screen under the settings or the usage.
+    pub fn close_modal(&self) {
+        if !self
+            .address
+            .with_untracked(|address| address.route.is_modal())
+        {
+            return;
+        }
+        if self.modal_pushed.get_value() {
+            self.back();
+        } else {
+            self.replace(self.workspace.get_untracked());
+        }
+    }
+
+    pub fn back(&self) {
+        if let Ok(history) = window().history() {
+            let _ = history.back();
+        }
+    }
+
+    pub fn forward(&self) {
+        if let Ok(history) = window().history() {
+            let _ = history.forward();
+        }
     }
 
     /// Follows a link of this app, given as a path with its query.
@@ -271,7 +319,13 @@ impl Router {
     }
 
     fn push(&self, address: Address) {
-        self.write(address, false);
+        let from_modal = self.address.with_untracked(|now| now.route.is_modal());
+        // From one page of the settings to another: one Back closes them all.
+        let within = from_modal && address.route.is_modal();
+        if !within {
+            self.modal_pushed.set_value(address.route.is_modal());
+        }
+        self.write(address, within);
     }
 
     fn write(&self, address: Address, replace: bool) {
@@ -349,25 +403,52 @@ mod tests {
         for address in [
             "/",
             "/?project=p1",
-            "/t/abc?panel=diff",
+            "/t/abc?demo=1",
             "/t/a%2Fb%20%C3%A9",
-            "/settings/keyboard",
+            "/settings/keybindings",
             "/usage?demo=1",
-            "/schedules",
+            "/pull-requests",
         ] {
             assert_eq!(parse(address).href(), address);
         }
     }
 
     #[test]
-    fn unknown_addresses_are_not_found_and_unknown_tabs_closed() {
+    fn unknown_addresses_are_not_found() {
         for address in ["/nope", "/t", "/t/a/b", "/settings/nope", "/usage/x"] {
             assert_eq!(parse(address).route, Route::NotFound, "{address}");
         }
-        assert_eq!(parse("/t/a?panel=nope").panel, None);
+        assert_eq!(parse("/t/a?panel=diff").href(), "/t/a");
         assert_eq!(parse("/t/a/").route, Route::Thread("a".into()));
         assert_eq!(parse("/settings").route, Route::Settings(Section::General));
         assert_eq!(parse("/?project=").route, Route::New { project: None });
+    }
+
+    #[test]
+    fn addresses_of_older_versions_still_open() {
+        let sections = [
+            ("/schedules", Section::ScheduledTasks),
+            ("/settings/agents", Section::Providers),
+            ("/settings/git", Section::SourceControl),
+            ("/settings/keyboard", Section::Keybindings),
+            ("/settings/devices", Section::Access),
+            ("/settings/archive", Section::Archive),
+        ];
+        for (address, section) in sections {
+            assert_eq!(parse(address).route, Route::Settings(section), "{address}");
+        }
+    }
+
+    #[test]
+    fn settings_and_usage_leave_the_screen_under_them() {
+        let thread = Route::Thread("a".into());
+        let settings = Route::Settings(Section::General);
+        assert_eq!(under(&settings, Some(&thread)), thread);
+        assert_eq!(under(&Route::Usage, None), Route::New { project: None });
+        assert_eq!(
+            under(&Route::PullRequests, Some(&thread)),
+            Route::PullRequests
+        );
     }
 
     #[test]

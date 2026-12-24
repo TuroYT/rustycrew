@@ -59,7 +59,7 @@ pub fn Sidebar() -> impl IntoView {
                 <a class="wordmark" href="/" on:click=move |_| app.ui.nav_open.set(false)>{PRODUCT}</a>
                 <span class="only-wide">
                     <IconButton
-                        icon=Icon::Sidebar label="Hide the sidebar" command="sidebar.toggle"
+                        icon=Icon::PanelLeft label="Hide the sidebar" command="sidebar.toggle"
                         on:click=move |_| app.prefs.update(|prefs| prefs.sidebar_open = false)
                     />
                 </span>

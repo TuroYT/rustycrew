@@ -9,6 +9,7 @@ mod split;
 
 use super::code::CodeBlock;
 use crate::app::use_app;
+use crate::panel::Surface;
 use ast::{Align, Block, Inline, ListItem, References, parse, plain};
 use leptos::prelude::*;
 use links::{FileRef, Piece, file_ref, pieces, safe_url};
@@ -316,13 +317,18 @@ pub fn web_link(children: AnyView, url: String) -> AnyView {
 
 fn file_link(children: AnyView, file: FileRef, place: Place) -> AnyView {
     let app = use_app();
-    let Some(thread) = place
-        .thread
-        .with_value(|thread| thread.as_ref().map(|(id, _)| id.clone()))
-    else {
+    if place.thread.with_value(Option::is_none) {
         return children;
+    }
+    let open = move |_| {
+        crate::panel::open(
+            app,
+            Surface::File {
+                path: file.path.clone(),
+                line: file.line,
+            },
+        )
     };
-    let open = move |_| app.open_file(&thread, file.path.clone(), file.line);
     view! {
         <button type="button" class="file-link" data-tip="Open in Files" on:click=open>
             {children}

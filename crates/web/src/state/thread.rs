@@ -56,11 +56,7 @@ impl Row {
 
 /// Moves the text that [`ThreadChange::Append`] extends out of the body.
 fn take_text(body: &mut ItemBody) -> String {
-    match body {
-        ItemBody::Assistant { text, .. } | ItemBody::Reasoning { text, .. } => std::mem::take(text),
-        ItemBody::Tool(tool) => std::mem::take(&mut tool.output),
-        _ => String::new(),
-    }
+    body.text_mut().map(std::mem::take).unwrap_or_default()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,6 +407,7 @@ mod tests {
             ended_at: None,
             usage: None,
             checkpoint: Checkpoint::Pending,
+            failure: None,
         }
     }
 
@@ -421,6 +418,7 @@ mod tests {
             parent_id: None,
             ordinal,
             created_at: 0,
+            ended_at: None,
             body: ItemBody::Assistant {
                 text: text.into(),
                 streaming: true,

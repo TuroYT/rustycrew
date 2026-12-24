@@ -1,106 +1,334 @@
-/* Roles from DESIGN.md. Components use these and never a raw colour. */
-
-@font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("/fonts/schibsted-grotesk-latin-wght-normal.woff2") format("woff2");
-  font-weight: 400 900;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("/fonts/schibsted-grotesk-latin-ext-wght-normal.woff2") format("woff2");
-  font-weight: 400 900;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F,
-    U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("/fonts/schibsted-grotesk-latin-wght-italic.woff2") format("woff2");
-  font-weight: 400 900;
-  font-style: italic;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Commit Mono";
-  src: url("/fonts/commit-mono-latin-400-normal.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Commit Mono";
-  src: url("/fonts/commit-mono-latin-700-normal.woff2") format("woff2");
-  font-weight: 700;
-  font-display: swap;
-}
+/* The values every other stylesheet reads. DESIGN.md says what each one is for.
+   A colour the contrast setting moves is written twice: --raw-* is the colour of the
+   palette, the name without the prefix is the one to use. The sidebar has its own set,
+   --side-*, which takes over inside [data-app-sidebar]. palettes.css replaces the raw and
+   side values for the other built-in palettes. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
-  /* Colour */
-  --bg: light-dark(#f3f6f5, #101716);
-  --surface: light-dark(#ffffff, #172120);
-  --sunken: light-dark(#e8edec, #0b100f);
-  --line: light-dark(#d3dbd9, #283533);
-  --ink: light-dark(#12211f, #e3ebe9);
-  --ink-2: light-dark(#4b5d5a, #9fb0ad);
-  --accent: light-dark(#0b6b66, #5cc4ba);
-  /* Waiting for the user, and nothing else. */
-  --attention: light-dark(#a8401c, #f0895f);
-  --ok: light-dark(#2f6b3a, #7cc48a);
-  --bad: light-dark(#a3243b, #f08a9b);
+  /* Settings, changed from src/prefs/look.rs */
+  --contrast-base: 100%;
+  --contrast-boost: 0%;
+  --contrast-line-boost: 0%;
+  --contrast-target: light-dark(#000, #fff);
+  --glass-opacity: 80%;
+  --panel-duration: 0ms;
+  --chat-width: 46rem;
+  --user-sans: -apple-system;
+  --user-prompt: var(--user-sans);
+  --user-mono: ui-monospace;
+  --user-terminal: var(--user-mono);
 
-  /* Derived */
-  --hover: color-mix(in srgb, var(--ink) 7%, transparent);
-  --selected: color-mix(in srgb, var(--accent) 16%, transparent);
-  --ok-tint: color-mix(in srgb, var(--ok) 13%, transparent);
-  --bad-tint: color-mix(in srgb, var(--bad) 12%, transparent);
-  --backdrop: light-dark(rgb(18 33 31 / 0.28), rgb(0 0 0 / 0.55));
-  --shadow: 0 1px 2px light-dark(rgb(18 33 31 / 0.08), rgb(0 0 0 / 0.4)),
-    0 8px 28px light-dark(rgb(18 33 31 / 0.16), rgb(0 0 0 / 0.5));
+  /* Surfaces */
+  --background: light-dark(#fcfcfc, #000000);
+  --card: light-dark(#ffffff, #111111);
+  --popover: light-dark(#ffffff, #111111);
+  --surface-raised: light-dark(#ffffff33, #111111);
+  --secondary: light-dark(#fafafa, #ffffff08);
+  --muted: light-dark(#fafafa, #ffffff08);
+  --message-surface: light-dark(#ebebed, #1e1e1e);
+  --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
 
-  /* Syntax */
-  --syntax-keyword: light-dark(#7a3e8c, #cfa3de);
-  --syntax-string: light-dark(#3b6a1e, #a6cc84);
-  --syntax-number: light-dark(#8a5200, #deb06c);
-  --syntax-comment: var(--ink-2);
-  --syntax-function: light-dark(#1d5c9c, #8cbcf0);
-  --syntax-type: light-dark(#0b6b66, #5cc4ba);
+  /* Text and lines, before contrast */
+  --raw-foreground: light-dark(#18181b, #f5f5f5);
+  --raw-secondary-foreground: light-dark(#27272a, #f5f5f5);
+  --raw-muted-foreground: light-dark(#71717b, #a1a1a1);
+  --raw-secondary-label: light-dark(#71717b, #a1a1a1);
+  --raw-placeholder: light-dark(#71717b, #a1a1a1);
+  --raw-icon-muted: light-dark(#71717b, #a1a1a1);
+  --raw-accent: light-dark(#f4f4f5, #ffffff0a);
+  --raw-accent-foreground: light-dark(#18181b, #f5f5f5);
+  --raw-border: light-dark(#e4e4e7, #ffffff14);
+  --raw-input: light-dark(#d4d4d8, #ffffff1c);
+
+  /* Actions */
+  --primary: light-dark(#1b4ed8, #346bf1);
+  --primary-foreground: #ffffff;
+  --ring: var(--primary);
+  --message-foreground: var(--foreground);
+  --message-action: var(--primary);
+  --message-action-foreground: var(--primary-foreground);
+  --message-action-hover: color-mix(in srgb, var(--message-action) 90%, var(--background));
+
+  /* Tones. X is a fill, X-foreground is for text and icons, X-surface is a tint. */
+  --destructive: light-dark(#fb2c36, #fb414a);
+  --destructive-foreground: light-dark(#c10007, #ff6467);
+  --error-surface: color-mix(in srgb, var(--destructive) var(--tint), transparent);
+  --tool-error-icon: light-dark(#fb2c36, #fca5a5);
+  --info: #2b7fff;
+  --info-foreground: light-dark(#1447e6, #51a2ff);
+  --info-surface: color-mix(in srgb, var(--info) var(--tint), transparent);
+  --success: #00bc7d;
+  --success-foreground: light-dark(#007a55, #00d492);
+  --success-surface: color-mix(in srgb, var(--success) var(--tint), transparent);
+  --warning: #fe9a00;
+  --warning-foreground: light-dark(#bb4d00, #ffb900);
+  --warning-surface: color-mix(in srgb, var(--warning) var(--tint), transparent);
+  --question-foreground: light-dark(#4f39f6, #a3b3ff);
+  --tint: 8%;
+
+  /* Changes in files */
+  --diff-addition: var(--success);
+  --diff-addition-foreground: var(--success-foreground);
+  --diff-deletion: var(--destructive);
+  --diff-deletion-foreground: var(--destructive-foreground);
+  --diff-modified-icon: light-dark(
+    color-mix(in srgb, var(--info-foreground) 50%, var(--muted-foreground)),
+    color-mix(in srgb, var(--info-foreground) 65%, transparent)
+  );
+  --diff-added-icon: light-dark(var(--success), var(--success-foreground));
+
+  /* Pull requests */
+  --pr-open: light-dark(#009966, #5ee9b5e6);
+  --pr-draft: light-dark(#71717b, #9f9fa9cc);
+  --pr-closed: light-dark(#e7000b, #ffa2a2e6);
+  --pr-merged: light-dark(#7f22fe, #c4b4ffe6);
+
+  /* Terminal */
+  --terminal-background: var(--background);
+  --terminal-foreground: var(--foreground);
+  --terminal-cursor: light-dark(#26384e, #b4cbff);
+  --terminal-selection: light-dark(
+    color-mix(in srgb, rgb(37 63 99) 20%, var(--background)),
+    color-mix(in srgb, rgb(180 203 255) 25%, var(--background))
+  );
+
+  /* Marks */
+  --search-match: light-dark(#ffde8b, #8c6c1f);
+  --search-match-foreground: light-dark(#21180a, #f5f5f5);
+  --search-match-active: #eea52b;
+  --search-match-active-foreground: #21180a;
+  --citation: light-dark(
+    color-mix(in srgb, var(--primary) 45%, transparent),
+    oklch(from var(--primary) min(l, 0.62) c h / 0.8)
+  );
+  --command-selected: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --command-highlight: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --chosen: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --scrollbar: light-dark(#d9d9d9, rgb(255 255 255 / 0.36));
+  --scrollbar-hover: light-dark(#bfbfbf, rgb(255 255 255 / 0.45));
+
+  /* Sidebar */
+  --sidebar: light-dark(#fafafa, #000000);
+  --side-background: light-dark(#fcfcfc, #000000);
+  --side-card: light-dark(#ffffff, #000000);
+  --side-foreground: light-dark(#18181b, #f1f3f7);
+  --side-accent: light-dark(#f4f4f5, #191a1d);
+  --side-accent-foreground: light-dark(#18181b, #f7f9ff);
+  --side-muted: light-dark(#fafafa, #0a0a0a);
+  --side-muted-foreground: light-dark(#71717b, #a3a3a3);
+  --side-secondary-label: light-dark(#71717b, #8f8f8f);
+  --side-border: light-dark(#e4e4e7, #ffffff14);
+  --side-input: light-dark(#d4d4d8, #ffffff2e);
+  --side-control-surface: light-dark(#f4f4f5, #0a0a0a);
+  --side-row-hover: light-dark(#fcfcfc, #f1f3f714);
+  --side-row-active: light-dark(#ffffff, #f1f3f71c);
+  --side-row-selected: light-dark(#ffffff, #f1f3f712);
+
+  /* Code, in the colours of the Pierre theme. The light ones are darkened until they
+     read on a tinted line of a diff. */
+  --syntax-keyword: light-dark(#ad224f, #ff678d);
+  --syntax-string: light-dark(#0f6a2d, #5ecc71);
+  --syntax-number: light-dark(#0c5164, #68cdf2);
+  --syntax-comment: light-dark(#5e5e5e, #8a8a8a);
+  --syntax-function: light-dark(#693acf, #9d6afb);
+  --syntax-type: light-dark(#932ba8, #d568ea);
 
   /* Type */
-  --sans: "Schibsted Grotesk", system-ui, sans-serif;
-  --mono: "Commit Mono", ui-monospace, monospace;
-  --text-small: 0.75rem; /* 12px */
-  --text-code: 0.78125rem; /* 12.5px */
-  --text-ui: 0.84375rem; /* 13.5px */
-  --text-prose: 0.9375rem; /* 15px */
-  --text-title: 1.25rem; /* 20px */
+  --font-sans: var(--user-sans), -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui,
+    sans-serif;
+  --font-prompt: var(--user-prompt), var(--font-sans);
+  --font-mono: var(--user-mono), ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+  --font-terminal: var(--user-terminal), var(--font-mono);
+  --text-xl: 1.25rem; /* 20 */
+  --text-lg: 1.125rem; /* 18 */
+  --text-base: 1rem; /* 16 on 24 */
+  --text-sm: 0.875rem; /* 14 on 20 */
+  --text-xs: 0.75rem; /* 12 on 16 */
+  --text-2xs: 0.6875rem; /* 11 on 16 */
+  --text-3xs: 0.625rem; /* 10 on 14 */
+  --text-code: 0.8125rem; /* 13 */
+  --text-prompt: 0.875rem;
 
   /* Shape */
-  --radius: 4px;
-  --radius-layer: 8px;
-  --control: 30px; /* Height of buttons, fields and rows. 44px on touch, see base.css. */
-  --bar: 44px; /* Height of the bars at the top of each column. */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem; /* Controls and menus */
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem; /* Dialogs and cards */
+  --radius-3xl: 1.25rem;
+
+  /* Sizes that depend on the width of the window: see the media query below. */
+  --control-height: 2.25rem;
+  --control-height-sm: 2rem;
+  --control-height-xs: 1.75rem;
+  --control-text: var(--text-base);
+  --control-line: 1.5rem;
+  --control-icon: 1.125rem;
+  --control-icon-xs: 1rem;
+  --row-height: 2rem; /* Of menus and lists */
+  --titlebar-control: 2rem;
+  --titlebar-left: 0.5rem;
+  --gutter: 0.75rem;
+
+  --topbar-height: 3.25rem;
+  --titlebar-right: 0.75rem;
+  --titlebar-content-left: calc(var(--titlebar-left) + var(--titlebar-control) + 0.75rem);
+  --details-width: 17.5rem;
+  --floating-inset: 0.75rem;
+  --scroll-fade: 1.5rem;
+
+  /* Layers */
+  --z-rail: 20;
+  --z-drawer: 45;
+  --z-sheet: 46;
+  --z-titlebar: 47;
+  --z-dialog: 50;
+  --z-toast: 100;
+  --z-popup: 130;
+  --z-tooltip: 140;
+
+  /* Materials */
+  --glass-blur: 12px;
+  --glass-saturate: 1.14;
+  --glass-line: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --dialog-line: var(--glass-line);
+  --backdrop: color-mix(in srgb, var(--background) 60%, transparent);
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-menu: 0 16px 40px -18px rgb(0 0 0 / 0.55);
+  --shadow-tooltip: 0 4px 6px -1px rgb(0 0 0 / 0.05), 0 2px 4px -2px rgb(0 0 0 / 0.05);
+  --shadow-dialog: 0 24px 64px -24px rgb(0 0 0 / 0.65);
+  --shadow-composer: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-toast: 0 20px 25px -5px rgb(0 0 0 / 0.25), 0 8px 10px -6px rgb(0 0 0 / 0.25);
+  --grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
 
   /* Motion */
-  --fast: 120ms ease-out;
-  --slow: 180ms ease-out;
+  --fast: 150ms ease-out;
+  --slow: 200ms ease-in-out;
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
-}
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --tint: 16%;
+  --glass-blur: 16px;
+  --glass-saturate: 1.08;
+  --dialog-line: rgb(255 255 255 / 0.08);
+  --backdrop: color-mix(in srgb, var(--background) 64%, transparent);
+  --shadow-menu: 0 18px 44px -18px rgb(0 0 0 / 0.8);
+  --shadow-dialog: inset 0 1px rgb(255 255 255 / 0.04), 0 24px 72px -20px rgb(0 0 0 / 0.9);
+  --shadow-composer: 0 14px 32px -18px rgb(0 0 0 / 0.75);
 }
 
+:root[data-diff-colors="blue-orange"] {
+  --diff-addition: light-dark(#155dfc, #51a2ff);
+  --diff-addition-foreground: light-dark(#155dfc, #51a2ff);
+  --diff-added-icon: light-dark(#155dfc, #51a2ff);
+  --diff-deletion: light-dark(#f54900, #ff8904);
+  --diff-deletion-foreground: light-dark(#ca3500, #ff8904);
+}
+
+@media (min-width: 640px) {
+  :root {
+    --control-height: 2rem;
+    --control-height-sm: 1.75rem;
+    --control-height-xs: 1.5rem;
+    --control-text: var(--text-sm);
+    --control-line: 1.25rem;
+    --control-icon: 1rem;
+    --control-icon-xs: 0.875rem;
+    --row-height: 1.75rem;
+    --titlebar-control: 1.75rem;
+    --titlebar-left: 0.625rem;
+    --gutter: 1.25rem;
+  }
+}
 @media (pointer: coarse) {
   :root {
-    --control: 44px;
-    --bar: 52px;
+    --row-height: 2.5rem;
   }
+}
+
+/* Inside the sidebar the same names mean its own colours. */
+[data-app-sidebar] {
+  --background: var(--side-background);
+  --card: var(--side-card);
+  --muted: var(--side-muted);
+  --raw-foreground: var(--side-foreground);
+  --raw-accent: var(--side-accent);
+  --raw-accent-foreground: var(--side-accent-foreground);
+  --raw-muted-foreground: var(--side-muted-foreground);
+  --raw-secondary-label: var(--side-secondary-label);
+  --raw-placeholder: var(--side-muted-foreground);
+  --raw-icon-muted: var(--side-muted-foreground);
+  --raw-border: var(--side-border);
+  --raw-input: var(--side-input);
+  color: var(--foreground);
+}
+
+/* What the contrast setting does: under 100 text goes toward the background and lines
+   fade, over 100 both go toward black or white. A custom property is computed where it
+   is declared, so the sidebar declares these again. */
+:root,
+[data-app-sidebar] {
+  --foreground: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--raw-foreground) var(--contrast-base), var(--background)),
+    var(--contrast-target) var(--contrast-boost)
+  );
+  --secondary-foreground: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--raw-secondary-foreground) var(--contrast-base), var(--background)),
+    var(--contrast-target) var(--contrast-boost)
+  );
+  --accent-foreground: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--raw-accent-foreground) var(--contrast-base), var(--background)),
+    var(--contrast-target) var(--contrast-boost)
+  );
+  --muted-foreground: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--raw-muted-foreground) var(--contrast-base), var(--background)),
+    var(--contrast-target) var(--contrast-boost)
+  );
+  --secondary-label: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--raw-secondary-label) var(--contrast-base), var(--background)),
+    var(--contrast-target) var(--contrast-boost)
+  );
+  --placeholder: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--raw-placeholder) var(--contrast-base), var(--background)),
+    var(--contrast-target) var(--contrast-boost)
+  );
+  --icon-muted: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--raw-icon-muted) var(--contrast-base), var(--background)),
+    var(--contrast-target) var(--contrast-boost)
+  );
+  --border: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--raw-border) var(--contrast-base), transparent),
+    var(--foreground) var(--contrast-line-boost)
+  );
+  --input: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--raw-input) var(--contrast-base), transparent),
+    var(--foreground) var(--contrast-line-boost)
+  );
+  --accent: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--raw-accent) var(--contrast-base), transparent),
+    var(--foreground) var(--contrast-line-boost)
+  );
+  --field: light-dark(var(--background), color-mix(in srgb, var(--input) 32%, transparent));
+  --sidebar-control-surface: var(--side-control-surface);
+  --sidebar-row-hover: var(--side-row-hover);
+  --sidebar-row-active: var(--side-row-active);
+  --sidebar-row-selected: var(--side-row-selected);
+  --sidebar-icon: color-mix(in srgb, var(--side-muted-foreground) 85%, var(--sidebar));
 }
 
 .syntax-keyword { color: var(--syntax-keyword); }

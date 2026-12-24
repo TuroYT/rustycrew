@@ -4,7 +4,7 @@ mod ansi;
 mod answer;
 mod chat;
 pub mod code;
-pub mod display;
+pub mod details;
 mod export;
 mod groups;
 mod header;

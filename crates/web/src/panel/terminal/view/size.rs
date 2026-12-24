@@ -33,7 +33,7 @@ impl View {
                 *colour = read(&format!("--ansi-{index}")).unwrap_or(*colour);
             }
             let palette = &mut live.palette;
-            palette.text = read("--terminal-text").unwrap_or(palette.text);
+            palette.text = read("--terminal-foreground").unwrap_or(palette.text);
             palette.background = read("--terminal-background").unwrap_or(palette.background);
             palette.selection = read("--terminal-selection").unwrap_or(palette.selection);
             let palette = palette.clone();

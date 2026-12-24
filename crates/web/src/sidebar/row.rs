@@ -103,7 +103,7 @@ pub fn ThreadRow(
                         </span>
                     </a>
                     <MenuButton label=move || format!("Actions for {}", title.get()) class="icon-button row-more" entries>
-                        <Glyph icon=Icon::More/>
+                        <Glyph icon=Icon::Ellipsis/>
                     </MenuButton>
                 }.into_any()
             }}

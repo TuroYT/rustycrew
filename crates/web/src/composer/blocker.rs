@@ -326,7 +326,7 @@ pub fn Notice(
                     <Button busy=checking on:click=check>"Check again"</Button>
                 })}
                 {is_agent.then(|| view! {
-                    <Button kind=Kind::Quiet on:click=move |_| app.router.go(Route::Settings(Section::Agents))>
+                    <Button kind=Kind::Ghost on:click=move |_| app.router.go(Route::Settings(Section::Providers))>
                         "Agent settings"
                     </Button>
                 })}
@@ -363,6 +363,7 @@ mod tests {
             default_branch: None,
             missing,
             position: 0,
+            pinned: false,
             created_at: 0,
             default_config: None,
             default_workspace: None,

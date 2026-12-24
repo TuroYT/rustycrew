@@ -8,7 +8,7 @@ use leptos::prelude::*;
 
 const TERMINAL_SIZES: std::ops::RangeInclusive<u8> = 10..=20;
 
-/// Theme, code wrapping, diff layout and terminal font size, all in `App::prefs`.
+/// Theme and terminal font size, both in `App::prefs`.
 #[component]
 pub fn Appearance() -> impl IntoView {
     let app = use_app();
@@ -26,6 +26,28 @@ pub fn Appearance() -> impl IntoView {
             />
             <p class="note">"System follows the light or dark mode of your device."</p>
         </Group>
+        <Group title="Terminal">
+            <div class="field">
+                <span class="setting-label">"Font size"</span>
+                <Select
+                    label="Terminal font size" options=sizes
+                    value=Signal::derive(move || app.prefs.with(|p| p.terminal_font_size.to_string()))
+                    on_change=move |size: String| {
+                        if let Ok(size) = size.parse::<u8>() {
+                            app.prefs.update(|p| p.terminal_font_size = size);
+                        }
+                    }
+                />
+            </div>
+        </Group>
+    }
+}
+
+/// How code and changes are shown, in `App::prefs`.
+#[component]
+pub fn Diffs() -> impl IntoView {
+    let app = use_app();
+    view! {
         <Group title="Code and changes">
             <Switch
                 label="Wrap long lines of code"
@@ -46,20 +68,6 @@ pub fn Appearance() -> impl IntoView {
                 checked=app.prefs.memo(|p| p.diff_ignore_whitespace)
                 on_change=move |ignore| app.prefs.update(|p| p.diff_ignore_whitespace = ignore)
             />
-        </Group>
-        <Group title="Terminal">
-            <div class="field">
-                <span class="setting-label">"Font size"</span>
-                <Select
-                    label="Terminal font size" options=sizes
-                    value=Signal::derive(move || app.prefs.with(|p| p.terminal_font_size.to_string()))
-                    on_change=move |size: String| {
-                        if let Ok(size) = size.parse::<u8>() {
-                            app.prefs.update(|p| p.terminal_font_size = size);
-                        }
-                    }
-                />
-            </div>
         </Group>
     }
 }

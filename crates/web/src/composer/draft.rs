@@ -6,17 +6,23 @@
 
 use super::files::{FileEntry, FileState};
 use super::upload::Job;
+use crate::app::App;
 use crate::prefs::storage;
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use rustycrew_proto::rpc::Delivery;
-use rustycrew_proto::{Attachment, ErrorCode, MessageInput, Millis, ReviewComment, RpcError};
+use rustycrew_proto::{
+    Attachment, ErrorCode, MessageInput, Millis, ProjectId, ReviewComment, RpcError,
+};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 const PREFIX: &str = "rustycrew.draft.";
+/// Follows the prefix in the drafts of threads that do not exist yet.
+const NEW: &str = "new.";
 /// Drafts nobody came back to are dropped after this long.
 const KEEP_MS: Millis = 30 * 24 * 60 * 60 * 1000;
 /// Typing is saved once it pauses this long.
@@ -132,9 +138,18 @@ impl Draft {
         Self::open(&format!("thread.{id}"))
     }
 
-    /// The draft of the start screen, one for all projects.
-    pub fn of_new_thread() -> Self {
-        Self::open("new")
+    /// The draft of the start screen, one for each project.
+    pub fn of_new_thread(project: &ProjectId) -> Self {
+        // Earlier versions kept one for all projects: the first to be opened gets it.
+        let key = format!("{NEW}{project}");
+        let (old, own) = (format!("{PREFIX}new"), format!("{PREFIX}{key}"));
+        if let Some(saved) = storage::get(&old) {
+            if storage::get(&own).is_none() {
+                storage::set(&own, &Saved::decode(&saved));
+            }
+            storage::remove(&old);
+        }
+        Self::open(&key)
     }
 
     fn open(key: &str) -> Self {
@@ -211,6 +226,9 @@ impl Draft {
             storage::remove(&self.inner.storage_key);
         } else {
             storage::set(&self.inner.storage_key, &saved);
+        }
+        if let Some(project) = new_thread_of(&self.inner.storage_key) {
+            unsent_list().update(|list| remember(list, project, &saved));
         }
     }
 
@@ -362,6 +380,58 @@ impl Draft {
         self.save_now();
     }
 
+    /// Adds a mention or a quote after what is written.
+    pub fn insert_text(&self, text: &str) {
+        self.text.update(|current| {
+            if !current.is_empty() && !current.ends_with(char::is_whitespace) {
+                current.push(' ');
+            }
+            current.push_str(text);
+            current.push(' ');
+        });
+        self.save_now();
+    }
+
+    /// Takes over what another draft holds, when this one is empty: the user changed the
+    /// project of a message they had begun. Files still on their way stay behind.
+    pub fn take_from(&self, other: &Self) {
+        let busy = |draft: &Self| draft.send.with_untracked(|s| *s == SendState::Sending);
+        let now = crate::clock::now();
+        if busy(self) || busy(other) || !self.snapshot(now).is_empty() {
+            return;
+        }
+        self.text.set(other.text.get_untracked());
+        self.comments.set(other.comments.get_untracked());
+        let (ready, waiting): (Vec<_>, Vec<_>) = other
+            .files
+            .get_untracked()
+            .into_iter()
+            .partition(|file| file.attachment().is_some());
+        self.files.set(ready);
+        other.text.set(String::new());
+        other.comments.set(Vec::new());
+        other.files.set(waiting);
+        *other.inner.pending.borrow_mut() = None;
+        other.send.set(SendState::Idle);
+        self.save_now();
+        other.save_now();
+    }
+
+    /// Throws away everything in it, unless it is being sent.
+    pub fn discard(&self) {
+        if self.send.with_untracked(|s| *s == SendState::Sending) {
+            return;
+        }
+        self.text.set(String::new());
+        self.comments.set(Vec::new());
+        let files = self.files.try_update(std::mem::take).unwrap_or_default();
+        files.iter().for_each(super::upload::release);
+        self.inner.jobs.borrow_mut().clear();
+        *self.inner.pending.borrow_mut() = None;
+        self.send.set(SendState::Idle);
+        self.save_now();
+    }
+
     /// Adds text after what is written, on a line of its own.
     pub fn append_text(&self, text: &str) {
         self.text.update(|current| {
@@ -374,17 +444,88 @@ impl Draft {
     }
 }
 
+/// A message begun for a thread that does not exist yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsentDraft {
+    pub project: ProjectId,
+    /// The first line with something on it. Empty when there are only attachments.
+    pub first_line: String,
+    pub attachments: usize,
+    pub updated_at: Millis,
+}
+
+fn new_thread_of(storage_key: &str) -> Option<ProjectId> {
+    let project = storage_key.strip_prefix(PREFIX)?.strip_prefix(NEW)?;
+    Some(project.into())
+}
+
+/// Puts what a draft holds now in the list, newest first.
+fn remember(list: &mut Vec<UnsentDraft>, project: ProjectId, saved: &Saved) {
+    let known = list.iter().position(|draft| draft.project == project);
+    let known = known.map(|at| list.remove(at));
+    if saved.is_empty() {
+        return;
+    }
+    let first = saved
+        .text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    let now = UnsentDraft {
+        project,
+        first_line: first.unwrap_or_default().to_owned(),
+        attachments: saved.attachments.len(),
+        updated_at: saved.saved_at,
+    };
+    // Leaving the screen saves it again: that alone does not make it newer.
+    let same = |known: &UnsentDraft| {
+        known.first_line == now.first_line && known.attachments == now.attachments
+    };
+    let updated_at = known
+        .filter(same)
+        .map_or(now.updated_at, |known| known.updated_at);
+    list.push(UnsentDraft { updated_at, ..now });
+    list.sort_by_key(|draft| Reverse(draft.updated_at));
+}
+
+fn unsent_list() -> ArcRwSignal<Vec<UnsentDraft>> {
+    thread_local! {
+        static LIST: ArcRwSignal<Vec<UnsentDraft>> = {
+            let mut list = Vec::new();
+            for key in storage::keys(PREFIX) {
+                if let (Some(project), Some(saved)) = (new_thread_of(&key), storage::get(&key)) {
+                    remember(&mut list, project, &Saved::decode(&saved));
+                }
+            }
+            ArcRwSignal::new(list)
+        };
+    }
+    LIST.with(Clone::clone)
+}
+
+/// Messages begun for new threads and not sent, newest first, for the sidebar. Opening
+/// `Route::New` with the project shows one again.
+pub fn unsent(app: App) -> Signal<Vec<UnsentDraft>> {
+    let list = unsent_list();
+    Signal::derive(move || {
+        app.shell.projects.with(|projects| {
+            let mut list = list.get();
+            list.retain(|draft| projects.iter().any(|project| project.id == draft.project));
+            list
+        })
+    })
+}
+
+/// Throws one of them away.
+pub fn discard_unsent(project: &ProjectId) {
+    Draft::of_new_thread(project).discard();
+}
+
 /// Removes the saved drafts nobody came back to.
 fn prune(now: Millis) {
-    let Some(store) = window().local_storage().ok().flatten() else {
-        return;
-    };
-    let count = store.length().unwrap_or(0);
-    let old: Vec<String> = (0..count)
-        .filter_map(|at| store.key(at).ok().flatten())
-        .filter(|key| key.starts_with(PREFIX))
-        .filter(|key| storage::get(key).is_none_or(|stored| Saved::decode(&stored).is_stale(now)))
-        .collect();
+    let old = storage::keys(PREFIX)
+        .into_iter()
+        .filter(|key| storage::get(key).is_none_or(|stored| Saved::decode(&stored).is_stale(now)));
     for key in old {
         storage::remove(&key);
     }
@@ -477,6 +618,40 @@ mod tests {
         };
         let changed = pending_for(Some(&first), with_file, Delivery::Queue, || "k4".into());
         assert_eq!(changed.key, "k4");
+    }
+
+    #[test]
+    fn unsent_messages_are_listed_newest_first_until_they_are_empty() {
+        let saved = |text: &str, saved_at| Saved {
+            text: text.into(),
+            saved_at,
+            ..Saved::default()
+        };
+        let mut list = Vec::new();
+        remember(&mut list, "a".into(), &saved("\n  Été\nmore", 1));
+        remember(&mut list, "b".into(), &saved("later", 5));
+        assert_eq!(list[0].project, "b".into());
+        assert_eq!(
+            (list[1].first_line.as_str(), list[1].updated_at),
+            ("Été", 1)
+        );
+        // Saved again without a change, it keeps its place.
+        remember(&mut list, "a".into(), &saved("Été", 9));
+        assert_eq!(
+            (list[1].project.clone(), list[1].updated_at),
+            ("a".into(), 1)
+        );
+        remember(&mut list, "a".into(), &saved("Été!", 9));
+        assert_eq!(list[0].project, "a".into());
+        remember(&mut list, "a".into(), &saved(" ", 10));
+        assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn only_new_threads_have_an_unsent_draft() {
+        assert_eq!(new_thread_of("rustycrew.draft.new.p-1"), Some("p-1".into()));
+        assert_eq!(new_thread_of("rustycrew.draft.thread.new.p"), None);
+        assert_eq!(new_thread_of("rustycrew.draft.new"), None);
     }
 
     #[test]

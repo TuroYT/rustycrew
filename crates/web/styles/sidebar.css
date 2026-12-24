@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--bg);
+  background: var(--background);
 }
 .sidebar-closed > .sidebar,
 .sidebar-closed > .sidebar + .splitter {
@@ -17,16 +17,16 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: var(--bar);
+  min-height: var(--topbar-height);
   padding: 0 8px 0 16px;
 }
 .wordmark {
   display: flex;
   align-items: center;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   margin-inline-end: auto;
-  color: var(--ink);
-  font-weight: 700;
+  color: var(--foreground);
+  font-weight: 600;
   text-decoration: none;
 }
 .sidebar-tools {
@@ -48,32 +48,32 @@
 }
 .section-title {
   padding: 4px 8px;
-  font-weight: 550;
-  color: var(--ink-2);
+  font-weight: 500;
+  color: var(--muted-foreground);
 }
 .section-needs-you .section-title {
-  color: var(--ink);
-  font-weight: 700;
+  color: var(--foreground);
+  font-weight: 600;
 }
 .section-empty {
   padding: 2px 8px 4px 28px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 
 .row {
   position: relative;
   display: flex;
   align-items: center;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   transition: background-color var(--fast);
 }
 .row:hover,
 .row:focus-within {
-  background: var(--hover);
+  background: var(--accent);
 }
 .row.current {
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
 }
 .row-link {
   flex: 1;
@@ -81,10 +81,10 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding: 4px 8px;
-  border-radius: var(--radius);
-  color: var(--ink);
+  border-radius: var(--radius-md);
+  color: var(--foreground);
   text-decoration: none;
 }
 .row-link:focus-visible {
@@ -104,33 +104,33 @@
 .row-context {
   display: flex;
   gap: 8px;
-  font-size: var(--text-small);
-  color: var(--ink-2);
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
 }
 .row-wants {
-  color: var(--ink);
-  font-weight: 550;
+  color: var(--foreground);
+  font-weight: 500;
 }
 .row-link.unread .row-title,
 .row.current .row-title {
-  font-weight: 550;
+  font-weight: 500;
 }
 .row-time {
   flex: none;
-  font-size: var(--text-small);
-  color: var(--ink-2);
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
 .row-heading .row-title {
-  font-weight: 700;
+  font-weight: 600;
 }
 .chevron {
   flex: none;
   display: flex;
   justify-content: center;
   width: 10px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   transition: transform var(--fast);
 }
 .chevron .icon {
@@ -142,26 +142,26 @@
 }
 .row-warning {
   flex: none;
-  font-size: var(--text-small);
-  color: var(--bad);
+  font-size: var(--text-xs);
+  color: var(--destructive-foreground);
 }
 .row-fold {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .settled .row-title {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .row-add {
   width: 100%;
   margin-top: 10px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .row-add .icon {
   width: 10px;
 }
 .row-add:hover {
-  background: var(--hover);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--foreground);
 }
 
 /* The buttons of a row appear in place of its time. They stay reachable with Tab. */
@@ -182,8 +182,8 @@
 @media (hover: none) {
   .row > :is(.row-more, .row-new) {
     position: static !important;
-    width: var(--control);
-    height: var(--control);
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     opacity: 1 !important;
     pointer-events: auto !important;
   }
@@ -202,29 +202,29 @@
   gap: 10px;
   justify-items: start;
   padding: 14px 8px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 
 .sidebar-foot {
   flex: none;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 .sidebar-status {
   display: flex;
   justify-content: space-between;
   gap: 10px;
   padding: 2px 8px 4px;
-  font-size: var(--text-small);
+  font-size: var(--text-xs);
 }
 .sidebar-server {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .sidebar-server.offline {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .sidebar-status a {
   flex: none;
@@ -232,23 +232,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   text-decoration: none;
 }
 @media (pointer: coarse) {
   .sidebar-status,
   .sidebar-status a {
-    min-height: var(--control);
+    min-height: var(--control-height-sm);
     align-content: center;
     align-items: center;
   }
 }
 .sidebar-status a:hover {
-  color: var(--ink);
+  color: var(--foreground);
   text-decoration: underline;
 }
 .sidebar-status a.problem {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .sidebar-links {
   display: flex;
@@ -256,17 +256,17 @@
 .sidebar-links a {
   display: flex;
   align-items: center;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding: 0 8px;
-  border-radius: var(--radius);
-  color: var(--ink);
+  border-radius: var(--radius-md);
+  color: var(--foreground);
   text-decoration: none;
 }
 .sidebar-links a:hover {
-  background: var(--hover);
+  background: var(--accent);
 }
 .sidebar-links a[aria-current="page"] {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* Dialogs opened from the sidebar */
@@ -275,23 +275,23 @@
   height: 230px;
   overflow: auto;
   padding: 4px;
-  border-radius: var(--radius);
-  background: var(--sunken);
+  border-radius: var(--radius-md);
+  background: var(--muted);
 }
 .folder {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding: 0 8px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
 }
 .folder .icon {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .folder:hover {
-  background: var(--hover);
+  background: var(--accent);
 }
 .folder:focus-visible {
   outline-offset: -2px;
@@ -309,7 +309,7 @@
   gap: 4px 10px;
   align-items: end;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 .action-draft .switch {
   grid-column: 1 / -1;

@@ -139,7 +139,7 @@ pub fn mark(thread: &Thread) -> Mark {
         ThreadStatus::Starting | ThreadStatus::Running => Mark::Running,
         // A failure the user already looked at stays marked until the next turn.
         ThreadStatus::Failed => Mark::Failed,
-        ThreadStatus::Idle if thread.unread => Mark::Unread,
+        ThreadStatus::Idle if thread.is_unread() => Mark::Unread,
         ThreadStatus::Idle => Mark::Idle,
     }
 }
@@ -181,6 +181,7 @@ pub(crate) mod tests {
             is_git: true,
             default_branch: None,
             missing: false,
+            pinned: false,
             position,
             created_at: 0,
             default_config: None,
@@ -190,29 +191,19 @@ pub(crate) mod tests {
     }
 
     pub fn thread(id: &str, project: &str) -> Thread {
-        Thread {
-            id: id.into(),
-            project_id: project.into(),
-            title: format!("Thread {id}"),
-            config: Settings::default().default_config,
-            workspace: Workspace {
+        Thread::new(
+            id.into(),
+            project.into(),
+            format!("Thread {id}"),
+            Settings::default().default_config,
+            Workspace {
                 kind: WorkspaceKind::Local,
                 path: "/".into(),
                 branch: None,
                 base_branch: None,
             },
-            status: ThreadStatus::Idle,
-            origin: None,
-            pinned: false,
-            settled_at: None,
-            archived_at: None,
-            unread: false,
-            created_at: 0,
-            last_activity_at: 0,
-            queue_paused: false,
-            pull_request: None,
-            context: None,
-        }
+            0,
+        )
     }
 
     fn ids(list: &[ThreadId]) -> Vec<&str> {
@@ -321,7 +312,7 @@ pub(crate) mod tests {
     fn marks_prefer_what_needs_attention() {
         let mut t = thread("a", "p");
         assert_eq!(mark(&t), Mark::Idle);
-        t.unread = true;
+        t.last_turn_ended_at = Some(1);
         assert_eq!(mark(&t), Mark::Unread);
         t.status = ThreadStatus::Running;
         assert_eq!(mark(&t), Mark::Running);

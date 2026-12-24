@@ -7,7 +7,7 @@ use crate::composer::editor::Editor;
 use crate::composer::input::AppCommand;
 use crate::composer::pickers::initial_config;
 use crate::composer::tune;
-use crate::layout::TopBar;
+use crate::layout::{Crumb, WorkspaceHeader};
 use crate::router::Route;
 use crate::ui::{Button, Glyph, Icon, Kind, Overlay, Segmented, Select, SelectOption};
 use leptos::prelude::*;
@@ -75,6 +75,10 @@ fn load_branches(
     state.set(Branches::Loading);
     let reply = app.net.call(GitBranches {
         project_id: project,
+        query: String::new(),
+        cursor: None,
+        // As many as the server gives at once.
+        limit: 200,
     });
     spawn_local(async move {
         let answer = reply.await;
@@ -82,7 +86,7 @@ fn load_branches(
             return;
         }
         let _ = state.try_set(match answer {
-            Ok(branches) => Branches::Ready(branches),
+            Ok(page) => Branches::Ready(page.branches),
             Err(error) => Branches::Failed(error.message),
         });
     });
@@ -197,15 +201,17 @@ pub fn NewThread(
         });
         let base_branch = Some(base.get_untracked())
             .filter(|branch| !branch.is_empty() && kind == WorkspaceKind::Worktree);
+        let project_id = project.id.clone();
         let reply = app.net.call(ThreadCreate {
             project_id: project.id,
             config,
             workspace: kind,
             base_branch,
+            start_from_remote: false,
             message: Some(pending.message.clone()),
         });
         spawn_local(async move {
-            let draft = Draft::of_new_thread();
+            let draft = Draft::of_new_thread(&project_id);
             match reply.await {
                 Ok(thread) => {
                     draft.succeed(&pending);
@@ -233,7 +239,7 @@ pub fn NewThread(
     let editor_project = Signal::derive(move || project.get().map(|p| p.id));
 
     view! {
-        <TopBar title="New thread"/>
+        <WorkspaceHeader crumbs=|| view! { <Crumb>"New thread"</Crumb> }/>
         <div class="new-thread">
             {move || match project.get() {
                 None => view! {
@@ -251,6 +257,7 @@ pub fn NewThread(
                 }.into_any(),
                 Some(current) => {
                     let is_git = current.is_git;
+                    let draft = Draft::of_new_thread(&current.id);
                     let path = current.path;
                     view! {
                         <div class="new-thread-form">
@@ -261,7 +268,12 @@ pub fn NewThread(
                                         label="Project" options=project_options icon=Icon::Folder
                                         value=Signal::derive(move || project.get().map(|p| p.id.into_string()).unwrap_or_default())
                                         on_change=move |id: String| {
-                                            chosen.set(Some(id.into()));
+                                            let id = ProjectId::from(id);
+                                            if let Some(before) = project.get_untracked() {
+                                                let before = Draft::of_new_thread(&before.id);
+                                                Draft::of_new_thread(&id).take_from(&before);
+                                            }
+                                            chosen.set(Some(id));
                                             wanted.set(None);
                                         }
                                     />
@@ -280,7 +292,7 @@ pub fn NewThread(
                                     <div class="new-thread-field">
                                         <span class="new-thread-label">"Start from"</span>
                                         <Select
-                                            label="Base branch" options=branch_choices icon=Icon::Branch
+                                            label="Base branch" options=branch_choices icon=Icon::GitBranch
                                             value=base
                                             on_change=move |branch: String| base.set(branch)
                                             disabled=Signal::derive(move || !matches!(branches.get(), Branches::Ready(_)))
@@ -305,7 +317,7 @@ pub fn NewThread(
                             </p>
                         </div>
                         <Editor
-                            draft=Draft::of_new_thread() project_id=editor_project thread_id=None
+                            draft=draft project_id=editor_project thread_id=None
                             config on_config blocker
                             running=Signal::derive(|| false)
                             history=Callback::new(|()| Vec::new())
@@ -331,6 +343,8 @@ mod tests {
             current,
             checked_out_at: None,
             committed_at,
+            default: false,
+            pr: None,
         }
     }
 

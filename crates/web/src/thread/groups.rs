@@ -1,7 +1,7 @@
 //! How rows are laid out: consecutive tool calls fold together, subagents keep their own
 //! rows, and each turn ends with its footer.
 
-use super::display::ToolCalls;
+use crate::prefs::ToolCalls;
 use rustycrew_proto::*;
 use std::collections::{HashMap, HashSet};
 
@@ -16,6 +16,8 @@ pub enum Kind {
     Plan,
     Notice,
     Compacted,
+    Answered,
+    Setup,
 }
 
 impl Kind {
@@ -28,7 +30,9 @@ impl Kind {
             ItemBody::Todo { .. } => Self::Todo,
             ItemBody::Plan { .. } => Self::Plan,
             ItemBody::Notice { .. } => Self::Notice,
-            ItemBody::Compacted => Self::Compacted,
+            ItemBody::Compacted { .. } => Self::Compacted,
+            ItemBody::Answered { .. } => Self::Answered,
+            ItemBody::Setup { .. } => Self::Setup,
         }
     }
 
@@ -370,6 +374,8 @@ mod tests {
             exit_code: None,
             changes: Vec::new(),
             ended_at: None,
+            background: false,
+            agent: None,
         }
     }
 

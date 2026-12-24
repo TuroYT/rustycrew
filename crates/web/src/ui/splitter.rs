@@ -23,7 +23,7 @@ pub fn Splitter(
     label: &'static str,
     #[prop(into)] size: Signal<f64>,
     min: f64,
-    max: f64,
+    #[prop(into)] max: Signal<f64>,
     default: f64,
     /// Called while dragging.
     #[prop(into)]
@@ -39,7 +39,7 @@ pub fn Splitter(
         Axis::Vertical => f64::from(event.client_y()),
     };
     let direction = if after { -1.0 } else { 1.0 };
-    let resize = move |to: f64| on_resize.run(to.round().clamp(min, max));
+    let resize = move |to: f64| on_resize.run(to.round().clamp(min, max.get_untracked().max(min)));
     let finish = move || {
         if drag.get_untracked().is_some() {
             drag.set(None);
@@ -60,7 +60,7 @@ pub fn Splitter(
             }
             aria-valuenow=move || size.get().round().to_string()
             aria-valuemin=min.to_string()
-            aria-valuemax=max.to_string()
+            aria-valuemax=move || max.get().to_string()
             on:pointerdown=move |event| {
                 if event.button() != 0 {
                     return;

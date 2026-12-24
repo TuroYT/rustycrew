@@ -16,7 +16,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px 20px;
   padding: 14px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 .schedule-main {
   display: grid;
@@ -25,15 +25,15 @@
   min-width: 0;
 }
 .schedule-main h2 {
-  font-size: var(--text-prose);
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 .schedule-next {
-  font-weight: 550;
+  font-weight: 500;
 }
 .schedule-paused .schedule-main h2,
 .schedule-paused .schedule-next {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .schedule-actions {
   display: flex;
@@ -49,11 +49,11 @@
   margin: 0;
   padding: 12px 0 0;
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 .schedule-field legend {
   padding: 0 8px 0 0;
-  font-weight: 700;
+  font-weight: 600;
 }
 .schedule-every {
   display: flex;
@@ -68,23 +68,23 @@
 }
 .chip {
   min-width: 48px;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   text-align: center;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   transition: background-color var(--fast), color var(--fast);
 }
 .chip:hover {
-  background: var(--hover);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--foreground);
 }
 .chip[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--selected);
-  color: var(--ink);
-  font-weight: 550;
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 500;
 }
 @media (max-width: 639px) {
   .schedule {

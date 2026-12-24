@@ -5,9 +5,9 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: var(--bar);
+  min-height: var(--topbar-height);
   padding: 5px 8px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 .panel-bar > .select {
   min-width: 0;
@@ -20,7 +20,7 @@
   margin-inline-start: auto;
 }
 .panel-bar .button[aria-pressed="true"] {
-  background: var(--selected);
+  background: var(--accent);
 }
 
 /* The folder gives way first, from its start, and the name stays whole. */
@@ -34,7 +34,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .path-name {
   flex: 0 0 auto;
@@ -47,30 +47,30 @@
   display: inline-flex;
   gap: 6px;
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-small);
+  font-size: var(--text-xs);
 }
 .diff-counts-added {
-  color: var(--ok);
+  color: var(--success-foreground);
 }
 .diff-counts-removed {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .kind {
   flex: none;
   width: 1.2em;
   text-align: center;
-  font-size: var(--text-small);
-  font-weight: 700;
-  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--primary);
 }
 .kind-added {
-  color: var(--ok);
+  color: var(--success-foreground);
 }
 .kind-deleted {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .panel-failure {
-  color: var(--bad);
+  color: var(--destructive-foreground);
   overflow-wrap: anywhere;
 }
 pre.panel-failure {
@@ -95,17 +95,17 @@ pre.panel-failure {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding-inline-end: 6px;
-  border-radius: var(--radius);
-  font-weight: 550;
+  border-radius: var(--radius-md);
+  font-weight: 500;
 }
 .changes-summary-toggle .diff-counts {
   font-weight: 400;
 }
 .changes-seen {
   margin-inline-start: auto;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .file-list {
   padding: 0 8px 8px;
@@ -117,20 +117,20 @@ pre.panel-failure {
   width: 100%;
   min-height: 26px;
   padding: 2px 6px 2px 22px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
 }
 .file-row:hover {
-  background: var(--hover);
+  background: var(--accent);
 }
 .file-row .diff-counts {
   margin-inline-start: auto;
 }
 .file-row.viewed .path-name {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 
 .diff-file {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 .diff-file-head {
   position: sticky;
@@ -140,7 +140,7 @@ pre.panel-failure {
   align-items: center;
   gap: 2px;
   padding: 3px 4px 3px 8px;
-  background: var(--surface);
+  background: var(--background);
 }
 .diff-file-toggle {
   flex: 1;
@@ -148,9 +148,9 @@ pre.panel-failure {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding-inline-end: 6px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
 }
 .diff-file-name {
   flex: 0 1 auto;
@@ -167,9 +167,9 @@ pre.panel-failure {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding: 0 6px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   cursor: pointer;
 }
 .diff-file-viewed input,
@@ -177,14 +177,14 @@ pre.panel-failure {
   width: 14px;
   height: 14px;
   margin: 0;
-  accent-color: var(--accent);
+  accent-color: var(--primary);
 }
 .no-lines {
   display: grid;
   gap: 10px;
   justify-items: start;
   padding: 8px 14px 14px 30px;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 
 /* Lines. `--code-line` is LINE_HEIGHT of src/panel/code.rs. */
@@ -196,7 +196,7 @@ pre.panel-failure {
 .hunks-lines {
   --code-line: 20px;
   min-width: max(100%, var(--code-width));
-  font: 400 var(--text-code) / var(--code-line) var(--mono);
+  font: 400 var(--text-code) / var(--code-line) var(--font-mono);
   font-variant-ligatures: none;
   tab-size: 4;
 }
@@ -206,7 +206,7 @@ pre.panel-failure {
 .hunks-lines .code-line {
   display: flex;
   min-height: var(--code-line);
-  color: var(--ink);
+  color: var(--foreground);
   white-space: pre;
 }
 .hunks-lines .code-line code {
@@ -225,13 +225,13 @@ pre.panel-failure {
   padding-inline-end: 8px;
   text-align: end;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   cursor: pointer;
   user-select: none;
 }
 .hunks-lines .ln:hover {
-  color: var(--ink);
-  background: var(--hover);
+  color: var(--foreground);
+  background: var(--accent);
 }
 .hunks-lines .sign {
   flex: none;
@@ -240,45 +240,45 @@ pre.panel-failure {
   user-select: none;
 }
 .hunks-lines .added {
-  background: var(--ok-tint);
+  background: var(--success-surface);
 }
 .hunks-lines .added .sign {
-  color: var(--ok);
+  color: var(--success-foreground);
 }
 .hunks-lines .removed {
-  background: var(--bad-tint);
+  background: var(--error-surface);
 }
 .hunks-lines .removed .sign {
-  color: var(--bad);
+  color: var(--destructive-foreground);
 }
 .hunks-lines .nothing {
-  background: color-mix(in srgb, var(--sunken) 55%, transparent);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 /* In ink: the syntax colours are too faint on this second tint. */
 .hunks-lines .word {
   border-radius: 2px;
-  color: var(--ink);
-  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--success-foreground) 20%, transparent);
 }
 .hunks-lines .removed .word {
-  background: color-mix(in srgb, var(--bad) 20%, transparent);
+  background: color-mix(in srgb, var(--destructive-foreground) 20%, transparent);
 }
 .hunks-lines .picked,
 .hunks-lines .aimed {
-  background: var(--selected);
+  background: var(--accent);
 }
 .hunks-lines .picked .ln {
-  color: var(--accent);
+  color: var(--primary);
 }
 .hunks-lines .cut {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 .pair > :last-child {
-  border-inline-start: 1px solid var(--line);
+  border-inline-start: 1px solid var(--border);
 }
 
 /* HUNK_HEIGHT of src/panel/diff/body.rs. */
@@ -288,14 +288,14 @@ pre.panel-failure {
   gap: 12px;
   height: 28px;
   padding: 0 14px;
-  background: var(--sunken);
-  color: var(--ink-2);
-  font-size: var(--text-small);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .hunk-place {
   flex: none;
-  font-family: var(--sans);
+  font-family: var(--font-sans);
 }
 .hunk-header {
   overflow: hidden;
@@ -304,9 +304,9 @@ pre.panel-failure {
 }
 .hunk-comment {
   padding: 2px 6px;
-  border-radius: var(--radius);
-  font-family: var(--sans);
-  color: var(--accent);
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  color: var(--primary);
   opacity: 0;
   transition: opacity var(--fast);
 }
@@ -327,7 +327,7 @@ pre.panel-failure {
   gap: 8px;
   max-width: 640px;
   padding: 10px 14px 12px;
-  font: 400 var(--text-ui) / 1.45 var(--sans);
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
   white-space: normal;
 }
 .comment-actions {
@@ -342,6 +342,6 @@ pre.panel-failure {
     height: 20px;
   }
   .file-row {
-    min-height: var(--control);
+    min-height: var(--control-height-sm);
   }
 }

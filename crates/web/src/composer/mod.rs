@@ -41,6 +41,20 @@ pub fn append_text(thread_id: &ThreadId, text: &str) {
     Draft::of_thread(thread_id.as_str()).append_text(text);
 }
 
+/// Adds a mention, a quote or any other text to the message being written on screen, in a
+/// thread or for a new one, and goes to it.
+pub fn insert(app: App, text: &str) {
+    let draft = match app.router.workspace.get_untracked() {
+        Route::Thread(id) => Draft::of_thread(id.as_str()),
+        _ => match untrack(|| app.current_project()) {
+            Some(project) => Draft::of_new_thread(&project),
+            None => return,
+        },
+    };
+    draft.insert_text(text);
+    app.commands.run("composer.focus");
+}
+
 /// The commands that change what the next turn uses, shared by both screens. Gives the
 /// command back when it is not one of them.
 pub(crate) fn tune(

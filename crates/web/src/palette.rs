@@ -66,7 +66,8 @@ impl Sources {
         });
         threads.sort_by_key(|(thread, _)| std::cmp::Reverse(thread.last_activity_at));
         let commands = app
-            .available_commands()
+            .commands
+            .available()
             .into_iter()
             .filter(|spec| spec.id != "palette.open" && !spec.id.starts_with("thread.jump."))
             .collect();
@@ -460,6 +461,7 @@ mod tests {
             title: format!("Thread {id}"),
             project_id: "p".into(),
             snippet: snippet.into(),
+            message: None,
         };
         let hits = [hit("wait", "x"), hit("other", "  a\n b "), hit("bare", "")];
         let found = sources().search("login", &hits);

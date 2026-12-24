@@ -197,7 +197,7 @@ fn Row(thread: Thread, threads: RwSignal<Vec<Thread>>, locked: Signal<bool>) -> 
                 </p>
             </div>
             <Button
-                icon=Icon::Undo disabled=locked attr:aria-label=format!("Restore {title}")
+                icon=Icon::Undo2 disabled=locked attr:aria-label=format!("Restore {title}")
                 on:click={
                     let id = id.clone();
                     move |_| restore(app, threads, id.clone())
@@ -206,7 +206,7 @@ fn Row(thread: Thread, threads: RwSignal<Vec<Thread>>, locked: Signal<bool>) -> 
                 "Restore"
             </Button>
             <Button
-                icon=Icon::Trash kind=crate::ui::Kind::Danger disabled=locked
+                icon=Icon::Trash2 kind=crate::ui::Kind::DestructiveOutline disabled=locked
                 attr:aria-label=format!("Delete {}", thread.title) on:click=ask
             >
                 "Delete"
@@ -218,38 +218,13 @@ fn Row(thread: Thread, threads: RwSignal<Vec<Thread>>, locked: Signal<bool>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustycrew_proto::{RunConfig, ThreadStatus, Workspace};
 
     fn thread(id: &str, title: &str, branch: Option<&str>, archived: i64) -> Thread {
-        Thread {
-            id: id.into(),
-            project_id: "p".into(),
-            title: title.into(),
-            config: RunConfig {
-                agent: "claude".into(),
-                model: None,
-                effort: None,
-                mode: Default::default(),
-                plan: false,
-            },
-            workspace: Workspace {
-                kind: WorkspaceKind::Local,
-                path: "/p".into(),
-                branch: branch.map(str::to_owned),
-                base_branch: None,
-            },
-            status: ThreadStatus::Idle,
-            origin: None,
-            pinned: false,
-            settled_at: None,
-            archived_at: Some(archived),
-            unread: false,
-            created_at: 0,
-            last_activity_at: 0,
-            queue_paused: false,
-            pull_request: None,
-            context: None,
-        }
+        let mut thread = crate::state::sidebar::tests::thread(id, "p");
+        thread.title = title.into();
+        thread.workspace.branch = branch.map(str::to_owned);
+        thread.archived_at = Some(archived);
+        thread
     }
 
     fn ids(found: Vec<&Thread>) -> Vec<&str> {

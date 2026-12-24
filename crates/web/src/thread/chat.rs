@@ -3,6 +3,7 @@
 use super::groups::Part;
 use super::scroll::Scroller;
 use crate::app::{App, use_app};
+use crate::panel::Surface;
 use crate::state::thread::{Row, ThreadState};
 use leptos::prelude::*;
 use rustycrew_proto::*;
@@ -201,7 +202,13 @@ impl Chat {
 
     /// Opens a file of the workspace in the panel.
     pub fn open_file(&self, path: &str, line: Option<u32>) {
-        self.app.open_file(&self.id(), path, line);
+        crate::panel::open(
+            self.app,
+            Surface::File {
+                path: path.into(),
+                line,
+            },
+        );
     }
 }
 
@@ -242,7 +249,11 @@ mod tests {
                 parent_id: None,
                 ordinal,
                 created_at: 0,
-                body: ItemBody::Compacted,
+                ended_at: None,
+                body: ItemBody::Reasoning {
+                    text: String::new(),
+                    streaming: false,
+                },
             })
             .collect();
         state.snapshot(ThreadView {

@@ -1,16 +1,13 @@
 //! The bar above a conversation. Styles: `styles/thread.css`.
 
 use super::chat::Chat;
-use super::display::{ToolCalls, set_tool_calls, tool_calls};
 use super::export::copy_conversation;
-use super::markdown::links::safe_url;
 use super::turn::fork;
-use crate::layout::PanelToggles;
-use crate::state::sidebar::{Mark, mark};
+use crate::layout::{Crumb, DetailsToggle, WorkspaceHeader};
+use crate::prefs::ToolCalls;
+use crate::router::Route;
 use crate::thread_actions;
-use crate::ui::{
-    Choice, Glyph, Icon, IconButton, MenuButton, MenuEntry, Question, StatusMark, copy,
-};
+use crate::ui::{Choice, Glyph, Icon, MenuButton, MenuEntry, Question};
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{SessionRestart, ThreadPatch};
@@ -19,77 +16,36 @@ use rustycrew_proto::*;
 /// The server cuts longer titles.
 const LONGEST_TITLE: &str = "200";
 
-/// Title, project, branch and status, then what can be done.
+/// Project and title, then what can be done.
 #[component]
 pub fn Header() -> impl IntoView {
     let chat = Chat::expect();
     let app = chat.app;
-    let sidebar_open = app.prefs.memo(|p| p.sidebar_open);
-    let status = Memo::new(move |_| {
-        chat.thread
-            .with(|thread| thread.as_ref().map_or(Mark::Idle, mark))
-    });
     let project = Memo::new(move |_| {
-        let project = chat
+        let id = chat
             .thread
             .with(|thread| thread.as_ref().map(|t| t.project_id.clone()))?;
-        app.shell.project(&project).map(|project| project.name)
+        app.shell.project(&id).map(|project| (id, project.name))
     });
-    let branch = Memo::new(move |_| {
-        chat.thread
-            .with(|thread| thread.as_ref().and_then(|t| t.workspace.branch.clone()))
-    });
-    let pull_request = Memo::new(move |_| {
-        let request = chat
-            .thread
-            .with(|thread| thread.as_ref()?.pull_request.clone())?;
-        Some((request.number, safe_url(&request.url)?))
-    });
-    view! {
-        <header class="topbar thread-bar">
-            // One of the two shows, depending on the width of the window.
-            <span class="only-narrow">
-                <IconButton icon=Icon::ArrowLeft label="Threads" on:click=move |_| app.ui.nav_open.set(true)/>
-            </span>
-            <Show when=move || !sidebar_open.get()>
-                <span class="only-wide">
-                    <IconButton
-                        icon=Icon::Sidebar label="Show the sidebar" command="sidebar.toggle"
-                        on:click=move |_| app.prefs.update(|p| p.sidebar_open = true)
-                    />
-                </span>
-            </Show>
-            <Show when=move || status.get() != Mark::Idle>
-                <StatusMark mark=status/>
-            </Show>
-            <Title/>
-            <span class="topbar-subtitle">
-                {move || project.get()}
-                {move || branch.get().map(|branch| {
-                    let copied = branch.clone();
-                    view! {
-                        <button
-                            type="button" class="thread-branch mono" data-tip="Copy the branch name"
-                            on:click=move |_| copy(app, copied.clone(), "Branch name")
-                        >
-                            <Glyph icon=Icon::Branch/>{branch}
-                        </button>
-                    }
-                })}
-                {move || pull_request.get().map(|(number, url)| view! {
-                    <a href=url target="_blank" rel="noopener noreferrer" data-tip="Open the pull request">
-                        {format!("#{number}")}
-                    </a>
-                })}
-            </span>
-            <div class="topbar-actions">
-                <MenuButton label="Thread actions" entries=move || entries(chat)>
-                    <Glyph icon=Icon::More/>
-                </MenuButton>
-                <PanelToggles/>
-            </div>
-        </header>
-    }
+    let crumbs = move || {
+        view! {
+            {move || project.get().map(|(id, name)| view! {
+                <Crumb href=app.router.href(Route::New { project: Some(id) })>
+                    <Glyph icon=Icon::Folder/>{name}
+                </Crumb>
+            })}
+            <li aria-current="page"><Title/></li>
+        }
+    };
+    let actions = move || {
+        view! {
+            <MenuButton label="Thread actions" entries=move || entries(chat)>
+                <Glyph icon=Icon::Ellipsis/>
+            </MenuButton>
+            <DetailsToggle/>
+        }
+    };
+    view! { <WorkspaceHeader crumbs actions/> }
 }
 
 /// The title, which becomes a field when pressed.
@@ -123,7 +79,7 @@ fn Title() -> impl IntoView {
         }
     };
     view! {
-        <h1 class="topbar-title" dir="auto">
+        <h1 class="thread-heading truncate" dir="auto">
             <Show
                 when=move || editing.get()
                 fallback=move || view! {
@@ -223,12 +179,12 @@ fn entries(chat: Chat) -> Vec<MenuEntry> {
                     }
                 }
             })
-            .icon(Icon::Fork)
+            .icon(Icon::GitFork)
             .hint(hint)
             .disabled(last.is_none())
             .into(),
             MenuEntry::item("Restart the agent", move || ask_restart(chat))
-                .icon(Icon::Refresh)
+                .icon(Icon::RefreshCw)
                 .hint("Same conversation, fresh process")
                 .into(),
         ]);
@@ -239,11 +195,15 @@ fn entries(chat: Chat) -> Vec<MenuEntry> {
             .into(),
     );
     entries.push(MenuEntry::Separator);
-    let shown = untrack(tool_calls);
-    entries.extend(ToolCalls::ALL.map(|choice| {
-        MenuEntry::item(choice.menu_label(), move || set_tool_calls(choice))
-            .checked(choice == shown)
-            .into()
+    let shown = chat.app.prefs.with_untracked(|prefs| prefs.tool_calls);
+    entries.push(MenuEntry::heading("Tool calls"));
+    let prefs = chat.app.prefs;
+    entries.extend(ToolCalls::ALL.iter().map(|&choice| {
+        MenuEntry::item(choice.label(), move || {
+            prefs.update(|prefs| prefs.tool_calls = choice)
+        })
+        .chosen(choice == shown)
+        .into()
     }));
     entries.push(MenuEntry::Separator);
     entries.extend(thread_actions::menu(chat.app, &thread));

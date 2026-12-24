@@ -149,7 +149,7 @@ pub fn Devices() -> impl IntoView {
     view! {
         <Group title="Paired devices">
             <div class="setting-actions">
-                <Button icon=Icon::Refresh on:click=move |_| load()>"Refresh"</Button>
+                <Button icon=Icon::RefreshCw on:click=move |_| load()>"Refresh"</Button>
             </div>
             {move || match devices.get() {
                 Load::Loading => view! { <p class="settings-empty" role="status">"Loading devices"</p> }.into_any(),
@@ -177,6 +177,7 @@ pub fn Devices() -> impl IntoView {
 #[component]
 fn DeviceRow(device: Device, revoke: impl Fn(Device) + Copy + 'static) -> impl IntoView {
     let seen = device.last_seen_at;
+    let app = use_app();
     let current = device.current;
     let access = match device.access {
         Access::Full => "Full access",
@@ -191,10 +192,10 @@ fn DeviceRow(device: Device, revoke: impl Fn(Device) + Copy + 'static) -> impl I
                     {current.then(|| view! { <span class="badge">"This device"</span> })}
                 </p>
                 <p class="note">
-                    {access} " · paired " {full_date(device.created_at)} " · seen " <Ago at=seen/>
+                    {access} " · paired " {move || full_date(device.created_at, app.prefs.with(|p| p.time_format))} " · seen " <Ago at=seen/>
                 </p>
             </div>
-            <Button kind=Kind::Danger attr:aria-label=format!("Revoke {name}") on:click=move |_| revoke(device.clone())>
+            <Button kind=Kind::DestructiveOutline attr:aria-label=format!("Revoke {name}") on:click=move |_| revoke(device.clone())>
                 "Revoke"
             </Button>
         </li>

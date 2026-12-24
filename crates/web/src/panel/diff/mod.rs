@@ -214,7 +214,7 @@ fn GitChanges(thread_id: ThreadId) -> impl IntoView {
     }
 }
 
-/// Goes where `App::open_diff` asked.
+/// Goes where [`crate::panel::open`] asked.
 fn follow_target(changes: Changes, goal: RwSignal<Option<String>>) {
     let review = changes.app.review;
     Effect::new(move || {
@@ -261,6 +261,7 @@ fn fetch(changes: Changes, wanted: Memo<Wanted>) {
             thread_id: changes.thread_id.get_value(),
             scope,
             ignore_whitespace,
+            base: None,
         });
         spawn_local(async move {
             let reply = reply.await;
@@ -342,7 +343,7 @@ fn Toolbar(changes: Changes) -> impl IntoView {
             MenuEntry::item("Refresh", move || {
                 changes.again.update(|times| *times += 1);
             })
-            .icon(Icon::Refresh)
+            .icon(Icon::RefreshCw)
             .into(),
         ]
     };
@@ -367,7 +368,7 @@ fn Toolbar(changes: Changes) -> impl IntoView {
                         };
                     })
                 >"Side by side"</button>
-                <MenuButton label="View options" entries><Glyph icon=Icon::More/></MenuButton>
+                <MenuButton label="View options" entries><Glyph icon=Icon::Ellipsis/></MenuButton>
             </span>
         </div>
     }

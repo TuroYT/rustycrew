@@ -4,6 +4,7 @@ use super::body::Hunks;
 use super::model::FileModel;
 use super::{Changes, Counts};
 use crate::app::App;
+use crate::panel::Surface;
 use crate::panel::{Path, copy_path};
 use crate::ui::{Button, Choice, Glyph, Icon, MenuButton, MenuEntry, Question};
 use leptos::prelude::*;
@@ -146,7 +147,7 @@ pub fn File(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
                     let open = move |_| open_file(changes, &file);
                     view! { <crate::ui::IconButton icon=Icon::File label="Open file" on:click=open/> }
                 })}
-                <MenuButton label="File actions" entries><Glyph icon=Icon::More/></MenuButton>
+                <MenuButton label="File actions" entries><Glyph icon=Icon::Ellipsis/></MenuButton>
             </header>
             {body}
         </section>
@@ -154,11 +155,8 @@ pub fn File(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
 }
 
 fn open_file(changes: Changes, file: &FileModel) {
-    changes.thread_id.with_value(|id| {
-        changes
-            .app
-            .open_file(id, file.path.clone(), file.first_line())
-    });
+    let (path, line) = (file.path.clone(), file.first_line());
+    crate::panel::open(changes.app, Surface::File { path, line });
 }
 
 fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
@@ -175,7 +173,7 @@ fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
                 let id = changes.thread_id.get_value();
                 ask_discard(changes.app, id, file.path.clone(), file.kind, again);
             })
-            .icon(Icon::Undo)
+            .icon(Icon::Undo2)
             .danger()
             .into(),
         );

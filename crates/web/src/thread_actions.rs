@@ -19,7 +19,7 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     if untrack(|| app.shell.full_access()) {
         let keys = |id| untrack(|| app.commands.shortcut(id));
         let pin = if thread.pinned { "Unpin" } else { "Pin" };
-        let unread = if thread.unread {
+        let unread = if thread.is_unread() {
             "Mark as read"
         } else {
             "Mark as unread"
@@ -54,7 +54,7 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     );
     if thread.workspace.branch.is_some() {
         entries.push(
-            item("Copy branch name", Icon::Branch, |app, t| {
+            item("Copy branch name", Icon::GitBranch, |app, t| {
                 copy(app, t.workspace.branch.unwrap_or_default(), "Branch name");
             })
             .into(),
@@ -64,7 +64,7 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
         entries.extend([
             MenuEntry::Separator,
             item("Archive", Icon::Archive, |app, t| archive(app, &t)).into(),
-            item("Delete", Icon::Trash, |app, t| ask_delete(app, &t))
+            item("Delete", Icon::Trash2, |app, t| ask_delete(app, &t))
                 .danger()
                 .into(),
         ]);
@@ -119,7 +119,7 @@ pub fn toggle_pinned(app: App, thread: &Thread) {
 }
 
 fn toggle_unread(app: App, thread: &Thread) {
-    let unread = !thread.unread;
+    let unread = !thread.is_unread();
     app.ui.kept_unread.set(unread.then(|| thread.id.clone()));
     let patch = ThreadPatch {
         unread: Some(unread),

@@ -8,11 +8,14 @@ use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-/// A modal dialog, open for as long as it is mounted. Put `autofocus` on the element
-/// that should get the focus first.
+/// A modal dialog, open for as long as it is mounted: centred, or at the bottom of a
+/// narrow screen. Put `autofocus` on the element that should get the focus first.
 #[component]
 pub fn Dialog(
     #[prop(into)] title: Signal<String>,
+    /// Quieter text under the title.
+    #[prop(optional, into)]
+    description: MaybeProp<String>,
     /// Escape, a press outside, or the close button.
     #[prop(into)]
     on_close: Callback<()>,
@@ -25,19 +28,86 @@ pub fn Dialog(
     children: Children,
 ) -> impl IntoView {
     let id = format!("dialog-{}", unique());
+    let class = match size {
+        "small" => "dialog dialog-glass dialog-small",
+        "large" => "dialog dialog-glass dialog-large",
+        _ => "dialog dialog-glass",
+    };
     view! {
-        <Modal labelled_by=id.clone() on_close class=match size {
-            "small" => "dialog dialog-small",
-            "large" => "dialog dialog-large",
-            _ => "dialog",
-        }>
-            <header class="dialog-head">
-                <h2 id=id>{title}</h2>
-                <IconButton icon=Icon::Close label="Close" on:click=move |_| on_close.run(())/>
-            </header>
+        <Modal labelled_by=id.clone() on_close class>
+            <Head id title description/>
+            <CloseButton on_close/>
             <div class="dialog-body">{children()}</div>
             {footer.map(|footer| view! { <footer class="dialog-foot">{footer()}</footer> })}
         </Modal>
+    }
+}
+
+/// A question: no close button, and a text that is read out with the title. Put
+/// `autofocus` on the choice that changes nothing.
+#[component]
+pub fn AlertDialog(
+    #[prop(into)] title: Signal<String>,
+    /// Escape or a press outside.
+    #[prop(into)]
+    on_close: Callback<()>,
+    footer: Children,
+    children: Children,
+) -> impl IntoView {
+    let id = format!("dialog-{}", unique());
+    let body = format!("{id}-body");
+    view! {
+        <Modal
+            labelled_by=id.clone() described_by=body.clone() alert=true on_close
+            class="dialog dialog-glass dialog-small dialog-alert"
+        >
+            <Head id title/>
+            <div class="dialog-body" id=body>{children()}</div>
+            <footer class="dialog-foot">{footer()}</footer>
+        </Modal>
+    }
+}
+
+/// A dialog along the right edge, for longer forms and lists.
+#[component]
+pub fn Sheet(
+    #[prop(into)] title: Signal<String>,
+    #[prop(optional, into)] description: MaybeProp<String>,
+    #[prop(into)] on_close: Callback<()>,
+    #[prop(optional)] footer: Option<Children>,
+    children: Children,
+) -> impl IntoView {
+    let id = format!("dialog-{}", unique());
+    view! {
+        <Modal labelled_by=id.clone() on_close class="sheet dialog-glass">
+            <Head id title description/>
+            <CloseButton on_close/>
+            <div class="dialog-body">{children()}</div>
+            {footer.map(|footer| view! { <footer class="dialog-foot">{footer()}</footer> })}
+        </Modal>
+    }
+}
+
+#[component]
+fn Head(
+    id: String,
+    title: Signal<String>,
+    #[prop(optional, into)] description: MaybeProp<String>,
+) -> impl IntoView {
+    view! {
+        <header class="dialog-head">
+            <h2 id=id>{title}</h2>
+            {move || description.get().map(|text| view! { <p>{text}</p> })}
+        </header>
+    }
+}
+
+#[component]
+fn CloseButton(on_close: Callback<()>) -> impl IntoView {
+    view! {
+        <span class="dialog-close">
+            <IconButton icon=Icon::X label="Close" on:click=move |_| on_close.run(())/>
+        </span>
     }
 }
 
@@ -48,9 +118,13 @@ pub fn Modal(
     /// Id of the element that names it.
     #[prop(optional, into)]
     labelled_by: Option<String>,
+    /// Id of the element read out after its name.
+    #[prop(optional, into)]
+    described_by: Option<String>,
     /// Its name, when no element does.
     #[prop(optional)]
     label: Option<&'static str>,
+    #[prop(optional)] alert: bool,
     class: &'static str,
     children: Children,
 ) -> impl IntoView {
@@ -88,7 +162,9 @@ pub fn Modal(
             class=class
             data-layer="dialog"
             node_ref=node
+            role=alert.then_some("alertdialog")
             aria-labelledby=labelled_by
+            aria-describedby=described_by
             aria-label=label
             on:cancel=move |event: web_sys::Event| {
                 event.prevent_default();

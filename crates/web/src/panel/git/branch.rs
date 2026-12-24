@@ -133,14 +133,14 @@ pub fn Head(repo: Repo) -> impl IntoView {
                     }
                 >
                     <Select
-                        label="Branch" placeholder="No branch" icon=Icon::Branch options
+                        label="Branch" placeholder="No branch" icon=Icon::GitBranch options
                         value=Signal::derive(move || current.get().unwrap_or_default())
                         on_change=switch disabled=busy
                     />
                     <IconButton icon=Icon::Plus label="New branch" disabled=busy on:click=move |_| naming.set(true)/>
                 </Show>
                 <span class="git-refresh">
-                    <IconButton icon=Icon::Refresh label="Refresh" on:click=move |_| repo.refresh()/>
+                    <IconButton icon=Icon::RefreshCw label="Refresh" on:click=move |_| repo.refresh()/>
                 </span>
             </div>
             <p class="git-standing">{move || repo.read(standing)}</p>
@@ -170,13 +170,17 @@ fn follow_branches(repo: Repo, branches: RwSignal<Vec<Branch>>) {
         let ticket = latest.next();
         let reply = repo.app.net.call(GitBranches {
             project_id: repo.project_id.get_value(),
+            query: String::new(),
+            cursor: None,
+            // As many as the server gives at once.
+            limit: 200,
         });
         spawn_local(async move {
             // Without a list the picker still names the current branch.
             if let Ok(found) = reply.await
                 && latest.is(ticket)
             {
-                branches.set(found);
+                branches.set(found.branches);
             }
         });
     });
@@ -255,6 +259,8 @@ mod tests {
             current: false,
             checked_out_at: at.map(Into::into),
             committed_at: 0,
+            default: false,
+            pr: None,
         }
     }
 

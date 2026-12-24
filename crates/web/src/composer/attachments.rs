@@ -102,7 +102,7 @@ fn Attachment(
                     None => view! { <span class="attachment-open">{content}</span> }.into_any(),
                 }}
                 <IconButton
-                    icon=Icon::Close label=label
+                    icon=Icon::X label=label
                     on:click=move |_| on_remove.run(id)
                 />
             </li>
@@ -140,7 +140,7 @@ pub fn ReviewChips(
                     view! {
                         <li class="attachment attachment-comment">
                             <span class="attachment-open" data-tip=tip>
-                                <span class="attachment-icon"><Glyph icon=Icon::Comment/></span>
+                                <span class="attachment-icon"><Glyph icon=Icon::MessageSquare/></span>
                                 <span class="attachment-text">
                                     <span class="attachment-name mono">{place(&comment)}</span>
                                     <span class="attachment-state" dir="auto">
@@ -148,7 +148,7 @@ pub fn ReviewChips(
                                     </span>
                                 </span>
                             </span>
-                            <IconButton icon=Icon::Close label=label on:click=move |_| on_remove.run(at)/>
+                            <IconButton icon=Icon::X label=label on:click=move |_| on_remove.run(at)/>
                         </li>
                     }
                 }

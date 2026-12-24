@@ -137,7 +137,7 @@ pub fn ProjectSection(
                             </a>
                         </Show>
                         <MenuButton label=move || format!("Actions for {}", name.get()) class="icon-button row-more" entries>
-                            <Glyph icon=Icon::More/>
+                            <Glyph icon=Icon::Ellipsis/>
                         </MenuButton>
                     }.into_any()
                 }}
@@ -251,7 +251,7 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
     let project = project.clone();
     entries.push(
         MenuEntry::item("Remove", move || ask_remove(app, &project))
-            .icon(Icon::Trash)
+            .icon(Icon::Trash2)
             .danger()
             .into(),
     );

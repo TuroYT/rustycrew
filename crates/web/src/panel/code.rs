@@ -184,6 +184,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::single_range_in_vec_init)] // One marked range, not its numbers.
     fn marks_split_runs_without_losing_text() {
         let tokens = vec![
             (Token::Keyword, "let".into()),
@@ -201,6 +202,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::single_range_in_vec_init)]
     fn odd_marks_never_lose_text() {
         for marks in [
             vec![],

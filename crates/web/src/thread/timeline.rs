@@ -1,12 +1,12 @@
 //! The rows of a conversation, grouped by turn. Styles: `styles/thread.css`.
 
 use super::chat::{Block, Chat, blocks, same_blocks};
-use super::display::{ToolCalls, tool_calls};
 use super::groups::{Entry, Kind, arrange, lower};
 use super::row::block_view;
 use super::tool::{NOT_YET, Spinner};
 use crate::clock::{Elapsed, now};
-use crate::commands::{Focus, focus};
+use crate::commands::focus;
+use crate::prefs::ToolCalls;
 use crate::state::thread::Row;
 use crate::ui::{Button, Glyph, Icon};
 use leptos::prelude::*;
@@ -30,9 +30,10 @@ pub fn Timeline() -> impl IntoView {
         chat.turns
             .with(|turns| turns.iter().map(|turn| turn.id.clone()).collect::<Vec<_>>())
     });
+    let tool_calls = chat.app.prefs.memo(|prefs| prefs.tool_calls);
     let lay_out = move || {
         let next = rows.with(|rows| {
-            let display = tool_calls();
+            let display = tool_calls.get();
             let entries: Vec<Entry> = rows.iter().map(|row| entry(row, display)).collect();
             let layout = turns.with(|turns| arrange(&entries, turns, display));
             untrack(|| chat.set_children(layout.children, rows));
@@ -82,7 +83,7 @@ pub fn Timeline() -> impl IntoView {
     Effect::new(move |known: Option<Option<TurnId>>| {
         let last = turns.with(|turns| turns.last().cloned());
         let is_new = known.is_some_and(|known| known != last) && last.is_some();
-        if is_new && matches!(focus(), Focus::Composer { .. }) {
+        if is_new && focus().composer_focus {
             scroller.to_end();
         }
         last

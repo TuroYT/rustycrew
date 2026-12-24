@@ -115,7 +115,7 @@ pub fn ProjectActions(id: ProjectId) -> impl IntoView {
                 <div class="action-draft">
                     <TextField label="Name" value=draft.name placeholder="Test"/>
                     <TextField label="Command" value=draft.command placeholder="cargo test" mono=true/>
-                    <IconButton icon=Icon::Trash label="Remove this action" on:click=move |_| {
+                    <IconButton icon=Icon::Trash2 label="Remove this action" on:click=move |_| {
                         drafts.update(|drafts| drafts.retain(|other| other.key != draft.key));
                     }/>
                     <Switch

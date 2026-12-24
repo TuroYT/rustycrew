@@ -8,7 +8,9 @@ use crate::fuzzy;
 use crate::ui::{Glyph, Icon, Select, SelectOption};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_proto::{AgentInfo, AgentStatus, ModelInfo, PermissionMode, RunConfig, Settings};
+use rustycrew_proto::{
+    AgentInfo, AgentStatus, EffortInfo, ModelInfo, PermissionMode, RunConfig, Settings,
+};
 use wasm_bindgen::JsCast;
 
 pub fn status_note(status: &AgentStatus) -> &'static str {
@@ -83,29 +85,16 @@ pub fn effective_model<'a>(agent: &'a AgentInfo, chosen: Option<&str>) -> Option
     agent.models.iter().find(|model| model.id == id)
 }
 
-/// `high` becomes `High`, `xhigh` becomes `Extra high`.
-pub fn effort_label(effort: &str) -> String {
-    let spaced = match effort {
-        "xhigh" => "extra high".to_owned(),
-        other => other.replace(['_', '-'], " "),
-    };
-    let mut chars = spaced.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
-pub fn effort_options(efforts: &[String]) -> Vec<SelectOption> {
+pub fn effort_options(efforts: &[EffortInfo]) -> Vec<SelectOption> {
     let default = SelectOption {
         hint: "What the agent chooses".into(),
         ..SelectOption::new("", "Default")
     };
     std::iter::once(default)
-        .chain(
-            efforts
-                .iter()
-                .map(|effort| SelectOption::new(effort, effort_label(effort))),
-        )
+        .chain(efforts.iter().map(|effort| SelectOption {
+            hint: effort.description.clone().unwrap_or_default(),
+            ..SelectOption::new(&effort.id, &effort.label)
+        }))
         .collect()
 }
 
@@ -156,7 +145,11 @@ pub fn settle(mut config: RunConfig, agent: &AgentInfo) -> RunConfig {
     let efforts = effective_model(agent, config.model.as_deref())
         .map(|model| model.efforts.clone())
         .unwrap_or_default();
-    if config.effort.as_ref().is_some_and(|e| !efforts.contains(e)) {
+    if config
+        .effort
+        .as_ref()
+        .is_some_and(|chosen| efforts.iter().all(|e| e.id != *chosen))
+    {
         config.effort = None;
     }
     config.mode = effective_mode(&config, agent);
@@ -340,7 +333,7 @@ pub fn Pickers(
     view! {
         <span class="composer-picker" data-picker="agent">
             <Select
-                label="Agent" quiet=true icon=Icon::Agent placeholder="Agent"
+                label="Agent" quiet=true icon=Icon::Bot placeholder="Agent"
                 options=agent_choices
                 value=Signal::derive(move || config.with(|c| c.agent.to_string()))
                 on_change=change_agent
@@ -357,7 +350,7 @@ pub fn Pickers(
         {move || efforts.get().map(|efforts| view! {
             <span class="composer-picker" data-picker="effort">
                 <Select
-                    label="Effort" quiet=true icon=Icon::Speed
+                    label="Effort" quiet=true icon=Icon::Gauge
                     options=effort_options(&efforts)
                     value=Signal::derive(move || config.with(|c| c.effort.clone().unwrap_or_default()))
                     on_change=change_effort
@@ -382,7 +375,7 @@ pub fn Pickers(
                 data-tip-keys=move || app.commands.shortcut("composer.plan")
                 on:click=move |_| toggle_plan()
             >
-                <Glyph icon=Icon::Steps/>
+                <Glyph icon=Icon::ListTodo/>
                 "Plan"
             </button>
         })}
@@ -399,7 +392,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             description: None,
-            efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+            efforts: efforts.iter().copied().map(EffortInfo::new).collect(),
             context_window: None,
         }
     }
@@ -430,15 +423,6 @@ mod tests {
             mode: PermissionMode::Supervised,
             plan: false,
         }
-    }
-
-    #[test]
-    fn efforts_read_as_words() {
-        assert_eq!(effort_label("high"), "High");
-        assert_eq!(effort_label("xhigh"), "Extra high");
-        assert_eq!(effort_label("very_low"), "Very low");
-        assert_eq!(effort_label(""), "");
-        assert_eq!(effort_label("été"), "Été");
     }
 
     #[test]

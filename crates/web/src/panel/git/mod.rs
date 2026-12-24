@@ -1,4 +1,5 @@
-//! The Git tab. Styles: `styles/git.css`.
+//! What git can do for a thread: in its details card, and the pull request in the right
+//! panel. Styles: `styles/git.css`.
 
 mod branch;
 mod commit;
@@ -75,6 +76,19 @@ struct Repo {
 }
 
 impl Repo {
+    fn open(app: App, thread_id: ThreadId, project_id: ProjectId) -> Self {
+        Self {
+            app,
+            revision: workspace_changes(app, &thread_id),
+            thread_id: StoredValue::new(thread_id),
+            project_id: StoredValue::new(project_id),
+            status: RwSignal::new(Load::Waiting),
+            busy: RwSignal::new(None),
+            problem: RwSignal::new(None),
+            again: RwSignal::new(0),
+        }
+    }
+
     fn thread(self) -> ThreadId {
         self.thread_id.get_value()
     }
@@ -135,12 +149,39 @@ impl Repo {
     }
 }
 
-/// Status, commit, push, and pull request. Data: `GitStatusGet`.
+/// Branch, commit, push and history, for the thread details card.
 #[component]
-pub fn GitPanel(
+pub fn GitActions(
     /// The open thread. A new instance is mounted when it changes.
     thread_id: ThreadId,
 ) -> impl IntoView {
+    view! {
+        <Repository
+            thread_id
+            parts=|repo| view! {
+                <branch::Head repo/>
+                <commit::Changes repo/>
+                <pull_request::Request repo/>
+                <history::Commits repo/>
+            }.into_any()
+        />
+    }
+}
+
+/// The pull request of a thread's branch, for the right panel.
+#[component]
+pub fn PullRequestPanel(thread_id: ThreadId) -> impl IntoView {
+    view! {
+        <Repository
+            thread_id
+            parts=|repo| view! { <pull_request::Request repo/> }.into_any()
+        />
+    }
+}
+
+/// Reads the repository of a thread, then shows some parts of it.
+#[component]
+fn Repository(thread_id: ThreadId, parts: fn(Repo) -> AnyView) -> impl IntoView {
     let app = use_app();
     let project = {
         let id = thread_id.clone();
@@ -153,8 +194,8 @@ pub fn GitPanel(
     move || {
         project.get().map(|(project_id, is_git)| {
             if is_git {
-                let thread_id = thread_id.clone();
-                view! { <Repository thread_id project_id/> }.into_any()
+                let repo = Repo::open(app, thread_id.clone(), project_id);
+                view! { <Opened repo parts/> }.into_any()
             } else {
                 view! {
                     <div class="empty">
@@ -169,18 +210,7 @@ pub fn GitPanel(
 }
 
 #[component]
-fn Repository(thread_id: ThreadId, project_id: ProjectId) -> impl IntoView {
-    let app = use_app();
-    let repo = Repo {
-        app,
-        revision: workspace_changes(app, &thread_id),
-        thread_id: StoredValue::new(thread_id),
-        project_id: StoredValue::new(project_id),
-        status: RwSignal::new(Load::Waiting),
-        busy: RwSignal::new(None),
-        problem: RwSignal::new(None),
-        again: RwSignal::new(0),
-    };
+fn Opened(repo: Repo, parts: fn(Repo) -> AnyView) -> impl IntoView {
     fetch(repo);
     // `None` once the status is known, however often it changes then.
     let missing = Memo::new(move |_| {
@@ -191,15 +221,7 @@ fn Repository(thread_id: ThreadId, project_id: ProjectId) -> impl IntoView {
         })
     });
     move || match missing.get() {
-        None => view! {
-            <div class="git">
-                <branch::Head repo/>
-                <commit::Changes repo/>
-                <pull_request::Request repo/>
-                <history::Commits repo/>
-            </div>
-        }
-        .into_any(),
+        None => view! { <div class="git">{parts(repo)}</div> }.into_any(),
         Some(None) => view! {
             <div class="empty" aria-busy="true"><p>"Reading the repository…"</p></div>
         }
@@ -248,7 +270,7 @@ fn Failure(repo: Repo, section: Section) -> impl IntoView {
                     <div class="git-failure" role="alert">
                         <div class="git-failure-head">
                             <strong>{action.failure()}</strong>
-                            <IconButton icon=Icon::Close label="Dismiss" on:click=move |_| repo.problem.set(None)/>
+                            <IconButton icon=Icon::X label="Dismiss" on:click=move |_| repo.problem.set(None)/>
                         </div>
                         <pre class="panel-failure">{message}</pre>
                     </div>

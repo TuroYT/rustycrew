@@ -21,10 +21,10 @@
 }
 .usage-note {
   max-width: 70ch;
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .usage h2 {
-  font-size: var(--text-prose);
+  font-size: var(--text-sm);
 }
 .usage-empty {
   margin: 0;
@@ -39,12 +39,12 @@
   margin: 0;
 }
 .usage-totals dt {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
 }
 .usage-totals dd {
   margin: 0;
-  font-size: var(--text-title);
-  font-weight: 700;
+  font-size: var(--text-xl);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -55,7 +55,7 @@
 .series-2 { --series: var(--syntax-keyword); }
 .series-3 { --series: var(--syntax-string); }
 .series-4 { --series: var(--syntax-type); }
-.series-other { --series: var(--ink-2); }
+.series-other { --series: var(--muted-foreground); }
 
 .chart {
   width: min(880px, 100%);
@@ -71,18 +71,18 @@
   height: auto;
 }
 .chart-grid {
-  stroke: var(--line);
+  stroke: var(--border);
   stroke-width: 1;
 }
 .chart-axis {
-  fill: var(--ink-2);
+  fill: var(--muted-foreground);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 /* The surface-coloured outline is the gap between stacked segments. */
 .chart-seg {
   fill: var(--series);
-  stroke: var(--surface);
+  stroke: var(--background);
   stroke-width: 2px;
 }
 .chart-bar:hover .chart-seg {
@@ -106,7 +106,7 @@
   background: var(--series);
 }
 .chart-total {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
@@ -121,27 +121,27 @@
 .usage-table caption {
   padding-bottom: 6px;
   text-align: start;
-  font-weight: 700;
+  font-weight: 600;
 }
 .usage-table th,
 .usage-table td {
   padding: 6px 14px 6px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   text-align: start;
   white-space: nowrap;
 }
 .usage-table thead th {
-  color: var(--ink-2);
-  font-weight: 550;
+  color: var(--muted-foreground);
+  font-weight: 500;
 }
 .usage-table .num {
   text-align: end;
 }
 .usage-breakdown > summary {
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   display: flex;
   align-items: center;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -172,17 +172,17 @@
 .limit-bar {
   height: 8px;
   border-radius: 4px;
-  background: var(--sunken);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
   overflow: hidden;
 }
 .limit-bar span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--primary);
 }
 .limit-bar .limit-full {
-  background: var(--bad);
+  background: var(--destructive-foreground);
 }
 .limit-stale .limit-bar span {
   opacity: 0.35;

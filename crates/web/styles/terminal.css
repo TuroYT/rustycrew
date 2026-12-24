@@ -1,27 +1,23 @@
 /* Terminals. The canvas is painted from these colours: src/panel/terminal/view/size.rs reads them. */
 
 :root {
-  --terminal-text: var(--ink);
-  --terminal-background: var(--sunken);
-  --terminal-selection: color-mix(in srgb, var(--accent) 30%, var(--sunken));
-
   /* The 16 colours programs call by number: 8 plain ones, then 8 bright ones. */
-  --ansi-0: light-dark(#12211f, #1f2a28);
-  --ansi-1: var(--bad);
-  --ansi-2: var(--ok);
-  --ansi-3: var(--syntax-number);
-  --ansi-4: var(--syntax-function);
-  --ansi-5: var(--syntax-keyword);
-  --ansi-6: var(--accent);
-  --ansi-7: light-dark(#b9c4c1, #c3cfcc);
-  --ansi-8: light-dark(#5f706d, #7f908d);
-  --ansi-9: light-dark(#bd2c47, #ffabb8);
-  --ansi-10: light-dark(#337a41, #9edba9);
-  --ansi-11: light-dark(#8f5a08, #f0cc90);
-  --ansi-12: light-dark(#2467ae, #b0d3fa);
-  --ansi-13: light-dark(#8c499f, #e2c1ee);
-  --ansi-14: light-dark(#0c736d, #86dcd3);
-  --ansi-15: light-dark(#ffffff, #f2f7f6);
+  --ansi-0: #000000;
+  --ansi-1: #cd3131;
+  --ansi-2: light-dark(#107c10, #0dbc79);
+  --ansi-3: light-dark(#949800, #e5e510);
+  --ansi-4: light-dark(#0451a5, #2472c8);
+  --ansi-5: light-dark(#bc05bc, #bc3fbc);
+  --ansi-6: light-dark(#0598bc, #11a8cd);
+  --ansi-7: light-dark(#555555, #e5e5e5);
+  --ansi-8: #666666;
+  --ansi-9: light-dark(#cd3131, #f14c4c);
+  --ansi-10: light-dark(#14ce14, #23d18b);
+  --ansi-11: light-dark(#b5ba00, #f5f543);
+  --ansi-12: light-dark(#0451a5, #3b8eea);
+  --ansi-13: light-dark(#bc05bc, #d670d6);
+  --ansi-14: light-dark(#0598bc, #29b8db);
+  --ansi-15: light-dark(#a5a5a5, #e5e5e5);
 }
 
 .terminal-deck {
@@ -39,8 +35,8 @@
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
 }
 .terminal-tabs {
   flex: 0 1 auto;
@@ -54,22 +50,22 @@
   flex: none;
   display: flex;
   align-items: center;
-  border-radius: var(--radius);
-  color: var(--ink-2);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
 }
 .terminal-tab:hover {
-  background: var(--hover);
+  background: var(--accent);
 }
 .terminal-tab.chosen {
-  background: var(--selected);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--foreground);
 }
 .terminal-tab-name {
   display: flex;
   align-items: center;
   gap: 6px;
   max-width: 200px;
-  min-height: var(--control);
+  min-height: var(--control-height-sm);
   padding-inline: 10px 4px;
   overflow: hidden;
   white-space: nowrap;
@@ -79,18 +75,18 @@
   text-overflow: ellipsis;
 }
 .terminal-tab-name small {
-  font-family: var(--sans);
+  font-family: var(--font-sans);
 }
 .terminal-tab-close {
   display: grid;
   place-items: center;
   width: 24px;
-  height: var(--control);
-  border-radius: var(--radius);
-  color: var(--ink-2);
+  height: var(--control-height-sm);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
 }
 .terminal-tab-close:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .terminal-actions {
   display: flex;
@@ -117,7 +113,7 @@
 .terminal-probe {
   position: absolute;
   visibility: hidden;
-  font-family: var(--mono);
+  font-family: var(--font-mono);
 }
 .terminal-screen {
   position: absolute;
@@ -142,9 +138,9 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--terminal-text);
+  color: var(--terminal-foreground);
   caret-color: transparent;
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   line-height: 1.4;
   white-space: pre;
   overflow: hidden;
@@ -164,7 +160,7 @@
   right: 2px;
   width: 4px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--ink-2) 45%, transparent);
+  background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
   pointer-events: none;
 }
 .terminal-end {
@@ -188,8 +184,8 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px 6px 12px;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
+  border-top: 1px solid var(--border);
+  background: var(--background);
 }
 .terminal-exit p {
   flex: 1;
@@ -203,8 +199,8 @@
   .terminal-keys {
     flex: none;
     display: flex;
-    border-top: 1px solid var(--line);
-    background: var(--surface);
+    border-top: 1px solid var(--border);
+    background: var(--background);
     touch-action: manipulation;
   }
   .terminal-tab-close {
@@ -219,10 +215,10 @@
   user-select: none;
 }
 .terminal-key:active {
-  background: var(--hover);
+  background: var(--accent);
 }
 .terminal-key[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--accent);
-  font-weight: 550;
+  background: var(--accent);
+  color: var(--primary);
+  font-weight: 500;
 }

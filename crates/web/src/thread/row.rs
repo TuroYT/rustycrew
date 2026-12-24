@@ -1,6 +1,7 @@
 //! The rows of a conversation that are not tool calls. Styles: `styles/thread.css`.
 
 use super::chat::{Block, Chat};
+use super::export::answered;
 use super::groups::Kind;
 use super::markdown::Markdown;
 use super::message::Said;
@@ -10,6 +11,7 @@ use crate::state::thread::Row;
 use crate::ui::{Glyph, Icon, IconButton, copy};
 use leptos::prelude::*;
 use rustycrew_proto::*;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Rows of a subagent nest their own blocks, hence the erased type.
@@ -30,8 +32,9 @@ fn row_view(row: Arc<Row>) -> AnyView {
                 text,
                 attachments,
                 comments,
-                steered,
+                state,
             } => {
+                let steered = state.is_steer();
                 let id = row.id.to_string();
                 Some(view! { <Said id text attachments comments steered/> })
             }
@@ -48,6 +51,16 @@ fn row_view(row: Arc<Row>) -> AnyView {
         Kind::Plan => view! { <Plan row/> }.into_any(),
         Kind::Notice => (move || match body.get() {
             ItemBody::Notice { level, text } => Some(notice(level, text)),
+            _ => None,
+        })
+        .into_any(),
+        Kind::Answered => (move || match body.get() {
+            ItemBody::Answered { questions, answers } => Some(given(questions, answers)),
+            _ => None,
+        })
+        .into_any(),
+        Kind::Setup => (move || match body.get() {
+            ItemBody::Setup { steps, .. } => Some(setup(steps)),
             _ => None,
         })
         .into_any(),
@@ -170,7 +183,7 @@ fn Todo(row: Arc<Row>) -> impl IntoView {
                     type="button" class="line"
                     aria-expanded=move || fold.expanded() on:click=move |_| fold.toggle()
                 >
-                    <Glyph icon=Icon::Steps/>
+                    <Glyph icon=Icon::ListTodo/>
                     <span class="line-title">{move || steps.with(|steps| progress(steps))}</span>
                 </button>
                 <Show when=move || fold.open.get()><ol class="steps">{list}</ol></Show>
@@ -198,7 +211,7 @@ fn Plan(row: Arc<Row>) -> impl IntoView {
                     type="button" class="line"
                     aria-expanded=move || fold.expanded() on:click=move |_| fold.toggle()
                 >
-                    <Glyph icon=Icon::Steps/>
+                    <Glyph icon=Icon::ListTodo/>
                     <span class="line-title">"Plan"</span>
                 </button>
                 <IconButton
@@ -213,11 +226,47 @@ fn Plan(row: Arc<Row>) -> impl IntoView {
     }
 }
 
+/// Questions of the agent, with what the user answered.
+fn given(questions: Vec<Question>, answers: BTreeMap<String, Vec<String>>) -> impl IntoView {
+    let text = Signal::stored(answered(&questions, &answers));
+    view! {
+        <section class="item answered" aria-label="Answered questions">
+            <Markdown text streaming=false/>
+        </section>
+    }
+}
+
+/// How far the worktree of the thread is.
+fn setup(steps: Vec<SetupStep>) -> impl IntoView {
+    let line = |step: SetupStep| {
+        let (icon, state) = match step.state {
+            SetupState::Pending => (None, "To do"),
+            SetupState::Running => (Some(Icon::ChevronRight), "In progress"),
+            SetupState::Done => (Some(Icon::Check), "Done"),
+            SetupState::Failed => (Some(Icon::TriangleAlert), "Failed"),
+            SetupState::Skipped => (None, "Skipped"),
+        };
+        view! {
+            <li class="step">
+                <span class="step-mark" role="img" aria-label=state>
+                    {icon.map(|icon| view! { <Glyph icon/> })}
+                </span>
+                <span dir="auto">{step.label}</span>
+            </li>
+        }
+    };
+    view! {
+        <section class="item todo" aria-label="Worktree setup">
+            <ol class="steps">{steps.into_iter().map(line).collect_view()}</ol>
+        </section>
+    }
+}
+
 fn notice(level: NoticeLevel, text: String) -> impl IntoView {
     let (class, icon) = match level {
         NoticeLevel::Info => ("item notice", Icon::Info),
-        NoticeLevel::Warning => ("item notice", Icon::Warning),
-        NoticeLevel::Error => ("item notice notice-error", Icon::Warning),
+        NoticeLevel::Warning => ("item notice", Icon::TriangleAlert),
+        NoticeLevel::Error => ("item notice notice-error", Icon::TriangleAlert),
     };
     view! {
         <p class=class><Glyph icon/><span dir="auto"><super::markdown::Linked text/></span></p>
