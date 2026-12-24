@@ -5,9 +5,13 @@ use crate::ui::{Glyph, Icon, unique};
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{FolderListing, FoldersBrowse};
+use std::time::Duration;
 
-/// Shows folders and keeps `path` at the one being looked at. `path` stays empty until
-/// the server has listed the first folder, the user's home.
+/// Follows what is typed once it stops changing for this long.
+const TYPING_PAUSE: Duration = Duration::from_millis(250);
+
+/// Shows folders and keeps `path` at the one being looked at, or at what is being typed.
+/// `path` stays empty until the server has listed the first folder, the user's home.
 #[component]
 pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoView {
     let app = use_app();
@@ -17,9 +21,21 @@ pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoVi
     let last = StoredValue::new(0_u32);
     let list = NodeRef::<html::Div>::new();
 
-    let browse = move |to: Option<String>| {
+    // Only ever the newest request may answer.
+    let next_ticket = move || {
         let ticket = last.get_value() + 1;
         last.set_value(ticket);
+        ticket
+    };
+    let show = move |found: FolderListing| {
+        error.set(None);
+        listing.set(Some(found));
+        if let Some(list) = list.get_untracked() {
+            list.set_scroll_top(0);
+        }
+    };
+    let browse = move |to: Option<String>| {
+        let ticket = next_ticket();
         app.net.call_then(FoldersBrowse { path: to }, move |reply| {
             // A slow answer must not replace a newer one, nor outlive the dialog.
             if last.try_get_value() != Some(ticket) {
@@ -27,17 +43,36 @@ pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoVi
             }
             match reply {
                 Ok(found) => {
-                    error.set(None);
                     typed.set(found.path.clone());
                     path.set(found.path.clone());
-                    listing.set(Some(found));
-                    if let Some(list) = list.get_untracked() {
-                        list.set_scroll_top(0);
-                    }
+                    show(found);
                 }
                 Err(failed) => error.set(Some(failed.message)),
             }
         });
+    };
+    // The button next to this browser acts on `path`, so it follows every keystroke. The
+    // list comes along when it can: half a path is not a mistake yet.
+    let follow = move || {
+        let to = typed.get_untracked().trim().to_owned();
+        path.set(to.clone());
+        let ticket = next_ticket();
+        set_timeout(
+            move || {
+                if to.is_empty() || last.try_get_value() != Some(ticket) {
+                    return;
+                }
+                app.net
+                    .call_then(FoldersBrowse { path: Some(to) }, move |reply| {
+                        if let Ok(found) = reply
+                            && last.try_get_value() == Some(ticket)
+                        {
+                            show(found);
+                        }
+                    });
+            },
+            TYPING_PAUSE,
+        );
     };
     let start = path.get_untracked();
     browse((!start.is_empty()).then_some(start));
@@ -81,6 +116,7 @@ pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoVi
                 id=id type="text" class="input mono" autocomplete="off" autocapitalize="none" spellcheck="false"
                 aria-invalid=move || error.get().map(|_| "true")
                 bind:value=typed
+                on:input=move |_| follow()
                 on:keydown=move |event| {
                     if event.key() == "Enter" {
                         event.prevent_default();

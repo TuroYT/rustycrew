@@ -6,29 +6,25 @@ use crate::router::{Route, Section};
 use leptos::prelude::*;
 use rustycrew_proto::{Access, AgentInfo, AgentStatus};
 
-/// The agents in one line, naming the first one that has a problem. The flag says
-/// whether something needs fixing.
+/// The agents in one line. The flag says whether something needs fixing: one that is
+/// ready is enough to work, so the troubles of the others stay in the settings.
 fn summary(agents: &[AgentInfo]) -> (String, bool) {
-    let mut ready = 0;
-    let mut checking = false;
-    for agent in agents {
-        match &agent.status {
-            AgentStatus::Ready => ready += 1,
-            AgentStatus::Checking => checking = true,
-            AgentStatus::SignedOut { .. } => {
-                return (format!("{} is signed out", agent.name), true);
-            }
-            AgentStatus::Error { .. } => return (format!("{} does not start", agent.name), true),
-            // Not everyone installs every agent.
-            AgentStatus::Missing { .. } | AgentStatus::Disabled => {}
-        }
+    let count = |wanted: AgentStatus| agents.iter().filter(|a| a.status == wanted).count();
+    match count(AgentStatus::Ready) {
+        0 if count(AgentStatus::Checking) > 0 => return ("Looking for agents".into(), false),
+        0 => {}
+        1 => return ("1 agent ready".into(), false),
+        n => return (format!("{n} agents ready"), false),
     }
-    match ready {
-        0 if checking => ("Looking for agents".into(), false),
-        0 => ("No agent is installed".into(), true),
-        1 => ("1 agent ready".into(), false),
-        n => (format!("{n} agents ready"), false),
-    }
+    let trouble = agents.iter().find_map(|agent| match &agent.status {
+        AgentStatus::SignedOut { .. } => Some(format!("{} is signed out", agent.name)),
+        AgentStatus::Error { .. } => Some(format!("{} does not start", agent.name)),
+        _ => None,
+    });
+    (
+        trouble.unwrap_or_else(|| "No agent is installed".into()),
+        true,
+    )
 }
 
 #[component]
@@ -111,7 +107,7 @@ mod tests {
     }
 
     #[test]
-    fn problems_come_first_and_missing_agents_are_not_one() {
+    fn problems_matter_only_while_no_agent_is_ready() {
         let hint = String::new;
         let ready = || agent("Claude Code", AgentStatus::Ready);
         let missing = || agent("Codex", AgentStatus::Missing { hint: hint() });
@@ -125,7 +121,8 @@ mod tests {
             ),
             (vec![ready(), missing()], ("1 agent ready", false)),
             (vec![ready(), ready()], ("2 agents ready", false)),
-            (vec![ready(), out()], ("Codex is signed out", true)),
+            (vec![ready(), out()], ("1 agent ready", false)),
+            (vec![missing(), out()], ("Codex is signed out", true)),
         ] {
             assert_eq!(summary(&agents), (expected.0.to_owned(), expected.1));
         }
