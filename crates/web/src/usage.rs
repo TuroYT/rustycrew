@@ -1,41 +1,33 @@
-//! The usage screen. Styles: `styles/usage.css`.
+//! The usage window: cost and tokens by agent and time, and the limits of subscriptions.
+//! Styles: `styles/usage.css`.
 
 pub(crate) mod data;
 
 use crate::app::{App, use_app};
 use crate::clock::{full_date, until};
 use crate::layout::{Crumb, RouteModal};
-use crate::ui::{Button, Glyph, Icon, IconButton, Segmented};
-use data::{Chart, Day, Group, LimitState, Metric, Range, Totals};
+use crate::prefs::UsageMetric;
+use crate::ui::{
+    Badge, BadgeKind, Button, Glyph, Icon, IconButton, Kind, MenuButton, MenuEntry, Segmented,
+    Select, SelectOption, Size, Spinner, button_classes,
+};
+use data::{Chart, LimitState, Metric, Range, Slot};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::UsageGet;
-use rustycrew_proto::{AgentId, LimitWindow, UsageBucket, UsageReport};
+use rustycrew_proto::{AgentId, LimitWindow, UsageReport, UsageRow};
 
 const WIDTH: f64 = 720.0;
-const HEIGHT: f64 = 260.0;
-const LEFT: f64 = 56.0;
+const HEIGHT: f64 = 240.0;
+const LEFT: f64 = 52.0;
 const RIGHT: f64 = 8.0;
 const TOP: f64 = 10.0;
-const BOTTOM: f64 = 28.0;
-const MAX_BAR: f64 = 56.0;
+const BOTTOM: f64 = 26.0;
+const MAX_BAR: f64 = 40.0;
 
 /// East-positive, as the server wants it. JavaScript counts west.
 fn utc_offset_minutes() -> i32 {
     -(js_sys::Date::new_0().get_timezone_offset() as i32)
-}
-
-#[derive(Clone, Debug)]
-enum Load {
-    Loading,
-    Ready { report: UsageReport, days: Vec<Day> },
-    Failed(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shown {
-    Chart,
-    Table,
 }
 
 fn agent_name(app: App) -> impl Fn(&AgentId) -> String {
@@ -46,221 +38,504 @@ fn agent_name(app: App) -> impl Fn(&AgentId) -> String {
     }
 }
 
-/// Tokens and estimated cost by day, agent and model, and subscription limits. Data: `UsageGet`.
+/// What the server answered for one period, with the bars that period is cut into.
+#[derive(Clone, Debug, PartialEq)]
+struct Loaded {
+    report: UsageReport,
+    slots: Vec<Slot>,
+    range: Range,
+}
+
+#[derive(Clone, Copy)]
+struct Page {
+    app: App,
+    loaded: RwSignal<Option<Loaded>>,
+    problem: RwSignal<Option<String>>,
+    loading: RwSignal<bool>,
+    /// Agents the user left out of the figures.
+    hidden: RwSignal<Vec<AgentId>>,
+}
+
+impl Page {
+    fn range(self) -> Range {
+        Range::of(self.app.prefs.with(|p| p.usage_period))
+    }
+}
+
+/// Tokens and estimated cost by time, agent and model, and subscription limits. Data: `UsageGet`.
 #[component]
 pub fn Usage() -> impl IntoView {
     let app = use_app();
-    let range = RwSignal::new(Range::Week);
-    let metric = RwSignal::new(Metric::Cost);
-    let group = RwSignal::new(Group::Agent);
-    let shown = RwSignal::new(Shown::Chart);
-    let load = RwSignal::new(Load::Loading);
+    let page = Page {
+        app,
+        loaded: RwSignal::new(None),
+        problem: RwSignal::new(None),
+        loading: RwSignal::new(false),
+        hidden: RwSignal::new(Vec::new()),
+    };
     // Only the newest request may fill the screen: an older one may answer late.
     let latest = StoredValue::new(0u32);
-    let fetch = move || {
+    let fetch = move |keep: bool| {
         let ticket = latest.get_value() + 1;
         latest.set_value(ticket);
         let (now, offset) = (crate::clock::now(), utc_offset_minutes());
-        let range = range.get_untracked();
-        let days = range.window(now, offset);
-        load.set(Load::Loading);
+        let range = page.range();
+        if !keep {
+            page.loaded.set(None);
+        }
+        page.problem.set(None);
+        page.loading.set(true);
+        let slots = range.window(now, offset);
         let reply = app.net.call(UsageGet {
             since: range.since(now, offset),
             utc_offset_minutes: offset,
-            bucket: UsageBucket::Day,
+            bucket: range.bucket(),
         });
         spawn_local(async move {
-            let result = match reply.await {
-                Ok(report) => Load::Ready { report, days },
-                Err(error) => Load::Failed(error.message),
-            };
-            if latest.try_get_value() == Some(ticket) {
-                let _ = load.try_set(result);
+            let result = reply.await;
+            if latest.try_get_value() != Some(ticket) {
+                return;
             }
+            match result {
+                Ok(report) => {
+                    let _ = page.loaded.try_set(Some(Loaded {
+                        report,
+                        slots,
+                        range,
+                    }));
+                }
+                Err(error) => {
+                    let _ = page.problem.try_set(Some(error.message));
+                }
+            }
+            let _ = page.loading.try_set(false);
         });
     };
-    Effect::new(move |_| {
-        range.track();
-        fetch();
+    let period = app.prefs.memo(|p| p.usage_period);
+    Effect::new(move |previous: Option<()>| {
+        period.get();
+        untrack(|| fetch(false));
+        previous.unwrap_or_default()
     });
-    let periods: Vec<(Range, &'static str)> = Range::ALL.iter().map(|r| (*r, r.label())).collect();
+    register_shortcuts(app);
     view! {
         <RouteModal label="Usage">
-        <div class="modal-bar">
-            <nav class="crumbs" aria-label="Breadcrumb"><ol><Crumb>"Usage"</Crumb></ol></nav>
-            <div class="topbar-actions">
-                <IconButton icon=Icon::RefreshCw label="Refresh usage" on:click=move |_| fetch()/>
+            <div class="modal-bar">
+                <nav class="crumbs" aria-label="Breadcrumb"><ol><Crumb>"Usage"</Crumb></ol></nav>
+                <Controls page refresh=move |()| fetch(true)/>
             </div>
-        </div>
-        <div class="page-scroll topbar-fade">
-        <div class="page page-expanded usage">
-            <div class="usage-controls">
-                <Segmented
-                    label="Period" options=periods
-                    value=range on_change=move |r| range.set(r)
-                />
+            <div class="page-scroll topbar-fade">
+                <div class="page page-expanded usage">
+                    {move || page.problem.get().map(|message| view! {
+                        <div class="usage-problem" role="alert">
+                            <p class="form-error">{message}</p>
+                            <Button on:click=move |_| fetch(true)>"Try again"</Button>
+                        </div>
+                    })}
+                    {move || match page.loaded.get() {
+                        Some(loaded) => view! { <Report page loaded/> }.into_any(),
+                        None if page.problem.with(Option::is_some) => ().into_any(),
+                        None => view! {
+                            <p class="usage-loading" role="status">
+                                <Spinner label="Loading usage"/>
+                                "Loading usage"
+                            </p>
+                        }.into_any(),
+                    }}
+                </div>
             </div>
-            {move || match load.get() {
-                Load::Loading => view! { <p class="usage-note" role="status">"Loading usage"</p> }.into_any(),
-                Load::Failed(message) => view! {
-                    <p class="form-error" role="alert">{message}</p>
-                    <Button on:click=move |_| fetch()>"Try again"</Button>
-                }.into_any(),
-                Load::Ready { report, days } => view! {
-                    <Report app report days range=range.get_untracked() metric group shown/>
-                }.into_any(),
-            }}
-        </div>
-        </div>
         </RouteModal>
     }
 }
 
+/// `c`, `t`, `l` and Ctrl+Shift+1 to 4 while the window is open.
+fn register_shortcuts(app: App) {
+    for (id, metric) in [
+        ("usage.cost", UsageMetric::Cost),
+        ("usage.tokens", UsageMetric::Tokens),
+        ("usage.limits", UsageMetric::Limits),
+    ] {
+        app.commands
+            .on(id, move || app.prefs.update(|p| p.usage_metric = metric));
+    }
+    for (id, range) in [
+        ("usage.day", Range::Day),
+        ("usage.week", Range::Week),
+        ("usage.month", Range::Month),
+        ("usage.quarter", Range::Quarter),
+    ] {
+        app.commands
+            .on(id, move || app.prefs.update(|p| p.usage_period = range.period()));
+    }
+}
+
+/// Period, measure, providers and refresh, in the bar of the window.
 #[component]
-fn Report(
-    app: App,
-    report: UsageReport,
-    days: Vec<Day>,
-    range: Range,
-    metric: RwSignal<Metric>,
-    group: RwSignal<Group>,
-    shown: RwSignal<Shown>,
-) -> impl IntoView {
-    let totals = data::totals(&report.rows, &days);
-    let empty = totals.turns == 0 && report.rows.iter().all(|row| row.usage.total() == 0);
-    // Without any reported cost the cost chart would be a flat line of zeros.
-    let costed = totals.cost.is_some();
-    let rows = StoredValue::new(report.rows);
-    let days = StoredValue::new(days);
-    let active = Signal::derive(move || if costed { metric.get() } else { Metric::Tokens });
-    let chart = Memo::new(move |_| {
-        rows.with_value(|rows| {
-            days.with_value(|days| {
-                data::chart(rows, days, active.get(), group.get(), &agent_name(app))
+fn Controls(page: Page, #[prop(into)] refresh: Callback<()>) -> impl IntoView {
+    let app = page.app;
+    let periods: Vec<(Range, &'static str)> = Range::ALL.iter().map(|r| (*r, r.label())).collect();
+    let metrics: Vec<(UsageMetric, &'static str)> =
+        UsageMetric::ALL.iter().map(|m| (*m, m.label())).collect();
+    let period = Signal::derive(move || page.range());
+    let metric = app.prefs.memo(|p| p.usage_metric);
+    let period_options = Signal::derive(|| {
+        Range::ALL
+            .iter()
+            .map(|r| SelectOption::new(r.label(), r.label()))
+            .collect::<Vec<_>>()
+    });
+    let metric_options = Signal::derive(|| {
+        UsageMetric::ALL
+            .iter()
+            .map(|m| SelectOption::new(m.label(), m.label()))
+            .collect::<Vec<_>>()
+    });
+    let agents = Memo::new(move |_| {
+        let mut ids: Vec<AgentId> = page.loaded.with(|loaded| {
+            loaded.as_ref().map_or_else(Vec::new, |loaded| {
+                loaded
+                    .report
+                    .rows
+                    .iter()
+                    .map(|row| row.agent.clone())
+                    .chain(loaded.report.limits.iter().map(|limit| limit.agent.clone()))
+                    .collect()
+            })
+        });
+        ids.sort();
+        ids.dedup();
+        ids
+    });
+    let provider_entries = move || {
+        let name = agent_name(app);
+        agents
+            .get()
+            .into_iter()
+            .map(|id| {
+                let shown = {
+                    let id = id.clone();
+                    Signal::derive(move || !page.hidden.with(|hidden| hidden.contains(&id)))
+                };
+                let toggle = id.clone();
+                MenuEntry::item(name(&id), move || {
+                    page.hidden.update(|hidden| match hidden.iter().position(|a| *a == toggle) {
+                        Some(at) => {
+                            hidden.remove(at);
+                        }
+                        None => hidden.push(toggle.clone()),
+                    });
+                })
+                .checked(shown)
+                .stay()
+                .into()
+            })
+            .collect::<Vec<_>>()
+    };
+    let refresh_label = Signal::derive(move || {
+        if metric.get() == UsageMetric::Limits {
+            "Refresh limits".to_owned()
+        } else {
+            "Refresh usage".to_owned()
+        }
+    });
+    view! {
+        <div class="usage-controls">
+            <div class="only-wide usage-segments">
+                <Segmented
+                    label="Period" options=periods value=period
+                    on_change=move |range: Range| app.prefs.update(|p| p.usage_period = range.period())
+                />
+                <Segmented
+                    label="Measure" options=metrics value=metric
+                    on_change=move |next| app.prefs.update(|p| p.usage_metric = next)
+                />
+            </div>
+            <div class="only-narrow usage-selects">
+                <Select
+                    label="Period" options=period_options
+                    value=Signal::derive(move || page.range().label().to_owned())
+                    on_change=move |text: String| {
+                        if let Some(range) = Range::ALL.into_iter().find(|r| r.label() == text) {
+                            app.prefs.update(|p| p.usage_period = range.period());
+                        }
+                    }
+                />
+                <Select
+                    label="Measure" options=metric_options
+                    value=Signal::derive(move || metric.get().label().to_owned())
+                    on_change=move |text: String| {
+                        if let Some(next) = UsageMetric::ALL.iter().copied().find(|m| m.label() == text) {
+                            app.prefs.update(|p| p.usage_metric = next);
+                        }
+                    }
+                />
+            </div>
+            <Show when=move || agents.with(|agents| agents.len() > 1)>
+                <MenuButton
+                    label="Providers" entries=provider_entries
+                    class=button_classes(Kind::Ghost, Size::Sm)
+                >
+                    <Glyph icon=Icon::Bot/>
+                    <span class="only-wide">"Providers"</span>
+                    {move || {
+                        let hidden = page.hidden.with(Vec::len);
+                        (hidden > 0).then(|| view! { <Badge small=true kind=BadgeKind::Secondary>{hidden}</Badge> })
+                    }}
+                </MenuButton>
+            </Show>
+            <IconButton
+                icon=Icon::RefreshCw label=refresh_label
+                disabled=page.loading on:click=move |_| refresh.run(())
+            />
+        </div>
+    }
+}
+
+/// The agents the user left in, for the figures and charts.
+fn visible_rows(rows: &[UsageRow], hidden: &[AgentId]) -> Vec<UsageRow> {
+    rows.iter()
+        .filter(|row| !hidden.contains(&row.agent))
+        .cloned()
+        .collect()
+}
+
+#[component]
+fn Report(page: Page, loaded: Loaded) -> impl IntoView {
+    let app = page.app;
+    let Loaded {
+        report,
+        slots,
+        range,
+    } = loaded;
+    let metric = app.prefs.memo(|p| p.usage_metric);
+    let report = StoredValue::new(report);
+    let slots = StoredValue::new(slots);
+    let rows = Memo::new(move |_| {
+        report.with_value(|report| page.hidden.with(|hidden| visible_rows(&report.rows, hidden)))
+    });
+    let limits = Memo::new(move |_| {
+        report.with_value(|report| {
+            page.hidden.with(|hidden| {
+                report
+                    .limits
+                    .iter()
+                    .filter(|limit| !hidden.contains(&limit.agent))
+                    .cloned()
+                    .collect::<Vec<_>>()
             })
         })
     });
-    let lines = rows.with_value(|rows| days.with_value(|days| data::breakdown(rows, days)));
     view! {
-        <Summary totals=totals.clone() range/>
-        {if empty {
-            view! { <Empty/> }.into_any()
+        {move || if metric.get() == UsageMetric::Limits {
+            view! { <Limits app limits/> }.into_any()
         } else {
-            view! {
-                <div class="usage-controls">
-                    <Show when=move || costed>
-                        <Segmented
-                            label="Measure" options=vec![(Metric::Cost, "Cost"), (Metric::Tokens, "Tokens")]
-                            value=metric on_change=move |m| metric.set(m)
-                        />
-                    </Show>
-                    <Segmented
-                        label="Group by" options=vec![(Group::Agent, "By agent"), (Group::Model, "By model")]
-                        value=group on_change=move |g| group.set(g)
-                    />
-                    <Segmented
-                        label="Show" options=vec![(Shown::Chart, "Chart"), (Shown::Table, "Table")]
-                        value=shown on_change=move |s| shown.set(s)
-                    />
-                </div>
-                <Show when=move || !costed>
-                    <p class="usage-note">
-                        "No agent reported a cost in this period, so only tokens are shown."
-                    </p>
-                </Show>
-                {move || match shown.get() {
-                    Shown::Chart => view! { <ChartView chart=chart.get() metric=active.get() range/> }.into_any(),
-                    Shown::Table => view! { <TableView chart=chart.get() metric=active.get()/> }.into_any(),
-                }}
-                <Breakdown lines=lines.clone() app/>
-            }
-            .into_any()
+            let measure = if metric.get() == UsageMetric::Cost { Metric::Cost } else { Metric::Tokens };
+            view! { <Spending app rows slots range measure/> }.into_any()
         }}
-        <Limits limits=report.limits app/>
+    }
+}
+
+#[component]
+fn Spending(
+    app: App,
+    rows: Memo<Vec<UsageRow>>,
+    slots: StoredValue<Vec<Slot>>,
+    range: Range,
+    measure: Metric,
+) -> impl IntoView {
+    let totals = Memo::new(move |_| slots.with_value(|slots| rows.with(|rows| data::totals(rows, slots))));
+    // Without any reported cost a cost chart would be a flat line of zeros.
+    let costed = Memo::new(move |_| totals.with(|t| t.cost.is_some()));
+    let shown = Signal::derive(move || if costed.get() { measure } else { Metric::Tokens });
+    let chart = Memo::new(move |_| {
+        slots.with_value(|slots| {
+            rows.with(|rows| data::chart(rows, slots, shown.get(), &agent_name(app)))
+        })
+    });
+    let shares = Memo::new(move |_| {
+        slots.with_value(|slots| rows.with(|rows| data::shares(rows, slots, shown.get())))
+    });
+    view! {
+        <Show when=move || measure == Metric::Cost && !costed.get()>
+            <p class="usage-note" role="status">
+                "No agent reported a cost in this period, so tokens are shown instead."
+            </p>
+        </Show>
+        <section class="usage-top">
+            <div class="usage-figure">
+                <Figure totals shown/>
+                <Shares app shares shown/>
+            </div>
+            <ChartView chart range metric=shown/>
+        </section>
+        <Totals totals/>
+        <Breakdown app rows slots range shown/>
         <p class="usage-note">
-            "Costs are estimates at API prices, reported by each agent. If you use a subscription, it bills differently, so they are not what you pay. Tokens counted in the chart are those read and written; cached tokens are listed apart."
+            "Costs are estimates at API prices, reported by each agent. On a subscription you are billed differently, so they are not what you pay."
         </p>
     }
 }
 
+/// The big number, and how many turns it covers.
 #[component]
-fn Summary(totals: Totals, range: Range) -> impl IntoView {
-    let cost = totals
-        .cost
-        .map_or_else(|| "Not reported".to_owned(), data::money);
-    let tokens = &totals.tokens;
+fn Figure(totals: Memo<data::Totals>, shown: Signal<Metric>) -> impl IntoView {
+    let big = move || {
+        totals.with(|t| match shown.get() {
+            Metric::Cost => data::money(t.cost.unwrap_or(0.0)),
+            Metric::Tokens => data::compact(t.processed() as f64),
+        })
+    };
+    let line = move || {
+        totals.with(|t| {
+            let turns = if t.turns == 1 {
+                "1 turn".to_owned()
+            } else {
+                format!("{} turns", t.turns)
+            };
+            match (shown.get(), t.cost_partial) {
+                (Metric::Cost, true) => format!("{turns} \u{b7} API estimate, a minimum"),
+                (Metric::Cost, false) => format!("{turns} \u{b7} API estimate"),
+                (Metric::Tokens, _) => format!("{turns} \u{b7} tokens processed"),
+            }
+        })
+    };
     view! {
-        <dl class="usage-totals" aria-label=format!("Totals for the last {}", range.label())>
-            <div>
-                <dt>"Estimated cost"</dt>
-                <dd>{cost}</dd>
-                {totals.cost_partial.then(|| view! {
-                    <p class="note">"Some turns reported no cost and are left out."</p>
-                })}
-            </div>
-            <div>
-                <dt>"Tokens read and written"</dt>
-                <dd>{data::compact((tokens.input + tokens.output) as f64)}</dd>
-                <p class="note">
-                    {data::compact(tokens.input as f64)} " in, " {data::compact(tokens.output as f64)} " out"
-                </p>
-            </div>
-            <div>
-                <dt>"Cached tokens"</dt>
-                <dd>{data::compact((tokens.cache_read + tokens.cache_write) as f64)}</dd>
-                <p class="note">
-                    {data::compact(tokens.cache_read as f64)} " read, " {data::compact(tokens.cache_write as f64)} " written"
-                </p>
-            </div>
-            <div>
-                <dt>"Turns"</dt>
-                <dd>{totals.turns}</dd>
-            </div>
-        </dl>
+        <div>
+            <p class="usage-big tabular">{big}</p>
+            <p class="usage-sub">{line}</p>
+        </div>
     }
 }
 
+/// One bar per agent: its part of the whole.
 #[component]
-fn Empty() -> impl IntoView {
+fn Shares(app: App, shares: Memo<Vec<data::Share>>, shown: Signal<Metric>) -> impl IntoView {
     view! {
-        <div class="empty usage-empty">
-            <p>"No usage in this period."</p>
-            <p class="note">
-                "Usage is recorded when an agent finishes a turn. Start a thread, or pick a longer period."
-            </p>
-            <a class="button" href="/">"Start a thread"</a>
-        </div>
+        <ul class="usage-shares" aria-label="Share of each agent">
+            {move || {
+                let metric = shown.get();
+                shares
+                    .get()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, share)| {
+                        let class = series_class(at);
+                        let percent = (share.fraction * 100.0).round() as u32;
+                        let text = match metric {
+                            Metric::Cost => format!(
+                                "{percent}% of cost \u{b7} {} tokens",
+                                data::compact(share.tokens as f64)
+                            ),
+                            Metric::Tokens => format!(
+                                "{percent}% of tokens \u{b7} {}",
+                                share.cost.map_or_else(|| "no cost".to_owned(), data::money)
+                            ),
+                        };
+                        let name = agent_name(app)(&share.agent);
+                        view! {
+                            <li class="usage-share">
+                                <span class=format!("chart-key {class}") aria-hidden="true"></span>
+                                <span class="usage-share-text">
+                                    <span class="usage-share-name" dir="auto">{name}</span>
+                                    <span class="usage-share-detail">{text}</span>
+                                </span>
+                                <span class="usage-share-bar" aria-hidden="true">
+                                    <span class=class style=format!("width: {percent}%")></span>
+                                </span>
+                            </li>
+                        }
+                    })
+                    .collect_view()
+            }}
+        </ul>
+    }
+}
+
+fn series_class(at: usize) -> String {
+    if at < data::MAX_SERIES {
+        format!("series-{at}")
+    } else {
+        "series-other".to_owned()
     }
 }
 
 fn x_of(index: usize, count: usize) -> (f64, f64) {
     let slot = (WIDTH - LEFT - RIGHT) / count.max(1) as f64;
-    let width = (slot * 0.7).min(MAX_BAR);
+    let width = (slot * 0.72).min(MAX_BAR);
     (LEFT + slot * index as f64 + (slot - width) / 2.0, width)
 }
 
-/// Stacked bars, one per day. The table beside it holds the same numbers.
+/// Stacked bars, one per day or hour. Hovering or focusing a bar reads it out above the chart.
 #[component]
-fn ChartView(chart: Chart, metric: Metric, range: Range) -> impl IntoView {
+fn ChartView(chart: Memo<Chart>, range: Range, metric: Signal<Metric>) -> impl IntoView {
+    let hovered = RwSignal::new(None::<usize>);
+    let title = move || {
+        format!(
+            "{} {}",
+            range.period_word(),
+            if metric.get() == Metric::Cost { "cost" } else { "processed tokens" }
+        )
+    };
+    let readout = move || {
+        chart.with(|chart| {
+            let metric = metric.get();
+            match hovered.get().and_then(|at| chart.bars.get(at)) {
+                Some(bar) => {
+                    let parts = bar
+                        .parts
+                        .iter()
+                        .zip(&chart.series)
+                        .filter(|(part, _)| **part > 0.0)
+                        .map(|(part, series)| format!("{} {}", series.name, data::amount(*part, metric)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{}: {}{}{parts}", bar.slot.long(), data::amount(bar.total, metric), if parts.is_empty() { "" } else { ". " })
+                }
+                None => {
+                    let total: f64 = chart.bars.iter().map(|b| b.total).sum();
+                    format!("{} in total", data::amount(total, metric))
+                }
+            }
+        })
+    };
+    let summary = move || {
+        chart.with(|chart| {
+            let total: f64 = chart.bars.iter().map(|b| b.total).sum();
+            format!("{}, {} in total", title(), data::amount(total, metric.get()))
+        })
+    };
+    view! {
+        <figure class="usage-chart">
+            <figcaption>
+                <h2>{title}</h2>
+                <p class="usage-readout" aria-live="off">{readout}</p>
+            </figcaption>
+            <svg viewBox=format!("0 0 {WIDTH} {HEIGHT}") role="img" aria-label=summary>
+                {move || chart.with(|chart| chart_body(chart, metric.get(), hovered))}
+            </svg>
+        </figure>
+    }
+}
+
+fn chart_body(chart: &Chart, metric: Metric, hovered: RwSignal<Option<usize>>) -> impl IntoView + use<> {
     let (top, step) = data::axis(chart.max);
     let plot = HEIGHT - TOP - BOTTOM;
     let y_of = move |value: f64| TOP + plot * (1.0 - value / top);
-    let lines: Vec<f64> = (0..=((top / step).round() as usize))
+    let lines = (0..=((top / step).round() as usize))
         .map(|i| step * i as f64)
-        .collect();
+        .map(|value| {
+            view! {
+                <g>
+                    <line class="chart-grid" x1=LEFT x2=WIDTH - RIGHT y1=y_of(value) y2=y_of(value)/>
+                    <text class="chart-axis" x=LEFT - 8.0 y=y_of(value) dy="0.32em" text-anchor="end">
+                        {data::amount(value, metric)}
+                    </text>
+                </g>
+            }
+        })
+        .collect_view();
     let every = data::label_every(chart.bars.len());
     let count = chart.bars.len();
-    let summary = format!(
-        "{} per day for the last {}, {} in total",
-        if metric == Metric::Cost {
-            "Estimated cost"
-        } else {
-            "Tokens"
-        },
-        range.label(),
-        data::amount(chart.bars.iter().map(|b| b.total).sum(), metric),
-    );
-    let names: Vec<String> = chart.series.iter().map(|s| s.name.clone()).collect();
     let bars = chart
         .bars
         .iter()
@@ -276,209 +551,261 @@ fn ChartView(chart: Chart, metric: Metric, range: Range) -> impl IntoView {
                 .map(|(at, part)| {
                     let (from, to) = (y_of(floor + part), y_of(floor));
                     floor += part;
-                    let class = if chart.series[at].other { "chart-seg series-other".to_owned() } else { format!("chart-seg series-{at}") };
+                    let class = if chart.series[at].other {
+                        "chart-seg series-other".to_owned()
+                    } else {
+                        format!("chart-seg series-{at}")
+                    };
                     view! { <rect class=class x=x y=from width=width height=(to - from).max(0.0)/> }
                 })
                 .collect_view();
-            let detail = bar
-                .parts
-                .iter()
-                .zip(&names)
-                .filter(|(part, _)| **part > 0.0)
-                .map(|(part, name)| format!("{name} {}", data::amount(*part, metric)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let tip = format!("{}: {}{}{detail}", bar.day.long(), data::amount(bar.total, metric), if detail.is_empty() { "" } else { ". " });
             let label = (index % every == 0).then(|| {
-                view! { <text class="chart-axis" x=x + width / 2.0 y=HEIGHT - 8.0 text-anchor="middle">{bar.day.short()}</text> }
+                view! { <text class="chart-axis" x=x + width / 2.0 y=HEIGHT - 8.0 text-anchor="middle">{bar.slot.short()}</text> }
             });
-            view! { <g class="chart-bar"><title>{tip}</title>{segments}{label}</g> }
+            let slot = bar.slot.long();
+            view! {
+                <g
+                    class="chart-bar" tabindex="0" role="img"
+                    aria-label=format!("{slot}: {}", data::amount(bar.total, metric))
+                    on:mouseenter=move |_| hovered.set(Some(index))
+                    on:mouseleave=move |_| hovered.set(None)
+                    on:focus=move |_| hovered.set(Some(index))
+                    on:blur=move |_| hovered.set(None)
+                >
+                    <rect class="chart-hit" x=x - 2.0 y=TOP width=width + 4.0 height=plot/>
+                    {segments}
+                    {label}
+                </g>
+            }
         })
         .collect_view();
-    view! {
-        <figure class="chart">
-            <div class="chart-scroll">
-                <svg viewBox=format!("0 0 {WIDTH} {HEIGHT}") role="img" aria-label=summary>
-                    {lines
-                        .into_iter()
-                        .map(|value| view! {
-                            <g>
-                                <line class="chart-grid" x1=LEFT x2=WIDTH - RIGHT y1=y_of(value) y2=y_of(value)/>
-                                <text class="chart-axis" x=LEFT - 8.0 y=y_of(value) dy="0.32em" text-anchor="end">
-                                    {data::amount(value, metric)}
-                                </text>
-                            </g>
-                        })
-                        .collect_view()}
-                    {bars}
-                </svg>
+    view! { {lines}{bars} }
+}
+
+/// The five totals under the chart.
+#[component]
+fn Totals(totals: Memo<data::Totals>) -> impl IntoView {
+    let cell = move |label: &'static str, value: Box<dyn Fn() -> String + Send + Sync>| {
+        view! {
+            <div>
+                <dt>{label}</dt>
+                <dd class="tabular">{move || value()}</dd>
             </div>
-            <Legend chart=chart.clone() metric/>
-        </figure>
+        }
+    };
+    view! {
+        <section class="usage-section">
+            <h2>"Totals"</h2>
+            <dl class="usage-totals">
+                {cell("Processed tokens", Box::new(move || totals.with(|t| data::compact(t.processed() as f64))))}
+                {cell("Cached input", Box::new(move || totals.with(|t| data::compact(t.tokens.cache_read as f64))))}
+                {cell("Uncached input", Box::new(move || totals.with(|t| data::compact(t.uncached() as f64))))}
+                {cell("Output", Box::new(move || totals.with(|t| data::compact(t.tokens.output as f64))))}
+                {cell("Cache savings", Box::new(move || totals.with(|t| {
+                    t.cache_share().map_or_else(|| "n/a".to_owned(), |share| format!("{share}% of input"))
+                })))}
+            </dl>
+        </section>
     }
 }
 
-#[component]
-fn Legend(chart: Chart, metric: Metric) -> impl IntoView {
-    view! {
-        <ul class="chart-legend">
-            {chart
-                .series
-                .iter()
-                .enumerate()
-                .map(|(at, series)| {
-                    let class = if series.other { "chart-key series-other".to_owned() } else { format!("chart-key series-{at}") };
-                    view! {
-                        <li>
-                            <span class=class aria-hidden="true"></span>
-                            <span dir="auto">{series.name.clone()}</span>
-                            <span class="chart-total">{data::amount(series.total, metric)}</span>
-                        </li>
-                    }
-                })
-                .collect_view()}
-        </ul>
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    Model,
+    Time,
 }
 
+/// The same numbers as a table: by model, or by day or hour.
 #[component]
-fn TableView(chart: Chart, metric: Metric) -> impl IntoView {
-    let head = chart
-        .series
-        .iter()
-        .map(|s| view! { <th scope="col" class="num" dir="auto">{s.name.clone()}</th> })
-        .collect_view();
-    let body = chart
-        .bars
-        .iter()
-        .rev()
-        .map(|bar| {
-            let cells = bar
-                .parts
-                .iter()
-                .map(|part| view! { <td class="num">{data::amount(*part, metric)}</td> })
-                .collect_view();
-            view! {
-                <tr>
-                    <th scope="row">{bar.day.long()}</th>
-                    {cells}
-                    <td class="num">{data::amount(bar.total, metric)}</td>
-                </tr>
-            }
-        })
-        .collect_view();
-    view! {
-        <div class="table-scroll">
-            <table class="usage-table">
-                <caption>{if metric == Metric::Cost { "Estimated cost per day" } else { "Tokens read and written per day" }}</caption>
-                <thead><tr><th scope="col">"Day"</th>{head}<th scope="col" class="num">"Total"</th></tr></thead>
-                <tbody>{body}</tbody>
-            </table>
-        </div>
-    }
-}
-
-#[component]
-fn Breakdown(lines: Vec<data::Line>, app: App) -> impl IntoView {
-    let rows = lines
-        .into_iter()
-        .map(|line| {
-            let cost = line.usage.cost_usd.map_or_else(|| "n/a".to_owned(), data::money);
-            let agent = line.agent;
-            view! {
-                <tr>
-                    <th scope="row" dir="auto">{move || agent_name(app)(&agent)}</th>
-                    <td class="mono" dir="auto">{if line.model.is_empty() { "unknown".to_owned() } else { line.model }}</td>
-                    <td class="num">{line.turns}</td>
-                    <td class="num">{data::compact(line.usage.input as f64)}</td>
-                    <td class="num">{data::compact(line.usage.output as f64)}</td>
-                    <td class="num">{data::compact((line.usage.cache_read + line.usage.cache_write) as f64)}</td>
-                    <td class="num">{cost}</td>
-                </tr>
-            }
-        })
-        .collect_view();
-    view! {
-        <details class="usage-breakdown">
-            <summary>"By agent and model"</summary>
+fn Breakdown(
+    app: App,
+    rows: Memo<Vec<UsageRow>>,
+    slots: StoredValue<Vec<Slot>>,
+    range: Range,
+    shown: Signal<Metric>,
+) -> impl IntoView {
+    let cut = RwSignal::new(Cut::Model);
+    let time_word = if range == Range::Day { "Hour" } else { "Day" };
+    let models = Memo::new(move |_| {
+        slots.with_value(|slots| rows.with(|rows| data::breakdown(rows, slots, shown.get())))
+    });
+    let times = Memo::new(move |_| slots.with_value(|slots| rows.with(|rows| data::time_lines(rows, slots))));
+    let unpriced = || view! { <Badge kind=BadgeKind::Outline small=true>"Unpriced"</Badge> };
+    let by_model = move || {
+        let lines = models.get();
+        if lines.is_empty() {
+            return view! { <p class="usage-note">"No activity in this window."</p> }.into_any();
+        }
+        let body = lines
+            .into_iter()
+            .enumerate()
+            .map(|(at, line)| {
+                let cost = line.usage.cost_usd.map(data::money);
+                let agent = line.agent.clone();
+                let model = if line.model.trim().is_empty() { "Unknown model".to_owned() } else { line.model };
+                view! {
+                    <tr>
+                        <td class="num">{at + 1}</td>
+                        <th scope="row">
+                            <span class="mono" dir="auto">{model}</span>
+                            <span class="usage-by" dir="auto">{move || agent_name(app)(&agent)}</span>
+                        </th>
+                        <td class="num">
+                            {line.unpriced.then(unpriced)}
+                            {cost.unwrap_or_else(|| "n/a".to_owned())}
+                        </td>
+                        <td class="num">{data::compact(line.usage.total() as f64)}</td>
+                    </tr>
+                }
+            })
+            .collect_view();
+        view! {
             <div class="table-scroll">
                 <table class="usage-table">
                     <thead>
                         <tr>
-                            <th scope="col">"Agent"</th>
+                            <th scope="col" class="num">"#"</th>
                             <th scope="col">"Model"</th>
-                            <th scope="col" class="num">"Turns"</th>
-                            <th scope="col" class="num">"In"</th>
-                            <th scope="col" class="num">"Out"</th>
-                            <th scope="col" class="num">"Cached"</th>
-                            <th scope="col" class="num">"Est. cost"</th>
+                            <th scope="col" class="num">"Cost"</th>
+                            <th scope="col" class="num">"Tokens"</th>
                         </tr>
                     </thead>
-                    <tbody>{rows}</tbody>
+                    <tbody>{body}</tbody>
                 </table>
             </div>
-        </details>
-    }
-}
-
-#[component]
-fn Limits(limits: Vec<LimitWindow>, app: App) -> impl IntoView {
-    let body = if limits.is_empty() {
-        view! {
-            <p class="usage-note">
-                "No agent has reported a limit yet. Agents on a subscription report them while they work."
-            </p>
         }
         .into_any()
-    } else {
+    };
+    let by_time = move || {
+        let lines = times.get();
+        if lines.iter().all(|line| line.tokens == 0 && line.cost.is_none()) {
+            return view! { <p class="usage-note">"No activity in this window."</p> }.into_any();
+        }
+        let body = lines
+            .into_iter()
+            .map(|line| {
+                view! {
+                    <tr class:usage-idle=line.tokens == 0>
+                        <th scope="row">{line.slot.long()}</th>
+                        <td class="num">
+                            {line.unpriced.then(unpriced)}
+                            {line.cost.map_or_else(|| "n/a".to_owned(), data::money)}
+                        </td>
+                        <td class="num">{data::compact(line.tokens as f64)}</td>
+                    </tr>
+                }
+            })
+            .collect_view();
         view! {
-            <ul class="limits">
-                {limits.into_iter().map(|limit| view! { <LimitRow limit app/> }).collect_view()}
-            </ul>
+            <div class="table-scroll">
+                <table class="usage-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">{time_word}</th>
+                            <th scope="col" class="num">"Total"</th>
+                            <th scope="col" class="num">"Tokens"</th>
+                        </tr>
+                    </thead>
+                    <tbody>{body}</tbody>
+                </table>
+            </div>
         }
         .into_any()
     };
     view! {
-        <section class="usage-limits">
-            <h2>"Limits"</h2>
-            {body}
+        <section class="usage-section">
+            <div class="usage-section-head">
+                <h2>"Breakdown"</h2>
+                <Segmented
+                    label="Usage breakdown"
+                    options=vec![(Cut::Model, "Model"), (Cut::Time, time_word)]
+                    value=cut on_change=move |next| cut.set(next)
+                />
+            </div>
+            {move || match cut.get() {
+                Cut::Model => by_model(),
+                Cut::Time => by_time(),
+            }}
         </section>
     }
 }
 
 #[component]
+fn Limits(app: App, limits: Memo<Vec<LimitWindow>>) -> impl IntoView {
+    view! {
+        <Show
+            when=move || !limits.with(Vec::is_empty)
+            fallback=|| view! {
+                <p class="usage-note usage-none">
+                    "No agent has reported a limit yet. Agents on a subscription report them while they work."
+                </p>
+            }
+        >
+            <ul class="limits">
+                {move || {
+                    limits
+                        .get()
+                        .into_iter()
+                        .map(|limit| view! { <LimitRow limit app/> })
+                        .collect_view()
+                }}
+            </ul>
+        </Show>
+    }
+}
+
+#[component]
 fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
-    let percent = data::percent(limit.used);
-    let label = Memo::new(move |_| format!("{}, {}", agent_name(app)(&limit.agent), limit.label));
-    let (resets_at, updated_at) = (limit.resets_at, limit.updated_at);
+    let show_used = app.prefs.memo(|p| p.usage_show_used);
+    let used = limit.used;
+    let (resets_at, updated_at, window_ms) = (limit.resets_at, limit.updated_at, limit.window_ms);
+    let label = Memo::new(move |_| format!("{} \u{b7} {}", agent_name(app)(&limit.agent), limit.label));
     let state = move || data::limit_state(resets_at, app.clock.now.get());
+    let percent = move || data::bar_percent(used, show_used.get());
+    let reading = move || {
+        if show_used.get() {
+            format!("{}% used", data::percent(used))
+        } else {
+            format!("{}% left", 100 - data::percent(used))
+        }
+    };
+    let left = move || data::window_left(resets_at, window_ms, app.clock.now.get());
     let status = move || {
         let now = app.clock.now.get();
         match (state(), resets_at) {
             (LimitState::Reset, _) => {
-                "This window has reset since the last report, so the figure is out of date."
-                    .to_owned()
+                "This window has reset since the last report, so the figure is out of date.".to_owned()
             }
             (_, Some(at)) => format!(
-                "Resets {} ({})",
+                "Resets {} \u{b7} {}",
                 full_date(at, app.prefs.with(|p| p.time_format)),
                 until(now, at)
             ),
             (_, None) => "No reset time reported.".to_owned(),
         }
     };
+    let nearly_full = move || data::percent(used) >= 90;
     view! {
         <li class="limit" class:limit-stale=move || state() == LimitState::Reset>
             <div class="limit-head">
                 <span dir="auto">{label}</span>
                 <span class="limit-percent">
-                    {(percent >= 90).then(|| view! { <Glyph icon=Icon::TriangleAlert/> })}
-                    {format!("{percent}% used")}
-                    {(percent >= 100).then_some(", limit reached")}
+                    {move || nearly_full().then(|| view! { <Glyph icon=Icon::TriangleAlert/> })}
+                    {reading}
+                    {move || left().map(|left| format!(" \u{b7} {}% of the window left", (left * 100.0).round() as u32))}
                 </span>
             </div>
-            <div class="limit-bar" role="progressbar" aria-label=label aria-valuemin="0" aria-valuemax="100" aria-valuenow=percent>
-                <span style:width=format!("{percent}%") class:limit-full=(percent >= 90)></span>
+            <div
+                class="limit-bar" role="progressbar" aria-label=label
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow=percent
+            >
+                <span style=move || format!("width: {}%", percent()) class:limit-full=nearly_full></span>
+                {move || left().map(|left| view! {
+                    <i
+                        class="limit-pace" style=format!("inset-inline-start: {}%", data::pace_percent(left, show_used.get()))
+                        data-tip="The line is where even spending would be."
+                    ></i>
+                })}
             </div>
             <p class="note">
                 {status}
@@ -488,5 +815,52 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
                 }}
             </p>
         </li>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(agent: &str) -> UsageRow {
+        UsageRow {
+            day: "2026-12-23".into(),
+            agent: agent.into(),
+            model: "m".into(),
+            turns: 1,
+            usage: rustycrew_proto::TokenUsage::default(),
+            unpriced: false,
+        }
+    }
+
+    #[test]
+    fn hidden_agents_leave_the_figures() {
+        let rows = [row("claude"), row("codex"), row("claude")];
+        assert_eq!(visible_rows(&rows, &[]).len(), 3);
+        assert_eq!(visible_rows(&rows, &["codex".into()]).len(), 2);
+        assert!(visible_rows(&rows, &["codex".into(), "claude".into()]).is_empty());
+        assert!(visible_rows(&[], &["codex".into()]).is_empty());
+    }
+
+    #[test]
+    fn the_first_five_series_have_a_colour_and_the_rest_share_one() {
+        assert_eq!(series_class(0), "series-0");
+        assert_eq!(series_class(data::MAX_SERIES - 1), "series-4");
+        assert_eq!(series_class(data::MAX_SERIES), "series-other");
+        assert_eq!(series_class(99), "series-other");
+    }
+
+    #[test]
+    fn bars_stay_inside_the_plot_and_never_overlap() {
+        for count in [0, 1, 2, 24, 25, 90, 400] {
+            let mut end = LEFT;
+            for index in 0..count {
+                let (x, width) = x_of(index, count);
+                assert!(width > 0.0 && width <= MAX_BAR);
+                assert!(x >= end - 1e-9, "{count} bars, bar {index}");
+                end = x + width;
+            }
+            assert!(end <= WIDTH - RIGHT + 1e-9);
+        }
     }
 }

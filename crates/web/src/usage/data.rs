@@ -2,7 +2,8 @@
 //!
 //! Nothing here touches the browser, so all of it is tested on the host.
 
-use rustycrew_proto::{Millis, TokenUsage, UsageRow};
+use crate::prefs::UsagePeriod;
+use rustycrew_proto::{Millis, TokenUsage, UsageBucket, UsageRow};
 use std::collections::BTreeMap;
 
 const MINUTE: i64 = 60_000;
@@ -99,6 +100,86 @@ impl Day {
     }
 }
 
+/// One bar of a chart: a day, or an hour of a day for the last 24 hours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Slot {
+    Day(Day),
+    Hour(Day, u8),
+}
+
+impl Slot {
+    /// `2026-12-23` or `2026-12-23T14`, as the server writes the rows. Anything else, or a
+    /// date that does not exist, is refused.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.len() {
+            10 => Day::parse(text).map(Self::Day),
+            13 => {
+                let (day, hour) = text.split_once('T')?;
+                let digits = hour.len() == 2 && hour.bytes().all(|b| b.is_ascii_digit());
+                let hour: u8 = digits.then(|| hour.parse().ok()).flatten()?;
+                (hour < 24).then_some(())?;
+                Day::parse(day).map(|day| Self::Hour(day, hour))
+            }
+            _ => None,
+        }
+    }
+
+    /// The hour an instant falls in, for a clock `offset_minutes` east of UTC.
+    pub fn hour_of(at: Millis, offset_minutes: i32) -> Self {
+        let local = at.saturating_add(i64::from(offset_minutes) * MINUTE);
+        let hours = local.div_euclid(HOUR);
+        Self::Hour(Day(hours.div_euclid(24)), hours.rem_euclid(24) as u8)
+    }
+
+    /// Every hour from `first` to `last`, as slots. Empty when `last` is before `first`.
+    fn hours(first: Self, last: Self) -> Vec<Self> {
+        let count = |slot: Self| match slot {
+            Self::Hour(Day(day), hour) => day.saturating_mul(24).saturating_add(i64::from(hour)),
+            Self::Day(Day(day)) => day.saturating_mul(24),
+        };
+        (count(first)..=count(last))
+            .map(|hours| Self::Hour(Day(hours.div_euclid(24)), hours.rem_euclid(24) as u8))
+            .collect()
+    }
+
+    /// `23 Dec`, or `14:00`.
+    pub fn short(self) -> String {
+        match self {
+            Self::Day(day) => day.short(),
+            Self::Hour(_, hour) => format!("{hour:02}:00"),
+        }
+    }
+
+    /// `Wed 23 Dec 2026`, or `Wed 23 Dec, 14:00`.
+    pub fn long(self) -> String {
+        match self {
+            Self::Day(day) => day.long(),
+            Self::Hour(day, hour) => {
+                let (_, month, number) = civil_from_days(day.0);
+                format!(
+                    "{} {number} {}, {hour:02}:00",
+                    WEEKDAYS[day.weekday()],
+                    MONTHS[month as usize - 1]
+                )
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn text(self) -> String {
+        match self {
+            Self::Day(day) => day.text(),
+            Self::Hour(day, hour) => format!("{}T{hour:02}", day.text()),
+        }
+    }
+}
+
+impl From<Day> for Slot {
+    fn from(day: Day) -> Self {
+        Self::Day(day)
+    }
+}
+
 // Howard Hinnant's civil calendar algorithms.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
@@ -139,9 +220,27 @@ pub enum Range {
 impl Range {
     pub const ALL: [Self; 4] = [Self::Day, Self::Week, Self::Month, Self::Quarter];
 
+    pub fn of(period: UsagePeriod) -> Self {
+        match period {
+            UsagePeriod::Day => Self::Day,
+            UsagePeriod::Week => Self::Week,
+            UsagePeriod::Month => Self::Month,
+            UsagePeriod::Quarter => Self::Quarter,
+        }
+    }
+
+    pub fn period(self) -> UsagePeriod {
+        match self {
+            Self::Day => UsagePeriod::Day,
+            Self::Week => UsagePeriod::Week,
+            Self::Month => UsagePeriod::Month,
+            Self::Quarter => UsagePeriod::Quarter,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Day => "24 hours",
+            Self::Day => "Past 24h",
             Self::Week => "7 days",
             Self::Month => "30 days",
             Self::Quarter => "90 days",
@@ -168,11 +267,34 @@ impl Range {
         }
     }
 
-    /// Every day the range touches, oldest first.
-    pub fn window(self, now: Millis, offset_minutes: i32) -> Vec<Day> {
-        let first = Day::of(self.since(now, offset_minutes), offset_minutes);
+    /// How finely the server cuts the rows for this range.
+    pub fn bucket(self) -> UsageBucket {
+        match self {
+            Self::Day => UsageBucket::Hour,
+            _ => UsageBucket::Day,
+        }
+    }
+
+    /// Every bar the range touches, oldest first: hours for the last 24 hours, else days.
+    pub fn window(self, now: Millis, offset_minutes: i32) -> Vec<Slot> {
+        let since = self.since(now, offset_minutes);
+        if self == Self::Day {
+            return Slot::hours(
+                Slot::hour_of(since, offset_minutes),
+                Slot::hour_of(now, offset_minutes),
+            );
+        }
+        let first = Day::of(since, offset_minutes);
         let last = Day::of(now, offset_minutes);
-        (first.0..=last.0).map(Day).collect()
+        (first.0..=last.0).map(|day| Slot::Day(Day(day))).collect()
+    }
+
+    /// `Daily` or `Hourly`, to name the chart.
+    pub fn period_word(self) -> &'static str {
+        match self {
+            Self::Day => "Hourly",
+            _ => "Daily",
+        }
     }
 }
 
@@ -182,21 +304,14 @@ pub enum Metric {
     Tokens,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Group {
-    Agent,
-    Model,
-}
-
-/// Cost, or the tokens the agent read and wrote. Cached tokens are counted apart: they
-/// are cheap and numerous, and would hide everything else.
+/// Cost, or every token the agent processed, cached ones included.
 pub fn value(usage: &TokenUsage, metric: Metric) -> f64 {
     match metric {
         Metric::Cost => usage
             .cost_usd
             .filter(|c| c.is_finite())
             .map_or(0.0, |c| c.max(0.0)),
-        Metric::Tokens => (usage.input + usage.output) as f64,
+        Metric::Tokens => usage.total() as f64,
     }
 }
 
@@ -213,7 +328,7 @@ pub struct Series {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
-    pub day: Day,
+    pub slot: Slot,
     /// One value per series.
     pub parts: Vec<f64>,
     pub total: f64,
@@ -228,40 +343,30 @@ pub struct Chart {
 
 /// Rows inside the window, with the day each belongs to. Rows with an unreadable or
 /// out-of-range day are left out.
-fn in_window<'a>(rows: &'a [UsageRow], days: &[Day]) -> impl Iterator<Item = (Day, &'a UsageRow)> {
-    let (first, last) = (days.first().copied(), days.last().copied());
+fn in_window<'a>(
+    rows: &'a [UsageRow],
+    slots: &[Slot],
+) -> impl Iterator<Item = (Slot, &'a UsageRow)> {
+    let (first, last) = (slots.first().copied(), slots.last().copied());
     rows.iter().filter_map(move |row| {
-        let day = Day::parse(&row.day)?;
-        (first? <= day && day <= last?).then_some((day, row))
+        let slot = Slot::parse(&row.day)?;
+        (first? <= slot && slot <= last?).then_some((slot, row))
     })
-}
-
-fn series_name(
-    row: &UsageRow,
-    group: Group,
-    agent_name: &dyn Fn(&rustycrew_proto::AgentId) -> String,
-) -> String {
-    match group {
-        Group::Agent => agent_name(&row.agent),
-        Group::Model if row.model.trim().is_empty() => "Unknown model".to_owned(),
-        Group::Model => row.model.clone(),
-    }
 }
 
 pub fn chart(
     rows: &[UsageRow],
-    days: &[Day],
+    days: &[Slot],
     metric: Metric,
-    group: Group,
     agent_name: &dyn Fn(&rustycrew_proto::AgentId) -> String,
 ) -> Chart {
     let mut totals: BTreeMap<String, f64> = BTreeMap::new();
-    let mut cells: BTreeMap<(Day, String), f64> = BTreeMap::new();
-    for (day, row) in in_window(rows, days) {
+    let mut cells: BTreeMap<(Slot, String), f64> = BTreeMap::new();
+    for (slot, row) in in_window(rows, days) {
         let amount = value(&row.usage, metric);
-        let name = series_name(row, group, agent_name);
+        let name = agent_name(&row.agent);
         *totals.entry(name.clone()).or_default() += amount;
-        *cells.entry((day, name)).or_default() += amount;
+        *cells.entry((slot, name)).or_default() += amount;
     }
     let mut ranked: Vec<(String, f64)> = totals.into_iter().collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -290,10 +395,10 @@ pub fn chart(
     }
     let bars: Vec<Bar> = days
         .iter()
-        .map(|&day| {
+        .map(|&slot| {
             let mut parts = vec![0.0; series.len()];
-            for ((cell_day, name), amount) in cells.range((day, String::new())..) {
-                if *cell_day != day {
+            for ((cell_slot, name), amount) in cells.range((slot, String::new())..) {
+                if *cell_slot != slot {
                     break;
                 }
                 match kept.iter().position(|kept| kept == name) {
@@ -303,7 +408,7 @@ pub fn chart(
                 }
             }
             let total = parts.iter().sum();
-            Bar { day, parts, total }
+            Bar { slot, parts, total }
         })
         .collect();
     let max = bars.iter().map(|bar| bar.total).fold(0.0, f64::max);
@@ -320,12 +425,32 @@ pub struct Totals {
     pub turns: u64,
 }
 
-pub fn totals(rows: &[UsageRow], days: &[Day]) -> Totals {
+impl Totals {
+    /// Everything the agents processed, cached tokens included.
+    pub fn processed(&self) -> u64 {
+        self.tokens.total()
+    }
+
+    /// Input that had to be read fresh: not served from the cache.
+    pub fn uncached(&self) -> u64 {
+        self.tokens.input + self.tokens.cache_write
+    }
+
+    /// The part of the input that the cache served, from 0 to 100, or `None` without input.
+    pub fn cache_share(&self) -> Option<u32> {
+        let input = self.uncached() + self.tokens.cache_read;
+        (input > 0).then(|| (self.tokens.cache_read as f64 / input as f64 * 100.0).round() as u32)
+    }
+}
+
+pub fn totals(rows: &[UsageRow], days: &[Slot]) -> Totals {
     let mut sum = Totals::default();
     let mut costed = 0u64;
     let mut counted = 0u64;
+    let mut unpriced = false;
     for (_, row) in in_window(rows, days) {
         counted += 1;
+        unpriced |= row.unpriced;
         sum.turns += u64::from(row.turns);
         let mut usage = row.usage;
         usage.cost_usd = None;
@@ -335,7 +460,7 @@ pub fn totals(rows: &[UsageRow], days: &[Day]) -> Totals {
             sum.cost = Some(sum.cost.unwrap_or(0.0) + value(&row.usage, Metric::Cost));
         }
     }
-    sum.cost_partial = costed > 0 && costed < counted;
+    sum.cost_partial = unpriced || (costed > 0 && costed < counted);
     sum
 }
 
@@ -345,10 +470,36 @@ pub struct Line {
     pub model: String,
     pub turns: u64,
     pub usage: TokenUsage,
+    /// Some of its turns reported no cost, so `usage.cost_usd` is too low or missing.
+    pub unpriced: bool,
 }
 
-/// One line per agent and model, costliest first, then by tokens.
-pub fn breakdown(rows: &[UsageRow], days: &[Day]) -> Vec<Line> {
+/// Costliest first, then by tokens, then by name, so the order never jumps.
+fn rank_lines(lines: &mut [Line], metric: Metric) {
+    lines.sort_by(|a, b| {
+        let key = |line: &Line| match metric {
+            Metric::Cost => (
+                value(&line.usage, Metric::Cost),
+                value(&line.usage, Metric::Tokens),
+            ),
+            Metric::Tokens => (
+                value(&line.usage, Metric::Tokens),
+                value(&line.usage, Metric::Cost),
+            ),
+        };
+        let (a_key, b_key) = (key(a), key(b));
+        b_key
+            .0
+            .total_cmp(&a_key.0)
+            .then(b_key.1.total_cmp(&a_key.1))
+            .then_with(|| {
+                (a.agent.as_str(), a.model.as_str()).cmp(&(b.agent.as_str(), b.model.as_str()))
+            })
+    });
+}
+
+/// One line per agent and model, the biggest by `metric` first.
+pub fn breakdown(rows: &[UsageRow], days: &[Slot], metric: Metric) -> Vec<Line> {
     let mut lines: BTreeMap<(String, String), Line> = BTreeMap::new();
     for (_, row) in in_window(rows, days) {
         let line = lines
@@ -358,24 +509,91 @@ pub fn breakdown(rows: &[UsageRow], days: &[Day]) -> Vec<Line> {
                 model: row.model.clone(),
                 turns: 0,
                 usage: TokenUsage::default(),
+                unpriced: false,
             });
         line.turns += u64::from(row.turns);
+        line.unpriced |= row.unpriced || (row.usage.cost_usd.is_none() && row.usage.total() > 0);
         line.usage.add(&row.usage);
     }
     let mut lines: Vec<Line> = lines.into_values().collect();
-    lines.sort_by(|a, b| {
-        let key = |line: &Line| {
-            (
-                value(&line.usage, Metric::Cost),
-                value(&line.usage, Metric::Tokens),
-            )
-        };
-        let (a_key, b_key) = (key(a), key(b));
-        b_key
-            .0
-            .total_cmp(&a_key.0)
-            .then(b_key.1.total_cmp(&a_key.1))
+    rank_lines(&mut lines, metric);
+    lines
+}
+
+/// One agent's part of the whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Share {
+    pub agent: rustycrew_proto::AgentId,
+    pub cost: Option<f64>,
+    pub tokens: u64,
+    /// From 0 to 1, of the cost or of the tokens, as asked for.
+    pub fraction: f64,
+}
+
+/// What each agent used, the biggest by `metric` first, with its share of the total.
+pub fn shares(rows: &[UsageRow], days: &[Slot], metric: Metric) -> Vec<Share> {
+    let mut by_agent: BTreeMap<String, Share> = BTreeMap::new();
+    for (_, row) in in_window(rows, days) {
+        let share = by_agent.entry(row.agent.to_string()).or_insert_with(|| Share {
+            agent: row.agent.clone(),
+            cost: None,
+            tokens: 0,
+            fraction: 0.0,
+        });
+        share.tokens += row.usage.total();
+        if row.usage.cost_usd.is_some_and(f64::is_finite) {
+            share.cost = Some(share.cost.unwrap_or(0.0) + value(&row.usage, Metric::Cost));
+        }
+    }
+    let mut shares: Vec<Share> = by_agent.into_values().collect();
+    let amount = |share: &Share| match metric {
+        Metric::Cost => share.cost.unwrap_or(0.0),
+        Metric::Tokens => share.tokens as f64,
+    };
+    let total: f64 = shares.iter().map(amount).sum();
+    for share in &mut shares {
+        share.fraction = if total > 0.0 { amount(share) / total } else { 0.0 };
+    }
+    shares.sort_by(|a, b| {
+        amount(b)
+            .total_cmp(&amount(a))
+            .then_with(|| a.agent.as_str().cmp(b.agent.as_str()))
     });
+    shares
+}
+
+/// A day or an hour, for the table of time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeLine {
+    pub slot: Slot,
+    pub cost: Option<f64>,
+    pub tokens: u64,
+    pub unpriced: bool,
+}
+
+/// One line per bar of the window, the latest first, empty ones included.
+pub fn time_lines(rows: &[UsageRow], slots: &[Slot]) -> Vec<TimeLine> {
+    let mut lines: Vec<TimeLine> = slots
+        .iter()
+        .map(|&slot| TimeLine {
+            slot,
+            cost: None,
+            tokens: 0,
+            unpriced: false,
+        })
+        .collect();
+    for (slot, row) in in_window(rows, slots) {
+        let Ok(at) = lines.binary_search_by_key(&slot, |line| line.slot) else {
+            continue;
+        };
+        let line = &mut lines[at];
+        line.tokens += row.usage.total();
+        line.unpriced |= row.unpriced;
+        if row.usage.cost_usd.is_some_and(f64::is_finite) {
+            line.cost = Some(line.cost.unwrap_or(0.0) + value(&row.usage, Metric::Cost));
+        }
+    }
+    lines.reverse();
     lines
 }
 
@@ -476,6 +694,26 @@ pub fn percent(used: f64) -> u32 {
     }
 }
 
+/// How full the bar of a limit is: with what is used, or with what is left.
+pub fn bar_percent(used: f64, show_used: bool) -> u32 {
+    let used = percent(used);
+    if show_used { used } else { 100 - used }
+}
+
+/// The part of the window still ahead, from 0 to 1. `None` when the reset time or the length
+/// of the window is unknown.
+pub fn window_left(resets_at: Option<Millis>, window_ms: Option<i64>, now: Millis) -> Option<f64> {
+    let (at, length) = (resets_at?, window_ms.filter(|length| *length > 0)?);
+    Some((at.saturating_sub(now) as f64 / length as f64).clamp(0.0, 1.0))
+}
+
+/// Where the line "even spending would be here" stands on the bar, from 0 to 100.
+pub fn pace_percent(left: f64, show_used: bool) -> u32 {
+    let left = left.clamp(0.0, 1.0);
+    let at = if show_used { 1.0 - left } else { left };
+    (at * 100.0).round() as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,6 +740,10 @@ mod tests {
 
     fn name(id: &rustycrew_proto::AgentId) -> String {
         id.to_string()
+    }
+
+    fn slot(text: &str) -> Slot {
+        Slot::parse(text).unwrap()
     }
 
     #[test]
@@ -578,49 +820,102 @@ mod tests {
         assert_eq!(days(Range::Quarter).len(), 90);
         assert_eq!(days(Range::Week).last().unwrap().text(), "2026-12-23");
         assert_eq!(days(Range::Week).first().unwrap().text(), "2026-12-17");
-        let day = days(Range::Day);
-        assert_eq!(
-            day.iter().map(|d| d.text()).collect::<Vec<_>>(),
-            ["2026-12-22", "2026-12-23"]
-        );
-        let early = Day::parse("2026-12-23").unwrap().start(OFFSET_PARIS);
-        assert_eq!(days(Range::Day).len(), 2);
-        assert_eq!(
-            Range::Day.window(early, OFFSET_PARIS).len(),
-            2,
-            "24 hours before midnight is yesterday"
-        );
         assert_eq!(
             Range::Week.since(now, OFFSET_PARIS),
             Day::parse("2026-12-17").unwrap().start(OFFSET_PARIS)
         );
+        assert_eq!(Range::Week.bucket(), UsageBucket::Day);
+        assert_eq!(Range::Day.bucket(), UsageBucket::Hour);
+    }
+
+    #[test]
+    fn the_last_24_hours_are_cut_by_the_hour() {
+        // 15:00 in Paris. 24 hours earlier is 15:00 yesterday: both ends are listed.
+        let now = Day::parse("2026-12-23").unwrap().start(OFFSET_PARIS) + 15 * HOUR;
+        let hours = Range::Day.window(now, OFFSET_PARIS);
+        assert_eq!(hours.len(), 25);
+        assert_eq!(hours[0].text(), "2026-12-22T15");
+        assert_eq!(hours[24].text(), "2026-12-23T15");
+        assert!(hours.windows(2).all(|pair| pair[0] < pair[1]));
+        // Half past: the hour of the first instant still counts.
+        let half = now + 30 * MINUTE;
+        assert_eq!(Range::Day.window(half, OFFSET_PARIS)[0].text(), "2026-12-22T15");
+        // Just after midnight, the window reaches back into the day before.
+        let early = Day::parse("2026-12-23").unwrap().start(OFFSET_PARIS);
+        let hours = Range::Day.window(early, OFFSET_PARIS);
+        assert_eq!(hours[0].text(), "2026-12-22T00");
+        assert_eq!(hours.last().unwrap().text(), "2026-12-23T00");
+        // Clocks far from UTC, on both sides of the date line, never panic or loop.
+        for offset in [-720, -300, 0, 330, 840] {
+            let hours = Range::Day.window(now, offset);
+            assert!((24..=25).contains(&hours.len()), "{offset}");
+        }
+    }
+
+    #[test]
+    fn slots_read_days_and_hours_and_refuse_the_rest() {
+        assert_eq!(slot("2026-12-23").text(), "2026-12-23");
+        assert_eq!(slot("2026-12-23T07").text(), "2026-12-23T07");
+        assert!(slot("2026-12-23") < slot("2026-12-23T00"));
+        assert!(slot("2026-12-23T07") < slot("2026-12-23T08"));
+        assert!(slot("2026-12-23T23") < slot("2026-12-24T00"));
+        for bad in [
+            "",
+            "2026-12-23T",
+            "2026-12-23T7",
+            "2026-12-23T24",
+            "2026-12-23T99",
+            "2026-12-23T07:00",
+            "2026-02-30T07",
+            "2026-12-23 07",
+            "2026-12-23t07",
+            "2026-12-23T0é",
+            "2026-12-23T+7",
+        ] {
+            assert_eq!(Slot::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(slot("2026-12-23T07").short(), "07:00");
+        assert_eq!(slot("2026-12-23T07").long(), "Wed 23 Dec, 07:00");
+        assert_eq!(slot("2026-12-23").short(), "23 Dec");
+    }
+
+    #[test]
+    fn an_hourly_window_ignores_daily_rows_and_the_other_way_round() {
+        let hours = [slot("2026-12-23T07"), slot("2026-12-23T08")];
+        let rows = [
+            row("2026-12-23T07", "a", "m", 10, None),
+            row("2026-12-23T09", "a", "m", 99, None),
+            row("2026-12-23", "a", "m", 99, None),
+        ];
+        assert_eq!(totals(&rows, &hours).turns, 1);
+        let days = [slot("2026-12-23")];
+        assert_eq!(totals(&rows, &days).turns, 1);
+        assert_eq!(totals(&rows, &[]).turns, 0);
     }
 
     #[test]
     fn series_are_ranked_and_the_smallest_fold_into_other() {
-        let days = [
-            Day::parse("2026-12-22").unwrap(),
-            Day::parse("2026-12-23").unwrap(),
-        ];
+        let days = [slot("2026-12-22"), slot("2026-12-23")];
         let mut rows = Vec::new();
         for (i, model) in ["a", "b", "c", "d", "e", "f", "g"].iter().enumerate() {
             rows.push(row(
                 "2026-12-23",
-                "claude",
                 model,
+                "m",
                 (10 - i) as u64 * 100,
                 None,
             ));
         }
-        rows.push(row("2026-12-22", "claude", "g", 50, None));
-        let chart = chart(&rows, &days, Metric::Tokens, Group::Model, &name);
+        rows.push(row("2026-12-22", "g", "m", 50, None));
+        let chart = chart(&rows, &days, Metric::Tokens, &name);
         let names: Vec<_> = chart.series.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["a", "b", "c", "d", "e", "Other"]);
         assert!(chart.series[5].other);
-        // f and g are the smallest: 501, and 401 today plus 51 yesterday.
-        assert_eq!(chart.series[5].total, 501.0 + 401.0 + 51.0);
-        assert_eq!(chart.bars[0].parts[5], 51.0);
-        assert_eq!(chart.bars[1].parts[0], 1001.0);
+        // Each row counts its 1000 cached tokens and the 1 it wrote. f and g are the
+        // smallest: 1501, and 1401 today plus 1051 yesterday.
+        assert_eq!(chart.series[5].total, 1501.0 + 1401.0 + 1051.0);
+        assert_eq!(chart.bars[0].parts[5], 1051.0);
+        assert_eq!(chart.bars[1].parts[0], 2001.0);
         assert_eq!(chart.max, chart.bars[1].total);
         let sum: f64 = chart.series.iter().map(|s| s.total).sum();
         let bars: f64 = chart.bars.iter().map(|b| b.total).sum();
@@ -629,37 +924,35 @@ mod tests {
 
     #[test]
     fn exactly_five_series_need_no_other() {
-        let days = [Day::parse("2026-12-23").unwrap()];
+        let days = [slot("2026-12-23")];
         let rows: Vec<_> = ["a", "b", "c", "d", "e"]
             .iter()
-            .map(|m| row("2026-12-23", "x", m, 1, None))
+            .map(|m| row("2026-12-23", m, "x", 1, None))
             .collect();
-        let chart = chart(&rows, &days, Metric::Tokens, Group::Model, &name);
+        let chart = chart(&rows, &days, Metric::Tokens, &name);
         assert_eq!(chart.series.len(), 5);
         assert!(chart.series.iter().all(|s| !s.other));
     }
 
     #[test]
     fn days_without_rows_stay_on_the_axis_and_stray_rows_are_ignored() {
-        let days: Vec<Day> = (20..=23)
-            .map(|d| Day::parse(&format!("2026-12-{d}")).unwrap())
-            .collect();
+        let days: Vec<Slot> = (20..=23).map(|d| slot(&format!("2026-12-{d}"))).collect();
         let rows = [
             row("2026-12-21", "claude", "m", 5, Some(1.5)),
             row("2026-12-19", "claude", "m", 99, Some(9.0)),
             row("2027-01-01", "claude", "m", 99, Some(9.0)),
             row("garbage", "claude", "m", 99, Some(9.0)),
         ];
-        let chart = chart(&rows, &days, Metric::Cost, Group::Agent, &name);
+        let chart = chart(&rows, &days, Metric::Cost, &name);
         assert_eq!(chart.bars.len(), 4);
         assert_eq!(
             chart.bars.iter().map(|b| b.total).collect::<Vec<_>>(),
             [0.0, 1.5, 0.0, 0.0]
         );
-        let none = super::chart(&[], &days, Metric::Cost, Group::Agent, &name);
+        let none = super::chart(&[], &days, Metric::Cost, &name);
         assert!(none.series.is_empty() && none.max == 0.0 && none.bars.len() == 4);
         assert!(
-            super::chart(&rows, &[], Metric::Cost, Group::Agent, &name)
+            super::chart(&rows, &[], Metric::Cost, &name)
                 .bars
                 .is_empty()
         );
@@ -667,7 +960,7 @@ mod tests {
 
     #[test]
     fn an_unknown_cost_is_not_zero_and_nonsense_costs_are_ignored() {
-        let days = [Day::parse("2026-12-23").unwrap()];
+        let days = [slot("2026-12-23")];
         assert_eq!(
             totals(&[row("2026-12-23", "a", "m", 1, None)], &days).cost,
             None
@@ -691,17 +984,14 @@ mod tests {
 
     #[test]
     fn the_breakdown_lists_the_costliest_first() {
-        let days = [
-            Day::parse("2026-12-22").unwrap(),
-            Day::parse("2026-12-23").unwrap(),
-        ];
+        let days = [slot("2026-12-22"), slot("2026-12-23")];
         let rows = [
             row("2026-12-22", "a", "cheap", 100, Some(0.1)),
             row("2026-12-23", "a", "cheap", 100, Some(0.1)),
             row("2026-12-23", "b", "dear", 1, Some(5.0)),
             row("2026-12-23", "c", "free", 900, None),
         ];
-        let lines = breakdown(&rows, &days);
+        let lines = breakdown(&rows, &days, Metric::Cost);
         let order: Vec<_> = lines.iter().map(|l| l.model.as_str()).collect();
         assert_eq!(order, ["dear", "cheap", "free"]);
         assert_eq!((lines[1].turns, lines[1].usage.input), (2, 200));
@@ -807,5 +1097,109 @@ mod tests {
             [0, 0, 42, 43, 100, 100]
         );
         assert_eq!(percent(f64::NAN), 0);
+    }
+
+    #[test]
+    fn shares_split_the_whole_between_agents() {
+        let days = [slot("2026-12-23")];
+        let rows = [
+            row("2026-12-23", "claude", "m", 1000, Some(3.0)),
+            row("2026-12-23", "codex", "m", 1000, Some(1.0)),
+            row("2026-12-23", "local", "m", 5000, None),
+        ];
+        let by_cost = shares(&rows, &days, Metric::Cost);
+        let order: Vec<_> = by_cost.iter().map(|s| s.agent.as_str()).collect();
+        assert_eq!(order, ["claude", "codex", "local"]);
+        assert_eq!(by_cost[0].fraction, 0.75);
+        assert_eq!(by_cost[1].fraction, 0.25);
+        assert_eq!((by_cost[2].cost, by_cost[2].fraction), (None, 0.0));
+        let by_tokens = shares(&rows, &days, Metric::Tokens);
+        assert_eq!(by_tokens[0].agent.as_str(), "local");
+        let total: f64 = by_tokens.iter().map(|s| s.fraction).sum();
+        assert!((total - 1.0).abs() < 1e-9);
+        // Nothing to share, or nothing in the window: no division by zero.
+        assert!(shares(&rows, &[], Metric::Cost).is_empty());
+        let free = [row("2026-12-23", "local", "m", 5, None)];
+        assert_eq!(shares(&free, &days, Metric::Cost)[0].fraction, 0.0);
+    }
+
+    #[test]
+    fn the_time_table_lists_every_slot_latest_first() {
+        let days: Vec<Slot> = (21..=23).map(|d| slot(&format!("2026-12-{d}"))).collect();
+        let mut dear = row("2026-12-23", "a", "m", 1, Some(2.0));
+        dear.unpriced = true;
+        let rows = [
+            row("2026-12-21", "a", "m", 10, Some(0.5)),
+            row("2026-12-21", "b", "m", 10, Some(0.25)),
+            dear,
+            row("2026-12-24", "a", "m", 10, Some(9.0)),
+        ];
+        let lines = time_lines(&rows, &days);
+        let order: Vec<_> = lines.iter().map(|l| l.slot.text()).collect();
+        assert_eq!(order, ["2026-12-23", "2026-12-22", "2026-12-21"]);
+        assert_eq!(lines[0].cost, Some(2.0));
+        assert!(lines[0].unpriced);
+        assert_eq!((lines[1].cost, lines[1].tokens), (None, 0));
+        assert_eq!(lines[2].cost, Some(0.75));
+        assert_eq!(lines[2].tokens, 2 * 1011);
+        assert!(time_lines(&rows, &[]).is_empty());
+    }
+
+    #[test]
+    fn unpriced_turns_are_marked_where_they_are() {
+        let days = [slot("2026-12-23")];
+        let mut flagged = row("2026-12-23", "a", "flagged", 1, Some(1.0));
+        flagged.unpriced = true;
+        let rows = [
+            flagged,
+            row("2026-12-23", "a", "silent", 1, None),
+            row("2026-12-23", "a", "fine", 1, Some(1.0)),
+        ];
+        let lines = breakdown(&rows, &days, Metric::Cost);
+        let marked: Vec<_> = lines.iter().map(|l| (l.model.as_str(), l.unpriced)).collect();
+        assert!(marked.contains(&("flagged", true)));
+        assert!(marked.contains(&("silent", true)));
+        assert!(marked.contains(&("fine", false)));
+        // The total is a floor when any turn is unpriced, even if all the others have a cost.
+        assert!(totals(&rows, &days).cost_partial);
+        assert!(!totals(&rows[2..], &days).cost_partial);
+    }
+
+    #[test]
+    fn token_totals_separate_what_the_cache_served() {
+        let days = [slot("2026-12-23")];
+        let t = totals(&[row("2026-12-23", "a", "m", 250, None)], &days);
+        // 250 fresh, 1 written, 1000 read from the cache.
+        assert_eq!((t.processed(), t.uncached()), (1251, 250));
+        assert_eq!(t.cache_share(), Some(80));
+        let none = totals(&[], &days);
+        assert_eq!((none.processed(), none.cache_share()), (0, None));
+    }
+
+    #[test]
+    fn a_limit_bar_fills_with_what_is_used_or_what_is_left() {
+        assert_eq!(bar_percent(0.3, true), 30);
+        assert_eq!(bar_percent(0.3, false), 70);
+        assert_eq!(bar_percent(2.0, false), 0);
+        assert_eq!(bar_percent(-1.0, true), 0);
+        assert_eq!(bar_percent(f64::NAN, false), 100);
+    }
+
+    #[test]
+    fn the_time_left_in_a_window_stays_between_nothing_and_all() {
+        let hour = 3_600_000;
+        assert_eq!(window_left(Some(10 * hour), Some(5 * hour), 5 * hour), Some(1.0));
+        assert_eq!(window_left(Some(8 * hour), Some(5 * hour), 5 * hour), Some(0.6));
+        assert_eq!(window_left(Some(5 * hour), Some(5 * hour), 5 * hour), Some(0.0));
+        assert_eq!(window_left(Some(hour), Some(5 * hour), 5 * hour), Some(0.0));
+        assert_eq!(window_left(Some(99 * hour), Some(5 * hour), 0), Some(1.0));
+        assert_eq!(window_left(None, Some(hour), 0), None);
+        assert_eq!(window_left(Some(hour), None, 0), None);
+        assert_eq!(window_left(Some(hour), Some(0), 0), None);
+        assert_eq!(window_left(Some(hour), Some(-5), 0), None);
+        assert_eq!(window_left(Some(i64::MAX), Some(1), i64::MIN), Some(1.0));
+        assert_eq!([(1.0, true), (1.0, false), (0.25, true), (0.25, false)].map(|(left, used)| pace_percent(left, used)), [0, 100, 75, 25]);
+        assert_eq!(pace_percent(7.0, true), 0);
+        assert_eq!(pace_percent(-1.0, false), 0);
     }
 }
