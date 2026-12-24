@@ -21,11 +21,12 @@ pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoVi
     let last = StoredValue::new(0_u32);
     let list = NodeRef::<html::Div>::new();
 
-    // Only ever the newest request may answer.
+    // Only ever the newest request may answer. `None` once the dialog is closed, which
+    // makes the browser fire a last "change" on the field it removes.
     let next_ticket = move || {
-        let ticket = last.get_value() + 1;
+        let ticket = last.try_get_value()? + 1;
         last.set_value(ticket);
-        ticket
+        Some(ticket)
     };
     let show = move |found: FolderListing| {
         error.set(None);
@@ -35,7 +36,9 @@ pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoVi
         }
     };
     let browse = move |to: Option<String>| {
-        let ticket = next_ticket();
+        let Some(ticket) = next_ticket() else {
+            return;
+        };
         app.net.call_then(FoldersBrowse { path: to }, move |reply| {
             // A slow answer must not replace a newer one, nor outlive the dialog.
             if last.try_get_value() != Some(ticket) {
@@ -54,9 +57,11 @@ pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoVi
     // The button next to this browser acts on `path`, so it follows every keystroke. The
     // list comes along when it can: half a path is not a mistake yet.
     let follow = move || {
+        let Some(ticket) = next_ticket() else {
+            return;
+        };
         let to = typed.get_untracked().trim().to_owned();
         path.set(to.clone());
-        let ticket = next_ticket();
         set_timeout(
             move || {
                 if to.is_empty() || last.try_get_value() != Some(ticket) {
@@ -123,7 +128,11 @@ pub fn FolderBrowser(path: RwSignal<String>, label: &'static str) -> impl IntoVi
                         browse(Some(typed.get_untracked().trim().to_owned()));
                     }
                 }
-                on:change=move |_| browse(Some(typed.get_untracked().trim().to_owned()))
+                on:change=move |_| {
+                    if let Some(typed) = typed.try_get_untracked() {
+                        browse(Some(typed.trim().to_owned()));
+                    }
+                }
             />
             <p class="note" class:note-error=move || error.get().is_some()>{error}</p>
             <div class="folders" node_ref=list>{folders}</div>
