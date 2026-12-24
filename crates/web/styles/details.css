@@ -90,6 +90,10 @@
   flex: none;
   color: var(--icon-muted);
 }
+/* Says something, does nothing. */
+div.details-row {
+  color: var(--muted-foreground);
+}
 button.details-row {
   transition: scale 0.1s;
 }

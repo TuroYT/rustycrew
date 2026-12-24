@@ -353,7 +353,7 @@ pub fn device_status(devices: &[Device]) -> Vec<DeviceStatus> {
 }
 
 pub fn editors() -> Vec<Editor> {
-    [("code", "VS Code"), ("zed", "Zed")]
+    [("vscode", "VS Code"), ("zed", "Zed")]
         .map(|(id, name)| Editor {
             id: id.into(),
             name: name.into(),
