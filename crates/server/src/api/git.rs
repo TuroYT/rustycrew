@@ -20,15 +20,46 @@ pub async fn status(app: &Shared, call: GitStatusGet) -> Reply<GitStatus> {
     }
 }
 
-pub async fn diff(app: &Shared, call: GitDiffGet) -> Reply<Diff> {
+pub async fn diff(app: &Shared, access: Access, call: GitDiffGet) -> Reply<Diff> {
     let located = workspace::locate(app, &call.thread_id).await?;
     let Some(repo) = workspace::repository(&located).await? else {
         return Ok(Diff::default());
     };
+    if access == Access::ReadOnly {
+        refuse_beyond_thread(&located, &repo, &call.scope, call.base.as_deref()).await?;
+    }
     let compare = compare(app, &located, &repo, call.scope, call.base).await?;
     repo.diff(&compare, call.ignore_whitespace)
         .await
         .map_err(git_error)
+}
+
+/// A device that only watches sees what the thread changed. Any other branch or commit
+/// would show it the files of the repository, which it may not browse.
+async fn refuse_beyond_thread(
+    located: &Located,
+    repo: &Repo,
+    scope: &DiffScope,
+    base: Option<&str>,
+) -> Reply<()> {
+    let allowed = match (scope, base) {
+        (DiffScope::Branch, Some(base)) => {
+            located.project.default_branch.as_deref() == Some(base)
+                || located.base_branch(repo).await? == base
+        }
+        (DiffScope::Commit { sha }, _) => {
+            let start = located.base_branch(repo).await?;
+            repo.is_commit_since(sha, &start).await.map_err(git_error)?
+        }
+        (DiffScope::Branch | DiffScope::Uncommitted | DiffScope::Turn { .. }, _) => true,
+    };
+    if allowed {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        ErrorCode::Forbidden,
+        "This device can only watch, so it sees the changes of this thread and no others.",
+    ))
 }
 
 /// What a scope of the diff panel means for git.
@@ -112,11 +143,14 @@ async fn project_repository(app: &Shared, project: &ProjectId) -> Reply<Option<R
     Repo::discover(&root).await.map_err(git_error)
 }
 
-pub async fn totals(app: &Shared, call: GitTotals) -> Reply<DiffTotals> {
+pub async fn totals(app: &Shared, access: Access, call: GitTotals) -> Reply<DiffTotals> {
     let located = workspace::locate(app, &call.thread_id).await?;
     let Some(repo) = workspace::repository(&located).await? else {
         return Ok(DiffTotals::default());
     };
+    if access == Access::ReadOnly {
+        refuse_beyond_thread(&located, &repo, &call.scope, call.base.as_deref()).await?;
+    }
     let compare = compare(app, &located, &repo, call.scope, call.base).await?;
     repo.diff_totals(&compare).await.map_err(git_error)
 }

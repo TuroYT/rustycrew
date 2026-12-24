@@ -64,7 +64,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<ExitCode> {
     if args.no_open {
         println!("Run `rustycrew pair` to let a browser in.");
     } else {
-        let pairing = Auth::create_pairing(&server.app, &url, Access::Full).await?;
+        let pairing = Auth::create_pairing(&server.app, &url, Access::Full, None).await?;
         if browser::open(&pairing.url) {
             println!("Opening your browser.");
         } else {

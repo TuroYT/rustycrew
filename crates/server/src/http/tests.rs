@@ -70,13 +70,20 @@ fn scripted(
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 json!({ "seq": seq })
             }
+            // A large page. The number of the thread's changes tells how often it ran.
+            Call::ItemsBefore(call) => {
+                let mut gate = app.hub.gate(&call.thread_id).await;
+                gate.publish(ThreadChange::ItemsRemoved { ids: Vec::new() });
+                Value::String("x".repeat(500_000))
+            }
             Call::SessionRestart(_) => panic!("a bug"),
             Call::TerminalOpen(call) => encode(app.terminals.open(&app, call).await?),
             Call::TerminalAttach(call) => encode(app.terminals.attach(&app, client, &call.id)?),
             Call::TerminalInput(call) => encode(app.terminals.input(&call.id, &call.data)?),
             Call::DevicesList(_) => encode(vec![device]),
             Call::PairingCreate(call) => {
-                encode(Auth::create_pairing(&app, &call.origin, call.access).await?)
+                let creator = Some(&device.id);
+                encode(Auth::create_pairing(&app, &call.origin, call.access, creator).await?)
             }
             other => panic!("not scripted: {}", other.name()),
         })
@@ -172,7 +179,7 @@ impl TestServer {
     }
 
     async fn code(&self, access: Access) -> String {
-        let pairing = Auth::create_pairing(&self.app, &self.origin(), access).await;
+        let pairing = Auth::create_pairing(&self.app, &self.origin(), access, None).await;
         pairing.unwrap().code
     }
 
@@ -388,6 +395,34 @@ async fn a_proxy_with_https_gets_a_secure_cookie() {
 }
 
 #[tokio::test]
+async fn a_password_asked_by_a_proxy_does_not_hide_the_session() {
+    let server = TestServer::with(socket::Timing::default(), &["crew.example.com"]).await;
+    let cookie = server.cookie(Access::Full).await;
+    let basic = ("Authorization", "Basic b3duZXI6cHc=");
+    let host = ("Host", "crew.example.com");
+    let paired = ("Cookie", cookie.as_str());
+    let session = async |headers: &[(&str, &str)]| {
+        let answer = server.send("GET /api/session", headers, b"").await;
+        answer.status
+    };
+    assert_eq!(session(&[host, basic, paired]).await, 200);
+    assert_eq!(session(&[host, basic]).await, 401);
+    // A bearer token that is wrong does not fall back to the cookie.
+    let wrong = ("Authorization", "Bearer 00");
+    assert_eq!(session(&[host, wrong, paired]).await, 401);
+
+    // The cookie still counts for our own page only.
+    let logout = async |origin: Option<&str>| {
+        let mut headers = vec![host, basic, paired];
+        headers.extend(origin.map(|origin| ("Origin", origin)));
+        server.send("POST /api/logout", &headers, b"").await.status
+    };
+    assert_eq!(logout(None).await, 403);
+    assert_eq!(logout(Some("https://evil.example")).await, 403);
+    assert_eq!(logout(Some("https://crew.example.com")).await, 204);
+}
+
+#[tokio::test]
 async fn foreign_hosts_are_refused_everywhere() {
     let server = TestServer::start().await;
     for path in ["/", "/healthz", "/api/session", "/ws", "/app.js"] {
@@ -398,22 +433,25 @@ async fn foreign_hosts_are_refused_everywhere() {
     }
     let no_host = server.raw(b"GET / HTTP/1.0\r\n\r\n").await;
     assert_eq!(no_host.status, 403);
-    let error = Auth::create_pairing(&server.app, "http://evil.example", Access::Full).await;
-    assert_eq!(error.unwrap_err().code, ErrorCode::Invalid);
-    let error = Auth::create_pairing(&server.app, "evil", Access::Full).await;
-    assert_eq!(error.unwrap_err().code, ErrorCode::Invalid);
+    for origin in ["http://evil.example", "evil"] {
+        let error = Auth::create_pairing(&server.app, origin, Access::Full, None).await;
+        assert_eq!(error.unwrap_err().code, ErrorCode::Invalid);
+    }
 }
 
 #[tokio::test]
-async fn guessing_codes_is_stopped_even_in_parallel() {
+async fn guessing_codes_is_stopped_without_keeping_a_valid_code_out() {
     let server = TestServer::start().await;
     let guesses = (0..15).map(|_| server.pair("0000-0000-0000", &[]));
     let answers = futures_util::future::join_all(guesses).await;
     let with = |status| answers.iter().filter(|a| a.status == status).count();
     assert_eq!((with(403), with(429)), (10, 5));
-    let code = server.code(Access::Full).await;
-    let blocked = server.pair(&code, &[]).await;
+    let blocked = server.pair("0000-0000-0000", &[]).await;
     assert_eq!(blocked.status, 429);
+    // Everybody behind a proxy has this address, the owner too.
+    let code = server.code(Access::Full).await;
+    assert_eq!(server.pair(&code, &[]).await.status, 200);
+    assert_eq!(server.pair(&code, &[]).await.status, 429, "used");
     let wait: u64 = blocked.header("retry-after").unwrap().parse().unwrap();
     assert!((1..=300).contains(&wait));
 }
@@ -714,6 +752,72 @@ async fn revoking_a_device_closes_its_sockets_only() {
     assert_eq!(again.code, ErrorCode::NotFound);
     kept.call(2, Ping {}).await;
     assert_eq!(kept.reply().await.0, 2);
+}
+
+#[tokio::test]
+async fn a_revoked_device_leaves_no_pairing_code_behind() {
+    let server = TestServer::start().await;
+    let mut socket = server.socket(Access::Full).await;
+    let create = PairingCreate {
+        origin: server.origin(),
+        access: Access::Full,
+    };
+    socket.call(1, create.clone()).await;
+    let (_, Outcome::Ok(pairing)) = socket.reply().await else {
+        panic!("refused")
+    };
+    let owner = server.code(Access::Full).await;
+    let devices = server.app.store.devices().await.unwrap();
+    Auth::revoke(&server.app, &devices[0].id).await.unwrap();
+    let code = pairing["code"].as_str().unwrap();
+    assert_eq!(server.pair(code, &[]).await.status, 403);
+    assert_eq!(server.pair(&owner, &[]).await.status, 200);
+
+    // The command line is no device of the store, and its codes work.
+    let bearer = format!("Bearer {}", server.app.auth.local_token());
+    let headers = [
+        ("Content-Type", "application/json"),
+        ("Authorization", bearer.as_str()),
+    ];
+    let call = serde_json::to_vec(&create.into_call()).unwrap();
+    let answer = server.send("POST /api/call", &headers, &call).await;
+    let Outcome::Ok(pairing) = answer.json() else {
+        panic!("refused")
+    };
+    let code = pairing["code"].as_str().unwrap();
+    assert_eq!(server.pair(code, &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn answers_nobody_reads_hold_back_the_next_calls() {
+    const CALLS: u64 = 400;
+    let server = TestServer::start().await;
+    let mut socket = server.socket(Access::ReadOnly).await;
+    let page = ItemsBefore {
+        thread_id: "t".into(),
+        ordinal: 0,
+        limit: 500,
+    };
+    for id in 1..=CALLS {
+        socket.call(id, page.clone()).await;
+    }
+    let ran = async || server.app.hub.gate(&page.thread_id).await.seq();
+    let mut before = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let now = ran().await;
+        if now > 0 && now == before {
+            break;
+        }
+        before = now;
+    }
+    // 256, and the few answers that fit in the network buffers.
+    assert!((256..320).contains(&before), "{before} calls ran");
+    // Reading them lets the others run.
+    for _ in 0..CALLS {
+        assert!(matches!(socket.reply().await.1, Outcome::Ok(_)));
+    }
+    assert_eq!(ran().await, CALLS);
 }
 
 #[tokio::test]

@@ -100,12 +100,15 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 
 - Binds to 127.0.0.1 unless asked otherwise.
 - Every route but `/healthz`, `/api/pair` and static files needs a device session.
-- Pairing codes work once and expire after 15 minutes. Failed attempts are rate limited.
+- Pairing codes work once, expire after 15 minutes and go with the device that made them.
+  Wrong codes are rate limited; a valid one always works, since everybody behind a proxy
+  shares one address.
 - The WebSocket upgrade and cookie-authenticated writes require an `Origin` equal to
   the `Host`, and `Host` must be a loopback name, an IP address or an allowed host
   name (DNS rebinding).
-- Read-only devices follow conversations and diffs. They cannot change anything, open a
-  terminal, or browse files, folders and devices.
+- Read-only devices follow conversations and the changes of each thread, not of other
+  branches and commits. They cannot change anything, open or see a terminal, read the
+  commands of a project, or browse files, folders and devices.
 - Agent environment variables are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`

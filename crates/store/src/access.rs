@@ -9,18 +9,25 @@ use rustycrew_proto::{Access, Device, DeviceId, Millis};
 /// A device that has not been seen for this long can no longer sign in.
 pub(crate) const IDLE_LIMIT: Millis = 30 * 24 * 60 * 60 * 1000;
 
+/// Fails when the device that asks for the code is no longer paired.
 pub(crate) fn pairing_add(
     conn: &Connection,
     code_hash: &str,
     access: Access,
     expires_at: Millis,
+    created_by: Option<&DeviceId>,
 ) -> Result<()> {
     conn.prepare_cached(
-        "INSERT INTO pairings (code_hash, access, expires_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT (code_hash) DO UPDATE SET
-            access = excluded.access, expires_at = excluded.expires_at",
+        "INSERT INTO pairings (code_hash, access, expires_at, created_by) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (code_hash) DO UPDATE SET access = excluded.access,
+            expires_at = excluded.expires_at, created_by = excluded.created_by",
     )?
-    .execute(params![code_hash, tag(&access)?, expires_at])?;
+    .execute(params![
+        code_hash,
+        tag(&access)?,
+        expires_at,
+        created_by.map(DeviceId::as_str)
+    ])?;
     Ok(())
 }
 
@@ -129,6 +136,7 @@ pub(crate) fn devices(conn: &Connection) -> Result<Vec<DeviceRow>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// The pairing codes it made go with it.
 pub(crate) fn device_delete(conn: &Connection, id: &DeviceId) -> Result<()> {
     conn.prepare_cached("DELETE FROM devices WHERE id = ?1")?
         .execute([id.as_str()])?;

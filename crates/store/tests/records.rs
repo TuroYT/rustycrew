@@ -365,10 +365,12 @@ async fn schedules_keep_creation_order_across_edits() {
 async fn pairing_codes_work_once_and_expire() {
     let fx = fixture();
     let s = &fx.store;
-    s.pairing_add("hash-a", Access::ReadOnly, 1_000)
+    s.pairing_add("hash-a", Access::ReadOnly, 1_000, None)
         .await
         .unwrap();
-    s.pairing_add("hash-b", Access::Full, 2_000).await.unwrap();
+    s.pairing_add("hash-b", Access::Full, 2_000, None)
+        .await
+        .unwrap();
     assert_eq!(s.pairing_take("nope", 0).await.unwrap(), None);
     assert_eq!(
         s.pairing_take("hash-a", 999).await.unwrap(),
@@ -387,8 +389,10 @@ async fn pairing_codes_work_once_and_expire() {
         "an expired code is gone, even before its time"
     );
 
-    s.pairing_add("hash-c", Access::Full, 5_000).await.unwrap();
-    s.pairing_add("old", Access::Full, 10).await.unwrap();
+    s.pairing_add("hash-c", Access::Full, 5_000, None)
+        .await
+        .unwrap();
+    s.pairing_add("old", Access::Full, 10, None).await.unwrap();
     assert_eq!(
         s.pairing_take("hash-c", 4_999).await.unwrap(),
         Some(Access::Full)
@@ -398,6 +402,32 @@ async fn pairing_codes_work_once_and_expire() {
         None,
         "taking forgot the expired code"
     );
+}
+
+#[tokio::test]
+async fn pairing_codes_go_with_the_device_that_made_them() {
+    let fx = fixture();
+    let s = &fx.store;
+    for id in ["a", "b"] {
+        s.device_add(&device(id, 1), id).await.unwrap();
+        s.pairing_add(id, Access::Full, 100, Some(&id.into()))
+            .await
+            .unwrap();
+    }
+    s.pairing_add("machine", Access::Full, 100, None)
+        .await
+        .unwrap();
+    s.device_delete(&"a".into()).await.unwrap();
+    assert_eq!(s.pairing_take("a", 1).await.unwrap(), None);
+    // A call that was already running when the device went away.
+    let gone = "a".into();
+    let late = s.pairing_add("late", Access::Full, 100, Some(&gone));
+    assert!(late.await.is_err());
+    assert_eq!(s.pairing_take("late", 1).await.unwrap(), None);
+    for kept in ["b", "machine"] {
+        let access = s.pairing_take(kept, 1).await.unwrap();
+        assert_eq!(access, Some(Access::Full), "{kept}");
+    }
 }
 
 fn device(id: &str, at: i64) -> Device {

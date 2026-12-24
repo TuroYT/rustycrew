@@ -311,15 +311,19 @@ impl Store {
     }
 
     // Devices. Hashes are hex SHA-256 computed by the caller.
+    /// The code is forgotten with the device that made it. `None` when this machine did.
     pub async fn pairing_add(
         &self,
         code_hash: &str,
         access: Access,
         expires_at: Millis,
+        created_by: Option<&DeviceId>,
     ) -> Result<()> {
-        let code_hash = code_hash.to_owned();
+        let (code_hash, created_by) = (code_hash.to_owned(), created_by.cloned());
         self.db
-            .run(move |c| access::pairing_add(c, &code_hash, access, expires_at))
+            .run(move |c| {
+                access::pairing_add(c, &code_hash, access, expires_at, created_by.as_ref())
+            })
             .await
     }
     /// Consumes the code. `None` when unknown, used or expired.

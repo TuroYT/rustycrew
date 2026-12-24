@@ -141,8 +141,8 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::SessionRestart(call) => done(app.engine.restart_session(app, &call.thread_id).await),
 
         Call::GitStatusGet(call) => done(git::status(app, call).await),
-        Call::GitDiffGet(call) => done(git::diff(app, call).await),
-        Call::GitTotals(call) => done(git::totals(app, call).await),
+        Call::GitDiffGet(call) => done(git::diff(app, device.access, call).await),
+        Call::GitTotals(call) => done(git::totals(app, device.access, call).await),
         Call::GitFileLines(call) => done(git::file_lines(app, call).await),
         Call::GitCommits(call) => done(git::commits(app, call).await),
         Call::GitBranches(call) => done(git::branches(app, call).await),
@@ -193,7 +193,8 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::DevicesStatus(_) => done(settings::devices_status(app).await),
         Call::DeviceRevoke(call) => done(crate::auth::Auth::revoke(app, &call.id).await),
         Call::PairingCreate(call) => {
-            done(crate::auth::Auth::create_pairing(app, &call.origin, call.access).await)
+            let creator = Some(&device.id);
+            done(crate::auth::Auth::create_pairing(app, &call.origin, call.access, creator).await)
         }
         Call::ServerAddresses(_) => done(addresses::list(app)),
     }

@@ -87,6 +87,64 @@ async fn totals_count_without_sending_the_text_and_follow_the_scope() {
 }
 
 #[tokio::test]
+async fn a_device_that_watches_sees_only_what_the_thread_changed() {
+    let world = World::new().await;
+    let folder = world.folder();
+    let commit = |name: &str| {
+        put(folder, name, "secret\n");
+        git(folder, &["add", "."]);
+        git(folder, &["commit", "-qm", name]);
+        git(folder, &["rev-parse", "HEAD"])
+    };
+    let old = commit("old.txt");
+    git(folder, &["switch", "-qc", "other"]);
+    let other = commit("other.txt");
+    git(folder, &["switch", "-qc", "work", "main"]);
+    let own = commit("own.txt");
+    put(folder, "README.md", "# Stashed\n");
+    git(folder, &["stash", "-q"]);
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+
+    let watcher = device(Access::ReadOnly);
+    let read = async |scope: DiffScope, base: Option<&str>| {
+        let base = base.map(str::to_owned);
+        let diff = GitDiffGet {
+            thread_id: id.clone(),
+            scope: scope.clone(),
+            ignore_whitespace: false,
+            base: base.clone(),
+        };
+        let totals = GitTotals {
+            thread_id: id.clone(),
+            scope,
+            base,
+        };
+        world.call(diff.clone()).await.expect("others may");
+        let diff = world.call_as(&watcher, diff).await;
+        let totals = world.call_as(&watcher, totals).await;
+        let totals = totals.map(|totals| totals.files);
+        let files = diff.map(|diff| diff.files.len() as u32);
+        assert_eq!(files, totals, "both say the same");
+        files.map_err(|error| error.code)
+    };
+    let branch = DiffScope::Branch;
+    let at = |sha: &str| DiffScope::Commit { sha: sha.into() };
+    assert_eq!(read(DiffScope::Uncommitted, None).await, Ok(0));
+    assert_eq!(read(branch.clone(), None).await, Ok(1));
+    assert_eq!(read(branch.clone(), Some("main")).await, Ok(1));
+    assert_eq!(read(at(&own), None).await, Ok(1));
+    for base in ["HEAD~2", "other", &old, "refs/heads/main", "main~1"] {
+        let seen = read(branch.clone(), Some(base)).await;
+        assert_eq!(seen, Err(ErrorCode::Forbidden), "{base}");
+    }
+    let short = &own[..12];
+    for sha in ["stash@{0}", "HEAD", "work", short, &old, &other] {
+        let seen = read(at(sha), None).await;
+        assert_eq!(seen, Err(ErrorCode::Forbidden), "{sha}");
+    }
+}
+
+#[tokio::test]
 async fn lines_between_hunks_come_from_the_file_and_stay_inside_the_folder() {
     let world = World::new().await;
     let id = world.thread(PermissionMode::FullAccess, None).await.id;

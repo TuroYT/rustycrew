@@ -43,7 +43,8 @@ use tokio::{
 
 /// Large enough for the longest message and for files edited in the browser.
 const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
-/// Calls one client may have running or waiting. Reading pauses beyond.
+/// Calls one client may have running, waiting or answered without having read the answer.
+/// Reading pauses beyond.
 const MAX_CALLS: usize = 256;
 /// Changes held back for one snapshot. Beyond, the client sees a gap and subscribes again.
 const MAX_HELD: usize = 1024;
@@ -217,7 +218,7 @@ async fn read(calls: &Arc<Calls>, mut stream: SplitStream<WebSocket>, silence: D
         };
         match parse(&text) {
             Ok(frame) => calls.accept(frame, slot),
-            Err(Some((id, error))) => calls.reply(id, Outcome::Err(error), None),
+            Err(Some((id, error))) => calls.reply(id, Outcome::Err(error), None, slot),
             Err(None) => return End::Garbled,
         }
     }
@@ -306,11 +307,13 @@ impl Source {
 struct Reply {
     frame: ServerFrame,
     started: Option<Source>,
+    /// Given back once the frame is written, so that answers nobody reads do not pile up.
+    slot: OwnedSemaphorePermit,
 }
 
 struct Job {
     frame: ClientFrame,
-    _slot: OwnedSemaphorePermit,
+    slot: OwnedSemaphorePermit,
 }
 
 /// The calls of one client. They run to their end even if it disconnects, but none
@@ -351,7 +354,7 @@ impl Calls {
 
     fn accept(self: &Arc<Self>, frame: ClientFrame, slot: OwnedSemaphorePermit) {
         let lane = lane(&frame.call);
-        let job = Job { frame, _slot: slot };
+        let job = Job { frame, slot };
         let Some(lane) = lane else {
             let calls = self.clone();
             tokio::spawn(async move { calls.run(job).await });
@@ -394,14 +397,21 @@ impl Calls {
             lock(&self.held).insert(source.clone(), Vec::new());
         }
         let outcome = execute(&self.web, self.client, &self.device, call).await;
-        self.reply(id, outcome, started);
+        self.reply(id, outcome, started, job.slot);
     }
 
-    fn reply(&self, id: u64, outcome: Outcome, started: Option<Source>) {
+    fn reply(
+        &self,
+        id: u64,
+        outcome: Outcome,
+        started: Option<Source>,
+        slot: OwnedSemaphorePermit,
+    ) {
         // Fails only when the client is gone.
         let _ = self.replies.send(Reply {
             frame: ServerFrame::Reply { id, outcome },
             started,
+            slot,
         });
     }
 
@@ -497,6 +507,7 @@ impl Writer<'_> {
                 Some(reply) = replies.recv() => {
                     let released = self.calls.release(&reply);
                     self.send(reply.frame).await?;
+                    drop(reply.slot);
                     for frame in released {
                         self.send(frame).await?;
                     }
@@ -533,7 +544,9 @@ impl Writer<'_> {
     }
 
     async fn send(&mut self, frame: ServerFrame) -> Result<(), End> {
-        let frame = visible_to(self.calls.device.access, frame);
+        let Some(frame) = visible_to(self.calls.device.access, frame) else {
+            return Ok(());
+        };
         let text = serde_json::to_string(&frame).map_err(|error| {
             tracing::error!("could not encode a frame: {error}");
             End::Failed
@@ -576,16 +589,36 @@ async fn hello(app: &Shared, access: Access) -> Result<Hello, rustycrew_store::S
     })
 }
 
-/// Settings leave the server without the agents' secrets, whoever receives them.
-fn visible_to(access: Access, mut frame: ServerFrame) -> ServerFrame {
+/// Settings leave the server without the agents' secrets, whoever receives them. A device
+/// that only watches is not told about terminals, whose titles are commands, nor what the
+/// commands of a project are.
+fn visible_to(access: Access, mut frame: ServerFrame) -> Option<ServerFrame> {
+    let watches = access == Access::ReadOnly;
     match &mut frame {
-        ServerFrame::Hello(hello) => hello.settings = hello.settings.for_client(access),
-        ServerFrame::Shell {
-            change: ShellChange::Settings { settings },
-        } => *settings = settings.for_client(access),
+        ServerFrame::Hello(hello) => {
+            hello.settings = hello.settings.for_client(access);
+            if watches {
+                hello.terminals.clear();
+                hello.projects.iter_mut().for_each(hide_commands);
+            }
+        }
+        ServerFrame::Shell { change } => match change {
+            ShellChange::Settings { settings } => *settings = settings.for_client(access),
+            ShellChange::Project { project } if watches => hide_commands(project),
+            ShellChange::Terminal { .. } | ShellChange::TerminalRemoved { .. } if watches => {
+                return None;
+            }
+            _ => {}
+        },
         _ => {}
     }
-    frame
+    Some(frame)
+}
+
+fn hide_commands(project: &mut Project) {
+    for action in &mut project.actions {
+        action.command = HIDDEN.into();
+    }
 }
 
 #[cfg(test)]
@@ -650,10 +683,78 @@ mod tests {
         let frame = ServerFrame::Shell {
             change: ShellChange::Settings { settings },
         };
-        let text = |access| serde_json::to_string(&visible_to(access, frame.clone())).unwrap();
         for access in [Access::Full, Access::ReadOnly] {
-            let sent = text(access);
+            let sent = text(access, &frame).unwrap();
             assert!(sent.contains("KEY") && !sent.contains("secret"), "{sent}");
+        }
+    }
+
+    fn text(access: Access, frame: &ServerFrame) -> Option<String> {
+        let frame = visible_to(access, frame.clone())?;
+        Some(serde_json::to_string(&frame).unwrap())
+    }
+
+    #[test]
+    fn a_device_that_watches_sees_no_command() {
+        let project = Project {
+            id: "p".into(),
+            name: "Shop".into(),
+            path: "/shop".into(),
+            is_git: true,
+            default_branch: None,
+            missing: false,
+            position: 0,
+            pinned: false,
+            created_at: 0,
+            default_config: None,
+            default_workspace: None,
+            actions: vec![ProjectAction {
+                name: "Deploy".into(),
+                command: "TOKEN=secret deploy".into(),
+                on_worktree: false,
+            }],
+        };
+        let terminal = TerminalInfo {
+            id: "t".into(),
+            project_id: "p".into(),
+            thread_id: None,
+            title: "TOKEN=secret deploy".into(),
+            busy: true,
+            cwd: "/shop".into(),
+            cols: 80,
+            rows: 24,
+            exit_code: None,
+            created_at: 0,
+        };
+        let shell = |change| ServerFrame::Shell { change };
+        let hello = ServerFrame::Hello(Box::new(Hello {
+            protocol: PROTOCOL_VERSION,
+            server_name: "s".into(),
+            server_version: "1".into(),
+            boot_id: "b".into(),
+            home: "/home".into(),
+            access: Access::ReadOnly,
+            projects: vec![project.clone()],
+            threads: Vec::new(),
+            agents: Vec::new(),
+            settings: Settings::default(),
+            schedules: Vec::new(),
+            terminals: vec![terminal.clone()],
+        }));
+        for frame in [hello, shell(ShellChange::Project { project })] {
+            let sent = text(Access::ReadOnly, &frame).unwrap();
+            assert!(sent.contains("Deploy"), "{sent}");
+            assert!(!sent.contains("secret"), "{sent}");
+            assert_eq!(visible_to(Access::Full, frame.clone()), Some(frame));
+        }
+        let id = terminal.id.clone();
+        for change in [
+            ShellChange::Terminal { terminal },
+            ShellChange::TerminalRemoved { id },
+        ] {
+            let frame = shell(change);
+            assert_eq!(visible_to(Access::ReadOnly, frame.clone()), None);
+            assert_eq!(visible_to(Access::Full, frame.clone()), Some(frame));
         }
     }
 }

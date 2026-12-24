@@ -355,7 +355,7 @@ async fn authenticate(
     method: &Method,
     headers: &HeaderMap,
 ) -> Result<Device, Failure> {
-    let by_cookie = !headers.contains_key(header::AUTHORIZATION);
+    let by_cookie = auth::bearer(headers).is_none();
     if by_cookie && !method.is_safe() && !same_origin(headers) {
         return Err(Failure::wrong_origin());
     }

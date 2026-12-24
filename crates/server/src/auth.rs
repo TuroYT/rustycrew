@@ -30,6 +30,9 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(5 * 60);
 const FAILURES_PER_ADDRESS: usize = 10;
 const FAILURES_IN_TOTAL: usize = 100;
 
+/// The command line on this machine, which is not a device of the store.
+const LOCAL: &str = "local";
+
 pub struct Auth {
     /// Full access for the command line on this machine, through a private file.
     local_token: String,
@@ -108,10 +111,12 @@ impl Auth {
     }
 
     /// `origin` must be an address this server answers to, else the new device would be refused.
+    /// The code is lost when `creator` is revoked. `None` is this machine itself.
     pub async fn create_pairing(
         app: &Shared,
         origin: &str,
         access: Access,
+        creator: Option<&DeviceId>,
     ) -> Result<Pairing, RpcError> {
         let origin = origin.trim_end_matches('/');
         let Some((_, host)) = split_origin(origin) else {
@@ -128,8 +133,10 @@ impl Auth {
         }
         let code = new_code();
         let expires_at = now() + PAIRING_TTL;
+        let creator = creator.filter(|id| id.as_str() != LOCAL);
+        let hash = sha256_hex(canonical_code(&code));
         app.store
-            .pairing_add(&sha256_hex(canonical_code(&code)), access, expires_at)
+            .pairing_add(&hash, access, expires_at, creator)
             .await
             .map_err(internal)?;
         let url = format!("{origin}/#pair={code}");
@@ -143,24 +150,28 @@ impl Auth {
     }
 
     /// Exchanges a pairing code for a device session.
+    ///
+    /// Only wrong codes are limited: behind a proxy everybody has the same address, and
+    /// somebody else's mistakes must not keep a valid code out. Guessing one of 60 bits
+    /// within its 15 minutes is hopeless at any rate this server can answer.
     pub async fn pair(
         app: &Shared,
         code: &str,
         device_name: &str,
         address: IpAddr,
     ) -> Result<NewDevice, PairError> {
-        // Counted before the code is checked, so parallel guesses cannot slip past the limit.
-        let attempt = lock(&app.auth.failures)
-            .attempt(address, Instant::now())
-            .map_err(|retry_after| PairError::TooManyAttempts { retry_after })?;
         let failed = |error| PairError::Failed(internal(error));
         let access = app
             .store
             .pairing_take(&sha256_hex(canonical_code(code)), now())
             .await
-            .map_err(failed)?
-            .ok_or(PairError::WrongCode)?;
-        lock(&app.auth.failures).forgive(attempt);
+            .map_err(failed)?;
+        let Some(access) = access else {
+            lock(&app.auth.failures)
+                .record(address, Instant::now())
+                .map_err(|retry_after| PairError::TooManyAttempts { retry_after })?;
+            return Err(PairError::WrongCode);
+        };
 
         let at = now();
         let device = Device {
@@ -180,12 +191,12 @@ impl Auth {
         Ok(NewDevice { device, token })
     }
 
-    /// From the session cookie or the `Authorization: Bearer` header.
+    /// From the `Authorization: Bearer` header or the session cookie. Another scheme is not
+    /// for us: a proxy in front may ask for a password of its own.
     pub async fn device(app: &Shared, headers: &HeaderMap) -> Option<Device> {
-        let token = if headers.contains_key(header::AUTHORIZATION) {
-            bearer(headers)?
-        } else {
-            cookie(headers, &cookie_name(app.config.bind.port()))?
+        let token = match bearer(headers) {
+            Some(token) => token,
+            None => cookie(headers, &cookie_name(app.config.bind.port()))?,
         };
         let hash = sha256_hex(token);
         if constant_time_eq(&hash, &sha256_hex(&app.auth.local_token)) {
@@ -203,7 +214,7 @@ impl Auth {
         }
     }
 
-    /// Drops the device and closes its sockets.
+    /// Drops the device with the pairing codes it made, and closes its sockets.
     pub async fn revoke(app: &Shared, id: &DeviceId) -> Result<(), RpcError> {
         let known = app.store.devices().await.map_err(internal)?;
         if !known.iter().any(|device| device.id == *id) {
@@ -296,7 +307,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn local_device() -> Device {
     let at = now();
     Device {
-        id: "local".into(),
+        id: LOCAL.into(),
         name: "Command line on this machine".into(),
         access: Access::Full,
         created_at: at,
@@ -361,20 +372,19 @@ fn qr_matrix(text: &str) -> Result<Vec<Vec<bool>>, RpcError> {
 /// Wrong pairing codes of the last minutes, oldest first.
 #[derive(Default)]
 struct Failures {
-    last: u64,
-    recent: VecDeque<(u64, Instant, IpAddr)>,
+    recent: VecDeque<(Instant, IpAddr)>,
 }
 
 impl Failures {
-    /// Records an attempt, or tells how long to wait.
-    fn attempt(&mut self, address: IpAddr, at: Instant) -> Result<u64, Duration> {
-        while let Some((_, oldest, _)) = self.recent.front()
+    /// Records a wrong code, or tells how long to wait after too many of them.
+    fn record(&mut self, address: IpAddr, at: Instant) -> Result<(), Duration> {
+        while let Some((oldest, _)) = self.recent.front()
             && at.duration_since(*oldest) >= FAILURE_WINDOW
         {
             self.recent.pop_front();
         }
         let network = network_of(address);
-        let mut same = self.recent.iter().filter(|(_, _, other)| *other == network);
+        let mut same = self.recent.iter().filter(|(_, other)| *other == network);
         let blocked_since = if self.recent.len() >= FAILURES_IN_TOTAL {
             self.recent.front()
         } else if same.clone().count() >= FAILURES_PER_ADDRESS {
@@ -382,16 +392,11 @@ impl Failures {
         } else {
             None
         };
-        if let Some((_, since, _)) = blocked_since {
+        if let Some((since, _)) = blocked_since {
             return Err(FAILURE_WINDOW - at.duration_since(*since));
         }
-        self.last += 1;
-        self.recent.push_back((self.last, at, network));
-        Ok(self.last)
-    }
-
-    fn forgive(&mut self, attempt: u64) {
-        self.recent.retain(|(id, _, _)| *id != attempt);
+        self.recent.push_back((at, network));
+        Ok(())
     }
 }
 
@@ -679,15 +684,15 @@ mod tests {
         let start = Instant::now();
         let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
         for _ in 0..FAILURES_PER_ADDRESS {
-            failures.attempt(ip(1), start).unwrap();
+            failures.record(ip(1), start).unwrap();
         }
         let later = start + Duration::from_secs(60);
         assert_eq!(
-            failures.attempt(ip(1), later),
+            failures.record(ip(1), later),
             Err(FAILURE_WINDOW - Duration::from_secs(60))
         );
-        failures.attempt(ip(2), later).unwrap();
-        failures.attempt(ip(1), start + FAILURE_WINDOW).unwrap();
+        failures.record(ip(2), later).unwrap();
+        failures.record(ip(1), start + FAILURE_WINDOW).unwrap();
     }
 
     #[test]
@@ -696,24 +701,14 @@ mod tests {
         let start = Instant::now();
         let address = |n: usize| IpAddr::from([10, 0, 1, n as u8]);
         for n in 0..FAILURES_IN_TOTAL {
-            failures.attempt(address(n), start).unwrap();
+            failures.record(address(n), start).unwrap();
         }
-        assert!(failures.attempt(address(200), start).is_err());
+        assert!(failures.record(address(200), start).is_err());
         assert_eq!(failures.recent.len(), FAILURES_IN_TOTAL);
         failures
-            .attempt(address(200), start + FAILURE_WINDOW)
+            .record(address(200), start + FAILURE_WINDOW)
             .unwrap();
         assert_eq!(failures.recent.len(), 1);
-    }
-
-    #[test]
-    fn successful_attempts_do_not_count() {
-        let mut failures = Failures::default();
-        let at = Instant::now();
-        for _ in 0..FAILURES_PER_ADDRESS * 2 {
-            let attempt = failures.attempt([10, 0, 0, 1].into(), at).unwrap();
-            failures.forgive(attempt);
-        }
     }
 
     #[test]

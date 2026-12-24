@@ -202,6 +202,23 @@ impl Repo {
         }
     }
 
+    /// Whether `sha` is the full id of a commit HEAD has and `base` has not. Any other way
+    /// to name a commit is refused, even when it leads to one.
+    pub async fn is_commit_since(&self, sha: &str, base: &str) -> Result<bool> {
+        let full = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit());
+        if !full || self.commit_id(sha).await?.as_deref() != Some(sha) {
+            return Ok(false);
+        }
+        let Some(start) = self.fork_point(base).await? else {
+            return Ok(false);
+        };
+        let holds = async |tip: &str| {
+            let run = self.git().args(["merge-base", "--is-ancestor", sha, tip]);
+            run.maybe_line().await.map(|found| found.is_some())
+        };
+        Ok(holds("HEAD").await? && !holds(&start).await?)
+    }
+
     async fn working_tree_since(&self, commit: Option<String>) -> Result<Sides> {
         let start = match commit {
             Some(commit) => commit,
