@@ -1,53 +1,85 @@
-/* The Changes tab, and what the other tabs of the panel share with it. */
+/* Changes: src/panel/diff. Also what every surface of the panel shares: its header, its
+   messages, paths, lines of code and the list of files beside them. */
 
-.panel-bar {
+.panel-head {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-height: var(--topbar-height);
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border);
+  gap: 0.25rem;
+  height: 1.75rem;
+  margin-bottom: 0.75rem;
+  padding-inline: 0.75rem;
+  --icon: 0.875rem;
 }
-.panel-bar > .select {
-  min-width: 0;
+.panel-note {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  color: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+  font-size: var(--text-xs);
+  text-align: center;
+  text-wrap: pretty;
 }
-.panel-bar-end {
+.panel-strip-note {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-inline-start: auto;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
 }
-.panel-bar .button[aria-pressed="true"] {
-  background: var(--accent);
+.panel-strip-note > .grow {
+  flex: 1 1 12rem;
+}
+.panel-strip-note.warning {
+  border-color: color-mix(in srgb, var(--warning) 20%, transparent);
+  background: var(--warning-surface);
+  color: var(--warning-foreground);
+}
+.panel-failure {
+  max-width: 28rem;
+  color: var(--destructive-foreground);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
-/* The folder gives way first, from its start, and the name stays whole. */
+/* A path gives up the start of its folder first. */
 .path {
   display: flex;
   min-width: 0;
-  white-space: nowrap;
 }
 .path-folder {
   flex: 0 1 auto;
-  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--muted-foreground);
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .path-name {
-  flex: 0 0 auto;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: min(100%, 4rem);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
+.path-name:only-child {
+  min-width: 0;
+}
+
 .diff-counts {
   flex: none;
   display: inline-flex;
-  gap: 6px;
+  gap: 0.25rem;
+  font: 400 var(--text-2xs) / 1rem var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-xs);
 }
 .diff-counts-added {
   color: var(--diff-addition-foreground);
@@ -57,144 +89,237 @@
 }
 .kind {
   flex: none;
-  width: 1.2em;
-  text-align: center;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--primary);
+  display: inline-grid;
+  color: var(--diff-modified-icon);
+  --icon: 1rem;
 }
 .kind-added {
-  color: var(--diff-addition-foreground);
+  color: var(--diff-added-icon);
 }
 .kind-deleted {
-  color: var(--diff-deletion-foreground);
-}
-.panel-failure {
-  color: var(--destructive-foreground);
-  overflow-wrap: anywhere;
-}
-pre.panel-failure {
-  max-width: 100%;
-  white-space: pre-wrap;
+  color: var(--diff-deletion);
 }
 
-/* The tab */
+/* The bar above the changes */
+.diff {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.diff-head {
+  container-type: inline-size;
+  justify-content: space-between;
+}
+.diff-refs {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.diff-scope {
+  flex: 0 1 auto;
+  max-width: 14rem;
+  min-width: 3rem;
+}
+.diff-sha {
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+}
+.diff-comparison {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.diff-comparison > button {
+  flex: 0 1 auto;
+  min-width: 2.5rem;
+}
+.diff-head-ref {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.diff-versus {
+  display: none;
+}
+.diff-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.diff-optional {
+  display: inline-flex;
+}
+.icon-segments {
+  overflow: clip;
+  height: 1.75rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.icon-segments > button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  color: var(--muted-foreground);
+}
+.icon-segments > button:hover {
+  color: var(--foreground);
+}
+.icon-segments > button[aria-pressed="true"] {
+  background: light-dark(var(--background), var(--input));
+  color: var(--foreground);
+}
+.icon-segments > button:focus-visible {
+  outline-offset: -2px;
+}
+@container (width < 40rem) {
+  .diff-head-ref {
+    display: none;
+  }
+  .diff-versus {
+    display: inline;
+  }
+}
+@container (width < 30rem) {
+  .diff-optional {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .refreshing .icon {
+    animation: spin 1s linear infinite;
+  }
+}
 
-.changes {
+/* Files */
+.diff-row {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.diff-main {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.diff-files {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overflow-anchor: auto;
+  overscroll-behavior: contain;
 }
-.changes-summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 3px 14px 3px 8px;
-}
-.changes-summary-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--control-height-sm);
-  padding-inline-end: 6px;
-  border-radius: var(--radius-md);
-  font-weight: 500;
-}
-.changes-summary-toggle .diff-counts {
-  font-weight: 400;
-}
-.changes-seen {
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-}
-.file-list {
-  padding: 0 8px 8px;
-}
-.file-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 26px;
-  padding: 2px 6px 2px 22px;
-  border-radius: var(--radius-md);
-}
-.file-row:hover {
-  background: var(--accent);
-}
-.file-row .diff-counts {
-  margin-inline-start: auto;
-}
-.file-row.viewed .path-name {
-  color: var(--muted-foreground);
-}
-
-.diff-file {
-  border-top: 1px solid var(--border);
+.diff-files:focus {
+  outline: none;
 }
 .diff-file-head {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 4;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px 4px 3px 8px;
-  background: var(--background);
-}
-.diff-file-toggle {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: var(--control-height-sm);
-  padding-inline-end: 6px;
-  border-radius: var(--radius-md);
-}
-.diff-file-name {
-  flex: 0 1 auto;
-  display: grid;
-  min-width: 0;
-}
-.diff-file-old {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.diff-file-viewed {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--control-height-sm);
-  padding: 0 6px;
-  color: var(--muted-foreground);
+  gap: 0.5rem;
+  height: 2rem;
+  padding-inline: 0.5rem 0.75rem;
+  background: var(--code-background);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
-.diff-file-viewed input,
-.git-section input[type="checkbox"] {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--primary);
+.diff-file-head:hover,
+.diff-file.selected > .diff-file-head {
+  box-shadow: inset 3px 0 color-mix(in srgb, var(--foreground) 24%, transparent);
+}
+.diff-file-fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1rem;
+  height: 1rem;
+  border-radius: var(--radius-sm);
+  color: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+  --icon: 1rem;
+}
+.diff-file-title {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.125rem 0.25rem;
+  margin-inline-start: -0.25rem;
+  border-radius: var(--radius-sm);
+  --icon: 0.75rem;
+}
+.diff-file-title:hover {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.diff-file-copy {
+  flex: none;
+  display: flex;
+  opacity: 0;
+}
+.diff-file-head:is(:hover, :focus-within) .diff-file-copy {
+  opacity: 1;
+}
+.diff-file-partial {
+  flex: none;
+  display: grid;
+  color: var(--warning-foreground);
+  --icon: 0.75rem;
+}
+.diff-file-head > .diff-counts {
+  margin-inline-start: auto;
+}
+.diff-file-head .diff-counts-removed {
+  min-width: 2.5rem;
+  text-align: end;
 }
 .no-lines {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-  padding: 8px 14px 14px 30px;
+  padding: 0.75rem 1rem;
+  background: var(--code-background);
   color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.diff-waiting {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.diff-skeleton {
+  display: grid;
+  gap: 0.625rem;
+  padding-bottom: 1rem;
+}
+.diff-skeleton > .skeleton:not(:first-child) {
+  margin-inline: 1rem;
+}
+.diff-skeleton > .skeleton:first-child {
+  border-radius: 0;
 }
 
 /* Lines. `--code-line` is LINE_HEIGHT of src/panel/code.rs. */
-
 .hunks {
   overflow: auto hidden;
   overscroll-behavior-x: contain;
+  background: var(--code-background);
+}
+.hunks:focus-visible {
+  outline-offset: -2px;
 }
 .hunks-lines {
   --code-line: 20px;
+  --digits: 3;
   min-width: max(100%, var(--code-width));
   font: 400 var(--text-code) / var(--code-line) var(--font-mono);
   font-variant-ligatures: none;
@@ -203,74 +328,99 @@ pre.panel-failure {
 .wrap > .hunks-lines {
   min-width: 0;
 }
-.hunks-lines .code-line {
+.code-line {
   display: flex;
   min-height: var(--code-line);
   color: var(--foreground);
   white-space: pre;
 }
-.hunks-lines .code-line code {
+.code-line code {
   flex: 1;
   min-width: 0;
-  padding-inline-end: 12px;
+  padding-inline: 1ch 0.75rem;
   font: inherit;
 }
-.wrap .hunks-lines .code-line {
+.wrap .code-line {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.hunks-lines .ln {
+.ln {
+  position: relative;
   flex: none;
-  width: 3rem;
-  padding-inline-end: 8px;
+  width: calc(var(--digits) * 1ch + 3ch);
+  padding-inline-end: 1ch;
+  color: var(--muted-foreground);
   text-align: end;
   font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
   cursor: pointer;
   user-select: none;
 }
-.hunks-lines .ln:hover {
+.ln:hover {
   color: var(--foreground);
-  background: var(--accent);
 }
-.hunks-lines .sign {
-  flex: none;
-  width: 1.1rem;
-  text-align: center;
-  user-select: none;
+.code-line.added {
+  background: light-dark(
+    color-mix(in srgb, var(--code-background) calc(50% - var(--contrast-boost) / 4), var(--diff-addition)),
+    color-mix(in srgb, var(--code-background) calc(70% - var(--contrast-boost) / 4), var(--diff-addition))
+  );
 }
-.hunks-lines .added {
-  background: color-mix(in srgb, var(--diff-addition) var(--tint), transparent);
+.code-line.removed {
+  background: light-dark(
+    color-mix(in srgb, var(--code-background) calc(50% - var(--contrast-boost) / 4), var(--diff-deletion)),
+    color-mix(in srgb, var(--code-background) calc(70% - var(--contrast-boost) / 4), var(--diff-deletion))
+  );
 }
-.hunks-lines .added .sign {
-  color: var(--diff-addition-foreground);
+.code-line.added > .ln {
+  background: light-dark(
+    color-mix(in srgb, var(--code-background) 35%, var(--diff-addition)),
+    color-mix(in srgb, var(--code-background) 60%, var(--diff-addition))
+  );
+  color: color-mix(in srgb, var(--foreground) 80%, var(--diff-addition));
 }
-.hunks-lines .removed {
-  background: color-mix(in srgb, var(--diff-deletion) var(--tint), transparent);
+.code-line.removed > .ln {
+  background: light-dark(
+    color-mix(in srgb, var(--code-background) 35%, var(--diff-deletion)),
+    color-mix(in srgb, var(--code-background) 60%, var(--diff-deletion))
+  );
+  color: color-mix(in srgb, var(--foreground) 80%, var(--diff-deletion));
 }
-.hunks-lines .removed .sign {
-  color: var(--diff-deletion-foreground);
+/* What happened to the line, told apart without its colour too. */
+.code-line:is(.added, .removed) > .ln::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
 }
-.hunks-lines .nothing {
-  background: color-mix(in srgb, var(--muted) 55%, transparent);
+.code-line.added > .ln::before {
+  background: var(--diff-addition);
 }
-/* In ink: the syntax colours are too faint on this second tint. */
-.hunks-lines .word {
+.code-line.removed > .ln::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--diff-deletion) 0 2px,
+    transparent 2px 4px
+  );
+}
+.code-line.nothing {
+  background: color-mix(in srgb, var(--code-background) 90%, var(--foreground));
+}
+.code-line:is(.picked, .aimed) {
+  background: color-mix(in srgb, var(--primary) 16%, var(--code-background));
+}
+.code-line:is(.picked, .aimed) > .ln {
+  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  color: var(--foreground);
+}
+.code-line mark {
   border-radius: 2px;
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--diff-addition-foreground) 20%, transparent);
+  background: light-dark(#ff963288, #ff963266);
+  color: inherit;
 }
-.hunks-lines .removed .word {
-  background: color-mix(in srgb, var(--diff-deletion-foreground) 20%, transparent);
+.code-line mark.now {
+  background: var(--search-match-active);
+  color: var(--search-match-active-foreground);
 }
-.hunks-lines .picked,
-.hunks-lines .aimed {
-  background: var(--accent);
-}
-.hunks-lines .picked .ln {
-  color: var(--primary);
-}
-.hunks-lines .cut {
+.code-line .cut {
   color: var(--muted-foreground);
 }
 .pair {
@@ -278,70 +428,118 @@ pre.panel-failure {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 .pair > :last-child {
-  border-inline-start: 1px solid var(--border);
+  border-inline-start: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
-/* HUNK_HEIGHT of src/panel/diff/body.rs. */
-.hunk {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 28px;
-  padding: 0 14px;
-  background: var(--muted);
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-.hunk-place {
-  flex: none;
-  font-family: var(--font-sans);
-}
-.hunk-header {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: inherit;
-}
-.hunk-comment {
-  padding: 2px 6px;
-  border-radius: var(--radius-md);
-  font-family: var(--font-sans);
-  color: var(--primary);
-  opacity: 0;
-  transition: opacity var(--fast);
-}
-.hunk:hover .hunk-comment,
-.hunk-comment:focus-visible {
-  opacity: 1;
-}
-@media (hover: none) {
-  .hunk-comment {
-    opacity: 1;
-  }
-}
-
-.comment-box {
+/* Lines that did not change and are not shown: GAP_HEIGHT of src/panel/diff/body.rs. */
+.gap-row {
   position: sticky;
   left: 0;
+  display: flex;
+  align-items: center;
+  height: 1.5rem;
+  background: color-mix(in srgb, var(--code-background) 97%, var(--foreground));
+  color: color-mix(in srgb, var(--foreground) 55%, var(--code-background));
+  font: 400 var(--text-2xs) / 1.5rem var(--font-sans);
+}
+.gap-arrows {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  width: calc(var(--digits) * 1ch + 3ch);
+  min-width: 2.75rem;
+}
+.gap-arrow {
+  flex: 1;
   display: grid;
-  gap: 8px;
-  max-width: 640px;
-  padding: 10px 14px 12px;
-  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  place-items: center;
+  max-width: 2.75rem;
+  height: 1.5rem;
+  --icon: 0.75rem;
+}
+.gap-text {
+  flex: 1;
+  padding-inline: 0.5rem;
+  text-align: start;
+  white-space: nowrap;
+}
+:is(button.gap-text, .gap-arrow):hover {
+  background: color-mix(in srgb, var(--code-background) 92%, var(--foreground));
+  color: var(--foreground);
+}
+:is(button.gap-text, .gap-arrow):focus-visible {
+  outline-offset: -2px;
+}
+
+/* Comments under a line */
+.comment-box,
+.comment-waiting {
+  position: sticky;
+  left: 0;
+  max-width: 40rem;
+  font: 400 var(--text-xs) / 1.45 var(--font-sans);
   white-space: normal;
+}
+.comment-box {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
 }
 .comment-actions {
   display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  align-items: center;
+  gap: 0.375rem;
 }
-@media (pointer: coarse) {
-  .diff-file-viewed input,
-  .git-section input[type="checkbox"] {
-    width: 20px;
-    height: 20px;
-  }
-  .file-row {
-    min-height: var(--control-height-sm);
-  }
+.comment-keys {
+  margin-inline-end: auto;
+  color: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+  font-size: var(--text-3xs);
+}
+.comment-waiting {
+  display: flex;
+  align-items: start;
+  gap: 0.5rem;
+  max-width: none;
+  padding: 0.625rem 0.75rem;
+  border-inline-start: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--primary) 4.5%, transparent);
+}
+.comment-waiting > p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The list of files on the right */
+.explorer {
+  position: relative;
+  flex: none;
+  display: flex;
+  min-width: 0;
+  border-inline-start: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.explorer-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.explorer-head {
+  margin-bottom: 0.25rem;
+  padding-inline: 0.75rem 0.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.explorer-title {
+  flex: 1;
+  color: var(--foreground);
+  font-weight: 500;
+}
+.tree-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 0.5rem 0.5rem;
 }

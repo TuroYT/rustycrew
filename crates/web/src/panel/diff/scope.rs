@@ -1,11 +1,10 @@
 //! Which changes to show, and whether they can be asked for yet.
 
-use crate::ui::SelectOption;
 use rustycrew_proto::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// Follows the last turn.
+    /// Follows the last turn that ended.
     LastTurn,
     Fixed(DiffScope),
 }
@@ -14,6 +13,8 @@ pub enum Choice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Diff(DiffScope),
+    /// No turn has ended yet.
+    NoTurn,
     /// The turn has not ended.
     Running,
     /// The turn ended a moment ago.
@@ -39,8 +40,9 @@ fn of_turn(turn: &Turn) -> Wanted {
 pub fn resolve(choice: &Choice, turns: &[Turn]) -> Wanted {
     match choice {
         Choice::LastTurn => turns
-            .last()
-            .map_or(Wanted::Diff(DiffScope::Uncommitted), of_turn),
+            .iter()
+            .rfind(|turn| turn.status != TurnStatus::Running)
+            .map_or(Wanted::NoTurn, of_turn),
         Choice::Fixed(DiffScope::Turn { turn_id }) => turns
             .iter()
             .find(|turn| turn.id == *turn_id)
@@ -49,105 +51,60 @@ pub fn resolve(choice: &Choice, turns: &[Turn]) -> Wanted {
     }
 }
 
-/// The value of a choice in the picker.
-pub fn value(choice: &Choice) -> String {
+/// The name of a choice on the button that changes it.
+pub fn title(choice: &Choice, turns: &[Turn], commits: &[Commit]) -> String {
     match choice {
-        Choice::LastTurn => "last".into(),
-        Choice::Fixed(DiffScope::Uncommitted) => "uncommitted".into(),
-        Choice::Fixed(DiffScope::Branch) => "branch".into(),
-        Choice::Fixed(DiffScope::Turn { turn_id }) => format!("turn:{turn_id}"),
-        Choice::Fixed(DiffScope::Commit { sha }) => format!("commit:{sha}"),
+        Choice::LastTurn => "Latest turn".into(),
+        Choice::Fixed(DiffScope::Branch) => "Changes".into(),
+        Choice::Fixed(DiffScope::Uncommitted) => "Uncommitted".into(),
+        Choice::Fixed(DiffScope::Turn { turn_id }) => turns
+            .iter()
+            .find(|turn| turn.id == *turn_id)
+            .map_or_else(|| "Turn".into(), |turn| format!("Turn {}", turn.ordinal)),
+        Choice::Fixed(DiffScope::Commit { sha }) => commits
+            .iter()
+            .find(|commit| commit.sha == *sha)
+            .map_or_else(
+                || format!("Commit {}", short_sha(sha)),
+                |commit| commit.subject.clone(),
+            ),
     }
 }
 
-/// Reverses [`value`].
-pub fn parse(value: &str) -> Option<Choice> {
-    Some(match value {
-        "last" => Choice::LastTurn,
-        "uncommitted" => Choice::Fixed(DiffScope::Uncommitted),
-        "branch" => Choice::Fixed(DiffScope::Branch),
-        _ => {
-            let (kind, id) = value.split_once(':')?;
-            Choice::Fixed(match kind {
-                "turn" => DiffScope::Turn { turn_id: id.into() },
-                "commit" => DiffScope::Commit { sha: id.into() },
-                _ => return None,
-            })
-        }
-    })
+pub fn short_sha(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
 }
 
-/// Everything the picker offers. `ago` writes a time.
-pub fn options(
-    base: Option<&str>,
-    turns: &[Turn],
-    commits: &[Commit],
-    ago: impl Fn(Millis) -> String,
-) -> Vec<SelectOption> {
-    let option = |choice: Choice, label: String, hint: String, group: &str| SelectOption {
-        hint,
-        group: group.into(),
-        ..SelectOption::new(value(&choice), label)
-    };
-    let branch = base.map_or_else(
-        || "Everything since the branch began".into(),
-        |base| format!("Everything since the branch left {base}"),
-    );
-    let mut out = vec![
-        option(
-            Choice::LastTurn,
-            "Last turn".into(),
-            "Follows the conversation".into(),
-            "",
-        ),
-        option(
-            Choice::Fixed(DiffScope::Uncommitted),
-            "Uncommitted".into(),
-            "Not in any commit yet".into(),
-            "",
-        ),
-        option(
-            Choice::Fixed(DiffScope::Branch),
-            "Whole branch".into(),
-            branch,
-            "",
-        ),
-    ];
-    out.extend(turns.iter().rev().map(|turn| {
-        let hint = match turn.checkpoint {
-            Checkpoint::Ready {
-                files,
-                additions,
-                deletions,
-            } => {
-                let files = crate::panel::count(files as usize, "file");
-                format!(
-                    "{}, {files} +{additions} -{deletions}",
-                    ago(turn.started_at)
-                )
-            }
-            _ => ago(turn.started_at),
-        };
-        let scope = DiffScope::Turn {
-            turn_id: turn.id.clone(),
-        };
-        let label = format!("Turn {}", turn.ordinal);
-        option(Choice::Fixed(scope), label, hint, "Turns")
-    }));
-    out.extend(commits.iter().map(|commit| {
-        let sha: String = commit.sha.chars().take(7).collect();
-        let hint = format!("{sha}, {}, {}", commit.author, ago(commit.committed_at));
-        let scope = DiffScope::Commit {
-            sha: commit.sha.clone(),
-        };
-        option(
-            Choice::Fixed(scope),
-            commit.subject.clone(),
-            hint,
-            "Commits",
-        )
-    }));
-    out
+/// What is said while the changes load.
+pub fn loading(choice: &Choice) -> &'static str {
+    match choice {
+        Choice::Fixed(DiffScope::Branch) => "Loading changes…",
+        Choice::Fixed(DiffScope::Uncommitted) => "Loading uncommitted changes…",
+        Choice::Fixed(DiffScope::Commit { .. }) => "Loading commit…",
+        Choice::LastTurn | Choice::Fixed(DiffScope::Turn { .. }) => {
+            "Loading the changes of the turn…"
+        }
+    }
+}
+
+/// The value under which this browser keeps a choice as the one to start with. Turns and
+/// commits belong to one thread, so they are not kept.
+pub fn stored(choice: &Choice) -> Option<&'static str> {
+    match choice {
+        Choice::LastTurn => Some("latest-turn"),
+        Choice::Fixed(DiffScope::Branch) => Some("branch"),
+        Choice::Fixed(DiffScope::Uncommitted) => Some("uncommitted"),
+        Choice::Fixed(_) => None,
+    }
+}
+
+/// Reverses [`stored`]. Everything the branch changed is the default.
+pub fn restored(value: Option<&str>) -> Choice {
+    match value {
+        Some("latest-turn") => Choice::LastTurn,
+        Some("uncommitted") => Choice::Fixed(DiffScope::Uncommitted),
+        _ => Choice::Fixed(DiffScope::Branch),
+    }
 }
 
 #[cfg(test)]
@@ -181,13 +138,16 @@ mod tests {
     }
 
     #[test]
-    fn the_last_turn_is_followed_through_its_states() {
+    fn the_last_turn_that_ended_is_followed() {
         let resolve = |turns: &[Turn]| resolve(&Choice::LastTurn, turns);
         let done = turn("a", TurnStatus::Completed, READY);
-        assert_eq!(resolve(&[]), Wanted::Diff(DiffScope::Uncommitted));
-        assert_eq!(resolve(std::slice::from_ref(&done)), Wanted::Diff(of("a")));
+        assert_eq!(resolve(&[]), Wanted::NoTurn);
         for (status, checkpoint, expected) in [
-            (TurnStatus::Running, Checkpoint::Pending, Wanted::Running),
+            (
+                TurnStatus::Running,
+                Checkpoint::Pending,
+                Wanted::Diff(of("a")),
+            ),
             (TurnStatus::Failed, Checkpoint::Pending, Wanted::Measuring),
             (
                 TurnStatus::Completed,
@@ -196,49 +156,56 @@ mod tests {
             ),
             (TurnStatus::Interrupted, READY, Wanted::Diff(of("b"))),
         ] {
-            assert_eq!(
-                resolve(&[done.clone(), turn("b", status, checkpoint)]),
-                expected
-            );
+            let last = turn("b", status, checkpoint);
+            assert_eq!(resolve(&[done.clone(), last]), expected);
         }
+        let running = turn("a", TurnStatus::Running, Checkpoint::Pending);
+        assert_eq!(resolve(&[running]), Wanted::NoTurn);
     }
 
     #[test]
-    fn a_removed_turn_is_gone() {
+    fn a_chosen_turn_can_be_running_or_gone() {
         assert_eq!(resolve(&Choice::Fixed(of("x")), &[]), Wanted::Gone);
+        let running = turn("x", TurnStatus::Running, Checkpoint::Pending);
+        assert_eq!(
+            resolve(&Choice::Fixed(of("x")), &[running]),
+            Wanted::Running
+        );
         let branch = Choice::Fixed(DiffScope::Branch);
         assert_eq!(resolve(&branch, &[]), Wanted::Diff(DiffScope::Branch));
     }
 
     #[test]
-    fn choices_survive_the_picker() {
+    fn choices_that_fit_any_thread_are_kept() {
         for choice in [
             Choice::LastTurn,
             Choice::Fixed(DiffScope::Uncommitted),
             Choice::Fixed(DiffScope::Branch),
-            Choice::Fixed(of("a:b")),
-            Choice::Fixed(DiffScope::Commit { sha: "f00".into() }),
         ] {
-            assert_eq!(parse(&value(&choice)), Some(choice));
+            assert_eq!(restored(stored(&choice)), choice);
         }
-        assert_eq!(parse(""), None);
-        assert_eq!(parse("nope:1"), None);
+        assert_eq!(stored(&Choice::Fixed(of("a"))), None);
+        assert_eq!(restored(None), Choice::Fixed(DiffScope::Branch));
+        assert_eq!(restored(Some("?")), Choice::Fixed(DiffScope::Branch));
     }
 
     #[test]
-    fn newest_turns_come_first() {
-        let turns = [
-            turn("a", TurnStatus::Completed, READY),
-            turn("b", TurnStatus::Running, Checkpoint::Pending),
-        ];
-        let options = options(Some("main"), &turns, &[], |_| "now".into());
-        let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
-        assert_eq!(
-            values,
-            ["last", "uncommitted", "branch", "turn:b", "turn:a"]
-        );
-        assert_eq!(options[3].hint, "now");
-        assert_eq!(options[4].hint, "now, 1 file +2 -0");
-        assert!(options[2].hint.ends_with("main"));
+    fn titles_name_turns_and_commits() {
+        let commit = Commit {
+            sha: "0123456789".into(),
+            subject: "fix: é".into(),
+            author: String::new(),
+            committed_at: 0,
+        };
+        let of_commit = |sha: &str| Choice::Fixed(DiffScope::Commit { sha: sha.into() });
+        let title = |choice: &Choice| {
+            let turns = [turn("a", TurnStatus::Completed, READY)];
+            title(choice, &turns, std::slice::from_ref(&commit))
+        };
+        assert_eq!(title(&Choice::Fixed(of("a"))), "Turn 1");
+        assert_eq!(title(&Choice::Fixed(of("b"))), "Turn");
+        assert_eq!(title(&of_commit("0123456789")), "fix: é");
+        assert_eq!(title(&of_commit("abc")), "Commit abc");
+        assert_eq!(title(&of_commit("abcdefghi")), "Commit abcdefg");
     }
 }

@@ -1,7 +1,7 @@
 //! Selecting lines of a diff or a file and commenting on them.
 
 use crate::app::App;
-use crate::ui::{Button, Kind};
+use crate::ui::{Button, Glyph, Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::{ReviewComment, ThreadId};
@@ -46,6 +46,35 @@ impl Picked {
 
     pub fn last(&self) -> usize {
         self.from.max(self.to)
+    }
+
+    /// The line gone to last.
+    pub fn end(&self) -> usize {
+        self.to
+    }
+
+    /// The same lines after `by` others were put in at `at`.
+    fn shifted(mut self, at: usize, by: usize) -> Self {
+        for line in [&mut self.from, &mut self.to] {
+            if *line >= at {
+                *line += by;
+            }
+        }
+        self
+    }
+
+    /// Goes one line on, or stretches to it.
+    fn stepped(mut self, down: bool, stretch: bool, count: usize) -> Self {
+        let last = count.saturating_sub(1);
+        self.to = if down {
+            (self.to + 1).min(last)
+        } else {
+            self.to.saturating_sub(1)
+        };
+        if !stretch {
+            self.from = self.to;
+        }
+        self
     }
 }
 
@@ -114,15 +143,71 @@ impl Notes {
         untrack(|| self.app.shell.full_access())
     }
 
-    /// Opens the comment box for lines chosen without a pointer.
-    pub fn pick(&self, path: &str, side: Option<Side>, lines: RangeInclusive<usize>) {
-        self.picked.set(Some(Picked {
-            path: path.to_owned(),
-            side,
-            from: *lines.start(),
-            to: *lines.end(),
-        }));
-        self.writing.set(true);
+    /// Follows lines put in above the selected ones.
+    pub fn shift(&self, path: &str, at: usize, by: usize) {
+        let here = |picked: &Picked| picked.path == path;
+        if self.picked.with_untracked(|p| p.as_ref().is_some_and(here)) {
+            self.picked
+                .update(|picked| *picked = picked.take().map(|picked| picked.shifted(at, by)));
+        }
+    }
+
+    /// Selects lines of `path` with the keyboard: `C` starts at `first`, the arrows move,
+    /// with Shift they stretch, Enter goes on to the comment. Whether the key was one of
+    /// those.
+    pub fn on_key(
+        &self,
+        event: &web_sys::KeyboardEvent,
+        path: &str,
+        side: Option<Side>,
+        first: usize,
+        count: usize,
+    ) -> bool {
+        if event.ctrl_key() || event.meta_key() || event.alt_key() || !self.allowed() {
+            return false;
+        }
+        let picked = self.picked.get_untracked();
+        let picked = picked.filter(|picked| picked.path == path && !self.writing.get_untracked());
+        match (event.key().as_str(), picked) {
+            ("c" | "C", None) if count > 0 => {
+                self.writing.set(false);
+                self.picked.set(Some(Picked {
+                    path: path.to_owned(),
+                    side,
+                    from: first,
+                    to: first,
+                }));
+            }
+            (key @ ("ArrowDown" | "ArrowUp"), Some(picked)) => {
+                let down = key == "ArrowDown";
+                self.picked
+                    .set(Some(picked.stepped(down, event.shift_key(), count)));
+            }
+            ("Enter" | "c" | "C", Some(_)) => self.writing.set(true),
+            ("Escape", Some(_)) => self.cancel(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Comments on `path` waiting to be sent, with their place among all. Tracked.
+    pub fn waiting(&self, path: &str) -> Vec<(usize, ReviewComment)> {
+        let all = self.thread_id.with_value(|id| self.app.review.comments(id));
+        let all = all.into_iter().enumerate();
+        all.filter(|(_, comment)| comment.path == path).collect()
+    }
+
+    /// Starts a comment on these lines.
+    pub fn write(&self, path: &str, from: usize, to: usize) {
+        if self.allowed() {
+            self.picked.set(Some(Picked {
+                path: path.to_owned(),
+                side: None,
+                from,
+                to,
+            }));
+            self.writing.set(true);
+        }
     }
 
     pub fn cancel(&self) {
@@ -225,45 +310,67 @@ pub fn CommentBox(
             let _ = field.focus_with_options(&options);
         }
     });
+    let empty = Memo::new(move |_| notes.text.with(|text| text.trim().is_empty()));
     let add = move || {
-        let text = notes.text.get_untracked();
-        if text.trim().is_empty() {
+        if empty.get_untracked() {
             return;
         }
-        if let Some(comment) = make.run(text) {
+        if let Some(comment) = make.run(notes.text.get_untracked()) {
             let app = notes.app;
             notes.thread_id.with_value(|id| app.review.add(id, comment));
             notes.text.set(String::new());
             notes.cancel();
-            app.ui.toasts.info("Comment added to your next message");
         }
     };
+    let on_key = move |event: web_sys::KeyboardEvent| {
+        if event.is_composing() {
+            return event.stop_propagation();
+        }
+        match event.key().as_str() {
+            "Escape" => notes.cancel(),
+            "Enter" if event.ctrl_key() || event.meta_key() => add(),
+            _ => return,
+        }
+        event.prevent_default();
+        event.stop_propagation();
+    };
+    let key = if notes.app.commands.is_mac() {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
     view! {
-        <div class="comment-box">
+        <div class="comment-box" on:keydown=on_key>
             <textarea
-                class="input" rows="3" dir="auto" node_ref=field
-                aria-label="Comment on the selected lines"
-                placeholder="What should change here?"
+                class="input" rows="2" dir="auto" node_ref=field
+                aria-label="Comment on the selected lines" placeholder="Add a comment…"
                 bind:value=notes.text
-                on:keydown=move |event| match event.key().as_str() {
-                    "Escape" => {
-                        event.stop_propagation();
-                        notes.cancel();
-                    }
-                    "Enter" if event.ctrl_key() || event.meta_key() => {
-                        event.prevent_default();
-                        add();
-                    }
-                    _ => {}
-                }
             ></textarea>
             <div class="comment-actions">
-                <Button kind=Kind::Ghost on:click=move |_| notes.cancel()>"Cancel"</Button>
-                <Button
-                    kind=Kind::Primary on:click=move |_| add()
-                    disabled=Signal::derive(move || notes.text.with(|text| text.trim().is_empty()))
-                >"Add to message"</Button>
+                <span class="comment-keys">{format!("{key} + Enter to add")}</span>
+                <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| notes.cancel()>"Cancel"</Button>
+                <Button kind=Kind::Primary size=Size::Xs disabled=empty on:click=move |_| add()>"Comment"</Button>
             </div>
+        </div>
+    }
+}
+
+/// A comment that goes with the next message.
+#[component]
+pub fn Waiting(notes: Notes, at: usize, text: String) -> impl IntoView {
+    let remove = move |_| {
+        notes
+            .thread_id
+            .with_value(|id| notes.app.review.remove(id, at));
+    };
+    view! {
+        <div class="comment-waiting">
+            <Glyph icon=Icon::MessageCircle/>
+            <p dir="auto">{text}</p>
+            <IconButton
+                icon=Icon::Trash2 label="Delete comment" kind=Kind::GhostMuted size=Size::Xs
+                on:click=remove
+            />
         </div>
     }
 }
@@ -294,5 +401,24 @@ mod tests {
             press(Some(start), "a", Some(Side::New), 7, true).lines(),
             7..=7
         );
+    }
+
+    #[test]
+    fn selected_lines_follow_those_put_in_above() {
+        let picked = press(None, "a", None, 5, false);
+        let picked = press(Some(picked), "a", None, 8, true);
+        assert_eq!(picked.clone().shifted(5, 3).lines(), 8..=11);
+        assert_eq!(picked.clone().shifted(6, 3).lines(), 5..=11);
+        assert_eq!(picked.shifted(9, 3).lines(), 5..=8);
+    }
+
+    #[test]
+    fn keys_move_or_stretch_within_the_file() {
+        let start = press(None, "a", None, 1, false);
+        assert_eq!(start.clone().stepped(true, false, 3).lines(), 2..=2);
+        assert_eq!(start.clone().stepped(true, true, 3).lines(), 1..=2);
+        assert_eq!(start.clone().stepped(true, true, 2).lines(), 1..=1);
+        let top = start.stepped(false, false, 3).stepped(false, false, 3);
+        assert_eq!(top.lines(), 0..=0);
     }
 }

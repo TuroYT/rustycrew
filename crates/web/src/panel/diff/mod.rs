@@ -1,35 +1,68 @@
-//! The Changes tab. Styles: `styles/diff.css`.
+//! The Diff tab. Styles: `styles/diff.css`.
 
 pub mod align;
 pub mod body;
-pub mod file;
+mod file;
+mod file_tree;
+pub mod find;
 pub mod model;
 mod scope;
-mod viewed;
+mod test_files;
+mod toolbar;
 
+use self::body::More;
 use self::file::File;
-use self::model::FileModel;
-use self::scope::{Choice, Wanted, options, parse, resolve, value};
-use self::viewed::Marks;
+use self::file_tree::FileTree;
+use self::find::{Find, hits};
+use self::model::{FileModel, Row};
+use self::scope::{Choice, Wanted, loading, resolve, restored, stored};
+use self::test_files::is_test;
+use self::toolbar::Toolbar;
+use super::find::{FindBar, step};
 use super::lazy::Lazy;
 use super::notes::Notes;
-use super::{Latest, Load, count, workspace_changes};
+use super::{Latest, Load, count, once_there, workspace_changes};
 use crate::app::{App, use_app};
-use crate::clock::ago;
-use crate::prefs::DiffLayout;
-use crate::ui::{Button, Glyph, Icon, MenuButton, MenuEntry, Select};
+use crate::composer::meter::compact;
+use crate::prefs::storage;
+use crate::ui::{Button, InlineButton, Size, Skeleton};
+use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{GitCommits, GitDiffGet};
+use rustycrew_proto::rpc::{GitDiffGet, GitFileLines};
 use rustycrew_proto::{Diff, DiffScope, ThreadId};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use wasm_bindgen::JsCast;
 
-/// Commits offered in the picker.
-const COMMITS: u32 = 100;
+const SCOPE_KEY: &str = "rustycrew:diff-scope";
+const HIDE_TESTS_KEY: &str = "rustycrew:diff-hide-test-files";
+/// Lines the server gives at once.
+const MAX_LINES: u32 = 2_000;
+/// Frames to wait for a file or a line to be on the page.
+const PATIENCE: u32 = 30;
 
 type Files = Vec<Arc<FileModel>>;
+
+/// The diff on screen.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Shown {
+    scope: DiffScope,
+    spaces_hidden: bool,
+    base: Option<String>,
+}
+
+/// What the user did to a diff, found again when they come back to it.
+#[derive(Clone, Default)]
+struct Left {
+    folds: BTreeMap<String, bool>,
+    scroll: i32,
+}
+
+thread_local! {
+    static LEFT: RefCell<HashMap<(ThreadId, DiffScope), Left>> = RefCell::default();
+}
 
 /// State shared by the parts of the tab.
 #[derive(Clone, Copy)]
@@ -37,92 +70,271 @@ pub struct Changes {
     app: App,
     thread_id: StoredValue<ThreadId>,
     choice: RwSignal<Choice>,
+    /// Compares the branch with this one instead of where it began.
+    base: RwSignal<Option<String>>,
     files: RwSignal<Load<Files>>,
-    /// The diff on screen: its scope, and whether spaces were ignored.
-    shown: RwSignal<Option<(DiffScope, bool)>>,
-    viewed: RwSignal<Marks>,
-    /// Files opened or closed by hand, whatever their mark.
+    /// The files on the page.
+    listed: Memo<Files>,
+    /// How many files are tests.
+    tests: Memo<usize>,
+    hide_tests: RwSignal<bool>,
+    shown: RwSignal<Option<Shown>>,
+    /// Files with hidden lines shown since, by path.
+    grown: RwSignal<BTreeMap<String, Arc<FileModel>>>,
+    /// Files opened or closed by hand.
     folds: RwSignal<BTreeMap<String, bool>>,
+    /// The file gone to last.
+    selected: RwSignal<Option<String>>,
     /// Asks again.
     again: RwSignal<u32>,
+    /// An answer is on its way.
+    asking: RwSignal<bool>,
     lazy: Lazy,
     notes: Notes,
+    find: Find,
+}
+
+fn same_files(old: Option<&Files>, new: Option<&Files>) -> bool {
+    let keys = |files: Option<&Files>| -> Option<Vec<(String, u64)>> {
+        files.map(|files| files.iter().map(|f| (f.path.clone(), f.print)).collect())
+    };
+    keys(old) == keys(new)
 }
 
 impl Changes {
+    fn new(app: App, thread_id: &ThreadId) -> Self {
+        let files = RwSignal::new(Load::<Files>::Waiting);
+        let hide_tests = RwSignal::new(storage::get_json(HIDE_TESTS_KEY).unwrap_or(false));
+        let ready = move || {
+            files.with(|files| match files {
+                Load::Ready(files) => files.clone(),
+                _ => Files::new(),
+            })
+        };
+        let listed = move |_: Option<&Files>| {
+            let hide = hide_tests.get();
+            let mut files = ready();
+            files.retain(|file| !(hide && is_test(&file.path)));
+            files
+        };
+        Self {
+            app,
+            thread_id: StoredValue::new(thread_id.clone()),
+            choice: RwSignal::new(restored(storage::get_json::<String>(SCOPE_KEY).as_deref())),
+            base: RwSignal::new(None),
+            files,
+            listed: Memo::new_with_compare(listed, |old, new| !same_files(old, new)),
+            tests: Memo::new(move |_| ready().iter().filter(|file| is_test(&file.path)).count()),
+            hide_tests,
+            shown: RwSignal::new(None),
+            grown: RwSignal::new(BTreeMap::new()),
+            folds: RwSignal::new(BTreeMap::new()),
+            selected: RwSignal::new(None),
+            again: RwSignal::new(0),
+            asking: RwSignal::new(false),
+            lazy: Lazy::new(),
+            notes: Notes::new(app, thread_id),
+            find: Find::new(),
+        }
+    }
+
     fn uncommitted(&self) -> bool {
-        self.shown
-            .with(|shown| matches!(shown, Some((DiffScope::Uncommitted, _))))
+        self.shown.with(|shown| {
+            shown
+                .as_ref()
+                .is_some_and(|shown| shown.scope == DiffScope::Uncommitted)
+        })
+    }
+
+    /// Shows other changes, and starts with them next time when they fit any thread.
+    fn choose(&self, choice: Choice) {
+        if let Some(value) = stored(&choice) {
+            storage::set(SCOPE_KEY, &value);
+        }
+        self.choice.set(choice);
+    }
+
+    fn refresh(&self) {
+        let _ = self.again.try_update(|times| *times += 1);
+    }
+
+    fn toggle_tests(&self) {
+        self.hide_tests.update(|hide| *hide = !*hide);
+        storage::set(HIDE_TESTS_KEY, &self.hide_tests.get_untracked());
+    }
+
+    /// Changes what is remembered of the diff on screen.
+    fn remember(&self, change: impl FnOnce(&mut Left)) {
+        let scope = self
+            .shown
+            .with_untracked(|shown| shown.as_ref().map(|s| s.scope.clone()));
+        if let Some(scope) = scope {
+            let key = (self.thread_id.get_value(), scope);
+            LEFT.with_borrow_mut(|left| change(left.entry(key).or_default()));
+        }
     }
 
     /// Tracked.
-    fn is_viewed(&self, file: &FileModel) -> bool {
-        self.viewed
-            .with(|viewed| viewed.get(&file.path) == Some(&file.print))
+    fn is_open(&self, path: &str) -> bool {
+        let by_hand = self.folds.with(|folds| folds.get(path).copied());
+        by_hand.unwrap_or_else(|| !self.app.prefs.with(|p| p.diff_files_collapsed))
     }
 
-    /// Tracked.
-    fn is_open(&self, file: &FileModel) -> bool {
-        let by_hand = self.folds.with(|folds| folds.get(&file.path).copied());
-        by_hand.unwrap_or_else(|| !self.is_viewed(file))
+    fn set_folds(&self, change: impl FnOnce(&mut BTreeMap<String, bool>)) {
+        self.folds.update(change);
+        self.folds
+            .with_untracked(|folds| self.remember(|left| left.folds.clone_from(folds)));
     }
 
     fn fold(&self, path: &str, open: bool) {
-        self.folds.update(|folds| {
-            folds.insert(path.to_owned(), open);
-        });
-    }
-
-    fn mark(&self, file: &FileModel, viewed: bool) {
-        self.viewed.update(|marks| {
-            if viewed {
-                marks.insert(file.path.clone(), file.print);
-            } else {
-                marks.remove(&file.path);
-            }
-        });
-        self.folds.update(|folds| {
-            folds.remove(&file.path);
-        });
-        self.thread_id
-            .with_value(|id| self.viewed.with_untracked(|marks| viewed::save(id, marks)));
+        if untrack(|| self.is_open(path)) != open {
+            self.set_folds(|folds| {
+                folds.insert(path.to_owned(), open);
+            });
+        }
     }
 
     fn fold_all(&self, open: bool) {
-        let paths = self.files.with_untracked(|files| match files {
-            Load::Ready(files) => files.iter().map(|file| (file.path.clone(), open)).collect(),
-            _ => BTreeMap::new(),
+        let paths = self.listed.with_untracked(|files| {
+            let path = |file: &Arc<FileModel>| (file.path.clone(), open);
+            files.iter().map(path).collect::<Vec<_>>()
         });
-        self.folds.set(paths);
+        self.set_folds(|folds| folds.extend(paths));
     }
 
-    fn reveal(&self, path: &str) {
-        self.fold(path, true);
-        let path = path.to_owned();
-        let root = self.lazy.root;
-        request_animation_frame(move || {
-            let Some(root) = root.try_get_untracked().flatten() else {
-                return;
-            };
-            let Ok(sections) = root.query_selector_all("[data-path]") else {
-                return;
-            };
-            let section = (0..sections.length())
-                .filter_map(|at| sections.item(at)?.dyn_into::<web_sys::Element>().ok())
-                .find(|section| section.get_attribute("data-path").as_deref() == Some(&path));
-            if let Some(section) = section {
-                section.scroll_into_view();
+    /// The file with the hidden lines shown so far.
+    fn model(&self, file: Arc<FileModel>) -> Signal<Arc<FileModel>> {
+        let grown = self.grown;
+        let current = move |_: Option<&Arc<FileModel>>| {
+            let known = grown.with(|grown| grown.get(&file.path).cloned());
+            known
+                .filter(|known| known.print == file.print)
+                .unwrap_or_else(|| file.clone())
+        };
+        Memo::new_with_compare(current, |old, new| match (old, new) {
+            (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+            _ => true,
+        })
+        .into()
+    }
+
+    /// Asks for hidden lines, and puts them in.
+    fn show_more(self, file: &Arc<FileModel>, gap: usize, more: More) {
+        let scope = self
+            .shown
+            .with_untracked(|shown| shown.as_ref().map(|s| s.scope.clone()));
+        let (Some(scope), Some(hidden)) = (scope, file.gaps.get(gap).cloned().flatten()) else {
+            return;
+        };
+        let (from, to) = range(&hidden, more);
+        let call = GitFileLines {
+            thread_id: self.thread_id.get_value(),
+            scope,
+            path: file.path.clone(),
+            from,
+            to,
+        };
+        let file = file.clone();
+        let reply = self.app.net.call(call);
+        spawn_local(async move {
+            match reply.await {
+                Ok(lines) => {
+                    let Some((model, place)) = file.reveal(gap, &lines) else {
+                        return;
+                    };
+                    self.notes.shift(&file.path, place.start, place.len());
+                    let _ = self.grown.try_update(|grown| {
+                        grown.insert(file.path.clone(), Arc::new(model));
+                    });
+                }
+                Err(error) => self.app.ui.toasts.error(error.message),
             }
         });
     }
+
+    fn section(&self, path: &str) -> Option<web_sys::Element> {
+        let sections = self
+            .lazy
+            .root
+            .try_get_untracked()??
+            .query_selector_all("[data-path]")
+            .ok()?;
+        (0..sections.length())
+            .filter_map(|at| sections.item(at)?.dyn_into::<web_sys::Element>().ok())
+            .find(|section| section.get_attribute("data-path").as_deref() == Some(path))
+    }
+
+    /// Opens a file, goes to it and marks it.
+    fn reveal(self, path: &str) {
+        self.fold(path, true);
+        self.selected.set(Some(path.to_owned()));
+        let path = path.to_owned();
+        once_there(PATIENCE, move || {
+            let section = self.section(&path);
+            if let Some(section) = &section {
+                section.scroll_into_view();
+            }
+            section.is_some()
+        });
+    }
+
+    /// Goes to a line, which may not be on the page yet.
+    fn reveal_line(self, path: String, line: usize) {
+        self.fold(&path, true);
+        let layout = self.app.prefs.with_untracked(|p| p.diff_layout);
+        let file = self
+            .listed
+            .with_untracked(|files| files.iter().find(|file| file.path == path).cloned());
+        let Some(file) = file.map(|file| untrack(|| self.model(file).get())) else {
+            return;
+        };
+        let holds = |row: &Row| match row {
+            Row::Gap(_) => false,
+            Row::Line(at) => *at == line,
+            Row::Pair(old, new) => *old == Some(line) || *new == Some(line),
+        };
+        let row = file.rows(layout).iter().position(holds).unwrap_or(0);
+        once_there(PATIENCE, move || {
+            let Some(section) = self.section(&path) else {
+                return false;
+            };
+            if let Some(found) = body::line_element(&section, line) {
+                super::to_center(&found);
+                return true;
+            }
+            if let Some(block) = body::block_element(&section, row) {
+                block.scroll_into_view();
+            }
+            false
+        });
+    }
+
+    /// Goes to the next match of the search, or to the previous one.
+    fn step(self, hits: &[find::Hit], forward: bool) {
+        let at = step(self.find.at.get_untracked(), hits.len(), forward);
+        self.find.at.set(at);
+        let hit = at.and_then(|at| hits.get(at)).cloned();
+        self.find.now.set(hit.clone());
+        if let Some(hit) = hit {
+            self.reveal_line(hit.path, hit.line);
+        }
+    }
 }
 
-fn models(diff: Diff) -> Files {
-    let models = diff.files.into_iter().map(FileModel::new);
-    models.map(Arc::new).collect()
+/// Numbers of the first and of the last line to ask for.
+fn range(gap: &model::Gap, more: More) -> (u32, u32) {
+    let last = gap.end.map_or(u32::MAX, |end| end.saturating_sub(1));
+    match more {
+        More::Down(count) => (gap.from, last.min(gap.from.saturating_add(count - 1))),
+        More::Up(count) => (gap.from.max(last.saturating_sub(count - 1)), last),
+        // Before the first hunk, only the lines next to it can be shown.
+        More::All if gap.from == 1 => (gap.from.max(last.saturating_sub(MAX_LINES - 1)), last),
+        More::All => (gap.from, last.min(gap.from.saturating_add(MAX_LINES - 1))),
+    }
 }
 
-/// What a turn, the working tree or the branch changed, with review comments. Data: `GitDiffGet`.
+/// What a turn, the working tree or the branch changed, with review comments. Data:
+/// `GitDiffGet`, `GitFileLines`.
 #[component]
 pub fn DiffPanel(
     /// The open thread. A new instance is mounted when it changes.
@@ -143,10 +355,9 @@ pub fn DiffPanel(
             view! { <GitChanges thread_id/> }.into_any()
         } else {
             view! {
-                <div class="empty">
-                    <p>"This project is not a git repository, so its changes are not recorded."</p>
-                    <p>"Run "<code>"git init"</code>" in its folder to follow them here."</p>
-                </div>
+                <p class="panel-note">
+                    "Turn diffs are unavailable because this project is not a git repository."
+                </p>
             }
             .into_any()
         }
@@ -156,57 +367,57 @@ pub fn DiffPanel(
 #[component]
 fn GitChanges(thread_id: ThreadId) -> impl IntoView {
     let app = use_app();
-    let changes = Changes {
-        app,
-        thread_id: StoredValue::new(thread_id.clone()),
-        choice: RwSignal::new(Choice::LastTurn),
-        files: RwSignal::new(Load::Waiting),
-        shown: RwSignal::new(None),
-        viewed: RwSignal::new(viewed::load(&thread_id)),
-        folds: RwSignal::new(BTreeMap::new()),
-        again: RwSignal::new(0),
-        lazy: Lazy::new(),
-        notes: Notes::new(app, &thread_id),
-    };
+    let changes = Changes::new(app, &thread_id);
     let turns = RwSignal::from(app.open.open(&thread_id).turns);
     let wanted = Memo::new(move |_| turns.with(|turns| changes.choice.with(|c| resolve(c, turns))));
     let goal = RwSignal::new(None::<String>);
     follow_target(changes, goal);
-    fetch(changes, wanted);
-    Effect::new(move || {
-        let ready = changes.files.with(|files| matches!(files, Load::Ready(_)));
-        if let Some(path) = goal.get().filter(|_| ready) {
-            goal.set(None);
-            changes.reveal(&path);
+    fetch(changes, wanted, goal);
+    let on_key = move |event: web_sys::KeyboardEvent| {
+        let plain = !event.shift_key() && !event.alt_key();
+        if plain && (event.ctrl_key() || event.meta_key()) && event.key().eq_ignore_ascii_case("f")
+        {
+            event.prevent_default();
+            event.stop_propagation();
+            changes.find.ask();
         }
-    });
-    let look_at_uncommitted = move || {
-        changes.choice.set(Choice::Fixed(DiffScope::Uncommitted));
+    };
+    let other = move |choice: Choice, text: &'static str| {
+        view! {
+            <Button size=Size::Xs on:click=move |_| changes.choice.set(choice.clone())>{text}</Button>
+        }
+    };
+    let uncommitted = move || {
+        other(
+            Choice::Fixed(DiffScope::Uncommitted),
+            "Show uncommitted changes",
+        )
     };
     view! {
-        <Toolbar changes/>
-        <div class="changes" node_ref=changes.lazy.root>
+        <div class="diff" on:keydown=on_key>
+            <Toolbar changes/>
             {move || match wanted.get() {
-                Wanted::Diff(_) => view! { <FileList changes/> }.into_any(),
+                Wanted::Diff(_) => view! { <Loaded changes/> }.into_any(),
+                Wanted::Measuring => view! { <Waiting changes/> }.into_any(),
+                Wanted::NoTurn => view! {
+                    <div class="panel-note"><p>"No completed turns yet."</p></div>
+                }.into_any(),
                 Wanted::Running => view! {
-                    <div class="empty">
-                        <p>"The turn is still running. What it changed shows here when it ends."</p>
-                        <Button on:click=move |_| look_at_uncommitted()>"Show uncommitted changes"</Button>
+                    <div class="panel-note">
+                        <p>"This turn is still running. Its changes show here when it ends."</p>
+                        {uncommitted()}
                     </div>
                 }.into_any(),
-                Wanted::Measuring => view! {
-                    <div class="empty" aria-busy="true"><p>"Comparing the files before and after this turn…"</p></div>
-                }.into_any(),
                 Wanted::Unmeasured => view! {
-                    <div class="empty">
+                    <div class="panel-note">
                         <p>"The files were not recorded around this turn, so its own changes are unknown."</p>
-                        <Button on:click=move |_| look_at_uncommitted()>"Show uncommitted changes"</Button>
+                        {uncommitted()}
                     </div>
                 }.into_any(),
                 Wanted::Gone => view! {
-                    <div class="empty">
+                    <div class="panel-note">
                         <p>"This turn is no longer part of the conversation."</p>
-                        <Button on:click=move |_| changes.choice.set(Choice::LastTurn)>"Show the last turn"</Button>
+                        {other(Choice::LastTurn, "Show the latest turn")}
                     </div>
                 }.into_any(),
             }}
@@ -232,7 +443,7 @@ fn follow_target(changes: Changes, goal: RwSignal<Option<String>>) {
 
 /// Keeps `files` up to date. The old diff stays on screen while the same one is fetched
 /// again.
-fn fetch(changes: Changes, wanted: Memo<Wanted>) {
+fn fetch(changes: Changes, wanted: Memo<Wanted>, goal: RwSignal<Option<String>>) {
     let app = changes.app;
     let latest = Latest::new();
     let ignore_whitespace = app.prefs.memo(|p| p.diff_ignore_whitespace);
@@ -240,11 +451,13 @@ fn fetch(changes: Changes, wanted: Memo<Wanted>) {
         .thread_id
         .with_value(|id| workspace_changes(app, id));
     Effect::new(move || {
-        let ignore_whitespace = ignore_whitespace.get();
+        let spaces_hidden = ignore_whitespace.get();
         let offline = revision.get() == 0;
+        let base = changes.base.get();
         changes.again.track();
         let ticket = latest.next();
         let Wanted::Diff(scope) = wanted.get() else {
+            changes.asking.set(false);
             changes.shown.set(None);
             changes.files.set(Load::Waiting);
             return;
@@ -252,249 +465,227 @@ fn fetch(changes: Changes, wanted: Memo<Wanted>) {
         if offline {
             return;
         }
-        let asked = Some((scope.clone(), ignore_whitespace));
-        let same = changes.shown.with_untracked(|shown| *shown == asked);
+        let base = base.filter(|_| scope == DiffScope::Branch);
+        let asked = Shown {
+            scope: scope.clone(),
+            spaces_hidden,
+            base: base.clone(),
+        };
+        let same = changes
+            .shown
+            .with_untracked(|shown| shown.as_ref() == Some(&asked));
         if !same || matches!(untrack(|| changes.files.get()), Load::Failed(_)) {
             changes.files.set(Load::Waiting);
         }
+        changes.asking.set(true);
         let reply = app.net.call(GitDiffGet {
             thread_id: changes.thread_id.get_value(),
             scope,
-            ignore_whitespace,
-            base: None,
+            ignore_whitespace: spaces_hidden,
+            base,
         });
         spawn_local(async move {
             let reply = reply.await;
-            if !latest.is(ticket) {
-                return;
+            if latest.is(ticket) {
+                show(changes, asked, Load::from(reply.map(models)), same);
             }
-            changes.files.set(Load::from(reply.map(models)));
-            changes.shown.set(asked);
         });
+    });
+    Effect::new(move || {
+        let ready = changes.files.with(|files| matches!(files, Load::Ready(_)));
+        if let Some(path) = goal.get().filter(|_| ready) {
+            goal.set(None);
+            changes.reveal(&path);
+        }
     });
 }
 
-#[component]
-fn Toolbar(changes: Changes) -> impl IntoView {
-    let app = changes.app;
-    let turns = changes
-        .thread_id
-        .with_value(|id| RwSignal::from(app.open.open(id).turns));
-    let commits = RwSignal::new(Vec::new());
-    let revision = changes
-        .thread_id
-        .with_value(|id| workspace_changes(app, id));
-    let latest = Latest::new();
-    Effect::new(move || {
-        if revision.get() == 0 {
-            return;
-        }
-        let ticket = latest.next();
-        let reply = app.net.call(GitCommits {
-            thread_id: changes.thread_id.get_value(),
-            limit: COMMITS,
-        });
-        spawn_local(async move {
-            // Without a list the picker just offers no commits.
-            if let Ok(found) = reply.await
-                && latest.is(ticket)
-            {
-                commits.set(found);
+fn models(diff: Diff) -> Files {
+    let models = diff.files.into_iter().map(FileModel::new);
+    models.map(Arc::new).collect()
+}
+
+/// Puts an answer on the page, as the user left it.
+fn show(changes: Changes, shown: Shown, files: Load<Files>, same: bool) {
+    let left = LEFT.with_borrow(|left| {
+        let key = (changes.thread_id.get_value(), shown.scope.clone());
+        left.get(&key).cloned().unwrap_or_default()
+    });
+    changes.asking.set(false);
+    changes.shown.set(Some(shown));
+    if !same {
+        changes.folds.set(left.folds);
+        changes.grown.set(BTreeMap::new());
+        changes.selected.set(None);
+        changes.notes.cancel();
+    }
+    changes.files.set(files);
+    if !same && left.scroll > 0 {
+        once_there(1, move || {
+            if let Some(Some(root)) = changes.lazy.root.try_get_untracked() {
+                root.set_scroll_top(left.scroll);
             }
+            true
         });
-    });
-    let base = Memo::new(move |_| {
-        let thread = changes.thread_id.with_value(|id| app.shell.thread(id))?;
-        let project = app.shell.project(&thread.project_id);
-        let default = project.and_then(|project| project.default_branch);
-        thread.workspace.base_branch.or(default)
-    });
-    let options = Signal::derive(move || {
-        let now = app.clock.now.get();
-        let base = base.get();
-        turns.with(|turns| {
-            commits.with(|commits| options(base.as_deref(), turns, commits, |at| ago(now, at)))
-        })
-    });
-    let split = app.prefs.memo(|p| p.diff_layout == DiffLayout::Split);
-    let entries = move || {
-        let (split, spaces, wrap) = app.prefs.with_untracked(|p| {
-            let split = p.diff_layout == DiffLayout::Split;
-            (split, p.diff_ignore_whitespace, p.wrap_code)
-        });
-        vec![
-            MenuEntry::item("Hide changes in spaces", move || {
-                app.prefs
-                    .update(|p| p.diff_ignore_whitespace = !p.diff_ignore_whitespace);
-            })
-            .checked(spaces)
-            .into(),
-            MenuEntry::item("Wrap long lines", move || {
-                app.prefs.update(|p| p.wrap_code = !p.wrap_code);
-            })
-            .checked(wrap || split)
-            // Two columns have no room to scroll sideways.
-            .disabled(split)
-            .into(),
-            MenuEntry::Separator,
-            MenuEntry::item("Close all files", move || changes.fold_all(false)).into(),
-            MenuEntry::item("Open all files", move || changes.fold_all(true)).into(),
-            MenuEntry::Separator,
-            MenuEntry::item("Refresh", move || {
-                changes.again.update(|times| *times += 1);
-            })
-            .icon(Icon::RefreshCw)
-            .into(),
-        ]
+    }
+}
+
+/// The place of the changes while they load.
+#[component]
+fn Waiting(changes: Changes) -> impl IntoView {
+    let widths = ["72%", "54%", "88%", "63%", "40%"];
+    let file = move || {
+        let lines = widths.map(|width| view! { <Skeleton width height="0.625rem"/> });
+        view! { <div class="diff-skeleton"><Skeleton height="2rem"/>{lines.collect_view()}</div> }
     };
     view! {
-        <div class="panel-bar">
-            <Select
-                label="Which changes" options quiet=true
-                value=Signal::derive(move || changes.choice.with(value))
-                on_change=move |picked: String| {
-                    if let Some(choice) = parse(&picked) {
-                        changes.choice.set(choice);
-                    }
-                }
-            />
-            <span class="panel-bar-end">
-                <button
-                    type="button" class="button button-quiet" aria-pressed=move || split.get().to_string()
-                    on:click=move |_| app.prefs.update(|p| {
-                        p.diff_layout = match p.diff_layout {
-                            DiffLayout::Unified => DiffLayout::Split,
-                            DiffLayout::Split => DiffLayout::Unified,
-                        };
-                    })
-                >"Side by side"</button>
-                <MenuButton label="View options" entries><Glyph icon=Icon::Ellipsis/></MenuButton>
-            </span>
+        <div class="diff-waiting" role="status">
+            <span class="unseen">{move || changes.choice.with(loading)}</span>
+            {(0..3).map(|_| file()).collect_view()}
         </div>
     }
 }
 
 #[component]
-fn FileList(changes: Changes) -> impl IntoView {
-    // A new diff of the same scope must update the files, not mount them all again.
+fn Loaded(changes: Changes) -> impl IntoView {
+    // A new answer to the same question must update the files, not mount them all again.
     let ready = Memo::new(move |_| changes.files.with(|files| matches!(files, Load::Ready(_))));
-    move || {
-        if ready.get() {
-            view! { <Ready changes/> }.into_any()
-        } else {
-            view! { <NotReady changes/> }.into_any()
-        }
-    }
-}
-
-#[component]
-fn NotReady(changes: Changes) -> impl IntoView {
     let problem = Memo::new(move |_| {
         changes.files.with(|files| match files {
             Load::Failed(error) => Some(error.message.clone()),
             _ => None,
         })
     });
-    move || match problem.get() {
-        Some(message) => view! {
-            <div class="empty">
+    move || match (ready.get(), problem.get()) {
+        (true, _) => view! { <Ready changes/> }.into_any(),
+        (false, Some(message)) => view! {
+            <div class="panel-note" role="alert">
                 <p class="panel-failure">{message}</p>
-                <Button on:click=move |_| changes.again.update(|n| *n += 1)>"Try again"</Button>
+                <Button size=Size::Xs on:click=move |_| changes.refresh()>"Try again"</Button>
             </div>
         }
         .into_any(),
-        None => view! {
-            <div class="empty" aria-busy="true"><p>"Loading changes…"</p></div>
-        }
-        .into_any(),
+        (false, None) => view! { <Waiting changes/> }.into_any(),
     }
 }
 
-/// The summary, the list of files, and every file.
+/// Every file, and their tree on the right.
 #[component]
 fn Ready(changes: Changes) -> impl IntoView {
-    let files = move || {
-        changes.files.with(|files| match files {
-            Load::Ready(files) => files.clone(),
-            _ => Files::new(),
-        })
-    };
-    let files = Memo::new_with_compare(
-        move |_| files(),
-        |old, new| {
-            let prints = |files: Option<&Files>| -> Option<Vec<u64>> {
-                files.map(|files| files.iter().map(|file| file.print).collect())
-            };
-            prints(old) != prints(new)
-        },
-    );
-    let total = Memo::new(move |_| {
-        files.with(|files| {
-            let add = |sum: (u32, u32), file: &Arc<FileModel>| {
-                (sum.0 + file.additions, sum.1 + file.deletions)
-            };
-            let (additions, deletions) = files.iter().fold((0, 0), add);
-            (files.len(), additions, deletions)
-        })
-    });
-    let seen =
-        move || files.with(|files| files.iter().filter(|file| changes.is_viewed(file)).count());
-    let listed = RwSignal::new(total.get_untracked().0 > 1);
+    let row = NodeRef::<html::Div>::new();
+    let listed = changes.listed;
+    let none = Memo::new(move |_| listed.with(Vec::is_empty));
+    let tree = changes.app.prefs.memo(|p| p.diff_tree_open);
+    let truncated = Memo::new(move |_| listed.with(|files| files.iter().any(|f| f.truncated)));
     let nothing = move || {
-        let spaces = changes
-            .shown
-            .with(|shown| shown.as_ref().is_some_and(|(_, spaces)| *spaces));
-        if spaces {
-            "No changes, or only changes in spaces."
-        } else {
-            "No changes here."
+        match changes.tests.get() {
+        0 => view! { <p class="panel-note">"No net changes in this selection."</p> }.into_any(),
+        hidden => view! {
+            <p class="panel-note">
+                {format!("{} hidden", count(hidden, "test file"))}
+                <InlineButton on:click=move |_| changes.toggle_tests()>"Show test files"</InlineButton>
+            </p>
         }
+        .into_any(),
+    }
     };
     view! {
-        <Show
-            when=move || { total.get().0 > 0 }
-            fallback=move || view! { <div class="empty"><p>{nothing}</p></div> }
-        >
-            <div class="changes-summary">
-                <button
-                    type="button" class="changes-summary-toggle"
-                    aria-expanded=move || listed.get().to_string()
-                    on:click=move |_| listed.update(|listed| *listed = !*listed)
-                >
-                    <Glyph icon=Signal::derive(move || {
-                        if listed.get() { Icon::ChevronDown } else { Icon::ChevronRight }
-                    })/>
-                    {move || count(total.get().0, "file")}
-                    {move || {
-                        let (_, additions, deletions) = total.get();
-                        view! { <Counts additions deletions/> }
-                    }}
-                </button>
-                <span class="changes-seen">
-                    {move || (seen() > 0).then(|| format!("{} of {} viewed", seen(), total.get().0))}
-                </span>
+        <Show when=move || truncated.get()>
+            <p class="panel-strip-note">
+                "This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes."
+            </p>
+        </Show>
+        <Show when=move || !none.get() fallback=nothing>
+            <div class="diff-row" node_ref=row>
+                <div class="diff-main">
+                    <Show when=move || changes.find.open.get()><FindInFiles changes/></Show>
+                    <div
+                        class="diff-files" node_ref=changes.lazy.root tabindex="-1"
+                        on:scroll=move |_| {
+                            if let Some(root) = changes.lazy.root.get_untracked() {
+                                changes.remember(|left| left.scroll = root.scroll_top());
+                            }
+                        }
+                    >
+                        <For each=move || listed.get() key=|file| (file.path.clone(), file.print) let:file>
+                            <File changes file/>
+                        </For>
+                    </div>
+                </div>
+                <Show when=move || tree.get()><FileTree changes row/></Show>
             </div>
-            <Show when=move || listed.get()>
-                <ul class="file-list">
-                    <For each=move || files.get() key=|file| (file.path.clone(), file.print) let:file>
-                        <file::ListRow changes file/>
-                    </For>
-                </ul>
-            </Show>
-            <For each=move || files.get() key=|file| (file.path.clone(), file.print) let:file>
-                <File changes file/>
-            </For>
         </Show>
     }
 }
 
-/// `+12 -3`, without the side that is zero.
+/// Finds text in all files. Those with the match gone to open by themselves.
+#[component]
+fn FindInFiles(changes: Changes) -> impl IntoView {
+    let find = changes.find;
+    let found = Memo::new(move |_| {
+        let files: Files = changes.listed.with(|files| {
+            changes.grown.with(|grown| {
+                let current = |file: &Arc<FileModel>| {
+                    let known = grown
+                        .get(&file.path)
+                        .filter(|known| known.print == file.print);
+                    known.unwrap_or(file).clone()
+                };
+                files.iter().map(current).collect()
+            })
+        });
+        find.needle.with(|needle| hits(&files, needle))
+    });
+    // Typing goes to the first match.
+    Effect::new(move |before: Option<()>| {
+        find.needle.track();
+        find.at.set(None);
+        find.now.set(None);
+        if before.is_some() {
+            found.with_untracked(|found| changes.step(found, true));
+        }
+    });
+    view! {
+        <FindBar
+            label="Find in changes" query=find.query asked=find.asked at=find.at
+            count=Signal::derive(move || found.with(Vec::len))
+            on_step=move |forward| found.with_untracked(|found| changes.step(found, forward))
+            on_close=move |()| find.close()
+        />
+    }
+}
+
+/// `+12 -3`, each short once it is large.
 #[component]
 pub fn Counts(additions: u32, deletions: u32) -> impl IntoView {
+    let label = format!("{additions} additions, {deletions} deletions");
     view! {
-        <span class="diff-counts">
-            {(additions > 0).then(|| view! { <span class="diff-counts-added">{format!("+{additions}")}</span> })}
-            {(deletions > 0).then(|| view! { <span class="diff-counts-removed">{format!("-{deletions}")}</span> })}
+        <span class="diff-counts" role="img" aria-label=label>
+            <span class="diff-counts-added">{format!("+{}", compact(additions.into()))}</span>
+            <span class="diff-counts-removed">{format!("-{}", compact(deletions.into()))}</span>
         </span>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::Gap;
+
+    #[test]
+    fn hidden_lines_are_asked_by_their_numbers() {
+        let gap = |from, end| Gap { from, end };
+        let middle = gap(10, Some(400));
+        assert_eq!(range(&middle, More::Down(100)), (10, 109));
+        assert_eq!(range(&middle, More::Up(100)), (300, 399));
+        assert_eq!(range(&middle, More::All), (10, 399));
+        // Less than a step is left.
+        let small = gap(10, Some(12));
+        assert_eq!(range(&small, More::Down(100)), (10, 11));
+        assert_eq!(range(&small, More::Up(100)), (10, 11));
+        // More than the server gives at once.
+        assert_eq!(range(&gap(5, Some(9_000)), More::All), (5, 2_004));
+        assert_eq!(range(&gap(1, Some(9_000)), More::All), (7_000, 8_999));
+        assert_eq!(range(&gap(7, None), More::Down(100)), (7, 106));
     }
 }

@@ -1,18 +1,17 @@
 //! One changed file: its header, and what shows when it has no lines.
 
-use super::body::Hunks;
+use super::body::{Hunks, Look};
 use super::model::FileModel;
 use super::{Changes, Counts};
-use crate::app::App;
-use crate::panel::Surface;
-use crate::panel::{Path, copy_path};
-use crate::ui::{Button, Choice, Glyph, Icon, MenuButton, MenuEntry, Question};
+use crate::panel::{Path, Surface, copy_path};
+use crate::ui::{Choice, Glyph, Icon, IconButton, InlineButton, Kind, MenuEntry, Question, Size};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::GitDiscard;
-use rustycrew_proto::{ChangeKind, GitStatus, ThreadId};
+use rustycrew_proto::{ChangeKind, GitStatus};
 use std::sync::Arc;
+use wasm_bindgen::JsCast;
 
-pub fn kind_name(kind: ChangeKind) -> &'static str {
+fn kind_name(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Added => "Added",
         ChangeKind::Modified => "Modified",
@@ -21,16 +20,16 @@ pub fn kind_name(kind: ChangeKind) -> &'static str {
     }
 }
 
-/// `A`, `M`, `D` or `R`, named for those who do not know the letters.
+/// What happened to a file.
 #[component]
-pub fn KindMark(kind: ChangeKind) -> impl IntoView {
-    let name = kind_name(kind);
-    let class = match kind {
-        ChangeKind::Added => "kind kind-added",
-        ChangeKind::Deleted => "kind kind-deleted",
-        ChangeKind::Modified | ChangeKind::Renamed => "kind",
+pub fn KindIcon(kind: ChangeKind) -> impl IntoView {
+    let (icon, class) = match kind {
+        ChangeKind::Added => (Icon::SquarePlus, "kind kind-added"),
+        ChangeKind::Deleted => (Icon::SquareMinus, "kind kind-deleted"),
+        ChangeKind::Modified => (Icon::SquareDot, "kind"),
+        ChangeKind::Renamed => (Icon::SquareArrowRight, "kind"),
     };
-    view! { <span class=class role="img" aria-label=name data-tip=name>{&name[..1]}</span> }
+    view! { <span class=class role="img" aria-label=kind_name(kind)><Glyph icon/></span> }
 }
 
 /// Why there are no lines to show, if that is so.
@@ -63,91 +62,86 @@ fn discard_warning(kind: ChangeKind) -> &'static str {
     }
 }
 
-/// A line of the list at the top.
-#[component]
-pub fn ListRow(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
-    let (additions, deletions) = (file.additions, file.deletions);
-    let viewed = {
-        let file = file.clone();
-        move || changes.is_viewed(&file)
-    };
-    let path = file.path.clone();
-    view! {
-        <li>
-            <button
-                type="button" class="file-row" class:viewed=viewed
-                on:click=move |_| changes.reveal(&path)
-            >
-                <KindMark kind=file.kind/>
-                <Path path=file.path.clone()/>
-                <Counts additions deletions/>
-            </button>
-        </li>
-    }
+/// Whether the file can be opened: it still exists, and this device may read it.
+fn can_open(changes: Changes, file: &FileModel) -> bool {
+    file.kind != ChangeKind::Deleted && untrack(|| changes.app.shell.full_access())
 }
 
 #[component]
 pub fn File(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
     let app = changes.app;
-    let open = {
-        let file = file.clone();
-        Memo::new(move |_| changes.is_open(&file))
-    };
-    let viewed = {
-        let file = file.clone();
-        Memo::new(move |_| changes.is_viewed(&file))
-    };
-    let toggle = {
-        let path = file.path.clone();
-        move |_| changes.fold(&path, !open.get_untracked())
-    };
-    let mark = {
-        let file = file.clone();
-        move |event| changes.mark(&file, event_target_checked(&event))
-    };
-    let entries = {
-        let file = file.clone();
-        move || menu(changes, &file)
-    };
-    let can_open = file.kind != ChangeKind::Deleted;
-    let body = {
-        let file = file.clone();
-        move || {
-            let file = file.clone();
-            open.get().then(|| body(changes, file))
+    let path = StoredValue::new(file.path.clone());
+    let open = Memo::new(move |_| path.with_value(|path| changes.is_open(path)));
+    let selected =
+        move || path.with_value(|path| changes.selected.with(|on| on.as_ref() == Some(path)));
+    let toggle = move || changes.fold(&path.get_value(), !open.get_untracked());
+    let on_head = move |event: web_sys::MouseEvent| {
+        let target = event
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let on_button = target.is_some_and(|t| t.closest("button").ok().flatten().is_some());
+        if !on_button {
+            toggle();
         }
     };
-    let (additions, deletions) = (file.additions, file.deletions);
+    let on_menu = {
+        let file = file.clone();
+        move |event: web_sys::MouseEvent| app.ui.context_menu(&event, menu(changes, &file))
+    };
+    let title = {
+        let file = file.clone();
+        move |_| {
+            if can_open(changes, &file) {
+                open_file(changes, &file);
+            } else {
+                toggle();
+            }
+        }
+    };
+    let (kind, additions, deletions) = (file.kind, file.additions, file.deletions);
+    let old_path = file.old_path.clone();
+    let truncated = file.truncated;
+    let fold_label = move || {
+        let verb = if open.get() { "Collapse" } else { "Expand" };
+        path.with_value(|path| format!("{verb} {path}"))
+    };
+    let body = move || {
+        let file = file.clone();
+        open.get().then(|| view! { <Body changes file/> })
+    };
     view! {
-        <section class="diff-file" data-path=file.path.clone() aria-label=file.path.clone()>
-            <header class="diff-file-head">
+        <section class="diff-file" class:selected=selected data-path=path.get_value()>
+            <header class="diff-file-head" on:click=on_head on:contextmenu=on_menu>
                 <button
-                    type="button" class="diff-file-toggle"
-                    aria-expanded=move || open.get().to_string()
-                    on:click=toggle
+                    type="button" class="diff-file-fold" aria-label=fold_label
+                    aria-expanded=move || open.get().to_string() on:click=move |_| toggle()
                 >
                     <Glyph icon=Signal::derive(move || {
                         if open.get() { Icon::ChevronDown } else { Icon::ChevronRight }
                     })/>
-                    <KindMark kind=file.kind/>
-                    <span class="diff-file-name">
-                        <Path path=file.path.clone()/>
-                        {file.old_path.clone().map(|old| view! {
-                            <small class="diff-file-old">"was "<span class="mono">{old}</span></small>
-                        })}
-                    </span>
-                    <Counts additions deletions/>
                 </button>
-                <label class="diff-file-viewed">
-                    <input type="checkbox" prop:checked=viewed on:change=mark/>
-                    "Viewed"
-                </label>
-                {(can_open && untrack(|| app.shell.full_access())).then(|| {
-                    let file = file.clone();
-                    let open = move |_| open_file(changes, &file);
-                    view! { <crate::ui::IconButton icon=Icon::File label="Open file" on:click=open/> }
+                <KindIcon kind/>
+                <button type="button" class="diff-file-title" on:click=title>
+                    {old_path.map(|old| view! {
+                        <Path path=old/>
+                        <Glyph icon=Icon::ArrowRight/>
+                    })}
+                    <Path path=path.get_value()/>
+                </button>
+                <span class="diff-file-copy">
+                    <IconButton
+                        icon=Icon::Copy label="Copy path" kind=Kind::GhostMuted size=Size::Micro
+                        on:click=move |_| crate::ui::copy(app, path.get_value(), "Path")
+                    />
+                </span>
+                {truncated.then(|| view! {
+                    <span
+                        class="diff-file-partial" role="img" tabindex="0"
+                        aria-label="Partial diff preview"
+                        data-tip="This file is too large to show in full. Counts include all changes."
+                    ><Glyph icon=Icon::Info/></span>
                 })}
-                <MenuButton label="File actions" entries><Glyph icon=Icon::Ellipsis/></MenuButton>
+                <Counts additions deletions/>
             </header>
             {body}
         </section>
@@ -159,73 +153,92 @@ fn open_file(changes: Changes, file: &FileModel) {
     crate::panel::open(changes.app, Surface::File { path, line });
 }
 
-fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
-    let mut entries = vec![copy_path(changes.app, &file.path)];
-    let may_discard = untrack(|| changes.uncommitted() && changes.app.shell.full_access());
-    if may_discard {
+/// The context menu of a changed file.
+pub fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
+    let app = changes.app;
+    let mut entries = Vec::new();
+    if can_open(changes, file) {
+        let file = file.clone();
+        entries.push(
+            MenuEntry::item("Open file", move || open_file(changes, &file))
+                .icon(Icon::File)
+                .into(),
+        );
+    }
+    entries.push(copy_path(app, &file.path));
+    let path = file.path.clone();
+    entries.push(
+        MenuEntry::item("Add to chat", move || {
+            let mention = crate::composer::text::mention(&path);
+            crate::composer::insert(app, &format!("{mention} "));
+        })
+        .icon(Icon::MessageSquarePlus)
+        .into(),
+    );
+    if untrack(|| changes.uncommitted() && app.shell.full_access()) {
         let file = file.clone();
         entries.push(MenuEntry::Separator);
         entries.push(
-            MenuEntry::item("Discard changes", move || {
-                let again = move |_| {
-                    let _ = changes.again.try_update(|times| *times += 1);
-                };
-                let id = changes.thread_id.get_value();
-                ask_discard(changes.app, id, file.path.clone(), file.kind, again);
-            })
-            .icon(Icon::Undo2)
-            .danger()
-            .into(),
+            MenuEntry::item("Discard changes", move || ask_discard(changes, &file))
+                .icon(Icon::Undo2)
+                .danger()
+                .into(),
         );
     }
     entries
 }
 
 /// Asks, then throws away what was not committed of one file.
-pub fn ask_discard(
-    app: App,
-    thread_id: ThreadId,
-    path: String,
-    kind: ChangeKind,
-    then: impl Fn(GitStatus) + Copy + Send + Sync + 'static,
-) {
+fn ask_discard(changes: Changes, file: &FileModel) {
+    let app = changes.app;
+    let path = file.path.clone();
     let question = Question::new(
         format!("Discard the changes of {path}?"),
-        discard_warning(kind),
+        discard_warning(file.kind),
     );
     let discard = move || {
         let call = GitDiscard {
-            thread_id: thread_id.clone(),
+            thread_id: changes.thread_id.get_value(),
             paths: vec![path.clone()],
         };
-        app.run_then(call, then);
+        app.run_then(call, move |_: GitStatus| changes.refresh());
     };
     app.ui
         .ask(question, vec![Choice::danger("Discard changes", discard)]);
 }
 
-fn body(changes: Changes, file: Arc<FileModel>) -> AnyView {
-    let app = changes.app;
+#[component]
+fn Body(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
     let spaces = changes
         .shown
-        .with_untracked(|shown| shown.as_ref().is_some_and(|(_, spaces)| *spaces));
+        .with_untracked(|shown| shown.as_ref().is_some_and(|shown| shown.spaces_hidden));
     if let Some(reason) = no_lines(&file, spaces) {
-        let can_open = file.kind != ChangeKind::Deleted
-            && (file.binary || file.truncated)
-            && untrack(|| app.shell.full_access());
+        let can_open = (file.binary || file.truncated) && can_open(changes, &file);
         return view! {
-            <div class="no-lines">
-                <p>{reason}</p>
+            <p class="no-lines">
+                {reason}
                 {can_open.then(|| view! {
-                    <Button on:click=move |_| open_file(changes, &file)>"Open file"</Button>
+                    " "
+                    <InlineButton on:click=move |_| open_file(changes, &file)>"Open file"</InlineButton>
                 })}
-            </div>
+            </p>
         }
         .into_any();
     }
     let truncated = file.truncated;
+    let shown = changes.model(file);
+    let look = Look {
+        lazy: changes.lazy,
+        notes: Some(changes.notes),
+        find: Some(changes.find),
+        on_more: changes.app.shell.full_access().then(|| {
+            Callback::new(move |(gap, more)| {
+                changes.show_more(&shown.get_untracked(), gap, more);
+            })
+        }),
+    };
     view! {
-        <Hunks file lazy=changes.lazy notes=Some(changes.notes)/>
+        <Hunks file=shown look/>
         {truncated.then(|| view! {
             <p class="no-lines">"The rest of this file's changes is too large to show here."</p>
         })}

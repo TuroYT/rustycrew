@@ -44,7 +44,7 @@ pub fn line(language: &str, text: &str) -> Vec<(Token, String)> {
 }
 
 /// Highlights the lines of a text in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Highlighter {
     grammar: Option<Grammar>,
     state: State,
@@ -75,7 +75,7 @@ impl Highlighter {
 }
 
 /// What a line leaves open for the next one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum State {
     Code,
     /// In a block comment, this many levels deep.
@@ -191,7 +191,7 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 struct Quote {
     open: &'static str,
     close: &'static str,
@@ -212,7 +212,7 @@ const DOUBLE: Quote = quote("\"", true, false);
 const SINGLE: Quote = quote("'", true, false);
 
 /// A language made of words, strings and comments.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 struct Words {
     line_comments: &'static [&'static str],
     block_comment: Option<(&'static str, &'static str)>,
@@ -232,7 +232,7 @@ struct Words {
 }
 
 /// What a family of languages does its own way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Flavour {
     Common,
     /// Lifetimes, raw strings and macros.
@@ -725,7 +725,7 @@ static TOML_QUOTES: [Quote; 4] = [
 ];
 static YAML_QUOTES: [Quote; 2] = [DOUBLE, quote("'", false, false)];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Grammar {
     Words(&'static Words),
     /// A string before a colon is a key.

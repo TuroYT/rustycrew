@@ -2,6 +2,7 @@
 //! thousands of lines costs as much as one of a few hundred.
 
 use crate::ui::unique;
+use leptos::children::ViewFn;
 use leptos::html;
 use leptos::prelude::*;
 use std::cell::RefCell;
@@ -10,8 +11,8 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{IntersectionObserver, IntersectionObserverEntry, IntersectionObserverInit};
 
-/// How far around the visible part blocks are kept.
-const MARGIN: &str = "900px 0px";
+/// How far around the visible part blocks are kept, in pixels.
+const MARGIN: f64 = 900.0;
 const ATTRIBUTE: &str = "data-block";
 
 #[derive(Clone, Copy)]
@@ -68,7 +69,7 @@ impl Lazy {
         });
         let options = IntersectionObserverInit::new();
         options.set_root(Some(&root));
-        options.set_root_margin(MARGIN);
+        options.set_root_margin(&format!("{MARGIN}px 0px"));
         let observer =
             IntersectionObserver::new_with_options(callback.as_ref().unchecked_ref(), &options)
                 .ok()?;
@@ -98,16 +99,30 @@ fn moved(blocks: &Blocks, entry: &IntersectionObserverEntry) {
     }
 }
 
+fn is_near(root: &web_sys::Element, node: &web_sys::Element) -> bool {
+    let (root, node) = (
+        root.get_bounding_client_rect(),
+        node.get_bounding_client_rect(),
+    );
+    node.bottom() > root.top() - MARGIN && node.top() < root.bottom() + MARGIN
+}
+
 /// Part of a long list, mounted while it is near the visible part of `lazy.root`.
 #[component]
 pub fn Block(
     lazy: Lazy,
     /// Height in pixels until it has been shown once.
+    #[prop(optional)]
     height: usize,
+    /// Shown away from the visible part instead of nothing. Its height must be the same.
+    #[prop(optional, into)]
+    far: Option<ViewFn>,
     children: ChildrenFn,
 ) -> impl IntoView {
     let node = NodeRef::<html::Div>::new();
     let id = StoredValue::new(unique().to_string());
+    let far = StoredValue::new(far);
+    let is_empty = far.with_value(Option::is_none);
     let state = State {
         near: RwSignal::new(false),
         height: RwSignal::new(height as f64),
@@ -116,6 +131,10 @@ pub fn Block(
         let (Some(node), Some(watch)) = (node.get(), lazy.watch()) else {
             return;
         };
+        // The observer answers a frame late, which would show an empty block.
+        if is_near(&watch.root, &node) {
+            state.near.set(true);
+        }
         watch.blocks.borrow_mut().insert(id.get_value(), state);
         watch.observer.observe(&node);
     });
@@ -131,9 +150,15 @@ pub fn Block(
     view! {
         <div
             node_ref=node data-block=id.get_value()
-            style:height=move || (!state.near.get()).then(|| format!("{}px", state.height.get()))
+            style:height=move || {
+                (is_empty && !state.near.get()).then(|| format!("{}px", state.height.get()))
+            }
         >
-            {move || state.near.get().then(|| children())}
+            {move || if state.near.get() {
+                Some(children())
+            } else {
+                far.with_value(|far| far.as_ref().map(ViewFn::run))
+            }}
         </div>
     }
 }

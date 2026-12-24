@@ -1,11 +1,10 @@
-//! Finding what two texts have in common: words inside a line, lines inside a file.
+//! The difference between two texts, line by line.
 
 use rustycrew_proto::{ChangeKind, DiffLine, FileDiff, Hunk, LineKind};
 use std::ops::Range;
 
 /// Largest table compared, in cells. Beyond it, everything between the common start and
 /// the common end counts as changed.
-const MAX_WORD_CELLS: usize = 40_000;
 const MAX_LINE_CELLS: usize = 4_000_000;
 /// Unchanged lines kept around a change.
 const CONTEXT: usize = 3;
@@ -61,73 +60,6 @@ fn middle<T: PartialEq>(a: &[T], b: &[T], max_cells: usize) -> Vec<(usize, usize
         }
     }
     pairs
-}
-
-/// Runs of letters and digits, runs of spaces, and single other characters.
-fn words(text: &str) -> Vec<Range<usize>> {
-    let class = |c: char| match c {
-        c if c.is_alphanumeric() || c == '_' => 0,
-        c if c.is_whitespace() => 1,
-        _ => 2,
-    };
-    let mut out: Vec<Range<usize>> = Vec::new();
-    let mut last = 2;
-    for (at, c) in text.char_indices() {
-        let end = at + c.len_utf8();
-        let class = class(c);
-        match out.last_mut() {
-            Some(word) if class == last && class != 2 => word.end = end,
-            _ => out.push(at..end),
-        }
-        last = class;
-    }
-    out
-}
-
-/// Which parts of a line were replaced, as byte ranges of the old and the new text. Both
-/// are empty when the lines have too little in common for that to help.
-pub fn changed_words(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-    let (old_words, new_words) = (words(old), words(new));
-    let texts = |line: &'_ str, words: &[Range<usize>]| -> Vec<String> {
-        words.iter().map(|w| line[w.clone()].to_owned()).collect()
-    };
-    let pairs = common(
-        &texts(old, &old_words),
-        &texts(new, &new_words),
-        MAX_WORD_CELLS,
-    );
-    let solid = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
-    let shared: usize = pairs
-        .iter()
-        .map(|(at, _)| solid(&old[old_words[*at].clone()]))
-        .sum();
-    if shared == 0 || shared * 3 < solid(old).max(solid(new)) {
-        return (Vec::new(), Vec::new());
-    }
-    let left = |words: &[Range<usize>], kept: Vec<usize>, line: &str| {
-        let changed = words
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| kept.binary_search(at).is_err())
-            .map(|(_, word)| word.clone());
-        join(changed, line)
-    };
-    (
-        left(&old_words, pairs.iter().map(|p| p.0).collect(), old),
-        left(&new_words, pairs.iter().map(|p| p.1).collect(), new),
-    )
-}
-
-/// Merges ranges that touch or that only have spaces between them.
-fn join(ranges: impl Iterator<Item = Range<usize>>, line: &str) -> Vec<Range<usize>> {
-    let mut out: Vec<Range<usize>> = Vec::new();
-    for range in ranges {
-        match out.last_mut() {
-            Some(last) if line[last.end..range.start].trim().is_empty() => last.end = range.end,
-            _ => out.push(range),
-        }
-    }
-    out
 }
 
 /// The difference between two versions of a file, as git would show it.
@@ -203,58 +135,11 @@ fn hunks(lines: &[DiffLine]) -> Vec<Hunk> {
 mod tests {
     use super::*;
 
-    fn marked<'a>(text: &'a str, ranges: &[Range<usize>]) -> Vec<&'a str> {
-        ranges.iter().map(|r| &text[r.clone()]).collect()
-    }
-
     #[test]
-    fn only_the_replaced_words_are_marked() {
-        let (old, new) = (
-            "let token = bearer(headers)?;",
-            "let token = cookie(headers)?;",
-        );
-        let (a, b) = changed_words(old, new);
-        assert_eq!(marked(old, &a), ["bearer"]);
-        assert_eq!(marked(new, &b), ["cookie"]);
-    }
-
-    #[test]
-    fn insertions_mark_one_side_and_neighbours_join() {
-        let (old, new) = ("call(a)", "call(a, b, c)");
-        let (a, b) = changed_words(old, new);
-        assert!(a.is_empty());
-        assert_eq!(marked(new, &b), [", b, c"]);
-    }
-
-    #[test]
-    fn accents_and_emoji_stay_whole() {
-        let (old, new) = ("un été 🦀 chaud", "un hiver 🐍 chaud");
-        let (a, b) = changed_words(old, new);
-        assert_eq!(marked(old, &a), ["été 🦀"]);
-        assert_eq!(marked(new, &b), ["hiver 🐍"]);
-    }
-
-    #[test]
-    fn unrelated_equal_and_empty_lines_have_no_marks() {
-        for (old, new) in [
-            ("fn main() {", "// nothing here at all"),
-            ("", ""),
-            ("", "x"),
-            ("same", "same"),
-            ("   ", "\t"),
-        ] {
-            assert_eq!(changed_words(old, new), (vec![], vec![]), "{old:?} {new:?}");
-        }
-    }
-
-    #[test]
-    fn very_long_lines_fall_back_to_their_common_ends() {
-        let middle = |word: &str| format!("start {}end", format!("{word} ").repeat(400));
-        let (old, new) = (middle("a"), middle("b"));
-        // Only the ends match, which is too little to be worth marking.
-        assert_eq!(changed_words(&old, &new), (vec![], vec![]));
+    fn large_texts_only_share_their_ends() {
         assert!(common(&[1, 2, 3], &[9, 2, 8], 4).is_empty());
         assert_eq!(common(&[1, 2, 3], &[9, 2, 8], 16), [(1, 1)]);
+        assert_eq!(common(&[1, 2, 3], &[1, 9, 3], 0), [(0, 0), (2, 2)]);
     }
 
     #[test]

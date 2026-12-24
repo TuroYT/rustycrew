@@ -33,19 +33,28 @@ pub fn language(path: &str) -> String {
     extension.to_lowercase()
 }
 
+/// Part of a line to stress: a match of the search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// In bytes.
+    pub range: Range<usize>,
+    /// The match the search is at.
+    pub now: bool,
+}
+
 /// Splits highlighted runs further where a mark starts or ends.
-fn runs(tokens: Runs, marks: &[Range<usize>]) -> Vec<(Token, bool, String)> {
+fn runs(tokens: Runs, marks: &[Mark]) -> Vec<(Token, Option<bool>, String)> {
     let mut out = Vec::with_capacity(tokens.len() + marks.len());
     let mut at = 0;
     for (token, text) in tokens {
         let mut rest = text.as_str();
         while !rest.is_empty() {
-            let inside = marks.iter().find(|mark| mark.contains(&at));
+            let inside = marks.iter().find(|mark| mark.range.contains(&at));
             let edge = match inside {
-                Some(mark) => mark.end,
+                Some(mark) => mark.range.end,
                 None => marks
                     .iter()
-                    .map(|mark| mark.start)
+                    .map(|mark| mark.range.start)
                     .find(|start| *start > at)
                     .unwrap_or(usize::MAX),
             };
@@ -53,7 +62,7 @@ fn runs(tokens: Runs, marks: &[Range<usize>]) -> Vec<(Token, bool, String)> {
                 .split_at_checked(edge - at)
                 .filter(|(head, _)| !head.is_empty())
                 .unwrap_or((rest, ""));
-            out.push((token, inside.is_some(), head.to_owned()));
+            out.push((token, inside.map(|mark| mark.now), head.to_owned()));
             at += head.len();
             rest = tail;
         }
@@ -88,21 +97,32 @@ pub fn colour_hunk(language: &str, lines: &[DiffLine]) -> Vec<Runs> {
     lines.iter().map(colour_line).collect()
 }
 
-/// A line whose colours are known. `marks` are byte ranges to stress.
-pub fn code(colours: Runs, text: &str, marks: &[Range<usize>]) -> impl IntoView + use<> {
+/// A line whose colours are known, cut when it is very long.
+pub fn code(colours: Runs, text: &str, marks: &[Mark]) -> impl IntoView + use<> {
     let hidden = cut(text, MAX_SHOWN).1;
-    let runs = runs(colours, marks)
-        .into_iter()
-        .map(|(token, marked, text)| match (token.class(), marked) {
-            ("", false) => text.into_any(),
-            (class, false) => view! { <span class=class>{text}</span> }.into_any(),
-            (class, true) => view! { <span class=format!("{class} word")>{text}</span> }.into_any(),
-        })
-        .collect_view();
+    let runs = spans(colours, marks);
     let more = (hidden > 0).then(|| {
         view! { <span class="cut">{format!(" … {hidden} more characters")}</span> }
     });
     view! { <code>{runs}{more}</code> }
+}
+
+/// Like [`code`], never cut.
+pub fn whole_line(colours: Runs, marks: &[Mark]) -> impl IntoView + use<> {
+    view! { <code>{spans(colours, marks)}</code> }
+}
+
+fn spans(colours: Runs, marks: &[Mark]) -> impl IntoView + use<> {
+    runs(colours, marks)
+        .into_iter()
+        .map(|(token, marked, text)| match (token.class(), marked) {
+            ("", None) => text.into_any(),
+            (class, None) => view! { <span class=class>{text}</span> }.into_any(),
+            (class, Some(now)) => {
+                view! { <mark class=class class:now=now>{text}</mark> }.into_any()
+            }
+        })
+        .collect_view()
 }
 
 /// The comment for some lines of a diff, or of a file when all are context.
@@ -183,6 +203,14 @@ mod tests {
         assert!(colour_hunk("rs", &[]).is_empty());
     }
 
+    fn marks(ranges: &[Range<usize>]) -> Vec<Mark> {
+        let mark = |range: &Range<usize>| Mark {
+            range: range.clone(),
+            now: false,
+        };
+        ranges.iter().map(mark).collect()
+    }
+
     #[test]
     #[allow(clippy::single_range_in_vec_init)] // One marked range, not its numbers.
     fn marks_split_runs_without_losing_text() {
@@ -191,12 +219,12 @@ mod tests {
             (Token::Plain, " été = 1".into()),
         ];
         // From the middle of the first run to the end of `été`.
-        let split = runs(tokens, &[1..9]);
+        let split = runs(tokens, &marks(&[1..9]));
         let expected = [
-            (Token::Keyword, false, "l".to_owned()),
-            (Token::Keyword, true, "et".to_owned()),
-            (Token::Plain, true, " été".to_owned()),
-            (Token::Plain, false, " = 1".to_owned()),
+            (Token::Keyword, None, "l".to_owned()),
+            (Token::Keyword, Some(false), "et".to_owned()),
+            (Token::Plain, Some(false), " été".to_owned()),
+            (Token::Plain, None, " = 1".to_owned()),
         ];
         assert_eq!(split, expected);
     }
@@ -204,7 +232,7 @@ mod tests {
     #[test]
     #[allow(clippy::single_range_in_vec_init)]
     fn odd_marks_never_lose_text() {
-        for marks in [
+        for ranges in [
             vec![],
             vec![0..100],
             vec![2..2],
@@ -216,8 +244,11 @@ mod tests {
                 (Token::Plain, "aéb".to_owned()),
                 (Token::Plain, "c".to_owned()),
             ];
-            let joined: String = runs(tokens, &marks).into_iter().map(|run| run.2).collect();
-            assert_eq!(joined, "aébc", "{marks:?}");
+            let joined: String = runs(tokens, &marks(&ranges))
+                .into_iter()
+                .map(|run| run.2)
+                .collect();
+            assert_eq!(joined, "aébc", "{ranges:?}");
         }
     }
 
