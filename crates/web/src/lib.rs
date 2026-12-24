@@ -30,6 +30,7 @@ pub mod thread;
 pub mod thread_actions;
 pub mod ui;
 mod usage;
+mod welcome;
 
 /// Takes over the page.
 pub fn mount() {

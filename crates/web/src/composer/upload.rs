@@ -23,6 +23,8 @@ pub struct Job {
 pub struct Rules {
     pub images: bool,
     pub agent: String,
+    /// Make large images smaller first.
+    pub shrink: bool,
 }
 
 /// Starts uploading files. Returns why some were refused, in words to show.
@@ -41,7 +43,7 @@ pub fn add(draft: &Draft, picked: Vec<File>, rules: &Rules) -> Vec<Rejection> {
         ) {
             Ok(()) => {
                 taken += 1;
-                start(draft, file, name);
+                start(draft, file, name, rules.shrink);
             }
             Err(why) => refused.push(why),
         }
@@ -57,7 +59,7 @@ pub fn text_file(name: &str, text: &str) -> Option<File> {
     File::new_with_str_sequence_and_options(&parts, name, &options).ok()
 }
 
-fn start(draft: &Draft, file: File, name: String) {
+fn start(draft: &Draft, file: File, name: String, shrink: bool) {
     let id = crate::ui::unique();
     let mime = file.type_();
     let preview = files::is_image(&mime)
@@ -67,16 +69,34 @@ fn start(draft: &Draft, file: File, name: String) {
         id,
         name,
         size: file.size() as u64,
-        mime,
+        mime: mime.clone(),
         preview,
         state: FileState::Uploading { sent: 0 },
     };
     draft.files.update(|files| files.push(entry));
-    draft
-        .jobs()
-        .borrow_mut()
-        .insert(id, Job { file, xhr: None });
-    launch(draft, id);
+    draft.jobs().borrow_mut().insert(
+        id,
+        Job {
+            file: file.clone(),
+            xhr: None,
+        },
+    );
+    if !(shrink && super::shrink::can_shrink(&mime)) {
+        launch(draft, id);
+        return;
+    }
+    let draft = draft.clone();
+    leptos::task::spawn_local(async move {
+        let file = super::shrink::shrink(file).await;
+        let size = file.size() as u64;
+        // It may have been removed meanwhile.
+        match draft.jobs().borrow_mut().get_mut(&id) {
+            Some(job) => job.file = file,
+            None => return,
+        }
+        change(&draft, id, |entry| entry.size = size);
+        launch(&draft, id);
+    });
 }
 
 /// Sends a file again after it failed.

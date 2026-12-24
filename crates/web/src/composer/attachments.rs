@@ -2,12 +2,12 @@
 
 use super::files::{FileEntry, FileState, format_size, short_name};
 use crate::net::http::attachment_url;
-use crate::ui::{Glyph, Icon, IconButton};
+use crate::ui::{Dialog, Glyph, Icon, IconButton, Size};
 use leptos::prelude::*;
 use rustycrew_proto::ReviewComment;
 
-/// The files of the message: a thumbnail for each image and a chip for the others, with
-/// the progress of its upload and a way to try again or remove it.
+/// The files of the message: a tile for each image, then a line for each of the others,
+/// with the progress of the upload and a way to try again or remove it.
 #[component]
 pub fn Attachments(
     files: RwSignal<Vec<FileEntry>>,
@@ -36,8 +36,88 @@ fn source(file: &FileEntry) -> String {
     }
 }
 
+/// How far the upload is, from 0 to 100.
+fn share(sent: u64, size: u64) -> u64 {
+    (sent.min(size) * 100).checked_div(size).unwrap_or(0)
+}
+
 #[component]
 fn Attachment(
+    entry: Memo<Option<FileEntry>>,
+    on_retry: Callback<u64>,
+    on_remove: Callback<u64>,
+) -> impl IntoView {
+    let is_image =
+        Memo::new(move |_| entry.with(|entry| entry.as_ref().is_some_and(FileEntry::is_image)));
+    move || {
+        if is_image.get() {
+            view! { <Tile entry on_retry on_remove/> }.into_any()
+        } else {
+            view! { <Row entry on_retry on_remove/> }.into_any()
+        }
+    }
+}
+
+/// An image, small and square. Pressing it opens it whole.
+#[component]
+fn Tile(
+    entry: Memo<Option<FileEntry>>,
+    on_retry: Callback<u64>,
+    on_remove: Callback<u64>,
+) -> impl IntoView {
+    let source =
+        Memo::new(move |_| entry.with(|entry| entry.as_ref().map(source).unwrap_or_default()));
+    let zoomed = RwSignal::new(false);
+    move || {
+        let file = entry.get()?;
+        let id = file.id;
+        let name = file.name.clone();
+        let state = match &file.state {
+            FileState::Done(_) => ().into_any(),
+            FileState::Uploading { sent } => {
+                let share = share(*sent, file.size);
+                view! { <span class="tile-state" role="status">{format!("{share}%")}</span> }
+                    .into_any()
+            }
+            FileState::Failed(why) => view! {
+                <span class="tile-retry">
+                    <IconButton
+                        icon=Icon::RefreshCw label=format!("Retry upload for {name}. {why}")
+                        size=Size::Micro on:click=move |_| on_retry.run(id)
+                    />
+                </span>
+            }
+            .into_any(),
+        };
+        let zoomed_name = StoredValue::new(name.clone());
+        Some(view! {
+            <li class="tile" class:tile-failed=matches!(file.state, FileState::Failed(_))>
+                <button
+                    type="button" class="tile-open" aria-label=format!("Preview {name}")
+                    data-tip=name.clone() on:click=move |_| zoomed.set(true)
+                >
+                    <img src=source.get() alt=""/>
+                </button>
+                {state}
+                <button
+                    type="button" class="tile-remove" aria-label=format!("Remove {name}")
+                    on:click=move |_| on_remove.run(id)
+                >
+                    <Glyph icon=Icon::X/>
+                </button>
+                <Show when=move || zoomed.get()>
+                    <Dialog title=zoomed_name.get_value() size="large" on_close=move |()| zoomed.set(false)>
+                        <img class="zoomed-image" src=source.get_untracked() alt=zoomed_name.get_value()/>
+                    </Dialog>
+                </Show>
+            </li>
+        })
+    }
+}
+
+/// Any other file, on a line of its own.
+#[component]
+fn Row(
     entry: Memo<Option<FileEntry>>,
     on_retry: Callback<u64>,
     on_remove: Callback<u64>,
@@ -46,63 +126,41 @@ fn Attachment(
         let file = entry.get()?;
         let id = file.id;
         let name = file.name.clone();
-        let size = format_size(file.size);
         let state = match &file.state {
             FileState::Uploading { sent } => {
-                let share = ((*sent).min(file.size) * 100)
-                    .checked_div(file.size)
-                    .unwrap_or(0);
-                view! {
-                    <span class="attachment-state" role="status">{format!("Uploading, {share}%")}</span>
-                    <span class="attachment-bar" aria-hidden="true">
-                        <span style:width=format!("{share}%")></span>
-                    </span>
-                }
-                .into_any()
+                let share = share(*sent, file.size);
+                view! { <span class="file-state" role="status">{format!("{share}%")}</span> }
+                    .into_any()
             }
-            FileState::Failed(message) => {
-                let message = message.clone();
-                view! {
-                    <span class="attachment-state attachment-failed" role="alert" data-tip=message.clone()>
-                        "Not uploaded"
-                    </span>
-                    <button type="button" class="attachment-retry" on:click=move |_| on_retry.run(id)>
-                        "Try again"
-                    </button>
-                }
-                .into_any()
-            }
-            FileState::Done(_) => {
-                view! { <span class="attachment-state">{size.clone()}</span> }.into_any()
-            }
-        };
-        let label = format!("Remove {name}");
-        let body = if file.is_image() {
-            let alt = format!("Image {name}");
-            view! { <img class="attachment-thumb" src=source(&file) alt=alt/> }.into_any()
-        } else {
-            view! { <span class="attachment-icon"><Glyph icon=Icon::File/></span> }.into_any()
-        };
-        let named = view! {
-            <span class="attachment-name" dir="auto" data-tip=name.clone()>{short_name(&name, 28)}</span>
-        };
-        let content = view! {
-            {body}
-            <span class="attachment-text">{named}{state}</span>
-        };
-        let finished = file
-            .attachment()
-            .map(|attachment| attachment_url(&attachment.id));
-        Some(view! {
-            <li class="attachment" class:attachment-image=file.is_image()>
-                {match finished {
-                    Some(url) => view! {
-                        <a class="attachment-open" href=url target="_blank" rel="noopener">{content}</a>
-                    }.into_any(),
-                    None => view! { <span class="attachment-open">{content}</span> }.into_any(),
-                }}
+            FileState::Failed(why) => view! {
+                <span class="file-state file-failed" role="alert" data-tip=why.clone()>"Not uploaded"</span>
                 <IconButton
-                    icon=Icon::X label=label
+                    icon=Icon::RefreshCw label=format!("Retry upload for {name}") size=Size::Xs
+                    on:click=move |_| on_retry.run(id)
+                />
+            }
+            .into_any(),
+            FileState::Done(_) => {
+                view! { <span class="file-state">{format_size(file.size)}</span> }.into_any()
+            }
+        };
+        let shown = view! {
+            <span class="file-name" dir="auto" data-tip=name.clone()>{short_name(&name, 36)}</span>
+        };
+        let name_view = match file.attachment() {
+            Some(attachment) => view! {
+                <a href=attachment_url(&attachment.id) target="_blank" rel="noopener">{shown}</a>
+            }
+            .into_any(),
+            None => shown.into_any(),
+        };
+        Some(view! {
+            <li class="file-row">
+                <Glyph icon=Icon::File/>
+                {name_view}
+                {state}
+                <IconButton
+                    icon=Icon::X label=format!("Remove {name}") size=Size::Xs
                     on:click=move |_| on_remove.run(id)
                 />
             </li>
@@ -131,24 +189,21 @@ pub fn ReviewChips(
     let none = move || comments.with(Vec::is_empty);
     let numbered = move || comments.get().into_iter().enumerate().collect::<Vec<_>>();
     view! {
-        <ul class="attachments" aria-label="Review comments" hidden=none>
+        <ul class="attachments review-chips" aria-label="Review comments" hidden=none>
             <For each=numbered key=|(at, comment)| (*at, comment.path.clone(), comment.start_line, comment.text.clone()) let:item>
                 {
                     let (at, comment) = item;
-                    let tip = format!("{}\n\n{}", comment.text, comment.excerpt);
                     let label = format!("Remove the comment on {}", place(&comment));
                     view! {
-                        <li class="attachment attachment-comment">
-                            <span class="attachment-open" data-tip=tip>
-                                <span class="attachment-icon"><Glyph icon=Icon::MessageSquare/></span>
-                                <span class="attachment-text">
-                                    <span class="attachment-name mono">{place(&comment)}</span>
-                                    <span class="attachment-state" dir="auto">
-                                        {super::files::short_name(comment.text.lines().next().unwrap_or_default(), 40)}
-                                    </span>
-                                </span>
+                        <li class="review-chip" data-tip=format!("{}\n\n{}", comment.text, comment.excerpt)>
+                            <Glyph icon=Icon::MessageSquare/>
+                            <span class="review-place">{place(&comment)}</span>
+                            <span class="review-text" dir="auto">
+                                {comment.text.lines().next().unwrap_or_default().to_owned()}
                             </span>
-                            <IconButton icon=Icon::X label=label on:click=move |_| on_remove.run(at)/>
+                            <IconButton
+                                icon=Icon::X label size=Size::Micro on:click=move |_| on_remove.run(at)
+                            />
                         </li>
                     }
                 }
@@ -169,6 +224,13 @@ mod tests {
             excerpt: String::new(),
             text: String::new(),
         }
+    }
+
+    #[test]
+    fn the_share_sent_never_passes_the_whole() {
+        assert_eq!(share(0, 0), 0);
+        assert_eq!(share(1, 3), 33);
+        assert_eq!(share(9, 3), 100);
     }
 
     #[test]

@@ -1,9 +1,7 @@
-//! Whether the message can go, and what to tell about the keys.
+//! Whether the message can go, and why not.
 
 use super::blocker::Link;
-use crate::prefs::SendKey;
 use rustycrew_proto::MAX_MESSAGE_CHARS;
-use rustycrew_proto::rpc::Delivery;
 
 /// Everything that decides whether Send works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,11 +10,11 @@ pub struct State {
     pub blocked: bool,
     /// The call for a message is on its way.
     pub sending: bool,
-    /// Nothing to send: no text, no finished file, no comment.
+    /// Nothing to send: no text, no file, no comment. A file on its way counts: the message
+    /// then waits for it.
     pub empty: bool,
     /// Characters past the limit.
     pub over: usize,
-    pub uploading: usize,
     pub failed: usize,
     pub link: Link,
 }
@@ -54,10 +52,6 @@ pub fn gate(state: State, link_note: Option<&str>) -> Gate {
             group_digits(MAX_MESSAGE_CHARS),
         )));
     }
-    if state.uploading > 0 {
-        let files = plural(state.uploading, "file is", "files are");
-        return no(Some(format!("{files} still uploading. Send when done.")));
-    }
     if state.failed > 0 {
         let files = plural(state.failed, "file did", "files did");
         return no(Some(format!(
@@ -89,56 +83,6 @@ pub fn group_digits(number: usize) -> String {
     out
 }
 
-/// The counter, shown from 80% of the limit on so that it does not nag.
-pub fn count_label(chars: usize) -> Option<String> {
-    (chars * 5 >= MAX_MESSAGE_CHARS * 4).then(|| {
-        format!(
-            "{} / {}",
-            group_digits(chars),
-            group_digits(MAX_MESSAGE_CHARS)
-        )
-    })
-}
-
-/// The keys as written on screen.
-fn keys(send_key: SendKey, mac: bool) -> (String, String, String) {
-    let primary = if mac { "Cmd" } else { "Ctrl" };
-    match send_key {
-        SendKey::Enter => (
-            "Enter".into(),
-            format!("{primary}+Enter"),
-            "Shift+Enter".into(),
-        ),
-        SendKey::ModEnter => (
-            format!("{primary}+Enter"),
-            format!("{primary}+Shift+Enter"),
-            "Enter".into(),
-        ),
-    }
-}
-
-/// One line about the keys, for under the field.
-pub fn hint(
-    send_key: SendKey,
-    mac: bool,
-    running: bool,
-    can_steer: bool,
-    preferred: Delivery,
-) -> String {
-    let (usual, other, newline) = keys(send_key, mac);
-    if !running {
-        return format!("{usual} sends, {newline} adds a line");
-    }
-    if !can_steer {
-        return format!("{usual} sends after this turn, {newline} adds a line");
-    }
-    let (first, second) = match preferred {
-        Delivery::Queue => ("after this turn", "right now"),
-        Delivery::Steer => ("right now", "after this turn"),
-    };
-    format!("{usual} sends {first}, {other} sends {second}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,7 +93,6 @@ mod tests {
             sending: false,
             empty: false,
             over: 0,
-            uploading: 0,
             failed: 0,
             link: Link::Up,
         }
@@ -198,7 +141,7 @@ mod tests {
         let over = gate(
             State {
                 over: 1,
-                uploading: 2,
+                failed: 1,
                 ..ready()
             },
             None,
@@ -207,29 +150,6 @@ mod tests {
             over.why
                 .unwrap()
                 .starts_with("The message is 1 character over")
-        );
-        let uploading = gate(
-            State {
-                uploading: 1,
-                failed: 1,
-                ..ready()
-            },
-            None,
-        );
-        assert_eq!(
-            uploading.why.unwrap(),
-            "1 file is still uploading. Send when done."
-        );
-        let uploading = gate(
-            State {
-                uploading: 3,
-                ..ready()
-            },
-            None,
-        );
-        assert_eq!(
-            uploading.why.unwrap(),
-            "3 files are still uploading. Send when done."
         );
         let failed = gate(
             State {
@@ -253,16 +173,6 @@ mod tests {
             failed.why.unwrap(),
             "2 files did not upload. Try again, or remove it."
         );
-    }
-
-    #[test]
-    fn a_file_still_uploading_explains_itself_even_with_no_text() {
-        let state = State {
-            empty: true,
-            uploading: 1,
-            ..ready()
-        };
-        assert!(gate(state, None).why.is_some());
     }
 
     #[test]
@@ -294,46 +204,5 @@ mod tests {
         ] {
             assert_eq!(group_digits(number), text);
         }
-    }
-
-    #[test]
-    fn the_counter_appears_at_eighty_percent_exactly() {
-        let at = MAX_MESSAGE_CHARS * 4 / 5;
-        assert_eq!(count_label(at - 1), None);
-        assert_eq!(count_label(at).unwrap(), "96,000 / 120,000");
-        assert_eq!(
-            count_label(MAX_MESSAGE_CHARS + 1).unwrap(),
-            "120,001 / 120,000"
-        );
-        assert_eq!(count_label(0), None);
-    }
-
-    #[test]
-    fn the_hint_follows_the_keys_and_the_turn() {
-        let said = |key, running, steer, preferred| hint(key, false, running, steer, preferred);
-        assert_eq!(
-            said(SendKey::Enter, false, true, Delivery::Queue),
-            "Enter sends, Shift+Enter adds a line"
-        );
-        assert_eq!(
-            said(SendKey::ModEnter, false, true, Delivery::Queue),
-            "Ctrl+Enter sends, Enter adds a line"
-        );
-        assert_eq!(
-            said(SendKey::Enter, true, true, Delivery::Queue),
-            "Enter sends after this turn, Ctrl+Enter sends right now"
-        );
-        assert_eq!(
-            said(SendKey::Enter, true, true, Delivery::Steer),
-            "Enter sends right now, Ctrl+Enter sends after this turn"
-        );
-        assert_eq!(
-            said(SendKey::Enter, true, false, Delivery::Steer),
-            "Enter sends after this turn, Shift+Enter adds a line"
-        );
-        assert_eq!(
-            hint(SendKey::ModEnter, true, true, true, Delivery::Queue),
-            "Cmd+Enter sends after this turn, Cmd+Shift+Enter sends right now"
-        );
     }
 }

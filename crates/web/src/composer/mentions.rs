@@ -1,18 +1,21 @@
-//! Suggestions while typing `@file` or `/command`. Styles: `styles/composer.css`.
+//! What `@`, `/`, `$` and `#` offer while typing, in a drawer on top of the composer.
+//! Styles: `styles/composer.css`.
 
 use super::input::AppCommand;
+use super::text::Trigger;
 use crate::app::App;
 use crate::fuzzy;
+use crate::ui::{Badge, BadgeKind, Glyph, Icon, PrMark};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::FilesSearch;
-use rustycrew_proto::{AgentInfo, ProjectId, ThreadId};
+use rustycrew_proto::rpc::Rpc;
+use rustycrew_proto::{AgentInfo, Driver, PrState, PrSummary, Skill, SkillSource};
 
-/// Files shown at most.
-const FILES_SHOWN: u32 = 30;
+/// Files and pull requests shown at most.
+pub const FOUND_SHOWN: u32 = 30;
 /// Typing is searched once it pauses this long.
 const PAUSE_MS: u32 = 120;
-/// Commands shown at most, for an agent with a long list.
+/// Commands and skills shown at most, for an agent with a long list.
 const COMMANDS_SHOWN: usize = 60;
 
 /// What choosing a line does.
@@ -20,24 +23,50 @@ const COMMANDS_SHOWN: usize = 60;
 pub enum Pick {
     /// Mention this path.
     File(String),
-    /// Put this command of the agent at the start of the message.
-    Agent(String),
+    /// Mention this skill.
+    Skill(String),
+    /// Write this instead of what was typed: a command of the agent, or a pull request.
+    Text(String),
     /// Run this command of the app now.
     App(AppCommand),
+}
+
+/// What stands before a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Icon(Icon),
+    Pr(PrState),
 }
 
 /// One line of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub pick: Pick,
+    pub face: Face,
     pub name: String,
     /// Indices of the characters of `name` that matched the query.
     pub name_marks: Vec<usize>,
     pub detail: String,
     pub detail_marks: Vec<usize>,
-    pub group: String,
+    /// Where a skill comes from.
+    pub badge: Option<(Icon, String)>,
     /// Why the line cannot be chosen.
     pub off: Option<String>,
+}
+
+impl Entry {
+    fn new(pick: Pick, face: Face, name: String, detail: String) -> Self {
+        Self {
+            pick,
+            face,
+            name,
+            name_marks: Vec::new(),
+            detail,
+            detail_marks: Vec::new(),
+            badge: None,
+            off: None,
+        }
+    }
 }
 
 /// A file path as a file name and the folder it is in, with the matches in each.
@@ -54,97 +83,175 @@ pub fn file_entry(path: &str, query: &str) -> Entry {
         .map(|at| at - dir_chars)
         .collect();
     let detail_marks = marks.into_iter().filter(|at| *at < dir_chars).collect();
+    let icon = if path.ends_with('/') {
+        Icon::Folder
+    } else {
+        Icon::File
+    };
     Entry {
-        pick: Pick::File(path.to_owned()),
-        name: name.to_owned(),
         name_marks,
-        detail: dir.to_owned(),
         detail_marks,
-        group: String::new(),
-        off: None,
+        ..Entry::new(
+            Pick::File(path.to_owned()),
+            Face::Icon(icon),
+            name.to_owned(),
+            dir.to_owned(),
+        )
     }
 }
 
-/// `src/ui/` and `button.rs` for `src/ui/button.rs`. The folder keeps its last slash.
+/// `src/ui/` and `button.rs` for `src/ui/button.rs`. The folder keeps its last slash, and
+/// one that is mentioned itself is named by its last part.
 pub fn split_path(path: &str) -> (&str, &str) {
-    match path.rfind('/') {
+    let body = path.strip_suffix('/').unwrap_or(path);
+    match body.rfind('/') {
         Some(at) => path.split_at(at + 1),
         None => ("", path),
     }
 }
 
-/// The commands that match what was typed after the slash. The app's own come first.
+/// The commands that match what was typed after the slash: those of the app, those of the
+/// agent, then the skills.
 pub fn slash_entries(
     query: &str,
     agent: Option<&AgentInfo>,
+    skills: &[Skill],
     in_thread: bool,
-    can_plan: bool,
+    first: bool,
 ) -> Vec<Entry> {
     let mut all: Vec<Entry> = Vec::new();
+    let can_plan = agent.is_some_and(|agent| agent.capabilities.plan);
     for (name, detail) in AppCommand::ALL {
         let command = match name {
             "new" if in_thread => AppCommand::New,
             "fork" if in_thread => AppCommand::Fork,
             "plan" => AppCommand::Plan,
             "model" => AppCommand::Model(None),
+            "usage-limits" => AppCommand::UsageLimits,
             _ => continue,
         };
-        let off = (name == "plan" && !can_plan).then(|| {
+        let icon = match command {
+            AppCommand::New => Icon::SquarePen,
+            AppCommand::Fork => Icon::GitFork,
+            AppCommand::Plan => Icon::ListTodo,
+            AppCommand::Model(_) => Icon::Bot,
+            AppCommand::UsageLimits => Icon::Gauge,
+        };
+        let off = (command == AppCommand::Plan && !can_plan).then(|| {
             let who = agent.map_or("This agent", |agent| agent.name.as_str());
             format!("{who} has no plan mode")
         });
         all.push(Entry {
-            pick: Pick::App(command),
-            name: format!("/{name}"),
-            name_marks: Vec::new(),
-            detail: detail.to_owned(),
-            detail_marks: Vec::new(),
-            group: "RustyCrew".into(),
             off,
+            ..Entry::new(
+                Pick::App(command),
+                Face::Icon(icon),
+                format!("/{name}"),
+                detail.to_owned(),
+            )
         });
     }
-    if let Some(agent) = agent {
-        for command in &agent.commands {
-            // The app answers these itself.
-            if AppCommand::ALL
-                .iter()
-                .any(|(name, _)| *name == command.name)
-            {
-                continue;
-            }
-            let hint = if command.argument_hint.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", command.argument_hint)
-            };
-            all.push(Entry {
-                pick: Pick::Agent(command.name.clone()),
-                name: format!("/{}{hint}", command.name),
-                name_marks: Vec::new(),
-                detail: command.description.clone(),
-                detail_marks: Vec::new(),
-                group: agent.name.clone(),
-                off: None,
-            });
+    // An agent reads its commands at the start of a message only.
+    let commands = agent.filter(|_| first).map(|agent| &agent.commands);
+    for command in commands.into_iter().flatten() {
+        // The app answers these itself, and skills have their own lines.
+        let known = AppCommand::ALL
+            .iter()
+            .any(|(name, _)| *name == command.name)
+            || skills.iter().any(|skill| skill.name == command.name);
+        if known {
+            continue;
         }
+        let detail = [&command.description, &command.argument_hint]
+            .into_iter()
+            .find(|text| !text.trim().is_empty())
+            .map_or("Run provider command", String::as_str);
+        all.push(Entry::new(
+            Pick::Text(format!("/{}", command.name)),
+            Face::Icon(Icon::SquareTerminal),
+            format!("/{}", command.name),
+            detail.to_owned(),
+        ));
     }
+    all.extend(skills.iter().map(|skill| skill_entry(skill, agent, first)));
+    ranked(query, all)
+}
+
+/// The skills that match what was typed after the dollar.
+pub fn skill_entries(
+    query: &str,
+    skills: &[Skill],
+    agent: Option<&AgentInfo>,
+    first: bool,
+) -> Vec<Entry> {
+    let all = skills
+        .iter()
+        .map(|skill| {
+            let mut entry = skill_entry(skill, agent, first);
+            entry.name.clone_from(&skill.name);
+            if let Some((_, name)) = &mut entry.badge {
+                name.push_str(" Skill");
+            }
+            entry
+        })
+        .collect();
+    ranked(query, all)
+}
+
+fn skill_entry(skill: &Skill, agent: Option<&AgentInfo>, first: bool) -> Entry {
+    let (icon, source) = match skill.source {
+        SkillSource::App => (Icon::Blocks, "App"),
+        SkillSource::Project => (Icon::Folder, "Project"),
+        SkillSource::Personal => (Icon::UserRound, "Personal"),
+        SkillSource::System => (Icon::Settings, "System"),
+        SkillSource::Provider => (Icon::Package, "Provider"),
+    };
+    // Claude Code runs a skill as a command, which has to come first.
+    let as_command = first && agent.is_some_and(|agent| agent.driver == Driver::Claude);
+    let pick = if as_command {
+        Pick::Text(format!("/{}", skill.name))
+    } else {
+        Pick::Skill(skill.name.clone())
+    };
+    Entry {
+        badge: Some((icon, source.to_owned())),
+        ..Entry::new(
+            pick,
+            Face::Icon(Icon::Blocks),
+            format!("/skill:{}", skill.name),
+            skill.description.clone(),
+        )
+    }
+}
+
+/// Best matches first, with the letters that matched. Everything, in order, without a query.
+fn ranked(query: &str, all: Vec<Entry>) -> Vec<Entry> {
+    // The sign before the name is not what one types after it.
+    let bare = |entry: &Entry| {
+        let name = entry.name.as_str();
+        let name = name
+            .strip_prefix("/skill:")
+            .or_else(|| name.strip_prefix('/'))
+            .unwrap_or(name);
+        (
+            entry.name.chars().count() - name.chars().count(),
+            name.to_owned(),
+        )
+    };
     let mut found: Vec<Entry> = fuzzy::rank(query, all, |entry| {
-        format!("{} {}", entry.name.trim_start_matches('/'), entry.detail)
+        format!("{} {}", bare(entry).1, entry.detail)
     })
     .into_iter()
     .map(|(mut entry, found)| {
-        // Marks are over `name` without its slash, then a space, then the detail.
-        let name_len = entry.name.trim_start_matches('/').chars().count();
-        entry.name_marks = found
-            .chars
-            .iter()
-            .filter(|at| **at < name_len)
-            .map(|at| at + 1)
-            .collect();
-        entry.detail_marks = found
-            .chars
-            .iter()
-            .filter(|at| **at > name_len)
+        // Marks are over the bare name, then a space, then the detail.
+        let (sign, name) = bare(&entry);
+        let name_len = name.chars().count();
+        let (name_marks, rest): (Vec<usize>, Vec<usize>) =
+            found.chars.iter().partition(|at| **at < name_len);
+        entry.name_marks = name_marks.into_iter().map(|at| at + sign).collect();
+        entry.detail_marks = rest
+            .into_iter()
+            .filter(|at| *at > name_len)
             .map(|at| at - name_len - 1)
             .collect();
         entry
@@ -152,6 +259,16 @@ pub fn slash_entries(
     .collect();
     found.truncate(COMMANDS_SHOWN);
     found
+}
+
+/// A pull request. What is written is its number, which agents and GitHub both read.
+pub fn pr_entry(pr: &PrSummary) -> Entry {
+    Entry::new(
+        Pick::Text(format!("#{}", pr.number)),
+        Face::Pr(pr.state),
+        format!("#{}", pr.number),
+        pr.title.clone(),
+    )
 }
 
 /// The next line that can be chosen, going round. Stays where it is when none can.
@@ -171,17 +288,24 @@ pub fn first_enabled(enabled: &[bool]) -> usize {
     enabled.iter().position(|on| *on).unwrap_or(0)
 }
 
-/// Files of the project that match a query, fetched as the user types.
-#[derive(Clone, Copy)]
-pub struct Files {
-    pub found: RwSignal<Vec<String>>,
+/// Things looked up on the server as the user types.
+pub struct Lookup<T: Send + Sync + 'static> {
+    pub found: RwSignal<Vec<T>>,
     pub loading: RwSignal<bool>,
     pub failed: RwSignal<Option<String>>,
-    /// Number of the last search asked for. An older answer is dropped.
+    /// Number of the last call. An older answer is dropped.
     latest: StoredValue<u64>,
 }
 
-impl Files {
+// Derived, they would ask the same of what is looked up.
+impl<T: Send + Sync + 'static> Copy for Lookup<T> {}
+impl<T: Send + Sync + 'static> Clone for Lookup<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: Send + Sync + 'static> Lookup<T> {
     pub fn new() -> Self {
         Self {
             found: RwSignal::new(Vec::new()),
@@ -191,7 +315,7 @@ impl Files {
         }
     }
 
-    /// Forgets what was found and any search on its way.
+    /// Forgets what was found and any call on its way.
     pub fn clear(&self) {
         self.latest.update_value(|latest| *latest += 1);
         self.found.set(Vec::new());
@@ -199,101 +323,98 @@ impl Files {
         self.failed.set(None);
     }
 
-    /// Searches after a short pause, so that fast typing makes one call.
-    pub fn search(
-        &self,
-        app: App,
-        project_id: ProjectId,
-        thread_id: Option<ThreadId>,
-        query: String,
-    ) {
+    /// Asks, after a short pause when `paused` so that fast typing makes one call. What was
+    /// found before stays until the answer comes.
+    pub fn ask<R: Rpc<Output = Vec<T>> + 'static>(&self, app: App, call: R, paused: bool) {
         let this = *self;
         this.latest.update_value(|latest| *latest += 1);
         let mine = this.latest.get_value();
         this.loading.set(true);
         spawn_local(async move {
-            if !query.is_empty() {
+            if paused {
                 gloo_timers::future::TimeoutFuture::new(PAUSE_MS).await;
             }
             if this.latest.try_get_value() != Some(mine) {
                 return;
             }
-            let call = FilesSearch {
-                project_id,
-                thread_id,
-                query,
-                limit: FILES_SHOWN,
-            };
             let answer = app.net.call(call).await;
             if this.latest.try_get_value() != Some(mine) {
                 return;
             }
-            match answer {
-                Ok(paths) => {
-                    let _ = this.found.try_set(paths);
-                    let _ = this.failed.try_set(None);
-                }
-                Err(error) => {
-                    let _ = this.found.try_set(Vec::new());
-                    let _ = this.failed.try_set(Some(error.message));
-                }
-            }
+            let (found, failed) = match answer {
+                Ok(found) => (found, None),
+                Err(error) => (Vec::new(), Some(error.message)),
+            };
+            let _ = this.found.try_set(found);
+            let _ = this.failed.try_set(failed);
             let _ = this.loading.try_set(false);
         });
     }
 }
 
-impl Default for Files {
-    fn default() -> Self {
-        Self::new()
+/// The words of a list with nothing in it.
+pub fn nothing(trigger: Trigger, query: &str, loading: bool, failed: Option<&str>) -> String {
+    match (trigger, loading, failed) {
+        (Trigger::At, true, _) => "Searching workspace files...".into(),
+        (Trigger::Hash, true, _) => "Finding pull request...".into(),
+        (Trigger::Dollar, true, _) => "Searching workspace skills...".into(),
+        (Trigger::At, _, Some(why)) => format!("The files could not be searched: {why}"),
+        (Trigger::Hash, _, Some(why)) => format!("The pull requests could not be read: {why}"),
+        (Trigger::Dollar, _, Some(why)) => format!("The skills could not be read: {why}"),
+        (Trigger::At, ..) => "No matching files or folders.".into(),
+        (Trigger::Hash, ..) if query.is_empty() => {
+            "No pull requests found in this repository.".into()
+        }
+        (Trigger::Hash, ..) => format!("No pull request matches {query}."),
+        (Trigger::Dollar, ..) => "No skills found. Try / to browse provider commands.".into(),
+        (Trigger::Slash, ..) => "No matching command.".into(),
+    }
+}
+
+/// The names of the lists, for screen readers.
+pub fn title(trigger: Trigger) -> &'static str {
+    match trigger {
+        Trigger::At => "Files and folders",
+        Trigger::Hash => "Pull requests",
+        Trigger::Slash => "Commands",
+        Trigger::Dollar => "Skills",
     }
 }
 
 /// The list above the field. The field keeps the focus and handles the keys.
 #[component]
 pub fn Suggest(
-    /// Names the list for screen readers.
-    label: &'static str,
+    #[prop(into)] label: Signal<&'static str>,
     /// Used to build the ids the field points to.
     id: u64,
     #[prop(into)] entries: Signal<Vec<Entry>>,
     /// Shown instead of the lines when there are none.
     #[prop(into)]
     empty: Signal<String>,
-    #[prop(into)] loading: Signal<bool>,
     /// The line the keys are on.
     current: RwSignal<usize>,
     #[prop(into)] on_pick: Callback<usize>,
 ) -> impl IntoView {
     Effect::new(move || {
-        let selector = format!("#suggest-{id}-{}", current.get());
-        if let Ok(Some(line)) = document().query_selector(&selector) {
-            let options = web_sys::ScrollIntoViewOptions::new();
-            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
-            line.scroll_into_view_with_scroll_into_view_options(&options);
+        let line = format!("suggest-{id}-{}", current.get());
+        if let Some(line) = document().get_element_by_id(&line) {
+            crate::ui::scroll_to(&line);
         }
     });
     let rows = move || {
-        let mut group = String::new();
         entries
             .get()
             .into_iter()
             .enumerate()
             .map(|(at, entry)| {
-                let heading = (entry.group != group && !entry.group.is_empty())
-                    .then(|| entry.group.clone());
-                group.clone_from(&entry.group);
-                let disabled = entry.off.is_some();
-                let why = entry.off.clone();
+                let is_current = Memo::new(move |_| current.get() == at);
+                let is_off = entry.off.is_some();
                 view! {
-                    {heading.map(|name| view! { <div class="menu-heading" role="presentation">{name}</div> })}
                     <div
-                        class="menu-item suggest-item" role="option"
-                        id=format!("suggest-{id}-{at}")
-                        class:current=move || current.get() == at
-                        class:disabled=disabled
-                        aria-selected=move || if current.get() == at { "true" } else { "false" }
-                        aria-disabled=disabled.then_some("true")
+                        class="suggest-item" role="option" id=format!("suggest-{id}-{at}")
+                        class:current=is_current
+                        aria-selected=move || if is_current.get() { "true" } else { "false" }
+                        aria-disabled=is_off.then_some("true")
                         // The field must keep the focus.
                         on:mousedown=|event| event.prevent_default()
                         on:pointermove=move |_| {
@@ -303,23 +424,30 @@ pub fn Suggest(
                         }
                         on:click=move |_| on_pick.run(at)
                     >
-                        <span class="suggest-name mono" dir="ltr">{marked(&entry.name, &entry.name_marks)}</span>
+                        {match entry.face {
+                            Face::Icon(icon) => view! { <Glyph icon/> }.into_any(),
+                            Face::Pr(state) => view! { <PrMark state=Signal::stored(state)/> }.into_any(),
+                        }}
+                        <span class="suggest-name" dir="ltr">{marked(&entry.name, &entry.name_marks)}</span>
                         <span class="suggest-detail" dir="auto">
-                            {marked(&entry.detail, &entry.detail_marks)}
+                            {match entry.off {
+                                Some(why) => why.into_any(),
+                                None => marked(&entry.detail, &entry.detail_marks).into_any(),
+                            }}
                         </span>
-                        {why.map(|why| view! { <small class="suggest-why">{why}</small> })}
+                        {entry.badge.map(|(icon, name)| view! {
+                            <Badge kind=BadgeKind::Secondary small=true><Glyph icon/>{name}</Badge>
+                        })}
                     </div>
                 }
             })
             .collect_view()
     };
     view! {
-        <div class="composer-menu layer-flat" data-layer="suggest" role="listbox" aria-label=label id=format!("suggest-{id}")>
+        <div class="shelf-banner suggest" role="listbox" aria-label=label id=format!("suggest-{id}")>
             {rows}
             <Show when=move || entries.with(Vec::is_empty)>
-                <p class="picker-empty" role="status">
-                    {move || if loading.get() { "Searching".to_owned() } else { empty.get() }}
-                </p>
+                <p class="suggest-empty" role="status">{move || empty.get()}</p>
             </Show>
         </div>
     }
@@ -373,7 +501,8 @@ mod tests {
     fn paths_split_into_folder_and_name() {
         assert_eq!(split_path("src/ui/button.rs"), ("src/ui/", "button.rs"));
         assert_eq!(split_path("Cargo.toml"), ("", "Cargo.toml"));
-        assert_eq!(split_path("dir/"), ("dir/", ""));
+        assert_eq!(split_path("dir/"), ("", "dir/"));
+        assert_eq!(split_path("a/dir/"), ("a/", "dir/"));
         assert_eq!(split_path(""), ("", ""));
     }
 
@@ -398,13 +527,28 @@ mod tests {
         assert!(file_entry("a/b.rs", "").name_marks.is_empty());
     }
 
+    fn skill(name: &str, source: SkillSource) -> Skill {
+        Skill {
+            name: name.into(),
+            description: "What it does".into(),
+            source,
+            path: None,
+            agent: "a".into(),
+        }
+    }
+
     #[test]
-    fn the_apps_commands_come_first_and_the_agents_follow() {
+    fn commands_of_the_app_then_of_the_agent_then_skills() {
         let claude = agent(&[
             ("compact", "Free context", ""),
-            ("review", "Review", "<pr>"),
+            ("review", "", "<pr>"),
+            ("odd", " ", ""),
+            // The app answers this one, and the next one is a skill.
+            ("model", "Its own", ""),
+            ("tidy", "Its own", ""),
         ]);
-        let all = slash_entries("", Some(&claude), true, true);
+        let skills = [skill("tidy", SkillSource::Project)];
+        let all = slash_entries("", Some(&claude), &skills, true, true);
         assert_eq!(
             names(&all),
             [
@@ -413,38 +557,36 @@ mod tests {
                 "/plan",
                 "/model",
                 "/compact",
-                "/review <pr>"
+                "/review",
+                "/odd",
+                "/skill:tidy"
             ]
         );
-        assert_eq!(all[0].group, "RustyCrew");
-        assert_eq!(all[4].group, "Claude Code");
-    }
-
-    #[test]
-    fn the_start_screen_has_nothing_to_fork_or_leave() {
-        let all = slash_entries("", None, false, true);
-        assert_eq!(names(&all), ["/plan", "/model"]);
-    }
-
-    #[test]
-    fn a_command_the_app_answers_hides_the_agents_namesake() {
-        let claude = agent(&[("model", "Agent's own", ""), ("compact", "x", "")]);
-        let all = slash_entries("", Some(&claude), true, true);
+        assert_eq!(all[5].detail, "<pr>");
+        assert_eq!(all[6].detail, "Run provider command");
+        assert_eq!(all[7].badge, Some((Icon::Folder, "Project".into())));
+        // In the middle of a message an agent does not read its commands.
+        let later = slash_entries("", Some(&claude), &skills, true, false);
         assert_eq!(
-            names(&all).iter().filter(|name| **name == "/model").count(),
-            1
+            names(&later),
+            ["/new", "/fork", "/plan", "/model", "/skill:tidy"]
         );
-        assert!(names(&all).contains(&"/compact"));
+    }
+
+    #[test]
+    fn a_new_thread_has_nothing_to_fork_or_leave() {
+        let all = slash_entries("", None, &[], false, true);
+        assert_eq!(names(&all), ["/plan", "/model"]);
     }
 
     #[test]
     fn plan_is_explained_when_the_agent_has_none() {
         let claude = agent(&[]);
-        let all = slash_entries("pl", Some(&claude), true, false);
-        assert_eq!(all.len(), 1);
+        let all = slash_entries("pla", Some(&claude), &[], true, true);
         assert_eq!(all[0].off.as_deref(), Some("Claude Code has no plan mode"));
+        let nobody = slash_entries("pla", None, &[], true, true);
         assert!(
-            slash_entries("pl", None, true, false)[0]
+            nobody[0]
                 .off
                 .as_deref()
                 .is_some_and(|why| why.starts_with("This agent"))
@@ -452,36 +594,59 @@ mod tests {
     }
 
     #[test]
-    fn typing_narrows_the_commands_and_marks_the_letters() {
-        let claude = agent(&[("compact", "Free context", ""), ("review", "Review", "")]);
-        let found = slash_entries("com", Some(&claude), true, true);
-        // Scattered letters match too, but the real word comes first.
-        assert_eq!(names(&found)[0], "/compact");
-        // After the slash, so one more than in `compact`.
-        assert_eq!(found[0].name_marks, [1, 2, 3]);
-        assert!(slash_entries("zzzz", Some(&claude), true, true).is_empty());
+    fn a_skill_is_a_command_for_claude_and_a_mention_elsewhere() {
+        let skills = [skill("tidy", SkillSource::App)];
+        let mut someone = agent(&[]);
+        let pick = |agent: &AgentInfo, first| {
+            skill_entries("", &skills, Some(agent), first)[0]
+                .pick
+                .clone()
+        };
+        assert_eq!(pick(&someone, true), Pick::Text("/tidy".into()));
+        assert_eq!(pick(&someone, false), Pick::Skill("tidy".into()));
+        someone.driver = Driver::Codex;
+        assert_eq!(pick(&someone, true), Pick::Skill("tidy".into()));
+        let shown = &skill_entries("tid", &skills, Some(&someone), true)[0];
+        assert_eq!(
+            (shown.name.as_str(), &shown.name_marks[..]),
+            ("tidy", &[0, 1, 2][..])
+        );
+        assert_eq!(shown.badge, Some((Icon::Blocks, "App Skill".into())));
     }
 
     #[test]
-    fn a_match_in_the_description_marks_the_description() {
-        let claude = agent(&[("zap", "Frobnicate the cache", "")]);
-        let found = slash_entries("frob", Some(&claude), true, true);
-        assert_eq!(names(&found), ["/zap"]);
-        assert!(found[0].name_marks.is_empty());
-        assert_eq!(found[0].detail_marks, [0, 1, 2, 3]);
+    fn typing_narrows_the_commands_and_marks_the_letters() {
+        let claude = agent(&[("compact", "Free context", ""), ("zap", "Frobnicate", "")]);
+        let find = |query: &str| slash_entries(query, Some(&claude), &[], true, true);
+        // After the slash, so one more than in `compact`.
+        assert_eq!(names(&find("com"))[0], "/compact");
+        assert_eq!(find("com")[0].name_marks, [1, 2, 3]);
+        let other = find("frob");
+        assert_eq!(names(&other), ["/zap"]);
+        assert!(other[0].name_marks.is_empty());
+        assert_eq!(other[0].detail_marks, [0, 1, 2, 3]);
+        assert!(find("zzzz").is_empty());
+        // The prefix of a skill is no part of its name.
+        let skills = [skill("été", SkillSource::System)];
+        let found = slash_entries("ét", Some(&claude), &skills, true, true);
+        assert_eq!(found[0].name_marks, [7, 8]);
     }
 
     #[test]
     fn a_very_long_list_is_cut() {
-        let many: Vec<(String, String, String)> = (0..200)
-            .map(|n| (format!("skill-{n}"), String::new(), String::new()))
+        let many: Vec<Skill> = (0..200)
+            .map(|n| skill(&format!("skill-{n}"), SkillSource::App))
             .collect();
-        let many: Vec<(&str, &str, &str)> = many
-            .iter()
-            .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
-            .collect();
-        let found = slash_entries("", Some(&agent(&many)), true, true);
-        assert_eq!(found.len(), COMMANDS_SHOWN);
+        assert_eq!(skill_entries("", &many, None, true).len(), COMMANDS_SHOWN);
+    }
+
+    #[test]
+    fn an_empty_list_says_what_it_looked_for() {
+        let words = |query: &str, loading, failed| nothing(Trigger::Hash, query, loading, failed);
+        assert_eq!(words("", true, None), "Finding pull request...");
+        assert_eq!(words("12", false, None), "No pull request matches 12.");
+        assert!(words("", false, None).starts_with("No pull requests found"));
+        assert!(words("", false, Some("gh is missing.")).ends_with("gh is missing."));
     }
 
     #[test]

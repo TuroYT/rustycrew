@@ -4,32 +4,68 @@
 //! of the start screen. Both are the same editor over a different destination.
 
 pub mod attachments;
+mod banner;
 pub mod blocker;
+mod branches;
+pub mod config;
+pub mod desk;
+mod dock;
 pub mod draft;
 pub mod editor;
+mod effort;
+pub mod field;
 pub mod files;
 pub mod gate;
 pub mod input;
-pub mod mentions;
+mod intake;
+mod limits;
+mod mentions;
+mod menu;
 pub mod meter;
-pub mod pickers;
+mod models;
+mod permissions;
+mod question;
 pub mod recall;
+mod send;
+mod shelf;
+mod shrink;
+mod stash;
+pub mod strip;
 pub mod text;
 pub mod upload;
+
+pub use branches::FromRemote;
+pub use desk::After;
+pub use dock::{arrive_focused, remember_place};
 
 use crate::app::{App, use_app};
 use crate::router::Route;
 use crate::state::thread::ThreadState;
 use blocker::Facts;
+use desk::Answering;
 use draft::{Draft, EditEnd, Pending, SendState};
-use editor::Editor;
+use editor::{Editor, InThread, Wanted};
 use input::AppCommand;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{MessageSend, QueueEdit, ThreadFork, ThreadPatch, TurnInterrupt};
-use rustycrew_proto::{
-    Attachment, ItemBody, QueuedId, QueuedMessage, ReviewComment, RunConfig, ThreadId, TurnStatus,
+use question::{Asked, Quiz};
+use rustycrew_proto::rpc::{
+    MessageSend, QueueEdit, QueueResume, RequestRespond, ThreadFork, ThreadPatch, TurnInterrupt,
 };
+use rustycrew_proto::{
+    Attachment, ItemBody, QueuedId, QueuedMessage, Request, RequestAnswer, RequestBody, RequestId,
+    ReviewComment, RunConfig, Thread, ThreadId, Turn, TurnStatus,
+};
+use send::Stopper;
+use strip::ThreadStrip;
+use wasm_bindgen::JsCast;
+
+/// Gives the focus to the first element of the page that matches.
+fn focus_first(selector: &str) {
+    let found = document().query_selector(selector).ok().flatten();
+    let found = found.and_then(|found| found.dyn_into().ok());
+    crate::ui::refocus(found.as_ref());
+}
 
 /// A key that makes a retried `MessageSend` harmless.
 pub fn client_key() -> String {
@@ -87,10 +123,11 @@ pub fn dropping() -> ArcRwSignal<bool> {
 pub fn insert(app: App, text: &str) {
     let draft = match app.router.workspace.get_untracked() {
         Route::Thread(id) => Draft::of_thread(id.as_str()),
-        _ => match untrack(|| app.current_project()) {
-            Some(project) => Draft::of_new_thread(&project),
+        Route::New { project } => match crate::new_thread::project_of(app, project.as_ref()) {
+            Some(project) => Draft::of_new_thread(&project.id),
             None => return,
         },
+        _ => return,
     };
     draft.insert_text(text);
     app.commands.run("composer.focus");
@@ -122,17 +159,13 @@ pub(crate) fn tune(
             None
         }
         AppCommand::Model(None) => {
-            if !app.commands.run("composer.model") {
-                app.ui
-                    .toasts
-                    .info("Choose the model with the picker below.");
-            }
+            app.commands.run("composer.model");
             None
         }
         AppCommand::Model(Some(query)) => {
             let found = agent.as_ref().and_then(|agent| {
-                pickers::find_model(agent, &query)
-                    .map(|model| pickers::with_model(&current, agent, Some(model.id.clone())))
+                config::find_model(agent, &query)
+                    .map(|model| config::with_model(&current, agent, Some(model.id.clone())))
             });
             match found {
                 Some(next) => on_config.run(next),
@@ -147,6 +180,135 @@ pub(crate) fn tune(
     }
 }
 
+/// What the next turn of a thread uses. The server has the last word: when it changes, so
+/// does this.
+fn thread_config(
+    app: App,
+    id: ThreadId,
+    thread: Memo<Option<Thread>>,
+) -> (RwSignal<RunConfig>, Callback<RunConfig>) {
+    let config = RwSignal::new(thread.get_untracked().map_or_else(
+        || app.shell.settings.get_untracked().default_config,
+        |thread| thread.config,
+    ));
+    let sent = Memo::new(move |_| thread.with(|t| t.as_ref().map(|thread| thread.config.clone())));
+    Effect::new(move |_| {
+        if let Some(sent) = sent.get() {
+            config.set(sent);
+        }
+    });
+    let on_config = Callback::new(move |next: RunConfig| {
+        config.set(next.clone());
+        app.prefs
+            .update(|prefs| prefs.last_config = Some(next.clone()));
+        app.patch(
+            &id,
+            ThreadPatch {
+                config: Some(next),
+                ..ThreadPatch::default()
+            },
+        );
+    });
+    (config, on_config)
+}
+
+/// Moves the notes left on the diff into the draft, which keeps them across reloads.
+fn follow_review(app: App, id: ThreadId) {
+    Effect::new(move |_| {
+        let waiting = app.review.comments(&id);
+        if !waiting.is_empty() {
+            let draft = Draft::of_thread(id.as_str());
+            waiting
+                .iter()
+                .for_each(|comment| draft.add_comment(comment.clone()));
+            app.review.sent(&id, &waiting);
+        }
+    });
+}
+
+/// The message being changed can leave the queue: it was sent, or removed elsewhere.
+fn follow_queue(app: App, draft: &Draft, queue: ArcRwSignal<Vec<QueuedMessage>>) {
+    let draft = draft.clone();
+    Effect::new(move |_| {
+        let editing = draft
+            .editing
+            .with(|edit| edit.as_ref().map(|edit| edit.id.clone()));
+        let sending = draft.send.with(|state| *state == SendState::Sending);
+        let gone = editing
+            .is_some_and(|id| queue.with(|queue| queue.iter().all(|queued| queued.id != id)));
+        if gone && !sending && draft.outlive_edit() == Some(EditEnd::Kept) {
+            app.ui.toasts.info(
+                "That message left the queue before your change. Your version is still in the field.",
+            );
+        }
+    });
+}
+
+/// The oldest request that a message answers: a yes or no, or a plan. Questions have their
+/// own drawer and come first.
+fn wanted(requests: &[Request]) -> Option<(RequestId, Wanted)> {
+    requests.iter().find_map(|request| {
+        let wanted = match request.body {
+            RequestBody::Approval { .. } => Wanted::Approval,
+            RequestBody::Plan { .. } => Wanted::Plan,
+            RequestBody::Questions { .. } => return None,
+        };
+        Some((request.id.clone(), wanted))
+    })
+}
+
+fn asked(requests: &[Request]) -> Option<Asked> {
+    requests.iter().find_map(|request| match &request.body {
+        RequestBody::Questions { questions } if !questions.is_empty() => Some(Asked {
+            id: request.id.clone(),
+            questions: questions.clone(),
+        }),
+        _ => None,
+    })
+}
+
+/// The questions of the agent, answered from the composer.
+fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answering {
+    let quiz = Quiz::new(Memo::new(move |_| {
+        requests.with(|requests| asked(requests))
+    }));
+    let id = id.clone();
+    let respond = move |answer: RequestAnswer| {
+        let asked = quiz
+            .asked
+            .with_untracked(|asked| asked.as_ref().map(|asked| asked.id.clone()));
+        let Some(request_id) = asked.filter(|_| !quiz.busy.get_untracked()) else {
+            return;
+        };
+        quiz.busy.set(true);
+        let reply = app.net.call(RequestRespond {
+            thread_id: id.clone(),
+            request_id,
+            answer,
+        });
+        spawn_local(async move {
+            // Once answered, the request leaves the list and the drawer goes with it.
+            if let Err(error) = reply.await {
+                let _ = quiz.busy.try_set(false);
+                app.ui
+                    .toasts
+                    .error(format!("The answer was not sent: {}", error.message));
+            }
+        });
+    };
+    let dismiss = respond.clone();
+    Answering {
+        quiz,
+        can_answer: Signal::derive(move || app.shell.full_access() && app.net.is_live()),
+        on_answers: Callback::new(move |()| {
+            respond(RequestAnswer::Answers {
+                answers: quiz.all(),
+            });
+        }),
+        on_dismiss: Callback::new(move |()| dismiss(RequestAnswer::Deny { feedback: None })),
+    }
+}
+
 /// The message field of a thread. The root carries `data-keys="composer"`, which is how
 /// shortcuts know where the focus is.
 #[component]
@@ -158,47 +320,9 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
         let id = id.clone();
         move |_| app.shell.thread(&id)
     });
-
-    // What the next turn uses. The server has the last word: when it changes, so does this.
-    let config = RwSignal::new(thread.get_untracked().map_or_else(
-        || app.shell.settings.get_untracked().default_config,
-        |t| t.config,
-    ));
-    Effect::new(move |_| {
-        if let Some(thread) = thread.get() {
-            config.set(thread.config);
-        }
-    });
-    let on_config = Callback::new({
-        let id = id.clone();
-        move |next: RunConfig| {
-            config.set(next.clone());
-            app.prefs
-                .update(|prefs| prefs.last_config = Some(next.clone()));
-            app.patch(
-                &id,
-                ThreadPatch {
-                    config: Some(next),
-                    ..ThreadPatch::default()
-                },
-            );
-        }
-    });
-
-    // Notes left on the diff move into the draft, which keeps them across reloads.
-    Effect::new({
-        let id = id.clone();
-        move |_| {
-            let waiting = app.review.comments(&id);
-            if !waiting.is_empty() {
-                let draft = Draft::of_thread(id.as_str());
-                waiting
-                    .iter()
-                    .for_each(|comment| draft.add_comment(comment.clone()));
-                app.review.sent(&id, &waiting);
-            }
-        }
-    });
+    let (config, on_config) = thread_config(app, id.clone(), thread);
+    follow_review(app, id.clone());
+    follow_queue(app, &draft, state.queue.clone());
 
     let blocker = Memo::new(move |_| {
         let thread = thread.get();
@@ -217,43 +341,8 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
             })
         })
     });
-    let running = Memo::new(move |_| thread.get().is_some_and(|thread| thread.status.is_busy()));
-    let context = Signal::derive(move || thread.get().and_then(|thread| thread.context));
-    let project_id = Signal::derive(move || thread.get().map(|thread| thread.project_id));
-
-    // The message being changed can leave the queue: it was sent, or removed elsewhere.
-    Effect::new({
-        let (draft, queue) = (draft.clone(), state.queue.clone());
-        move |_| {
-            let editing = draft
-                .editing
-                .with(|edit| edit.as_ref().map(|edit| edit.id.clone()));
-            let sending = draft.send.with(|state| *state == SendState::Sending);
-            let gone = editing
-                .is_some_and(|id| queue.with(|queue| queue.iter().all(|queued| queued.id != id)));
-            if gone && !sending && draft.outlive_edit() == Some(EditEnd::Kept) {
-                app.ui.toasts.info(
-                    "That message left the queue before your change. Your version is still in the field.",
-                );
-            }
-        }
-    });
-
-    let rows = state.rows.clone();
-    let history = Callback::new(move |()| {
-        rows.with_untracked(|rows| {
-            rows.iter()
-                .filter_map(|row| match row.body.get_untracked() {
-                    ItemBody::User { text, .. } => Some(text),
-                    _ => None,
-                })
-                .collect()
-        })
-    });
-
-    let submit = Callback::new({
-        let id = id.clone();
-        move |pending: Pending| send(app, &id, pending)
+    let busy = Memo::new(move |_| {
+        thread.with(|thread| thread.as_ref().is_some_and(|t| t.status.is_busy()))
     });
     let stop = Callback::new({
         let id = id.clone();
@@ -263,7 +352,53 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
             });
         }
     });
+    let resume = Callback::new({
+        let id = id.clone();
+        move |()| {
+            app.run(QueueResume {
+                thread_id: id.clone(),
+            });
+        }
+    });
+    let requests = RwSignal::from(state.requests.clone());
+    let in_thread = InThread {
+        paused: Signal::derive(move || {
+            thread.with(|thread| thread.as_ref().is_some_and(|thread| thread.queue_paused))
+        }),
+        wanted: Signal::derive(move || {
+            requests.with(|requests| wanted(requests).map(|(_, wanted)| wanted))
+        }),
+        answering: answering(app, &id, requests),
+        stopper: Stopper::new(busy.into(), stop),
+        on_resume: resume,
+        context: Signal::derive(move || {
+            thread.with(|thread| thread.as_ref().and_then(|thread| thread.context.clone()))
+        }),
+    };
 
+    let rows = state.rows.clone();
+    let history = Callback::new(move |()| {
+        rows.with_untracked(|rows| {
+            let sent = rows
+                .iter()
+                .filter_map(|row| match row.body.get_untracked() {
+                    ItemBody::User { text, .. } => Some(text),
+                    _ => None,
+                });
+            sent.collect()
+        })
+    });
+    let submit = Callback::new({
+        let id = id.clone();
+        let declined = StoredValue::new(None::<(String, RequestId)>);
+        move |(pending, after): (Pending, After)| {
+            let open = requests.with_untracked(|requests| wanted(requests));
+            submit(app, &id, pending, open, declined);
+            if after == After::Next {
+                app.commands.run("thread.next");
+            }
+        }
+    });
     let turns = state.turns;
     let command = Callback::new({
         let id = id.clone();
@@ -273,36 +408,123 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
             };
             match command {
                 AppCommand::New => {
-                    let project = thread.get_untracked().map(|thread| thread.project_id);
+                    let project =
+                        thread.with_untracked(|t| t.as_ref().map(|t| t.project_id.clone()));
                     app.router.go(Route::New { project });
                 }
                 AppCommand::Fork => fork(app, &id, &turns),
-                AppCommand::Plan | AppCommand::Model(_) => {}
+                AppCommand::Plan | AppCommand::Model(_) | AppCommand::UsageLimits => {}
             }
         }
     });
+    let label = Signal::derive(move || {
+        let title = thread.with(|thread| thread.as_ref().map(|thread| thread.title.clone()));
+        title.map_or_else(|| "Message".to_owned(), |title| format!("Message {title}"))
+    });
+    let has_strip = Memo::new(move |_| {
+        app.prefs.with(|prefs| prefs.composer_context)
+            && thread.with(|thread| {
+                let project = thread
+                    .as_ref()
+                    .and_then(|t| app.shell.project(&t.project_id));
+                project.is_some_and(|project| project.is_git)
+            })
+    });
+    let read_only = Signal::derive(move || !app.shell.full_access());
+    dock::arrive();
+    arrive_focused(app);
 
     view! {
         <Editor
-            draft project_id thread_id=Some(id) config on_config
-            blocker running history context
-            on_submit=submit on_stop=stop on_command=command
-            send_label="Send"
+            draft project_id=Signal::derive(move || {
+                thread.with(|thread| thread.as_ref().map(|thread| thread.project_id.clone()))
+            })
+            thread_id=Some(id) config on_config blocker history
+            on_submit=submit on_command=command in_thread=Some(in_thread) label
+            strip=move || view! {
+                <Show when=move || has_strip.get()><ThreadStrip thread disabled=read_only/></Show>
+            }
         />
     }
 }
 
-/// Hands a frozen message to the server and follows it to the end, even if the thread is
-/// left meanwhile: the draft is found again by its thread.
-fn send(app: App, id: &ThreadId, pending: Pending) {
+/// Hands a frozen message to whoever waits for it: the queue it came from, the agent that
+/// asked for a yes, or the thread.
+fn submit(
+    app: App,
+    id: &ThreadId,
+    pending: Pending,
+    open: Option<(RequestId, Wanted)>,
+    declined: StoredValue<Option<(String, RequestId)>>,
+) {
     let draft = Draft::of_thread(id.as_str());
-    if let Some(queued) = draft
+    let editing = draft
         .editing
-        .with_untracked(|edit| edit.as_ref().map(|edit| edit.id.clone()))
-    {
+        .with_untracked(|edit| edit.as_ref().map(|edit| edit.id.clone()));
+    if let Some(queued) = editing {
         save_queued(app, id, draft, queued, pending);
         return;
     }
+    // A refusal whose answer was lost, and whose request is gone: it arrived.
+    let arrived = declined.with_value(|declined| {
+        declined.as_ref().is_some_and(|(key, request)| {
+            *key == pending.key && open.as_ref().is_none_or(|(open, _)| open != request)
+        })
+    });
+    if arrived {
+        draft.succeed(&pending);
+        return;
+    }
+    match open {
+        Some((request, wanted)) => {
+            declined.set_value(Some((pending.key.clone(), request.clone())));
+            decline(app, id, draft, request, wanted, pending);
+        }
+        None => send(app, id, draft, pending),
+    }
+}
+
+/// The refusal a message stands for. Files and notes cannot go with it: the message then
+/// follows as one of its own.
+fn refusal(wanted: Wanted, pending: &Pending) -> (RequestAnswer, bool) {
+    let message = &pending.message;
+    let text_only = message.attachments.is_empty() && message.comments.is_empty();
+    let text = message.text.trim().to_owned();
+    let answer = match wanted {
+        Wanted::Approval => RequestAnswer::Deny {
+            feedback: text_only.then_some(text),
+        },
+        Wanted::Plan => RequestAnswer::RejectPlan { feedback: text },
+    };
+    (answer, !text_only)
+}
+
+fn decline(
+    app: App,
+    id: &ThreadId,
+    draft: Draft,
+    request_id: RequestId,
+    wanted: Wanted,
+    pending: Pending,
+) {
+    let (answer, follows) = refusal(wanted, &pending);
+    let reply = app.net.call(RequestRespond {
+        thread_id: id.clone(),
+        request_id,
+        answer,
+    });
+    let id = id.clone();
+    spawn_local(async move {
+        match reply.await {
+            Ok(()) if follows => send(app, &id, draft, pending),
+            Ok(()) => draft.succeed(&pending),
+            Err(error) => draft.fail(&pending, &error),
+        }
+    });
+}
+
+/// Sends a message and follows it to the end, even if the thread is left meanwhile.
+fn send(app: App, id: &ThreadId, draft: Draft, pending: Pending) {
     let reply = app.net.call(MessageSend {
         thread_id: id.clone(),
         client_key: pending.key.clone(),
@@ -311,21 +533,20 @@ fn send(app: App, id: &ThreadId, pending: Pending) {
     });
     let id = id.clone();
     spawn_local(async move {
-        match reply.await {
-            Ok(()) => draft.succeed(&pending),
-            Err(error) => {
-                draft.fail(&pending, &error);
-                if !draft.is_shown() {
-                    let title = app.shell.thread_untracked(&id).map_or_else(
-                        || "a thread".to_owned(),
-                        |thread| format!("\"{}\"", thread.title),
-                    );
-                    app.ui.toasts.error(format!(
-                        "A message to {title} was not sent: {} It is kept in the thread.",
-                        error.message
-                    ));
-                }
-            }
+        let Err(error) = reply.await else {
+            draft.succeed(&pending);
+            return;
+        };
+        draft.fail(&pending, &error);
+        if !draft.is_shown() {
+            let title = app.shell.thread_untracked(&id).map_or_else(
+                || "a thread".to_owned(),
+                |thread| format!("\"{}\"", thread.title),
+            );
+            app.ui.toasts.error(format!(
+                "A message to {title} was not sent: {} It is kept in the thread.",
+                error.message
+            ));
         }
     });
 }
@@ -339,7 +560,7 @@ fn save_queued(app: App, id: &ThreadId, draft: Draft, queued: QueuedId, pending:
     });
     spawn_local(async move {
         match reply.await {
-            Ok(_) => {
+            Ok(()) => {
                 draft.succeed(&pending);
                 draft.stop_editing();
             }
@@ -349,7 +570,7 @@ fn save_queued(app: App, id: &ThreadId, draft: Draft, queued: QueuedId, pending:
 }
 
 /// A new thread with the conversation up to the last finished turn.
-fn fork(app: App, id: &ThreadId, turns: &leptos::prelude::ArcRwSignal<Vec<rustycrew_proto::Turn>>) {
+fn fork(app: App, id: &ThreadId, turns: &ArcRwSignal<Vec<Turn>>) {
     let last = turns.with_untracked(|turns| {
         turns
             .iter()
@@ -373,4 +594,55 @@ fn fork(app: App, id: &ThreadId, turns: &leptos::prelude::ArcRwSignal<Vec<rustyc
             app.router.go(Route::Thread(thread.id));
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustycrew_proto::MessageInput;
+    use rustycrew_proto::rpc::Delivery;
+
+    fn pending(text: &str, comments: Vec<ReviewComment>) -> Pending {
+        Pending {
+            key: "k".into(),
+            message: MessageInput {
+                text: text.into(),
+                attachments: Vec::new(),
+                comments,
+            },
+            delivery: Delivery::Queue,
+        }
+    }
+
+    #[test]
+    fn a_refusal_carries_the_message() {
+        let (answer, follows) = refusal(Wanted::Approval, &pending(" Not there. ", Vec::new()));
+        let said = Some("Not there.".to_owned());
+        assert_eq!(
+            (answer, follows),
+            (RequestAnswer::Deny { feedback: said }, false)
+        );
+        let (answer, follows) = refusal(Wanted::Plan, &pending("Smaller.", Vec::new()));
+        let feedback = "Smaller.".to_owned();
+        assert_eq!(
+            (answer, follows),
+            (RequestAnswer::RejectPlan { feedback }, false)
+        );
+    }
+
+    #[test]
+    fn what_a_refusal_cannot_carry_follows_as_a_message() {
+        let comment = ReviewComment {
+            path: "a.rs".into(),
+            start_line: 1,
+            end_line: 1,
+            excerpt: String::new(),
+            text: "Why?".into(),
+        };
+        let (answer, follows) = refusal(Wanted::Approval, &pending("See", vec![comment]));
+        assert_eq!(
+            (answer, follows),
+            (RequestAnswer::Deny { feedback: None }, true)
+        );
+    }
 }

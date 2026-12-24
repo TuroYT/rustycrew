@@ -16,6 +16,10 @@ pub struct Press {
     /// `keyCode`. Safari reports 229 for the Enter that ends a composition, after
     /// `isComposing` has already turned false.
     pub key_code: u32,
+    /// The key is held down and repeats.
+    pub repeat: bool,
+    /// It comes from a keyboard on the screen, which has no Shift+Enter.
+    pub on_screen: bool,
 }
 
 impl Press {
@@ -28,8 +32,20 @@ impl Press {
             shift: event.shift_key(),
             composing: event.is_composing(),
             key_code: event.key_code(),
+            repeat: event.repeat(),
+            // Such a key names no place on a keyboard.
+            on_screen: event.code().is_empty() && touch(),
         }
     }
+}
+
+/// Whether fingers are the main way to use this device.
+pub fn touch() -> bool {
+    leptos::prelude::window()
+        .match_media("(hover: none) and (pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|query| query.matches())
 }
 
 /// Which way of delivering a message a key asks for.
@@ -41,36 +57,30 @@ pub enum Which {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Send(Which),
-    /// The key is plain text for the field.
-    Type,
-}
-
-/// Reads an Enter key. `mac` says whether Cmd, not Ctrl, is the primary modifier.
+/// Which send an Enter key asks for in the field, if any. `mac` says whether Cmd, not Ctrl,
+/// is the primary modifier. The rest of the keys that send are commands of the catalog.
 ///
-/// - `SendKey::Enter`: Enter sends, Shift+Enter starts a line. Mod+Enter and Alt+Enter send
-///   the other way.
-/// - `SendKey::ModEnter`: Mod+Enter sends, Enter starts a line. Mod+Shift+Enter and
-///   Alt+Enter send the other way.
-pub fn classify(press: &Press, send_key: SendKey, mac: bool) -> Action {
-    if press.key != "Enter" || press.composing || press.key_code == 229 {
-        return Action::Type;
+/// - `SendKey::Enter`: Enter sends, Shift+Enter starts a line.
+/// - `SendKey::ModEnter`: Mod+Enter sends, Enter starts a line.
+/// - Alt+Enter sends the other way in both cases.
+pub fn send_of(press: &Press, send_key: SendKey, mac: bool) -> Option<Which> {
+    let is_enter = press.key == "Enter" && !press.composing && press.key_code != 229;
+    if !is_enter || press.repeat {
+        return None;
     }
-    let primary = if mac { press.meta } else { press.ctrl };
-    let stray = if mac { press.ctrl } else { press.meta };
-    if stray {
-        return Action::Type;
+    let (primary, stray) = if mac {
+        (press.meta, press.ctrl)
+    } else {
+        (press.ctrl, press.meta)
+    };
+    if stray || press.shift {
+        return None;
     }
-    match (send_key, primary, press.shift, press.alt) {
-        (SendKey::Enter, false, false, false) => Action::Send(Which::Usual),
-        (SendKey::Enter, true, false, false) => Action::Send(Which::Other),
-        (SendKey::Enter, false, false, true) => Action::Send(Which::Other),
-        (SendKey::ModEnter, true, false, false) => Action::Send(Which::Usual),
-        (SendKey::ModEnter, true, true, false) => Action::Send(Which::Other),
-        (SendKey::ModEnter, false, false, true) => Action::Send(Which::Other),
-        _ => Action::Type,
+    match (send_key, primary, press.alt) {
+        (SendKey::Enter, false, false) if !press.on_screen => Some(Which::Usual),
+        (SendKey::ModEnter, true, false) => Some(Which::Usual),
+        (_, false, true) => Some(Which::Other),
+        _ => None,
     }
 }
 
@@ -107,15 +117,18 @@ pub enum AppCommand {
     Plan,
     /// Pick a model. `/model name` picks it by name.
     Model(Option<String>),
+    /// How much of the plan of the agent is used.
+    UsageLimits,
 }
 
 impl AppCommand {
     /// The commands in the order the `/` menu lists them: name, what it does.
-    pub const ALL: [(&'static str, &'static str); 4] = [
+    pub const ALL: [(&'static str, &'static str); 5] = [
         ("new", "Start a new thread in this project"),
-        ("fork", "Continue the conversation so far in a new thread"),
-        ("plan", "Plan first, or not"),
-        ("model", "Choose the model"),
+        ("fork", "Fork from the last response"),
+        ("plan", "Plan mode for this message"),
+        ("model", "Switch response model for this thread"),
+        ("usage-limits", "Show what is left of your usage limits"),
     ];
 
     /// Reads a whole message. Anything else, `/new later` for instance, goes to the agent.
@@ -129,6 +142,7 @@ impl AppCommand {
             ("new", "") => Some(Self::New),
             ("fork", "") => Some(Self::Fork),
             ("plan", "") => Some(Self::Plan),
+            ("usage-limits", "") => Some(Self::UsageLimits),
             ("model", "") => Some(Self::Model(None)),
             ("model", argument) => Some(Self::Model(Some(argument.to_owned()))),
             _ => None,
@@ -136,9 +150,17 @@ impl AppCommand {
     }
 }
 
-/// Whether a message starts with a slash, which makes it a command for the agent.
+/// Whether a message is a command for the agent, such as `/compact` or `/review 12`. A path
+/// such as `/src/a.ts` is not one.
 pub fn is_command(text: &str) -> bool {
-    text.trim_start().starts_with('/')
+    let word = text.trim_start().split(char::is_whitespace).next();
+    word.and_then(|word| word.strip_prefix('/'))
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '-'))
+        })
 }
 
 #[cfg(test)]
@@ -157,88 +179,64 @@ mod tests {
 
     #[test]
     fn enter_sends_and_shift_enter_starts_a_line() {
-        let key = SendKey::Enter;
-        assert_eq!(
-            classify(&enter(false, false, false), key, false),
-            Action::Send(Which::Usual)
-        );
-        assert_eq!(
-            classify(&enter(false, true, false), key, false),
-            Action::Type
-        );
-        assert_eq!(
-            classify(&enter(true, false, false), key, false),
-            Action::Send(Which::Other)
-        );
-        assert_eq!(
-            classify(&enter(false, false, true), key, false),
-            Action::Send(Which::Other)
-        );
-        assert_eq!(
-            classify(&enter(true, true, false), key, false),
-            Action::Type
-        );
+        let sent = |ctrl, shift, alt| send_of(&enter(ctrl, shift, alt), SendKey::Enter, false);
+        assert_eq!(sent(false, false, false), Some(Which::Usual));
+        assert_eq!(sent(false, false, true), Some(Which::Other));
+        assert_eq!(sent(false, true, false), None);
+        // Commands of the catalog.
+        assert_eq!(sent(true, false, false), None);
+        assert_eq!(sent(true, true, false), None);
     }
 
     #[test]
     fn with_mod_enter_enter_starts_a_line() {
-        let key = SendKey::ModEnter;
-        assert_eq!(
-            classify(&enter(false, false, false), key, false),
-            Action::Type
-        );
-        assert_eq!(
-            classify(&enter(false, true, false), key, false),
-            Action::Type
-        );
-        assert_eq!(
-            classify(&enter(true, false, false), key, false),
-            Action::Send(Which::Usual)
-        );
-        assert_eq!(
-            classify(&enter(true, true, false), key, false),
-            Action::Send(Which::Other)
-        );
-        assert_eq!(
-            classify(&enter(false, false, true), key, false),
-            Action::Send(Which::Other)
-        );
+        let sent = |ctrl, shift, alt| send_of(&enter(ctrl, shift, alt), SendKey::ModEnter, false);
+        assert_eq!(sent(true, false, false), Some(Which::Usual));
+        assert_eq!(sent(false, false, true), Some(Which::Other));
+        assert_eq!(sent(false, false, false), None);
+        assert_eq!(sent(false, true, false), None);
+        assert_eq!(sent(true, true, false), None);
     }
 
     #[test]
     fn cmd_is_the_primary_key_on_a_mac_and_the_other_one_is_ignored() {
         let cmd = Press {
-            key: "Enter".into(),
             meta: true,
-            ..Press::default()
+            ..enter(false, false, false)
         };
-        assert_eq!(
-            classify(&cmd, SendKey::ModEnter, true),
-            Action::Send(Which::Usual)
-        );
-        assert_eq!(classify(&cmd, SendKey::ModEnter, false), Action::Type);
+        assert_eq!(send_of(&cmd, SendKey::ModEnter, true), Some(Which::Usual));
+        assert_eq!(send_of(&cmd, SendKey::ModEnter, false), None);
         let ctrl = enter(true, false, false);
-        assert_eq!(classify(&ctrl, SendKey::Enter, true), Action::Type);
+        assert_eq!(send_of(&ctrl, SendKey::Enter, true), None);
     }
 
     #[test]
-    fn a_composing_input_method_keeps_its_enter() {
+    fn some_enters_never_send() {
+        let plain = enter(false, false, false);
         let composing = Press {
             composing: true,
-            ..enter(false, false, false)
+            ..plain.clone()
         };
-        assert_eq!(classify(&composing, SendKey::Enter, false), Action::Type);
         // Safari: the Enter after a composition is already "not composing", with code 229.
         let safari = Press {
             key_code: 229,
-            ..enter(false, false, false)
+            ..plain.clone()
         };
-        assert_eq!(classify(&safari, SendKey::Enter, false), Action::Type);
+        let held = Press {
+            repeat: true,
+            ..plain.clone()
+        };
+        let on_screen = Press {
+            on_screen: true,
+            ..plain.clone()
+        };
         let other = Press {
             key: "a".into(),
-            ..Press::default()
+            ..plain
         };
-        assert_eq!(classify(&other, SendKey::Enter, false), Action::Type);
+        for press in [composing, safari, held, on_screen, other] {
+            assert_eq!(send_of(&press, SendKey::Enter, false), None, "{press:?}");
+        }
     }
 
     #[test]
@@ -265,6 +263,10 @@ mod tests {
         assert_eq!(AppCommand::parse("/new"), Some(AppCommand::New));
         assert_eq!(AppCommand::parse("  /fork \n"), Some(AppCommand::Fork));
         assert_eq!(AppCommand::parse("/plan"), Some(AppCommand::Plan));
+        assert_eq!(
+            AppCommand::parse("/usage-limits"),
+            Some(AppCommand::UsageLimits)
+        );
         assert_eq!(AppCommand::parse("/model"), Some(AppCommand::Model(None)));
         assert_eq!(
             AppCommand::parse("/model  claude opus "),

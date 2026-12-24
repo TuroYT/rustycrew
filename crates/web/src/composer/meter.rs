@@ -33,25 +33,25 @@ fn short(value: f64, unit: &str) -> String {
 
 /// The words for the tooltip and screen readers.
 pub fn describe(used: u64, window: Option<u64>) -> String {
-    match percent(used, window) {
-        Some(share) => {
-            let window = window.unwrap_or_default();
+    match (percent(used, window), window) {
+        (Some(share), Some(window)) => {
             let tail = if share >= NEARLY_FULL {
                 " The agent will soon summarise earlier messages to make room."
             } else {
                 ""
             };
             format!(
-                "Context: {share}% used, {} of {} tokens.{tail}",
+                "Context {share}% used: {} / {} tokens.{tail}",
                 compact(used),
                 compact(window)
             )
         }
-        None => format!("Context: {} tokens used.", compact(used)),
+        _ => format!("Context: {} tokens used.", compact(used)),
     }
 }
 
-/// A small ring and the share used. Absent until the agent has reported something.
+/// A small ring that fills with the share used. Absent until the agent has reported
+/// something.
 #[component]
 pub fn Meter(
     #[prop(into)] usage: Signal<Option<ContextUsage>>,
@@ -62,30 +62,21 @@ pub fn Meter(
     move || {
         let usage = usage.get().filter(|usage| usage.used > 0)?;
         let window = usage.window.or(fallback_window.get());
-        let share = percent(usage.used, window);
+        let share = percent(usage.used, window)?;
         let text = describe(usage.used, window);
-        let fill = f64::from(share.unwrap_or(0)) / 100.0;
-        let full = share.is_some_and(|share| share >= NEARLY_FULL);
+        let fill = f64::from(share) / 100.0;
+        let is_nearly_full = share >= NEARLY_FULL;
         Some(view! {
             <span
-                class="meter" class:meter-full=full role="meter" tabindex="0"
-                aria-label="Context used"
-                aria-valuemin="0" aria-valuemax="100"
-                aria-valuenow=share.map(|share| share.to_string())
-                aria-valuetext=text.clone()
-                data-tip=text
+                class="meter" class:meter-full=is_nearly_full role="meter" tabindex="0"
+                aria-label="Context used" aria-valuemin="0" aria-valuemax="100"
+                aria-valuenow=share.to_string() aria-valuetext=text.clone() data-tip=text
             >
-                <svg class="meter-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
                     <circle class="meter-track" cx="8" cy="8" r="6" pathLength="1"/>
                     <circle class="meter-fill" cx="8" cy="8" r="6" pathLength="1"
                         stroke-dasharray=format!("{fill} 1")/>
                 </svg>
-                <span class="meter-text">
-                    {match share {
-                        Some(share) => format!("{share}%"),
-                        None => compact(usage.used),
-                    }}
-                </span>
             </span>
         })
     }
@@ -130,7 +121,7 @@ mod tests {
     fn the_description_warns_only_near_the_end() {
         assert_eq!(
             describe(50_000, Some(200_000)),
-            "Context: 25% used, 50k of 200k tokens."
+            "Context 25% used: 50k / 200k tokens."
         );
         assert!(describe(180_000, Some(200_000)).contains("summarise"));
         assert!(!describe(179_999, Some(200_000)).contains("summarise"));

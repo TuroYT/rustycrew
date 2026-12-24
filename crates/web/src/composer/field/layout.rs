@@ -1,0 +1,703 @@
+//! What the text of a message looks like in the field, free of the browser.
+//!
+//! The text is the only truth. It is cut into paragraphs and fenced code blocks, one after
+//! the other, and the words of a paragraph that name a file or a skill become chips. Every
+//! position is a byte offset in the text.
+
+use std::collections::HashSet;
+use std::ops::Range;
+
+const FENCE: &str = "```";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChipKind {
+    File,
+    Folder,
+    Skill,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    Text(Range<usize>),
+    Chip {
+        range: Range<usize>,
+        kind: ChipKind,
+        /// What is shown: the file name, or the name of the skill.
+        label: String,
+    },
+}
+
+impl Piece {
+    pub fn range(&self) -> &Range<usize> {
+        match self {
+            Self::Text(range) | Self::Chip { range, .. } => range,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    Paragraph {
+        range: Range<usize>,
+        /// Empty when the paragraph is.
+        pieces: Vec<Piece>,
+    },
+    Code {
+        /// The fences included, the line breaks around the block not.
+        range: Range<usize>,
+        language: String,
+        body: Range<usize>,
+    },
+}
+
+#[cfg(test)]
+impl Block {
+    pub fn range(&self) -> &Range<usize> {
+        match self {
+            Self::Paragraph { range, .. } | Self::Code { range, .. } => range,
+        }
+    }
+}
+
+/// What turns a word into a chip besides its shape.
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    /// Paths picked from the menu, for those that do not look like one.
+    pub paths: HashSet<String>,
+    pub skills: HashSet<String>,
+    /// Where the word being typed starts: it stays text until the caret leaves it.
+    pub typing: Option<usize>,
+}
+
+/// A code block written with its fences.
+pub fn fenced(language: &str, body: &str) -> String {
+    format!("{FENCE}{language}\n{body}\n{FENCE}")
+}
+
+/// The language of a line that opens a code block.
+pub fn opening(line: &str) -> Option<&str> {
+    line.strip_prefix(FENCE).filter(|language| {
+        language
+            .chars()
+            .all(|c| c.is_alphanumeric() || "_+#.-".contains(c))
+    })
+}
+
+/// Cuts a text into blocks. They are separated by exactly one line break, and there is
+/// always at least one. An opening fence that nothing closes is plain text.
+pub fn blocks(text: &str, known: &Known) -> Vec<Block> {
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in text.split('\n') {
+        lines.push(at..at + line.len());
+        at += line.len() + 1;
+    }
+    let mut out = Vec::new();
+    let mut plain: Option<Range<usize>> = None;
+    let mut line = 0;
+    while line < lines.len() {
+        match code_at(text, &lines[line..]) {
+            Some((language, last)) => {
+                if let Some(range) = plain.take() {
+                    out.push(paragraph(text, range, known));
+                }
+                let end = lines[line + last].clone();
+                out.push(Block::Code {
+                    range: lines[line].start..end.end,
+                    language,
+                    body: lines[line].end + 1..end.start - 1,
+                });
+                line += last + 1;
+            }
+            None => {
+                let range = lines[line].clone();
+                plain = Some(plain.map_or(range.start, |plain| plain.start)..range.end);
+                line += 1;
+            }
+        }
+    }
+    if let Some(range) = plain {
+        out.push(paragraph(text, range, known));
+    }
+    out
+}
+
+/// The language and the number of the last line of the code block these lines start with. A
+/// block without a line between its fences is not one: there would be nowhere to type.
+fn code_at(text: &str, lines: &[Range<usize>]) -> Option<(String, usize)> {
+    let language = opening(&text[lines.first()?.clone()])?;
+    let last = lines
+        .iter()
+        .skip(1)
+        .position(|line| &text[line.clone()] == FENCE)?
+        + 1;
+    (last > 1).then(|| (language.to_owned(), last))
+}
+
+fn paragraph(text: &str, range: Range<usize>, known: &Known) -> Block {
+    let mut pieces = Vec::new();
+    let mut plain = range.start;
+    let mut at = range.start;
+    while at < range.end {
+        let starts_word = at == range.start
+            || text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        let chip = starts_word
+            .then(|| chip_at(&text[..range.end], at, known))
+            .flatten();
+        match chip {
+            Some(chip) => {
+                if plain < at {
+                    pieces.push(Piece::Text(plain..at));
+                }
+                at = chip.range().end;
+                plain = at;
+                pieces.push(chip);
+            }
+            None => at += text[at..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    if plain < range.end {
+        pieces.push(Piece::Text(plain..range.end));
+    }
+    Block::Paragraph { range, pieces }
+}
+
+fn chip_at(text: &str, at: usize, known: &Known) -> Option<Piece> {
+    if known.typing == Some(at) {
+        return None;
+    }
+    let word = &text[at..];
+    match word.chars().next()? {
+        '@' => file_chip(word, at, known),
+        '$' => {
+            let name = bare_word(&word[1..]);
+            known.skills.contains(name).then(|| Piece::Chip {
+                range: at..at + 1 + name.len(),
+                kind: ChipKind::Skill,
+                label: name.to_owned(),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn file_chip(word: &str, at: usize, known: &Known) -> Option<Piece> {
+    let (path, len) = match word.strip_prefix("@\"") {
+        Some(quoted) => {
+            let path = &quoted[..quoted.find(['"', '\n'])?];
+            // A quote that no line closes is not a path.
+            quoted[path.len()..].starts_with('"').then_some(())?;
+            (path, path.len() + 3)
+        }
+        None => {
+            let path = bare_word(&word[1..]);
+            (path, path.len() + 1)
+        }
+    };
+    let looks_like_one = path.contains('/') || path.trim_matches('.').contains('.');
+    if path.is_empty() || !(looks_like_one || known.paths.contains(path)) {
+        return None;
+    }
+    let is_folder = path.ends_with('/');
+    let name = path.trim_end_matches('/').rsplit('/').next()?;
+    Some(Piece::Chip {
+        range: at..at + len,
+        kind: if is_folder {
+            ChipKind::Folder
+        } else {
+            ChipKind::File
+        },
+        label: if name.is_empty() { path } else { name }.to_owned(),
+    })
+}
+
+/// A word up to the next space, without the punctuation that ends a sentence.
+fn bare_word(text: &str) -> &str {
+    let word = &text[..text.find(char::is_whitespace).unwrap_or(text.len())];
+    word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\''])
+}
+
+/// A change of the text, and where it leaves the caret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edited {
+    pub text: String,
+    pub caret: usize,
+}
+
+/// Grows a range so that it holds the chips it touches whole.
+pub fn whole_chips(blocks: &[Block], range: Range<usize>) -> Range<usize> {
+    let mut out = range.clone();
+    for piece in pieces(blocks) {
+        if let Piece::Chip { range: chip, .. } = piece
+            && chip.start < range.end
+            && range.start < chip.end
+        {
+            out = out.start.min(chip.start)..out.end.max(chip.end);
+        }
+    }
+    out
+}
+
+fn pieces(blocks: &[Block]) -> impl Iterator<Item = &Piece> {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Paragraph { pieces, .. } => Some(pieces.as_slice()),
+            Block::Code { .. } => None,
+        })
+        .flatten()
+}
+
+/// The code block whose body holds the position.
+pub fn code_around(blocks: &[Block], at: usize) -> Option<&Block> {
+    blocks.iter().find(
+        |block| matches!(block, Block::Code { body, .. } if body.start <= at && at <= body.end),
+    )
+}
+
+/// Puts `with` in place of a range. A code block cut by one end of the range is left whole:
+/// what stays of its head remains code, what stays of its tail becomes text.
+pub fn splice(text: &str, blocks: &[Block], range: Range<usize>, with: &str) -> Edited {
+    let range = whole_chips(blocks, range);
+    let body_of = |at| match code_around(blocks, at) {
+        Some(Block::Code { range, body, .. }) => Some((range.clone(), body.clone())),
+        _ => None,
+    };
+    let (first, last) = (body_of(range.start), body_of(range.end));
+    let caret = range.start + with.len();
+    if first == last {
+        return Edited {
+            text: format!("{}{with}{}", &text[..range.start], &text[range.end..]),
+            caret,
+        };
+    }
+    let mut out = format!("{}{with}", &text[..range.start]);
+    if first.is_some() {
+        out.push('\n');
+        out.push_str(FENCE);
+    }
+    let (rest, after) = match last {
+        Some((block, body)) => (&text[range.end..body.end], &text[block.end..]),
+        None => (&text[range.end..], ""),
+    };
+    if first.is_some() && !(rest.is_empty() && after.is_empty()) && !rest.starts_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(rest);
+    out.push_str(after);
+    Edited { text: out, caret }
+}
+
+/// Backspace with nothing selected, where the browser alone would get it wrong: after a
+/// chip, at the start of a code block, or right under one.
+pub fn backspace(text: &str, blocks: &[Block], caret: usize) -> Option<Edited> {
+    if let Some(chip) = pieces(blocks)
+        .find(|piece| matches!(piece, Piece::Chip { range, .. } if range.end == caret))
+    {
+        return Some(splice(text, blocks, chip.range().clone(), ""));
+    }
+    for (at, block) in blocks.iter().enumerate() {
+        match block {
+            // The fences go, the code stays as text.
+            Block::Code { range, body, .. } if body.start == caret => {
+                return Some(Edited {
+                    text: format!(
+                        "{}{}{}",
+                        &text[..range.start],
+                        &text[body.clone()],
+                        &text[range.end..]
+                    ),
+                    caret: range.start,
+                });
+            }
+            Block::Paragraph { range, .. } if range.start == caret && at > 0 => {
+                let Block::Code { body, .. } = &blocks[at - 1] else {
+                    return None;
+                };
+                // An empty line under a block goes, with the line break before it.
+                let text = if range.is_empty() {
+                    format!("{}{}", &text[..caret - 1], &text[caret..])
+                } else {
+                    text.to_owned()
+                };
+                return Some(Edited {
+                    text,
+                    caret: body.end,
+                });
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Delete with nothing selected, in the same places.
+pub fn delete_forward(text: &str, blocks: &[Block], caret: usize) -> Option<Edited> {
+    if let Some(chip) = pieces(blocks)
+        .find(|piece| matches!(piece, Piece::Chip { range, .. } if range.start == caret))
+    {
+        return Some(splice(text, blocks, chip.range().clone(), ""));
+    }
+    let stay = |caret| {
+        Some(Edited {
+            text: text.to_owned(),
+            caret,
+        })
+    };
+    blocks
+        .iter()
+        .enumerate()
+        .find_map(|(at, block)| match block {
+            Block::Code { body, .. } if body.end == caret => stay(caret),
+            Block::Paragraph { range, .. } if range.end == caret => match blocks.get(at + 1)? {
+                Block::Code { body, .. } => stay(body.start),
+                Block::Paragraph { .. } => None,
+            },
+            _ => None,
+        })
+}
+
+/// Enter as a line break. After a line that opens a code block it closes the block and goes
+/// inside; in a block it keeps the indentation, and a second blank line at the end leaves
+/// it.
+pub fn line_break(text: &str, blocks: &[Block], range: Range<usize>) -> Edited {
+    if range.is_empty()
+        && let Some(Block::Code {
+            range: block, body, ..
+        }) = code_around(blocks, range.start)
+    {
+        let before = &text[body.start..range.start];
+        if range.start == body.end && (before.ends_with("\n\n") || before == "\n") {
+            let kept = body.start + before.trim_end_matches('\n').len();
+            let after = text[block.end..].strip_prefix('\n').unwrap_or_default();
+            let head = format!("{}\n{FENCE}\n", &text[..kept]);
+            return Edited {
+                caret: head.len(),
+                text: format!("{head}{after}"),
+            };
+        }
+        let line = &before[before.rfind('\n').map_or(0, |at| at + 1)..];
+        let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+        return splice(text, blocks, range, &format!("\n{indent}"));
+    }
+    let line = &text[text[..range.start].rfind('\n').map_or(0, |at| at + 1)..range.start];
+    let rest_is_free = text[range.end..].is_empty() || text[range.end..].starts_with('\n');
+    if code_around(blocks, range.start).is_none() && rest_is_free && opening(line).is_some() {
+        let head = format!("{}\n", &text[..range.start]);
+        let after = text[range.end..].strip_prefix('\n').unwrap_or_default();
+        return Edited {
+            caret: head.len(),
+            text: format!("{head}\n{FENCE}\n{after}"),
+        };
+    }
+    splice(text, blocks, range, "\n")
+}
+
+/// Tab in a code block: indents the lines of the selection by two spaces, or takes as much
+/// away. Gives the text and the new selection.
+pub fn indent(text: &str, range: Range<usize>, back: bool) -> (String, Range<usize>) {
+    if range.is_empty() && !back {
+        let text = format!("{}  {}", &text[..range.start], &text[range.end..]);
+        return (text, range.start + 2..range.start + 2);
+    }
+    let first = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    let mut out = text[..first].to_owned();
+    let (mut start, mut end) = (range.start, range.end);
+    let mut at = first;
+    for line in text[first..range.end].split_inclusive('\n') {
+        let (kept, moved) = if back {
+            let spaces = line.len() - line.trim_start_matches(' ').len();
+            let gone = if line.starts_with('\t') {
+                1
+            } else {
+                spaces.min(2)
+            };
+            (&line[gone..], -(gone as isize))
+        } else {
+            out.push_str("  ");
+            (line, 2)
+        };
+        out.push_str(kept);
+        let shift = |edge: usize, moved: isize| edge.saturating_add_signed(moved);
+        if at == first {
+            start = shift(start, moved).max(first);
+        }
+        end = shift(end, moved).max(first);
+        at += line.len();
+    }
+    out.push_str(&text[range.end..]);
+    (out, start..end.max(start))
+}
+
+/// Whether what is typed right after a chip needs a space first, not to glue to it.
+pub fn needs_space(blocks: &[Block], caret: usize, typed: &str) -> bool {
+    typed.chars().next().is_some_and(char::is_alphanumeric)
+        && pieces(blocks)
+            .any(|piece| matches!(piece, Piece::Chip { range, .. } if range.end == caret))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut(text: &str) -> Vec<Block> {
+        blocks(text, &Known::default())
+    }
+
+    /// Blocks as words, to compare at a glance.
+    fn sketch(text: &str, known: &Known) -> Vec<String> {
+        blocks(text, known)
+            .iter()
+            .map(|block| match block {
+                Block::Code { language, body, .. } => {
+                    format!("code({language}) {:?}", &text[body.clone()])
+                }
+                Block::Paragraph { pieces, .. } => pieces
+                    .iter()
+                    .map(|piece| match piece {
+                        Piece::Text(range) => format!("{:?}", &text[range.clone()]),
+                        Piece::Chip { label, .. } => format!("[{label}]"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            })
+            .collect()
+    }
+
+    fn plain(text: &str) -> Vec<String> {
+        sketch(text, &Known::default())
+    }
+
+    /// The text with `|` where the caret is, taken out of it.
+    fn marked(text: &str) -> (String, usize) {
+        let caret = text.find('|').expect("a caret in the text");
+        (text.replacen('|', "", 1), caret)
+    }
+
+    fn show(edited: &Edited) -> String {
+        format!(
+            "{}|{}",
+            &edited.text[..edited.caret],
+            &edited.text[edited.caret..]
+        )
+    }
+
+    #[test]
+    fn a_text_without_fences_is_one_paragraph() {
+        assert_eq!(plain(""), [""]);
+        assert_eq!(plain("a\nb"), ["\"a\\nb\""]);
+        assert_eq!(plain("a\n"), ["\"a\\n\""]);
+    }
+
+    #[test]
+    fn code_blocks_are_cut_out_with_the_lines_around_them() {
+        assert_eq!(
+            plain("see\n```rust\nfn é() {}\n```\nend"),
+            ["\"see\"", "code(rust) \"fn é() {}\"", "\"end\""]
+        );
+        // Alone, and one after the other.
+        assert_eq!(plain("```\n\n```"), ["code() \"\""]);
+        assert_eq!(
+            plain("```\na\n```\n```c++\nb\n```"),
+            ["code() \"a\"", "code(c++) \"b\""]
+        );
+        // An empty line between or after them is a paragraph to type in.
+        assert_eq!(
+            plain("```\na\n```\n\n```\nb\n```\n"),
+            ["code() \"a\"", "", "code() \"b\"", ""]
+        );
+    }
+
+    #[test]
+    fn a_fence_that_is_not_one_stays_text() {
+        for text in ["```rust", "```\na", "```\n```", "x```\na\n```", "```a b\nc"] {
+            assert_eq!(cut(text).len(), 1, "{text:?}");
+            assert!(matches!(cut(text)[0], Block::Paragraph { .. }), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn blocks_cover_the_text_with_one_break_between_them() {
+        for text in [
+            "",
+            "\n",
+            "a",
+            "a\n```\nb\n```",
+            "```\n\n\n```\n\n",
+            "é\n```x\n🦀\n```\nz\n",
+        ] {
+            let all = cut(text);
+            assert_eq!(all[0].range().start, 0);
+            assert_eq!(all[all.len() - 1].range().end, text.len());
+            for pair in all.windows(2) {
+                assert_eq!(pair[0].range().end + 1, pair[1].range().start, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn words_that_name_a_file_become_chips() {
+        assert_eq!(
+            plain("read @src/main.rs, now"),
+            ["\"read \" [main.rs] \", now\""]
+        );
+        assert_eq!(plain("@\"my notes.md\" x"), ["[my notes.md] \" x\""]);
+        assert_eq!(plain("@src/"), ["[src]"]);
+        assert_eq!(plain("@é/🦀.md."), ["[🦀.md] \".\""]);
+        // Addresses, bare names, dots and open quotes are text.
+        for text in ["me@a.b", "@someone", "@", "@...", "@\"a/b", "$skill", "$5"] {
+            assert_eq!(plain(text), [format!("{text:?}")]);
+        }
+    }
+
+    #[test]
+    fn picked_names_and_skills_become_chips_too() {
+        let known = Known {
+            paths: ["Makefile".to_owned()].into(),
+            skills: ["review".to_owned()].into(),
+            typing: None,
+        };
+        assert_eq!(
+            sketch("$review @Makefile $other", &known),
+            ["[review] \" \" [Makefile] \" $other\""]
+        );
+    }
+
+    #[test]
+    fn the_word_being_typed_is_text_until_the_caret_leaves() {
+        let known = Known {
+            typing: Some(2),
+            ..Known::default()
+        };
+        assert_eq!(sketch("a @b/c @b/d", &known), ["\"a @b/c \" [d]"]);
+    }
+
+    #[test]
+    fn a_range_takes_the_chips_it_touches_whole() {
+        let text = "a @b/c d";
+        let all = cut(text);
+        assert_eq!(whole_chips(&all, 4..7), 2..7);
+        assert_eq!(whole_chips(&all, 0..2), 0..2);
+        assert_eq!(whole_chips(&all, 6..6), 6..6);
+        assert_eq!(show(&splice(text, &all, 5..8, "x")), "a x|");
+    }
+
+    #[test]
+    fn a_selection_that_cuts_a_block_leaves_it_whole() {
+        let text = "ab\n```\ncode\n```\nend";
+        let all = cut(text);
+        // From the text into the code: what is left of the code is text.
+        assert_eq!(show(&splice(text, &all, 1..9, "")), "a|de\nend");
+        // From the code to the text after it: the block closes.
+        assert_eq!(
+            show(&splice(text, &all, 9..17, "")),
+            "ab\n```\nco|\n```\nnd"
+        );
+        // To the very end.
+        assert_eq!(show(&splice(text, &all, 9..19, "")), "ab\n```\nco|\n```");
+        // The whole block, and a change inside it.
+        assert_eq!(show(&splice(text, &all, 2..16, "")), "ab|end");
+        assert_eq!(
+            show(&splice(text, &all, 8..10, "é")),
+            "ab\n```\ncé|e\n```\nend"
+        );
+        // From one block into another.
+        let text = "```\nab\n```\n```x\ncd\n```\nend";
+        let all = cut(text);
+        let from = text.find('b').unwrap();
+        let to = text.find('d').unwrap();
+        assert_eq!(
+            show(&splice(text, &all, from..to, "")),
+            "```\na|\n```\nd\nend"
+        );
+    }
+
+    #[test]
+    fn backspace_takes_a_chip_whole_and_opens_a_block() {
+        let back = |text: &str| {
+            let (text, caret) = marked(text);
+            backspace(&text, &cut(&text), caret).map(|edited| show(&edited))
+        };
+        assert_eq!(back("a @b/c| d").as_deref(), Some("a | d"));
+        assert_eq!(back("ab|"), None);
+        assert_eq!(back("|"), None);
+        assert_eq!(back("a\n```\n|b\n```\nc").as_deref(), Some("a\n|b\nc"));
+        assert_eq!(back("```\n|\n```").as_deref(), Some("|"));
+        // Under a block: the empty line goes, a full one stays.
+        assert_eq!(back("```\nb\n```\n|").as_deref(), Some("```\nb|\n```"));
+        assert_eq!(back("```\nb\n```\n|c").as_deref(), Some("```\nb|\n```\nc"));
+    }
+
+    #[test]
+    fn delete_goes_into_a_block_without_breaking_it() {
+        let delete = |text: &str| {
+            let (text, caret) = marked(text);
+            delete_forward(&text, &cut(&text), caret).map(|edited| show(&edited))
+        };
+        assert_eq!(delete("|@b/c d").as_deref(), Some("| d"));
+        assert_eq!(
+            delete("a|\n```\nb\n```").as_deref(),
+            Some("a\n```\n|b\n```")
+        );
+        assert_eq!(
+            delete("```\nb|\n```\nc").as_deref(),
+            Some("```\nb|\n```\nc")
+        );
+        assert_eq!(delete("a|b"), None);
+        assert_eq!(delete("ab|"), None);
+    }
+
+    #[test]
+    fn enter_after_a_fence_opens_a_block() {
+        let enter = |text: &str| {
+            let (text, caret) = marked(text);
+            show(&line_break(&text, &cut(&text), caret..caret))
+        };
+        assert_eq!(enter("```rust|"), "```rust\n|\n```\n");
+        assert_eq!(enter("a\n```|\nb"), "a\n```\n|\n```\nb");
+        // Not at the end of the line, or not a fence.
+        assert_eq!(enter("```| x"), "```\n| x");
+        assert_eq!(enter("a|"), "a\n|");
+        assert_eq!(enter("|"), "\n|");
+    }
+
+    #[test]
+    fn enter_in_a_block_keeps_the_indentation_and_two_blank_lines_leave_it() {
+        let enter = |text: &str| {
+            let (text, caret) = marked(text);
+            show(&line_break(&text, &cut(&text), caret..caret))
+        };
+        assert_eq!(enter("```\n  a|\n```"), "```\n  a\n  |\n```");
+        assert_eq!(enter("```\na\n\n|\n```"), "```\na\n```\n|");
+        assert_eq!(enter("```\na\n\n|\n```\nb"), "```\na\n```\n|b");
+        assert_eq!(enter("```\na\n|\n```"), "```\na\n\n|\n```");
+        // An empty block is left the same way.
+        assert_eq!(enter("```\n\n|\n```"), "```\n\n```\n|");
+        // Blank lines in the middle are just lines.
+        assert_eq!(enter("```\n\n\n|b\n```"), "```\n\n\n\n|b\n```");
+    }
+
+    #[test]
+    fn tab_moves_the_lines_of_the_selection() {
+        assert_eq!(indent("ab", 1..1, false), ("a  b".into(), 3..3));
+        assert_eq!(indent("a\nb", 0..3, false), ("  a\n  b".into(), 2..7));
+        assert_eq!(indent("  a\n b", 0..6, true), ("a\nb".into(), 0..3));
+        assert_eq!(indent("\ta", 2..2, true), ("a".into(), 1..1));
+        // Nothing to take away.
+        assert_eq!(indent("é", 2..2, true), ("é".into(), 2..2));
+        assert_eq!(indent("", 0..0, true), (String::new(), 0..0));
+    }
+
+    #[test]
+    fn a_letter_after_a_chip_gets_a_space() {
+        let text = "@a/b x";
+        let all = cut(text);
+        assert!(needs_space(&all, 4, "y"));
+        assert!(!needs_space(&all, 4, ","));
+        assert!(!needs_space(&all, 5, "y"));
+        assert!(!needs_space(&all, 4, ""));
+    }
+}

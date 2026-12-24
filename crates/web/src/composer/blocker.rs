@@ -1,9 +1,10 @@
 //! Why a message cannot be sent now, in words that say what to do next.
 
+use super::banner::{Banner, Tone};
 use crate::app::use_app;
 use crate::net::Connection;
 use crate::router::{Route, Section};
-use crate::ui::{Button, Glyph, Icon, Kind, Overlay, copy};
+use crate::ui::{Button, Icon, Kind, Overlay, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{AgentsRefresh, ThreadPatch};
@@ -115,35 +116,52 @@ pub fn alternative<'a>(agents: &'a [AgentInfo], wanted: &AgentId) -> Option<&'a 
 }
 
 impl Blocker {
-    /// The sentence that says what is wrong.
-    pub fn headline(&self) -> String {
+    /// What is wrong, in a few words.
+    pub fn title(&self) -> String {
         match self {
-            Self::ReadOnly => "This device is read-only. It can follow conversations but not write in them. Pair it again with full access to send messages.".into(),
-            Self::Archived => "This thread is archived. Restore it to write in it.".into(),
-            Self::NoProject => "Add a project first. A project is a folder on the machine that runs RustyCrew, where the agent works.".into(),
-            Self::ProjectMissing { name, path, .. } => {
-                format!("The folder of {name} is gone: {path}. Put it back, or remove the project.")
-            }
-            Self::NoAgents => "No agent was found. RustyCrew drives coding agents such as Claude Code or Codex. Install one, then check again.".into(),
-            Self::AgentUnknown { id } => {
-                format!("The agent {id} is not set up any more. Pick another one below.")
-            }
-            Self::AgentChecking { name } => format!("Checking whether {name} is ready."),
-            Self::AgentMissing { name, .. } => format!("{name} is not installed."),
-            Self::AgentSignedOut { name, .. } => {
-                format!("{name} is signed out. Sign in from a terminal, then check again.")
-            }
-            Self::AgentFailing { name, message } => format!("{name} does not start: {message}"),
-            Self::AgentDisabled { name } => format!("{name} is turned off in the settings."),
+            Self::ReadOnly => "This device is read-only".into(),
+            Self::Archived => "This thread is archived".into(),
+            Self::NoProject => "No project yet".into(),
+            Self::ProjectMissing { name, .. } => format!("The folder of {name} is gone"),
+            Self::NoAgents => "No agent was found".into(),
+            Self::AgentUnknown { id } => format!("{id} is not set up any more"),
+            Self::AgentChecking { name } => format!("Checking whether {name} is ready"),
+            Self::AgentMissing { name, .. } => format!("{name} is not set up"),
+            Self::AgentSignedOut { name, .. } => format!("{name} is signed out"),
+            Self::AgentFailing { name, .. } => format!("{name} does not start"),
+            Self::AgentDisabled { name } => format!("{name} is turned off"),
         }
     }
 
-    /// What the server said about it, shown as it came.
-    pub fn hint(&self) -> Option<&str> {
-        match self {
-            Self::AgentMissing { hint, .. } | Self::AgentSignedOut { hint, .. } => {
-                Some(hint.as_str()).filter(|hint| !hint.trim().is_empty())
+    /// More about it, or what to do.
+    pub fn about(&self) -> Option<String> {
+        Some(match self {
+            Self::ReadOnly => {
+                "It can follow threads, not write in them. Pair it again with full access.".into()
             }
+            Self::Archived => "Restore it to write in it.".into(),
+            Self::NoProject => "Add the folder where the agent will work.".into(),
+            Self::ProjectMissing { path, .. } => {
+                format!("Put {path} back, or remove the project.")
+            }
+            Self::NoAgents => {
+                "Install a coding agent such as Claude Code or Codex, then check again.".into()
+            }
+            Self::AgentUnknown { .. } => "Pick another model to go on.".into(),
+            Self::AgentChecking { .. } => return None,
+            Self::AgentMissing { hint, .. } if !hint.trim().is_empty() => plain(hint),
+            Self::AgentMissing { .. } => "Install it, then check again.".into(),
+            Self::AgentSignedOut { hint, .. } if !hint.trim().is_empty() => plain(hint),
+            Self::AgentSignedOut { .. } => "Sign in from a terminal, then check again.".into(),
+            Self::AgentFailing { message, .. } => message.clone(),
+            Self::AgentDisabled { .. } => "Turn it on in the settings.".into(),
+        })
+    }
+
+    /// The command that solves it, when the server names one.
+    fn command(&self) -> Option<String> {
+        match self {
+            Self::AgentMissing { hint, .. } | Self::AgentSignedOut { hint, .. } => command_of(hint),
             _ => None,
         }
     }
@@ -212,39 +230,26 @@ impl Link {
     }
 }
 
-/// A hint cut into plain text and `code` runs, so that a command shows as one.
-pub fn pieces(hint: &str) -> Vec<(String, bool)> {
-    let mut out = Vec::new();
-    let mut parts = hint.split('`').peekable();
-    let mut code = false;
-    while let Some(part) = parts.next() {
-        // An opening quote that never closes is plain text.
-        let unclosed = code && parts.peek().is_none();
-        if unclosed {
-            out.push((format!("`{part}"), false));
-        } else if !part.is_empty() {
-            out.push((part.to_owned(), code));
-        }
-        code = !code;
-    }
-    out
+/// A hint without the marks around its commands.
+fn plain(hint: &str) -> String {
+    hint.replace('`', "")
 }
 
-/// The command to copy: the first `code` run of the hint.
+/// The command to copy: the first run of a hint between backticks.
 pub fn command_of(hint: &str) -> Option<String> {
-    pieces(hint)
-        .into_iter()
-        .find(|(text, code)| *code && !text.trim().is_empty())
-        .map(|(text, _)| text)
+    let mut parts = hint.split('`').skip(1).step_by(2);
+    let whole = hint.matches('`').count() / 2;
+    parts
+        .by_ref()
+        .take(whole)
+        .find(|command| !command.trim().is_empty())
+        .map(str::to_owned)
 }
 
-/// The notice above the field. `on_use` switches the agent when another one is ready.
+/// The notice over the field. `on_use` switches the agent when another one is ready.
 #[component]
 pub fn Notice(
     blocker: Blocker,
-    /// Agents that could do the work now.
-    #[prop(into)]
-    agents: Signal<Vec<AgentInfo>>,
     /// The agent the message is for.
     current: AgentId,
     /// The thread, to restore it when it is archived.
@@ -263,76 +268,77 @@ pub fn Notice(
             let _ = checking.try_set(false);
         });
     };
-    let hint = blocker.hint().map(pieces);
-    let command = blocker.hint().and_then(command_of);
+    let agents = app.shell.agents;
     let other = Memo::new(move |_| {
         agents.with(|agents| {
             alternative(agents, &current).map(|agent| (agent.id.clone(), agent.name.clone()))
         })
     });
-    let headline = blocker.headline();
+    let icon = match &blocker {
+        Blocker::AgentChecking { .. } => None,
+        Blocker::ReadOnly => Some(Icon::Lock),
+        Blocker::Archived => Some(Icon::Archive),
+        Blocker::NoProject => Some(Icon::FolderPlus),
+        _ => Some(Icon::TriangleAlert),
+    };
+    let tone = match icon {
+        Some(Icon::TriangleAlert) => Tone::Warning,
+        _ => Tone::Info,
+    };
+    let title = blocker.title();
+    let about = blocker.about();
+    let command = blocker.command();
     let can_check = blocker.can_check_again();
     let is_agent = blocker.is_about_agent();
-    let actions = match &blocker {
-        Blocker::NoProject => view! {
-            <Button kind=Kind::Primary on:click=move |_| app.ui.show(Overlay::AddProject)>"Add a project"</Button>
-        }
-        .into_any(),
-        Blocker::Archived => {
-            let restore = move |_| {
-                if let Some(id) = &thread_id {
-                    let patch = ThreadPatch {
-                        archived: Some(false),
-                        ..ThreadPatch::default()
-                    };
-                    app.patch(id, patch);
-                }
-            };
-            view! { <Button on:click=restore>"Restore the thread"</Button> }.into_any()
-        }
-        Blocker::ProjectMissing { id, .. } => {
-            let id = id.clone();
-            view! {
-                <Button on:click=move |_| app.ui.show(Overlay::ProjectActions(id.clone()))>"Project options"</Button>
+    let actions = move || {
+        let first = match blocker.clone() {
+            Blocker::NoProject => view! {
+                <Button size=Size::Xs on:click=move |_| app.ui.show(Overlay::AddProject)>"Add project"</Button>
             }
-            .into_any()
+            .into_any(),
+            Blocker::Archived => {
+                let thread_id = thread_id.clone();
+                let restore = move |_| {
+                    if let Some(id) = &thread_id {
+                        let patch = ThreadPatch {
+                            archived: Some(false),
+                            ..ThreadPatch::default()
+                        };
+                        app.patch(id, patch);
+                    }
+                };
+                view! { <Button size=Size::Xs on:click=restore>"Restore"</Button> }.into_any()
+            }
+            Blocker::ProjectMissing { id, .. } => view! {
+                <Button size=Size::Xs on:click=move |_| app.ui.show(Overlay::ProjectActions(id.clone()))>
+                    "Project options"
+                </Button>
+            }
+            .into_any(),
+            _ => ().into_any(),
+        };
+        let command = command.clone();
+        view! {
+            {first}
+            {command.map(|command| view! {
+                <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| copy(app, command.clone(), "Command")>
+                    "Copy command"
+                </Button>
+            })}
+            {can_check.then(|| view! {
+                <Button size=Size::Xs kind=Kind::Ghost busy=checking on:click=check>"Check again"</Button>
+            })}
+            {move || other.get().filter(|_| is_agent).map(|(id, name)| view! {
+                <Button size=Size::Xs on:click=move |_| on_use.run(id.clone())>{format!("Use {name}")}</Button>
+            })}
+            {is_agent.then(|| view! {
+                <Button size=Size::Xs on:click=move |_| app.router.go(Route::Settings(Section::Providers))>
+                    "Set up"
+                </Button>
+            })}
         }
-        _ => ().into_any(),
     };
-    view! {
-        <div class="composer-notice" role="status">
-            <Glyph icon=Icon::Info/>
-            <div class="composer-notice-text">
-                <p>{headline}</p>
-                {hint.map(|pieces| view! {
-                    <p class="composer-notice-hint">
-                        {pieces.into_iter().map(|(text, code)| if code {
-                            view! { <code class="command">{text}</code> }.into_any()
-                        } else {
-                            text.into_any()
-                        }).collect_view()}
-                    </p>
-                })}
-            </div>
-            <div class="composer-notice-actions">
-                {actions}
-                {command.map(|command| view! {
-                    <Button icon=Icon::Copy on:click=move |_| copy(app, command.clone(), "Command")>"Copy command"</Button>
-                })}
-                {move || other.get().filter(|_| is_agent).map(|(id, name)| view! {
-                    <Button kind=Kind::Primary on:click=move |_| on_use.run(id.clone())>{format!("Use {name}")}</Button>
-                })}
-                {can_check.then(|| view! {
-                    <Button busy=checking on:click=check>"Check again"</Button>
-                })}
-                {is_agent.then(|| view! {
-                    <Button kind=Kind::Ghost on:click=move |_| app.router.go(Route::Settings(Section::Providers))>
-                        "Agent settings"
-                    </Button>
-                })}
-            </div>
-        </div>
-    }
+    view! { <Banner tone icon title about actions/> }
 }
 
 #[cfg(test)]
@@ -453,22 +459,26 @@ mod tests {
             },
             AgentStatus::Disabled,
         ];
-        let said: Vec<String> = statuses
+        let said: Vec<(String, Option<String>)> = statuses
             .into_iter()
             .map(|status| {
-                blocker(&[agent("a", status)], "a", |_| {})
-                    .expect("not ready, so blocked")
-                    .headline()
+                let blocker = blocker(&[agent("a", status)], "a", |_| {});
+                let blocker = blocker.expect("not ready, so blocked");
+                (blocker.title(), blocker.about())
             })
+            .collect();
+        let said: Vec<(&str, Option<&str>)> = said
+            .iter()
+            .map(|(title, about)| (title.as_str(), about.as_deref()))
             .collect();
         assert_eq!(
             said,
             [
-                "Checking whether A is ready.",
-                "A is not installed.",
-                "A is signed out. Sign in from a terminal, then check again.",
-                "A does not start: bad flag",
-                "A is turned off in the settings."
+                ("Checking whether A is ready", None),
+                ("A is not set up", Some("Install it.")),
+                ("A is signed out", Some("Run a login.")),
+                ("A does not start", Some("bad flag")),
+                ("A is turned off", Some("Turn it on in the settings.")),
             ]
         );
     }
@@ -496,41 +506,13 @@ mod tests {
     }
 
     #[test]
-    fn hints_are_cut_around_commands() {
-        let runs = |hint| pieces(hint);
-        assert_eq!(
-            runs("Run `claude auth login` first."),
-            [
-                ("Run ".to_owned(), false),
-                ("claude auth login".to_owned(), true),
-                (" first.".to_owned(), false)
-            ]
-        );
-        assert_eq!(runs("plain"), [("plain".to_owned(), false)]);
-        assert!(runs("").is_empty());
-        // An empty pair and a lone backtick do not break it.
-        assert_eq!(
-            runs("a``b"),
-            [("a".to_owned(), false), ("b".to_owned(), false)]
-        );
-        assert_eq!(
-            runs("run `oops"),
-            [("run ".to_owned(), false), ("`oops".to_owned(), false)]
-        );
-        assert_eq!(
-            runs("`a` and `b`"),
-            [
-                ("a".to_owned(), true),
-                (" and ".to_owned(), false),
-                ("b".to_owned(), true)
-            ]
-        );
-    }
-
-    #[test]
-    fn the_command_is_the_first_code_run() {
+    fn the_command_is_the_first_one_quoted() {
         assert_eq!(command_of("Run `codex login`."), Some("codex login".into()));
+        assert_eq!(command_of("`a` and `b`"), Some("a".into()));
+        assert_eq!(command_of("a``b `c`"), Some("c".into()));
         assert_eq!(command_of("Run codex login in a terminal."), None);
+        // A quote that never closes holds no command.
+        assert_eq!(command_of("run `oops"), None);
         assert_eq!(command_of("` `"), None);
         assert_eq!(command_of(""), None);
     }
@@ -541,7 +523,11 @@ mod tests {
             name: "A".into(),
             hint: "  ".into(),
         };
-        assert_eq!(blocker.hint(), None);
+        assert_eq!(
+            blocker.about().as_deref(),
+            Some("Install it, then check again.")
+        );
+        assert_eq!(blocker.command(), None);
     }
 
     #[test]

@@ -34,8 +34,12 @@ pub fn utf16_to_byte(text: &str, units: usize) -> usize {
 pub enum Trigger {
     /// `@`, a file of the project.
     At,
-    /// `/`, a command. Only at the start of the message.
+    /// `/`, a command.
     Slash,
+    /// `$`, a skill.
+    Dollar,
+    /// `#`, a pull request.
+    Hash,
 }
 
 /// The word being completed.
@@ -47,16 +51,19 @@ pub struct Token {
     pub end: usize,
     /// What was typed after the trigger, up to the caret.
     pub query: String,
+    /// Nothing comes before it in the message, which is where agents read their commands.
+    pub first: bool,
 }
 
 fn is_word_break(c: char) -> bool {
     c.is_whitespace()
 }
 
-/// The `@` or `/` word the caret (a byte offset) is in or right after.
+/// The `@`, `/`, `$` or `#` word the caret (a byte offset) is in or right after.
 ///
-/// `@` must start a word, so an address such as `me@example.com` is left alone.
-/// `@"` opens a quoted path that may hold spaces until the closing quote.
+/// The sign must start a word, so an address such as `me@example.com` is left alone, and so
+/// are `/usr/bin`, `$5` and `a.rs:12`. `@"` opens a quoted path that may hold spaces until
+/// the closing quote.
 pub fn token_at(text: &str, caret: usize) -> Option<Token> {
     if caret > text.len() || !text.is_char_boundary(caret) {
         return None;
@@ -76,6 +83,7 @@ fn quoted_token(text: &str, caret: usize) -> Option<Token> {
             start: open,
             end: caret + closed,
             query: typed.to_owned(),
+            first: before[..open].trim().is_empty(),
         }
     })
 }
@@ -90,17 +98,30 @@ fn plain_token(text: &str, caret: usize) -> Option<Token> {
         + text[caret..]
             .find(is_word_break)
             .unwrap_or(text.len() - caret);
-    let word = &text[start..caret];
-    let trigger = match word.chars().next()? {
-        '@' => Trigger::At,
-        '/' if start == 0 => Trigger::Slash,
+    let (whole, typed) = (&text[start..end], &text[start..caret]);
+    let trigger = match typed.chars().next()? {
+        '@' if !names_a_line(typed) => Trigger::At,
+        // A second slash makes it a path.
+        '/' if !whole[1..].contains(['/', '\\']) => Trigger::Slash,
+        '$' if !whole[1..].starts_with(|c: char| c.is_ascii_digit()) => Trigger::Dollar,
+        '#' if !whole[1..].contains('#') => Trigger::Hash,
         _ => return None,
     };
     Some(Token {
         trigger,
         start,
         end,
-        query: word[1..].to_owned(),
+        query: typed[1..].to_owned(),
+        first: text[..start].trim().is_empty(),
+    })
+}
+
+/// `@a.rs:12` and `@a.rs:3-9` are finished: there is no file left to look for.
+fn names_a_line(word: &str) -> bool {
+    word.rsplit_once(':').is_some_and(|(path, lines)| {
+        path.len() > 1
+            && lines.starts_with(|c: char| c.is_ascii_digit())
+            && lines.chars().all(|c| c.is_ascii_digit() || c == '-')
     })
 }
 
@@ -123,15 +144,6 @@ pub fn insertion(after: &str, with: &str) -> String {
     } else {
         format!("{with} ")
     }
-}
-
-/// Replaces a token with `with`. Returns the new text and where the caret goes, in bytes.
-pub fn complete(text: &str, token: &Token, with: &str) -> (String, usize) {
-    let after = &text[token.end..];
-    let head = format!("{}{}", &text[..token.start], insertion(after, with));
-    // Step over the space that was already there.
-    let caret = head.len() + usize::from(after.starts_with(' '));
-    (format!("{head}{after}"), caret)
 }
 
 /// Whether a paste is better sent as a file than typed into the field.
@@ -235,16 +247,41 @@ mod tests {
     }
 
     #[test]
-    fn slash_only_works_at_the_start() {
+    fn a_slash_word_is_a_command_and_says_whether_it_comes_first() {
         let found = token("/pl", "").unwrap();
         assert_eq!(
-            (found.trigger, found.query.as_str()),
-            (Trigger::Slash, "pl")
+            (found.trigger, found.query.as_str(), found.first),
+            (Trigger::Slash, "pl", true)
         );
         assert_eq!(token("/", "").unwrap().query, "");
-        assert_eq!(token("say /pl", ""), None);
-        assert_eq!(token(" /pl", ""), None);
+        assert!(!token("say /pl", "").unwrap().first);
+        // Sending trims the message, so blanks before it change nothing.
+        assert!(token(" \n/pl", "").unwrap().first);
         assert_eq!(token("/plan now", " now").unwrap().query, "plan");
+        // A path is not a command, wherever the caret is.
+        assert_eq!(token("/usr/bin", ""), None);
+        assert_eq!(token("/usr/bin", "/bin"), None);
+        assert_eq!(token("a/b", ""), None);
+    }
+
+    #[test]
+    fn skills_and_pull_requests_have_their_signs() {
+        let kind = |text: &str| token(text, "").map(|found| (found.trigger, found.query));
+        assert_eq!(kind("use $rev"), Some((Trigger::Dollar, "rev".into())));
+        assert_eq!(kind("$"), Some((Trigger::Dollar, String::new())));
+        assert_eq!(kind("see #12"), Some((Trigger::Hash, "12".into())));
+        for text in ["$5", "$10k", "$20/month", "US$a", "##", "## a", "a#1"] {
+            assert_eq!(kind(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_path_with_its_lines_is_finished() {
+        assert_eq!(token("@a.rs:12", ""), None);
+        assert_eq!(token("@a.rs:3-9", ""), None);
+        assert!(token("@a.rs:", "").is_some());
+        assert!(token("@:3", "").is_some());
+        assert!(token("@a:b", "").is_some());
     }
 
     #[test]
@@ -277,21 +314,11 @@ mod tests {
     }
 
     #[test]
-    fn completing_adds_one_space_and_puts_the_caret_after_it() {
-        let text = "read @sr now";
-        let found = token(text, " now").unwrap();
-        let (done, caret) = complete(text, &found, "@src/main.rs");
-        assert_eq!(done, "read @src/main.rs now");
-        assert_eq!(&done[..caret], "read @src/main.rs ");
-
-        let text = "read @sr";
-        let found = token(text, "").unwrap();
-        let (done, caret) = complete(text, &found, "@a");
-        assert_eq!((done.as_str(), caret), ("read @a ", 8));
-
-        let text = "/c";
-        let found = token(text, "").unwrap();
-        assert_eq!(complete(text, &found, "/compact").0, "/compact ");
+    fn a_completed_word_is_followed_by_one_space() {
+        assert_eq!(insertion(" now", "@src/main.rs"), "@src/main.rs");
+        assert_eq!(insertion("", "@a"), "@a ");
+        assert_eq!(insertion("\nb", "@a"), "@a");
+        assert_eq!(insertion("é", "@a"), "@a ");
     }
 
     #[test]

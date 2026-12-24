@@ -35,11 +35,23 @@ pub fn start(app: App) {
         git: RefCell::new(repo::git_status()),
         last_id: Cell::new(0),
     });
-    greet(app, data::hello(now()));
+    let mut hello = data::hello(now());
+    if is_fresh() {
+        hello.projects.clear();
+        hello.threads.clear();
+        hello.schedules.clear();
+    }
+    greet(app, hello);
     app.net.start_demo(move |call, reply| {
         let demo = demo.clone();
         set_timeout(move || reply(demo.answer(call)), LATENCY);
     });
+}
+
+/// `&fresh=1` in the address shows the first visit: agents, and nothing else yet.
+fn is_fresh() -> bool {
+    let query = window().location().search().unwrap_or_default();
+    query.contains("fresh=1")
 }
 
 struct Demo {

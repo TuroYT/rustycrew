@@ -46,7 +46,7 @@ pub struct Choices {
     pub workspace: Option<WorkspaceKind>,
     /// Where a new worktree starts. `None` is the current branch.
     pub base_branch: Option<String>,
-    /// `None` until the switch is touched: a base with a remote then starts from it.
+    /// Start from the branch as it is on its remote. `None` until the switch is touched.
     pub from_remote: Option<bool>,
 }
 
