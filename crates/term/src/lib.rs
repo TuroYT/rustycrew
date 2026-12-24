@@ -83,6 +83,12 @@ impl Terminal {
         self.inner.resize(cols, rows)
     }
 
+    /// The program in front of the shell, e.g. `cargo` while it builds. `None` while the
+    /// shell itself is in front, and `Some("")` when a program runs whose name is unknown.
+    pub fn foreground(&self) -> Option<String> {
+        self.inner.foreground()
+    }
+
     pub fn exit_code(&self) -> Option<i32> {
         self.inner.shared.exit_code()
     }

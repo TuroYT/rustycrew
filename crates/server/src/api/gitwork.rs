@@ -5,6 +5,7 @@
 
 use super::{
     Reply, drafts, git_error, invalid,
+    operations::Running,
     workspace::{self, Located},
 };
 use crate::{Shared, util::internal};
@@ -24,6 +25,24 @@ async fn repository(located: &Located) -> Reply<Repo> {
     workspace::repository(located)
         .await?
         .ok_or_else(|| invalid("This folder is not a git repository."))
+}
+
+fn begin(app: &Shared, thread: &ThreadId, operation: GitOperation) -> Reply<Running> {
+    let target = GitTarget::Thread {
+        thread_id: thread.clone(),
+    };
+    app.hub.operations.begin(&app.hub, target, operation)
+}
+
+pub async fn cancel(app: &Shared, call: GitCancel) -> Reply<bool> {
+    let target = match call.target {
+        // The way it was announced, without its password.
+        GitTarget::Clone { url } => GitTarget::Clone {
+            url: rustycrew_git::redact(url.trim()),
+        },
+        thread => thread,
+    };
+    Ok(app.hub.operations.cancel(&target))
 }
 
 pub async fn switch(app: &Shared, call: GitSwitch) -> Reply<GitStatus> {
@@ -59,7 +78,9 @@ pub async fn commit(app: &Shared, call: GitCommit) -> Reply<Commit> {
 
 pub async fn push(app: &Shared, call: GitPush) -> Reply<GitStatus> {
     let (located, repo) = quiet(app, &call.thread_id).await?;
-    repo.push().await.map_err(git_error)?;
+    let running = begin(app, &call.thread_id, GitOperation::Push)?;
+    let repo = repo.watched(running.watch());
+    running.end(repo.push().await).map_err(git_error)?;
     let status = repo.status().await.map_err(git_error)?;
     sync_threads(app, &located, &repo, None).await;
     Ok(status)
@@ -67,7 +88,9 @@ pub async fn push(app: &Shared, call: GitPush) -> Reply<GitStatus> {
 
 pub async fn pull(app: &Shared, call: GitPull) -> Reply<GitStatus> {
     let (_, repo) = quiet(app, &call.thread_id).await?;
-    repo.pull().await.map_err(git_error)?;
+    let running = begin(app, &call.thread_id, GitOperation::Pull)?;
+    let repo = repo.watched(running.watch());
+    running.end(repo.pull().await).map_err(git_error)?;
     repo.status().await.map_err(git_error)
 }
 
@@ -162,9 +185,13 @@ pub async fn create_pull_request(app: &Shared, call: PrCreate) -> Reply<PullRequ
     }
     let (located, repo) = quiet(app, &call.thread_id).await?;
     let base = located.base_branch(&repo).await?;
-    let created = repo
-        .pull_request_create(title, &call.text.body, &base, call.draft)
-        .await
+    let running = begin(app, &call.thread_id, GitOperation::PullRequest)?;
+    let repo = repo.watched(running.watch());
+    let created = running
+        .end(
+            repo.pull_request_create(title, &call.text.body, &base, call.draft)
+                .await,
+        )
         .map_err(git_error)?;
     set_pull_request(app, &located, Some(created.clone())).await;
     Ok(created)

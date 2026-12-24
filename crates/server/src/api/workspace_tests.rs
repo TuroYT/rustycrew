@@ -1,0 +1,392 @@
+//! The calls that tell more about a workspace: totals, lines, branch pages, text search,
+//! pull requests, editors and the progress of long operations.
+
+use super::harness::*;
+use rustycrew_proto::{rpc::*, *};
+use std::{fs, path::Path};
+
+fn refused<T: std::fmt::Debug>(reply: Result<T, RpcError>) -> ErrorCode {
+    reply.expect_err("the call was refused").code
+}
+
+fn put(folder: &Path, name: &str, text: &str) {
+    let path = folder.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn full<R: Rpc>() -> bool {
+    R::FULL_ACCESS
+}
+
+async fn totals(world: &World, thread: &ThreadId, scope: DiffScope) -> DiffTotals {
+    let call = GitTotals {
+        thread_id: thread.clone(),
+        scope,
+        base: None,
+    };
+    world.call(call).await.unwrap()
+}
+
+#[tokio::test]
+async fn totals_count_without_sending_the_text_and_follow_the_scope() {
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    let none = totals(&world, &id, DiffScope::Uncommitted).await;
+    assert_eq!((none.files, none.additions, none.deletions), (0, 0, 0));
+
+    put(world.folder(), "new.txt", "a\nb\nc\n");
+    put(world.folder(), "README.md", "# Changed\n");
+    let now = totals(&world, &id, DiffScope::Uncommitted).await;
+    assert_eq!((now.files, now.additions, now.deletions), (2, 4, 1));
+    assert_eq!(now.base, None);
+    let diff = world
+        .call(GitDiffGet {
+            thread_id: id.clone(),
+            scope: DiffScope::Uncommitted,
+            ignore_whitespace: false,
+            base: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(diff.totals(), (now.files, now.additions, now.deletions));
+
+    // A branch names the branch it is measured from, and `base` replaces it.
+    git(world.folder(), &["switch", "-qc", "work"]);
+    git(world.folder(), &["add", "."]);
+    git(world.folder(), &["commit", "-qm", "work"]);
+    let branch = totals(&world, &id, DiffScope::Branch).await;
+    assert_eq!(branch.base.as_deref(), Some("main"));
+    assert_eq!((branch.files, branch.additions), (2, 4));
+    let same = GitTotals {
+        thread_id: id.clone(),
+        scope: DiffScope::Branch,
+        base: Some("work".into()),
+    };
+    let none = world.call(same).await.unwrap();
+    assert_eq!((none.files, none.base.as_deref()), (0, Some("work")));
+    let head = git(world.folder(), &["rev-parse", "HEAD"]);
+    let commit = totals(&world, &id, DiffScope::Commit { sha: head }).await;
+    assert_eq!((commit.files, commit.additions), (2, 4));
+    let missing = GitTotals {
+        thread_id: id.clone(),
+        scope: DiffScope::Commit {
+            sha: "0".repeat(40),
+        },
+        base: None,
+    };
+    assert_eq!(refused(world.call(missing).await), ErrorCode::Invalid);
+    let turn = GitTotals {
+        thread_id: id,
+        scope: DiffScope::Turn {
+            turn_id: "nope".into(),
+        },
+        base: None,
+    };
+    assert_eq!(refused(world.call(turn).await), ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn lines_between_hunks_come_from_the_file_and_stay_inside_the_folder() {
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    put(world.folder(), "long.txt", "one\ntwo\nthree\nfour\n");
+    let lines = |path: &str, from: u32, to: u32| GitFileLines {
+        thread_id: id.clone(),
+        scope: DiffScope::Uncommitted,
+        path: path.into(),
+        from,
+        to,
+    };
+    let middle = world.call(lines("long.txt", 2, 3)).await.unwrap();
+    assert_eq!(
+        (middle.from, middle.lines, middle.total),
+        (2, vec!["two".into(), "three".into()], 4)
+    );
+    let past = world.call(lines("long.txt", 4, 99)).await.unwrap();
+    assert_eq!(past.lines, ["four"]);
+    for bad in [lines("long.txt", 0, 1), lines("long.txt", 3, 2)] {
+        assert_eq!(refused(world.call(bad).await), ErrorCode::Invalid);
+    }
+    // A huge range is cut to the most one request returns, not refused.
+    let all = world.call(lines("long.txt", 1, u32::MAX)).await.unwrap();
+    assert_eq!(all.lines.len(), 4);
+    for path in ["../outside.txt", "/etc/passwd", "missing.txt", ""] {
+        assert_eq!(
+            refused(world.call(lines(path, 1, 2)).await),
+            ErrorCode::Invalid,
+            "{path:?}"
+        );
+    }
+    // Only a device that may read files gets to read them.
+    for full in [
+        full::<GitFileLines>(),
+        full::<PrSearch>(),
+        full::<FilesGrep>(),
+        full::<SkillsList>(),
+        full::<ProjectsScan>(),
+        full::<EditorsList>(),
+        full::<EditorOpen>(),
+        full::<TerminalList>(),
+        full::<GitCancel>(),
+    ] {
+        assert!(full);
+    }
+    assert!(!full::<GitTotals>() && !full::<PrDetailGet>());
+}
+
+#[tokio::test]
+async fn branches_come_in_pages_with_a_cursor_and_a_filter() {
+    let world = World::new().await;
+    for index in 0..5 {
+        git(world.folder(), &["branch", &format!("topic-{index}")]);
+    }
+    git(world.folder(), &["branch", "other"]);
+    let page = |query: &str, cursor: Option<String>, limit: u32| GitBranches {
+        project_id: world.project.id.clone(),
+        query: query.into(),
+        cursor,
+        limit,
+    };
+    let first = world.call(page("", None, 3)).await.unwrap();
+    assert_eq!(first.total, 7);
+    assert_eq!(first.branches.len(), 3);
+    assert_eq!(first.branches[0].name, "main");
+    assert!(first.branches[0].current && first.branches[0].default);
+    let second = world
+        .call(page("", first.next_cursor.clone(), 3))
+        .await
+        .unwrap();
+    let third = world
+        .call(page("", second.next_cursor.clone(), 3))
+        .await
+        .unwrap();
+    assert_eq!(third.next_cursor, None);
+    let mut names: Vec<_> = [first, second, third]
+        .into_iter()
+        .flat_map(|page| page.branches.into_iter().map(|branch| branch.name))
+        .collect();
+    assert_eq!(names.len(), 7, "no branch twice, none lost");
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 7);
+
+    let topics = world.call(page("TOPIC", None, 0)).await.unwrap();
+    assert_eq!((topics.total, topics.branches.len()), (5, 5));
+    let none = world.call(page("zzz", None, 0)).await.unwrap();
+    assert_eq!(
+        (none.total, none.branches.len(), none.next_cursor),
+        (0, 0, None)
+    );
+    let bad = world.call(page("", Some("x".into()), 3)).await;
+    assert_eq!(refused(bad), ErrorCode::Invalid);
+    let huge = world.call(page("", None, u32::MAX)).await.unwrap();
+    assert_eq!(huge.branches.len(), 7, "a huge limit is cut, not refused");
+    let past = world.call(page("", Some("9999".into()), 3)).await.unwrap();
+    assert!(past.branches.is_empty() && past.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn text_is_searched_in_files_git_lists_and_bad_patterns_are_explained() {
+    let world = World::new().await;
+    put(
+        world.folder(),
+        "src/a.rs",
+        "fn needle() {}\nlet other = 1;\n",
+    );
+    put(world.folder(), "src/b.rs", "// Needle in a comment\n");
+    put(world.folder(), ".gitignore", "ignored/\n");
+    put(world.folder(), "ignored/c.rs", "needle\n");
+    let grep = |query: &str, case: bool, word: bool, regex: bool, limit: u32| FilesGrep {
+        project_id: world.project.id.clone(),
+        thread_id: None,
+        query: query.into(),
+        case_sensitive: case,
+        whole_word: word,
+        regex,
+        limit,
+    };
+    let found = world
+        .call(grep("needle", false, false, false, 0))
+        .await
+        .unwrap();
+    let paths: Vec<_> = found.matches.iter().map(|m| m.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["src/a.rs", "src/b.rs"],
+        "the ignored folder is not read"
+    );
+    assert!(!found.truncated);
+    let exact = world
+        .call(grep("needle", true, false, false, 0))
+        .await
+        .unwrap();
+    assert_eq!(exact.matches.len(), 1);
+    let limited = world
+        .call(grep("needle", false, false, false, 1))
+        .await
+        .unwrap();
+    assert!((limited.matches.len(), limited.truncated) == (1, true));
+    let pattern = world
+        .call(grep(r"\bn\w+dle\b", true, false, true, 0))
+        .await
+        .unwrap();
+    assert_eq!(pattern.matches.len(), 1);
+    let word = world
+        .call(grep("need", false, true, false, 0))
+        .await
+        .unwrap();
+    assert!(word.matches.is_empty());
+    let empty = world.call(grep("", false, false, false, 0)).await.unwrap();
+    assert!(empty.matches.is_empty());
+    let broken = world.call(grep("(", false, false, true, 0)).await;
+    assert_eq!(refused(broken), ErrorCode::Invalid);
+    let long = "a".repeat(10_000);
+    assert_eq!(
+        refused(world.call(grep(&long, false, false, false, 0)).await),
+        ErrorCode::Invalid
+    );
+    let thread = FilesGrep {
+        thread_id: Some("nope".into()),
+        ..grep("x", false, false, false, 0)
+    };
+    assert!(world.call(thread).await.is_err());
+}
+
+#[tokio::test]
+async fn pull_requests_are_empty_without_a_remote_and_a_missing_thread_is_told() {
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    let detail = PrDetailGet {
+        thread_id: id.clone(),
+        number: None,
+    };
+    assert_eq!(world.call(detail).await.unwrap(), None);
+    let numbered = PrDetailGet {
+        thread_id: id,
+        number: Some(7),
+    };
+    assert_eq!(world.call(numbered).await.unwrap(), None);
+    let search = |query: &str| PrSearch {
+        project_id: world.project.id.clone(),
+        query: query.into(),
+        limit: 10,
+    };
+    assert!(world.call(search("")).await.unwrap().is_empty());
+    assert!(world.call(search("#12")).await.unwrap().is_empty());
+    let gone = PrSearch {
+        project_id: "nope".into(),
+        query: String::new(),
+        limit: 1,
+    };
+    assert_eq!(refused(world.call(gone).await), ErrorCode::NotFound);
+    let missing = PrDetailGet {
+        thread_id: "nope".into(),
+        number: None,
+    };
+    assert_eq!(refused(world.call(missing).await), ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn nothing_runs_to_cancel_and_pushes_report_to_everyone() {
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    let target = GitTarget::Thread {
+        thread_id: id.clone(),
+    };
+    let stop = GitCancel {
+        target: target.clone(),
+    };
+    assert!(!world.call(stop).await.unwrap());
+    let clone = GitCancel {
+        target: GitTarget::Clone {
+            url: "https://user:secret@host.test/r.git".into(),
+        },
+    };
+    assert!(!world.call(clone).await.unwrap());
+
+    // A push without a remote fails, and everyone hears it began and failed.
+    let (_client, mut frames) = world.app.hub.connect();
+    let refused_push = world
+        .call(GitPush {
+            thread_id: id.clone(),
+        })
+        .await;
+    assert!(refused_push.is_err());
+    let mut phases = Vec::new();
+    while let Ok(frame) = frames.try_recv() {
+        if let ServerFrame::GitProgress { progress } = frame {
+            assert_eq!(progress.target, target);
+            assert_eq!(progress.operation, GitOperation::Push);
+            phases.push(progress.phase);
+        }
+    }
+    assert_eq!(phases.first(), Some(&ProgressPhase::Running));
+    assert_eq!(phases.last(), Some(&ProgressPhase::Failed));
+    // The next one is not blocked by the failed one.
+    assert!(world.call(GitPush { thread_id: id }).await.is_err());
+}
+
+#[tokio::test]
+async fn editors_are_for_the_machine_of_the_server_only() {
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    // The test client is not marked local, as one behind a proxy or on the network is not.
+    assert!(world.call(EditorsList {}).await.unwrap().is_empty());
+    let open = EditorOpen {
+        thread_id: id.clone(),
+        editor: "vscode".into(),
+        path: Some("README.md".into()),
+        line: Some(1),
+    };
+    let message = world.call(open).await.unwrap_err().message;
+    assert!(message.contains("own machine"), "{message}");
+
+    let (client, _frames) = world.app.hub.connect();
+    world.app.hub.mark_local(client);
+    let full = device(Access::Full);
+    let as_local = |call: EditorOpen| world.call_from(client, &full, call);
+    let call = |editor: &str, path: Option<&str>| EditorOpen {
+        thread_id: id.clone(),
+        editor: editor.into(),
+        path: path.map(Into::into),
+        line: None,
+    };
+    for bad in ["rm", "../x", "", "vscode;ls"] {
+        let error = as_local(call(bad, None)).await.unwrap_err();
+        assert!(
+            error.message.contains("not an editor"),
+            "{bad}: {}",
+            error.message
+        );
+    }
+    // Paths are checked before anything starts, whatever editor is installed.
+    let outside = as_local(call("vscode", Some("../../etc/passwd"))).await;
+    assert!(outside.is_err());
+    let gone = as_local(call("vscode", Some("missing.txt")))
+        .await
+        .unwrap_err();
+    assert!(gone.message.contains("does not exist") || gone.message.contains("not found"));
+    world.app.hub.disconnect(client);
+}
+
+#[tokio::test]
+async fn skills_and_scans_name_only_known_projects() {
+    let world = World::new().await;
+    let gone = SkillsList {
+        project_id: "nope".into(),
+        agent: None,
+    };
+    assert_eq!(refused(world.call(gone).await), ErrorCode::NotFound);
+    let none = SkillsList {
+        project_id: world.project.id.clone(),
+        agent: Some("not-an-agent".into()),
+    };
+    assert!(world.call(none).await.unwrap().is_empty());
+    let found = world.call(ProjectsScan {}).await.unwrap();
+    assert!(
+        found.iter().all(|repo| repo.path != world.project.path),
+        "known projects are left out"
+    );
+    assert!(found.len() <= 200);
+}

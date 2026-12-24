@@ -17,7 +17,7 @@ use crate::{
 };
 use axum::{
     extract::{
-        State,
+        ConnectInfo, State,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::HeaderMap,
@@ -31,6 +31,7 @@ use rustycrew_proto::{rpc::Call, *};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
+    net::SocketAddr,
     panic::AssertUnwindSafe,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -112,6 +113,7 @@ impl End {
 
 pub(super) async fn upgrade(
     State(web): State<Web>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, Failure> {
@@ -126,7 +128,10 @@ pub(super) async fn upgrade(
     Ok(upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| serve(web, device, headers, socket)))
+        .on_upgrade(move |socket| {
+            let local = super::locality::on_this_machine(peer.ip(), &headers);
+            serve(web, device, headers, local, socket)
+        }))
 }
 
 /// Undoes everything a connection registered.
@@ -143,8 +148,11 @@ impl Drop for Registration {
     }
 }
 
-async fn serve(web: Web, device: Device, headers: HeaderMap, socket: WebSocket) {
+async fn serve(web: Web, device: Device, headers: HeaderMap, local: bool, socket: WebSocket) {
     let (client, frames) = web.app.hub.connect();
+    if local {
+        web.app.hub.mark_local(client);
+    }
     let _registration = Registration {
         app: web.app.clone(),
         client,
@@ -252,6 +260,8 @@ fn lane(call: &Call) -> Option<Lane> {
         Call::MessageSend(call) => Lane::Thread(call.thread_id.clone()),
         // Changing the model and then sending must not send with the old model.
         Call::ThreadUpdate(call) => Lane::Thread(call.id.clone()),
+        Call::ThreadVisit(call) => Lane::Thread(call.id.clone()),
+        Call::QueueMove(call) => Lane::Thread(call.thread_id.clone()),
         Call::QueueEdit(call) => Lane::Thread(call.thread_id.clone()),
         Call::ThreadSubscribe(call) => Lane::Subscription(call.id.clone()),
         Call::ThreadUnsubscribe(call) => Lane::Subscription(call.id.clone()),

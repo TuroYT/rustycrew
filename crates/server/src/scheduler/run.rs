@@ -371,8 +371,11 @@ async fn begin<H: Host>(
     schedule.last_run_at = Some(now);
     schedule.last_status = RunStatus::Running;
     if trigger == Trigger::Due {
-        schedule.next_run_at =
-            next_run(&schedule.spec.recurrence, now, &zone_of(&schedule.spec, zone));
+        schedule.next_run_at = next_run(
+            &schedule.spec.recurrence,
+            now,
+            &zone_of(&schedule.spec, zone),
+        );
         if matches!(schedule.spec.recurrence, Recurrence::Once { .. }) {
             schedule.spec.enabled = false;
         }
@@ -457,7 +460,10 @@ async fn finish<H: Host>(host: &H, id: &ScheduleId, outcome: &Reply<ThreadId>) -
 /// did. A run being started is left alone. Says whether a run is still working or waiting.
 pub(crate) async fn settle<H: Host>(host: &H) -> Reply<bool> {
     let _writing = WRITES.lock().await;
-    let firing = FIRING.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let firing = FIRING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     let mut all = host.store().schedules().await.map_err(failure)?;
     let mut changed = false;
     let mut waiting = false;
@@ -475,7 +481,10 @@ pub(crate) async fn settle<H: Host>(host: &H) -> Reply<bool> {
                 if let Some((status, error)) = ended {
                     schedule.last_status = status;
                     schedule.last_error = error.or(schedule.last_error.take());
-                    host.store().schedule_save(schedule).await.map_err(failure)?;
+                    host.store()
+                        .schedule_save(schedule)
+                        .await
+                        .map_err(failure)?;
                     changed = true;
                 }
             }

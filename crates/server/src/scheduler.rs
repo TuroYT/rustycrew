@@ -49,9 +49,10 @@ pub async fn delete(app: &Shared, id: &ScheduleId) -> Reply<()> {
 /// when the run itself cannot start: the reason is also kept in `last_error`.
 pub async fn run_now(app: &Shared, id: &ScheduleId) -> Reply<()> {
     let zone = jiff::tz::TimeZone::system();
-    run::fire(app, id, Trigger::Manual, crate::util::now(), &zone)
-        .await
-        .map(drop)
+    let started = run::fire(app, id, Trigger::Manual, crate::util::now(), &zone).await;
+    // The loop then follows the run and tells when it ends.
+    WAKE.notify_one();
+    started
 }
 
 /// Switches off the schedules that can no longer run because their project or thread is gone.
@@ -87,6 +88,12 @@ async fn tick(app: &Shared, zone: &jiff::tz::TimeZone) -> Duration {
     };
     let mut sleep = LONGEST_SLEEP;
     let mut due = false;
+    // A run that has not ended is looked at again soon, to tell when it does.
+    match run::settle(app).await {
+        Ok(true) => sleep = RETRY,
+        Ok(false) => {}
+        Err(error) => tracing::warn!("could not settle the schedule runs: {}", error.message),
+    }
     for schedule in &schedules {
         let Some(at) = schedule.next_run_at.filter(|_| schedule.spec.enabled) else {
             continue;

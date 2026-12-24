@@ -223,6 +223,7 @@ impl TestServer {
             default_branch: None,
             missing: false,
             position: 0,
+            pinned: false,
             created_at: 0,
             default_config: None,
             default_workspace: None,
@@ -934,4 +935,56 @@ async fn terminal_output_follows_its_replay_without_gap() {
     assert_eq!(code, 3);
     let text = String::from_utf8_lossy(&seen);
     assert!(text.contains("line-0-é\r\n") && text.contains("line-1999-é\r\n"));
+}
+
+#[tokio::test]
+async fn a_project_icon_is_served_to_paired_devices_inside_a_sandbox() {
+    let server = TestServer::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let project = server.project(folder.path()).await;
+    let path = format!("GET /api/projects/{}/icon", project.id);
+    assert_eq!(server.send(&path, &[], b"").await.status, 401);
+
+    let cookie = server.cookie(Access::ReadOnly).await;
+    let auth = [("Cookie", cookie.as_str())];
+    let none = server.send(&path, &auth, b"").await;
+    assert_eq!(none.status, 404);
+    let unknown = server.send("GET /api/projects/nope/icon", &auth, b"").await;
+    assert_eq!(unknown.status, 404);
+
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+    std::fs::create_dir(folder.path().join("public")).unwrap();
+    std::fs::write(folder.path().join("public/favicon.svg"), svg).unwrap();
+    let icon = server.send(&path, &auth, b"").await;
+    assert_eq!(icon.status, 200);
+    assert_eq!(icon.body, svg.as_bytes());
+    assert_eq!(icon.header("content-type"), Some("image/svg+xml"));
+    assert_eq!(icon.header("x-content-type-options"), Some("nosniff"));
+    let policy = icon.header("content-security-policy").unwrap();
+    assert!(
+        policy.contains("sandbox") && policy.contains("default-src 'none'"),
+        "{policy}"
+    );
+}
+
+#[tokio::test]
+async fn a_socket_from_loopback_is_marked_local_and_the_mark_dies_with_it() {
+    let server = TestServer::start().await;
+    let cookie = server.cookie(Access::Full).await;
+    let mut socket = server.connect(&cookie, &server.origin()).await.unwrap();
+    assert!(matches!(socket.frame().await, ServerFrame::Hello(_)));
+    assert!(
+        server.app.hub.is_local(ClientId(1)),
+        "loopback to a loopback host name"
+    );
+    assert!(!server.app.hub.is_local(ClientId(2)), "nobody else is");
+    drop(socket);
+    let started = std::time::Instant::now();
+    while server.app.hub.is_local(ClientId(1)) {
+        assert!(started.elapsed() < SOON, "the mark outlived the connection");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // A client that is not connected cannot be marked.
+    server.app.hub.mark_local(ClientId(1));
+    assert!(!server.app.hub.is_local(ClientId(1)));
 }

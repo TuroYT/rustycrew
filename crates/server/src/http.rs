@@ -1,6 +1,8 @@
 //! Routes, middleware and the WebSocket loop.
 
 mod attachments;
+mod icon;
+mod locality;
 mod socket;
 
 use crate::{
@@ -204,6 +206,7 @@ fn router(web: Web) -> Router {
         .route("/api/call", post(call))
         .route("/api/attachments", post(attachments::upload))
         .route("/api/attachments/{id}", get(attachments::download))
+        .route("/api/projects/{id}/icon", get(icon::project_icon))
         .route("/api/{*rest}", any(async || StatusCode::NOT_FOUND))
         .route("/ws", get(socket::upgrade))
         .route(

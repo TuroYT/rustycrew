@@ -27,6 +27,8 @@ const MAX_CHUNK: usize = 64 * 1024;
 /// A flood then skips old output instead of making the client lose its other frames.
 const MAX_WAITING: usize = 32;
 const WAITING_POLL: Duration = Duration::from_millis(20);
+/// How often the program in front of each shell is looked at.
+const FOREGROUND_POLL: Duration = Duration::from_millis(700);
 /// Slightly more than the time a closing terminal gives its programs.
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(2500);
 
@@ -38,6 +40,8 @@ pub struct Terminals {
 
 struct Entry {
     info: TerminalInfo,
+    /// The title while the shell is in front: `Terminal 2`, or the command it was opened with.
+    base: String,
     terminal: Terminal,
     watchers: HashMap<ClientId, AbortHandle>,
 }
@@ -63,17 +67,32 @@ impl Terminals {
         self.entries().values().map(|e| e.info.clone()).collect()
     }
 
+    /// The terminals of one thread, or all of them. Oldest first.
+    pub fn list_for(&self, thread: Option<&ThreadId>) -> Vec<TerminalInfo> {
+        let mut found = self.list();
+        if let Some(thread) = thread {
+            found.retain(|info| info.thread_id.as_ref() == Some(thread));
+        }
+        found
+    }
+
     pub async fn open(&self, app: &Shared, call: TerminalOpen) -> Result<TerminalInfo, RpcError> {
         self.check_room()?;
         let cwd = folder(app, &call.project_id, call.thread_id.as_ref()).await?;
         let shell = app.store.settings().await.map_err(internal)?.shell;
         let (cols, rows) = clamp(call.cols, call.rows);
         let command = call.command.filter(|command| !command.trim().is_empty());
+        let base = self.base_title(
+            command.as_deref(),
+            &call.project_id,
+            call.thread_id.as_ref(),
+        );
         let info = TerminalInfo {
             id: TerminalId::new(new_id("term")),
             project_id: call.project_id,
             thread_id: call.thread_id,
-            title: title(command.as_deref(), &shell),
+            title: base.clone(),
+            busy: false,
             cwd: cwd.to_string_lossy().into_owned(),
             cols,
             rows,
@@ -100,6 +119,7 @@ impl Terminals {
                 info.id.clone(),
                 Entry {
                     info: info.clone(),
+                    base,
                     terminal: terminal.clone(),
                     watchers: HashMap::new(),
                 },
@@ -113,11 +133,55 @@ impl Terminals {
             self.exited(app, &info.id, code);
         } else {
             tokio::spawn(watch_exit(app.clone(), info.id.clone(), events));
+            tokio::spawn(watch_foreground(app.clone(), info.id.clone()));
         }
         Ok(self
             .entries()
             .get(&info.id)
             .map_or(info, |entry| entry.info.clone()))
+    }
+
+    /// `Terminal 1`, `Terminal 2`, …: the lowest number the thread (or the project, for a
+    /// terminal of no thread) is not using. A terminal that runs a command is named after it.
+    fn base_title(
+        &self,
+        command: Option<&str>,
+        project: &ProjectId,
+        thread: Option<&ThreadId>,
+    ) -> String {
+        if let Some(command) = command {
+            let line = command.trim().lines().next().unwrap_or_default();
+            return first_chars(line, MAX_TITLE).to_owned();
+        }
+        let entries = self.entries();
+        let used = entries
+            .values()
+            .filter(|entry| {
+                entry.info.thread_id.as_ref() == thread && entry.info.project_id == *project
+            })
+            .map(|entry| entry.base.as_str());
+        numbered(used)
+    }
+
+    /// Looks at what runs in front of the shell and tells everyone when it changed. `false`
+    /// once the terminal is closed or ended: there is nothing more to follow.
+    fn follow(&self, app: &Shared, id: &TerminalId) -> bool {
+        let mut entries = self.entries();
+        let Some(entry) = entries.get_mut(id) else {
+            return false;
+        };
+        if entry.info.exit_code.is_some() {
+            return false;
+        }
+        let (title, busy) = shown(&entry.base, entry.terminal.foreground().as_deref());
+        if title != entry.info.title || busy != entry.info.busy {
+            entry.info.title = title;
+            entry.info.busy = busy;
+            app.hub.shell(ShellChange::Terminal {
+                terminal: entry.info.clone(),
+            });
+        }
+        true
     }
 
     fn check_room(&self) -> Result<(), RpcError> {
@@ -280,6 +344,12 @@ fn end(app: &Shared, entry: &Entry) {
     });
 }
 
+async fn watch_foreground(app: Shared, id: TerminalId) {
+    while app.terminals.follow(&app, &id) {
+        tokio::time::sleep(FOREGROUND_POLL).await;
+    }
+}
+
 async fn watch_exit(app: Shared, id: TerminalId, mut events: broadcast::Receiver<TermEvent>) {
     loop {
         match events.recv().await {
@@ -432,17 +502,23 @@ async fn folder(
     Ok(path.into())
 }
 
-fn title(command: Option<&str>, shell: &str) -> String {
-    if let Some(command) = command {
-        let line = command.trim().lines().next().unwrap_or_default();
-        return first_chars(line, MAX_TITLE).to_owned();
+/// The lowest `Terminal n` that none of `taken` is.
+fn numbered<'a>(taken: impl Iterator<Item = &'a str>) -> String {
+    let taken: std::collections::HashSet<&str> = taken.collect();
+    (1..)
+        .map(|number| format!("Terminal {number}"))
+        .find(|title| !taken.contains(title.as_str()))
+        .unwrap_or_default()
+}
+
+/// The title and whether a program is in front. A program whose name is unknown still
+/// makes the terminal busy.
+fn shown(base: &str, program: Option<&str>) -> (String, bool) {
+    match program {
+        None => (base.to_owned(), false),
+        Some(name) if name.trim().is_empty() => (base.to_owned(), true),
+        Some(name) => (first_chars(name.trim(), MAX_TITLE).to_owned(), true),
     }
-    let login = std::env::var("SHELL").unwrap_or_default();
-    let shell = [shell.trim(), &login]
-        .into_iter()
-        .find(|shell| !shell.is_empty())
-        .unwrap_or("sh");
-    shell.rsplit('/').next().unwrap_or(shell).to_owned()
 }
 
 /// The sizes `rustycrew-term` accepts, so clients are told the real one.

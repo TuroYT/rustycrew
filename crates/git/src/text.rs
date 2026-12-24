@@ -45,7 +45,7 @@ pub(crate) fn cut(text: &str, max: usize) -> &str {
 }
 
 /// Removes user names, passwords and tokens from every URL in `text`.
-pub(crate) fn redact(text: &str) -> String {
+pub fn redact(text: &str) -> String {
     let mut clean = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("://") {

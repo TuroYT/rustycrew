@@ -39,6 +39,11 @@ pub struct Located {
 }
 
 impl Located {
+    /// The real place of a path that exists, links resolved and kept inside the workspace.
+    pub fn existing(&self) -> Option<&Path> {
+        self.exists.then_some(self.full.as_path())
+    }
+
     fn shown(&self) -> String {
         if self.parts.is_empty() {
             "the workspace folder".into()

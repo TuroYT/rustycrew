@@ -153,7 +153,8 @@ fn every_call_is_in_the_right_class() {
         GitDiffGet {
             thread_id: id(),
             scope: DiffScope::Uncommitted,
-            ignore_whitespace: false
+            ignore_whitespace: false,
+            base: None,
         }
         .into_call()
     ));
@@ -166,7 +167,10 @@ fn every_call_is_in_the_right_class() {
     ));
     assert!(!needs_full(
         GitBranches {
-            project_id: project()
+            project_id: project(),
+            query: String::new(),
+            cursor: None,
+            limit: 0,
         }
         .into_call()
     ));
@@ -174,7 +178,8 @@ fn every_call_is_in_the_right_class() {
     assert!(!needs_full(
         UsageGet {
             since: 0,
-            utc_offset_minutes: 0
+            utc_offset_minutes: 0,
+            bucket: UsageBucket::default(),
         }
         .into_call()
     ));
@@ -732,6 +737,7 @@ async fn removing_a_project_forgets_everything_about_it_but_keeps_the_folder() {
             workspace: WorkspaceKind::Local,
         },
         enabled: true,
+        time_zone: None,
     };
     let schedule = world
         .call(ScheduleSave {
@@ -801,6 +807,7 @@ async fn deleting_a_thread_switches_off_the_schedules_that_wrote_to_it() {
             thread_id: thread.id.clone(),
         },
         enabled: true,
+        time_zone: None,
     };
     let saved = world.call(ScheduleSave { id: None, spec }).await.unwrap();
     world
@@ -844,6 +851,7 @@ async fn git_shows_status_history_and_branches_and_follows_a_switch() {
             thread_id: id.clone(),
             scope: DiffScope::Uncommitted,
             ignore_whitespace: false,
+            base: None,
         })
         .await
         .unwrap();
@@ -898,10 +906,18 @@ async fn git_shows_status_history_and_branches_and_follows_a_switch() {
     let branches = world
         .call(GitBranches {
             project_id: world.project.id.clone(),
+            query: String::new(),
+            cursor: None,
+            limit: 0,
         })
         .await
         .unwrap();
-    assert!(branches.iter().any(|b| b.name == "feature/x" && b.current));
+    assert!(
+        branches
+            .branches
+            .iter()
+            .any(|b| b.name == "feature/x" && b.current)
+    );
     for bad in ["", "  ", "-f", "a\nb"] {
         let call = GitSwitch {
             thread_id: id.clone(),
@@ -959,6 +975,7 @@ async fn the_diff_of_a_turn_needs_a_measured_turn() {
         thread_id: thread.id.clone(),
         scope,
         ignore_whitespace: false,
+        base: None,
     };
     world
         .eventually("the turn is measured", || async {
@@ -1263,16 +1280,21 @@ async fn a_folder_that_is_not_a_repository_has_no_git_state() {
     assert!(
         world
             .call(GitBranches {
-                project_id: project.id
+                project_id: project.id,
+                query: String::new(),
+                cursor: None,
+                limit: 0,
             })
             .await
             .unwrap()
+            .branches
             .is_empty()
     );
     let diff = GitDiffGet {
         thread_id: id.clone(),
         scope: DiffScope::Uncommitted,
         ignore_whitespace: false,
+        base: None,
     };
     assert!(world.call(diff).await.unwrap().files.is_empty());
     assert_eq!(
@@ -1360,7 +1382,8 @@ async fn usage_refuses_an_impossible_time_zone() {
                 world
                     .call(UsageGet {
                         since: 0,
-                        utc_offset_minutes: offset
+                        utc_offset_minutes: offset,
+                        bucket: UsageBucket::default(),
                     })
                     .await
             ),
@@ -1371,6 +1394,7 @@ async fn usage_refuses_an_impossible_time_zone() {
         .call(UsageGet {
             since: 0,
             utc_offset_minutes: 14 * 60,
+            bucket: UsageBucket::default(),
         })
         .await
         .unwrap();
@@ -1469,6 +1493,7 @@ async fn calls_pass_through_to_the_engine() {
             config: config(PermissionMode::FullAccess),
             workspace: WorkspaceKind::Local,
             base_branch: None,
+            start_from_remote: false,
             message: Some(text("hello")),
         })
         .await

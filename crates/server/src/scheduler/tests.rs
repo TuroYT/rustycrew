@@ -658,14 +658,23 @@ async fn a_run_is_running_while_its_thread_works_and_ends_with_it() {
     assert!(!run::settle(&host).await.unwrap(), "nothing to follow yet");
     let at = NOW + 5 * MINUTE;
     fire(&host, &saved.id, Trigger::Due, at).await.unwrap();
-    assert_eq!(stored(&host, &saved.id).await.last_status, RunStatus::Running);
+    assert_eq!(
+        stored(&host, &saved.id).await.last_status,
+        RunStatus::Running
+    );
     assert!(run::settle(&host).await.unwrap(), "still working");
-    assert_eq!(stored(&host, &saved.id).await.last_status, RunStatus::Running);
+    assert_eq!(
+        stored(&host, &saved.id).await.last_status,
+        RunStatus::Running
+    );
 
     set_thread_status(&host, "made0", ThreadStatus::Idle).await;
     assert!(!run::settle(&host).await.unwrap());
     let done = stored(&host, &saved.id).await;
-    assert_eq!((done.last_status, done.last_error), (RunStatus::Succeeded, None));
+    assert_eq!(
+        (done.last_status, done.last_error),
+        (RunStatus::Succeeded, None)
+    );
 
     // Settling again changes nothing and tells nobody.
     let told = *host.published.lock().unwrap();
@@ -678,7 +687,9 @@ async fn a_thread_that_fails_or_vanishes_fails_the_run_with_a_reason() {
     let host = fake().await;
     *host.status.lock().unwrap() = ThreadStatus::Running;
     let saved = save(&host, spec(every(5))).await.unwrap();
-    fire(&host, &saved.id, Trigger::Due, NOW + 5 * MINUTE).await.unwrap();
+    fire(&host, &saved.id, Trigger::Due, NOW + 5 * MINUTE)
+        .await
+        .unwrap();
     set_thread_status(&host, "made0", ThreadStatus::Failed).await;
     run::settle(&host).await.unwrap();
     let failed = stored(&host, &saved.id).await;
@@ -686,9 +697,14 @@ async fn a_thread_that_fails_or_vanishes_fails_the_run_with_a_reason() {
     assert!(failed.last_error.unwrap().contains("ended with an error"));
 
     // The next run clears the error and runs again.
-    fire(&host, &saved.id, Trigger::Due, NOW + 10 * MINUTE).await.unwrap();
+    fire(&host, &saved.id, Trigger::Due, NOW + 10 * MINUTE)
+        .await
+        .unwrap();
     let again = stored(&host, &saved.id).await;
-    assert_eq!((again.last_status, again.last_error), (RunStatus::Running, None));
+    assert_eq!(
+        (again.last_status, again.last_error),
+        (RunStatus::Running, None)
+    );
     host.store.thread_delete(&"made1".into()).await.unwrap();
     run::settle(&host).await.unwrap();
     let gone = stored(&host, &saved.id).await;
@@ -706,15 +722,25 @@ async fn a_run_that_cannot_start_is_failed_and_one_that_waits_is_queued_once() {
     let published = *host.published.lock().unwrap();
     let second = first + 5 * MINUTE;
     for step in 0..3 {
-        fire(&host, &saved.id, Trigger::Due, second + step).await.unwrap();
+        fire(&host, &saved.id, Trigger::Due, second + step)
+            .await
+            .unwrap();
     }
-    assert_eq!(stored(&host, &saved.id).await.last_status, RunStatus::Queued);
+    assert_eq!(
+        stored(&host, &saved.id).await.last_status,
+        RunStatus::Queued
+    );
     assert_eq!(*host.published.lock().unwrap(), published + 1, "told once");
-    assert!(run::settle(&host).await.unwrap(), "a waiting run is followed");
+    assert!(
+        run::settle(&host).await.unwrap(),
+        "a waiting run is followed"
+    );
 
     set_thread_status(&host, "made0", ThreadStatus::Idle).await;
     *host.fail.lock().unwrap() = Some(RpcError::new(ErrorCode::External, "No agent."));
-    fire(&host, &saved.id, Trigger::Due, second + 10).await.unwrap();
+    fire(&host, &saved.id, Trigger::Due, second + 10)
+        .await
+        .unwrap();
     let broken = stored(&host, &saved.id).await;
     assert_eq!(broken.last_status, RunStatus::Failed);
     assert_eq!(broken.last_error.as_deref(), Some("No agent."));
@@ -739,9 +765,13 @@ async fn a_schedule_reads_its_times_in_its_own_zone() {
     .await
     .unwrap();
     assert_eq!(paris.spec.time_zone.as_deref(), Some("Europe/Paris"));
-    // January: Paris is one hour ahead of UTC, so 09:00 there is 08:00 UTC.
-    let hour = 60 * MINUTE;
-    assert_eq!(utc.next_run_at.unwrap() - paris.next_run_at.unwrap(), hour);
+    let hour_in = |zone: &str, at: Millis| {
+        let at = jiff::Timestamp::from_millisecond(at).unwrap();
+        TimeZone::get(zone).unwrap().to_datetime(at).hour()
+    };
+    assert_eq!(hour_in("UTC", utc.next_run_at.unwrap()), 9);
+    assert_eq!(hour_in("Europe/Paris", paris.next_run_at.unwrap()), 9);
+    assert_ne!(utc.next_run_at, paris.next_run_at);
     // An empty name means the server's own zone.
     let blank = save(
         &host,
@@ -768,7 +798,7 @@ async fn a_schedule_reads_its_times_in_its_own_zone() {
     )
     .await
     .unwrap();
-    assert_eq!(moved.next_run_at.unwrap() - utc.next_run_at.unwrap(), 5 * hour);
+    assert_eq!(hour_in("America/New_York", moved.next_run_at.unwrap()), 9);
 }
 
 #[tokio::test]
@@ -784,6 +814,9 @@ async fn a_bad_zone_name_is_refused_with_advice() {
         )
         .await;
         assert!(message.contains("is not a time zone"), "{name}: {message}");
-        assert!(message.chars().count() < 120, "a long name is cut in the message");
+        assert!(
+            message.chars().count() < 120,
+            "a long name is cut in the message"
+        );
     }
 }

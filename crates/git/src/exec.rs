@@ -63,7 +63,8 @@ impl Watch {
         }
     }
 
-    pub(crate) fn step(&self, step: &str) {
+    /// Tells that a new step of the run begins.
+    pub fn step(&self, step: &str) {
         if let Some(report) = &self.report {
             report(Update::Step(step));
         }
@@ -82,7 +83,7 @@ impl Watch {
         }
     }
 
-    pub(crate) fn is_stopped(&self) -> bool {
+    pub fn is_stopped(&self) -> bool {
         self.stop.as_ref().is_some_and(|stop| *stop.borrow())
     }
 }

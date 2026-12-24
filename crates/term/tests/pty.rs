@@ -505,3 +505,38 @@ async fn many_terminals_run_side_by_side_without_mixing_output() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_program_in_front_is_named_until_it_ends() {
+    let terminal = Terminal::open(TermSpec {
+        command: None,
+        ..spec("")
+    })
+    .expect("open the terminal");
+    assert_eq!(terminal.foreground(), None, "the shell starts in front");
+    let mut attachment = terminal.attach();
+    // `exec` would replace the shell; a plain command keeps it as the parent.
+    terminal.write(b"sleep 30\r".to_vec()).unwrap();
+    let started = Instant::now();
+    let name = loop {
+        if let Some(name) = terminal.foreground() {
+            break name;
+        }
+        assert!(started.elapsed() < WAIT, "sleep never came to the front");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(name, "sleep");
+    terminal.write(vec![3]).unwrap();
+    terminal.write(b"echo back\r".to_vec()).unwrap();
+    wait_for(&mut attachment, "back").await;
+    let started = Instant::now();
+    while terminal.foreground().is_some() {
+        assert!(
+            started.elapsed() < WAIT,
+            "the shell never came back in front"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    terminal.close();
+}

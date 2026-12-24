@@ -18,7 +18,9 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::broadcast;
 
 use crate::{
-    Attachment, RETAINED_BYTES, TermError, TermEvent, TermSpec, procs::Leader, ring::Ring,
+    Attachment, RETAINED_BYTES, TermError, TermEvent, TermSpec,
+    procs::{self, Leader},
+    ring::Ring,
 };
 
 /// Events a receiver may fall behind by before it has to attach again.
@@ -190,6 +192,16 @@ impl Inner {
         lock(&self.master)
             .resize(pty_size(cols, rows))
             .map_err(|err| TermError::Io(io::Error::other(err)))
+    }
+
+    /// What runs in front of the shell: `Some(name)` for a program the shell started and
+    /// waits for, `Some("")` when its name cannot be read, `None` when the shell is in front.
+    pub(crate) fn foreground(&self) -> Option<String> {
+        let group = lock(&self.master).process_group_leader()?;
+        if group <= 0 || self.leader.leads(group) {
+            return None;
+        }
+        Some(procs::name_of(group).unwrap_or_default())
     }
 
     pub(crate) fn close(&self) {

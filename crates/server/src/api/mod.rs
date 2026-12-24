@@ -3,13 +3,18 @@
 mod addresses;
 mod browse;
 mod drafts;
+mod editors;
 pub mod files;
 mod git;
 mod gitwork;
+mod grep;
+pub mod operations;
 pub mod paths;
 mod projects;
+mod scan;
 mod search;
 mod settings;
+mod skills;
 mod threads;
 mod watch;
 mod workspace;
@@ -19,6 +24,8 @@ mod workspace_files;
 pub(crate) mod harness;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod workspace_tests;
 
 pub use watch::watch_pull_requests;
 
@@ -74,6 +81,9 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
 
         Call::ThreadCreate(call) => done(threads::create(app, call).await),
         Call::ThreadUpdate(call) => done(app.engine.update(app, &call.id, call.patch).await),
+        Call::ThreadVisit(call) => done(app.engine.visit(app, &call.id).await),
+        Call::ThreadReorder(call) => done(app.engine.reorder(app, call).await),
+        Call::ThreadRetitle(call) => done(app.engine.retitle(app, &call.id).await),
         Call::ThreadDelete(call) => done(threads::delete(app, call).await),
         Call::ThreadFork(call) => done(app.engine.fork(app, &call.id, &call.turn_id).await),
         Call::ThreadsArchived(_) => done(threads::archived(app).await),
@@ -104,7 +114,12 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         ),
         Call::QueueEdit(call) => done(
             app.engine
-                .queue_edit(app, &call.thread_id, &call.id, call.text)
+                .queue_edit(app, &call.thread_id, &call.id, call.message)
+                .await,
+        ),
+        Call::QueueMove(call) => done(
+            app.engine
+                .queue_move(app, &call.thread_id, &call.id, call.before)
                 .await,
         ),
         Call::QueueRemove(call) => done(
@@ -127,6 +142,8 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
 
         Call::GitStatusGet(call) => done(git::status(app, call).await),
         Call::GitDiffGet(call) => done(git::diff(app, call).await),
+        Call::GitTotals(call) => done(git::totals(app, call).await),
+        Call::GitFileLines(call) => done(git::file_lines(app, call).await),
         Call::GitCommits(call) => done(git::commits(app, call).await),
         Call::GitBranches(call) => done(git::branches(app, call).await),
         Call::GitSwitch(call) => done(gitwork::switch(app, call).await),
@@ -138,12 +155,21 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::PrDraft(call) => done(gitwork::draft_pull_request(app, call).await),
         Call::PrCreate(call) => done(gitwork::create_pull_request(app, call).await),
         Call::PrRefresh(call) => done(gitwork::refresh_pull_request(app, call).await),
+        Call::PrDetailGet(call) => done(git::pull_request_detail(app, call).await),
+        Call::PrSearch(call) => done(git::pull_request_search(app, call).await),
+        Call::GitCancel(call) => done(gitwork::cancel(app, call).await),
 
         Call::FilesList(call) => done(workspace_files::list(app, call).await),
         Call::FilesSearch(call) => done(search::files(app, call).await),
         Call::FileRead(call) => done(workspace_files::read(app, call).await),
         Call::FileWrite(call) => done(workspace_files::write(app, call).await),
+        Call::FilesGrep(call) => done(grep::grep(app, call).await),
+        Call::EditorsList(_) => done(Ok(editors::list(app, client))),
+        Call::EditorOpen(call) => done(editors::open(app, client, call).await),
+        Call::SkillsList(call) => done(skills::list(app, call).await),
+        Call::ProjectsScan(_) => done(scan::scan(app).await),
 
+        Call::TerminalList(call) => done(Ok(app.terminals.list_for(call.thread_id.as_ref()))),
         Call::TerminalOpen(call) => done(app.terminals.open(app, call).await),
         Call::TerminalAttach(call) => done(app.terminals.attach(app, client, &call.id)),
         Call::TerminalDetach(call) => {
@@ -164,6 +190,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::AgentsRefresh(_) => done(Ok(app.catalog.refresh(app).await)),
         Call::UsageGet(call) => done(settings::usage(app, call).await),
         Call::DevicesList(_) => done(settings::devices(app, device).await),
+        Call::DevicesStatus(_) => done(settings::devices_status(app).await),
         Call::DeviceRevoke(call) => done(crate::auth::Auth::revoke(app, &call.id).await),
         Call::PairingCreate(call) => {
             done(crate::auth::Auth::create_pairing(app, &call.origin, call.access).await)

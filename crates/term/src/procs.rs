@@ -82,6 +82,11 @@ impl Leader {
         }
     }
 
+    /// Whether `group` is the shell's own process group: the shell is in front.
+    pub(crate) fn leads(&self, group: i32) -> bool {
+        self.pid.as_raw() == group
+    }
+
     /// Whether anything in the shell's session still runs. A zombie does not count.
     #[cfg(target_os = "linux")]
     pub(crate) fn session_alive(&self) -> bool {
@@ -131,6 +136,19 @@ fn session_members(leader: Pid) -> Vec<Pid> {
 #[cfg(not(target_os = "linux"))]
 fn session_members(_leader: Pid) -> Vec<Pid> {
     Vec::new()
+}
+
+/// The name of a process, as the system keeps it: at most 15 bytes of its program's name.
+#[cfg(target_os = "linux")]
+pub(crate) fn name_of(pid: i32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn name_of(_pid: i32) -> Option<String> {
+    None
 }
 
 /// The session id of a live process. Zombies have nothing left to signal, so they count

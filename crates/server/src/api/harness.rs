@@ -135,6 +135,7 @@ impl World {
             default_branch: Some("main".into()),
             missing: false,
             position: 0,
+            pinned: false,
             created_at: 0,
             default_config: None,
             default_workspace: None,

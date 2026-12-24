@@ -25,7 +25,7 @@ pub async fn diff(app: &Shared, call: GitDiffGet) -> Reply<Diff> {
     let Some(repo) = workspace::repository(&located).await? else {
         return Ok(Diff::default());
     };
-    let compare = compare(app, &located, &repo, call.scope).await?;
+    let compare = compare(app, &located, &repo, call.scope, call.base).await?;
     repo.diff(&compare, call.ignore_whitespace)
         .await
         .map_err(git_error)
@@ -37,12 +37,16 @@ pub async fn compare(
     located: &Located,
     repo: &Repo,
     scope: DiffScope,
+    base: Option<String>,
 ) -> Reply<Compare> {
     Ok(match scope {
         DiffScope::Uncommitted => Compare::Uncommitted,
         DiffScope::Commit { sha } => Compare::Commit { sha },
         DiffScope::Branch => Compare::Since {
-            base: located.base_branch(repo).await?,
+            base: match base {
+                Some(base) => base,
+                None => located.base_branch(repo).await?,
+            },
         },
         DiffScope::Turn { turn_id } => {
             let turns = app
@@ -88,19 +92,65 @@ pub async fn commits(app: &Shared, call: GitCommits) -> Reply<Vec<Commit>> {
     }
 }
 
-pub async fn branches(app: &Shared, call: GitBranches) -> Reply<Vec<Branch>> {
-    let project = app
-        .store
-        .project(&call.project_id)
-        .await
-        .map_err(internal)?;
-    let Some(project) = project else {
+pub async fn branches(app: &Shared, call: GitBranches) -> Reply<BranchPage> {
+    let repo = project_repository(app, &call.project_id).await?;
+    match repo {
+        Some(repo) => repo
+            .branch_page(call.query.trim(), call.cursor.as_deref(), call.limit)
+            .await
+            .map_err(git_error),
+        None => Ok(BranchPage::default()),
+    }
+}
+
+/// The repository of a project's folder, `None` when it is not one.
+async fn project_repository(app: &Shared, project: &ProjectId) -> Reply<Option<Repo>> {
+    let Some(project) = app.store.project(project).await.map_err(internal)? else {
         return Err(not_found("This project no longer exists."));
     };
     let root = workspace::canonical_folder(&project.path).await?;
-    let repo = Repo::discover(&root).await.map_err(git_error)?;
-    match repo {
-        Some(repo) => repo.branches().await.map_err(git_error),
+    Repo::discover(&root).await.map_err(git_error)
+}
+
+pub async fn totals(app: &Shared, call: GitTotals) -> Reply<DiffTotals> {
+    let located = workspace::locate(app, &call.thread_id).await?;
+    let Some(repo) = workspace::repository(&located).await? else {
+        return Ok(DiffTotals::default());
+    };
+    let compare = compare(app, &located, &repo, call.scope, call.base).await?;
+    repo.diff_totals(&compare).await.map_err(git_error)
+}
+
+pub async fn file_lines(app: &Shared, call: GitFileLines) -> Reply<FileLines> {
+    let located = workspace::locate(app, &call.thread_id).await?;
+    let Some(repo) = workspace::repository(&located).await? else {
+        return Err(invalid("This folder is not a git repository."));
+    };
+    let compare = compare(app, &located, &repo, call.scope, None).await?;
+    repo.file_lines(&compare, &call.path, call.from, call.to)
+        .await
+        .map_err(git_error)
+}
+
+pub async fn pull_request_detail(app: &Shared, call: PrDetailGet) -> Reply<Option<PrDetail>> {
+    let located = workspace::locate(app, &call.thread_id).await?;
+    if located.pending_worktree() {
+        return Ok(None);
+    }
+    let Some(repo) = workspace::repository(&located).await? else {
+        return Ok(None);
+    };
+    repo.pull_request_detail(call.number)
+        .await
+        .map_err(git_error)
+}
+
+pub async fn pull_request_search(app: &Shared, call: PrSearch) -> Reply<Vec<PrSummary>> {
+    match project_repository(app, &call.project_id).await? {
+        Some(repo) => repo
+            .pull_requests_search(&call.query, call.limit)
+            .await
+            .map_err(git_error),
         None => Ok(Vec::new()),
     }
 }

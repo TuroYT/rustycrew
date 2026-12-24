@@ -45,8 +45,17 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
         return Err(invalid("This is not the address of a repository."));
     }
     let parent = folder(&call.parent).await?;
+    // Clients follow a clone by its address: one that holds a password is never sent back.
+    let target = GitTarget::Clone {
+        url: rustycrew_git::redact(url),
+    };
+    let running = app
+        .hub
+        .operations
+        .begin(&app.hub, target, GitOperation::Clone)?;
+    let cloned = Repo::clone_watched(url, &parent, running.watch()).await;
+    let repo = running.end(cloned).map_err(git_error)?;
     let _alone = EDITING.lock().await;
-    let repo = Repo::clone(url, &parent).await.map_err(git_error)?;
     register(app, repo.root()).await
 }
 
@@ -117,6 +126,7 @@ async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
         default_branch,
         missing: false,
         position,
+        pinned: false,
         created_at: now(),
         default_config: None,
         default_workspace: None,
@@ -129,7 +139,7 @@ async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
     Ok(project)
 }
 
-/// Only what a person edits changes: name, defaults and actions. The folder never moves.
+/// Only what a person edits changes: name, pin, defaults and actions. The folder never moves.
 pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
     let sent = call.project;
     let _alone = EDITING.lock().await;
@@ -138,6 +148,7 @@ pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
         return Err(not_found("This project no longer exists."));
     };
     project.name = clean_name(&sent.name)?;
+    project.pinned = sent.pinned;
     project.actions = clean_actions(sent.actions)?;
     if let Some(config) = &sent.default_config
         && !agent_exists(app, &config.agent).await?

@@ -3,7 +3,7 @@
 use super::{Reply, invalid, not_found, workspace};
 use crate::{Shared, util::internal};
 use rustycrew_git::Repo;
-use rustycrew_proto::rpc::*;
+use rustycrew_proto::{ProjectId, ThreadId, rpc::*};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -44,7 +44,7 @@ struct Cached {
 static CACHE: Mutex<Vec<(PathBuf, Arc<AsyncMutex<Cached>>)>> = Mutex::new(Vec::new());
 
 pub async fn files(app: &Shared, call: FilesSearch) -> Reply<Vec<String>> {
-    let root = search_root(app, &call).await?;
+    let root = search_root(app, &call.project_id, call.thread_id.as_ref()).await?;
     let names = names_of(&root).await?;
     let limit = match call.limit {
         0 => DEFAULT_RESULTS,
@@ -55,21 +55,21 @@ pub async fn files(app: &Shared, call: FilesSearch) -> Reply<Vec<String>> {
         .map_err(internal)
 }
 
-async fn search_root(app: &Shared, call: &FilesSearch) -> Reply<PathBuf> {
-    match &call.thread_id {
+pub(super) async fn search_root(
+    app: &Shared,
+    project_id: &ProjectId,
+    thread_id: Option<&ThreadId>,
+) -> Reply<PathBuf> {
+    match thread_id {
         Some(thread) => {
             let located = workspace::locate(app, thread).await?;
-            if located.project.id != call.project_id {
+            if located.project.id != *project_id {
                 return Err(invalid("This thread belongs to another project."));
             }
             Ok(located.root)
         }
         None => {
-            let project = app
-                .store
-                .project(&call.project_id)
-                .await
-                .map_err(internal)?;
+            let project = app.store.project(project_id).await.map_err(internal)?;
             let Some(project) = project else {
                 return Err(not_found("This project no longer exists."));
             };
@@ -78,7 +78,7 @@ async fn search_root(app: &Shared, call: &FilesSearch) -> Reply<PathBuf> {
     }
 }
 
-async fn names_of(root: &Path) -> Reply<Names> {
+pub(super) async fn names_of(root: &Path) -> Reply<Names> {
     let slot = slot(root);
     let mut cached = slot.lock().await;
     if cached.at.is_some_and(|at| at.elapsed() < CACHE_FOR) {

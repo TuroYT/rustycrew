@@ -33,6 +33,7 @@ impl Fixture {
                 default_branch: None,
                 missing: false,
                 position: 0,
+                pinned: false,
                 created_at: 0,
                 default_config: None,
                 default_workspace: None,
@@ -87,7 +88,11 @@ async fn an_ended_terminal_stays_readable_until_closed() {
     let (app, terminals) = (&fixture.app, &fixture.app.terminals);
     let (client, mut frames) = app.hub.connect();
     let info = fixture.open("here", " \n").await.unwrap();
-    assert_eq!((info.cols, info.rows, info.title.as_str()), (2, 1000, "sh"));
+    assert_eq!(
+        (info.cols, info.rows, info.title.as_str()),
+        (2, 1000, "Terminal 1")
+    );
+    assert!(!info.busy);
     assert_eq!(info.cwd, fixture.folder.path().to_str().unwrap());
 
     terminals.resize(app, &info.id, 100, 30).unwrap();
@@ -249,10 +254,125 @@ async fn terminals_close_with_their_project_and_with_the_server() {
     assert!(terminals.list().is_empty());
 }
 
+/// The title of the terminal at the first announcement with this `busy` flag.
+async fn title_when_busy(frames: &mut mpsc::Receiver<ServerFrame>, busy: bool) -> String {
+    loop {
+        if let ServerFrame::Shell {
+            change: ShellChange::Terminal { terminal },
+        } = next(frames).await
+            && terminal.busy == busy
+        {
+            return terminal.title;
+        }
+    }
+}
+
 #[test]
-fn titles_say_what_runs() {
-    assert_eq!(title(Some("  npm run dev\nsecond"), ""), "npm run dev");
-    assert_eq!(title(Some(&"é".repeat(61)), ""), "é".repeat(60));
-    assert_eq!(title(None, "/usr/bin/fish"), "fish");
-    assert!(!title(None, "").is_empty());
+fn a_terminal_without_a_command_gets_the_lowest_free_number() {
+    let none = std::iter::empty::<&str>();
+    assert_eq!(numbered(none), "Terminal 1");
+    assert_eq!(
+        numbered(["Terminal 1", "Terminal 3"].into_iter()),
+        "Terminal 2"
+    );
+    assert_eq!(
+        numbered(["npm run dev", "Terminal 2"].into_iter()),
+        "Terminal 1"
+    );
+    assert_eq!(
+        numbered(["Terminal 1", "Terminal 2"].into_iter()),
+        "Terminal 3"
+    );
+}
+
+#[test]
+fn the_program_in_front_names_the_terminal_and_makes_it_busy() {
+    assert_eq!(shown("Terminal 1", None), ("Terminal 1".into(), false));
+    assert_eq!(shown("Terminal 1", Some("cargo")), ("cargo".into(), true));
+    // The name is unknown: busy still shows, under the usual title.
+    assert_eq!(shown("Terminal 1", Some("")), ("Terminal 1".into(), true));
+    assert_eq!(shown("Terminal 1", Some(" ")), ("Terminal 1".into(), true));
+    assert_eq!(
+        shown("T", Some(&"é".repeat(61))),
+        ("é".repeat(MAX_TITLE), true)
+    );
+}
+
+#[tokio::test]
+async fn numbers_are_per_thread_and_come_back_when_a_terminal_closes() {
+    let fixture = Fixture::new().await;
+    let (app, terminals) = (&fixture.app, &fixture.app.terminals);
+    for id in ["a", "b"] {
+        let workspace = Workspace {
+            kind: WorkspaceKind::Local,
+            path: fixture.folder.path().to_str().unwrap().into(),
+            branch: None,
+            base_branch: None,
+        };
+        let config = RunConfig {
+            agent: "fake".into(),
+            model: None,
+            effort: None,
+            mode: PermissionMode::Supervised,
+            plan: false,
+        };
+        let thread = Thread::new(id.into(), "here".into(), id, config, workspace, 1);
+        app.store.thread_save(&thread).await.unwrap();
+    }
+    let open = |thread: Option<&str>| {
+        let call = TerminalOpen {
+            project_id: "here".into(),
+            thread_id: thread.map(Into::into),
+            cols: 80,
+            rows: 24,
+            command: None,
+        };
+        terminals.open(app, call)
+    };
+    let (a1, a2, b1, none1) = (
+        open(Some("a")).await.unwrap(),
+        open(Some("a")).await.unwrap(),
+        open(Some("b")).await.unwrap(),
+        open(None).await.unwrap(),
+    );
+    let titles = [&a1, &a2, &b1, &none1].map(|info| info.title.clone());
+    assert_eq!(
+        titles,
+        ["Terminal 1", "Terminal 2", "Terminal 1", "Terminal 1"]
+    );
+    terminals.close(app, &a1.id).unwrap();
+    assert_eq!(open(Some("a")).await.unwrap().title, "Terminal 1");
+    let of_a: Vec<_> = terminals
+        .list_for(Some(&"a".into()))
+        .into_iter()
+        .map(|info| info.title)
+        .collect();
+    assert_eq!(of_a.len(), 2);
+    assert_eq!(terminals.list_for(None).len(), 4);
+    assert!(terminals.list_for(Some(&"none".into())).is_empty());
+    terminals.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_running_program_titles_the_terminal_until_it_ends() {
+    let fixture = Fixture::new().await;
+    let (app, terminals) = (&fixture.app, &fixture.app.terminals);
+    let (_client, mut frames) = app.hub.connect();
+    let call = TerminalOpen {
+        project_id: "here".into(),
+        thread_id: None,
+        cols: 80,
+        rows: 24,
+        command: None,
+    };
+    let info = terminals.open(app, call).await.unwrap();
+    let send = |text: &str| terminals.input(&info.id, &STANDARD.encode(text)).unwrap();
+    send("sleep 30\n");
+    assert_eq!(title_when_busy(&mut frames, true).await, "sleep");
+    assert_eq!(terminals.list()[0].title, "sleep");
+    send("\u{3}");
+    assert_eq!(title_when_busy(&mut frames, false).await, "Terminal 1");
+    assert!(!terminals.list()[0].busy);
+    terminals.shutdown().await;
 }

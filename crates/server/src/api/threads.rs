@@ -9,6 +9,15 @@ const MAX_HITS: u32 = 100;
 const MAX_PAGE: u32 = 500;
 
 pub async fn create(app: &Shared, call: ThreadCreate) -> Reply<Thread> {
+    let from_remote = call.start_from_remote && call.workspace == WorkspaceKind::Worktree;
+    let base_branch = if from_remote {
+        let base = app
+            .engine
+            .remote_base(app, &call.project_id, call.base_branch);
+        Some(base.await?)
+    } else {
+        call.base_branch
+    };
     app.engine
         .create(
             app,
@@ -16,7 +25,7 @@ pub async fn create(app: &Shared, call: ThreadCreate) -> Reply<Thread> {
                 project_id: call.project_id,
                 config: call.config,
                 workspace: call.workspace,
-                base_branch: call.base_branch,
+                base_branch,
                 title: None,
                 origin: None,
                 message: call.message,

@@ -28,7 +28,8 @@ pub async fn save(app: &Shared, device: &Device, sent: Settings) -> Reply<Settin
     }
     let _alone = SAVING.lock().await;
     let stored = app.store.settings().await.map_err(internal)?;
-    let settings = sent.keep_hidden(&stored);
+    let mut settings = sent.keep_hidden(&stored);
+    settings.migrate_keybindings();
     validate(app, &settings)?;
     app.store.settings_save(&settings).await.map_err(internal)?;
     // The socket of each client hides what that device may not see.
@@ -173,7 +174,18 @@ fn check_keybindings(settings: &Settings) -> Reply<()> {
         .keybindings
         .iter()
         .any(|(command, keys)| command.is_empty() || too_long(command) || too_long(keys));
-    if settings.keybindings.len() > MAX_KEYBINDINGS || bad {
+    let bad_rule = |rule: &Keybinding| {
+        rule.command.trim_start_matches('-').is_empty()
+            || too_long(&rule.command)
+            || too_long(&rule.key)
+            || rule.when.as_deref().is_some_and(too_long)
+    };
+    let rules = &settings.keybinding_rules;
+    if settings.keybindings.len() > MAX_KEYBINDINGS
+        || rules.len() > MAX_KEYBINDINGS
+        || bad
+        || rules.iter().any(bad_rule)
+    {
         return Err(invalid("The keyboard shortcuts are not valid."));
     }
     Ok(())
@@ -194,13 +206,34 @@ pub async fn usage(app: &Shared, call: UsageGet) -> Reply<UsageReport> {
     if call.utc_offset_minutes.unsigned_abs() > 14 * 60 {
         return Err(invalid("The time zone offset is not valid."));
     }
-    let rows = app
-        .store
-        .usage(call.since, call.utc_offset_minutes)
-        .await
-        .map_err(internal)?;
-    let limits = app.store.limits().await.map_err(internal)?;
+    let rows = match call.bucket {
+        UsageBucket::Day => app.store.usage(call.since, call.utc_offset_minutes).await,
+        UsageBucket::Hour => {
+            app.store
+                .usage_by_hour(call.since, call.utc_offset_minutes)
+                .await
+        }
+    }
+    .map_err(internal)?;
+    let mut limits = app.store.limits().await.map_err(internal)?;
+    for limit in &mut limits {
+        limit.window_ms = limit
+            .window_ms
+            .or_else(|| LimitWindow::length_of_label(&limit.label));
+    }
     Ok(UsageReport { rows, limits })
+}
+
+pub async fn devices_status(app: &Shared) -> Reply<Vec<DeviceStatus>> {
+    let devices = app.store.devices().await.map_err(internal)?;
+    Ok(devices
+        .into_iter()
+        .map(|device| DeviceStatus {
+            kind: DeviceKind::from_name(&device.name),
+            connected: app.auth.is_connected(&device.id),
+            id: device.id,
+        })
+        .collect())
 }
 
 pub async fn devices(app: &Shared, device: &Device) -> Reply<Vec<Device>> {
