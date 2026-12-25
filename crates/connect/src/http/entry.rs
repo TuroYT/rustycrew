@@ -26,7 +26,7 @@ const MAX_BROWSER_NAME: usize = 64;
 const WRONG_CODE: &str = "This code is wrong or no longer valid. Look for the newest one.";
 const WRONG_PASSWORD: &str = "The password is wrong.";
 
-type Form<T> = Result<Json<T>, JsonRejection>;
+pub(super) type Form<T> = Result<Json<T>, JsonRejection>;
 
 /// The session that these cookies open.
 pub async fn visit(app: &Shared, headers: &HeaderMap) -> anyhow::Result<Option<Visit>> {
@@ -110,7 +110,7 @@ pub async fn reset(
 }
 
 /// Closes the sockets of every session of an account, but one.
-fn end_clients(app: &Shared, account: &str, keep: Option<i64>) {
+pub(super) fn end_clients(app: &Shared, account: &str, keep: Option<i64>) {
     app.relay.end(|of, party| {
         let ended = |session| Some(session) != keep;
         of == account && matches!(party, Party::Client { session } if ended(*session))
@@ -201,7 +201,7 @@ async fn check(app: &Shared, keys: &[Key], password: String, hash: Option<String
 }
 
 /// Signs the browser in, in place of the session it had.
-async fn open(
+pub(super) async fn open(
     app: &Shared,
     account: Account,
     browser_name: &str,

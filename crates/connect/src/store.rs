@@ -6,7 +6,9 @@ use crate::{
     util::new_id,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
-use rustycrew_connect_api::{Machine, Millis, Role, Session, Settings};
+use rustycrew_connect_api::{
+    Invitation, Joining, Machine, Member, Members, Millis, Role, Session, Settings,
+};
 use std::path::Path;
 
 pub const DAY: Millis = 24 * 60 * 60 * 1000;
@@ -16,8 +18,12 @@ pub const SESSION_IDLE: Millis = 30 * DAY;
 pub const BROWSER_IDLE: Millis = 180 * DAY;
 /// How precisely the last use of a session is known.
 const TOUCH_EVERY: Millis = 10 * 60 * 1000;
-/// How long the code of `reset-owner` works.
+/// How long the code of `reset-owner` works, and the link that gives a member a new password.
 pub const RESET_LIFETIME: Millis = 60 * 60 * 1000;
+/// How long the link for a new member works.
+pub const INVITATION_LIFETIME: Millis = DAY;
+/// Most links that may wait to be used.
+pub const MOST_INVITATIONS: i64 = 20;
 
 const SETUP_CODE: &str = "setup_code";
 const RESET_CODE: &str = "reset_code";
@@ -44,6 +50,29 @@ pub struct Account {
 pub struct Visit {
     pub session: i64,
     pub account: Account,
+}
+
+/// What became of a request for a link.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Made {
+    Link {
+        id: i64,
+        expires_at: Millis,
+    },
+    /// There is no such member: the owner has no link of this kind.
+    NoMember,
+    Disabled,
+    Crowded,
+}
+
+/// What became of the use of a link.
+#[derive(Debug)]
+pub enum Entered {
+    /// Wrong, used, expired, or cancelled.
+    Wrong,
+    /// Another account has this name already. The link is still good.
+    Taken,
+    Done(Account),
 }
 
 /// The digests of the two tokens that a browser gets when it signs in.
@@ -332,12 +361,218 @@ impl Store {
             .await
     }
 
+    /// Everyone who has an account, the owner first, and the links that wait.
+    pub async fn members(&self, now: Millis) -> anyhow::Result<Members> {
+        self.db
+            .run(move |tx| {
+                let mut rows = tx.prepare(
+                    "SELECT a.id, a.name, a.role, a.disabled_at, a.created_at,
+                            (SELECT count(*) FROM machines m WHERE m.account_id = a.id),
+                            (SELECT max(last_seen_at) FROM sessions s WHERE s.account_id = a.id)
+                     FROM accounts a ORDER BY a.role = 'member', a.name",
+                )?;
+                let members = rows.query_map([], |row| {
+                    Ok(Member {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        role: role_of(&row.get::<_, String>(2)?),
+                        disabled: row.get::<_, Option<Millis>>(3)?.is_some(),
+                        created_at: row.get(4)?,
+                        machines: row.get(5)?,
+                        last_seen_at: row.get(6)?,
+                    })
+                })?;
+                let members = members.collect::<Result<_, _>>()?;
+                let mut rows = tx.prepare(
+                    "SELECT i.id, a.name, i.expires_at FROM invitations i
+                     LEFT JOIN accounts a ON a.id = i.account_id
+                     WHERE i.expires_at > ?1 ORDER BY i.created_at, i.id",
+                )?;
+                let invitations = rows.query_map([now], |row| {
+                    Ok(Invitation {
+                        id: row.get(0)?,
+                        member: row.get(1)?,
+                        expires_at: row.get(2)?,
+                    })
+                })?;
+                Ok(Members {
+                    members,
+                    invitations: invitations.collect::<Result<_, _>>()?,
+                })
+            })
+            .await
+    }
+
+    /// Makes a link, for a new member or, when `member` is given, to choose a new password. A
+    /// member has one such link at a time: the new one replaces the old.
+    pub async fn invite(
+        &self,
+        by: String,
+        member: Option<String>,
+        code_hash: String,
+        now: Millis,
+    ) -> anyhow::Result<Made> {
+        self.db
+            .run(move |tx| {
+                tx.execute("DELETE FROM invitations WHERE expires_at <= ?1", [now])?;
+                if let Some(member) = &member {
+                    let disabled = tx
+                        .query_row(
+                            "SELECT disabled_at IS NOT NULL FROM accounts
+                             WHERE id = ?1 AND role = 'member'",
+                            [member],
+                            |row| row.get::<_, bool>(0),
+                        )
+                        .optional()?;
+                    match disabled {
+                        None => return Ok(Made::NoMember),
+                        Some(true) => return Ok(Made::Disabled),
+                        Some(false) => {}
+                    }
+                    tx.execute("DELETE FROM invitations WHERE account_id = ?1", [member])?;
+                }
+                let waiting: i64 =
+                    tx.query_row("SELECT count(*) FROM invitations", [], |row| row.get(0))?;
+                if waiting >= MOST_INVITATIONS {
+                    return Ok(Made::Crowded);
+                }
+                let lifetime = if member.is_some() {
+                    RESET_LIFETIME
+                } else {
+                    INVITATION_LIFETIME
+                };
+                let expires_at = now + lifetime;
+                let id = tx.query_row(
+                    "INSERT INTO invitations (hash, account_id, created_by, created_at, expires_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
+                    params![code_hash, member, by, now, expires_at],
+                    |row| row.get(0),
+                )?;
+                Ok(Made::Link { id, expires_at })
+            })
+            .await
+    }
+
+    /// Returns whether there was such a link.
+    pub async fn cancel_invitation(&self, id: i64) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                let cancelled = tx.execute("DELETE FROM invitations WHERE id = ?1", [id])?;
+                Ok(cancelled > 0)
+            })
+            .await
+    }
+
+    /// What a link is for, if it works.
+    pub async fn invitation(
+        &self,
+        code_hash: String,
+        now: Millis,
+    ) -> anyhow::Result<Option<Joining>> {
+        self.db
+            .run(move |tx| {
+                let found = tx
+                    .query_row(
+                        "SELECT a.name FROM invitations i
+                         LEFT JOIN accounts a ON a.id = i.account_id
+                         WHERE i.hash = ?1 AND i.expires_at > ?2
+                           AND (i.account_id IS NULL OR a.disabled_at IS NULL)",
+                        params![code_hash, now],
+                        |row| row.get::<_, Option<String>>(0),
+                    )
+                    .optional()?;
+                Ok(found.map(|name| match name {
+                    Some(name) => Joining::Password { name },
+                    None => Joining::Account,
+                }))
+            })
+            .await
+    }
+
+    /// Uses a link, once. A new member is made with `name`. For a member who forgot the
+    /// password, every session ends and every browser is forgotten.
+    pub async fn join(
+        &self,
+        code_hash: String,
+        name: String,
+        password_hash: String,
+        now: Millis,
+    ) -> anyhow::Result<Entered> {
+        self.db
+            .run(move |tx| {
+                let found = tx
+                    .query_row(
+                        "SELECT id, account_id FROM invitations WHERE hash = ?1 AND expires_at > ?2",
+                        params![code_hash, now],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+                    )
+                    .optional()?;
+                let Some((link, member)) = found else {
+                    return Ok(Entered::Wrong);
+                };
+                let account = match member {
+                    None => {
+                        let taken = tx.query_row(
+                            "SELECT EXISTS (SELECT 1 FROM accounts WHERE name = ?1)",
+                            [&name],
+                            |row| row.get::<_, bool>(0),
+                        )?;
+                        if taken {
+                            return Ok(Entered::Taken);
+                        }
+                        insert_account(tx, &name, &password_hash, Role::Member, now)?
+                    }
+                    Some(member) => {
+                        let known = tx
+                            .query_row(&account_where("id = ?1"), [member], account_row)
+                            .optional()?;
+                        let Some(account) = known.filter(|account| !account.disabled) else {
+                            tx.execute("DELETE FROM invitations WHERE id = ?1", [link])?;
+                            return Ok(Entered::Wrong);
+                        };
+                        set_password(tx, &account.id, &password_hash)?;
+                        tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&account.id])?;
+                        account
+                    }
+                };
+                tx.execute("DELETE FROM invitations WHERE id = ?1", [link])?;
+                Ok(Entered::Done(account))
+            })
+            .await
+    }
+
+    /// Disables a member, or enables one again. Disabling ends the sessions of the member and
+    /// cancels the link that gave a new password. Returns whether there is such a member:
+    /// the owner cannot be disabled.
+    pub async fn set_disabled(
+        &self,
+        member: String,
+        disabled: bool,
+        now: Millis,
+    ) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                let changed = tx.execute(
+                    "UPDATE accounts SET disabled_at = CASE WHEN ?2 THEN COALESCE(disabled_at, ?3) END
+                     WHERE id = ?1 AND role = 'member'",
+                    params![member, disabled, now],
+                )?;
+                if disabled && changed > 0 {
+                    tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&member])?;
+                    tx.execute("DELETE FROM invitations WHERE account_id = ?1", [&member])?;
+                }
+                Ok(changed > 0)
+            })
+            .await
+    }
+
     /// The machines of an account, by name. The database does not know which are online.
     pub async fn machines(&self, account: String) -> anyhow::Result<Vec<Machine>> {
         self.db
             .run(move |tx| {
                 let mut rows = tx.prepare(
-                    "SELECT id, name, version, added_at, last_seen_at FROM machines
+                    "SELECT id, name, version, added_at, last_seen_at, lower(hex(public_key))
+                     FROM machines
                      WHERE account_id = ?1 ORDER BY name COLLATE NOCASE, added_at, id",
                 )?;
                 let rows = rows.query_map([account], |row| {
@@ -347,6 +582,7 @@ impl Store {
                         version: row.get(2)?,
                         added_at: row.get(3)?,
                         last_seen_at: row.get(4)?,
+                        key: row.get(5)?,
                         online: false,
                     })
                 })?;
@@ -516,6 +752,7 @@ pub(crate) fn offer_reset(
 pub(crate) fn mark_restored(conn: &mut Connection, now: Millis) -> rusqlite::Result<()> {
     let tx = db::begin(conn)?;
     tx.execute("DELETE FROM sessions", [])?;
+    tx.execute("DELETE FROM invitations", [])?;
     for key in [SETUP_CODE, RESET_CODE, RESET_EXPIRES] {
         clear(&tx, key)?;
     }
@@ -590,18 +827,21 @@ fn account_where(condition: &str) -> String {
 }
 
 fn account_row(row: &Row<'_>) -> rusqlite::Result<Account> {
-    let role: String = row.get(2)?;
     Ok(Account {
         id: row.get(0)?,
         name: row.get(1)?,
-        role: if role == role_name(Role::Owner) {
-            Role::Owner
-        } else {
-            Role::Member
-        },
+        role: role_of(&row.get::<_, String>(2)?),
         password_hash: row.get(3)?,
         disabled: row.get::<_, Option<Millis>>(4)?.is_some(),
     })
+}
+
+fn role_of(name: &str) -> Role {
+    if name == role_name(Role::Owner) {
+        Role::Owner
+    } else {
+        Role::Member
+    }
 }
 
 fn role_name(role: Role) -> &'static str {
@@ -656,19 +896,6 @@ pub(crate) mod testing {
                 .await
                 .unwrap()
         }
-
-        pub async fn disable(&self, account: &str) {
-            let account = account.to_owned();
-            self.db
-                .run(move |tx| {
-                    tx.execute(
-                        "UPDATE accounts SET disabled_at = 1 WHERE id = ?1",
-                        [account],
-                    )
-                })
-                .await
-                .unwrap();
-        }
     }
 
     /// A machine whose key is this byte, repeated.
@@ -699,6 +926,142 @@ mod tests {
             name: "Firefox on Linux".into(),
             replaces: [None, None],
         }
+    }
+
+    async fn owner(store: &Store) -> Account {
+        assert!(store.offer_setup("setup".into()).await.unwrap());
+        let made = store.create_owner("setup".into(), "ada".into(), "hash".into(), 0);
+        made.await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_link_works_until_the_moment_it_expires() {
+        let (_dir, store) = store();
+        let ada = owner(&store).await;
+        let made = store
+            .invite(ada.id.clone(), None, "h".into(), 100)
+            .await
+            .unwrap();
+        let Made::Link { expires_at, .. } = made else {
+            panic!("{made:?}");
+        };
+        assert_eq!(expires_at, 100 + INVITATION_LIFETIME);
+        let look = |at| store.invitation("h".into(), at);
+        assert!(look(expires_at - 1).await.unwrap().is_some());
+        assert!(look(expires_at).await.unwrap().is_none());
+        let join = |at| store.join("h".into(), "bob".into(), "hash".into(), at);
+        assert!(matches!(join(expires_at).await.unwrap(), Entered::Wrong));
+        assert!(matches!(
+            join(expires_at - 1).await.unwrap(),
+            Entered::Done(_)
+        ));
+        assert!(matches!(
+            join(expires_at - 1).await.unwrap(),
+            Entered::Wrong
+        ));
+        assert_eq!(store.members(0).await.unwrap().members.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn two_people_with_one_link_make_one_member() {
+        let (_dir, store) = store();
+        let ada = owner(&store).await;
+        store.invite(ada.id, None, "h".into(), 0).await.unwrap();
+        let join = |name: &str| store.join("h".into(), name.into(), "hash".into(), 1);
+        let (bob, eve) = tokio::join!(join("bob"), join("eve"));
+        let done = [bob.unwrap(), eve.unwrap()];
+        let made = done
+            .iter()
+            .filter(|joined| matches!(joined, Entered::Done(_)));
+        assert_eq!(made.count(), 1);
+        assert_eq!(store.members(1).await.unwrap().members.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_new_link_for_a_member_replaces_the_old_and_lasts_an_hour() {
+        let (_dir, store) = store();
+        let ada = owner(&store).await;
+        let bob = store.add_member("bob", "old").await;
+        let invite =
+            |hash: &str| store.invite(ada.id.clone(), Some(bob.id.clone()), hash.into(), 5);
+        invite("one").await.unwrap();
+        let second = invite("two").await.unwrap();
+        assert!(
+            matches!(second, Made::Link { expires_at, .. } if expires_at == 5 + RESET_LIFETIME)
+        );
+        assert!(store.invitation("one".into(), 6).await.unwrap().is_none());
+        let name = Joining::Password { name: "bob".into() };
+        assert_eq!(store.invitation("two".into(), 6).await.unwrap(), Some(name));
+        assert_eq!(store.members(6).await.unwrap().invitations.len(), 1);
+        // The owner is not a member to reset.
+        let own = store.invite(ada.id.clone(), Some(ada.id), "three".into(), 5);
+        assert_eq!(own.await.unwrap(), Made::NoMember);
+    }
+
+    #[tokio::test]
+    async fn a_new_password_through_a_link_ends_the_sessions() {
+        let (_dir, store) = store();
+        let ada = owner(&store).await;
+        let bob = store.add_member("bob", "old").await;
+        let add = store.add_session(bob.id.clone(), session("t", "b"), 0);
+        add.await.unwrap();
+        store
+            .invite(ada.id, Some(bob.id.clone()), "h".into(), 0)
+            .await
+            .unwrap();
+        let join = store.join("h".into(), String::new(), "new".into(), 1);
+        let Entered::Done(account) = join.await.unwrap() else {
+            panic!("the link did not work");
+        };
+        assert_eq!(account.id, bob.id);
+        assert!(store.visit("t".into(), 2).await.unwrap().is_none());
+        let known = store.account_by_name("bob".into()).await.unwrap().unwrap();
+        assert_eq!(known.password_hash, "new");
+        assert!(
+            store
+                .browser_account("b".into(), 2)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn links_are_at_most_twenty_and_a_disabled_member_has_none() {
+        let (_dir, store) = store();
+        let ada = owner(&store).await;
+        for index in 0..MOST_INVITATIONS {
+            let hash = format!("h{index}");
+            let made = store.invite(ada.id.clone(), None, hash, 0).await.unwrap();
+            assert!(matches!(made, Made::Link { .. }));
+        }
+        let more = store.invite(ada.id.clone(), None, "more".into(), 0);
+        assert_eq!(more.await.unwrap(), Made::Crowded);
+        // Links that expired make room.
+        let later = store.invite(ada.id.clone(), None, "later".into(), INVITATION_LIFETIME);
+        assert!(matches!(later.await.unwrap(), Made::Link { .. }));
+
+        let bob = store.add_member("bob", "hash").await;
+        assert!(store.set_disabled(bob.id.clone(), true, 7).await.unwrap());
+        let reset = store.invite(ada.id.clone(), Some(bob.id.clone()), "r".into(), 7);
+        assert_eq!(reset.await.unwrap(), Made::Disabled);
+        assert!(!store.set_disabled(ada.id, true, 7).await.unwrap());
+        assert!(store.set_disabled(bob.id.clone(), false, 8).await.unwrap());
+        let account = store.account_by_name("bob".into()).await.unwrap().unwrap();
+        assert!(!account.disabled);
+    }
+
+    #[tokio::test]
+    async fn a_restored_copy_has_no_links() {
+        let (dir, store) = store();
+        let ada = owner(&store).await;
+        store.invite(ada.id, None, "h".into(), 0).await.unwrap();
+        drop(store);
+        let mut conn = db::connect(&dir.path().join("a.sqlite")).unwrap();
+        mark_restored(&mut conn, 1).unwrap();
+        drop(conn);
+        let store = Store::open(&dir.path().join("a.sqlite")).unwrap();
+        assert!(store.invitation("h".into(), 2).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -747,7 +1110,7 @@ mod tests {
         let ada = store.add_member("ada", "hash").await;
         let add = store.add_session(ada.id.clone(), session("t", "b"), 0);
         add.await.unwrap();
-        store.disable(&ada.id).await;
+        store.set_disabled(ada.id.clone(), true, 1).await.unwrap();
         assert!(store.visit("t".into(), 1).await.unwrap().is_none());
         assert!(
             store

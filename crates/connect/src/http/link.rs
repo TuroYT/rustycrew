@@ -61,11 +61,7 @@ pub(super) async fn machine(
 ) -> Reply<Response> {
     let token = bearer(&headers)?;
     let Some(machine) = app.store.machine_seen(token.clone(), now()).await? else {
-        return Err(Failure::new(
-            StatusCode::UNAUTHORIZED,
-            ErrorCode::Forbidden,
-            "This machine is not in the list any more. Link it again.",
-        ));
+        return Err(not_in_list());
     };
     if let Some(version) = version(&headers) {
         let note = app.store.machine_version(machine.id.clone(), version);
@@ -78,6 +74,15 @@ pub(super) async fn machine(
         .relay
         .join(&machine.account, party)
         .ok_or_else(crowded)?;
+    // The account may have been disabled since the token was looked up.
+    if app
+        .store
+        .machine_seen(token.clone(), now())
+        .await?
+        .is_none()
+    {
+        return Err(not_in_list());
+    }
     tracing::info!(machine = machine.id, address = %visitor, "machine connected");
     Ok(open(app, joined, Pass::Machine(token), upgrade))
 }
@@ -107,7 +112,19 @@ pub(super) async fn client(
     };
     let joined = app.relay.join(&visit.account.id, party);
     let joined = joined.ok_or_else(crowded)?;
+    // The session may have ended, or the member been disabled, since it was looked up.
+    if super::entry::visit(&app, &headers).await?.is_none() {
+        return Err(super::signed_out());
+    }
     Ok(open(app, joined, Pass::Session(token), upgrade))
+}
+
+fn not_in_list() -> Failure {
+    Failure::new(
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Forbidden,
+        "This machine is not in the list any more. Link it again.",
+    )
 }
 
 fn crowded() -> Failure {

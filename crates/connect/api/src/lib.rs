@@ -92,6 +92,10 @@ pub struct Machine {
     /// As the machine calls itself. Two may have the same.
     pub name: String,
     pub version: String,
+    /// Its public key, 64 hexadecimal digits. A browser that is approved on the machine pinned
+    /// it, and does not believe this one.
+    #[serde(default)]
+    pub key: String,
     pub online: bool,
     pub added_at: Millis,
     /// `None` when it was never online.
@@ -131,6 +135,82 @@ impl Settings {
             Err(format!("Choose a number from 1 to {MOST_MACHINES}."))
         }
     }
+}
+
+/// A person with an account on the server. `GET /api/members`, for the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    /// Cannot sign in, and has no open connection.
+    pub disabled: bool,
+    pub machines: u32,
+    pub created_at: Millis,
+    /// The last use of any of its sessions. `None` when it never signed in.
+    pub last_seen_at: Option<Millis>,
+}
+
+/// A link that was made and not used yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invitation {
+    pub id: i64,
+    /// The name of the member who chooses a new password with it. `None` for a new member.
+    pub member: Option<String>,
+    pub expires_at: Millis,
+}
+
+/// `GET /api/members`: who is here, and what is waiting for someone to use it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Members {
+    pub members: Vec<Member>,
+    pub invitations: Vec<Invitation>,
+}
+
+/// `POST /api/invitations`: a link for a new member, or for a new password of a member.
+/// `DELETE /api/invitations/{id}` cancels one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    /// The id of the member to reset. `None` invites someone new.
+    pub member: Option<String>,
+}
+
+/// The answer to an [`Invite`]. The code is not kept in a form that can be shown again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invited {
+    pub code: String,
+    pub expires_at: Millis,
+}
+
+/// `PUT /api/members/{id}`
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disable {
+    pub disabled: bool,
+}
+
+/// `POST /api/join/look`: what a code is for.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Look {
+    pub code: String,
+}
+
+/// What the person who has a link is asked to do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "for", rename_all = "snake_case")]
+pub enum Joining {
+    /// Choose a name and a password.
+    Account,
+    /// Choose a new password for this member.
+    Password { name: String },
+}
+
+/// `POST /api/join`: uses a link. The name is for a new member and ignored otherwise.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Join {
+    pub code: String,
+    pub name: String,
+    pub password: String,
+    pub browser: String,
 }
 
 /// ASCII only, so that no name looks like another one.
@@ -196,6 +276,15 @@ mod tests {
             .is_ok()
         };
         assert!(!check(0) && check(1) && check(MOST_MACHINES) && !check(MOST_MACHINES + 1));
+    }
+
+    #[test]
+    fn what_a_link_is_for_is_tagged() {
+        let json = serde_json::to_string(&Joining::Account).unwrap();
+        assert_eq!(json, r#"{"for":"account"}"#);
+        let reset = Joining::Password { name: "bob".into() };
+        let json = serde_json::to_string(&reset).unwrap();
+        assert_eq!(serde_json::from_str::<Joining>(&json).unwrap(), reset);
     }
 
     #[test]

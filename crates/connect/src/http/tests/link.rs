@@ -12,11 +12,11 @@ use tokio_tungstenite::{
 
 const SOON: Duration = Duration::from_secs(20);
 
-struct Socket(WebSocketStream<MaybeTlsStream<TcpStream>>);
+pub(super) struct Socket(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 impl Site {
     /// Listens on a real port.
-    async fn listen(&self) -> SocketAddr {
+    pub(super) async fn listen(&self) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let service = router(self.app.clone()).into_make_service_with_connect_info::<SocketAddr>();
@@ -25,7 +25,7 @@ impl Site {
     }
 
     /// Adds a machine as its user does, and returns its token.
-    async fn add(&self, at: SocketAddr, owner: &mut Browser, name: &str) -> String {
+    pub(super) async fn add(&self, at: SocketAddr, owner: &mut Browser, name: &str) -> String {
         let token = format!("token of {name}");
         let (mut socket, code) = ask(at, &token, name, name.len() as u8).await;
         let path = format!("/api/links/{code}");
@@ -34,12 +34,16 @@ impl Site {
         assert!(answer.status.is_success(), "{}", answer.message());
         assert!(matches!(socket.hear().await, ToMachine::Asked { .. }));
         socket.say(&FromMachine::Answer { accept: true }).await;
-        assert_eq!(socket.hear().await, ToMachine::Linked);
+        assert!(matches!(socket.hear().await, ToMachine::Linked { .. }));
         token
     }
 }
 
-async fn dial(at: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Result<Socket, u16> {
+pub(super) async fn dial(
+    at: SocketAddr,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> Result<Socket, u16> {
     let mut request = format!("ws://{at}{path}").into_client_request().unwrap();
     for (name, value) in headers {
         let name: axum::http::HeaderName = name.parse().unwrap();
@@ -71,7 +75,7 @@ async fn ask(at: SocketAddr, token: &str, name: &str, key: u8) -> (Socket, Strin
     }
 }
 
-async fn machine(at: SocketAddr, token: &str, instance: u8) -> Socket {
+pub(super) async fn machine(at: SocketAddr, token: &str, instance: u8) -> Socket {
     let headers = [
         ("authorization", &*format!("Bearer {token}")),
         ("user-agent", "rustycrew/9.9.9"),
@@ -81,7 +85,7 @@ async fn machine(at: SocketAddr, token: &str, instance: u8) -> Socket {
     socket
 }
 
-async fn client(at: SocketAddr, browser: &Browser) -> Result<Socket, u16> {
+pub(super) async fn client(at: SocketAddr, browser: &Browser) -> Result<Socket, u16> {
     let pairs = browser.cookies.iter().map(|(k, v)| format!("{k}={v}"));
     let cookies = pairs.collect::<Vec<_>>().join("; ");
     let headers = [("origin", ORIGIN), ("cookie", &*cookies)];
@@ -90,7 +94,7 @@ async fn client(at: SocketAddr, browser: &Browser) -> Result<Socket, u16> {
     Ok(socket)
 }
 
-fn open(circuit: u32, target: &str) -> Vec<u8> {
+pub(super) fn open(circuit: u32, target: &str) -> Vec<u8> {
     let payload = &OpenRequest {
         versions: Versions::CURRENT,
         purpose: Purpose::Connect,
@@ -101,7 +105,7 @@ fn open(circuit: u32, target: &str) -> Vec<u8> {
     Frame::Open { circuit, payload }.encode()
 }
 
-fn close(circuit: u32, code: CloseCode) -> Vec<u8> {
+pub(super) fn close(circuit: u32, code: CloseCode) -> Vec<u8> {
     Frame::Close { circuit, code }.encode()
 }
 
@@ -122,11 +126,11 @@ impl Socket {
         }
     }
 
-    async fn send(&mut self, frame: Vec<u8>) {
+    pub(super) async fn send(&mut self, frame: Vec<u8>) {
         self.0.send(Message::binary(frame)).await.unwrap();
     }
 
-    async fn frame(&mut self) -> Vec<u8> {
+    pub(super) async fn frame(&mut self) -> Vec<u8> {
         match self.next().await {
             Some(Message::Binary(frame)) => frame.into(),
             other => panic!("{other:?}"),
@@ -144,7 +148,7 @@ impl Socket {
         assert!(matches!(Frame::decode(&welcome), Ok(Frame::Welcome(_))));
     }
 
-    async fn close_code(&mut self) -> Option<u16> {
+    pub(super) async fn close_code(&mut self) -> Option<u16> {
         loop {
             if let Message::Close(frame) = self.next().await? {
                 return frame.map(|frame| frame.code.into());
@@ -153,7 +157,7 @@ impl Socket {
     }
 }
 
-async fn list(browser: &mut Browser, known: &str) -> MachineList {
+pub(super) async fn list(browser: &mut Browser, known: &str) -> MachineList {
     let answer = browser.get(&format!("/api/machines?known={known}")).await;
     serde_json::from_slice(&answer.body).unwrap_or_else(|_| panic!("{}", answer.message()))
 }
@@ -189,10 +193,13 @@ async fn a_machine_is_added_comes_online_and_is_removed() {
     assert_eq!(socket.hear().await, question);
     assert_eq!(ada.get(&path).await.json()["step"]["at"], "asked");
     socket.say(&FromMachine::Answer { accept: true }).await;
-    assert_eq!(socket.hear().await, ToMachine::Linked);
+    let ToMachine::Linked { machine: known } = socket.hear().await else {
+        panic!("not linked")
+    };
     let added = added.await.unwrap();
     assert!(!added.machines[0].online && added.machines[0].last_seen_at.is_none());
     let id = added.machines[0].id.clone();
+    assert_eq!((&known, &added.machines[0].key), (&id, &"01".repeat(32)));
     while ada.get(&path).await.json()["step"]["at"] != "linked" {}
 
     let mut desk = machine(at, "secret", 1).await;

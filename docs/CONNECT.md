@@ -21,6 +21,23 @@ The Android app is described in [ANDROID.md](ANDROID.md). It uses the same chann
 2. Open `https://connect.example.com`. Type the setup code, a name and a password.
 3. The machine list is empty and shows the command to run.
 
+### Invite a member, reset one, disable one
+
+All three are in Settings > Members, for the owner.
+
+- **Invite a member** makes a link, `https://connect.example.com/join#7K2M-9QXD-0HTR`, valid for 24 hours and
+  once. The code is after `#`, so no log or referrer has it. The owner sends it by any means. The
+  person chooses a name and a password and is signed in. Up to 20 links may wait at a time.
+- **Reset password** makes a link for one member, valid for one hour and once. A new one replaces the
+  last. Using it sets the password, ends every session and forgets every browser of that member.
+  Nothing changes before it is used, and the owner never sees the password.
+- **Disable** closes at once every session, circuit and socket of the member, machines included,
+  refuses sign-in and cancels the member's reset link. Machines, approvals and their data stay, so
+  **Enable** brings the account back: the member signs in again, and the machines reconnect by
+  themselves. The owner cannot be disabled and has no link: `reset-owner` is for that.
+
+A wrong code on `/join` counts against the address like a wrong setup code.
+
 ### Add a machine
 
 1. Run `rustycrew connect link https://connect.example.com`, or use Settings >
@@ -379,7 +396,7 @@ Connect, `/data/connect.sqlite`, one writer thread:
 - `accounts(id, name, password_hash, role, disabled_at, created_at)`
 - `sessions(id, token_hash, account_id, name, created_at, last_seen_at)`
 - `browsers(token_hash, account_id, last_used_at)`: those that signed in before, for 180 days
-- `invitations(hash, account_id, created_by, expires_at)`, with step C6: a new member, or a reset when an
+- `invitations(id, hash, account_id, created_by, created_at, expires_at)`, with step C6: a new member, or a reset when an
   account is given
 - `machines(id, account_id, name, public_key, token_hash, version, added_at, last_seen_at)`
 - `settings(key, value)`: machines per account, which the owner changes in the settings page,

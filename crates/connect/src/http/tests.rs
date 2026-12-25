@@ -1,6 +1,7 @@
 //! The routes, asked without a network. Sockets are in [`link`].
 
 mod link;
+mod members;
 
 use super::*;
 use crate::{address::Proxies, store::testing::machine};
@@ -416,7 +417,8 @@ async fn strangers_and_members_are_kept_out() {
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
 
     let bob_id = site.app.store.account_by_name("bob".into()).await.unwrap();
-    site.app.store.disable(&bob_id.unwrap().id).await;
+    let off = site.app.store.set_disabled(bob_id.unwrap().id, true, 1);
+    assert!(off.await.unwrap());
     assert_eq!(bob.state().await, Entry::SignIn);
     let refused = bob.sign_in("bob", PASSWORD).await;
     assert!(refused.message().contains("disabled this account"));

@@ -14,7 +14,7 @@ use std::{
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One script per version of the schema. Append, never edit a released one.
-const MIGRATIONS: &[&str] = &[V1];
+const MIGRATIONS: &[&str] = &[V1, V2];
 
 const V1: &str = "
 CREATE TABLE accounts (
@@ -61,6 +61,20 @@ CREATE TABLE settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
+";
+
+/// Links that make a member, or give one a new password. The code is kept as a hash.
+const V2: &str = "
+CREATE TABLE invitations (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    hash       TEXT NOT NULL UNIQUE,
+    -- The member who gets a new password. Null for someone who is not a member yet.
+    account_id TEXT REFERENCES accounts (id) ON DELETE CASCADE,
+    created_by TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX invitations_account ON invitations (account_id);
 ";
 
 /// Opens or creates the database and brings it to the current schema.

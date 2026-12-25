@@ -3,6 +3,7 @@
 mod adding;
 mod entry;
 mod link;
+mod members;
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +26,7 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, delete, get, post},
+    routing::{any, delete, get, post, put},
     serve::ListenerExt,
 };
 use rustycrew_assets::Assets;
@@ -160,6 +161,12 @@ fn router(app: Shared) -> Router {
         .route("/api/password", post(entry::change_password))
         .route("/api/sessions", get(sessions))
         .route("/api/sessions/{id}", delete(end_session))
+        .route("/api/members", get(members::list))
+        .route("/api/members/{id}", put(members::disable))
+        .route("/api/invitations", post(members::invite))
+        .route("/api/invitations/{id}", delete(members::cancel))
+        .route("/api/join/look", post(members::look))
+        .route("/api/join", post(members::join))
         .route("/api/machines", get(machines))
         .route("/api/machines/{id}", delete(remove_machine))
         .route("/api/settings", get(settings).put(save_settings))
@@ -365,7 +372,7 @@ impl FromRequestParts<Shared> for SignedIn {
 }
 
 /// Handlers that take it are for the owner of the server.
-struct Owner;
+struct Owner(Visit);
 
 impl FromRequestParts<Shared> for Owner {
     type Rejection = Failure;
@@ -373,7 +380,7 @@ impl FromRequestParts<Shared> for Owner {
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Reply<Self> {
         let SignedIn(visit) = SignedIn::from_request_parts(parts, app).await?;
         match visit.account.role {
-            Role::Owner => Ok(Self),
+            Role::Owner => Ok(Self(visit)),
             Role::Member => Err(Failure::forbidden(
                 "Only the owner of this server can do that.",
             )),
