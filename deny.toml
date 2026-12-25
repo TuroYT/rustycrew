@@ -1,0 +1,48 @@
+# Checked by `cargo deny check` (see the "Licences and advisories" job in
+# .github/workflows/ci.yml). Run it yourself from the top folder of the repository.
+
+[graph]
+# The targets the programs are built for. Without this, dependencies that only a
+# system we do not build for needs would count too.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+]
+
+[advisories]
+version = 2
+# A yanked version is a warning to look at, not a reason to stop every build.
+yanked = "warn"
+ignore = []
+
+[licenses]
+version = 2
+# Licences that RustyCrew accepts in what it ships. Keep it in step with about.toml.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+# The workspace crates depend on each other by path, without a version.
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

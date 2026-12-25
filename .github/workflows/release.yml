@@ -41,9 +41,29 @@ jobs:
           path: crates/web/dist
           if-no-files-found: error
 
+  # The licences of the crates compiled into the programs, which every archive must carry.
+  licenses:
+    name: Third-party licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-about@0.9.3
+      - run: sh scripts/third-party-licenses.sh THIRD_PARTY_LICENSES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: third-party-licenses
+          path: THIRD_PARTY_LICENSES.txt
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.target }}
-    needs: web
+    needs: [web, licenses]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -66,6 +86,9 @@ jobs:
         with:
           name: web-dist
           path: crates/web/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-licenses
       - run: cargo build --release --locked -p rustycrew --target ${{ matrix.target }}
       - name: Archive
         shell: bash
@@ -79,9 +102,17 @@ jobs:
           if [ "$IS_TAG" != true ]; then version="dev-${GITHUB_SHA::7}"; fi
           name="rustycrew-$version-$TARGET"
           mkdir "$name" dist
-          cp LICENSE NOTICE "$name/"
+          cp LICENSE NOTICE THIRD_PARTY_LICENSES.txt "$name/"
           cp "target/$TARGET/release/rustycrew" "$name/"
           tar -czf "dist/$name.tar.gz" "$name"
+          # An archive without its licences must not be published.
+          listing=$(tar -tzf "dist/$name.tar.gz")
+          for file in LICENSE NOTICE THIRD_PARTY_LICENSES.txt rustycrew; do
+              if ! printf '%s\n' "$listing" | grep -qx "$name/$file"; then
+                  echo "error: $file is missing from the archive." >&2
+                  exit 1
+              fi
+          done
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

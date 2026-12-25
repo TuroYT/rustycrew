@@ -37,6 +37,25 @@ jobs:
           git config --global init.defaultBranch main
       - run: cargo test --workspace --exclude rustycrew-desktop --no-fail-fast
 
+  licenses:
+    name: Licences and advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Licences allowed in deny.toml, known vulnerabilities, sources of the crates.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check licenses advisories bans sources
+      # The file that the release archives carry: it must still build with what we use.
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-about@0.9.3
+      - run: sh scripts/third-party-licenses.sh "$RUNNER_TEMP/THIRD_PARTY_LICENSES.txt"
+
   scripts:
     name: Install script
     runs-on: ubuntu-latest
