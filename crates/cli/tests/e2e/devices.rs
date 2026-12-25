@@ -26,8 +26,8 @@ async fn a_link_works_once() {
     }
 }
 
-/// Calls that a read-only device may not make, from the contract itself: a new one that
-/// has no sample here fails the test.
+/// Calls that a read-only device may not make, read from the contract itself: a new one is
+/// checked from the day it exists.
 fn guarded_calls() -> Vec<&'static str> {
     let contract = include_str!("../../../proto/src/rpc.rs");
     let lines = contract.lines().filter_map(|line| {
@@ -104,10 +104,42 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         }),
         "SettingsSave" => json!({ "settings": Settings::default() }),
         "PairingCreate" => json!({ "origin": "http://127.0.0.1:1", "access": "full" }),
-        // The rest is about a thread, or about nothing.
-        _ => {
-            json!({ "id": t, "thread_id": t, "project_id": p, "query": "", "path": "", "paths": [] })
-        }
+        "ThreadCreateBeside" => json!({
+            "worktree_of": t, "config": thread.config, "message": { "text": "hello" },
+        }),
+        // The rest is about a thread, a project, or nothing.
+        _ => json!({ "id": t, "thread_id": t, "project_id": p, "config": thread.config }),
+    }
+}
+
+/// The call, with something in every field that has no sample.
+fn build(name: &str, mut params: Value) -> Call {
+    let method = snake(name);
+    let attempt = |params: &Value| {
+        serde_json::from_value::<Call>(json!({ "method": method, "params": params }))
+            .map_err(|error| error.to_string())
+    };
+    loop {
+        let error = match attempt(&params) {
+            Ok(call) => return call,
+            Err(error) => error,
+        };
+        let missing = error.strip_prefix("missing field `");
+        let field = missing.and_then(|rest| rest.split('`').next());
+        let filled = field.and_then(|field| {
+            let mut fillings = [json!("x"), json!(1), json!(false), json!([]), json!(null)]
+                .into_iter()
+                .map(|filling| {
+                    let mut params = params.clone();
+                    params[field] = filling;
+                    params
+                });
+            fillings.find(|params| match attempt(params) {
+                Ok(_) => true,
+                Err(next) => next.starts_with("missing field") && next != error,
+            })
+        });
+        params = filled.unwrap_or_else(|| panic!("{name} needs a sample of its own: {error}"));
     }
 }
 
@@ -136,10 +168,7 @@ async fn a_device_that_only_watches_changes_nothing() {
     let calls = guarded_calls();
     assert!(calls.len() > 50, "{calls:?}");
     for name in calls {
-        let params = sample(name, &thread, &project);
-        let call = json!({ "method": snake(name), "params": params });
-        let call: Call = serde_json::from_value(call)
-            .unwrap_or_else(|error| panic!("{name} needs a sample of its own: {error}"));
+        let call = build(name, sample(name, &thread, &project));
         let over_http = serde_json::to_vec(&call).unwrap();
         let error = watcher.raw_error(call).await;
         assert_eq!(error.code, ErrorCode::Forbidden, "{name}: {error:?}");
