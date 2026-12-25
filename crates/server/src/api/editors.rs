@@ -487,6 +487,8 @@ mod tests {
         );
     }
 
+    /// So that Ctrl+C in the terminal of the server does not reach it. On Windows it gets no
+    /// console at all, and a process does not tell its group.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn an_editor_leads_a_process_group_of_its_own() {

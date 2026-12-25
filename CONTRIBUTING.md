@@ -7,7 +7,8 @@
 - [Trunk](https://trunkrs.dev) for the web client.
 - The packages of the [desktop app](README.md#desktop-app), if you change `crates/desktop`.
 - ShellCheck, if you change `scripts/`.
-- Linux or macOS. Windows is not supported yet: see the README.
+- Linux, macOS or Windows. On Windows, Git for Windows and the C++ build tools of Visual
+  Studio. What differs between the systems belongs in `crates/platform`.
 
 ## Build and run
 

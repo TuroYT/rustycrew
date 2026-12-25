@@ -173,19 +173,17 @@ mod tests {
         );
     }
 
-    // Windows words the same error, for folders nobody can make by hand here.
-    #[cfg(unix)]
     #[test]
     fn a_folder_that_cannot_be_opened_says_so() {
-        use std::os::unix::fs::PermissionsExt;
+        use rustycrew_platform::testing::{is_root, lock_folder, unlock_folder};
         let dir = tempfile::tempdir().unwrap();
         let locked = dir.path().join("locked");
         fs::create_dir(&locked).unwrap();
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        lock_folder(&locked);
         let result = listing(&locked);
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        // Running as root can open anything.
-        if let Err(error) = result {
+        unlock_folder(&locked);
+        if !is_root() {
+            let error = result.unwrap_err();
             assert!(error.message.contains("not allowed"), "{}", error.message);
         }
     }

@@ -8,7 +8,8 @@ and so is the web client, which is compiled to WebAssembly.
 RustyCrew is not affiliated with T3 Tools and is not endorsed by them.
 
 **Status: work in progress.** The screens were rewritten recently and are still being
-compared with the original. It is developed on Linux and tested on Linux and macOS.
+compared with the original. It is developed on Linux and tested on Linux, macOS
+and Windows.
 There is no release yet, so you have to build it.
 
 ## What it does
@@ -36,8 +37,9 @@ after checking its SHA-256:
 curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh | sh
 ```
 
-Windows is not supported, because agents are stopped through Unix process groups.
-Use WSL 2.
+Windows 10 (1809 or newer) and 11 run it natively, without WSL. There is no archive for it
+yet, so [build it](#build-and-run). Install [Git for Windows](https://git-scm.com) first:
+Claude Code also runs its commands in the Bash that comes with it.
 
 On macOS, two kinds of program are not stopped with their owner, because finding them reads
 `/proc`: one that an agent starts in a session of its own (`setsid`), and one that keeps
@@ -58,7 +60,8 @@ This starts the server and opens the browser. `rustycrew doctor` checks what is
 installed on the machine, and `rustycrew pair` prints a link for another device.
 
 To keep it running in the background, `rustycrew service install` sets up a systemd user
-service on Linux or a launchd agent on macOS. Add `--dry-run` to see what it would write
+service on Linux, a launchd agent on macOS or a scheduled task on Windows, none of which
+needs an administrator. Add `--dry-run` to see what it would write
 and run. `rustycrew service status` and `rustycrew service uninstall` do what they say.
 Without lingering, systemd stops user services when you log out: see `loginctl enable-linger`.
 
