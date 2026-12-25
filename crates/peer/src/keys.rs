@@ -8,10 +8,7 @@ use sha2::Sha256;
 use snow::{params::DHChoice, resolvers::CryptoResolver};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{
-    limits::MAX_ABOUT,
-    noise::{Wiping, wiping_the_stack},
-};
+use crate::{limits::MAX_ABOUT, noise::Wiping};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
