@@ -6,6 +6,7 @@
 //!
 //! `RUSTYCREW_FAKE_SPEED` multiplies the speed: `10` streams ten times faster.
 
+use crate::session;
 use std::{
     io::Read,
     path::Path,
@@ -23,6 +24,8 @@ use std::{
 /// - `todo`: works through a task list
 /// - `subagent`: delegates to a subagent
 /// - `long`: streams for 20 seconds
+/// - `endless`: streams numbered lines until a file called `enough` is in `$RUSTYCREW_FAKE_HOME`
+/// - `rows`: answers with many short messages, as many as the first number of the prompt
 /// - `markdown`: answers with every kind of Markdown
 /// - `history`: lists the prompts of this conversation
 /// - `status`: tells the model, effort and mode in use
@@ -32,7 +35,8 @@ use std::{
 /// - `limit`: ends because the usage limit is reached, for three hours
 /// - `crash`: exits in the middle of the turn
 /// - `hang`: never ends and ignores interrupts
-pub const KEYWORDS: [&str; 16] = [
+/// - `stubborn`: the same, and stays when the client is gone
+pub const KEYWORDS: [&str; 19] = [
     "edit",
     "run",
     "ask",
@@ -40,6 +44,8 @@ pub const KEYWORDS: [&str; 16] = [
     "todo",
     "subagent",
     "long",
+    "endless",
+    "rows",
     "markdown",
     "history",
     "status",
@@ -49,7 +55,11 @@ pub const KEYWORDS: [&str; 16] = [
     "limit",
     "crash",
     "hang",
+    "stubborn",
 ];
+
+/// How long `stubborn` outlives its client, so that nothing stays for ever.
+const STUBBORN: Duration = Duration::from_secs(10 * 60);
 
 /// Why a turn stops early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +245,8 @@ fn play_one(stage: &mut dyn Stage, scene: &str, prompt: &str) -> Step<End> {
         "todo" => todo(stage)?,
         "subagent" => subagent(stage)?,
         "long" => long(stage)?,
+        "endless" => endless(stage)?,
+        "rows" => rows(stage, prompt)?,
         "markdown" => say(stage, MARKDOWN)?,
         "history" => history(stage)?,
         "status" => {
@@ -258,12 +270,22 @@ fn play_one(stage: &mut dyn Stage, scene: &str, prompt: &str) -> Step<End> {
             return Ok(End::Crash);
         }
         "hang" => {
-            while stage.pause(Duration::from_millis(100)) != Err(Stop::Closed) {}
+            wait_for_client_to_leave(stage);
+            return Err(Stop::Closed);
+        }
+        "stubborn" => {
+            say(stage, "I am not leaving.")?;
+            wait_for_client_to_leave(stage);
+            std::thread::sleep(STUBBORN);
             return Err(Stop::Closed);
         }
         _ => {}
     }
     Ok(End::Done)
+}
+
+fn wait_for_client_to_leave(stage: &mut dyn Stage) {
+    while stage.pause(Duration::from_millis(100)) != Err(Stop::Closed) {}
 }
 
 fn say(stage: &mut dyn Stage, text: &str) -> Step {
@@ -568,6 +590,37 @@ fn long(stage: &mut dyn Stage) -> Step {
         }
     }
     stage.close()
+}
+
+/// For tests that act in the middle of an answer: it ends when they say so.
+fn endless(stage: &mut dyn Stage) -> Step {
+    let enough = session::home().join("enough");
+    stage.open(Channel::Answer)?;
+    let mut line = 0_u32;
+    while !enough.exists() {
+        line += 1;
+        stage.write(&format!("Line {line} é漢🦀.\n"))?;
+        stage.pause(Duration::from_millis(10))?;
+        if let Some(text) = stage.steered() {
+            stage.close()?;
+            say(stage, &format!("Noted: {text}"))?;
+            stage.open(Channel::Answer)?;
+        }
+    }
+    stage.write(&format!("Stopped after {line} lines."))?;
+    stage.close()
+}
+
+fn rows(stage: &mut dyn Stage, prompt: &str) -> Step {
+    let words = prompt.split(|c: char| !c.is_ascii_digit());
+    let count = words.filter_map(|word| word.parse().ok()).next();
+    for row in 1..=count.unwrap_or(100_u32) {
+        stage.open(Channel::Answer)?;
+        stage.write(&format!("Row {row}"))?;
+        stage.close()?;
+        stage.pause(Duration::ZERO)?;
+    }
+    Ok(())
 }
 
 fn history(stage: &mut dyn Stage) -> Step {

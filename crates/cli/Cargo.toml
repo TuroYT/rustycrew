@@ -25,7 +25,11 @@ tracing-subscriber.workspace = true
 tracing-appender = "0.2"
 
 [dev-dependencies]
+base64.workspace = true
+futures-util.workspace = true
+rustix = { version = "1.1", features = ["process"] }
 tempfile.workspace = true
+tokio-tungstenite = "0.29"
 
 [[bin]]
 name = "rustycrew"

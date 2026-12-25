@@ -70,11 +70,27 @@ impl Session {
 
 fn path(id: &str) -> Option<PathBuf> {
     let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    let home = std::env::var_os("RUSTYCREW_FAKE_HOME").map_or_else(
+    safe.then(|| home().join(format!("{id}.json")))
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os("RUSTYCREW_FAKE_HOME").map_or_else(
         || std::env::temp_dir().join("rustycrew-fake-agent"),
         PathBuf::from,
-    );
-    safe.then(|| home.join(format!("{id}.json")))
+    )
+}
+
+/// Leaves a file named after this process in `$RUSTYCREW_FAKE_HOME/pids`, for tests that
+/// check that no agent outlives its server.
+pub fn record_process() {
+    if std::env::var_os("RUSTYCREW_FAKE_HOME").is_none() {
+        return;
+    }
+    let folder = home().join("pids");
+    let file = folder.join(std::process::id().to_string());
+    if let Err(error) = fs::create_dir_all(folder).and_then(|()| fs::write(file, "")) {
+        eprintln!("could not record this process: {error}");
+    }
 }
 
 /// A random UUID.

@@ -18,9 +18,18 @@ fn main() -> ExitCode {
             println!("{} (RustyCrew fake agent)", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some("app-server") => codex::run(&args[1..]),
-        Some("acp") => acp::run(&args[1..]),
-        _ if args.iter().any(|arg| arg == "stream-json") => claude::run(&args),
+        Some("app-server") => {
+            session::record_process();
+            codex::run(&args[1..])
+        }
+        Some("acp") => {
+            session::record_process();
+            acp::run(&args[1..])
+        }
+        _ if args.iter().any(|arg| arg == "stream-json") => {
+            session::record_process();
+            claude::run(&args)
+        }
         _ => {
             eprintln!(
                 "usage: rustycrew-fake-agent --version\n       \
