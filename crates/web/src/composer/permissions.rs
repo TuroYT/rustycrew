@@ -28,10 +28,14 @@ fn neighbour(agent: &AgentInfo, now: PermissionMode, by: isize) -> Option<Permis
     modes.get(at.checked_add_signed(by)?).copied()
 }
 
-/// The mode the next turn runs in, whatever was chosen for another agent.
+/// The mode the next turn runs in, whatever was chosen for another agent. One that only the
+/// server knows is said to be unknown: naming a safer one would be a lie.
 pub fn mode_of(agent: Memo<Option<AgentInfo>>, config: Signal<RunConfig>) -> Memo<PermissionMode> {
     Memo::new(move |_| {
         let config = config.get();
+        if config.mode == PermissionMode::Unknown {
+            return config.mode;
+        }
         agent.with(|agent| {
             agent
                 .as_ref()
@@ -86,13 +90,19 @@ pub fn PermissionsSection(
             <div class="permission-modes" role="radiogroup" aria-label="Permissions" on:keydown=on_key>
                 {PermissionMode::ALL.map(|option| {
                     let is_on = Memo::new(move |_| mode.get() == option);
-                    let is_first = is_on.get_untracked();
+                    // Tab must reach one of them, also when none is chosen.
+                    let is_reached = move || {
+                        let entry = mode.get() == PermissionMode::Unknown
+                            && option == PermissionMode::ALL[0];
+                        is_on.get() || entry
+                    };
+                    let is_first = untrack(is_reached);
                     view! {
                         <button
                             type="button" role="radio" aria-label=option.label()
                             aria-checked=move || if is_on.get() { "true" } else { "false" }
                             aria-disabled=move || reason(option).map(|_| "true")
-                            tabindex=move || if is_on.get() { "0" } else { "-1" }
+                            tabindex=move || if is_reached() { "0" } else { "-1" }
                             autofocus=is_first
                             on:click=move |_| choose(option)
                             on:pointerenter=move |_| preview.set(Some(option))

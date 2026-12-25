@@ -99,6 +99,9 @@ impl Capabilities {
         if self.modes.contains(&mode) {
             return None;
         }
+        if mode == PermissionMode::Unknown {
+            return Some(mode.hint());
+        }
         let known = self.disabled_modes.iter().find(|off| off.mode == mode);
         Some(known.map_or("This agent does not have this mode.", |off| &off.reason))
     }
@@ -249,5 +252,9 @@ mod tests {
         assert_eq!(reason(PermissionMode::Supervised), None);
         assert_eq!(reason(PermissionMode::Auto), Some("No reviewer."));
         assert!(reason(PermissionMode::FullAccess).is_some());
+        assert_eq!(
+            reason(PermissionMode::Unknown),
+            Some(PermissionMode::Unknown.hint())
+        );
     }
 }
