@@ -1,0 +1,183 @@
+//! Using a link of the owner: `/join#CODE` makes an account, or gives a member a new password.
+
+use super::api;
+use super::entry::{Form, Place, Submit, password_rule, text};
+use super::field::{Field, Purpose};
+use crate::connection::Standalone;
+use crate::net::http::device_name;
+use crate::settings::controls::Block;
+use crate::ui::{Button, Kind, Size};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use rustycrew_connect_api::{self as wire, Joining, Me, check_name, check_password};
+use rustycrew_proto::PRODUCT;
+
+/// Longer than any code, so that nothing hostile fills the field.
+const MOST_CODE_CHARS: usize = 32;
+
+/// The code that the address carries, `#7K2M-9QXD-0HTR`.
+fn code_of_hash(hash: &str) -> String {
+    let code = hash.strip_prefix('#').unwrap_or(hash);
+    let kept = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-');
+    kept.take(MOST_CODE_CHARS).collect()
+}
+
+/// For someone who is signed out: the code, then what it is for.
+#[component]
+pub fn Join() -> impl IntoView {
+    let hash = location().hash().unwrap_or_default();
+    let code = RwSignal::new(code_of_hash(&hash));
+    let joining = RwSignal::new(None::<Joining>);
+    move || match joining.get() {
+        Some(joining) => view! { <Choose code=code.get_untracked() joining/> }.into_any(),
+        None => view! { <Ask code joining/> }.into_any(),
+    }
+}
+
+/// Looks at the code, at once when the address has it.
+#[component]
+fn Ask(code: RwSignal<String>, joining: RwSignal<Option<Joining>>) -> impl IntoView {
+    let busy = RwSignal::new(false);
+    let problem = RwSignal::new(None::<String>);
+    let look = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        let typed = code.get_untracked();
+        if typed.trim().is_empty() {
+            problem.set(Some("Type the code of your link.".into()));
+            return;
+        }
+        problem.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match api::join_look(&typed).await {
+                Ok(found) => {
+                    let _ = joining.try_set(Some(found));
+                }
+                Err(failed) => {
+                    let _ = problem.try_set(Some(failed.message));
+                    let _ = busy.try_set(false);
+                }
+            }
+        });
+    };
+    if !code.get_untracked().is_empty() {
+        look();
+    }
+    view! {
+        <Standalone title=format!("Join {PRODUCT} Connect")>
+            <p class="muted">
+                "The owner of this server sent you a link. Open it, or type its code here."
+            </p>
+            <form class="standalone-form" novalidate on:submit=move |event| {
+                event.prevent_default();
+                look();
+            }>
+                <Field
+                    label="Code of the link" purpose=Purpose::Code value=code autofocus=true
+                    disabled=busy error=problem
+                />
+                <div class="standalone-actions">
+                    <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">
+                        {move || if busy.get() { "Checking the link" } else { "Continue" }}
+                    </Button>
+                </div>
+            </form>
+        </Standalone>
+    }
+}
+
+/// A name and a password, or only a password.
+#[component]
+fn Choose(code: String, joining: Joining) -> impl IntoView {
+    let (name, password) = (text(), text());
+    let form = Form::new();
+    let new_account = joining == Joining::Account;
+    let (title, intro) = match &joining {
+        Joining::Account => (
+            "Create your account".to_owned(),
+            "The owner of this server invited you. Choose a name and a password.".to_owned(),
+        ),
+        Joining::Password { name } => (
+            format!("Choose a new password for {name}"),
+            "The owner of this server made this link for you. Every browser signed in to your account is signed out."
+                .to_owned(),
+        ),
+    };
+    let submit = move || {
+        let filled = wire::Join {
+            code: code.clone(),
+            name: name.get_untracked().trim().to_owned(),
+            password: password.get_untracked(),
+            browser: device_name(),
+        };
+        let mut checks = Vec::new();
+        if new_account {
+            checks.push((Place::Name, check_name(&filled.name)));
+        }
+        checks.push((Place::Password, check_password(&filled.password)));
+        form.send(checks, async move { api::join(&filled).await });
+    };
+    view! {
+        <Standalone title>
+            <p class="muted">{intro}</p>
+            <form class="standalone-form" novalidate on:submit=move |event| {
+                event.prevent_default();
+                submit();
+            }>
+                {new_account.then(|| view! {
+                    <Field
+                        label="Name" purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                        error=form.error(Place::Name)
+                        hint="Letters from A to Z, digits, dots, dashes and underscores."
+                    />
+                })}
+                <Field
+                    label="Password" purpose=Purpose::NewPassword value=password
+                    autofocus=!new_account disabled=form.busy
+                    error=form.error(Place::Password) hint=password_rule()
+                />
+                <Submit
+                    form label=if new_account { "Create account" } else { "Save password" }
+                    busy_label=if new_account { "Creating account" } else { "Saving password" }
+                />
+            </form>
+        </Standalone>
+    }
+}
+
+/// A link opened in a browser that is signed in already.
+#[component]
+pub fn SignedInAlready(me: Signal<Option<Me>>) -> impl IntoView {
+    let name = move || me.get().map(|me| me.name).unwrap_or_default();
+    view! {
+        <Block title="This link is for someone who is signed out">
+            <p class="srow-plain">
+                "You are signed in as " <strong>{name}</strong>
+                ". Use Sign out above, then open the link again."
+            </p>
+        </Block>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_code_is_what_the_address_carries() {
+        assert_eq!(code_of_hash("#7K2M-9QXD-0HTR"), "7K2M-9QXD-0HTR");
+        assert_eq!(code_of_hash("7k2m"), "7k2m");
+        assert_eq!(code_of_hash(""), "");
+        assert_eq!(code_of_hash("#"), "");
+        // Nothing but a code is kept, and not too much of it.
+        assert_eq!(code_of_hash("#7K2M 9Q/XD%20é"), "7K2M9QXD20");
+        let long = format!("#{}", "A".repeat(MOST_CODE_CHARS + 1));
+        assert_eq!(code_of_hash(&long).len(), MOST_CODE_CHARS);
+        let exact = format!("#{}", "A".repeat(MOST_CODE_CHARS));
+        assert_eq!(code_of_hash(&exact).len(), MOST_CODE_CHARS);
+    }
+}

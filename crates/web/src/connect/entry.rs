@@ -14,14 +14,14 @@ use rustycrew_proto::PRODUCT;
 
 /// What is wrong with a form: under one field, or under all of them.
 #[derive(Clone, Copy)]
-struct Form {
+pub(super) struct Form {
     connect: Connect,
-    busy: RwSignal<bool>,
+    pub(super) busy: RwSignal<bool>,
     problem: RwSignal<Option<(Place, String)>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Place {
+pub(super) enum Place {
     Code,
     Name,
     Password,
@@ -30,7 +30,7 @@ enum Place {
 }
 
 impl Form {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             connect: use_connect(),
             busy: RwSignal::new(false),
@@ -38,7 +38,7 @@ impl Form {
         }
     }
 
-    fn error(self, place: Place) -> Signal<Option<String>> {
+    pub(super) fn error(self, place: Place) -> Signal<Option<String>> {
         Signal::derive(move || {
             let problem = self.problem.get();
             problem.filter(|(at, _)| *at == place).map(|(_, text)| text)
@@ -46,7 +46,7 @@ impl Form {
     }
 
     /// Sends the form once its fields are right, then lets the page follow.
-    fn send(
+    pub(super) fn send(
         self,
         checks: Vec<(Place, Result<(), String>)>,
         call: impl Future<Output = Result<(), Problem>> + 'static,
@@ -67,7 +67,7 @@ impl Form {
         spawn_local(async move {
             match call.await {
                 Ok(()) => {
-                    if connect.page.get_untracked() == Page::Reset {
+                    if matches!(connect.page.get_untracked(), Page::Reset | Page::Join) {
                         connect.go(Page::Machines);
                     }
                     connect.load();
@@ -81,7 +81,7 @@ impl Form {
     }
 }
 
-fn given(text: &str, missing: &str) -> Result<(), String> {
+pub(super) fn given(text: &str, missing: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         Err(missing.to_owned())
     } else {
@@ -91,7 +91,7 @@ fn given(text: &str, missing: &str) -> Result<(), String> {
 
 /// The button at the end of a form, and what the server answered.
 #[component]
-fn Submit(form: Form, label: &'static str, busy_label: &'static str) -> impl IntoView {
+pub(super) fn Submit(form: Form, label: &'static str, busy_label: &'static str) -> impl IntoView {
     let refused = form.error(Place::Whole);
     view! {
         {move || refused.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
@@ -103,7 +103,7 @@ fn Submit(form: Form, label: &'static str, busy_label: &'static str) -> impl Int
     }
 }
 
-fn password_rule() -> String {
+pub(super) fn password_rule() -> String {
     format!("{MIN_PASSWORD_CHARS} characters or more.")
 }
 
@@ -193,6 +193,7 @@ pub fn SignIn() -> impl IntoView {
                 <span>
                     "Forgot the password of the owner? "
                     <PageLink to=Page::Reset class="connect-link">"Choose a new one"</PageLink>
+                    ". A member asks the owner for a link."
                 </span>
             </p>
         </Standalone>
@@ -246,6 +247,6 @@ pub fn Reset() -> impl IntoView {
     }
 }
 
-fn text() -> RwSignal<String> {
+pub(super) fn text() -> RwSignal<String> {
     RwSignal::new(String::new())
 }

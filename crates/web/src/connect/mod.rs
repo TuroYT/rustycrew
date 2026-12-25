@@ -3,15 +3,20 @@
 
 mod account;
 mod add;
-mod api;
+pub(crate) mod api;
+mod approve;
 mod entry;
 mod field;
+mod forget;
+mod join;
+pub(crate) mod list;
 mod machines;
+mod members;
 mod page;
 mod settings;
 
-use crate::connection::Standalone;
-use crate::ui::{Button, Kind, Size, Spinner};
+use crate::connection::{Late, Standalone};
+use crate::ui::{Button, Kind, Size};
 use api::Problem;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -101,6 +106,11 @@ pub fn Root() -> impl IntoView {
     });
     let signed_in = Memo::new(move |_| me.with(Option::is_some));
     move || {
+        if signed_in.get() && crate::remote::asked_for().is_some() {
+            // The person was on the way to a machine.
+            let _ = location().reload();
+            return view! { <Loading/> }.into_any();
+        }
         if signed_in.get() {
             let me = Signal::derive(move || me.get());
             return view! { <Inside me/> }.into_any();
@@ -120,6 +130,7 @@ fn follow_title(connect: Connect) {
             (Load::Ready(State::SignedIn(_)), page) => page.title(),
             (Load::Ready(State::Setup), _) => "Set up",
             (Load::Ready(State::SignIn), Page::Reset) => Page::Reset.title(),
+            (Load::Ready(State::SignIn), Page::Join) => Page::Join.title(),
             (Load::Ready(State::SignIn), _) => "Sign in",
             _ => "Connect",
         };
@@ -133,6 +144,7 @@ fn Outside() -> impl IntoView {
     let connect = use_connect();
     move || match connect.page.get() {
         Page::Reset => view! { <entry::Reset/> }.into_any(),
+        Page::Join => view! { <join::Join/> }.into_any(),
         _ => view! { <entry::SignIn/> }.into_any(),
     }
 }
@@ -146,6 +158,7 @@ fn Inside(me: Signal<Option<Me>>) -> impl IntoView {
             {move || match connect.page.get() {
                 Page::Settings => view! { <settings::Settings me/> }.into_any(),
                 Page::Add => view! { <add::Add/> }.into_any(),
+                Page::Join => view! { <join::SignedInAlready me/> }.into_any(),
                 _ => view! { <machines::Machines me/> }.into_any(),
             }}
         </page::Frame>
@@ -154,18 +167,7 @@ fn Inside(me: Signal<Option<Me>>) -> impl IntoView {
 
 #[component]
 fn Loading() -> impl IntoView {
-    // An answer usually comes before anyone could read this.
-    let late = RwSignal::new(false);
-    if let Ok(timer) = set_timeout_with_handle(move || late.set(true), Duration::from_millis(400)) {
-        on_cleanup(move || timer.clear());
-    }
-    view! {
-        <Show when=move || late.get()>
-            <main class="standalone" role="status">
-                <span class="standalone-wait"><Spinner/>"Connecting to the server"</span>
-            </main>
-        </Show>
-    }
+    view! { <Late>"Connecting to the server"</Late> }
 }
 
 /// The server cannot be reached. The page goes on by itself when it answers.

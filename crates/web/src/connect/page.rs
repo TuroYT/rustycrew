@@ -18,6 +18,8 @@ pub enum Page {
     Add,
     /// `/reset`, where the owner types the code of `reset-owner`.
     Reset,
+    /// `/join#CODE`, where a link from the owner makes an account or gives a new password.
+    Join,
 }
 
 impl Page {
@@ -26,6 +28,7 @@ impl Page {
             "/settings" => Self::Settings,
             "/reset" => Self::Reset,
             "/add" => Self::Add,
+            "/join" => Self::Join,
             _ => Self::Machines,
         }
     }
@@ -36,6 +39,7 @@ impl Page {
             Self::Settings => "/settings",
             Self::Reset => "/reset",
             Self::Add => "/add",
+            Self::Join => "/join",
         }
     }
 
@@ -45,6 +49,7 @@ impl Page {
             Self::Settings => "Settings",
             Self::Reset => "New password",
             Self::Add => "Add a machine",
+            Self::Join => "Join",
         }
     }
 }
@@ -61,6 +66,13 @@ pub fn push(page: Page) {
     {
         // Browsers throttle runaway navigation by throwing; the screen still changes.
         let _ = history.push_state_with_url(&JsValue::NULL, "", Some(page.path()));
+    }
+}
+
+/// Takes a code that was used out of the address bar and the history.
+pub fn forget_code(page: Page) {
+    if let Ok(history) = window().history() {
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(page.path()));
     }
 }
 
@@ -101,8 +113,11 @@ pub fn Frame(children: Children) -> impl IntoView {
         spawn_local(async move {
             match super::api::sign_out().await {
                 Ok(()) => {
-                    // The next one to sign in starts from the machines.
-                    connect.go(Page::Machines);
+                    // The next one to sign in starts from the machines. A link stays open: that
+                    // is why the person signed out.
+                    if connect.page.get_untracked() != Page::Join {
+                        connect.go(Page::Machines);
+                    }
                     connect.load();
                 }
                 Err(problem) => app.ui.toasts.error(problem.message),
@@ -142,7 +157,13 @@ mod tests {
 
     #[test]
     fn addresses_round_trip() {
-        for page in [Page::Machines, Page::Settings, Page::Reset, Page::Add] {
+        for page in [
+            Page::Machines,
+            Page::Settings,
+            Page::Reset,
+            Page::Add,
+            Page::Join,
+        ] {
             assert_eq!(Page::parse(page.path()), page);
         }
         assert_eq!(Page::parse("/settings/"), Page::Settings);

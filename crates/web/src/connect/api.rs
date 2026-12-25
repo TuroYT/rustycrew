@@ -41,9 +41,8 @@ pub async fn reset(form: &Reset) -> Reply<()> {
 
 pub async fn sign_in(form: &SignIn) -> Reply<()> {
     // A refusal here is about the password and not about a session.
-    let refused = |problem: Problem| Problem::new(problem.message);
     let sent = send(Method::POST, "/api/sign-in", Some(form)).await;
-    sent.map_err(refused)
+    sent.map_err(not_a_session)
 }
 
 pub async fn sign_out() -> Reply<()> {
@@ -93,6 +92,45 @@ pub async fn settings() -> Reply<Settings> {
 
 pub async fn save_settings(settings: &Settings) -> Reply<()> {
     send(Method::PUT, "/api/settings", Some(settings)).await
+}
+
+pub async fn members() -> Reply<Members> {
+    read(Method::GET, "/api/members").await
+}
+
+/// A link for a new member, or for a new password of the member `member`.
+pub async fn invite(member: Option<String>) -> Reply<Invited> {
+    let body = Invite { member };
+    let sent = answer(Method::POST, "/api/invitations", Some(&body)).await;
+    understood(sent?).await
+}
+
+pub async fn cancel_invitation(id: i64) -> Reply<()> {
+    act(Method::DELETE, &format!("/api/invitations/{id}")).await
+}
+
+pub async fn set_disabled(id: &str, disabled: bool) -> Reply<()> {
+    let path = format!("/api/members/{}", crate::router::encode(id));
+    send(Method::PUT, &path, Some(&Disable { disabled })).await
+}
+
+/// What a link is for. A refusal is about the link and not about a session.
+pub async fn join_look(code: &str) -> Reply<Joining> {
+    let body = Look {
+        code: code.to_owned(),
+    };
+    let sent = answer(Method::POST, "/api/join/look", Some(&body)).await;
+    understood(sent.map_err(not_a_session)?).await
+}
+
+pub async fn join(form: &Join) -> Reply<()> {
+    send(Method::POST, "/api/join", Some(form))
+        .await
+        .map_err(not_a_session)
+}
+
+fn not_a_session(problem: Problem) -> Problem {
+    Problem::new(problem.message)
 }
 
 pub async fn forget_restore() -> Reply<()> {

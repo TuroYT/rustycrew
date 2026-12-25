@@ -23,6 +23,8 @@ pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
             renewed.track();
             view! { <Sessions/> }
         }}
+        <super::forget::ForgetBrowser/>
+        <Show when=move || is_owner.get()><super::members::Members/></Show>
         <Block title="This server">
             <Show when=move || is_owner.get()><MachineLimit/></Show>
             <Row words=words("Version", "Update the container to get a newer one.")>
