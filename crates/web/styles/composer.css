@@ -1590,13 +1590,17 @@
   overflow-y: auto;
   background: var(--background);
 }
+.welcome > .banner {
+  top: 0.75rem;
+}
 .welcome-page {
   display: flex;
   flex-direction: column;
   max-width: 48rem;
   min-height: 100%;
   margin-inline: auto;
-  padding: 3rem 1.5rem 2rem;
+  /* The room of the connection banner. */
+  padding: 5rem 1.5rem 2rem;
 }
 .welcome h1 {
   font-size: 1.5rem;
@@ -1767,9 +1771,6 @@
   opacity: 0.6;
 }
 @media (min-width: 640px) {
-  .welcome-page {
-    padding-top: 5rem;
-  }
   .welcome-part {
     grid-template-columns: 6rem minmax(0, 1fr);
   }

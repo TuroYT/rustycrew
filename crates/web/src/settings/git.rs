@@ -5,6 +5,7 @@ use super::controls::{Block, Row, Server, TextRow, Words, locked};
 use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
+use crate::net::Connection;
 use crate::ui::{Badge, BadgeKind, Button, Icon, Kind, Select, SelectOption, Size, Skeleton};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -134,7 +135,14 @@ fn Tools() -> impl IntoView {
             let _ = scanning.try_set(false);
         });
     };
-    scan();
+    let live = Memo::new(move |_| app.net.status.with(|status| *status == Connection::Live));
+    // Without an answer, asks again when the connection is back.
+    Effect::new(move || {
+        live.get();
+        if !matches!(found.get_untracked(), Some(Ok(_))) {
+            scan();
+        }
+    });
     let row = |(title, hint, kind, state): ToolRow| {
         let words = Words::Text {
             title: Signal::stored(title.to_owned()),

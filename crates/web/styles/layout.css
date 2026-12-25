@@ -381,6 +381,13 @@
   overflow: hidden;
   animation: route-modal-in 150ms ease-out;
 }
+/* Under the page, where it hides neither its bar nor its first heading. */
+.route-modal > .banner {
+  position: static;
+  flex: none;
+  margin: 0.5rem auto;
+  translate: none;
+}
 .route-modal:focus {
   outline: none;
 }
