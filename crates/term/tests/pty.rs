@@ -373,7 +373,15 @@ async fn a_lagged_receiver_recovers_by_attaching_again() {
     );
     let mut slow = terminal.attach();
     // Let the output race far past the receiver's backlog without reading anything.
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    let started = Instant::now();
+    loop {
+        let so_far = terminal.attach();
+        if so_far.offset + so_far.retained.len() as u64 > 10_000_000 {
+            break;
+        }
+        assert!(started.elapsed() < WAIT, "the output never came");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let lagged = loop {
         match timeout(WAIT, slow.events.recv())
             .await
@@ -388,7 +396,6 @@ async fn a_lagged_receiver_recovers_by_attaching_again() {
 
     let mut again = terminal.attach();
     let end = again.offset + again.retained.len() as u64;
-    assert!(end > 10_000_000, "the output so far must be large");
     terminal.write(b"\r".to_vec()).expect("release the shell");
     let mut next = end;
     let mut tail = Vec::new();
@@ -519,14 +526,11 @@ async fn the_program_in_front_is_named_until_it_ends() {
     // `exec` would replace the shell; a plain command keeps it as the parent.
     terminal.write(b"sleep 30\r".to_vec()).unwrap();
     let started = Instant::now();
-    let name = loop {
-        if let Some(name) = terminal.foreground() {
-            break name;
-        }
+    // Between its fork and its exec, the program still has the name of the shell.
+    while terminal.foreground().as_deref() != Some("sleep") {
         assert!(started.elapsed() < WAIT, "sleep never came to the front");
         tokio::time::sleep(Duration::from_millis(20)).await;
-    };
-    assert_eq!(name, "sleep");
+    }
     terminal.write(vec![3]).unwrap();
     terminal.write(b"echo back\r".to_vec()).unwrap();
     wait_for(&mut attachment, "back").await;
