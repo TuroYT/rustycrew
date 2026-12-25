@@ -11,6 +11,7 @@ description = "HTTP, WebSocket and orchestration engine of RustyCrew"
 workspace = true
 
 [dependencies]
+rustycrew-assets.workspace = true
 rustycrew-platform.workspace = true
 rustycrew-proto.workspace = true
 rustycrew-store.workspace = true
@@ -21,7 +22,6 @@ anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 futures-util.workspace = true
-flate2 = "1.1"
 gethostname = "1.1"
 getrandom = "0.4"
 if-addrs = "0.16"
@@ -35,10 +35,6 @@ tokio.workspace = true
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"] }
 tracing.workspace = true
 uuid.workspace = true
-
-[build-dependencies]
-brotli = "9.1"
-flate2 = "1.1"
 
 [dev-dependencies]
 rustycrew-platform = { workspace = true, features = ["testing"] }

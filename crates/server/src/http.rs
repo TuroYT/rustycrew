@@ -564,7 +564,7 @@ async fn page(State(web): State<Web>, method: Method, uri: Uri, headers: HeaderM
     if !matches!(method, Method::GET | Method::HEAD) {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
-    web.assets.serve(uri.path(), &headers).await
+    web.assets.serve(uri.path(), &headers, "").await
 }
 
 #[cfg(test)]

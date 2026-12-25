@@ -1,7 +1,6 @@
 //! The RustyCrew server. See `docs/ARCHITECTURE.md`.
 
 pub mod api;
-pub mod assets;
 pub mod auth;
 pub mod catalog;
 pub mod config;
@@ -14,6 +13,7 @@ pub mod terminals;
 mod util;
 
 pub use config::Config;
+pub use rustycrew_assets as assets;
 
 use rustycrew_store::Store;
 use std::sync::Arc;
