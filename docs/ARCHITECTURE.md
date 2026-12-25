@@ -14,6 +14,8 @@ crates/server   http, auth, hub, engine, mcp, scheduler
    `-- crates/term     pseudo-terminals with replay
 crates/cli      the `rustycrew` command
 crates/peer     encrypted channel between a machine and its clients (docs/CONNECT.md)
+crates/connect  the `rustycrew-connect` server, to reach machines from anywhere (docs/CONNECT.md)
+crates/assets   the web client, embedded in the server and in Connect
 crates/fake-agent  scripted agent speaking all three protocols, for tests
 crates/platform  what differs between Unix and Windows, used by all of the above but proto
 ```

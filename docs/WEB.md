@@ -49,6 +49,7 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 | `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs` | The other pages |
 | `clock.rs` | `Ago`, `Timestamp`, `Elapsed`, durations and dates |
 | `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, lost connection, pairing |
+| `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
 | `demo/` | The made-up server |
 
 ## From one area to another

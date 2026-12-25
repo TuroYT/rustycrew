@@ -1,6 +1,7 @@
 # RustyCrew Connect
 
-Status: `crates/peer` is written. The rest is designed only.
+Status: `crates/peer` is written. `crates/connect` has its accounts, sessions, settings and pages, and
+no relay yet: no machine can be linked to it. The rest is designed only.
 
 Connect is an optional server that you host yourself. It lets a phone or another
 computer reach your machines from anywhere. It is one container, one domain name and one
@@ -76,13 +77,14 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 |---|---|
 | `crates/peer` (new) | Frames, streams, credit, Noise, device proof. No sockets, no clock. Builds for the host, wasm32 and Android |
 | `crates/connect` (new) | The `rustycrew-connect` binary: accounts, machine list, relay, embedded web client |
-| `crates/assets` (new) | Today's `server/src/assets.rs` with its build script, so that both binaries embed the client |
+| `crates/connect/api` (new) | What Connect and its pages say to each other, and the rules for names and passwords |
+| `crates/assets` (new) | The web client with its headers and its build script, so that both binaries embed it |
 | `crates/server` | Outbound link, `/peer` route, device keys |
 | `crates/store` | Device public keys, pairing secrets, the Connect settings of the machine |
 | `crates/web` | A `Link` trait under `net/`, and the Connect screens |
 | `crates/cli` | `connect` subcommands, which talk to the running server with its local token |
 
-`connect` depends on `peer`, `assets` and `proto` only: never on `server`, `store`,
+`connect` depends on `peer`, `assets`, `proto` and `platform` only: never on `server`, `store`,
 `agents`, `git` or `term`.
 
 ## Protocol
@@ -226,9 +228,10 @@ One client serves machines of several ages, so versions are a range (`proto/src/
   It chooses the type itself: a short list of picture types becomes a `blob:` URL for `<img>`,
   anything else is `application/octet-stream` with a download name. No blob opens as a page.
   SVG icons are shown by `<img>` from a `data:` URL, which browsers refuse to open as a page.
-- The policy is the one of `assets.rs`, with its `form-action 'none'` and `base-uri 'none'`.
-- One cookie, `__Host-rustycrew_connect`, `HttpOnly; Secure; SameSite=Strict`. It gives the
-  machine list and the right to open circuits, and nothing on a machine.
+- The policy is the one of `crates/assets`, with its `form-action 'none'` and `base-uri 'none'`.
+- The session cookie is `__Host-rustycrew_connect`, `HttpOnly; Secure; SameSite=Strict`. It gives
+  the machine list and the right to open circuits, and nothing on a machine. A second one,
+  `__Host-rustycrew_browser`, only says that this browser signed in before (see below).
 - Every write and every WebSocket upgrade requires the `Origin` to be the configured address.
   `/link/*` accepts no `Origin` only with a bearer token.
 - `/peer` refuses every request that has an `Origin`. Browsers do not apply the same-origin
@@ -244,12 +247,14 @@ merged sidebar comes later, see the end.
 **Connect account.** Name (ASCII, so that none looks like another) and password: Argon2id, 12
 characters at least. Sessions are random 256-bit tokens stored hashed, ended after 30 idle
 days. No e-mail is needed: the owner creates a one-hour reset link for a member, and
-`docker exec … rustycrew-connect reset-owner` prints a new setup code for the owner.
+`docker exec … /rustycrew-connect reset-owner` prints a code for the owner, who chooses a new
+password with it at `/reset`, once and within an hour.
 A stolen account shows names and times and allows denial of service. It does not open a machine.
 
-Sign-in attempts are slowed per account and per address. A browser that signed in before
+Sign-in attempts are slowed per account (10 at once, then one a minute) and per address (30, then
+one every 20 s; an IPv6 address counts by its /64). A browser that signed in before
 carries a random cookie with an allowance of its own, so someone who knows the name cannot
-lock the owner out. At most two password hashes run at once, behind a short queue. The client address is
+lock the owner out. A new password forgets those browsers and ends the other sessions. At most two password hashes run at once, behind a short queue. The client address is
 read from the right end of `X-Forwarded-For`, at the first hop that is not a trusted proxy.
 
 **Machine.** An X25519 key and a Connect token, in files of mode 0600 in the data folder.
@@ -340,11 +345,13 @@ calls, so that no other save can change them, and only a full-access device can.
 Connect, `/data/connect.sqlite`, one writer thread:
 
 - `accounts(id, name, password_hash, role, disabled_at, created_at)`
-- `sessions(token_hash, account_id, kind, name, created_at, last_seen_at)`
-- `invitations(hash, account_id, created_by, expires_at)`: a new member, or a reset when an
+- `sessions(id, token_hash, account_id, name, created_at, last_seen_at)`
+- `browsers(token_hash, account_id, last_used_at)`: those that signed in before, for 180 days
+- `invitations(hash, account_id, created_by, expires_at)`, with step C6: a new member, or a reset when an
   account is given
 - `machines(id, account_id, name, public_key, token_hash, version, added_at, last_seen_at)`
-- `settings(key, value)`: machines per account, setup code hash
+- `settings(key, value)`: machines per account, which the owner changes in the settings page,
+  hash of the setup code, hash and end of the reset code, date of a restore
 
 Link requests, circuits and presence are in memory. Sign-ins, links and refusals are log lines.
 
@@ -354,37 +361,20 @@ on or off, and the rule for browsers.
 
 ## Deployment
 
-```dockerfile
-FROM rust:1-bookworm AS build
-WORKDIR /src
-COPY . .
-RUN rustup target add wasm32-unknown-unknown && cargo install --locked trunk \
- && (cd crates/web && trunk build --release) \
- && cargo build --release -p rustycrew-connect && mkdir /empty
-FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=build /src/target/release/rustycrew-connect /rustycrew-connect
-COPY --from=build --chown=nonroot:nonroot /empty /data
-VOLUME /data
-EXPOSE 8080
-HEALTHCHECK CMD ["/rustycrew-connect", "healthcheck"]
-ENTRYPOINT ["/rustycrew-connect"]
-```
+[`crates/connect/Dockerfile`](../crates/connect/Dockerfile) builds the image: one program on a
+distroless base, run by an unprivileged user, with its data in `/data`.
+[`crates/connect/compose.yaml`](../crates/connect/compose.yaml) is an example with one volume and
+one domain.
 
-```yaml
-services:
-  connect:
-    image: ghcr.io/OWNER/rustycrew-connect:1
-    restart: unless-stopped
-    expose: ["8080"]
-    environment:
-      RUSTYCREW_CONNECT_URL: https://connect.example.com
-    volumes: ["connect-data:/data"]
-volumes:
-  connect-data:
-```
+| Variable | Default | |
+|---|---|---|
+| `RUSTYCREW_CONNECT_URL` | none | Required. The address that people open. `http://` works for `localhost` only |
+| `RUSTYCREW_CONNECT_TRUSTED_PROXIES` | loopback and private addresses | Addresses and networks, with commas |
+| `RUSTYCREW_CONNECT_LISTEN` | `0.0.0.0:8080` | |
+| `RUSTYCREW_CONNECT_DATA` | `/data` | A folder mounted there must belong to user 65532 |
 
-- There is no secret to set. Trusted proxies default to loopback and private addresses;
-  `RUSTYCREW_CONNECT_TRUSTED_PROXIES` replaces the list for a proxy elsewhere. A wrong list weakens the
+- There is no secret to set. `RUSTYCREW_CONNECT_TRUSTED_PROXIES`
+  replaces the list for a proxy elsewhere. A wrong list weakens the
   limits per address, nothing else.
 - Traefik, Dokploy included: add the domain with container port 8080. No published port.
 - Caddy closes WebSockets each time its configuration is reloaded. Set `stream_close_delay`
@@ -393,8 +383,9 @@ volumes:
   `/link/`. Its default of 60 s cuts phones that wait in the background.
 - Uploads travel inside the WebSocket, so limits on body size do not apply.
 - Backup: `docker exec CONTAINER /rustycrew-connect backup - > connect.sqlite`.
-  Restore: `docker exec -i CONTAINER /rustycrew-connect restore - < connect.sqlite`, then restart. A restore ends
-  every session and tells the owner to check members and machines, since those removed after
+  Restore: `docker exec -i CONTAINER /rustycrew-connect restore - < connect.sqlite`, then restart. The
+  backup is checked at once and waits beside the database until the restart, since a file cannot be
+  replaced under a running server. A restore ends every session and tells the owner to check members and machines, since those removed after
   the backup are back.
 - If all is lost, install again at the same address and link the machines again. Approved
   devices stay approved.
@@ -409,6 +400,8 @@ volumes:
 | `hkdf` with `sha2` | The pairing key, from the code |
 | `tokio-tungstenite` with `rustls` and `rustls-platform-verifier` | The outbound socket. Uses the system's certificates, so a private authority works |
 | `argon2` | Passwords |
+| `ipnet` | The networks of the trusted proxies |
+| `url` | Checks the address that Connect is given |
 
 ## Tests
 

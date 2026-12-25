@@ -9,7 +9,7 @@ use rustycrew_connect::{
 use rustycrew_platform::stop::Asks;
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -88,6 +88,7 @@ async fn serve(options: &Options, data: PathBuf) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)
+        .with_ansi(io::stdout().is_terminal())
         .init();
     let config = Config::new(options, data)?;
     let mut asks = Asks::new().context("cannot listen to signals")?;

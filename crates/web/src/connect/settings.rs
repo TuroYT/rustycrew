@@ -55,7 +55,7 @@ fn Sessions() -> impl IntoView {
     view! {
         <Block
             title="Signed-in browsers"
-            description="Signing one out ends its access to Connect. A machine that approved it still does: revoke it there."
+            description="Signing one out ends its access to Connect. It stays approved on your machines until you revoke it there."
         >
             {move || match sessions.get() {
                 None => view! { <p class="srow-plain" role="status">"Loading browsers"</p> }.into_any(),
