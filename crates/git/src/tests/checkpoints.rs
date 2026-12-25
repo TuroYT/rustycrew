@@ -53,7 +53,12 @@ fn holds(sandbox: &Sandbox, name: &str) -> Vec<String> {
 #[tokio::test]
 async fn restores_every_kind_of_change() {
     let sandbox = Sandbox::new();
-    let odd = std::ffi::OsStr::from_bytes(b"not utf8 \xff");
+    // macOS refuses file names that are not UTF-8.
+    let odd = if cfg!(target_os = "macos") {
+        std::ffi::OsStr::new("not utf8 \u{ff}")
+    } else {
+        std::ffi::OsStr::from_bytes(b"not utf8 \xff")
+    };
     sandbox.write(".gitignore", "ignored/\n");
     sandbox.write("ignored/keep", "1");
     sandbox.write("-rf", "dash");

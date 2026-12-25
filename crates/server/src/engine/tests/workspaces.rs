@@ -246,6 +246,8 @@ async fn a_working_thread_can_be_deleted() {
 }
 
 /// What still writes in a worktree when its thread is deleted would bring it back.
+/// Programs an agent left behind are found through /proc, so this runs on Linux only.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn programs_left_in_a_worktree_end_before_it_is_removed() {
     let mut world = World::new().await;

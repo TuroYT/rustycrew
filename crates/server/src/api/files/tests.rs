@@ -166,7 +166,11 @@ fn listings_put_folders_first_and_hide_git() {
     let s = space();
     s.put("b.txt", "");
     s.put("A.txt", "");
-    s.put("a.txt", "");
+    // The default file system of macOS does not tell a.txt from A.txt.
+    let both_cases = !cfg!(target_os = "macos");
+    if both_cases {
+        s.put("a.txt", "");
+    }
     s.put("é.txt", "");
     s.put("zed/inner.txt", "");
     s.put("Beta/x", "");
@@ -178,23 +182,22 @@ fn listings_put_folders_first_and_hide_git() {
 
     let list = list(&s.root, "").unwrap();
     let names: Vec<_> = list.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
-    assert_eq!(
-        names,
-        [
-            ("Beta", true),
-            ("link-to-folder", true),
-            ("zed", true),
-            (".hidden", false),
-            // Case does not decide the order, so A and a sit together, capital first.
-            ("A.txt", false),
-            ("a.txt", false),
-            ("b.txt", false),
-            ("broken", false),
-            ("link-out", false),
-            // Letters with accents sort by code point, after plain ones.
-            ("é.txt", false),
-        ]
-    );
+    let mut expected = vec![
+        ("Beta", true),
+        ("link-to-folder", true),
+        ("zed", true),
+        (".hidden", false),
+        // Case does not decide the order, so A and a sit together, capital first.
+        ("A.txt", false),
+        ("a.txt", false),
+        ("b.txt", false),
+        ("broken", false),
+        ("link-out", false),
+        // Letters with accents sort by code point, after plain ones.
+        ("é.txt", false),
+    ];
+    expected.retain(|(name, _)| both_cases || *name != "a.txt");
+    assert_eq!(names, expected);
     assert!(list.iter().all(|e| e.name != ".git"));
 }
 

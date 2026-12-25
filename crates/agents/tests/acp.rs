@@ -1268,6 +1268,7 @@ async fn shutting_down_during_a_turn_interrupts_it() {
 }
 
 /// Processes that run with this fake data folder, found through their environment.
+#[cfg(target_os = "linux")]
 fn running_with(home: &std::path::Path) -> usize {
     let needle = format!("RUSTYCREW_FAKE_HOME={}", home.display());
     let found = std::fs::read_dir("/proc")
@@ -1283,6 +1284,8 @@ fn running_with(home: &std::path::Path) -> usize {
     found.count()
 }
 
+// Finds the process through /proc, which macOS does not have.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn dropping_the_session_ends_the_process() {
     let world = World::new();

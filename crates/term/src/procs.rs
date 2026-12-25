@@ -2,8 +2,8 @@
 //!
 //! An interactive shell puts each job in a process group of its own, so signalling the
 //! shell's group would miss `npm run dev &`. The shell is a session leader and its jobs
-//! stay in its session, so on Linux the session is swept through `/proc`. Elsewhere only
-//! the shell's own group is signalled.
+//! stay in its session, so on Linux the session is swept through `/proc`. Elsewhere the
+//! shell's descendants are listed with `ps`, which misses a job that left its parent.
 //!
 //! A pid is only safe to signal while it cannot belong to someone else. The shell is
 //! therefore reaped last: until [`Leader`] is dropped it stays a zombie, which keeps its
@@ -60,15 +60,25 @@ impl Leader {
     /// Without `waitid` the shell is reaped here, and never signalled again.
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn wait_exit(&self) -> io::Result<i32> {
+        use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
         loop {
-            let status = self.child().try_wait()?;
-            if let Some(status) = status {
-                self.reaped
-                    .store(true, std::sync::atomic::Ordering::Release);
-                return Ok(i32::try_from(status.exit_code()).unwrap_or(1));
+            match waitpid(self.pid, Some(WaitPidFlag::WNOHANG)) {
+                Ok(WaitStatus::Exited(_, code)) => return Ok(self.reaped(code)),
+                Ok(WaitStatus::Signaled(_, signal, _)) => {
+                    return Ok(self.reaped(128 + signal as i32));
+                }
+                Ok(_) | Err(Errno::EINTR) => {}
+                Err(err) => return Err(err.into()),
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn reaped(&self, code: i32) -> i32 {
+        self.reaped
+            .store(true, std::sync::atomic::Ordering::Release);
+        code
     }
 
     pub(crate) fn signal_session(&self, signal: Signal) {
@@ -76,8 +86,10 @@ impl Leader {
         if self.reaped.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
+        // Listed first: a killed shell leaves its jobs to init, and they are lost.
+        let members = session_members(self.pid);
         report(self.pid, signal, killpg(self.pid, signal));
-        for pid in session_members(self.pid) {
+        for pid in members {
             report(pid, signal, kill(pid, signal));
         }
     }
@@ -107,6 +119,10 @@ impl Leader {
 /// killed, so this does not wait for a running shell.
 impl Drop for Leader {
     fn drop(&mut self) {
+        #[cfg(not(target_os = "linux"))]
+        if self.reaped.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         if let Err(err) = self.child().wait() {
             tracing::warn!(pid = %self.pid, "could not reap the shell: {err}");
         }
@@ -134,8 +150,47 @@ fn session_members(leader: Pid) -> Vec<Pid> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn session_members(_leader: Pid) -> Vec<Pid> {
-    Vec::new()
+fn session_members(leader: Pid) -> Vec<Pid> {
+    let table = ps(&["-A", "-o", "pid=,ppid="]).unwrap_or_default();
+    descendants(leader.as_raw(), &table)
+        .into_iter()
+        .map(Pid::from_raw)
+        .collect()
+}
+
+/// The output of `ps`, when it can run and succeeds.
+#[cfg(not(target_os = "linux"))]
+fn ps(args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("ps").args(args).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Everything below `root` in a table of `pid ppid` lines, as `ps` prints it. Lines that
+/// are not two numbers are skipped.
+#[cfg(any(test, not(target_os = "linux")))]
+fn descendants(root: i32, table: &str) -> Vec<i32> {
+    let pairs: Vec<(i32, i32)> = table
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let (pid, parent) = (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
+            fields.next().is_none().then_some((pid, parent))
+        })
+        .collect();
+    let mut found = Vec::new();
+    let mut parents = vec![root];
+    while let Some(wanted) = parents.pop() {
+        for &(pid, parent) in &pairs {
+            if parent == wanted && pid != root && !found.contains(&pid) {
+                found.push(pid);
+                parents.push(pid);
+            }
+        }
+    }
+    found
 }
 
 /// The name of a process, as the system keeps it: at most 15 bytes of its program's name.
@@ -147,8 +202,10 @@ pub(crate) fn name_of(pid: i32) -> Option<String> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn name_of(_pid: i32) -> Option<String> {
-    None
+pub(crate) fn name_of(pid: i32) -> Option<String> {
+    let command = ps(&["-o", "comm=", "-p", &pid.to_string()])?;
+    let name = std::path::Path::new(command.trim()).file_name()?;
+    Some(name.to_string_lossy().into_owned())
 }
 
 /// The session id of a live process. Zombies have nothing left to signal, so they count
@@ -187,5 +244,31 @@ mod tests {
             drop(leader);
             assert!(!exists(pid), "{script}: reaped");
         }
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::descendants;
+
+    #[test]
+    fn descendants_follow_the_parents_down() {
+        let table = "  1 0\n 10 1\n 11 10\n 12 11\n 13 10\n 20 1\n 21 20\n";
+        let mut found = descendants(10, table);
+        found.sort_unstable();
+        assert_eq!(found, [11, 12, 13]);
+        assert_eq!(descendants(12, table), Vec::<i32>::new());
+        assert_eq!(descendants(99, table), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn odd_tables_are_harmless() {
+        assert!(descendants(10, "").is_empty());
+        assert!(descendants(10, "garbage\n\n 11\n a b\n 11 10 extra\n").is_empty());
+        // A process that is its own parent, and a loop, must not run forever.
+        let mut found = descendants(10, "10 10\n11 10\n12 11\n11 12\n");
+        found.sort_unstable();
+        assert_eq!(found, [11, 12]);
+        assert_eq!(descendants(10, " 11 10\n 11 10\n"), [11]);
     }
 }
