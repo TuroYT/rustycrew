@@ -132,7 +132,7 @@ impl Changes {
             selected: RwSignal::new(None),
             again: RwSignal::new(0),
             asking: RwSignal::new(false),
-            lazy: Lazy::new(),
+            lazy: Lazy::default(),
             notes: Notes::new(app, thread_id),
             find: Find::default(),
         }

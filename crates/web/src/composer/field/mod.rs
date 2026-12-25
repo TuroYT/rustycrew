@@ -596,22 +596,10 @@ pub fn FieldView(
             field.redraw();
         }
     });
-    // `selectionchange` is sent to the document and does not reach the window.
-    let changed = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
+    crate::ui::on_selection_change(move || {
         if field.focused.try_get_untracked() == Some(true) {
             field.follow_selection();
         }
-    });
-    let _ = document()
-        .add_event_listener_with_callback("selectionchange", changed.as_ref().unchecked_ref());
-    let changed = StoredValue::new_local(changed);
-    on_cleanup(move || {
-        changed.try_with_value(|changed| {
-            let _ = document().remove_event_listener_with_callback(
-                "selectionchange",
-                changed.as_ref().unchecked_ref(),
-            );
-        });
     });
     let on_copy = move |event: &web_sys::ClipboardEvent| {
         let (Some(text), Some(data)) = (field.selected(), event.clipboard_data()) else {

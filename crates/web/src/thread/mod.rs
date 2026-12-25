@@ -18,6 +18,7 @@ mod message;
 mod minimap;
 mod now;
 mod output;
+mod part;
 mod patch;
 mod plan;
 mod queue;

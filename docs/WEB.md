@@ -162,8 +162,17 @@ let rows = RwSignal::from(state.rows.clone()); // Copy, for closures
 Speed with long conversations rests on this: streamed text changes `Row::text` of one
 row and nothing else. The body in `Row::body` has an empty text. Read `text` in the
 smallest closure that shows it, key `<For>` by `row.id`, and never build a `Memo` over
-the text of all rows. `.item` has `content-visibility: auto`, so rows off screen cost no
-layout.
+the text of all rows.
+
+A part of the conversation (`thread/part.rs`) is drawn while it is within 900 pixels of the
+view, and is an empty box of the same height the rest of the time. What you put in a part
+loses its local state when it leaves: keep it in `chat.memory()`, as the folds do. A part the
+reader clicked in, selected or gave the focus to stays. `Lazy` in `panel/lazy.rs` does the
+watching, for the lines of the files and diffs too.
+
+Two things made scrolling slow and are easy to bring back: a `:has()` rule on an element
+around the conversation, which has styles worked out again for each part that comes or goes,
+and reading a position after changing the page, once per part. See `docs/PERFORMANCE.md`.
 
 Gaps in the sequence, a lagging connection and reconnections are handled below this
 level. Components only see `phase` go through `Loading`, `Ready` and `Failed`.

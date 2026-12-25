@@ -313,7 +313,7 @@ pub fn SourceView(
     let known = StoredValue::new(Known::new());
     let source = Source {
         file,
-        lazy: Lazy::new(),
+        lazy: Lazy::default(),
         notes: file.thread_id.with_value(|id| Notes::new(app, id)),
         find: Find::new(file),
         pieces: Memo::new(move |_| {

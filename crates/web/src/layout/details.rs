@@ -111,7 +111,9 @@ fn Floating(
             <Show when=move || !inline.get()>
                 <div class="details-away" on:pointerdown=move |_| popped.set(false)></div>
             </Show>
-            <div class="details-slot">{children()}</div>
+            <div class="details-slot" class:lower=move || frame.app.ui.finding.get()>
+                {children()}
+            </div>
         </Show>
     }
 }

@@ -8,6 +8,7 @@ use super::chat::{Block, Chat, Shown, blocks, row_key, same_blocks};
 use super::find::Find;
 use super::minimap::Minimap;
 use super::now::ThreadNow;
+use super::part::{Part, draw_selected};
 use super::queue::Queue;
 use super::rows::row_view;
 use super::selection::{ReplyToSelection, copy_source};
@@ -125,6 +126,7 @@ pub fn Timeline() -> impl IntoView {
     }
     follow_sent(chat, rows);
     page_keys(chat);
+    draw_selected(chat);
 
     let empty = Memo::new(move |_| {
         rows.with(Vec::is_empty) && turns.with(Vec::is_empty) && !chat.status().is_busy()
@@ -142,7 +144,7 @@ pub fn Timeline() -> impl IntoView {
                 </Show>
                 <Show when=move || empty.get()><Empty/></Show>
                 <For each=move || window.shown() key=|block| block.key.clone() let:block>
-                    <div class=block.class() data-part=block.key.clone()>{block_view(block.clone())}</div>
+                    <Part block draw=block_view/>
                 </For>
                 <Requests/>
                 <ThreadNow/>
@@ -431,7 +433,7 @@ fn summary(requests: usize, queued: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::thread::arrange::Part;
+    use crate::thread::arrange::{Part, STEP};
     use crate::thread::chat::tests::rows;
 
     #[test]
@@ -446,8 +448,9 @@ mod tests {
     fn a_thread_opens_where_it_was_left() {
         let rows = rows(200);
         let all = blocks((0..200).map(Part::Row).collect(), &rows, &[]);
-        assert_eq!(first_floor(&all, None), Some(141));
-        assert_eq!(first_floor(&all, Some(Place::End)), Some(141));
+        let newest = Some(201 - STEP as i64);
+        assert_eq!(first_floor(&all, None), newest);
+        assert_eq!(first_floor(&all, Some(Place::End)), newest);
         let at = |part: &str| {
             Some(Place::At {
                 part: part.into(),
@@ -456,8 +459,8 @@ mod tests {
         };
         assert_eq!(first_floor(&all, at("row i50 50")), Some(40));
         assert_eq!(first_floor(&all, at("row i5 5")), Some(1));
-        assert_eq!(first_floor(&all, at("row i199 199")), Some(141));
-        assert_eq!(first_floor(&all, at("gone")), Some(141));
+        assert_eq!(first_floor(&all, at("row i199 199")), newest);
+        assert_eq!(first_floor(&all, at("gone")), newest);
         assert_eq!(first_floor(&[], None), None);
     }
 }

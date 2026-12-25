@@ -3,9 +3,9 @@
 
 use super::chat::Chat;
 use super::turn::quote;
-use crate::ui::{Button, Icon, Kind, Size};
+use crate::ui::{Button, Icon, Kind, Size, on_selection_change};
 use leptos::prelude::*;
-use wasm_bindgen::{JsCast, closure::Closure};
+use wasm_bindgen::JsCast;
 
 /// A piece of a page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -350,19 +350,10 @@ pub fn ReplyToSelection() -> impl IntoView {
         // The browser clears the selection after this event.
         request_animation_frame(look);
     });
-    let changed = Closure::<dyn Fn()>::new(look);
-    let _ = document()
-        .add_event_listener_with_callback("selectionchange", changed.as_ref().unchecked_ref());
-    let changed = StoredValue::new_local(changed);
+    on_selection_change(look);
     on_cleanup(move || {
         down.remove();
         up.remove();
-        changed.try_with_value(|changed| {
-            let _ = document().remove_event_listener_with_callback(
-                "selectionchange",
-                changed.as_ref().unchecked_ref(),
-            );
-        });
     });
     // It follows the words.
     Effect::new(move || {

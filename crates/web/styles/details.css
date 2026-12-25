@@ -6,8 +6,9 @@
   overflow: hidden;
   border-radius: var(--radius-2xl);
 }
-/* The find bar takes the corner. */
-.main:has(.thread-find) .details-slot {
+/* The find bar takes the corner. A class, since `:has()` on the whole screen would have the
+   styles of all its buttons worked out again for each part of the conversation that is drawn. */
+.details-slot.lower {
   top: calc(var(--topbar-height) + var(--floating-inset) * 2 + 2.25rem);
 }
 .details-slot {

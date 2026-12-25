@@ -3,6 +3,7 @@
 use crate::prefs::TimeFormat;
 use leptos::prelude::*;
 use rustycrew_proto::Millis;
+use std::cell::RefCell;
 use std::time::Duration;
 use wasm_bindgen::JsValue;
 
@@ -89,39 +90,63 @@ fn date(at: Millis) -> js_sys::Date {
     js_sys::Date::new(&(at as f64).into())
 }
 
-/// Writes a date in the browser's language and time zone.
-fn localized(at: Millis, options: &[(&str, JsValue)]) -> String {
-    let all = js_sys::Object::new();
-    for (name, value) in options {
-        let _ = js_sys::Reflect::set(&all, &(*name).into(), value);
-    }
-    date(at).to_locale_string("default", &all).into()
+/// An option of `Intl.DateTimeFormat`.
+#[derive(Clone, Copy, PartialEq)]
+enum Choice {
+    Text(&'static str),
+    Flag(bool),
 }
 
-fn hour12(format: TimeFormat) -> JsValue {
-    match format {
-        TimeFormat::System => JsValue::UNDEFINED,
-        TimeFormat::Twelve => true.into(),
-        TimeFormat::TwentyFour => false.into(),
+type Options = Vec<(&'static str, Choice)>;
+
+thread_local! {
+    /// Making one takes about a tenth of a millisecond, and a conversation writes hundreds of
+    /// dates. There are as many as there are ways to write a date here.
+    static FORMATS: RefCell<Vec<(Options, js_sys::Function)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn formatter(options: &[(&'static str, Choice)]) -> js_sys::Function {
+    let all = js_sys::Object::new();
+    for (name, value) in options {
+        let value = match value {
+            Choice::Text(text) => JsValue::from(*text),
+            Choice::Flag(flag) => JsValue::from(*flag),
+        };
+        let _ = js_sys::Reflect::set(&all, &(*name).into(), &value);
     }
+    let language = js_sys::Array::of1(&"default".into());
+    js_sys::Intl::DateTimeFormat::new(&language, &all).format()
+}
+
+/// Writes a date in the browser's language and time zone.
+fn localized(at: Millis, options: &[(&'static str, Choice)]) -> String {
+    let format = FORMATS.with_borrow_mut(|known| {
+        if let Some((_, format)) = known.iter().find(|(known, _)| known == options) {
+            return format.clone();
+        }
+        let format = formatter(options);
+        known.push((options.to_vec(), format.clone()));
+        format
+    });
+    let text = format.call1(&JsValue::UNDEFINED, &(at as f64).into());
+    text.ok()
+        .and_then(|text| text.as_string())
+        .unwrap_or_default()
 }
 
 /// `14:05`, or `2:05 PM`.
 pub fn time_of_day(at: Millis, format: TimeFormat) -> String {
-    let two = || "2-digit".into();
-    let hour = if format == TimeFormat::TwentyFour {
-        two()
-    } else {
-        "numeric".into()
+    let (hour, hour12) = match format {
+        TimeFormat::System => ("numeric", None),
+        TimeFormat::Twelve => ("numeric", Some(true)),
+        TimeFormat::TwentyFour => ("2-digit", Some(false)),
     };
-    localized(
-        at,
-        &[
-            ("hour", hour),
-            ("minute", two()),
-            ("hour12", hour12(format)),
-        ],
-    )
+    let mut options = vec![
+        ("hour", Choice::Text(hour)),
+        ("minute", Choice::Text("2-digit")),
+    ];
+    options.extend(hour12.map(|on| ("hour12", Choice::Flag(on))));
+    localized(at, &options)
 }
 
 /// `14:05, 24 December 2026`: the whole date, for a tooltip.
@@ -129,9 +154,9 @@ pub fn full_date(at: Millis, format: TimeFormat) -> String {
     let day = localized(
         at,
         &[
-            ("day", "numeric".into()),
-            ("month", "long".into()),
-            ("year", "numeric".into()),
+            ("day", Choice::Text("numeric")),
+            ("month", Choice::Text("long")),
+            ("year", Choice::Text("numeric")),
         ],
     );
     format!("{}, {day}", time_of_day(at, format))
@@ -175,10 +200,12 @@ pub fn timestamp(now: Millis, at: Millis, format: TimeFormat) -> String {
         Day::Yesterday => format!("yesterday at {time}"),
         Day::Tomorrow => format!("tomorrow at {time}"),
         Day::Other { year } => {
-            let mut parts: Vec<(&str, JsValue)> =
-                vec![("day", "2-digit".into()), ("month", "2-digit".into())];
+            let mut parts: Options = vec![
+                ("day", Choice::Text("2-digit")),
+                ("month", Choice::Text("2-digit")),
+            ];
             if year {
-                parts.push(("year", "numeric".into()));
+                parts.push(("year", Choice::Text("numeric")));
             }
             format!("{} {time}", localized(at, &parts))
         }
@@ -188,10 +215,13 @@ pub fn timestamp(now: Millis, at: Millis, format: TimeFormat) -> String {
 /// `18:00` later today, `Mon 9:00 AM` within a week, `Jan 5 9:00 AM` after: when a snooze ends.
 pub fn upcoming(now: Millis, at: Millis, format: TimeFormat) -> String {
     let time = time_of_day(at, format);
-    let day: &[(&str, JsValue)] = match local_day(at).1 - local_day(now).1 {
+    let day: &[(&'static str, Choice)] = match local_day(at).1 - local_day(now).1 {
         0 => return time,
-        1..7 => &[("weekday", "short".into())],
-        _ => &[("month", "short".into()), ("day", "numeric".into())],
+        1..7 => &[("weekday", Choice::Text("short"))],
+        _ => &[
+            ("month", Choice::Text("short")),
+            ("day", Choice::Text("numeric")),
+        ],
     };
     format!("{} {time}", localized(at, day))
 }
@@ -206,7 +236,11 @@ impl Clock {
     pub fn start() -> Self {
         let clock = RwSignal::new(now());
         set_interval(move || clock.set(now()), Duration::from_secs(20));
-        document_visible(move || clock.set(now()));
+        document_visible(move || {
+            // This device may have changed its time zone.
+            FORMATS.with_borrow_mut(Vec::clear);
+            clock.set(now());
+        });
         Self { now: clock }
     }
 }

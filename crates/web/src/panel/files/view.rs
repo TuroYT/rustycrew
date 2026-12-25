@@ -316,7 +316,7 @@ fn Bars(file: File, shape: Memo<Shape>) -> impl IntoView {
 /// What the disk has against what was typed.
 #[component]
 fn Differences(file: File) -> impl IntoView {
-    let lazy = Lazy::new();
+    let lazy = Lazy::default();
     let model = Signal::derive(move || {
         let disk = file
             .conflict

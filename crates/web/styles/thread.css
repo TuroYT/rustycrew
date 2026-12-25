@@ -239,13 +239,9 @@
 .part-answer:has(+ .part-footer) {
   padding-bottom: 0.375rem;
 }
-.part:empty {
+/* Far from the screen, a part is only its place. */
+.part:empty:not(.far) {
   display: none;
-}
-/* Far from the screen, a finished answer is neither laid out nor painted. */
-.part-answer {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 8rem;
 }
 
 .rule {

@@ -171,6 +171,9 @@ fn Bar(
     #[prop(into)] on_close: Callback<()>,
 ) -> impl IntoView {
     let chat = Chat::expect();
+    let finding = chat.app.ui.finding;
+    finding.set(true);
+    on_cleanup(move || finding.set(false));
     let window = expect_context::<Window>();
     let rows = RwSignal::from(chat.state().rows);
     let texts = Texts::default();
@@ -212,6 +215,7 @@ fn Bar(
     });
     Effect::new(move || {
         window.shown();
+        chat.drawn.track();
         hits.track();
         current.track();
         request_animation_frame(move || {

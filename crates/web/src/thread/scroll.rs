@@ -4,6 +4,7 @@
 //! The space under the last row, `room`, is as tall as needed for that place to exist. It
 //! goes away as the conversation grows into it.
 
+use crate::panel::lazy::{Lazy, MARGIN};
 use crate::state::open::{Memory, Place};
 use leptos::html;
 use leptos::prelude::*;
@@ -11,8 +12,9 @@ use wasm_bindgen::{JsCast, closure::Closure};
 
 /// Closer to the end than this counts as being there.
 const AT_END: f64 = 40.0;
-/// Closer to the top than this, older rows are shown.
-const NEAR_TOP: f64 = 800.0;
+/// Closer to the top than this, older rows are shown. Farther than where they are drawn, so
+/// that they are drawn one by one as the reader comes, and not all in the same frame.
+const NEAR_TOP: f64 = MARGIN + 1500.0;
 /// Between the top of the view and a message one goes to.
 pub const UNDER_TOP: f64 = 24.0;
 /// The part of the way left that following covers in a frame.
@@ -54,6 +56,8 @@ pub struct Scroller {
     pub column: NodeRef<html::Div>,
     /// The free space after it.
     pub room: NodeRef<html::Div>,
+    /// Tells the parts that they are near the visible ones.
+    pub lazy: Lazy,
     /// The reader is at the end, or will be once the answer gets there.
     pub following: RwSignal<bool>,
     /// Notified when other rows may be in the view.
@@ -63,6 +67,10 @@ pub struct Scroller {
     /// The element that stays in place, and its distance from the top of the view.
     line: StoredValue<Option<(web_sys::Element, f64)>, LocalStorage>,
     gliding: StoredValue<bool>,
+    /// A part above the view is about to get its real height.
+    drawing: StoredValue<bool>,
+    /// Height of the free space, once it has been set.
+    space: StoredValue<Option<f64>>,
     memory: StoredValue<Memory>,
 }
 
@@ -70,8 +78,10 @@ impl Scroller {
     /// Starts where the reader left the thread.
     pub fn new(memory: Memory) -> Self {
         let at_end = !matches!(memory.place(), Some(Place::At { .. }));
+        let view = NodeRef::new();
         Self {
-            view: NodeRef::new(),
+            view,
+            lazy: Lazy::of(view),
             column: NodeRef::new(),
             room: NodeRef::new(),
             following: RwSignal::new(at_end),
@@ -80,6 +90,8 @@ impl Scroller {
             last_top: StoredValue::new(0.0),
             line: StoredValue::new_local(None),
             gliding: StoredValue::new(false),
+            drawing: StoredValue::new(false),
+            space: StoredValue::new(None),
             memory: StoredValue::new(memory),
         }
     }
@@ -93,6 +105,7 @@ impl Scroller {
             let (Some(view), Some(column)) = (self.view.get(), self.column.get()) else {
                 return;
             };
+            self.space.set_value(None);
             if let Some(Place::At { part, offset }) = self.memory.with_value(Memory::place)
                 && let Some(row) = self.part(&part)
             {
@@ -105,14 +118,21 @@ impl Scroller {
                 let Some(view) = self.view.try_get_untracked().flatten() else {
                     return;
                 };
-                // A window that changes size moves everything at once, new text glides.
-                let same = height.get_value() == view.client_height();
+                // A window that changes size and what is drawn above move everything at once,
+                // new text glides.
+                let drew = self.drawing.try_update_value(std::mem::take) == Some(true);
+                let same = height.get_value() == view.client_height() && !drew;
                 height.set_value(view.client_height());
                 self.settle(same);
                 self.ask_for_more(on_top);
                 self.moved.notify();
             })
             .into_js_value();
+            self.lazy.on_new_blocks(move || {
+                if self.hold.try_get_value() == Some(Hold::Line) {
+                    self.settle(false);
+                }
+            });
             if let Ok(created) = web_sys::ResizeObserver::new(resized.unchecked_ref()) {
                 created.observe(&view);
                 created.observe(&column);
@@ -167,9 +187,21 @@ impl Scroller {
         }
     }
 
+    /// A part gets its real height instead of a guess: what is under it must not glide.
+    pub fn will_draw(self, part: &web_sys::Element) {
+        let is_above = self
+            .view
+            .get_untracked()
+            .is_some_and(|view| part.get_bounding_client_rect().top() < top_of(&view));
+        if is_above {
+            self.drawing.set_value(true);
+        }
+    }
+
     pub fn to_end(self) {
         self.set_hold(Hold::End);
         self.settle(false);
+        self.lazy.catch_up();
     }
 
     /// Puts the last row the user wrote under the top, with room for the answer.
@@ -187,6 +219,7 @@ impl Scroller {
         self.line.set_value(Some((row, UNDER_TOP)));
         self.set_hold(Hold::Line);
         self.settle(false);
+        self.lazy.catch_up();
         self.remember();
         true
     }
@@ -209,6 +242,7 @@ impl Scroller {
         self.line.set_value(Some((part, open / 3.0 - within)));
         self.set_hold(Hold::Line);
         self.settle(false);
+        self.lazy.catch_up();
         self.remember();
     }
 
@@ -245,10 +279,15 @@ impl Scroller {
 
     /// Makes the free space just enough for the view to be at `top`.
     fn fit(self, view: &web_sys::HtmlDivElement, top: f64) {
+        let height = room_for(top, view.client_height().into(), self.content()).ceil();
+        // Writing the same height again would cost a layout on every frame of a scroll.
+        if self.space.get_value() == Some(height) {
+            return;
+        }
         if let Some(room) = self.room.try_get_untracked().flatten() {
-            let height = room_for(top, view.client_height().into(), self.content());
-            let _ = web_sys::HtmlElement::style(&room)
-                .set_property("height", &format!("{}px", height.ceil()));
+            let _ =
+                web_sys::HtmlElement::style(&room).set_property("height", &format!("{height}px"));
+            self.space.set_value(Some(height));
         }
     }
 

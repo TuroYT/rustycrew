@@ -9,7 +9,7 @@ mod file_icon;
 pub mod files;
 pub mod find;
 pub mod git;
-mod lazy;
+pub mod lazy;
 mod nested;
 mod notes;
 mod state;

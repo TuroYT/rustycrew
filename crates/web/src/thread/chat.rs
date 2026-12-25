@@ -4,6 +4,7 @@ use super::arrange::{Head, Part};
 use super::scroll::Scroller;
 use crate::app::{App, use_app};
 use crate::panel::Surface;
+use crate::panel::lazy::Lazy;
 use crate::state::open::Memory;
 use crate::state::put;
 use crate::state::thread::{Row, ThreadState};
@@ -190,6 +191,10 @@ pub struct Chat {
     pub thread: Memo<Option<Thread>>,
     pub turns: RwSignal<Vec<Turn>>,
     pub scroller: Scroller,
+    /// Tells the parts that they are near the visible ones.
+    pub lazy: Lazy,
+    /// Notified when parts were drawn.
+    pub drawn: Trigger,
     children: StoredValue<HashMap<ItemId, ArcRwSignal<Vec<Block>>>>,
     /// Going back to before a message: nothing else may start meanwhile.
     pub rewinding: RwSignal<bool>,
@@ -201,12 +206,15 @@ impl Chat {
         let app = use_app();
         let id = state.id.clone();
         let memory = app.open.memory(&id);
+        let scroller = Scroller::new(memory.clone());
         let chat = Self {
             app,
             thread: Memo::new(move |_| app.shell.thread(&id)),
             turns: RwSignal::from(state.turns.clone()),
             state: StoredValue::new(state),
-            scroller: Scroller::new(memory.clone()),
+            scroller,
+            lazy: scroller.lazy,
+            drawn: Trigger::new(),
             memory: StoredValue::new(memory),
             children: StoredValue::default(),
             rewinding: RwSignal::new(false),

@@ -36,7 +36,7 @@ use crate::panel::git::{GitDialog, GitDialogHost};
 use float::Anchor;
 use leptos::prelude::*;
 use rustycrew_proto::{ProjectId, TerminalId, ThreadId};
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
 /// Dialogs any part of the app can open, one at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +83,8 @@ pub struct Ui {
     pub model_picker: RwSignal<bool>,
     /// Words to look for in a conversation, once it is on screen.
     pub find: RwSignal<Option<(ThreadId, String)>>,
+    /// The find bar is over the corner of the conversation.
+    pub finding: RwSignal<bool>,
 }
 
 impl Ui {
@@ -98,6 +100,7 @@ impl Ui {
             kept_unread: RwSignal::new(None),
             model_picker: RwSignal::new(false),
             find: RwSignal::new(None),
+            finding: RwSignal::new(false),
         }
     }
 
@@ -167,6 +170,21 @@ pub fn Hosts() -> impl IntoView {
 /// The element that has the focus, to give it back later.
 pub fn focused() -> Option<web_sys::HtmlElement> {
     document().active_element()?.dyn_into().ok()
+}
+
+/// Runs `run` when other text is selected, until the calling component is unmounted. The
+/// browser tells the document about it, and not the window.
+pub fn on_selection_change(run: impl Fn() + 'static) {
+    const EVENT: &str = "selectionchange";
+    let changed = Closure::<dyn Fn()>::new(run);
+    let _ = document().add_event_listener_with_callback(EVENT, changed.as_ref().unchecked_ref());
+    let changed = StoredValue::new_local(changed);
+    on_cleanup(move || {
+        changed.try_with_value(|changed| {
+            let _ = document()
+                .remove_event_listener_with_callback(EVENT, changed.as_ref().unchecked_ref());
+        });
+    });
 }
 
 /// Gives the focus back to an element that may have left the page.
