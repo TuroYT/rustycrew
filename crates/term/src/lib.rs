@@ -3,6 +3,12 @@
 //! Output is kept in a ring of [`RETAINED_BYTES`], addressed by the count of all bytes
 //! ever produced, so a client can attach late, or again, without losing or repeating any.
 
+#[cfg(windows)]
+compile_error!(
+    "RustyCrew runs on Linux and macOS only: terminals are stopped through Unix sessions. \
+     On Windows, build and run it inside WSL 2"
+);
+
 mod procs;
 mod ring;
 mod session;

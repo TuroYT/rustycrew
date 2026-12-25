@@ -39,6 +39,9 @@ curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/insta
 Windows is not supported, because agents are stopped through Unix process groups.
 Use WSL 2.
 
+On macOS, a program that an agent starts in a session of its own (`setsid`) is not found
+when the agent is stopped, because that search reads `/proc`. Linux has no such gap.
+
 ## Build and run
 
 You need Git, a stable Rust toolchain (rustup reads `rust-toolchain.toml`) and
