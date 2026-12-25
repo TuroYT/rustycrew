@@ -81,6 +81,8 @@ pub enum ResetCode {
     TooLarge,
     /// Too many streams.
     Busy,
+    /// The machine has sent its whole answer and does not want the rest of the body.
+    Answered,
     /// From a later version.
     Other(u8),
 }
@@ -91,6 +93,7 @@ impl ResetCode {
             Self::Cancelled => 0,
             Self::TooLarge => 1,
             Self::Busy => 2,
+            Self::Answered => 3,
             Self::Other(byte) => byte,
         }
     }
@@ -100,6 +103,7 @@ impl ResetCode {
             0 => Self::Cancelled,
             1 => Self::TooLarge,
             2 => Self::Busy,
+            3 => Self::Answered,
             byte => Self::Other(byte),
         }
     }
@@ -114,10 +118,13 @@ pub(crate) enum Inner<'a> {
     Admit(&'a [u8]),
     Refuse(Refusal),
     Lane(Lane, &'a [u8]),
-    /// Bytes of a request, and whether they are the last.
+    /// Bytes of a request or of its answer.
     Request {
         stream: u32,
         bytes: &'a [u8],
+        /// They start a request. Said aloud, so that one that comes too late is not taken for
+        /// the rest of a request that has ended.
+        first: bool,
         last: bool,
     },
     Reset {
@@ -135,6 +142,9 @@ const DATA: u8 = 4;
 const END: u8 = 5;
 const RESET: u8 = 6;
 const WINDOW: u8 = 7;
+const START: u8 = 8;
+/// A whole request in one frame.
+const WHOLE: u8 = 9;
 
 impl<'a> Inner<'a> {
     pub fn decode(clear: &'a [u8]) -> Option<Self> {
@@ -154,11 +164,12 @@ impl<'a> Inner<'a> {
             (DATA, 1..FIRST_REQUEST) if !payload.is_empty() => {
                 Lane::of(stream).map(|lane| Self::Lane(lane, payload))
             }
-            (DATA | END, FIRST_REQUEST..) if kind == END || !payload.is_empty() => {
+            (DATA | END | START | WHOLE, FIRST_REQUEST..) if kind == END || !payload.is_empty() => {
                 Some(Self::Request {
                     stream,
                     bytes: payload,
-                    last: kind == END,
+                    first: matches!(kind, START | WHOLE),
+                    last: matches!(kind, END | WHOLE),
                 })
             }
             (RESET, FIRST_REQUEST..) => match *payload {
@@ -200,6 +211,9 @@ pub(crate) fn refuse(refusal: Refusal) -> Vec<u8> {
 pub(crate) fn reset(stream: u32, code: ResetCode) -> Vec<u8> {
     inner(RESET, stream, &[code.to_byte()])
 }
+
+/// Size of a [`window`] frame.
+pub(crate) const WINDOW_FRAME: usize = INNER_HEADER + 4;
 
 pub(crate) fn window(bytes: u32) -> Vec<u8> {
     inner(WINDOW, 0, &bytes.to_be_bytes())
@@ -306,10 +320,25 @@ impl Body {
         (ready && !self.ended).then(|| self.waiting().min(MAX_CHUNK - INNER_HEADER))
     }
 
-    pub fn take_frame(&mut self, stream: u32) -> Vec<u8> {
+    /// Drops what waits. Nothing is sent any more, not even an end.
+    pub fn abandon(&mut self) {
+        *self = Self {
+            end: true,
+            ended: true,
+            ..Self::default()
+        };
+    }
+
+    /// `first` is for the frame that starts a request.
+    pub fn take_frame(&mut self, stream: u32, first: bool) -> Vec<u8> {
         let length = self.waiting().min(MAX_CHUNK - INNER_HEADER);
         self.ended = self.end && length == self.waiting();
-        let kind = if self.ended { END } else { DATA };
+        let kind = match (first, self.ended) {
+            (true, true) => WHOLE,
+            (true, false) => START,
+            (false, true) => END,
+            (false, false) => DATA,
+        };
         let bytes = &self.bytes[self.sent..self.sent + length];
         self.sent += length;
         inner(kind, stream, bytes)
@@ -336,8 +365,13 @@ impl Assembler {
         }
     }
 
+    /// Bytes of a message that is not whole yet.
+    pub fn held(&self) -> usize {
+        self.message.len()
+    }
+
     /// Takes from `bytes` up to the end of one message. Memory follows what has arrived, never
-    /// what was announced.
+    /// what was announced: it doubles as it fills, up to the length of the message.
     pub fn push(&mut self, bytes: &mut &[u8]) -> Result<Option<Vec<u8>>, BadLength> {
         let missing = (LENGTH - self.length.len()).min(bytes.len());
         self.length.extend_from_slice(split(bytes, missing));
@@ -348,7 +382,12 @@ impl Assembler {
         if length == 0 || length > self.limit {
             return Err(BadLength);
         }
-        let missing = (length - self.message.len()).min(bytes.len());
+        let held = self.message.len();
+        let missing = (length - held).min(bytes.len());
+        if self.message.capacity() < held + missing {
+            let wanted = length.min((held + missing).max(2 * held));
+            self.message.reserve_exact(wanted - held);
+        }
         self.message.extend_from_slice(split(bytes, missing));
         if self.message.len() < length {
             return Ok(None);
@@ -450,16 +489,17 @@ mod tests {
         let mut body = Body::default();
         body.push(&[1; MAX_CHUNK]);
         assert_eq!(body.next_frame(), Some(MAX_CHUNK - INNER_HEADER));
-        body.take_frame(4);
+        body.take_frame(4, false);
         body.push(&[2; 10]);
         body.end();
-        let frame = body.take_frame(4);
+        let frame = body.take_frame(4, false);
         let expected = [vec![1; INNER_HEADER], vec![2; 10]].concat();
         assert_eq!(
             Inner::decode(&frame),
             Some(Inner::Request {
                 stream: 4,
                 bytes: &expected,
+                first: false,
                 last: true
             })
         );
@@ -468,7 +508,7 @@ mod tests {
         let mut nothing = Body::default();
         nothing.end();
         assert_eq!(nothing.next_frame(), Some(0));
-        nothing.take_frame(4);
+        nothing.take_frame(4, false);
         assert!(nothing.is_sent());
     }
 
@@ -480,11 +520,14 @@ mod tests {
             &[DATA, 0, 0, 0],
             // Unknown type.
             &[0, 0, 0, 0, 4, 1],
-            &[8, 0, 0, 0, 4, 1],
+            &[10, 0, 0, 0, 4, 1],
             // Data for the control stream, empty data, a lane that ends or is reset.
             &[DATA, 0, 0, 0, 0, 1],
             &[DATA, 0, 0, 0, 1],
             &[DATA, 0, 0, 0, 4],
+            &[START, 0, 0, 0, 4],
+            &[WHOLE, 0, 0, 0, 4],
+            &[START, 0, 0, 0, 1, 1],
             &[END, 0, 0, 0, 1, 1],
             &[RESET, 0, 0, 0, 3, 0],
             &[RESET, 0, 0, 0, 4],

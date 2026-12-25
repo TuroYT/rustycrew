@@ -4,7 +4,7 @@
 use p256::ecdsa::{self, SigningKey, signature::Signer};
 
 use crate::{
-    limits::{MAX_BODY, MAX_CHUNK, MAX_HEAD, MAX_MESSAGE, MAX_STREAMS, REQUEST_WINDOW},
+    limits::{MAX_BODY, MAX_CHUNK, MAX_CLIENT_MESSAGE, MAX_HEAD, MAX_STREAMS, REQUEST_WINDOW},
     *,
 };
 #[cfg(target_arch = "wasm32")]
@@ -12,6 +12,8 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const DATA: u8 = 4;
 const END: u8 = 5;
+const START: u8 = 8;
+const WHOLE: u8 = 9;
 
 struct Bad {
     client: Link,
@@ -121,7 +123,7 @@ fn message(length: usize) -> Vec<u8> {
 #[test]
 fn frames_that_mean_nothing_close_the_circuit() {
     let head = [message(1), vec![b'h']].concat();
-    let cases: [(&str, Vec<Said>); 11] = [
+    let cases: [(&str, Vec<Said>); 16] = [
         ("unknown type", vec![(99, 0, vec![1])]),
         ("a second proof", vec![(1, 0, vec![0; 129])]),
         ("an admission by the client", vec![(2, 0, vec![])]),
@@ -129,15 +131,30 @@ fn frames_that_mean_nothing_close_the_circuit() {
         ("an empty message", vec![(DATA, 1, message(0))]),
         (
             "a message too long",
-            vec![(DATA, 1, message(MAX_MESSAGE + 1))],
+            vec![(DATA, 1, message(MAX_CLIENT_MESSAGE + 1))],
         ),
-        ("a head too long", vec![(DATA, 4, message(MAX_HEAD + 1))]),
-        ("a request without head", vec![(END, 4, vec![])]),
-        ("a request cut in its head", vec![(END, 4, message(5))]),
+        ("a head too long", vec![(START, 4, message(MAX_HEAD + 1))]),
+        (
+            "a request without head",
+            vec![(START, 4, vec![0]), (END, 4, vec![])],
+        ),
+        ("a request cut in its head", vec![(WHOLE, 4, message(5))]),
         (
             "bytes after the end",
-            vec![(END, 4, head.clone()), (DATA, 4, vec![1])],
+            vec![(WHOLE, 4, head.clone()), (DATA, 4, vec![1])],
         ),
+        ("bytes of nothing", vec![(DATA, 4, head.clone())]),
+        (
+            "a request that starts twice",
+            vec![(START, 4, head.clone()), (START, 4, head.clone())],
+        ),
+        // Its number was left out, so it can never be taken for one that has ended.
+        (
+            "a request after a later one",
+            vec![(START, 6, head.clone()), (START, 5, head.clone())],
+        ),
+        ("a client on terminals", vec![(DATA, 2, head.clone())]),
+        ("a client on watch", vec![(DATA, 3, head.clone())]),
         ("a reset of nothing", vec![(6, 9, vec![0])]),
     ];
     for (what, frames) in cases {
@@ -157,7 +174,7 @@ fn a_window_of_too_much_or_a_body_over_the_window_is_a_breach() {
 
     // The machine takes nothing here, so the window is never given back.
     let mut bad = Bad::new();
-    bad.data(DATA, 4, &[message(1), vec![b'h']].concat());
+    bad.data(START, 4, &[message(1), vec![b'h']].concat());
     let mut sent = 5;
     let chunk = MAX_CHUNK - 5;
     while sent + chunk <= REQUEST_WINDOW as usize {
@@ -175,11 +192,11 @@ fn one_stream_too_many_is_reset_and_a_flood_of_them_closes_the_circuit() {
     let head = [message(1), vec![b'h']].concat();
     let mut bad = Bad::new();
     for stream in 4..=MAX_STREAMS as u32 {
-        bad.data(DATA, stream, &head);
+        bad.data(START, stream, &head);
     }
     assert_eq!(bad.seen().len(), MAX_STREAMS - 3);
     let extra = MAX_STREAMS as u32 + 1;
-    bad.data(DATA, extra, &head);
+    bad.data(START, extra, &head);
     // What follows on that stream is ignored.
     bad.data(END, extra, b"more");
     assert_eq!(bad.seen(), []);
@@ -190,7 +207,7 @@ fn one_stream_too_many_is_reset_and_a_flood_of_them_closes_the_circuit() {
         if bad.machine.circuit(1).map_or(true, |live| !live.is_open()) {
             return true;
         }
-        bad.data(DATA, stream, &head);
+        bad.data(START, stream, &head);
         let (control, requests) = bad.machine.circuit(1).unwrap().held_for_test();
         assert!(control <= 256 && requests <= MAX_STREAMS);
         false
@@ -201,7 +218,7 @@ fn one_stream_too_many_is_reset_and_a_flood_of_them_closes_the_circuit() {
 #[test]
 fn a_body_over_the_limit_ends_its_request_only() {
     let mut bad = Bad::new();
-    bad.data(DATA, 4, &[message(1), vec![b'h']].concat());
+    bad.data(START, 4, &[message(1), vec![b'h']].concat());
     let mut left = MAX_BODY;
     while left > 0 {
         let chunk = left.min(MAX_CHUNK - 5);
@@ -226,7 +243,8 @@ fn a_body_over_the_limit_ends_its_request_only() {
 
 #[test]
 fn a_machine_that_answers_what_was_not_asked_is_cut() {
-    for (kind, bytes) in [(DATA, vec![0, 0, 0, 1, 1]), (6, vec![0])] {
+    let head = vec![0, 0, 0, 1, 1];
+    for (kind, bytes) in [(DATA, head.clone()), (START, head), (6, vec![0])] {
         for asked in [false, true] {
             let mut bad = Bad::new();
             if asked {
@@ -247,6 +265,62 @@ fn a_machine_that_answers_what_was_not_asked_is_cut() {
     }
 }
 
+#[test]
+fn resets_by_the_driver_stop_at_a_limit_when_nobody_reads_them() {
+    let head = [message(1), vec![b'h']].concat();
+    let mut bad = Bad::new();
+    let mut given_up = 0;
+    for stream in 4..1_000 {
+        bad.data(WHOLE, stream, &head);
+        while let Some(event) = bad.machine.poll_event() {
+            match event {
+                LinkEvent::Circuit {
+                    circuit,
+                    event: Event::Head { stream, .. },
+                } => {
+                    // A refused path. The frames of the machine are never sent.
+                    let live = bad.machine.circuit(circuit).unwrap();
+                    live.reset(stream, ResetCode::Cancelled);
+                    given_up += 1;
+                    assert!(live.held_for_test().0 <= 256);
+                }
+                LinkEvent::Circuit {
+                    event: Event::Failed(fault),
+                    ..
+                } => {
+                    assert!(matches!(fault, Fault::Protocol(_)));
+                    assert_eq!(given_up, 257);
+                    assert_eq!(bad.machine.circuit(1).unwrap().held_for_test(), (0, 0));
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+    panic!("{given_up} resets and still open");
+}
+
+#[test]
+fn a_device_cannot_hold_much_in_messages_that_never_end() {
+    let mut bad = Bad::new();
+    bad.data(DATA, 1, &message(MAX_CLIENT_MESSAGE));
+    let mut left = MAX_CLIENT_MESSAGE - 1;
+    while left > 0 {
+        let part = left.min(MAX_CHUNK - 5);
+        bad.data(DATA, 1, &vec![0; part]);
+        left -= part;
+        assert_eq!(bad.seen(), []);
+    }
+    bad.data(START, 4, &[message(MAX_HEAD), vec![0; 1000]].concat());
+    let live = bad.machine.circuit(1).unwrap();
+    assert_eq!(live.assembling(), MAX_CLIENT_MESSAGE - 1 + 1000);
+    live.reset(4, ResetCode::Cancelled);
+    assert_eq!(live.assembling(), MAX_CLIENT_MESSAGE - 1);
+    bad.data(DATA, 1, &[0]);
+    assert_eq!(bad.seen().len(), 1);
+    assert_eq!(bad.machine.circuit(1).unwrap().assembling(), 0);
+}
+
 /// Not a real fuzzer: the same inputs at each run.
 #[test]
 fn random_inner_frames_never_panic_and_never_pass_the_limits() {
@@ -263,7 +337,7 @@ fn random_inner_frames_never_panic_and_never_pass_the_limits() {
     let mut heard = 0;
     for _ in 0..300_000 {
         let length = (next() % 60) as usize;
-        let mut inner = vec![(next() % 9) as u8, 0, 0, 0, (next() % 80) as u8];
+        let mut inner = vec![(next() % 11) as u8, 0, 0, 0, (next() % 80) as u8];
         // Small lengths, so that whole messages and heads come up.
         inner.extend((0..length).map(|at| match at % 4 {
             3 => (next() % 20) as u8,

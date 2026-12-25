@@ -15,7 +15,8 @@
 //!    each. Frames are chosen and encrypted at that moment: calling it early loses the priority
 //!    of terminals.
 //! 3. Keep the times: close what is unfinished after [`HANDSHAKE_TIME`], ping every
-//!    [`PING_EVERY`], drop the socket after [`SILENCE`].
+//!    [`PING_EVERY`], drop the socket after [`SILENCE`]. A driver that accepts sockets also closes
+//!    one on which [`Link::has_open_circuit`] has been false for [`HANDSHAKE_TIME`].
 //! 4. After an error of [`Link::receive`], send the frames that are left, then close the socket.
 //!
 //! ```
@@ -84,10 +85,15 @@
 //!
 //! # What is wiped
 //!
-//! Private keys, pairing keys and the keys of a session are overwritten when dropped, and no
-//! `Debug` shows them. Two things stay out of reach without `unsafe`: the chaining key that
-//! `snow` keeps in its handshake until it ends, and copies that the compiler leaves on the
-//! stack when it moves a value.
+//! Private keys, pairing keys and the keys that encrypt are overwritten when dropped, the pairing
+//! key inside `snow` as soon as the first message is written or read, and no `Debug` shows them.
+//! `tests/wiped.rs` looks for them in all the memory that a pairing frees.
+//!
+//! Two things stay out of reach without `unsafe`. One is the copies that the compiler leaves on
+//! the stack. The other is what the handshake of `snow` leaves in freed memory: its chaining key,
+//! from which **both keys of that session can be computed**, and its last message key. Someone
+//! who reads the memory of the process after a handshake, before anything else is written there,
+//! can therefore read that session. They get neither the code nor the machine's private key.
 
 mod circuit;
 mod credit;

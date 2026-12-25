@@ -63,6 +63,12 @@ pub struct Link {
     events: VecDeque<LinkEvent>,
     out: VecDeque<Vec<u8>>,
     pong: bool,
+    /// A ping has to leave, once both ends have greeted.
+    ping: bool,
+    /// What the next ping has to announce.
+    announced: Option<u16>,
+    /// What the other end announced last, for the driver.
+    ping_every: Option<u16>,
     slots: BTreeMap<u32, Slot>,
     /// Highest circuit number so far. Numbers are never used twice on a socket, so a late frame
     /// cannot reach another circuit.
@@ -103,6 +109,9 @@ impl Link {
             events: VecDeque::new(),
             out: VecDeque::new(),
             pong: false,
+            ping: false,
+            announced: None,
+            ping_every: None,
             slots: BTreeMap::new(),
             last: 0,
             turn: 0,
@@ -131,7 +140,8 @@ impl Link {
 
     /// Machine: answers [`LinkEvent::Asked`]. `codes` are the pairing codes valid now, needed
     /// when [`OpenRequest::needs_codes`]. One may end during the handshake: only taking it at
-    /// [`Event::Proven`] decides.
+    /// [`Event::Proven`] decides. The circuit may be gone by the time the codes are read, which
+    /// is [`Misuse::NoCircuit`] and nothing to worry about.
     pub fn answer(
         &mut self,
         circuit: u32,
@@ -164,15 +174,45 @@ impl Link {
         match self.slots.get_mut(&circuit) {
             Some(Slot::Live(circuit)) => circuit.close(code),
             Some(Slot::Asked(_)) => {
-                self.slots.remove(&circuit);
-                self.out.push_back(Frame::Close { circuit, code }.encode());
+                self.forget_asked(circuit);
+                self.turn_away(circuit, code);
             }
             None => {}
         }
     }
 
-    /// Handshakes going on.
+    fn forget_asked(&mut self, circuit: u32) {
+        self.slots.remove(&circuit);
+        self.events.retain(
+            |event| !matches!(event, LinkEvent::Asked { circuit: asked, .. } if *asked == circuit),
+        );
+    }
+
+    /// Closes a circuit that has no slot. When too many such answers wait already, the client is
+    /// left to its own time limit: the socket may carry others, which must not pay for it.
+    fn turn_away(&mut self, circuit: u32, code: CloseCode) {
+        if self.out.len() < MAX_WAITING {
+            self.out.push_back(Frame::Close { circuit, code }.encode());
+        }
+    }
+
+    /// Handshakes going on. An accepted socket on which no circuit is open counts for one at
+    /// least, even when it has not said a word: this is what a direct route adds up for each
+    /// address, against [`MAX_UNFINISHED`].
     pub fn unfinished(&self) -> usize {
+        let idle = !self.dialled && !self.has_open_circuit();
+        self.handshakes().max(idle.into())
+    }
+
+    /// Whether a device is connected here. The driver of a direct route closes a socket on which
+    /// the answer has been no for [`crate::HANDSHAKE_TIME`].
+    pub fn has_open_circuit(&self) -> bool {
+        self.slots
+            .values()
+            .any(|slot| matches!(slot, Slot::Live(circuit) if circuit.is_open()))
+    }
+
+    fn handshakes(&self) -> usize {
         self.slots
             .values()
             .filter(|slot| match slot {
@@ -183,13 +223,17 @@ impl Link {
     }
 
     /// Asks the other end for a sign of life. `every` also announces how often this end wants
-    /// to be pinged from now on, in seconds.
+    /// to be pinged from now on, in seconds, within [`crate::PING_RANGE`]. Before the greeting is
+    /// done, the ping waits for it.
     pub fn ping(&mut self, every: Option<u16>) {
-        self.out.push_back(Frame::Ping { every }.encode());
+        self.ping = true;
+        self.announced = every.or(self.announced);
     }
 
-    /// Takes one binary message of the socket. A fault of one circuit closes that circuit and
-    /// comes as an [`Event::Failed`]; an error here is about the whole socket.
+    /// Takes one binary message of the socket. A fault of one circuit closes that circuit only,
+    /// and comes as an [`Event::Failed`] if the circuit was answered. An error here is about the
+    /// whole socket: a greeting that does not fit, a frame that no relay lets through, or a
+    /// circuit that was never opened.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(), LinkError> {
         let frame = Frame::decode(bytes)?;
         if !self.greeted {
@@ -201,25 +245,25 @@ impl Link {
             }
             Frame::Ping { every } => {
                 self.pong = true;
-                self.events.extend(every.map(LinkEvent::PingEvery));
+                self.ping_every = every.or(self.ping_every);
             }
             Frame::Pong => {}
-            Frame::Open { circuit, payload } if self.side == Side::Machine => {
-                self.on_asked(circuit, payload)?;
+            Frame::Open { circuit, payload }
+                if self.side == Side::Machine && circuit > self.last =>
+            {
+                self.on_asked(circuit, payload);
             }
             Frame::Open { circuit, .. }
             | Frame::Data { circuit, .. }
             | Frame::Credit { circuit, .. }
             | Frame::Close { circuit, .. } => match self.slots.get_mut(&circuit) {
                 Some(Slot::Live(live)) => live.receive(&frame),
-                Some(Slot::Asked(_)) if matches!(frame, Frame::Close { .. }) => {
-                    self.slots.remove(&circuit);
-                    self.events.retain(
-                        |event| !matches!(event, LinkEvent::Asked { circuit: asked, .. } if *asked == circuit),
-                    );
-                }
                 Some(Slot::Asked(_)) => {
-                    return Err(LinkError::Protocol("a circuit is used before its answer"));
+                    self.forget_asked(circuit);
+                    // Anything else is a client that does not wait for the answer.
+                    if !matches!(frame, Frame::Close { .. }) {
+                        self.turn_away(circuit, CloseCode::Protocol);
+                    }
                 }
                 None if circuit <= self.last => {}
                 None => return Err(LinkError::Protocol("an unknown circuit")),
@@ -248,28 +292,18 @@ impl Link {
         Ok(())
     }
 
-    fn on_asked(&mut self, circuit: u32, payload: &[u8]) -> Result<(), LinkError> {
-        if circuit <= self.last {
-            return Err(LinkError::Protocol("a circuit number is used twice"));
-        }
+    fn on_asked(&mut self, circuit: u32, payload: &[u8]) {
         self.last = circuit;
         self.forget_finished();
-        let code = match OpenRequest::decode(payload) {
-            None => CloseCode::Protocol,
-            Some(_) if self.slots.len() >= MAX_CIRCUITS || self.unfinished() >= MAX_UNFINISHED => {
-                CloseCode::Busy
-            }
+        let full = self.slots.len() >= MAX_CIRCUITS || self.handshakes() >= MAX_UNFINISHED;
+        match OpenRequest::decode(payload) {
+            None => self.turn_away(circuit, CloseCode::Protocol),
+            Some(_) if full => self.turn_away(circuit, CloseCode::Busy),
             Some(request) => {
                 self.slots.insert(circuit, Slot::Asked(request.clone()));
                 self.events.push_back(LinkEvent::Asked { circuit, request });
-                return Ok(());
             }
-        };
-        if self.out.len() >= MAX_WAITING {
-            return Err(LinkError::Protocol("circuits opened without reading"));
         }
-        self.out.push_back(Frame::Close { circuit, code }.encode());
-        Ok(())
     }
 
     fn forget_finished(&mut self) {
@@ -280,14 +314,18 @@ impl Link {
     }
 
     pub fn poll_event(&mut self) -> Option<LinkEvent> {
-        self.events.pop_front().or_else(|| {
-            self.slots.iter_mut().find_map(|(number, slot)| match slot {
-                Slot::Live(circuit) => circuit.poll_event().map(|event| LinkEvent::Circuit {
-                    circuit: *number,
-                    event,
-                }),
-                Slot::Asked(_) => None,
-            })
+        if let Some(event) = self.events.pop_front() {
+            return Some(event);
+        }
+        if let Some(every) = self.ping_every.take() {
+            return Some(LinkEvent::PingEvery(every));
+        }
+        self.slots.iter_mut().find_map(|(number, slot)| match slot {
+            Slot::Live(circuit) => circuit.poll_event().map(|event| LinkEvent::Circuit {
+                circuit: *number,
+                event,
+            }),
+            Slot::Asked(_) => None,
         })
     }
 
@@ -298,6 +336,10 @@ impl Link {
         }
         if std::mem::take(&mut self.pong) {
             return Some(Frame::Pong.encode());
+        }
+        if self.greeted && std::mem::take(&mut self.ping) {
+            let every = self.announced.take();
+            return Some(Frame::Ping { every }.encode());
         }
         let numbers: Vec<u32> = self
             .slots

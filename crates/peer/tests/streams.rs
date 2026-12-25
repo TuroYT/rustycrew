@@ -107,12 +107,12 @@ fn an_altered_repeated_moved_or_lost_frame_closes_the_circuit() {
     assert_eq!(*world.last_at_client(), Event::Failed(Fault::Altered));
 }
 
-/// Data bytes that the machine sends until it has to stop.
+/// Credit that the machine spends until it has to stop.
 fn sent_by_machine(world: &mut World) -> usize {
     let mut sent = 0;
     while let Some(frame) = world.machine.poll_frame() {
         if let Ok(Frame::Data { payload, .. }) = Frame::decode(&frame) {
-            sent += payload.len();
+            sent += payload.len() + FRAME_COST;
         }
         world.client.receive(&frame).unwrap();
     }
@@ -180,8 +180,8 @@ fn credit_forged_by_a_relay_closes_the_circuit_instead_of_filling_memory() {
         let Ok(Frame::Data { payload, .. }) = Frame::decode(&frame) else {
             panic!("only data is waiting");
         };
-        let bytes = payload.len() as u32;
-        arrived += payload.len();
+        let bytes = (payload.len() + FRAME_COST) as u32;
+        arrived += payload.len() + FRAME_COST;
         world.machine.receive(&frame).unwrap();
         let forged = Frame::Credit { circuit, bytes }.encode();
         world.client.receive(&forged).unwrap();
@@ -190,7 +190,7 @@ fn credit_forged_by_a_relay_closes_the_circuit_instead_of_filling_memory() {
         }
     }
     let credit = CIRCUIT_CREDIT as usize;
-    assert!(arrived > credit && arrived <= credit + MAX_PAYLOAD);
+    assert!(arrived > credit && arrived <= credit + MAX_PAYLOAD + FRAME_COST);
     world.machine_reads = true;
     world.run();
     assert_eq!(*world.last_at_machine(), Event::Failed(Fault::Credit));
@@ -199,7 +199,8 @@ fn credit_forged_by_a_relay_closes_the_circuit_instead_of_filling_memory() {
 #[test]
 fn a_refusal_does_not_wait_for_a_client_that_grants_nothing() {
     // An inner frame of one byte, encrypted.
-    let refusal = 5 + 1 + TAG_BYTES;
+    let overhead = TAG_BYTES + FRAME_COST;
+    let refusal = 5 + 1 + overhead;
     for (left, frames) in [(refusal, 2), (refusal - 1, 1), (0, 1)] {
         let (mut world, circuit) = World::open();
         world.client_reads = false;
@@ -208,10 +209,10 @@ fn a_refusal_does_not_wait_for_a_client_that_grants_nothing() {
             live.send(Lane::Main, vec![7; MAX_CHUNK - 9]).unwrap();
         }
         // The answer of the handshake, then the admission: "desk" in an inner frame.
-        let before = 48 + 5 + 4 + TAG_BYTES;
+        let before = 48 + FRAME_COST + 5 + 4 + overhead;
         let room = CIRCUIT_CREDIT as usize - before - sent_by_machine(&mut world);
         let live = world.machine.circuit(circuit).unwrap();
-        live.send(Lane::Main, vec![7; room - left - TAG_BYTES - 9])
+        live.send(Lane::Main, vec![7; room - left - overhead - 9])
             .unwrap();
         assert_eq!(sent_by_machine(&mut world), room - left);
 
@@ -230,7 +231,7 @@ fn a_refusal_does_not_wait_for_a_client_that_grants_nothing() {
 
 /// One letter for each frame, by what it carries.
 #[test]
-fn terminals_go_first_then_messages_and_one_request_frame_in_nine() {
+fn terminals_go_first_and_whoever_let_eight_frames_pass_goes_next() {
     let (mut world, circuit) = World::open();
     let live = world.client.circuit(circuit).unwrap();
     let stream = live.request(b"GET /attachment").unwrap();
@@ -270,7 +271,7 @@ fn terminals_go_first_then_messages_and_one_request_frame_in_nine() {
             world.machine.receive(&frame).unwrap();
         }
     }
-    assert_eq!(order, "tttttmmmhmmwwwwwhh");
+    assert_eq!(order, "tttttmmmwhmmwwwwhh");
 }
 
 #[test]
@@ -539,6 +540,7 @@ fn a_flood_of_pings_or_opens_does_not_pile_up() {
     let mut machine = Link::accept(Side::Machine, support::GREETING);
     let hello = Frame::Hello(support::GREETING).encode();
     machine.receive(&hello).unwrap();
+    assert!(matches!(machine.poll_event(), Some(LinkEvent::Greeted(_))));
     let ping = Frame::Ping { every: None }.encode();
     for _ in 0..100_000 {
         machine.receive(&ping).unwrap();
@@ -549,14 +551,381 @@ fn a_flood_of_pings_or_opens_does_not_pile_up() {
     }
     assert_eq!(waiting, 2);
 
-    let refused = (1..100_000).find(|circuit| {
-        let open = Frame::Open {
-            circuit: *circuit,
-            payload: b"nonsense",
-        };
-        machine.receive(&open.encode()).is_err()
-    });
-    assert!(refused.is_some_and(|circuit| circuit < 2_000));
+    // A client behind a relay that also carries others: they must not lose the socket for it.
+    for circuit in 1..100_000 {
+        let payload = b"nonsense";
+        let open = Frame::Open { circuit, payload };
+        machine.receive(&open.encode()).unwrap();
+    }
+    let waiting = std::iter::from_fn(|| machine.poll_frame()).count();
+    assert!(waiting <= 1_024, "{waiting}");
+    assert_eq!(machine.poll_event(), None);
+    let request = open_request();
+    let open = Frame::Open {
+        circuit: 100_000,
+        payload: &request.encode(),
+    };
+    machine.receive(&open.encode()).unwrap();
+    assert!(matches!(
+        machine.poll_event(),
+        Some(LinkEvent::Asked { .. })
+    ));
+}
+
+fn open_request() -> OpenRequest {
+    OpenRequest {
+        versions: Versions::CURRENT,
+        purpose: Purpose::Connect,
+        target: String::new(),
+        more: vec![],
+    }
+}
+
+#[test]
+fn a_client_that_misuses_its_circuit_does_not_cost_the_socket_to_others() {
+    let (mut world, first) = World::open();
+    let payload = &open_request().encode();
+    let open = |circuit| Frame::Open { circuit, payload }.encode();
+    let used = [
+        Frame::Data {
+            circuit: 9,
+            payload: b"x",
+        }
+        .encode(),
+        Frame::Credit {
+            circuit: 9,
+            bytes: 1,
+        }
+        .encode(),
+        open(9),
+    ];
+    let circuit = 9;
+    let code = CloseCode::Protocol;
+    let close = Frame::Close { circuit, code }.encode();
+    // Before the machine's driver has answered. It has read the question, or not.
+    for (index, frame) in used.iter().enumerate() {
+        for read in [false, true] {
+            let mut machine = Link::accept(Side::Machine, support::GREETING);
+            let hello = Frame::Hello(support::GREETING).encode();
+            machine.receive(&hello).unwrap();
+            machine.poll_event().unwrap();
+            machine.poll_frame().unwrap();
+            machine.receive(&open(9)).unwrap();
+            if read {
+                assert!(matches!(
+                    machine.poll_event(),
+                    Some(LinkEvent::Asked { .. })
+                ));
+            }
+            machine.receive(frame).unwrap();
+            assert_eq!(machine.poll_event(), None, "frame {index}");
+            assert_eq!(
+                machine.answer(9, &world.secret, vec![]),
+                Err(Misuse::NoCircuit)
+            );
+            assert_eq!(machine.poll_frame(), Some(close.clone()));
+            // Late frames of it, and a number that comes back.
+            for late in &used {
+                machine.receive(late).unwrap();
+            }
+            assert_eq!(machine.poll_frame(), None);
+            assert_eq!(machine.poll_event(), None);
+        }
+    }
+
+    // Closed by the driver before it read the question.
+    let mut machine = Link::accept(Side::Machine, support::GREETING);
+    let hello = Frame::Hello(support::GREETING).encode();
+    machine.receive(&hello).unwrap();
+    machine.poll_event().unwrap();
+    machine.receive(&open(9)).unwrap();
+    machine.close(9, CloseCode::Busy);
+    assert_eq!(machine.poll_event(), None);
+
+    // A second `OPEN` on a circuit that is open ends that one, and the other goes on.
+    let second = world.connect();
+    world.run();
+    world.machine.receive(&open(second)).unwrap();
+    world.run();
+    assert!(matches!(
+        world.last_at_machine(),
+        Event::Failed(Fault::Protocol(_))
+    ));
+    assert!(world.machine.circuit(second).is_err());
+    let live = world.client.circuit(first).unwrap();
+    live.send(Lane::Main, b"fine".to_vec()).unwrap();
+    world.run();
+    assert_eq!(messages(&world.at_machine), [b"fine"]);
+}
+
+#[test]
+fn no_lane_is_silenced_by_a_terminal_that_never_stops() {
+    let (mut world, circuit) = World::open();
+    let live = world.client.circuit(circuit).unwrap();
+    let stream = live.request(b"GET /attachment").unwrap();
+    live.end(stream).unwrap();
+    world.run();
+    world.at_client.clear();
+    let live = world.machine.circuit(circuit).unwrap();
+    live.respond(stream, b"200").unwrap();
+    // Three frames for each of the others, behind more output than the link carries.
+    let full = MAX_CHUNK - 9;
+    for _ in 0..3 {
+        live.send(Lane::Main, vec![1; full]).unwrap();
+        live.send(Lane::Watch, vec![1; full]).unwrap();
+    }
+    live.body(stream, &[1; 3 * (MAX_CHUNK - 5) - 7]).unwrap();
+    let mut order = String::new();
+    while order.len() < 45 {
+        let live = world.machine.circuit(circuit).unwrap();
+        while live.waiting(Lane::Terminals) < 4 * full {
+            live.send(Lane::Terminals, vec![b'y'; full]).unwrap();
+        }
+        let frame = world.machine.poll_frame().unwrap();
+        world.client.receive(&frame).unwrap();
+        while let Some(event) = world.client.poll_event() {
+            match event {
+                LinkEvent::Circuit {
+                    event: Event::Message { lane, .. },
+                    ..
+                } => order.push(match lane {
+                    Lane::Terminals => 't',
+                    Lane::Main => 'm',
+                    Lane::Watch => 'w',
+                }),
+                LinkEvent::Circuit {
+                    event: Event::Body { .. },
+                    ..
+                } => order.push('h'),
+                _ => {}
+            }
+        }
+        while let Some(frame) = world.client.poll_frame() {
+            world.machine.receive(&frame).unwrap();
+        }
+    }
+    let expected = "ttttttttmwhttttttmwhttttttmwhtttttttttttttttt";
+    assert_eq!(order, expected);
+}
+
+#[test]
+fn a_small_request_never_overtakes_an_older_one_that_waits() {
+    let (mut world, circuit) = World::open();
+    let live = world.client.circuit(circuit).unwrap();
+    // The first upload fills the window but for a little, which the second head does not fit in.
+    let first = live.request(b"POST").unwrap();
+    let mut left = REQUEST_WINDOW as usize - 8 - 1_000;
+    while left > 0 {
+        let live = world.client.circuit(circuit).unwrap();
+        left -= live.body(first, &vec![1; left]).unwrap();
+        while let Some(frame) = world.client.poll_frame() {
+            world.machine.receive(&frame).unwrap();
+        }
+    }
+    let live = world.client.circuit(circuit).unwrap();
+    let second = live.request(b"POST").unwrap();
+    live.body(second, &[2; 10_000]).unwrap();
+    live.end(second).unwrap();
+    // One given up before it left: its number is never seen.
+    let never = live.request(b"GET").unwrap();
+    live.reset(never, ResetCode::Cancelled);
+    let third = live.request(b"GET /icon").unwrap();
+    live.end(third).unwrap();
+    // One that the machine knows may still use what is left.
+    live.body(first, b"a little more").unwrap();
+    live.end(first).unwrap();
+    world.run();
+    let ended = |world: &World| {
+        world
+            .at_machine
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Event::End { stream } => Some(*stream),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ended(&world), [first]);
+    let live = world.machine.circuit(circuit).unwrap();
+    live.take(first, REQUEST_WINDOW as usize);
+    world.run();
+    assert_eq!(ended(&world), [first, second, third]);
+}
+
+/// Uploads and small requests together, on both sides at uneven speeds: every request that was
+/// started is answered, whatever the order in which the window frees up.
+#[test]
+fn no_request_is_lost_in_mixed_traffic() {
+    for seed in 0..12 {
+        let mut random = Seeded(seed);
+        let (mut world, circuit) = World::open();
+        let mut uploads: Vec<(u32, usize)> = vec![];
+        let mut started = vec![];
+        let mut to_take: Vec<(u32, usize)> = vec![];
+        let mut answered = vec![];
+        let mut rounds = 0;
+        while started.len() < 45 || answered.len() < started.len() {
+            rounds += 1;
+            assert!(rounds < 5_000, "seed {seed}: {started:?}, {answered:?}");
+            let live = world.client.circuit(circuit).unwrap();
+            if started.len() < 45 && random.below(3) == 0 {
+                let stream = live.request(b"any").unwrap();
+                started.push(stream);
+                match random.below(3) {
+                    0 => uploads.push((stream, 1 + random.below(300_000))),
+                    1 => live.end(stream).unwrap(),
+                    _ => {
+                        live.end(stream).unwrap();
+                        if random.below(4) == 0 {
+                            live.reset(stream, ResetCode::Cancelled);
+                            started.pop();
+                        }
+                    }
+                }
+            }
+            uploads.retain_mut(|(stream, left)| {
+                *left -= live.body(*stream, &vec![0; *left]).unwrap();
+                if *left == 0 {
+                    live.end(*stream).unwrap();
+                }
+                *left > 0
+            });
+            for _ in 0..random.below(6) {
+                if let Some(frame) = world.client.poll_frame() {
+                    world.machine.receive(&frame).unwrap();
+                }
+            }
+            while let Some(LinkEvent::Circuit { event, .. }) = world.machine.poll_event() {
+                let live = world.machine.circuit(circuit).unwrap();
+                match event {
+                    Event::Body { stream, bytes } => to_take.push((stream, bytes.len())),
+                    Event::End { stream } => {
+                        live.respond(stream, b"200").unwrap();
+                        live.end(stream).unwrap();
+                    }
+                    Event::Failed(_) | Event::Closed(_) => panic!("seed {seed}: {event:?}"),
+                    _ => {}
+                }
+            }
+            if !to_take.is_empty() && random.below(2) == 0 {
+                let (stream, bytes) = to_take.swap_remove(random.below(to_take.len()));
+                world.machine.circuit(circuit).unwrap().take(stream, bytes);
+            }
+            while let Some(frame) = world.machine.poll_frame() {
+                world.client.receive(&frame).unwrap();
+            }
+            while let Some(LinkEvent::Circuit { event, .. }) = world.client.poll_event() {
+                match event {
+                    Event::End { stream } => answered.push(stream),
+                    Event::Reset { .. } | Event::Failed(_) | Event::Closed(_) => {
+                        panic!("seed {seed}: {event:?}")
+                    }
+                    _ => {}
+                }
+            }
+        }
+        answered.sort_unstable();
+        assert_eq!(answered, started);
+    }
+}
+
+#[test]
+fn an_upload_can_be_answered_before_its_end() {
+    let (mut world, circuit) = World::open();
+    let live = world.client.circuit(circuit).unwrap();
+    let stream = live.request(b"POST").unwrap();
+    live.body(stream, &[0; BODY_BUFFER - 8]).unwrap();
+    // Only what is already on its way: the machine reads the head, then one part of the body.
+    while let Some(frame) = world.client.poll_frame() {
+        world.machine.receive(&frame).unwrap();
+    }
+    let first: Vec<_> = (0..2).filter_map(|_| world.machine.poll_event()).collect();
+    assert_eq!(first.len(), 2);
+    let live = world.machine.circuit(circuit).unwrap();
+    live.respond(stream, b"403").unwrap();
+    live.body(stream, b"not here").unwrap();
+    live.end(stream).unwrap();
+    // The parts that wait are not wanted any more, and need no `take`.
+    assert_eq!(world.machine.poll_event(), None);
+    let live = world.client.circuit(circuit).unwrap();
+    live.body(stream, &[0; BODY_BUFFER]).unwrap();
+    world.run();
+    let answer: Vec<_> = world.at_client.iter().map(|(_, event)| event).collect();
+    let bytes = b"403".to_vec();
+    assert_eq!(*answer[0], Event::Head { stream, bytes });
+    let bytes = b"not here".to_vec();
+    assert_eq!(*answer[1], Event::Body { stream, bytes });
+    assert_eq!(*answer[2], Event::End { stream });
+    let code = ResetCode::Answered;
+    assert_eq!(*answer[3], Event::Reset { stream, code });
+    assert_eq!(answer.len(), 4);
+    assert_eq!(world.at_machine, []);
+    // The client may still be busy with the answer. What it says about the upload is refused.
+    let live = world.client.circuit(circuit).unwrap();
+    assert_eq!(live.body_room(stream), 0);
+    assert_eq!(live.body(stream, b"more"), Err(Misuse::NotNow));
+    live.take(stream, 8);
+    assert_eq!(live.body(stream, b"more"), Err(Misuse::NoStream));
+
+    // Nothing leaked: the whole window and all the places are there again, many times over.
+    for _ in 0..200 {
+        let live = world.client.circuit(circuit).unwrap();
+        let stream = live.request(b"POST").unwrap();
+        live.body(stream, &[0; BODY_BUFFER - 8]).unwrap();
+        world.at_machine.clear();
+        while let Some(frame) = world.client.poll_frame() {
+            world.machine.receive(&frame).unwrap();
+        }
+        world.machine_events();
+        let live = world.machine.circuit(circuit).unwrap();
+        live.respond(stream, b"403").unwrap();
+        live.end(stream).unwrap();
+        world.run();
+        let code = ResetCode::Answered;
+        assert_eq!(*world.last_at_client(), Event::Reset { stream, code });
+    }
+}
+
+#[test]
+fn a_client_speaks_on_one_lane_with_smaller_messages() {
+    let (mut world, circuit) = World::open();
+    let live = world.client.circuit(circuit).unwrap();
+    for lane in [Lane::Terminals, Lane::Watch] {
+        assert_eq!(live.send(lane, vec![1]), Err(Misuse::WrongSide));
+    }
+    let largest = Seeded(5).bytes(MAX_CLIENT_MESSAGE);
+    let over = vec![0; MAX_CLIENT_MESSAGE + 1];
+    assert_eq!(live.send(Lane::Main, over), Err(Misuse::Size));
+    live.send(Lane::Main, largest.clone()).unwrap();
+    world.run();
+    assert!(messages(&world.at_machine) == [largest]);
+}
+
+#[test]
+fn a_socket_without_an_open_circuit_counts_as_unfinished() {
+    let mut machine = Link::accept(Side::Machine, support::GREETING);
+    assert_eq!(machine.unfinished(), 1);
+    let hello = Frame::Hello(support::GREETING).encode();
+    machine.receive(&hello).unwrap();
+    assert_eq!(machine.unfinished(), 1);
+    assert!(!machine.has_open_circuit());
+    // A machine that dialled Connect has none for as long as nobody comes.
+    assert_eq!(Link::dial(Side::Machine, support::GREETING).unfinished(), 0);
+
+    let (mut world, circuit) = World::open();
+    assert!(world.machine.has_open_circuit());
+    assert_eq!(world.machine.unfinished(), 0);
+    world.connect();
+    world
+        .client
+        .poll_frame()
+        .map(|frame| world.machine.receive(&frame));
+    assert_eq!(world.machine.unfinished(), 1);
+    world.run();
+    world.client.close(circuit, CloseCode::Done);
+    world.client.close(circuit + 1, CloseCode::Done);
+    world.run();
+    assert_eq!(world.machine.unfinished(), 1);
 }
 
 #[test]
@@ -567,4 +936,56 @@ fn a_ping_can_announce_another_interval() {
     world.machine.receive(&ping).unwrap();
     assert_eq!(world.machine.poll_event(), Some(LinkEvent::PingEvery(240)));
     assert_eq!(world.machine.poll_frame(), Some(Frame::Pong.encode()));
+
+    // A driver that is not reading finds the last one only.
+    for every in 0..10_000 {
+        let every = Some(every % 600);
+        let ping = Frame::Ping { every }.encode();
+        world.machine.receive(&ping).unwrap();
+    }
+    assert_eq!(world.machine.poll_event(), Some(LinkEvent::PingEvery(399)));
+    assert_eq!(world.machine.poll_event(), None);
+}
+
+#[test]
+fn a_ping_before_the_greeting_waits_for_it() {
+    let mut client = Link::dial(Side::Client, support::GREETING);
+    let mut machine = Link::accept(Side::Machine, support::GREETING);
+    machine.ping(Some(60));
+    machine.ping(None);
+    assert_eq!(machine.poll_frame(), None);
+    client.ping(None);
+    let hello = client.poll_frame().unwrap();
+    assert_eq!(client.poll_frame(), None);
+    machine.receive(&hello).unwrap();
+    let welcome = machine.poll_frame().unwrap();
+    let ping = machine.poll_frame().unwrap();
+    assert_eq!(machine.poll_frame(), None);
+    client.receive(&welcome).unwrap();
+    client.receive(&ping).unwrap();
+    assert!(matches!(client.poll_event(), Some(LinkEvent::Greeted(_))));
+    assert_eq!(client.poll_event(), Some(LinkEvent::PingEvery(60)));
+    assert_eq!(client.poll_frame(), Some(Frame::Pong.encode()));
+    let every = None;
+    assert_eq!(client.poll_frame(), Some(Frame::Ping { every }.encode()));
+}
+
+#[test]
+fn a_request_given_up_gives_nothing_more_to_read() {
+    let (mut world, circuit) = World::open();
+    let live = world.client.circuit(circuit).unwrap();
+    let stream = live.request(b"POST").unwrap();
+    live.body(stream, b"bytes").unwrap();
+    live.end(stream).unwrap();
+    live.send(Lane::Main, b"other".to_vec()).unwrap();
+    while let Some(frame) = world.client.poll_frame() {
+        world.machine.receive(&frame).unwrap();
+    }
+    let live = world.machine.circuit(circuit).unwrap();
+    live.reset(stream, ResetCode::Cancelled);
+    world.run();
+    assert_eq!(world.at_machine.len(), 1);
+    assert_eq!(messages(&world.at_machine), [b"other"]);
+    let code = ResetCode::Cancelled;
+    assert_eq!(world.at_client, [(circuit, Event::Reset { stream, code })]);
 }

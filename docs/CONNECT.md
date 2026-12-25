@@ -100,9 +100,20 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
   versions, the purpose and the machine it wants. The machine answers with an `OPEN` that says its
   own versions. This costs one round trip, because both offers must be known before the first
   Noise message.
-- A `PING` may announce how often its sender wants to be pinged.
+- A `PING` may announce how often its sender wants to be pinged. An interval outside 5 s to
+  15 min is brought back into that range when it is read.
 - Credit is granted by the far end: 256 KiB per circuit and direction. Connect closes a circuit
   that exceeds it. A slow phone never blocks the reading of a machine's socket.
+- Each `DATA` frame costs 64 bytes of credit on top of its payload, so that tiny frames cannot
+  take more memory than the credit says. `OPEN` is limited to 512 bytes, one per direction, and
+  nothing may follow `CLOSE`. `CREDIT` frames that wait for the same reader must be added up into
+  one. With these rules the credit bounds what Connect holds for a circuit.
+- Connect decodes every frame before it forwards it, and forwards `OPEN` unchanged apart from the
+  machine's name. It keeps `HELLO`, `WELCOME`, `PING` and `PONG` to itself.
+- All clients share the machine's one socket. A client that breaks the protocol loses its own
+  circuit and never the socket: data before the machine's answer, a second `OPEN`. When more
+  than 1,024 refusals wait to be sent, further ones are not said and the client's own 10 s end
+  the attempt.
 - Relay buffers have a total budget (128 MiB) and a share per account (32 MiB). When one is
   reached, the circuit holding the most is closed.
 
@@ -119,22 +130,37 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
   session instead of a cookie. Only the five requests above are accepted. `/mcp`,
   `/api/pair` and `/api/call` are refused.
 - Such a client is never "on this machine", so `EditorOpen` stays unavailable.
-- The sender picks `terminals` first, then `main` and `watch`, then the `http` streams in turn. After 8
-  such frames, one `http` frame goes out so that downloads still progress.
+- Only the machine speaks on `terminals` and `watch`. A client says everything on `main`: a frame
+  on another lane closes its circuit.
+- The sender picks `terminals` first, then `main`, `watch`, and the `http` streams in turn. One of
+  these that has let 8 frames of others pass while it waited goes next. So a command that prints
+  faster than the link carries stops neither the messages, nor the notices, nor a download.
+- A request starts with a frame of its own type, and requests start in the order of their numbers.
+  One that waits for the window holds back the new ones behind it. A start out of order closes the
+  circuit: it could otherwise be taken for the rest of a finished request and lost in silence.
+- When the machine has sent its whole answer, the request is over. It may answer an upload before
+  its end, for instance to refuse it: the rest is dropped and a `RESET` tells the client to stop.
+- 256 resets may wait for a peer that grants no credit. One more closes the circuit.
 - Only `http` has a window of its own: 128 KiB shared by all requests of a circuit. It stays
   fixed, see the measures below. A request that is neither read nor given up ends up stopping
   the others.
 - The machine accepts or refuses the device inside the session. A relay cannot claim that a
-  device was revoked; it can only close the circuit.
+  device was revoked; it can only close the circuit. A revocation also drops the commands that had
+  arrived and were not read yet.
 - When a client stops reading, the credit runs out and the hub's `Lagged` path takes over.
 - No compression inside the session: it would mix secrets with text an attacker may choose.
 
 ### Limits
 
-32 circuits per machine, 64 streams per circuit, 8 MiB per message and 20 MiB per attachment
-(both as today), 20 machines per account by default. A handshake has 10 seconds. At most 8
-are unfinished at once for each address on `/peer` and for each account through Connect. The
-two are counted apart, so one cannot use up the other.
+32 circuits per machine, 64 streams per circuit, 8 MiB per message of the machine, 2 MiB per message
+of a client, 20 MiB per attachment, 20 machines per account by default. A handshake has 10
+seconds. At most 8 are unfinished at once for each address on `/peer` and for each account
+through Connect. The two are counted apart, so one cannot use up the other.
+
+On `/peer`, a socket without an open circuit counts as an unfinished handshake, even if it has said
+nothing, and is closed after 10 seconds of that. The machine also adds up, for each device, the
+messages that are not whole yet (`Circuit::assembling`) and closes circuits above 16 MiB: they are
+the only memory that neither an event nor the credit shows.
 
 ### Heartbeat and reconnection
 
@@ -171,6 +197,9 @@ client for machines of several ages, so this becomes a range:
   connection, the machine's key are in the Noise prologue. A device that pairs does not know
   that key yet: it receives it encrypted under the code. If Connect changes the offer to force an old
   version, the handshake fails.
+- Both `OPEN` frames may end with bytes that this version does not know. They are in the prologue
+  too, so a relay cannot hide from an old peer what a later one added. Only the name of the
+  machine is left out, because Connect uses it.
 
 ## The web client under one origin
 
@@ -218,10 +247,12 @@ public key, so reinstalling Connect at the same address does not lose approvals.
 The machine keeps the public key in its `devices` table: device list, access, idle limit and
 revocation work as today.
 
-**Pairing.** `Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s`, with a key derived from the 12-character
+**Pairing.** `Noise_NXpsk0_25519_ChaChaPoly_BLAKE2s`, with a key derived from the 12-character
 code (60 bits) that `rustycrew pair` already makes. The machine tries its unexpired codes.
-Inside, the device gives its public key and signs the handshake hash. The machine gives its
-public key, which the device pins. Connect never sees the code, and finding it within its 15 minutes
+The machine's answer carries its public key and proves that it holds the private one, so nobody can
+pair under the key of another machine. The device then gives its own public key, signs the
+handshake hash, and pins the machine's key once it is accepted. If the client already has an
+approval for that key, it asks before replacing it. Connect never sees the code, and finding it within its 15 minutes
 takes about 10^15 guesses per second. When a machine is added, the code is in the link, after `#`:
 8 characters that name the request to Connect and 12 that the page keeps.
 
@@ -284,7 +315,7 @@ calls, so that no other save can change them, and only a full-access device can.
 | Stolen approved device | Revocation on the machine | Full use until revoked |
 | Someone opens the machine's link first | The terminal names account and browser, and asks | A user who says yes without reading |
 | A link sent by an attacker to add *their* machine | Warning on the page, "(2), added today", never opened by itself | A user who works on the wrong machine |
-| Hostile machine in one's account | No served content, client-chosen types, policy, limits | False text on screen |
+| Hostile machine in one's account | It cannot pair under another machine's key. No served content, client-chosen types, policy, limits | False text on screen |
 | Another member | Every query takes an account, same 404 | A bug, covered by tests |
 | Setup race on a new server | Code only in the log | Anyone who reads the log |
 | A web page that opens `/peer` | Refused for its `Origin` | None known |
@@ -359,7 +390,7 @@ volumes:
 
 | Crate | Reason |
 |---|---|
-| `snow` | Noise, with pure Rust primitives, also on wasm32. It does not erase its keys, so `peer` wraps its primitives to do it |
+| `snow` | Noise, with pure Rust primitives, also on wasm32. It does not erase its keys, so `peer` wraps its primitives to do it. The chaining key of a handshake stays in freed memory, and the keys of that session can be computed from it |
 | `p256` | Verifies device signatures |
 | `hkdf` with `sha2` | The pairing key, from the code |
 | `tokio-tungstenite` with `rustls` and `rustls-platform-verifier` | The outbound socket. Uses the system's certificates, so a private authority works |

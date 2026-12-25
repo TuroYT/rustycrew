@@ -134,6 +134,46 @@ fn a_relay_that_changes_the_offer_makes_the_handshake_fail() {
 }
 
 #[test]
+fn a_relay_that_adds_to_an_offer_makes_the_handshake_fail() {
+    for pair in [false, true] {
+        for from in [Side::Client, Side::Machine] {
+            let mut world = World::new();
+            world.offer("only", CODE);
+            world.relay = Box::new(move |side, mut frame| {
+                if side == from && matches!(Frame::decode(&frame), Ok(Frame::Open { .. })) {
+                    frame.push(0);
+                }
+                vec![frame]
+            });
+            if pair {
+                world.pair(CODE);
+            } else {
+                world.connect();
+            }
+            world.run();
+            world.assert_never_opened("a longer offer");
+            assert_eq!(*world.last_at_machine(), Event::Failed(Fault::Handshake));
+        }
+    }
+
+    // The target is for Connect, which may change it.
+    let mut world = World::new();
+    world.relay = Box::new(|side, frame| match Frame::decode(&frame) {
+        Ok(Frame::Open { circuit, payload }) if side == Side::Client => {
+            let mut request = OpenRequest::decode(payload).unwrap();
+            assert_eq!(request.target, "desk");
+            request.target.clear();
+            let payload = &request.encode();
+            vec![Frame::Open { circuit, payload }.encode()]
+        }
+        _ => vec![frame],
+    });
+    world.connect();
+    world.run();
+    assert!(matches!(world.last_at_client(), Event::Open { .. }));
+}
+
+#[test]
 fn the_newest_common_version_is_chosen_and_none_is_explained_to_both() {
     let versions = |oldest, newest| Versions { oldest, newest };
     let mut world = World::with_versions(versions(1, 2), versions(2, 9));
@@ -273,6 +313,7 @@ fn replay(pair: bool) -> World {
             Purpose::Connect
         },
         target: String::new(),
+        more: vec![],
     };
     let open = Frame::Open {
         circuit: 1,
@@ -399,6 +440,100 @@ fn a_revoked_device_hears_it_from_the_machine_itself() {
         world.at_client,
         [(circuit, Event::Refused(Refusal::NotApproved))]
     );
+}
+
+/// A machine with five commands of a device that its driver has not read yet.
+fn with_unread_commands() -> (World, u32) {
+    let (mut world, circuit) = World::open();
+    world.machine_reads = false;
+    let live = world.client.circuit(circuit).unwrap();
+    for _ in 0..4 {
+        live.send(Lane::Main, b"rm".to_vec()).unwrap();
+    }
+    let stream = live.request(b"POST /api/upload").unwrap();
+    live.body(stream, b"bytes").unwrap();
+    live.end(stream).unwrap();
+    world.run();
+    (world, circuit)
+}
+
+#[test]
+fn a_revocation_also_stops_what_the_device_had_already_sent() {
+    let revoke: [fn(&mut Circuit); 2] = [
+        |live| live.refuse(Refusal::NotApproved).unwrap(),
+        |live| live.close(CloseCode::Done),
+    ];
+    for revoke in revoke {
+        // While the driver is not reading, or in the middle of its reading.
+        for read in [0, 1] {
+            let (mut world, circuit) = with_unread_commands();
+            for _ in 0..read {
+                assert!(matches!(
+                    world.machine.poll_event(),
+                    Some(LinkEvent::Circuit {
+                        event: Event::Message { .. },
+                        ..
+                    })
+                ));
+            }
+            revoke(world.machine.circuit(circuit).unwrap());
+            assert_eq!(world.machine.poll_event(), None);
+            world.machine_reads = true;
+            world.run();
+            assert_eq!(world.at_machine, []);
+            assert!(matches!(
+                world.last_at_client(),
+                Event::Refused(Refusal::NotApproved) | Event::Closed(CloseCode::Done)
+            ));
+        }
+
+        // The device left right after its commands. Read or revoked, they never run after it.
+        let (mut world, circuit) = with_unread_commands();
+        world.client.close(circuit, CloseCode::Done);
+        world.run();
+        revoke(world.machine.circuit(circuit).unwrap());
+        world.machine_reads = true;
+        world.run();
+        assert_eq!(
+            world.at_machine,
+            [(circuit, Event::Closed(CloseCode::Done))]
+        );
+    }
+
+    // Without a revocation, what a device said before it left still counts.
+    let (mut world, circuit) = with_unread_commands();
+    world.client.close(circuit, CloseCode::Done);
+    world.machine_reads = true;
+    world.run();
+    assert_eq!(world.at_machine.len(), 8);
+}
+
+#[test]
+fn a_dead_circuit_does_not_ask_for_a_decision() {
+    // The machine closes it for its time, or the client leaves, before the driver has read.
+    for by_machine in [true, false] {
+        let mut world = World::new();
+        world.offer("only", CODE);
+        let circuit = world.pair(CODE);
+        while !format!("{:?}", world.client.circuit(circuit)).contains("proved") {
+            assert!(world.step());
+        }
+        // The proof arrives, and the driver of the machine does not read it.
+        while let Some(frame) = world.client.poll_frame() {
+            world.machine.receive(&frame).unwrap();
+        }
+        if by_machine {
+            let live = world.machine.circuit(circuit).unwrap();
+            assert!(format!("{live:?}").contains("judging"));
+            live.close(CloseCode::Timeout);
+        } else {
+            world.client.close(circuit, CloseCode::Done);
+            let close = world.client.poll_frame().unwrap();
+            world.machine.receive(&close).unwrap();
+        }
+        world.run();
+        world.assert_never_opened("a dead circuit");
+    }
 }
 
 #[test]

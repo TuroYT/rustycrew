@@ -1,6 +1,7 @@
 //! The two handshakes and the session they give, on top of `snow`.
 //!
-//! - Pairing: `NNpsk0`, with the key made from the code. The machine tries each valid code.
+//! - Pairing: `NXpsk0`, with the key made from the code. The machine tries each valid code. Its
+//!   answer carries its public key, and opens only if it also holds the private one.
 //! - Connection: `NK`, against the machine's pinned key.
 //!
 //! In both, the client speaks first, the machine answers, and the device then signs the hash of
@@ -21,9 +22,9 @@ use crate::{
     limits::{MAX_PAYLOAD, TAG_BYTES},
 };
 
-const PAIR: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
+const PAIR: &str = "Noise_NXpsk0_25519_ChaChaPoly_BLAKE2s";
 const CONNECT: &str = "Noise_NK_25519_ChaChaPoly_BLAKE2s";
-/// Room for an ephemeral key, a machine key and the tag of the payload.
+/// Room for an ephemeral key, a machine key and their two tags.
 const MAX_HANDSHAKE: usize = 128;
 
 /// Both ends must have used the same key or code, versions and purpose, and nothing may have
@@ -37,27 +38,40 @@ impl From<snow::Error> for Refused {
     }
 }
 
-/// Everything said in clear before the handshake, plus the key the client expects. Every field
-/// has a fixed length, so two different contexts never give the same bytes.
+/// What one side says in its `OPEN`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Context {
-    pub purpose: Purpose,
-    pub client: Versions,
-    pub machine: Versions,
+pub(crate) struct Offer<'a> {
+    pub versions: Versions,
+    /// What follows the fields known here, from a later version. Covered without being
+    /// understood, so that a relay cannot hide it from both ends.
+    pub more: &'a [u8],
 }
 
-impl Context {
+/// Everything both `OPEN` frames say, plus the key the client expects. Only the target is left
+/// out: Connect uses it and may change it, and the machine must not trust it. Lengths are fixed
+/// or written first, so two different contexts never give the same bytes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Context<'a> {
+    pub purpose: Purpose,
+    pub client: Offer<'a>,
+    pub machine: Offer<'a>,
+}
+
+impl Context<'_> {
     /// `machine` is `None` for a pairing: the device learns the key inside the handshake.
     fn prologue(&self, machine: Option<&MachineKey>) -> Vec<u8> {
-        [
+        let mut bytes = [
             b"RustyCrew peer\0".as_slice(),
-            &[self.purpose as u8],
-            &self.client.encode(),
-            &self.machine.encode(),
-            &[u8::from(machine.is_some())],
+            &[self.purpose as u8, u8::from(machine.is_some())],
             machine.map_or(&[0; 32][..], |key| key.as_bytes()),
         ]
-        .concat()
+        .concat();
+        for offer in [self.client, self.machine] {
+            bytes.extend_from_slice(&offer.versions.encode());
+            bytes.extend_from_slice(&(offer.more.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(offer.more);
+        }
+        bytes
     }
 }
 
@@ -82,38 +96,30 @@ impl Goal {
 /// The client between its message and the machine's answer.
 pub(crate) struct Initiator {
     state: Box<HandshakeState>,
-    pinned: Option<MachineKey>,
 }
 
 impl Initiator {
-    pub fn start(goal: &Goal, context: &Context) -> Result<(Self, Vec<u8>), Refused> {
-        let pinned = match goal {
-            Goal::Connect(key) => Some(*key),
-            Goal::Pair(_) => None,
-        };
-        let prologue = context.prologue(pinned.as_ref());
+    pub fn start(goal: &Goal, context: &Context<'_>) -> Result<(Self, Vec<u8>), Refused> {
         let state = match goal {
-            Goal::Connect(key) => builder(CONNECT, &prologue)?
+            Goal::Connect(key) => builder(CONNECT, &context.prologue(Some(key)))?
                 .remote_public_key(key.as_bytes())?
                 .build_initiator()?,
-            Goal::Pair(key) => builder(PAIR, &prologue)?
+            Goal::Pair(key) => builder(PAIR, &context.prologue(None))?
                 .psk(0, key.expose())?
                 .build_initiator()?,
         };
         let mut state = Box::new(state);
-        let hello = write(&mut state, &[])?;
-        Ok((Self { state, pinned }, hello))
+        let hello = write(&mut state);
+        forget_code(&mut state)?;
+        Ok((Self { state }, hello?))
     }
 
-    /// Reads the machine's answer. Returns the machine's key: the pinned one, or the one given
-    /// by a machine that knows the code.
+    /// Reads the machine's answer. Returns the machine's key: the pinned one, or the one that a
+    /// machine that knows the code gave. In both cases the machine has just used the private key.
     pub fn finish(mut self, answer: &[u8]) -> Result<(Session, MachineKey), Refused> {
-        let given = read(&mut self.state, answer)?;
-        let machine = match self.pinned {
-            Some(key) if given.is_empty() => key,
-            Some(_) => return Err(Refused),
-            None => MachineKey::from_bytes(given.as_slice().try_into().map_err(|_| Refused)?),
-        };
+        read(&mut self.state, answer)?;
+        let machine = self.state.get_remote_static().ok_or(Refused)?;
+        let machine = MachineKey::from_bytes(machine.try_into().map_err(|_| Refused)?);
         Ok((Session::new(self.state)?, machine))
     }
 }
@@ -132,7 +138,7 @@ pub(crate) enum Responder {
     },
     Pair {
         prologue: Vec<u8>,
-        machine: MachineKey,
+        secret: MachineSecret,
         codes: Vec<Candidate>,
     },
 }
@@ -141,20 +147,19 @@ impl Responder {
     pub fn new(
         secret: &MachineSecret,
         codes: Vec<Candidate>,
-        context: &Context,
+        context: &Context<'_>,
     ) -> Result<Self, Refused> {
-        let machine = secret.public();
         Ok(match context.purpose {
             Purpose::Connect => Self::Connect {
                 state: Box::new(
-                    builder(CONNECT, &context.prologue(Some(&machine)))?
+                    builder(CONNECT, &context.prologue(Some(&secret.public())))?
                         .local_private_key(secret.expose())?
                         .build_responder()?,
                 ),
             },
             Purpose::Pair => Self::Pair {
                 prologue: context.prologue(None),
-                machine,
+                secret: secret.clone(),
                 codes,
             },
         })
@@ -165,25 +170,25 @@ impl Responder {
         match self {
             Self::Connect { mut state } => {
                 read(&mut state, hello)?;
-                let answer = write(&mut state, &[])?;
+                let answer = write(&mut state)?;
                 Ok((Session::new(state)?, answer, None))
             }
             Self::Pair {
                 prologue,
-                machine,
+                secret,
                 codes,
             } => {
                 for Candidate { id, key } in codes {
                     let mut state = Box::new(
                         builder(PAIR, &prologue)?
                             .psk(0, key.expose())?
+                            .local_private_key(secret.expose())?
                             .build_responder()?,
                     );
                     let fits = read(&mut state, hello).is_ok();
-                    // Not needed again: `psk0` is the first thing the first message uses.
-                    state.set_psk(0, &[0; 32])?;
+                    forget_code(&mut state)?;
                     if fits {
-                        let answer = write(&mut state, machine.as_bytes())?;
+                        let answer = write(&mut state)?;
                         return Ok((Session::new(state)?, answer, Some(id)));
                     }
                 }
@@ -197,21 +202,31 @@ fn builder<'a>(name: &str, prologue: &'a [u8]) -> Result<Builder<'a>, Refused> {
     Ok(Builder::with_resolver(name.parse()?, Box::new(Wiping)).prologue(prologue)?)
 }
 
-fn write(state: &mut HandshakeState, payload: &[u8]) -> Result<Vec<u8>, Refused> {
+/// Overwrites the copy of the pairing key that `snow` keeps. `psk0` is the first thing the first
+/// message uses, and nothing uses it again. Called even when the handshake is about to be
+/// dropped, since nothing else would do it then.
+fn forget_code(state: &mut HandshakeState) -> Result<(), Refused> {
+    state.set_psk(0, &[0; 32])?;
+    black_box(state);
+    Ok(())
+}
+
+/// The messages of the handshake carry keys and no payload.
+fn write(state: &mut HandshakeState) -> Result<Vec<u8>, Refused> {
     let mut message = vec![0; MAX_HANDSHAKE];
-    let length = state.write_message(payload, &mut message)?;
+    let length = state.write_message(&[], &mut message)?;
     message.truncate(length);
     Ok(message)
 }
 
-fn read(state: &mut HandshakeState, message: &[u8]) -> Result<Vec<u8>, Refused> {
+fn read(state: &mut HandshakeState, message: &[u8]) -> Result<(), Refused> {
     if message.len() > MAX_HANDSHAKE {
         return Err(Refused);
     }
-    let mut payload = vec![0; MAX_HANDSHAKE];
-    let length = state.read_message(message, &mut payload)?;
-    payload.truncate(length);
-    Ok(payload)
+    match state.read_message(message, &mut [0; MAX_HANDSHAKE])? {
+        0 => Ok(()),
+        _ => Err(Refused),
+    }
 }
 
 /// Keys for both directions. Each message has the next number as its nonce, so one that is
@@ -222,9 +237,8 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    fn new(mut state: Box<HandshakeState>) -> Result<Self, Refused> {
+    fn new(state: Box<HandshakeState>) -> Result<Self, Refused> {
         let challenge = Challenge::new(state.get_handshake_hash());
-        state.set_psk(0, &[0; 32])?;
         Ok(Self {
             state: state.into_transport_mode()?,
             challenge,
@@ -385,14 +399,123 @@ mod tests {
 
     #[test]
     fn a_key_exchange_that_gives_zeros_is_refused() {
+        let offer = Offer {
+            versions: Versions::CURRENT,
+            more: b"",
+        };
         // The point of order one: any private key gives zeros with it.
         let context = Context {
             purpose: Purpose::Connect,
-            client: Versions::CURRENT,
-            machine: Versions::CURRENT,
+            client: offer,
+            machine: offer,
         };
         let goal = Goal::Connect(MachineKey::from_bytes([0; 32]));
         assert!(Initiator::start(&goal, &context).is_err());
+    }
+
+    /// A machine that says the public key of another and has only its own private key.
+    struct Liar {
+        claimed: [u8; 32],
+    }
+
+    struct LyingDh {
+        own: Box<dyn Dh>,
+        claimed: [u8; 32],
+        is_static: bool,
+    }
+
+    impl CryptoResolver for Liar {
+        fn resolve_rng(&self) -> Option<Box<dyn Random>> {
+            DefaultResolver.resolve_rng()
+        }
+        fn resolve_dh(&self, choice: &DHChoice) -> Option<Box<dyn Dh>> {
+            Some(Box::new(LyingDh {
+                own: DefaultResolver.resolve_dh(choice)?,
+                claimed: self.claimed,
+                is_static: false,
+            }))
+        }
+        fn resolve_hash(&self, choice: &HashChoice) -> Option<Box<dyn Hash>> {
+            DefaultResolver.resolve_hash(choice)
+        }
+        fn resolve_cipher(&self, choice: &CipherChoice) -> Option<Box<dyn Cipher>> {
+            DefaultResolver.resolve_cipher(choice)
+        }
+    }
+
+    impl Dh for LyingDh {
+        fn name(&self) -> &'static str {
+            self.own.name()
+        }
+        fn pub_len(&self) -> usize {
+            self.own.pub_len()
+        }
+        fn priv_len(&self) -> usize {
+            self.own.priv_len()
+        }
+        fn set(&mut self, privkey: &[u8]) {
+            self.is_static = true;
+            self.own.set(privkey);
+        }
+        fn generate(&mut self, rng: &mut dyn Random) -> Result<(), snow::Error> {
+            self.own.generate(rng)
+        }
+        fn pubkey(&self) -> &[u8] {
+            if self.is_static {
+                &self.claimed
+            } else {
+                self.own.pubkey()
+            }
+        }
+        fn privkey(&self) -> &[u8] {
+            self.own.privkey()
+        }
+        fn dh(&self, pubkey: &[u8], out: &mut [u8]) -> Result<(), snow::Error> {
+            self.own.dh(pubkey, out)
+        }
+    }
+
+    #[test]
+    fn a_machine_cannot_pair_under_the_key_of_another() {
+        let code = PairingKey::from_bytes([3; 32]);
+        let own = MachineSecret::from_bytes([6; 32]);
+        let victim = MachineSecret::from_bytes([5; 32]).public();
+        let offer = Offer {
+            versions: Versions::CURRENT,
+            more: b"",
+        };
+        let context = Context {
+            purpose: Purpose::Pair,
+            client: offer,
+            machine: offer,
+        };
+        // The first one is honest, and shows that this fake machine can pair at all.
+        for claimed in [own.public(), victim] {
+            let goal = Goal::Pair(code.clone());
+            let (client, hello) = Initiator::start(&goal, &context).unwrap();
+            let liar = Liar {
+                claimed: *claimed.as_bytes(),
+            };
+            let prologue = context.prologue(None);
+            let mut machine = Builder::with_resolver(PAIR.parse().unwrap(), Box::new(liar))
+                .prologue(&prologue)
+                .unwrap()
+                .psk(0, code.expose())
+                .unwrap()
+                .local_private_key(own.expose())
+                .unwrap()
+                .build_responder()
+                .unwrap();
+            read(&mut machine, &hello).unwrap();
+            let answer = write(&mut machine).unwrap();
+            assert_eq!(answer.len(), 96);
+            let finished = client.finish(&answer).map(|(_, machine)| machine);
+            if claimed == own.public() {
+                assert_eq!(finished, Ok(claimed));
+            } else {
+                assert_eq!(finished, Err(Refused));
+            }
+        }
     }
 
     /// A change here would lock out every machine and client of another version.
@@ -400,20 +523,30 @@ mod tests {
     fn the_prologue_does_not_change() {
         let context = Context {
             purpose: Purpose::Connect,
-            client: Versions {
-                oldest: 1,
-                newest: 2,
+            client: Offer {
+                versions: Versions {
+                    oldest: 1,
+                    newest: 2,
+                },
+                more: b"xyz",
             },
-            machine: Versions {
-                oldest: 3,
-                newest: 4,
+            machine: Offer {
+                versions: Versions {
+                    oldest: 3,
+                    newest: 4,
+                },
+                more: b"",
             },
         };
         let key = MachineKey::from_bytes([9; 32]);
         let expected = [
-            b"RustyCrew peer\0\x02".as_slice(),
-            &[0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 1],
+            b"RustyCrew peer\0\x02\x01".as_slice(),
             &[9; 32],
+            &[0, 0, 0, 1, 0, 0, 0, 2],
+            &[0, 0, 0, 0, 0, 0, 0, 3],
+            b"xyz",
+            &[0, 0, 0, 3, 0, 0, 0, 4],
+            &[0, 0, 0, 0, 0, 0, 0, 0],
         ]
         .concat();
         assert_eq!(context.prologue(Some(&key)), expected);

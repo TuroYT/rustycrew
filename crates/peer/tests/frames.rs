@@ -81,6 +81,16 @@ fn what_makes_no_sense_is_refused() {
     for kind in [0, 9, 200, 255] {
         assert_eq!(refused(&[kind, 0, 0, 0, 0]), FrameError::UnknownType(kind));
     }
+    // An `OPEN` has a limit of its own, since a relay cannot count it.
+    let open = |length: usize| {
+        Frame::Open {
+            circuit: 1,
+            payload: &vec![0; length],
+        }
+        .encode()
+    };
+    assert!(Frame::decode(&open(MAX_OPEN)).is_ok());
+    assert_eq!(refused(&open(MAX_OPEN + 1)), FrameError::TooLarge);
     // A circuit where there is none, and none where there must be one.
     assert_eq!(refused(&[8, 0, 0, 0, 1]), FrameError::Circuit);
     assert_eq!(refused(&[4, 0, 0, 0, 0, 1]), FrameError::Circuit);
@@ -110,13 +120,19 @@ fn a_later_version_may_say_more_in_a_greeting_or_an_open() {
         versions: Versions::CURRENT,
         purpose: Purpose::Pair,
         target: "é".repeat(MAX_TARGET / 2),
+        more: vec![],
     };
     let mut bytes = request.encode();
     for cut in 0..bytes.len() {
         assert_eq!(OpenRequest::decode(&bytes[..cut]), None);
     }
     bytes.extend_from_slice(b"more");
-    assert_eq!(OpenRequest::decode(&bytes), Some(request.clone()));
+    let later = OpenRequest {
+        more: b"more".to_vec(),
+        ..request.clone()
+    };
+    assert_eq!(later.encode(), bytes);
+    assert_eq!(OpenRequest::decode(&bytes), Some(later));
 
     let long = OpenRequest {
         target: "a".repeat(MAX_TARGET + 1),
@@ -153,6 +169,28 @@ fn a_relay_can_renumber_a_frame_in_place() {
 }
 
 #[test]
+fn an_interval_that_would_break_a_timer_is_brought_into_the_range() {
+    for (said, read) in [
+        (0, 5),
+        (4, 5),
+        (5, 5),
+        (240, 240),
+        (900, 900),
+        (65_535, 900),
+    ] {
+        let ping = Frame::Ping { every: Some(said) }.encode();
+        let every = Some(read);
+        assert_eq!(Frame::decode(&ping), Ok(Frame::Ping { every }));
+        let greeting = |ping_every| Greeting {
+            ping_every,
+            ..GREETING
+        };
+        let hello = Frame::Hello(greeting(said)).encode();
+        assert_eq!(Frame::decode(&hello), Ok(Frame::Hello(greeting(read))));
+    }
+}
+
+#[test]
 fn a_meter_agrees_with_both_ends() {
     let full = vec![0; MAX_PAYLOAD];
     let data = Frame::Data {
@@ -160,7 +198,8 @@ fn a_meter_agrees_with_both_ends() {
         payload: &full,
     };
     let mut meter = Meter::default();
-    let fits = CIRCUIT_CREDIT as usize / MAX_PAYLOAD;
+    let cost = MAX_PAYLOAD + FRAME_COST;
+    let fits = CIRCUIT_CREDIT as usize / cost;
     for _ in 0..fits {
         meter.count(Side::Machine, &data).unwrap();
     }
@@ -168,11 +207,56 @@ fn a_meter_agrees_with_both_ends() {
     // The other direction has its own credit.
     meter.count(Side::Client, &data).unwrap();
     let grant = |bytes| Frame::Credit { circuit: 1, bytes };
-    let sent = (fits * MAX_PAYLOAD) as u32;
+    let sent = (fits * cost) as u32;
     meter.count(Side::Client, &grant(sent)).unwrap();
     assert_eq!(meter.count(Side::Client, &grant(1)), Err(Breach));
     assert_eq!(meter.count(Side::Client, &grant(u32::MAX)), Err(Breach));
     meter.count(Side::Machine, &data).unwrap();
+}
+
+#[test]
+fn a_meter_bounds_everything_that_a_relay_keeps() {
+    // Every side repeats each frame as long as the meter lets it.
+    for side in [Side::Client, Side::Machine] {
+        let mut meter = Meter::default();
+        let mut passed = |frame: &Frame<'_>, limit: usize| {
+            (0..=limit)
+                .take_while(|_| meter.count(side, frame).is_ok())
+                .count()
+        };
+        let open = Frame::Open {
+            circuit: 1,
+            payload: &[0; MAX_OPEN],
+        };
+        assert_eq!(passed(&open, 10), 1);
+        let tiny = Frame::Data {
+            circuit: 1,
+            payload: &[0],
+        };
+        // Each needs a buffer of its own, which its cost pays for.
+        assert_eq!(
+            passed(&tiny, 1_000_000),
+            CIRCUIT_CREDIT as usize / (1 + FRAME_COST)
+        );
+        let close = Frame::Close {
+            circuit: 1,
+            code: CloseCode::Done,
+        };
+        assert_eq!(passed(&close, 10), 1);
+        let grant = Frame::Credit {
+            circuit: 1,
+            bytes: 1,
+        };
+        assert_eq!(meter.count(side, &grant), Err(Breach));
+        // The other direction is still whole.
+        let other = match side {
+            Side::Client => Side::Machine,
+            Side::Machine => Side::Client,
+        };
+        for frame in [open, tiny, close] {
+            meter.count(other, &frame).unwrap();
+        }
+    }
 }
 
 /// Not a real fuzzer: the same 200,000 inputs each time, half random and half damaged frames.
@@ -200,8 +284,14 @@ fn random_bytes_never_panic_and_what_decodes_encodes_back() {
         if let Ok(frame) = Frame::decode(&bytes) {
             accepted += 1;
             let back = frame.encode();
-            // A greeting may be followed by bytes of a later version.
-            assert_eq!(back, bytes[..back.len()]);
+            assert_eq!(Frame::decode(&back), Ok(frame));
+            // An interval may have been changed, and only that.
+            let length = match frame {
+                Frame::Hello(_) | Frame::Welcome(_) => back.len() - 2,
+                Frame::Ping { .. } => HEADER,
+                _ => back.len(),
+            };
+            assert_eq!(back[..length], bytes[..length]);
             if let Frame::Open { payload, .. } = frame {
                 let _ = OpenRequest::decode(payload);
             }

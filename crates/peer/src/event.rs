@@ -71,8 +71,10 @@ pub enum Misuse {
 /// What happened on a circuit.
 #[derive(Clone, PartialEq)]
 pub enum Event {
-    /// Client: have the device sign this, then call [`crate::Circuit::prove`]. `machine` is the key to
-    /// pin after a pairing, and the pinned one otherwise.
+    /// Client: have the device sign this, then call [`crate::Circuit::prove`]. `machine` is the
+    /// pinned key or, for a pairing, the key to pin at [`Self::Open`]. The machine at the other
+    /// end holds its private half: nobody can give the key of another. When this client already
+    /// has an approval for that key, it must ask before replacing it.
     Sign {
         challenge: Challenge,
         machine: MachineKey,
@@ -109,7 +111,8 @@ pub enum Event {
     End {
         stream: u32,
     },
-    /// The request ended before its end, in both directions.
+    /// The request ended before its end, in both directions. After [`Self::End`], with
+    /// [`ResetCode::Answered`], the answer is good and only the sending stops.
     Reset {
         stream: u32,
         code: ResetCode,

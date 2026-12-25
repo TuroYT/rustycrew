@@ -22,19 +22,23 @@ pub enum KeyError {
     Random,
 }
 
+/// 32 secret bytes that stay at one address, so that moving them leaves no copy behind and the
+/// wiping reaches the only one.
+type Secret = Box<Zeroizing<[u8; 32]>>;
+
 /// A machine's X25519 private key.
 #[derive(Clone)]
-pub struct MachineSecret(Zeroizing<[u8; 32]>);
+pub struct MachineSecret(Secret);
 
 impl MachineSecret {
     pub fn generate() -> Result<Self, KeyError> {
-        let mut bytes = Zeroizing::new([0; 32]);
-        getrandom::fill(bytes.as_mut()).map_err(|_| KeyError::Random)?;
+        let mut bytes = Secret::default();
+        getrandom::fill(bytes.as_mut_slice()).map_err(|_| KeyError::Random)?;
         Ok(Self(bytes))
     }
 
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(Zeroizing::new(bytes))
+        Self(Box::new(Zeroizing::new(bytes)))
     }
 
     /// The secret itself, to write it to its file.
@@ -46,7 +50,7 @@ impl MachineSecret {
         let mut dh = Wiping
             .resolve_dh(&DHChoice::Curve25519)
             .expect("the manifest turns this curve on");
-        dh.set(self.0.as_ref());
+        dh.set(self.0.as_slice());
         let mut key = [0; 32];
         key.copy_from_slice(dh.pubkey());
         MachineKey(key)
@@ -81,7 +85,7 @@ impl fmt::Debug for MachineKey {
 
 /// The key made from a pairing code. It is as secret as the code while the code is valid.
 #[derive(Clone)]
-pub struct PairingKey(Zeroizing<[u8; 32]>);
+pub struct PairingKey(Secret);
 
 const CODE_CHARS: usize = 12;
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -107,16 +111,16 @@ impl PairingKey {
         if length != CODE_CHARS {
             return Err(KeyError::Code);
         }
-        let mut key = Zeroizing::new([0; 32]);
+        let mut key = Secret::default();
         Hkdf::<Sha256>::new(Some(b"RustyCrew pairing 1"), code.as_ref())
-            .expand(b"psk", key.as_mut())
+            .expand(b"psk", key.as_mut_slice())
             .map_err(|_| KeyError::Code)?;
         Ok(Self(key))
     }
 
     /// The key as the machine stored it with the code.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(Zeroizing::new(bytes))
+        Self(Box::new(Zeroizing::new(bytes)))
     }
 
     /// The secret itself, to store it until the code ends.

@@ -4,7 +4,7 @@
 //! circuit 0. Nothing here is encrypted or authenticated: a relay can forge any of it, which
 //! lets it cut or slow a circuit and nothing more.
 
-use crate::limits::{MAX_PAYLOAD, MAX_TARGET};
+use crate::limits::{MAX_OPEN, MAX_PAYLOAD, MAX_TARGET, PING_RANGE};
 
 /// Bytes before the payload.
 pub const HEADER: usize = 5;
@@ -36,7 +36,7 @@ impl Versions {
         bytes
     }
 
-    /// Bytes that follow are left alone: a later version may say more.
+    /// Gives back the bytes that follow: a later version may say more.
     pub(crate) fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
         let (oldest, rest) = u32_at(bytes)?;
         let (newest, rest) = u32_at(rest)?;
@@ -51,7 +51,7 @@ pub struct Greeting {
     /// Random, one per process start. Two that keep replacing each other are two copies of
     /// one identity.
     pub instance: [u8; 16],
-    /// How often its sender wants to be pinged, in seconds.
+    /// How often its sender wants to be pinged, in seconds. Always in [`PING_RANGE`] once read.
     pub ping_every: u16,
 }
 
@@ -70,9 +70,13 @@ impl Greeting {
         Some(Self {
             versions,
             instance: *instance,
-            ping_every: u16::from_be_bytes(*every),
+            ping_every: ping_interval(*every),
         })
     }
+}
+
+fn ping_interval(bytes: [u8; 2]) -> u16 {
+    u16::from_be_bytes(bytes).clamp(*PING_RANGE.start(), *PING_RANGE.end())
 }
 
 /// What a circuit is for.
@@ -85,14 +89,18 @@ pub enum Purpose {
     Connect = 2,
 }
 
-/// Payload of the `OPEN` that a client sends. Connect reads `target` and forwards the rest. The
-/// machine answers with an `OPEN` that holds its [`Versions`].
+/// Payload of the `OPEN` that a client sends. Connect reads `target` and must forward all the
+/// rest unchanged, `more` included: the handshake fails otherwise. The machine answers with an
+/// `OPEN` that holds its [`Versions`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenRequest {
     pub versions: Versions,
     pub purpose: Purpose,
     /// The machine, as Connect names it. Empty on a direct route. The machine must not trust it.
     pub target: String,
+    /// Bytes of a later version. This one does not understand them, but the handshake covers
+    /// them.
+    pub more: Vec<u8>,
 }
 
 impl OpenRequest {
@@ -101,6 +109,7 @@ impl OpenRequest {
         bytes.push(self.purpose as u8);
         bytes.push(u8::try_from(self.target.len()).unwrap_or(u8::MAX));
         bytes.extend_from_slice(self.target.as_bytes());
+        bytes.extend_from_slice(&self.more);
         bytes
     }
 
@@ -112,12 +121,13 @@ impl OpenRequest {
             2 => Purpose::Connect,
             _ => return None,
         };
-        let target = rest.get(..usize::from(length))?;
+        let (target, more) = rest.split_at_checked(usize::from(length))?;
         (target.len() <= MAX_TARGET).then_some(())?;
         Some(Self {
             versions,
             purpose,
             target: std::str::from_utf8(target).ok()?.to_owned(),
+            more: more.to_vec(),
         })
     }
 }
@@ -201,7 +211,8 @@ pub enum Frame<'a> {
         circuit: u32,
         code: CloseCode,
     },
-    /// `every`, in seconds, replaces the interval of the greeting.
+    /// `every`, in seconds, replaces the interval of the greeting. Always in [`PING_RANGE`] once
+    /// read.
     Ping {
         every: Option<u16>,
     },
@@ -252,7 +263,8 @@ impl<'a> Frame<'a> {
             return Err(FrameError::UnknownType(kind));
         }
         let (circuit, payload) = u32_at(rest).ok_or(FrameError::Short)?;
-        if payload.len() > MAX_PAYLOAD {
+        let limit = if kind == OPEN { MAX_OPEN } else { MAX_PAYLOAD };
+        if payload.len() > limit {
             return Err(FrameError::TooLarge);
         }
         if matches!(kind, OPEN..=CLOSE) != (circuit != 0) {
@@ -277,7 +289,7 @@ impl<'a> Frame<'a> {
             PING => match *payload {
                 [] => Some(Self::Ping { every: None }),
                 [high, low] => Some(Self::Ping {
-                    every: Some(u16::from_be_bytes([high, low])),
+                    every: Some(ping_interval([high, low])),
                 }),
                 _ => None,
             },

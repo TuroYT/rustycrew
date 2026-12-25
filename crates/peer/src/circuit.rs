@@ -6,17 +6,18 @@ use std::{
 };
 
 use crate::{
-    credit::{Allowance, Side},
+    credit::{Allowance, Side, cost},
     event::{Event, Fault, Misuse},
     frame::{CloseCode, Frame, OpenRequest, Purpose, Versions, data_header},
     keys::{MachineSecret, Proof},
     limits::{
-        BODY_BUFFER, CIRCUIT_CREDIT, LANE_FRAMES_PER_REQUEST_FRAME, MAX_ABOUT, MAX_BODY, MAX_HEAD,
-        MAX_MESSAGE, MAX_STREAMS, REQUEST_WINDOW, TAG_BYTES,
+        BODY_BUFFER, CIRCUIT_CREDIT, FRAMES_BEFORE_TURN, MAX_ABOUT, MAX_BODY, MAX_CLIENT_MESSAGE,
+        MAX_HEAD, MAX_MESSAGE, MAX_STREAMS, REQUEST_WINDOW, TAG_BYTES,
     },
-    noise::{Candidate, Context, Goal, Initiator, Refused, Responder, Session},
+    noise::{Candidate, Context, Goal, Initiator, Offer, Refused, Responder, Session},
     stream::{
-        self, Assembler, Body, FIRST_REQUEST, INNER_HEADER, Inner, Lane, Outbox, Refusal, ResetCode,
+        self, Assembler, Body, FIRST_REQUEST, INNER_HEADER, Inner, Lane, Outbox, Refusal,
+        ResetCode, WINDOW_FRAME,
     },
 };
 
@@ -25,7 +26,7 @@ use crate::{
 const CREDIT_STEP: u32 = CIRCUIT_CREDIT / 4;
 const WINDOW_STEP: u32 = REQUEST_WINDOW / 8;
 const MAX_REQUESTS: usize = MAX_STREAMS - Lane::ALL.len();
-/// Resets and grants kept for a peer that stopped granting credit.
+/// Resets kept for a peer that stopped granting credit.
 const MAX_CONTROL: usize = 256;
 
 enum State {
@@ -119,7 +120,7 @@ pub struct Circuit {
     control: VecDeque<Vec<u8>>,
     credit_out: Allowance,
     credit_in: Allowance,
-    /// Bytes received and not granted again.
+    /// Credit spent by the other end and not granted again.
     held: u32,
     window_out: Allowance,
     window_in: Allowance,
@@ -131,8 +132,18 @@ pub struct Circuit {
     turn: VecDeque<u32>,
     /// Highest number of a request so far.
     last_request: u32,
-    /// Frames of lanes since the last one of a request.
-    streak: u32,
+    /// For each lane, then for the requests: how many frames of others have left while it
+    /// waited.
+    passed: [u32; 4],
+}
+
+/// Empty assemblers for the lanes, with the limit of what the other end may send.
+fn assemblers(side: Side) -> [Assembler; 3] {
+    let limit = match side {
+        Side::Client => MAX_MESSAGE,
+        Side::Machine => MAX_CLIENT_MESSAGE,
+    };
+    [(); 3].map(|()| Assembler::new(limit))
 }
 
 /// Only the state: no key, code or content.
@@ -166,11 +177,11 @@ impl Circuit {
             window_in: Allowance::new(REQUEST_WINDOW),
             window_held: 0,
             outboxes: Default::default(),
-            assemblers: [(); 3].map(|()| Assembler::new(MAX_MESSAGE)),
+            assemblers: assemblers(side),
             requests: BTreeMap::new(),
             turn: VecDeque::new(),
             last_request: FIRST_REQUEST - 1,
-            streak: 0,
+            passed: [0; 4],
         }
     }
 
@@ -179,6 +190,7 @@ impl Circuit {
             versions,
             purpose: goal.purpose(),
             target,
+            more: Vec::new(),
         };
         let mut circuit = Self::new(number, Side::Client, versions, State::Dialing(goal));
         circuit.send_open(&request.encode());
@@ -198,8 +210,14 @@ impl Circuit {
         let begun = circuit.agree(request.versions).and_then(|()| {
             let context = Context {
                 purpose: request.purpose,
-                client: request.versions,
-                machine: versions,
+                client: Offer {
+                    versions: request.versions,
+                    more: &request.more,
+                },
+                machine: Offer {
+                    versions,
+                    more: b"",
+                },
             };
             Responder::new(secret, codes, &context).map_err(|Refused| Fault::Internal)
         });
@@ -223,7 +241,7 @@ impl Circuit {
     }
 
     fn send_handshake(&mut self, message: &[u8]) -> Result<(), Fault> {
-        self.credit_out.spend(message.len())?;
+        self.credit_out.spend(cost(message.len()))?;
         let mut frame = data_header(self.number, message.len());
         frame.extend_from_slice(message);
         self.ready.push_back(frame);
@@ -269,28 +287,54 @@ impl Circuit {
         }
     }
 
-    /// Machine: turns the device away, at the handshake or at any time after it. Whatever was
-    /// waiting to be sent is dropped.
+    /// Machine: turns the device away, at the handshake or at any time after it. It takes effect
+    /// at once in both directions: what was waiting to be sent is dropped, and so is what the
+    /// device had already sent and no [`Event`] has given yet. On a circuit that has ended there
+    /// is nobody left to tell, but what it had sent is dropped too.
     pub fn refuse(&mut self, refusal: Refusal) -> Result<(), Misuse> {
         if self.side != Side::Machine {
             return Err(Misuse::WrongSide);
         }
-        if !matches!(self.state, State::Judging(_) | State::Open(_)) || self.closing.is_some() {
-            return Err(Misuse::NotNow);
+        let ended = matches!(self.state, State::Closed) || self.closing.is_some();
+        if !ended {
+            if !matches!(self.state, State::Judging(_) | State::Open(_)) {
+                return Err(Misuse::NotNow);
+            }
+            self.drop_streams();
+            self.control.push_back(stream::refuse(refusal));
+            self.closing = Some(CloseCode::Done);
         }
-        self.drop_streams();
-        self.control.push_back(stream::refuse(refusal));
-        self.closing = Some(CloseCode::Done);
+        self.drop_received();
         Ok(())
     }
 
-    /// Ends the circuit at once. Nothing that waits is sent.
+    /// Ends the circuit at once. Nothing that waits is sent, and nothing that was received and
+    /// not read yet comes out as an [`Event`] any more, except how the circuit ended.
     pub fn close(&mut self, code: CloseCode) {
         if !matches!(self.state, State::Closed) {
-            self.drop_streams();
-            self.state = State::Closed;
-            self.closing = Some(code);
+            self.finish(Some(code));
         }
+        self.drop_received();
+    }
+
+    /// For an end that this side decided.
+    fn drop_received(&mut self) {
+        self.events.retain(|event| {
+            matches!(
+                event,
+                Event::Closed(_) | Event::Failed(_) | Event::Refused(_)
+            )
+        });
+    }
+
+    /// Ends the circuit for any reason. The messages received before stay, but not a question
+    /// whose answer is of no use any more: a machine must not spend a code for it.
+    fn finish(&mut self, closing: Option<CloseCode>) {
+        self.drop_streams();
+        self.state = State::Closed;
+        self.closing = closing;
+        self.events
+            .retain(|event| !matches!(event, Event::Sign { .. } | Event::Proven { .. }));
     }
 
     /// Whether the streams are open.
@@ -303,11 +347,17 @@ impl Circuit {
         !matches!(self.state, State::Open(_) | State::Closed)
     }
 
-    /// Queues a message of 1 to [`MAX_MESSAGE`] bytes. There is no other limit here: a driver
-    /// looks at [`Self::waiting`] and stops adding when the other end stopped reading.
+    /// Queues a message of 1 to [`MAX_MESSAGE`] bytes. A client has only [`Lane::Main`], with
+    /// messages up to [`MAX_CLIENT_MESSAGE`]. There is no other limit here: a driver looks at
+    /// [`Self::waiting`] and stops adding when the other end stopped reading.
     pub fn send(&mut self, lane: Lane, message: Vec<u8>) -> Result<(), Misuse> {
         self.check_open()?;
-        if message.is_empty() || message.len() > MAX_MESSAGE {
+        let limit = match self.side {
+            Side::Client if lane != Lane::Main => return Err(Misuse::WrongSide),
+            Side::Client => MAX_CLIENT_MESSAGE,
+            Side::Machine => MAX_MESSAGE,
+        };
+        if message.is_empty() || message.len() > limit {
             return Err(Misuse::Size);
         }
         self.outboxes[lane as usize].push(message);
@@ -317,6 +367,22 @@ impl Circuit {
     /// Bytes of a lane that no frame has carried yet.
     pub fn waiting(&self, lane: Lane) -> usize {
         self.outboxes[lane as usize].waiting()
+    }
+
+    /// Bytes held for messages and heads that are not whole yet. No event shows them and no
+    /// credit holds them back, so a machine with many circuits for one device adds this up and
+    /// closes some when it is too much. At most [`MAX_CLIENT_MESSAGE`] and one [`MAX_HEAD`] for
+    /// each request.
+    pub fn assembling(&self) -> usize {
+        let heads = self
+            .requests
+            .values()
+            .filter_map(|request| request.head.as_ref());
+        self.assemblers
+            .iter()
+            .chain(heads)
+            .map(Assembler::held)
+            .sum()
     }
 
     /// Client: starts a request and returns its stream. Its body follows, then
@@ -376,8 +442,19 @@ impl Circuit {
     }
 
     /// Says that the body is whole.
+    ///
+    /// For a machine this ends the whole request, also in the middle of an upload that it does
+    /// not want: the rest of the client's body is dropped here, with no event, and once the
+    /// answer has left the client gets [`ResetCode::Answered`] and stops sending.
     pub fn end(&mut self, stream: u32) -> Result<(), Misuse> {
-        self.sending(stream)?.body.end();
+        let side = self.side;
+        let request = self.sending(stream)?;
+        request.body.end();
+        if side == Side::Machine {
+            let untaken = std::mem::take(&mut request.untaken);
+            self.window_held += untaken;
+            self.drop_events_of(stream);
+        }
         Ok(())
     }
 
@@ -394,11 +471,41 @@ impl Circuit {
         }
     }
 
-    /// Gives up a request, in both directions. Unknown and finished ones are left alone.
+    /// Gives up a request at once, in both directions: an answer that has not left yet is
+    /// dropped. To refuse an upload with an answer, use [`Self::respond`] and [`Self::end`]
+    /// alone. Unknown and finished requests are left alone.
+    ///
+    /// A peer that takes no resets while it causes hundreds of them loses the circuit, which
+    /// [`Event::Failed`] then says.
     pub fn reset(&mut self, stream: u32, code: ResetCode) {
-        if self.drop_request(stream) {
-            self.control.push_back(stream::reset(stream, code));
+        self.drop_events_of(stream);
+        if let Err(fault) = self.give_up(stream, code) {
+            self.fail(fault);
         }
+    }
+
+    fn drop_events_of(&mut self, dropped: u32) {
+        self.events.retain(|event| match event {
+            Event::Head { stream, .. } | Event::Body { stream, .. } | Event::End { stream } => {
+                *stream != dropped
+            }
+            _ => true,
+        });
+    }
+
+    fn give_up(&mut self, stream: u32, code: ResetCode) -> Result<(), Fault> {
+        if self.drop_request(stream) {
+            self.send_reset(stream, code)?;
+        }
+        Ok(())
+    }
+
+    fn send_reset(&mut self, stream: u32, code: ResetCode) -> Result<(), Fault> {
+        if self.control.len() >= MAX_CONTROL {
+            return Err(Fault::Protocol("too many requests without reading"));
+        }
+        self.control.push_back(stream::reset(stream, code));
+        Ok(())
     }
 
     fn check_open(&self) -> Result<(), Misuse> {
@@ -425,8 +532,7 @@ impl Circuit {
             Frame::Data { payload, .. } => self.on_data(payload),
             Frame::Credit { bytes, .. } => self.credit_out.grant(bytes).map_err(Fault::from),
             Frame::Close { code, .. } => {
-                self.drop_streams();
-                self.state = State::Closed;
+                self.finish(None);
                 self.events.push_back(Event::Closed(code));
                 Ok(())
             }
@@ -438,10 +544,7 @@ impl Circuit {
     }
 
     fn fail(&mut self, fault: Fault) {
-        self.close(fault.code());
-        // A state that was being left counts as closed already.
-        self.closing = Some(fault.code());
-        self.drop_streams();
+        self.finish(Some(fault.code()));
         self.events.push_back(Event::Failed(fault));
     }
 
@@ -449,13 +552,19 @@ impl Circuit {
         let State::Dialing(goal) = std::mem::replace(&mut self.state, State::Closed) else {
             return Err(Fault::Protocol("a circuit is opened twice"));
         };
-        let (theirs, _) =
+        let (theirs, more) =
             Versions::decode(payload).ok_or(Fault::Protocol("the versions make no sense"))?;
         self.agree(theirs)?;
         let context = Context {
             purpose: goal.purpose(),
-            client: self.versions,
-            machine: theirs,
+            client: Offer {
+                versions: self.versions,
+                more: b"",
+            },
+            machine: Offer {
+                versions: theirs,
+                more,
+            },
         };
         let (initiator, hello) =
             Initiator::start(&goal, &context).map_err(|Refused| Fault::Handshake)?;
@@ -465,8 +574,9 @@ impl Circuit {
     }
 
     fn on_data(&mut self, payload: &[u8]) -> Result<(), Fault> {
-        self.credit_in.spend(payload.len())?;
-        self.held += payload.len() as u32;
+        let cost = cost(payload.len());
+        self.credit_in.spend(cost)?;
+        self.held += cost as u32;
         if let State::Open(session) = &mut self.state {
             let clear = session.open(payload).map_err(|Refused| Fault::Altered)?;
             return self.on_inner(&clear);
@@ -530,6 +640,9 @@ impl Circuit {
     fn on_inner(&mut self, clear: &[u8]) -> Result<(), Fault> {
         let frame = Inner::decode(clear).ok_or(Fault::Protocol("an unknown inner frame"))?;
         match frame {
+            Inner::Lane(lane, _) if self.side == Side::Machine && lane != Lane::Main => {
+                Err(Fault::Protocol("only a machine speaks on this lane"))
+            }
             Inner::Lane(lane, mut bytes) => {
                 while !bytes.is_empty() {
                     let message = self.assemblers[lane as usize].push(&mut bytes)?;
@@ -541,16 +654,30 @@ impl Circuit {
             Inner::Request {
                 stream,
                 bytes,
+                first,
                 last,
-            } => self.on_request(stream, bytes, last),
+            } => {
+                self.window_in.spend(bytes.len())?;
+                if first {
+                    self.on_start(stream)?;
+                }
+                self.on_request(stream, bytes, last)
+            }
             Inner::Reset { stream, code } => {
                 if stream > self.last_request {
                     return Err(Fault::Protocol("a reset of nothing"));
                 }
-                match self.requests.get(&stream) {
+                match self.requests.get_mut(&stream) {
                     Some(request) if !request.known => Err(Fault::Protocol("a reset of nothing")),
-                    Some(_) => {
-                        self.drop_request(stream);
+                    Some(request) => {
+                        if code == ResetCode::Answered && request.all_received {
+                            // The answer stands: only what this side was sending ends, and the
+                            // answer keeps its place in the window until it is taken.
+                            request.body.abandon();
+                            self.settle(stream);
+                        } else {
+                            self.drop_request(stream);
+                        }
                         self.events.push_back(Event::Reset { stream, code });
                         Ok(())
                     }
@@ -559,8 +686,7 @@ impl Circuit {
             }
             Inner::Window(bytes) => Ok(self.window_out.grant(bytes)?),
             Inner::Refuse(refusal) if self.side == Side::Client => {
-                self.drop_streams();
-                self.state = State::Closed;
+                self.finish(None);
                 self.events.push_back(Event::Refused(refusal));
                 Ok(())
             }
@@ -570,22 +696,27 @@ impl Circuit {
         }
     }
 
+    /// Requests start in the order of their numbers. A client may leave out the number of one
+    /// that it gave up before sending any of it.
+    fn on_start(&mut self, stream: u32) -> Result<(), Fault> {
+        if self.side == Side::Client {
+            return Err(Fault::Protocol("a request from the machine"));
+        }
+        if stream <= self.last_request {
+            return Err(Fault::Protocol("a request out of its order"));
+        }
+        self.last_request = stream;
+        if self.requests.len() >= MAX_REQUESTS {
+            return self.send_reset(stream, ResetCode::Busy);
+        }
+        self.requests.insert(stream, Request::new(Side::Machine));
+        self.turn.push_back(stream);
+        Ok(())
+    }
+
     fn on_request(&mut self, stream: u32, bytes: &[u8], last: bool) -> Result<(), Fault> {
-        self.window_in.spend(bytes.len())?;
         if stream > self.last_request {
-            if self.side == Side::Client {
-                return Err(Fault::Protocol("an answer to nothing"));
-            }
-            self.last_request = stream;
-            if self.requests.len() < MAX_REQUESTS {
-                self.requests.insert(stream, Request::new(Side::Machine));
-                self.turn.push_back(stream);
-            } else if self.control.len() < MAX_CONTROL {
-                self.control
-                    .push_back(stream::reset(stream, ResetCode::Busy));
-            } else {
-                return Err(Fault::Protocol("too many requests without reading"));
-            }
+            return Err(Fault::Protocol("bytes of a request that never started"));
         }
         let Some(request) = self.requests.get_mut(&stream) else {
             // Still on its way when the request ended here.
@@ -597,6 +728,12 @@ impl Circuit {
         }
         if request.all_received {
             return Err(Fault::Protocol("bytes after the end"));
+        }
+        if self.side == Side::Machine && request.body.is_ending() {
+            // The answer was given without waiting for these.
+            request.all_received = last;
+            self.window_held += bytes.len() as u32;
+            return Ok(());
         }
         let mut body = bytes;
         if let Some(assembler) = &mut request.head {
@@ -614,7 +751,7 @@ impl Circuit {
             request.received += body.len();
             request.untaken += body.len() as u32;
             if request.received > MAX_BODY {
-                self.reset(stream, ResetCode::TooLarge);
+                self.give_up(stream, ResetCode::TooLarge)?;
                 self.events.push_back(Event::Reset {
                     stream,
                     code: ResetCode::TooLarge,
@@ -634,13 +771,22 @@ impl Circuit {
         Ok(())
     }
 
-    /// Forgets a request once both bodies are whole and everything was taken. Until then it
-    /// counts, so that short requests cannot pile up in a slow driver.
+    /// Forgets a request that is over: for a client once both bodies are whole and everything was
+    /// taken, for a machine once its answer has left. Until then it counts, so that short
+    /// requests cannot pile up in a slow driver.
     fn settle(&mut self, stream: u32) {
-        if self.requests.get(&stream).is_some_and(|request| {
-            request.all_received && request.untaken == 0 && request.body.is_sent()
-        }) {
-            self.drop_request(stream);
+        let Some(request) = self.requests.get(&stream) else {
+            return;
+        };
+        if !request.body.is_sent() {
+            return;
+        }
+        match self.side {
+            Side::Machine if !request.all_received => self.reset(stream, ResetCode::Answered),
+            Side::Client if !request.all_received || request.untaken > 0 => {}
+            Side::Machine | Side::Client => {
+                self.drop_request(stream);
+            }
         }
     }
 
@@ -659,7 +805,7 @@ impl Circuit {
         self.turn.clear();
         self.control.clear();
         self.outboxes = Default::default();
-        self.assemblers = [(); 3].map(|()| Assembler::new(MAX_MESSAGE));
+        self.assemblers = assemblers(self.side);
     }
 
     // What goes out.
@@ -706,10 +852,10 @@ impl Circuit {
             let circuit = self.number;
             return Some(Frame::Credit { circuit, bytes }.encode());
         }
-        if self.window_held >= WINDOW_STEP {
+        if self.window_held >= WINDOW_STEP && self.credit_out.fits(WINDOW_FRAME) {
             let bytes = std::mem::take(&mut self.window_held);
             let _ = self.window_in.grant(bytes);
-            self.control.push_back(stream::window(bytes));
+            return self.seal(&stream::window(bytes));
         }
         if !self.control.is_empty() {
             return self.poll_control();
@@ -727,53 +873,70 @@ impl Circuit {
     }
 
     fn poll_stream(&mut self) -> Option<Vec<u8>> {
-        let lane = Lane::ALL.into_iter().find_map(|lane| {
-            let size = self.outboxes[lane as usize].next_frame()?;
-            Some((lane, size))
-        });
-        let window = self.window_out.left() as usize;
-        let request = self.turn.iter().find_map(|stream| {
-            let size = self.requests.get(stream)?.body.next_frame()?;
-            (size <= window).then_some((*stream, size))
-        });
-        let request_due = self.streak >= LANE_FRAMES_PER_REQUEST_FRAME;
-        match (lane, request) {
-            (Some((lane, size)), None) => self.poll_lane(lane, size),
-            (Some((lane, size)), Some(_)) if !request_due => self.poll_lane(lane, size),
-            (_, Some((stream, size))) => self.poll_request(stream, size),
-            (None, None) => None,
-        }
-    }
-
-    fn poll_lane(&mut self, lane: Lane, size: usize) -> Option<Vec<u8>> {
-        if !self.credit_out.fits(size) {
+        let request = self.next_request();
+        let [terminals, main, watch] =
+            Lane::ALL.map(|lane| self.outboxes[lane as usize].next_frame());
+        // From the most urgent.
+        let waiting = [
+            terminals,
+            main,
+            watch,
+            request.map(|(_, size)| INNER_HEADER + size),
+        ];
+        let late = (0..waiting.len())
+            .rev()
+            .filter(|at| waiting[*at].is_some() && self.passed[*at] >= FRAMES_BEFORE_TURN)
+            .max_by_key(|at| self.passed[*at]);
+        let chosen = late.or_else(|| waiting.iter().position(Option::is_some))?;
+        // Nothing smaller goes instead, or a large frame could wait for ever.
+        if !self.credit_out.fits(waiting[chosen]?) {
             return None;
         }
-        self.streak = self.streak.saturating_add(1);
-        let clear = self.outboxes[lane as usize].take_frame(lane);
-        self.seal(&clear)
+        for (passed, waiting) in self.passed.iter_mut().zip(waiting) {
+            *passed = passed.saturating_add(waiting.is_some().into());
+        }
+        self.passed[chosen] = 0;
+        if let Some(lane) = Lane::ALL.get(chosen) {
+            let clear = self.outboxes[chosen].take_frame(*lane);
+            return self.seal(&clear);
+        }
+        let (stream, size) = request?;
+        self.poll_request(stream, size)
+    }
+
+    /// The request whose turn it is, and the size of its frame. One that does not fit in what is
+    /// left of the window lets others pass, but a new request never passes an older new one: the
+    /// machine counts on their order.
+    fn next_request(&self) -> Option<(u32, usize)> {
+        let window = self.window_out.left() as usize;
+        let mut new_one_waits = false;
+        self.turn.iter().find_map(|stream| {
+            let request = self.requests.get(stream)?;
+            let size = request.body.next_frame()?;
+            let goes = size <= window && (request.known || !new_one_waits);
+            new_one_waits |= !request.known;
+            goes.then_some((*stream, size))
+        })
     }
 
     fn poll_request(&mut self, stream: u32, size: usize) -> Option<Vec<u8>> {
-        if !self.credit_out.fits(INNER_HEADER + size) {
-            return None;
-        }
         self.window_out.spend(size).ok()?;
         let request = self.requests.get_mut(&stream)?;
-        request.known = true;
-        let clear = request.body.take_frame(stream);
-        self.streak = 0;
+        let first = !std::mem::replace(&mut request.known, true);
+        let clear = request.body.take_frame(stream, first);
         self.turn.retain(|other| *other != stream);
         self.turn.push_back(stream);
+        let frame = self.seal(&clear);
         self.settle(stream);
-        self.seal(&clear)
+        frame
     }
 
     fn seal(&mut self, clear: &[u8]) -> Option<Vec<u8>> {
-        let mut frame = data_header(self.number, clear.len() + TAG_BYTES);
+        let length = clear.len() + TAG_BYTES;
+        let mut frame = data_header(self.number, length);
         let sealed = self
             .credit_out
-            .spend(clear.len() + TAG_BYTES)
+            .spend(cost(length))
             .map_err(Fault::from)
             .and_then(|()| {
                 let session = self.state.session().ok_or(Fault::Internal)?;
