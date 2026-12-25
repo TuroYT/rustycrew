@@ -52,7 +52,6 @@ jobs:
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
           - { target: aarch64-apple-darwin, os: macos-latest }
           - { target: x86_64-apple-darwin, os: macos-latest }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -79,13 +78,8 @@ jobs:
           name="rustycrew-$version-$TARGET"
           mkdir "$name" dist
           cp LICENSE NOTICE "$name/"
-          if [[ "$TARGET" == *windows* ]]; then
-            cp "target/$TARGET/release/rustycrew.exe" "$name/"
-            7z a -bso0 "dist/$name.zip" "$name"
-          else
-            cp "target/$TARGET/release/rustycrew" "$name/"
-            tar -czf "dist/$name.tar.gz" "$name"
-          fi
+          cp "target/$TARGET/release/rustycrew" "$name/"
+          tar -czf "dist/$name.tar.gz" "$name"
           ls -l dist
       - uses: actions/upload-artifact@v7
         with:
