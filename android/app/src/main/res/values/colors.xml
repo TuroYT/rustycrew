@@ -9,7 +9,6 @@
     <color name="pressed">#1418181B</color>
     <color name="primary">#1B4ED8</color>
     <color name="primary_foreground">#FFFFFF</color>
-    <color name="icon_background">#12211F</color>
     <!-- The primary colour as text on a card. -->
     <color name="link">#1B4ED8</color>
     <!-- The background of the page in its own two themes, whatever the phone's is. -->

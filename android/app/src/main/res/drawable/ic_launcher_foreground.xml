@@ -1,20 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- assets/icon.svg without its square, moved into the zone that no launcher cuts. -->
+<!-- Written by scripts/icons.py. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="100"
-    android:viewportHeight="100">
+    android:viewportWidth="800"
+    android:viewportHeight="800">
     <group
-        android:translateX="18"
-        android:translateY="16">
+        android:translateX="144"
+        android:translateY="144">
         <path
-            android:fillColor="#9FB0AD"
-            android:pathData="M11,27a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0zM6,51a10.5,10.5 0,0 1,21 0zM42,27a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0zM37,51a10.5,10.5 0,0 1,21 0z" />
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:strokeWidth="6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineJoin="round"
+            android:pathData="M44 140H140A72 72 0 0 1 172 276.5L220 372H150L112 291H106V372H44zM106 192V239H136A23.5 23.5 0 0 0 136 192z" />
         <path
-            android:fillColor="#5CC4BA"
-            android:pathData="M25,22a7,7 0,1 1,14 0a7,7 0,1 1,-14 0zM18.5,52a13.5,13.5 0,0 1,27 0z"
-            android:strokeColor="#12211F"
-            android:strokeWidth="3" />
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:strokeWidth="6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineJoin="round"
+            android:pathData="M400.6 292.2L433.8 317.9L452 332A124 124 0 0 1 423 359L405 343.2A101 101 0 0 1 368.8 355.9L364.7 379.5A124 124 0 0 1 332.6 378.1L330.5 354.2A101 101 0 0 1 295.6 338.4L276.3 352.6A124 124 0 0 1 254.1 329.4L269.1 310.7A101 101 0 0 1 254.8 275.2L231 272.1A124 124 0 0 1 231 239.9L254.8 236.8A101 101 0 0 1 269.1 201.3L254.1 182.6A124 124 0 0 1 276.3 159.4L295.6 173.6A101 101 0 0 1 330.5 157.8L332.6 133.9A124 124 0 0 1 364.7 132.5L368.8 156.1A101 101 0 0 1 405 168.8L423 153A124 124 0 0 1 452 180L433.8 194.1L400.6 219.8A59 59 0 1 0 400.6 292.2z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M364 214Q372.8 247.2 406 256Q372.8 264.8 364 298Q355.2 264.8 322 256Q355.2 247.2 364 214z" />
     </group>
 </vector>
