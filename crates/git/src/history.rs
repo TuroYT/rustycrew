@@ -12,6 +12,19 @@ pub const DEFAULT_PAGE: u32 = 50;
 /// The most branches in a page.
 pub const MAX_PAGE: u32 = 200;
 
+pub(crate) async fn init(path: &Path) -> Result<()> {
+    let chosen = Run::git(path)
+        .args(["config", "--get", "init.defaultBranch"])
+        .maybe_line()
+        .await?;
+    let mut init = Run::git(path).args(["init", "--quiet"]);
+    if chosen.is_none() {
+        init = init.arg("--initial-branch=main");
+    }
+    init.stdout().await?;
+    Ok(())
+}
+
 pub(crate) async fn create(path: &Path) -> Result<Repo> {
     if tokio::fs::symlink_metadata(path).await.is_ok() {
         let empty = tokio::fs::read_dir(path)
@@ -27,16 +40,7 @@ pub(crate) async fn create(path: &Path) -> Result<Repo> {
         }
     }
     tokio::fs::create_dir_all(path).await?;
-
-    let chosen = Run::git(path)
-        .args(["config", "--get", "init.defaultBranch"])
-        .maybe_line()
-        .await?;
-    let mut init = Run::git(path).args(["init", "--quiet"]);
-    if chosen.is_none() {
-        init = init.arg("--initial-branch=main");
-    }
-    init.stdout().await?;
+    init(path).await?;
 
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     tokio::fs::write(path.join("README.md"), format!("# {name}\n")).await?;

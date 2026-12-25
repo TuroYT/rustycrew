@@ -5,8 +5,12 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions, TryLockError},
-    io::{BufRead, BufReader, Read, Write},
+    io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -17,7 +21,9 @@ const DOOR: &str = "instance.json";
 const PATIENCE: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_millis(200);
 const ANSWER: Duration = Duration::from_secs(2);
-const MAX_KNOCK: u64 = 4096;
+const MAX_KNOCK: usize = 4096;
+/// Any program of this machine can connect: none may keep the others out for long.
+const MAX_VISITORS: usize = 32;
 
 /// Where the running window listens. The file is private, and so is the secret in it.
 #[derive(Serialize, Deserialize)]
@@ -41,7 +47,10 @@ pub struct Instance {
 
 impl Instance {
     /// Calls `raise` for each later start, until [`Self::close_door`].
-    pub fn listen(&self, raise: impl Fn(Option<String>) + Send + 'static) -> anyhow::Result<()> {
+    pub fn listen(
+        &self,
+        raise: impl Fn(Option<String>) + Send + Sync + 'static,
+    ) -> anyhow::Result<()> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let door = Door {
             port: listener.local_addr()?.port(),
@@ -49,10 +58,24 @@ impl Instance {
         };
         self.folder.write(DOOR, &door)?;
         thread::spawn(move || {
+            let host = Arc::new((door.secret, raise));
+            let visitors = Arc::new(AtomicUsize::new(0));
             for stream in listener.incoming().flatten() {
-                if let Some(activation) = answer(&stream, &door.secret) {
-                    raise(activation);
+                if visitors.load(Ordering::Acquire) >= MAX_VISITORS {
+                    // The start behind it knocks again soon.
+                    continue;
                 }
+                visitors.fetch_add(1, Ordering::AcqRel);
+                let (host, visitors) = (host.clone(), visitors.clone());
+                thread::spawn(move || {
+                    let (secret, raise) = &*host;
+                    let activation = answer(&stream, secret, Instant::now() + ANSWER);
+                    drop(stream);
+                    visitors.fetch_sub(1, Ordering::AcqRel);
+                    if let Some(activation) = activation {
+                        raise(activation);
+                    }
+                });
             }
         });
         Ok(())
@@ -125,18 +148,33 @@ fn knock(door: &Door) -> bool {
 }
 
 /// The activation token of a start that knows the secret, else `None`.
-fn answer(mut stream: &TcpStream, expected: &str) -> Option<Option<String>> {
-    stream.set_read_timeout(Some(ANSWER)).ok()?;
-    let mut line = String::new();
-    BufReader::new(stream.take(MAX_KNOCK))
-        .read_line(&mut line)
-        .ok()?;
-    let knock: Knock = serde_json::from_str(&line).ok()?;
+fn answer(mut stream: &TcpStream, expected: &str, until: Instant) -> Option<Option<String>> {
+    let line = read_line(stream, until)?;
+    let knock: Knock = serde_json::from_slice(&line).ok()?;
     if knock.secret != expected {
         return None;
     }
     stream.write_all(b"ok").ok()?;
     Some(knock.activation)
+}
+
+/// `None` when the line is too long, or not whole in time however slowly it comes.
+fn read_line(mut stream: &TcpStream, until: Instant) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut chunk = [0; 512];
+    while line.len() <= MAX_KNOCK {
+        let left = until.checked_duration_since(Instant::now())?;
+        // Zero would mean no limit.
+        let left = left.max(Duration::from_millis(1));
+        stream.set_read_timeout(Some(left)).ok()?;
+        let read = stream.read(&mut chunk).ok().filter(|read| *read > 0)?;
+        line.extend_from_slice(&chunk[..read]);
+        if let Some(end) = line.iter().position(|byte| *byte == b'\n') {
+            line.truncate(end);
+            return Some(line);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -210,5 +248,40 @@ mod tests {
         assert!(knock(&door));
         raises.recv_timeout(ANSWER).unwrap();
         assert!(raises.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_slow_stranger_keeps_nobody_out_and_is_let_go() {
+        let (_home, folder) = folder();
+        let first = claim(&folder).unwrap().unwrap();
+        first.listen(|_| {}).unwrap();
+        let door: Door = folder.read(DOOR).unwrap();
+        let address = (Ipv4Addr::LOCALHOST, door.port);
+        let mut slow = TcpStream::connect(address).unwrap();
+        let started = Instant::now();
+        slow.write_all(b"{").unwrap();
+        assert!(knock(&door));
+        // One byte well within each wait does not add to the time it has.
+        while slow.write_all(b" ").is_ok() {
+            assert!(started.elapsed() < ANSWER * 3, "still held");
+            thread::sleep(ANSWER / 8);
+        }
+    }
+
+    #[test]
+    fn a_line_has_to_be_whole_and_short() {
+        let read = |sent: &[u8]| {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            client.write_all(sent).unwrap();
+            drop(client);
+            let (stream, _) = listener.accept().unwrap();
+            read_line(&stream, Instant::now() + ANSWER)
+        };
+        assert_eq!(read(b""), None);
+        assert_eq!(read(b"ab"), None);
+        assert_eq!(read(b"\n"), Some(Vec::new()));
+        assert_eq!(read(b"ab\nc"), Some(b"ab".to_vec()));
+        assert_eq!(read(&[b'a'; MAX_KNOCK * 2]), None);
     }
 }

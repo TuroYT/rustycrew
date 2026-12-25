@@ -12,7 +12,7 @@ use super::{
     setup::Progress,
     timeline::Timeline,
     turn::OpenTurn,
-    workspace::{Cleanup, Created, is_missing},
+    workspace::{Cleanup, Created, is_missing, shared_worktree},
     writer::MAX_TITLE_CHARS,
 };
 use crate::{
@@ -661,10 +661,7 @@ impl Actor {
                 // A program that still writes there would bring the folder back.
                 terminals::ended(terminals).await;
             }
-            if let Some(folder) = &cleanup.unused {
-                app.engine.end_leftovers(folder);
-            }
-            let result = cleanup.run().await;
+            let result = cleanup.run(&app).await;
             Done::Deleted { reply, result }
         });
     }
@@ -687,16 +684,12 @@ impl Actor {
             .is_none_or(|project| !is_missing(workspace, project));
         let worktree = (worktree && created && workspace.kind == WorkspaceKind::Worktree)
             .then(|| workspace.path.clone());
-        let neighbour = self.app.engine.neighbour(&self.app, &self.thread).await?;
+        let app = &self.app;
         if worktree.is_some()
-            && let Some(other) = &neighbour
+            && let Some(other) = app.engine.neighbour(app, &self.thread).await?
         {
-            return conflict(format!(
-                "“{}” works in the same worktree. Delete that thread first, or keep the worktree.",
-                other.title
-            ));
+            return shared_worktree(&other);
         }
-        let unused = neighbour.is_none().then(|| workspace.path.clone());
         if self.open.is_some() {
             self.pause_queue();
             self.urgent.clear();
@@ -705,9 +698,8 @@ impl Actor {
         self.retire().await?;
         Ok(self.job.is_none().then(|| Cleanup {
             project,
-            thread: self.id.clone(),
+            thread: self.thread.clone(),
             worktree,
-            unused,
         }))
     }
 

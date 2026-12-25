@@ -346,6 +346,38 @@ async fn pull_requests_are_empty_without_a_remote_and_a_missing_thread_is_told()
 }
 
 #[tokio::test]
+async fn a_device_that_only_watches_reads_the_pull_request_of_the_thread_alone() {
+    let world = World::new().await;
+    let thread = world.thread(PermissionMode::FullAccess, None).await;
+    let ask = async |number| {
+        let detail = PrDetailGet {
+            thread_id: thread.id.clone(),
+            number,
+        };
+        world.call_as(&device(Access::ReadOnly), detail).await
+    };
+    assert_eq!(refused(ask(Some(7)).await), ErrorCode::Forbidden);
+    assert_eq!(ask(None).await.unwrap(), None);
+
+    let pull_request = Some(PullRequest {
+        number: 7,
+        url: String::new(),
+        title: String::new(),
+        state: PrState::Open,
+        checks: CheckState::None,
+        base: "main".into(),
+        head: "x".into(),
+    });
+    let thread = Thread {
+        pull_request,
+        ..thread.clone()
+    };
+    world.app.store.thread_save(&thread).await.unwrap();
+    assert_eq!(ask(Some(7)).await.unwrap(), None);
+    assert_eq!(refused(ask(Some(8)).await), ErrorCode::Forbidden);
+}
+
+#[tokio::test]
 async fn nothing_runs_to_cancel_and_pushes_report_to_everyone() {
     let world = World::new().await;
     let id = world.thread(PermissionMode::FullAccess, None).await.id;

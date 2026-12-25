@@ -5,6 +5,7 @@
 - Git and a stable Rust toolchain. `rustup` reads `rust-toolchain.toml` and installs the
   components and the WebAssembly target.
 - [Trunk](https://trunkrs.dev) for the web client.
+- The packages of the [desktop app](README.md#desktop-app), if you change `crates/desktop`.
 - ShellCheck, if you change `scripts/`.
 - Linux or macOS. Windows is not supported yet: see the README.
 
@@ -26,11 +27,18 @@ Run these before you push. CI runs the same.
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --exclude rustycrew-desktop --all-targets -- -D warnings
 cargo clippy -p rustycrew-web --target wasm32-unknown-unknown --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace --exclude rustycrew-desktop
 sh scripts/test-install.sh
 shellcheck -s sh scripts/*.sh
+```
+
+The desktop app is checked apart, because it needs the WebKit packages of the system:
+
+```sh
+cargo clippy -p rustycrew-desktop --all-targets -- -D warnings
+cargo test -p rustycrew-desktop
 ```
 
 The tests make git commits, so git needs a user name and an email. They start fake agents

@@ -141,7 +141,7 @@ impl Repo {
                     detail.truncated |= told.truncated;
                 }
                 // The comments `gh` gave are still worth showing.
-                Err(error) => tracing::warn!("review threads not read: {error}"),
+                Err(error) => detail.reviews_error = Some(error.to_string()),
             }
             return Ok(Some(detail));
         }
@@ -401,6 +401,7 @@ fn read_detail(json: &[u8]) -> Result<PrDetail> {
             .filter_map(check)
             .collect(),
         comments,
+        reviews_error: None,
         files: extra.changed_files,
         additions: extra.additions,
         deletions: extra.deletions,

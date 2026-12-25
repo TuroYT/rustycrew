@@ -390,6 +390,16 @@
 .request-comments h3 {
   margin-inline-end: auto;
 }
+.request-unread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.request-unread p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .request-comment {
   padding: 0.75rem;
   border: 1px solid var(--border);

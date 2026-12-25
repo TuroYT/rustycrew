@@ -1665,6 +1665,30 @@ async fn threads_without_a_project_have_a_folder_each() {
 }
 
 #[tokio::test]
+async fn threads_without_a_project_leave_a_repository_around_the_data_folder_alone() {
+    let world = World::new().await;
+    let home = &world.app.config.home;
+    git(home, &["init", "-q"]);
+    let project = world.call(ProjectScratch {}).await.unwrap();
+    let thread = world
+        .call(start_in(&project.id, WorkspaceKind::Local))
+        .await
+        .unwrap();
+    let thread = world.settled(&thread.id).await;
+    let folder = Path::new(&thread.workspace.path);
+    let top = git(folder, &["rev-parse", "--show-toplevel"]);
+    assert_eq!(Path::new(&top), folder.canonicalize().unwrap());
+    assert_eq!(git(home, &["for-each-ref"]), "");
+
+    // One that cannot begin leaves nothing behind.
+    let before = fs::read_dir(&project.path).unwrap().count();
+    world.app.engine.shutdown(&world.app).await;
+    let late = world.call(start_in(&project.id, WorkspaceKind::Local));
+    assert_eq!(refused(late.await), ErrorCode::Conflict);
+    assert_eq!(fs::read_dir(&project.path).unwrap().count(), before);
+}
+
+#[tokio::test]
 async fn a_thread_goes_on_in_the_worktree_of_another() {
     let world = World::new().await;
     let create = |workspace| world.call(start_in(&world.project.id, workspace));

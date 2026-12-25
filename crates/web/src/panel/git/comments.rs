@@ -46,7 +46,14 @@ fn all_hidden(total: usize) -> String {
 }
 
 #[component]
-pub fn Comments(comments: Vec<PrComment>) -> impl IntoView {
+pub fn Comments(
+    comments: Vec<PrComment>,
+    /// Why the reviews are not among them.
+    reviews_error: Option<String>,
+    asking: RwSignal<bool>,
+    on_retry: Callback<web_sys::MouseEvent>,
+) -> impl IntoView {
+    let is_whole = reviews_error.is_none();
     let total = comments.len();
     let newest_first = RwSignal::new(storage::get_json(ORDER).unwrap_or(true));
     let filter = RwSignal::new(storage::get_json::<Filter>(FILTER).unwrap_or_default());
@@ -70,7 +77,18 @@ pub fn Comments(comments: Vec<PrComment>) -> impl IntoView {
                     </Button>
                 </Show>
             </header>
-            {(total == 0).then(|| view! { <p class="note">"No comments yet."</p> })}
+            {reviews_error.map(|error| view! {
+                <div class="request-unread" role="alert">
+                    <p class="note note-error">
+                        "Reviews could not be loaded, so some may be missing here. "{error}
+                    </p>
+                    <Button
+                        kind=Kind::Outline size=Size::Xs busy=asking
+                        on:click=move |event| on_retry.run(event)
+                    >"Try again"</Button>
+                </div>
+            })}
+            {(total == 0 && is_whole).then(|| view! { <p class="note">"No comments yet."</p> })}
             <Show when=move || { total > 0 && hidden.get() == total }>
                 <p class="note">{all_hidden(total)}</p>
             </Show>

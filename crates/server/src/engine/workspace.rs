@@ -3,10 +3,10 @@
 use super::{
     Engine, Reply,
     actor::Actor,
-    invalid,
+    conflict, invalid,
     setup::{self, Progress},
 };
-use crate::{Shared, util::internal};
+use crate::{Shared, api::has_repository, util::internal};
 use rustix::process::{Pid, Signal, kill_process_group};
 use rustycrew_git::{Repo, slug};
 use rustycrew_proto::*;
@@ -110,6 +110,14 @@ pub(super) async fn scratch(
         let folder = root.join(numbered(&name, number));
         match std::fs::create_dir(&folder) {
             Ok(()) => {
+                // Else the thread would work on a repository that holds the data folder,
+                // such as a home folder with its settings under git.
+                if has_repository(root)
+                    && let Err(error) = Repo::init(&folder).await
+                {
+                    let _ = std::fs::remove_dir_all(&folder);
+                    return super::git_failed(error);
+                }
                 return Ok(Workspace {
                     kind,
                     path: folder.to_string_lossy().into_owned(),
@@ -125,6 +133,15 @@ pub(super) async fn scratch(
         "Too many folders are called {name} in {}. Remove some and try again.",
         root.display()
     ))
+}
+
+/// Removes the folder of a thread that never began, unless something was written in it.
+pub(super) fn drop_scratch(folder: &Path) {
+    let is_empty = std::fs::read_dir(folder)
+        .is_ok_and(|entries| entries.flatten().all(|entry| entry.file_name() == ".git"));
+    if is_empty {
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }
 
 /// `name`, then `name-2`.
@@ -465,15 +482,27 @@ impl Engine {
 /// Removes what a deleted thread leaves in its repository.
 pub(super) struct Cleanup {
     pub project: Option<Project>,
-    pub thread: ThreadId,
+    pub thread: Thread,
     /// The worktree to remove with its uncommitted changes, as the user asked.
     pub worktree: Option<String>,
-    /// Its folder, when no other thread works there.
-    pub unused: Option<String>,
+}
+
+/// Why a worktree cannot go with its thread.
+pub(super) fn shared_worktree<T>(other: &Thread) -> Reply<T> {
+    conflict(format!(
+        "“{}” works in the same worktree. Delete that thread first, or keep the worktree.",
+        other.title
+    ))
 }
 
 impl Cleanup {
-    pub async fn run(self) -> Reply<()> {
+    pub async fn run(self, app: &Shared) -> Reply<()> {
+        // Asked again: ending the agent and the terminals takes a while.
+        match app.engine.neighbour(app, &self.thread).await? {
+            Some(other) if self.worktree.is_some() => return shared_worktree(&other),
+            Some(_) => {}
+            None => app.engine.end_leftovers(&self.thread.workspace.path),
+        }
         let repo = match &self.project {
             Some(project) => Repo::discover(Path::new(&project.path)).await,
             None => Ok(None),
@@ -495,15 +524,45 @@ impl Cleanup {
         {
             return super::git_failed(error);
         }
-        let dropped = timeout(Duration::from_secs(30), repo.drop_checkpoints(&self.thread)).await;
+        let dropped = timeout(
+            Duration::from_secs(30),
+            repo.drop_checkpoints(&self.thread.id),
+        )
+        .await;
         if !matches!(dropped, Ok(Ok(()))) {
-            tracing::warn!(thread = %self.thread, "could not remove the checkpoints of a deleted thread");
+            tracing::warn!(thread = %self.thread.id, "could not remove the checkpoints of a deleted thread");
         }
         Ok(())
     }
 }
 
 impl Actor {
+    /// Saves a thread that works in this one's worktree. Done here, so that deleting this
+    /// thread with its worktree either sees the other one or comes first.
+    pub(super) async fn share_worktree(&mut self, thread: Thread) -> Reply<Thread> {
+        self.refuse_if_deleting()?;
+        let place = &self.thread.workspace;
+        if place.kind != WorkspaceKind::Worktree || place.branch.is_none() {
+            return invalid("This thread has no worktree of its own to share.");
+        }
+        if !Path::new(&place.path).is_dir() {
+            return invalid(format!(
+                "The worktree {} no longer exists. Choose another workspace.",
+                place.path
+            ));
+        }
+        let thread = Thread {
+            workspace: place.clone(),
+            ..thread
+        };
+        self.app
+            .store
+            .thread_save(&thread)
+            .await
+            .map_err(internal)?;
+        Ok(thread)
+    }
+
     /// Setup commands run code of the branch. An agent that starts a thread chooses the
     /// branch, so without full access they would be a way around the user's approval.
     pub(super) fn may_set_up(&self) -> bool {

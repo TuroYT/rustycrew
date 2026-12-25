@@ -88,6 +88,9 @@ pub struct PrDetail {
     pub labels: Vec<String>,
     pub checks: Vec<PrCheck>,
     pub comments: Vec<PrComment>,
+    /// Why the reviews and their threads are missing from `comments`.
+    #[serde(default)]
+    pub reviews_error: Option<String>,
     pub files: u32,
     pub additions: u32,
     pub deletions: u32,

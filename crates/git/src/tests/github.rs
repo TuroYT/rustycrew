@@ -175,6 +175,7 @@ async fn the_conversation_comes_from_the_api_and_can_do_without_it() {
     let repo = with_gh(&sandbox, &body).await;
     let detail = repo.pull_request_detail(Some(7)).await.unwrap().unwrap();
     assert!(detail.comments[0].bot && detail.comments.len() == 1);
+    assert_eq!(detail.reviews_error, None);
     let log = std::fs::read_to_string(sandbox.outside("log")).unwrap();
     let asked = "api|graphql|--hostname|github.com|-f|owner=a|-f|name=b|-F|number=7|";
     assert!(log.contains(asked), "{log}");
@@ -183,6 +184,7 @@ async fn the_conversation_comes_from_the_api_and_can_do_without_it() {
     let repo = with_gh(&sandbox, &body).await;
     let detail = repo.pull_request_detail(Some(7)).await.unwrap().unwrap();
     assert!(detail.comments.iter().all(|comment| !comment.bot));
+    assert_eq!(detail.reviews_error.as_deref(), Some("HTTP 502"));
 }
 
 #[tokio::test]

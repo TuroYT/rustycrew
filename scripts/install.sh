@@ -166,7 +166,11 @@ main() {
     [ -n "${RUSTYCREW_INSTALL_DIR:-}" ] || [ -n "$home_dir" ] || die "HOME is not set. Set RUSTYCREW_INSTALL_DIR to choose a folder."
 
     work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT INT TERM
+    trap 'rm -rf "$work"' EXIT
+    # A shell goes on after a handler that does not exit.
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     tag="${version:-$(latest_tag)}"
     case "$tag" in

@@ -69,12 +69,6 @@ pub async fn scratch(app: &Shared) -> Reply<Project> {
     let folder = folder
         .canonicalize()
         .map_err(|error| paths::explain(&folder, &error))?;
-    if has_repository(&folder) {
-        return Err(invalid(format!(
-            "{} is inside a git repository, which a thread without a project would change. Give the server a data folder outside of it.",
-            folder.display()
-        )));
-    }
     let path = paths::text(&folder)?;
     let projects = app.store.projects().await.map_err(internal)?;
     let project = match projects.iter().find(|project| project.scratch) {
@@ -119,7 +113,7 @@ fn folder_name(input: &str) -> Reply<&str> {
 }
 
 /// Whether git would find a repository here, without asking it.
-fn has_repository(folder: &Path) -> bool {
+pub(crate) fn has_repository(folder: &Path) -> bool {
     folder
         .ancestors()
         .any(|folder| folder.join(".git").exists())

@@ -234,6 +234,38 @@ async fn a_shared_worktree_outlives_all_threads_but_the_last() {
 }
 
 #[tokio::test]
+async fn nobody_joins_a_worktree_that_is_going() {
+    let world = World::new().await;
+    let id = world.in_worktree("edit").await;
+    let folder = PathBuf::from(world.settled(&id).await.thread.workspace.path);
+    // It ignores the hangup of its terminal, so the end of the thread takes a while.
+    let open = TerminalOpen {
+        project_id: world.project.id.clone(),
+        thread_id: Some(id.clone()),
+        cols: 80,
+        rows: 24,
+        command: Some("sh -c \"trap '' HUP; touch ready; sleep 60\"".into()),
+    };
+    let app = &world.app;
+    app.terminals.open(app, open).await.unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    while !folder.join("ready").exists() {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let config = world.options(FullAccess, None).config;
+    let (deleted, joined) = tokio::join!(world.delete(&id, true), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(folder.exists(), "it is not gone yet");
+        app.engine.create_beside(app, &id, config, None).await
+    });
+    deleted.unwrap();
+    assert!(is_refused(joined, ErrorCode::Conflict));
+    assert!(!folder.exists());
+    assert_eq!(app.store.threads(false).await.unwrap(), []);
+}
+
+#[tokio::test]
 async fn a_working_thread_can_be_deleted() {
     let world = World::new().await;
     let id = world.in_worktree("long").await;

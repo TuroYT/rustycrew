@@ -48,7 +48,9 @@ impl PermissionMode {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Supervised => "Ask before commands and file changes.",
-            Self::AcceptEdits => "Auto-approve edits, ask before other actions.",
+            Self::AcceptEdits => {
+                "Auto-approve edits, and with Claude also file commands such as rm and mv in the folder."
+            }
             Self::Auto => "Supported providers approve routine actions; others still ask.",
             Self::FullAccess => "Allow commands and edits without prompts.",
         }

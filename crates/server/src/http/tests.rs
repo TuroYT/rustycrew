@@ -345,6 +345,18 @@ async fn pairing_gives_a_session_that_logout_ends() {
 }
 
 #[tokio::test]
+async fn a_server_proves_that_it_wrote_its_file() {
+    let server = TestServer::start().await;
+    let challenge = config::new_challenge();
+    let path = format!("GET /api/proof/{challenge}");
+    let answer = server.send(&path, &[], b"").await;
+    let token = server.app.auth.local_token();
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.body, config::proof(token, &challenge).as_bytes());
+    assert_ne!(answer.body, config::proof("dead", &challenge).as_bytes());
+}
+
+#[tokio::test]
 async fn bearer_tokens_work_without_an_origin() {
     let server = TestServer::start().await;
     let code = server.code(Access::Full).await;

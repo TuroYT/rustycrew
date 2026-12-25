@@ -134,6 +134,12 @@ impl Repo {
         }))
     }
 
+    /// Makes a folder a repository of its own, without a commit.
+    pub async fn init(path: &Path) -> Result<()> {
+        let path = path.to_owned();
+        exec::finish(async move { history::init(&path).await }).await
+    }
+
     /// `git init`, a README and a first commit.
     pub async fn create(path: &Path) -> Result<Self> {
         let path = path.to_owned();

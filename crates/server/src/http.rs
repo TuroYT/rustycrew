@@ -10,7 +10,7 @@ use crate::{
     assets::Assets,
     auth::{self, Auth, PairError},
     catalog::Catalog,
-    config::{HomeLock, Running, local_url},
+    config::{self, HomeLock, Running, local_url},
     engine::Engine,
     hub::{ClientId, Hub},
     mcp, scheduler,
@@ -20,7 +20,9 @@ use crate::{
 use anyhow::Context;
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State, rejection::JsonRejection},
+    extract::{
+        ConnectInfo, DefaultBodyLimit, Path, Query, Request, State, rejection::JsonRejection,
+    },
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -170,14 +172,16 @@ impl Server {
                 .context("the web server stopped"),
         };
         let _ = stopping.send(true);
-        if tokio::time::timeout(ENGINE_SHUTDOWN, app.engine.shutdown(&app))
+        let agents_ended = tokio::time::timeout(ENGINE_SHUTDOWN, app.engine.shutdown(&app))
             .await
-            .is_err()
-        {
+            .is_ok();
+        app.terminals.shutdown().await;
+        if agents_ended {
+            Running::remove(&app.config.home);
+        } else {
+            // The file stays, so that the next server looks for them.
             tracing::warn!("some agents did not end in time");
         }
-        app.terminals.shutdown().await;
-        Running::remove(&app.config.home);
         result
     }
 }
@@ -206,6 +210,7 @@ fn router(web: Web) -> Router {
         .route("/healthz", get(async || "ok"))
         .route("/api/pair", post(pair))
         .route("/api/session", get(session))
+        .route("/api/proof/{challenge}", get(proof))
         .route("/api/logout", post(logout))
         .route("/api/call", post(call))
         .route("/api/attachments", post(attachments::upload))
@@ -437,6 +442,11 @@ async fn session(State(web): State<Web>, headers: HeaderMap) -> Result<Response,
         protocol: PROTOCOL_VERSION,
     })
     .into_response())
+}
+
+/// Open to everybody: the token cannot be found from the answer.
+async fn proof(State(web): State<Web>, Path(challenge): Path<String>) -> String {
+    config::proof(web.app.auth.local_token(), &challenge)
 }
 
 async fn logout(State(web): State<Web>, headers: HeaderMap) -> Result<Response, Failure> {

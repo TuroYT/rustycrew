@@ -185,6 +185,14 @@ async fn a_device_that_only_watches_changes_nothing() {
     assert_eq!(world.git(&["status", "--porcelain"]), "");
     assert_eq!(world.git(&["branch", "--format=%(refname:short)"]), "main");
 
+    // Reads are for this thread, not for whatever number a device asks for.
+    let other = PrDetailGet {
+        thread_id: thread.id.clone(),
+        number: Some(999),
+    };
+    let error = watcher.raw_error(other.into_call()).await;
+    assert_eq!(error.code, ErrorCode::Forbidden, "{error:?}");
+
     // It still follows the work of others.
     let id = &thread.id;
     watcher.follow(id).await;

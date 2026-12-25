@@ -424,6 +424,7 @@ pub fn pull_request_detail(now: Millis, pr: PullRequest) -> PrDetail {
             check("release build", CheckStatus::Running, None),
             check("docs", CheckStatus::Skipped, Some(0)),
         ],
+        reviews_error: None,
         comments: vec![
             comment("grace", "Does it keep the bank's own reference?", 30 * MINUTE),
             comment("ada", "Yes, in `Booking::origin`.", 22 * MINUTE),

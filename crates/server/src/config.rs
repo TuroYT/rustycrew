@@ -1,6 +1,7 @@
 //! Where a server keeps its data, how it is reached, and who runs it.
 
-use rustycrew_agents::{Launch, OWNER};
+use crate::util::{random_token, sha256_hex};
+use rustycrew_agents::Launch;
 use rustycrew_proto::AttachmentId;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -68,7 +69,7 @@ impl Config {
 
     /// Lets the next server on this folder find the agent, should this one be killed.
     pub fn mark(&self, launch: &mut Launch) {
-        launch.env.insert(OWNER.into(), self.owner());
+        rustycrew_agents::mark(launch, &self.owner());
     }
 
     pub fn owner(&self) -> String {
@@ -117,9 +118,25 @@ impl Running {
         fs::rename(partial, path)
     }
 
+    /// The last server on this folder did not end by itself, or could not end its agents.
+    pub fn was_left(home: &Path) -> bool {
+        Self::path(home).exists()
+    }
+
     pub fn remove(home: &Path) {
         let _ = fs::remove_file(Self::path(home));
     }
+}
+
+/// What a server answers at `/api/proof/{challenge}`, which shows that it knows `token`
+/// without telling it. Another program may use the port of a server that crashed: ask it
+/// with a [`new_challenge`] before sending it a secret.
+pub fn proof(token: &str, challenge: &str) -> String {
+    sha256_hex(format!("rustycrew proof\n{token}\n{challenge}"))
+}
+
+pub fn new_challenge() -> String {
+    random_token()
 }
 
 /// Held by the one server using a data folder. The system releases it if the process dies.

@@ -198,6 +198,7 @@ fn Detail(
         labels,
         checks,
         comments,
+        reviews_error,
         truncated,
         ..
     } = detail;
@@ -246,7 +247,7 @@ fn Detail(
                     })}
                 </section>
                 <section><h3>"Checks"</h3><Checks checks/></section>
-                <Comments comments/>
+                <Comments comments reviews_error asking on_retry=on_refresh/>
             </article>
     }
 }
@@ -303,6 +304,7 @@ mod tests {
             labels: Vec::new(),
             checks: Vec::new(),
             comments: Vec::new(),
+            reviews_error: None,
             files: 0,
             additions: 0,
             deletions: 0,

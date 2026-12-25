@@ -104,7 +104,7 @@ files git would list, so `.gitignore` is respected.
 RustyCrew runs commands as the user, so access to it is access to the machine.
 
 - Binds to 127.0.0.1 unless asked otherwise.
-- Every route but `/healthz`, `/api/pair` and static files needs a device session.
+- Every route but `/healthz`, `/api/pair`, `/api/proof` and static files needs a device session.
 - Pairing codes work once, expire after 15 minutes and go with the device that made them.
   Wrong codes are rate limited; a valid one always works, since everybody behind a proxy
   shares one address.
@@ -112,8 +112,12 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
   the `Host`, and `Host` must be a loopback name, an IP address or an allowed host
   name (DNS rebinding).
 - Read-only devices follow conversations and the changes of each thread, not of other
-  branches and commits, which are not listed to them either. They cannot change anything, open or see a terminal, read the
-  commands of a project, or browse files, folders and devices.
+  branches, commits and pull requests, which are not listed to them either. They cannot
+  change anything, open or see a terminal, read the commands of a project, or browse files,
+  folders and devices.
+- `/api/proof/{challenge}` is open too. It shows that the server knows the key in
+  `server.json` without telling it. The desktop app asks before it sends its session:
+  another program may have the port of a server that crashed.
 - Agent environment variables are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`
@@ -126,4 +130,5 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 `$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`:
 `rustycrew.sqlite`, `attachments/`, `worktrees/<project>/<branch>/`, `scratch/<name>/`,
 `logs/`. Threads without a project belong to one hidden project whose folder is `scratch/`,
-and each works in a folder of its own there, which is no git repository.
+and each works in a folder of its own there. It is no git repository, unless the data folder
+is inside one: then it is its own, so that the thread leaves the one around it alone.

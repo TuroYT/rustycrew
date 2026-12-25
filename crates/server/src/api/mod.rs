@@ -27,6 +27,7 @@ mod tests;
 #[cfg(test)]
 mod workspace_tests;
 
+pub(crate) use projects::has_repository;
 pub use watch::watch_pull_requests;
 pub(crate) use workspace::is_pending;
 
@@ -162,7 +163,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::PrDraft(call) => done(gitwork::draft_pull_request(app, call).await),
         Call::PrCreate(call) => done(gitwork::create_pull_request(app, call).await),
         Call::PrRefresh(call) => done(gitwork::refresh_pull_request(app, call).await),
-        Call::PrDetailGet(call) => done(git::pull_request_detail(app, call).await),
+        Call::PrDetailGet(call) => done(git::pull_request_detail(app, device.access, call).await),
         Call::PrSearch(call) => done(git::pull_request_search(app, call).await),
         Call::GitCancel(call) => done(gitwork::cancel(app, call).await),
 

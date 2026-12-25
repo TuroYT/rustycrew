@@ -24,6 +24,7 @@ mod tests;
 
 use crate::{
     Shared,
+    config::Running,
     hub::ClientId,
     util::{internal, new_id, now},
 };
@@ -140,6 +141,14 @@ pub struct NewThread {
     pub message: Option<MessageInput>,
 }
 
+/// A thread that is not saved yet.
+struct Draft {
+    thread: Thread,
+    message: Option<QueuedMessage>,
+    /// Its folder was made for it.
+    own_folder: bool,
+}
+
 impl Default for Engine {
     fn default() -> Self {
         Self::new()
@@ -176,9 +185,12 @@ impl Engine {
     /// Recovers from the previous run, then starts housekeeping (idle sessions, auto-settle, uploads).
     pub async fn start(app: &Shared) -> anyhow::Result<()> {
         // Before any thread goes on: two agents must not write the same conversation.
-        let orphans = rustycrew_agents::end_orphans(&app.config.owner());
-        if orphans > 0 {
-            tracing::info!("ended {orphans} processes left by a server that was killed");
+        // A server that stopped by itself ended its own.
+        if Running::was_left(&app.config.home) {
+            let orphans = rustycrew_agents::end_orphans(&app.config.owner());
+            if orphans > 0 {
+                tracing::info!("ended {orphans} processes left by a server that was killed");
+            }
         }
         let recovery = app.store.recover(now()).await?;
         if !recovery.interrupted.is_empty() {
@@ -301,7 +313,12 @@ const NO_THREAD: &str = "This thread no longer exists.";
 /// Threads.
 impl Engine {
     pub async fn create(&self, app: &Shared, new: NewThread) -> Reply<Thread> {
-        self.begin(app, new, None).await
+        let draft = self.draft(app, new, None).await?;
+        app.store
+            .thread_save(&draft.thread)
+            .await
+            .map_err(internal)?;
+        self.begin(app, draft).await
     }
 
     /// Starts a thread in the worktree that `other` works in.
@@ -312,33 +329,28 @@ impl Engine {
         config: RunConfig,
         message: Option<MessageInput>,
     ) -> Reply<Thread> {
-        let Some(other) = app.store.thread(other).await.map_err(internal)? else {
+        let Some(known) = app.store.thread(other).await.map_err(internal)? else {
             return not_found(NO_THREAD);
         };
-        let place = other.workspace;
-        if place.kind != WorkspaceKind::Worktree || place.branch.is_none() {
-            return invalid("This thread has no worktree of its own to share.");
-        }
-        if !Path::new(&place.path).is_dir() {
-            return invalid(format!(
-                "The worktree {} no longer exists. Choose another workspace.",
-                place.path
-            ));
-        }
         let new = NewThread {
-            project_id: other.project_id,
+            project_id: known.project_id,
             config,
-            workspace: place.kind,
+            workspace: known.workspace.kind,
             base_branch: None,
             title: None,
             origin: None,
             message,
         };
-        self.begin(app, new, Some(place)).await
+        let mut draft = self.draft(app, new, Some(known.workspace)).await?;
+        let thread = draft.thread;
+        draft.thread = self
+            .ask(app, other, |actor| Box::pin(actor.share_worktree(thread)))
+            .await?;
+        self.begin(app, draft).await
     }
 
     /// `place` is where another thread already works, else it is planned.
-    async fn begin(&self, app: &Shared, new: NewThread, place: Option<Workspace>) -> Reply<Thread> {
+    async fn draft(&self, app: &Shared, new: NewThread, place: Option<Workspace>) -> Reply<Draft> {
         let project = app.store.project(&new.project_id).await.map_err(internal)?;
         let Some(project) = project else {
             return not_found("This project no longer exists.");
@@ -356,6 +368,7 @@ impl Engine {
             None => None,
         };
         let id = new_id("thr").into();
+        let own_folder = project.scratch && new.origin.is_none();
         let workspace = match place {
             Some(place) => place,
             None if project.scratch => {
@@ -366,13 +379,25 @@ impl Engine {
             }
             None => workspace::plan(&project, new.workspace, new.base_branch).await?,
         };
-        let is_scratch = project.scratch && new.origin.is_none();
         let mut thread = Thread::new(id, project.id, title, config, workspace, now());
         if new.origin.is_none() {
             thread.last_user_message_at = message.as_ref().map(|message| message.created_at);
         }
         thread.origin = new.origin;
-        app.store.thread_save(&thread).await.map_err(internal)?;
+        Ok(Draft {
+            thread,
+            message,
+            own_folder,
+        })
+    }
+
+    /// Sends the first message of a thread that was just saved, which goes if that fails.
+    async fn begin(&self, app: &Shared, draft: Draft) -> Reply<Thread> {
+        let Draft {
+            thread,
+            message,
+            own_folder,
+        } = draft;
         let Some(message) = message else {
             app.hub.shell(ShellChange::Thread {
                 thread: thread.clone(),
@@ -391,9 +416,8 @@ impl Engine {
         if sent.is_err() {
             let _ = app.store.thread_delete(&thread.id).await;
             self.remove(&thread.id);
-            if is_scratch {
-                // Made for this thread. It stays if the agent already wrote in it.
-                let _ = std::fs::remove_dir(&thread.workspace.path);
+            if own_folder {
+                workspace::drop_scratch(Path::new(&thread.workspace.path));
             }
             app.hub.shell(ShellChange::ThreadRemoved { id: thread.id });
         }

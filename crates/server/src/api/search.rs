@@ -64,8 +64,20 @@ pub async fn resolve(app: &Shared, call: FilesResolve) -> Reply<Vec<Option<Strin
         )));
     }
     let root = workspace::locate(app, &call.thread_id).await?.root;
-    let names = names_of(&root).await?;
-    tokio::task::spawn_blocking(move || find(&root, &names, call.paths))
+    let asked = Instant::now();
+    let (names, at) = listed(&root, asked.checked_sub(CACHE_FOR)).await?;
+    let found = look_up(&root, names, &call.paths).await?;
+    if at >= asked || found.iter().all(Option::is_some) {
+        return Ok(found);
+    }
+    // The agent names the files it just made, which a list of a moment ago does not have.
+    let (names, _) = listed(&root, Some(asked)).await?;
+    look_up(&root, names, &call.paths).await
+}
+
+async fn look_up(root: &Path, names: Names, paths: &[String]) -> Reply<Vec<Option<String>>> {
+    let (root, paths) = (root.to_owned(), paths.to_vec());
+    tokio::task::spawn_blocking(move || find(&root, &names, paths))
         .await
         .map_err(internal)
 }
@@ -132,15 +144,23 @@ pub(super) async fn search_root(
 }
 
 pub(super) async fn names_of(root: &Path) -> Reply<Names> {
+    let oldest = Instant::now().checked_sub(CACHE_FOR);
+    listed(root, oldest).await.map(|(names, _)| names)
+}
+
+/// The files of a folder and when they were read. `None` as the `oldest` accepts any list.
+async fn listed(root: &Path, oldest: Option<Instant>) -> Reply<(Names, Instant)> {
     let slot = slot(root);
     let mut cached = slot.lock().await;
-    if cached.at.is_some_and(|at| at.elapsed() < CACHE_FOR) {
-        return Ok(cached.names.clone());
+    if let Some(at) = cached.at.filter(|at| Some(*at) >= oldest) {
+        return Ok((cached.names.clone(), at));
     }
+    // Before the walk: it may already have passed a file made meanwhile.
+    let at = Instant::now();
     let names = Arc::new(list_files(root).await?);
-    cached.at = Some(Instant::now());
+    cached.at = Some(at);
     cached.names = names.clone();
-    Ok(names)
+    Ok((names, at))
 }
 
 /// One lock per folder, so that parallel searches share a single walk.
@@ -418,5 +438,9 @@ mod tests {
         let slot = slot(&root);
         slot.lock().await.at = Some(Instant::now() - CACHE_FOR - Duration::from_millis(1));
         assert_eq!(names_of(&root).await.unwrap().len(), 2);
+        // A list from before the question does not do for a name that is not in it.
+        fs::write(root.join("third.txt"), "x").unwrap();
+        let asked = Some(Instant::now());
+        assert_eq!(listed(&root, asked).await.unwrap().0.len(), 3);
     }
 }

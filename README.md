@@ -62,6 +62,25 @@ service on Linux or a launchd agent on macOS. Add `--dry-run` to see what it wou
 and run. `rustycrew service status` and `rustycrew service uninstall` do what they say.
 Without lingering, systemd stops user services when you log out: see `loginctl enable-linger`.
 
+## Desktop app
+
+`rustycrew-desktop` shows the same client in a window of its own. It uses the server that
+already runs on your data folder, or else starts one that ends with the window. It is not
+in the releases yet, so build it, after the web client as above:
+
+```sh
+cargo run --release -p rustycrew-desktop
+```
+
+macOS needs nothing more. Linux needs the development files of GTK 3, WebKitGTK 4.1 and D-Bus:
+
+- Debian and Ubuntu: `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev`
+- Fedora: `sudo dnf install gtk3-devel webkit2gtk4.1-devel dbus-devel`
+- Arch: `sudo pacman -S --needed gtk3 webkit2gtk-4.1 dbus`
+
+On Linux, `rustycrew-desktop --add-to-menu` puts it in your applications menu and
+`--remove-from-menu` takes it out again.
+
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the crates, the engine and the security rules

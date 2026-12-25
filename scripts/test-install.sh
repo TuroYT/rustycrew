@@ -11,7 +11,9 @@ cleanup() {
     [ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
     rm -rf "$root"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 failures=0
 pass() { printf 'ok   %s\n' "$1"; }
@@ -151,6 +153,50 @@ printf '#!/bin/sh\necho "rustycrew 0.0.1"\n' >"$dest/rustycrew"
 chmod 755 "$dest/rustycrew"
 run
 expect "updates an older version" 0 "Installed RustyCrew v1.2.3"
+
+# Stopped in the middle of a download: no message about the network, nothing left.
+fresh
+rm "$tools/curl"
+printf '#!/bin/sh\n: >"%s/started"\nsleep 2\nexit 1\n' "$root" >"$tools/curl"
+chmod 755 "$tools/curl"
+ln -sf "$(command -v sleep)" "$tools/sleep"
+mkdir "$root/tmp"
+for signal in INT TERM; do
+    rm -f "$root/started"
+    # A terminal signals the whole group. A job in the background of a script has none of
+    # its own and ignores INT, which python undoes.
+    python3 -c '
+import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.setpgid(0, 0)
+path, home, tmp, *command = sys.argv[1:]
+os.execve(command[0], command, dict(PATH=path, HOME=home, TMPDIR=tmp))
+' "$tools" "$root/home" "$root/tmp" "$tools/sh" "$install_sh" >"$root/out" 2>&1 &
+    installer=$!
+    while [ ! -e "$root/started" ] && kill -0 "$installer" 2>/dev/null; do sleep 0.05; done
+    kill -s "$signal" -- "-$installer" 2>/dev/null || true
+    status=0
+    wait "$installer" || status=$?
+    if [ "$status" -gt 128 ] && [ ! -s "$root/out" ] && [ -z "$(ls "$root/tmp")" ]; then
+        pass "stopped by $signal"
+    else
+        fail "stopped by $signal (status $status)"
+        sed 's/^/     /' "$root/out"
+    fi
+done
+rm "$tools/curl" "$tools/sleep"
+with_tool curl || true
+
+# The tag of a release has to be the version of the programs.
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$here/../Cargo.toml" | head -n 1)
+if sh "$here/check-tag.sh" "v$version" >/dev/null; then pass "the right tag"; else fail "the right tag"; fi
+for wrong in "$version" "v$version-rc.1" "v99.0.0"; do
+    if sh "$here/check-tag.sh" "$wrong" >/dev/null 2>&1; then
+        fail "the tag $wrong is accepted"
+    else
+        pass "the tag $wrong is refused"
+    fi
+done
 
 # Other systems, through a fake uname.
 fake_uname() {

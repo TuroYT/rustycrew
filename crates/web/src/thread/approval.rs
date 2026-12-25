@@ -91,7 +91,8 @@ impl Reply {
         self.act(async move || net.call(call).await);
     }
 
-    /// Changes the permissions of the thread, where everybody sees it, then allows this edit.
+    /// Allows this edit, then changes the permissions of the thread, where everybody sees it.
+    /// Not before: the edit may be refused elsewhere meanwhile.
     fn accept_edits(self) {
         let Some(thread) = self.chat.thread.get_untracked() else {
             return;
@@ -111,8 +112,8 @@ impl Reply {
         let scope = AllowScope::Once;
         let call = self.answer(RequestAnswer::Allow { scope });
         self.act(async move || {
-            net.call(update).await?;
-            net.call(call).await
+            net.call(call).await?;
+            net.call(update).await.map(|_| ())
         });
     }
 
@@ -220,7 +221,11 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
         if accepts_edits.get_untracked() {
             entries.push(
                 MenuEntry::item("Accept edits for this thread", move || reply.accept_edits())
-                    .tip("Changes the permissions of this thread to “Auto-accept edits”.")
+                    .tip(format!(
+                        "Changes the permissions of this thread to “{}”. {}",
+                        PermissionMode::AcceptEdits.label(),
+                        PermissionMode::AcceptEdits.hint(),
+                    ))
                     .shortcut((!can_allow_session).then(|| "2".to_owned()))
                     .into(),
             );

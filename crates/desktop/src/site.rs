@@ -10,7 +10,7 @@ use rustycrew_proto::{
     Access, Outcome, PRODUCT, PairRequest, PairResponse, Pairing,
     rpc::{Call, PairingCreate, Rpc},
 };
-use rustycrew_server::config::Running;
+use rustycrew_server::config::{Running, new_challenge, proof};
 use serde::{Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use ureq::Agent;
@@ -49,9 +49,9 @@ pub fn attach(folder: &Folder) -> anyhow::Result<Option<Site>> {
         return Ok(None);
     };
     let agent = agent();
-    // A server that crashed leaves its file behind, and something else may use its port now.
-    // The key in the file dies with the server, so asking with it gives nothing away.
-    if !signed_in(&agent, &running.url, &running.token) {
+    // A server that crashed leaves its file behind, and another program may use its port
+    // now, which must get neither our session nor the window.
+    if !is_ours(&agent, &running) {
         return Ok(None);
     }
     let url = running.url.clone();
@@ -72,9 +72,20 @@ fn agent() -> Agent {
         .http_status_as_error(false)
         // This machine, whatever proxy the environment names.
         .proxy(None)
+        .max_redirects(0)
         .timeout_global(Some(ANSWER))
         .build()
         .into()
+}
+
+/// Whether the server that wrote the file is the one that answers. Tells it nothing.
+fn is_ours(agent: &Agent, running: &Running) -> bool {
+    let challenge = new_challenge();
+    let answer = agent
+        .get(format!("{}/api/proof/{challenge}", running.url))
+        .call()
+        .and_then(|mut answer| answer.body_mut().read_to_string());
+    answer.is_ok_and(|answer| answer == proof(&running.token, &challenge))
 }
 
 fn signed_in(agent: &Agent, url: &str, token: &str) -> bool {
@@ -126,6 +137,11 @@ fn post<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
 
     #[test]
     fn the_cookie_is_the_one_the_server_reads() {
@@ -162,5 +178,37 @@ mod tests {
         };
         left_behind.write(home.path()).unwrap();
         assert!(attach(&folder).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_stranger_on_the_port_of_a_crashed_server_learns_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = Folder::create(home.path()).unwrap();
+        folder.write(SESSION, &"lasting-session").unwrap();
+        let stranger = TcpListener::bind("127.0.0.1:0").unwrap();
+        let left_behind = Running {
+            url: format!("http://{}", stranger.local_addr().unwrap()),
+            pid: 1,
+            token: "dead-key".into(),
+        };
+        left_behind.write(home.path()).unwrap();
+        let heard = thread::spawn(move || {
+            let (mut stream, _) = stranger.accept().unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let answer = b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{}";
+            stream.write_all(answer).unwrap();
+            stranger.set_nonblocking(true).unwrap();
+            (String::from_utf8(request).unwrap(), stranger)
+        });
+        assert!(attach(&folder).unwrap().is_none());
+        let (request, stranger) = heard.join().unwrap();
+        assert!(request.starts_with("GET /api/proof/"), "{request}");
+        assert!(!request.contains("lasting-session") && !request.contains("dead-key"));
+        assert!(stranger.accept().is_err(), "it was asked once");
     }
 }

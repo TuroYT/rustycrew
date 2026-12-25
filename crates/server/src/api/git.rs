@@ -10,6 +10,8 @@ use rustycrew_proto::{rpc::*, *};
 
 /// Longest history a client can ask for.
 const MAX_COMMITS: u32 = 500;
+const OTHERS_CHANGES: &str =
+    "This device can only watch, so it sees the changes of this thread and no others.";
 
 pub async fn status(app: &Shared, call: GitStatusGet) -> Reply<GitStatus> {
     let located = workspace::locate(app, &call.thread_id).await?;
@@ -56,10 +58,7 @@ async fn refuse_beyond_thread(
     if allowed {
         return Ok(());
     }
-    Err(RpcError::new(
-        ErrorCode::Forbidden,
-        "This device can only watch, so it sees the changes of this thread and no others.",
-    ))
+    Err(RpcError::new(ErrorCode::Forbidden, OTHERS_CHANGES))
 }
 
 /// What a scope of the diff panel means for git.
@@ -171,8 +170,17 @@ pub async fn file_lines(app: &Shared, call: GitFileLines) -> Reply<FileLines> {
         .map_err(git_error)
 }
 
-pub async fn pull_request_detail(app: &Shared, call: PrDetailGet) -> Reply<Option<PrDetail>> {
+/// A device that only watches reads the pull request of the thread, not any other.
+pub async fn pull_request_detail(
+    app: &Shared,
+    access: Access,
+    call: PrDetailGet,
+) -> Reply<Option<PrDetail>> {
     let located = workspace::locate(app, &call.thread_id).await?;
+    let own = located.thread.pull_request.as_ref().map(|pr| pr.number);
+    if access == Access::ReadOnly && call.number.is_some() && call.number != own {
+        return Err(RpcError::new(ErrorCode::Forbidden, OTHERS_CHANGES));
+    }
     if located.pending_worktree() {
         return Ok(None);
     }
