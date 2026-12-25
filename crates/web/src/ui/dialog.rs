@@ -128,6 +128,7 @@ pub fn Modal(
     class: &'static str,
     children: Children,
 ) -> impl IntoView {
+    crate::phone::layer();
     let node = NodeRef::<html::Dialog>::new();
     let before = StoredValue::new_local(focused());
     Effect::new(move || {

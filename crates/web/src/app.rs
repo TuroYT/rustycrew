@@ -54,6 +54,14 @@ pub fn use_app() -> App {
 }
 
 impl App {
+    /// Where the machine is, such as `http://desk:4577`. Tracked.
+    pub fn address(&self) -> String {
+        match crate::phone::get() {
+            Some(phone) => phone.address.get(),
+            None => location().origin().unwrap_or_default(),
+        }
+    }
+
     /// Sends a call and shows its error, if any, as a toast.
     pub fn run<R: Rpc>(&self, call: R) {
         self.run_then(call, |_| {});
@@ -167,7 +175,10 @@ fn assemble(net: Net) -> App {
 
 /// Builds the app and starts the connection, or the demo.
 fn boot() -> App {
-    let (net, woken) = Net::new(net::Direct);
+    let (net, woken) = match crate::phone::start() {
+        Some(link) => Net::new(link),
+        None => Net::new(net::Direct),
+    };
     let app = assemble(net);
     app.router.intercept_links();
     app.commands.listen(move || app.key_context());

@@ -2,6 +2,7 @@
 
 use crate::app::use_app;
 use crate::net::Connection;
+use crate::phone::Phone;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
 use rustycrew_proto::{Millis, PRODUCT, Side};
@@ -104,6 +105,14 @@ pub fn Standalone(#[prop(into)] title: Signal<String>, children: Children) -> im
     }
 }
 
+/// In the app, the way out of a machine that cannot be used.
+#[component]
+pub fn MachinesButton(phone: Phone) -> impl IntoView {
+    view! {
+        <Button kind=Kind::Outline size=Size::Sm on:click=move |_| phone.show_machines()>"Machines"</Button>
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Connecting,
@@ -127,6 +136,7 @@ pub fn Splash() -> impl IntoView {
         _ => Page::Down,
     });
     let next = move || trouble.get().and_then(|(_, next)| next);
+    let phone = crate::phone::get();
 
     move || {
         match state.get() {
@@ -135,6 +145,26 @@ pub fn Splash() -> impl IntoView {
             <main class="standalone" role="status">
                 <span class="standalone-wait"><Spinner/>"Connecting to the server"</span>
             </main>
+        }
+        .into_any(),
+        Page::Down if let Some(phone) = phone => view! {
+            <Standalone title=Signal::derive(move || format!("{} is not connected", phone.machine()))>
+                <p class="muted" role="status">{move || app.net.problem.get()}</p>
+                <div class="standalone-actions">
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Retry now"</Button>
+                    <MachinesButton phone/>
+                    <span class="muted tabular">{next}</span>
+                </div>
+            </Standalone>
+        }
+        .into_any(),
+        Page::Mismatch(Side::Client) if let Some(phone) = phone => view! {
+            <Standalone title="This app is too old">
+                <p class="muted">
+                    {PRODUCT}" on "{move || phone.machine()}" is newer than this app. Update the app, then open it again."
+                </p>
+                <div class="standalone-actions"><MachinesButton phone/></div>
+            </Standalone>
         }
         .into_any(),
         Page::Down => view! {
@@ -153,6 +183,7 @@ pub fn Splash() -> impl IntoView {
                 <p class="muted">"This page is newer than the server. Update "{PRODUCT}" on the server's machine, then try again."</p>
                 <div class="standalone-actions">
                     <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Try again"</Button>
+                    {phone.map(|phone| view! { <MachinesButton phone/> })}
                 </div>
             </Standalone>
         }

@@ -2,11 +2,11 @@
 
 .composer {
   position: relative;
-  padding-block: 0.375rem calc(1rem + env(safe-area-inset-bottom));
+  padding-block: 0.375rem calc(1rem + var(--safe-bottom));
 }
 @media (min-width: 640px) {
   .composer {
-    padding-block: 0.5rem calc(1.25rem + env(safe-area-inset-bottom));
+    padding-block: 0.5rem calc(1.25rem + var(--safe-bottom));
   }
 }
 /* On its way from the start screen to the foot of the thread. */

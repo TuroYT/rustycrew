@@ -210,6 +210,7 @@ pub fn StashMenu(
         || super::focus_first(".stash-row > button"),
         std::time::Duration::ZERO,
     );
+    crate::phone::layer();
     let outside = window_event_listener(leptos::ev::pointerdown, move |event| {
         use wasm_bindgen::JsCast;
         let inside = event

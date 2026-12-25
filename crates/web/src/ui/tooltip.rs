@@ -7,6 +7,7 @@
 //! ```
 
 use super::float::{Align, Anchor, Side, place, viewport};
+use crate::composer::input::touch;
 use leptos::html;
 use leptos::prelude::*;
 use std::time::Duration;
@@ -139,7 +140,8 @@ pub fn TooltipHost() -> impl IntoView {
     window_event_listener(leptos::ev::focusin, move |event| {
         // Only when the browser itself would show a focus ring, so not after a click.
         let visible = tipped(&event).is_some_and(|e| e.matches(":focus-visible").unwrap_or(false));
-        if visible {
+        // On a phone, going back out of a menu gives a button its focus and its ring.
+        if visible && !touch() {
             arrive(&event);
         }
     });

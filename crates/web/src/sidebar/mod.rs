@@ -82,10 +82,15 @@ pub fn Sidebar() -> impl IntoView {
     view! {
         <div class="sidebar" class:selecting=move || app.sidebar.selected.with(|s| !s.is_empty())>
             <header class="sidebar-top">
-                <a class="brand" href=move || app.router.href(Route::New { project: None })>
-                    <img src="/icon.svg" alt="" width="16" height="16"/>
-                    <span>{PRODUCT}</span>
-                </a>
+                {match crate::phone::get() {
+                    Some(phone) => view! { <crate::phone::Switcher phone/> }.into_any(),
+                    None => view! {
+                        <a class="brand" href=move || app.router.href(Route::New { project: None })>
+                            <img src="/icon.svg" alt="" width="16" height="16"/>
+                            <span>{PRODUCT}</span>
+                        </a>
+                    }.into_any(),
+                }}
             </header>
             <div class="sidebar-tools">
                 <SearchField search/>

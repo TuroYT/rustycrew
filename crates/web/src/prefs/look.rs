@@ -108,6 +108,9 @@ impl Look {
             };
         }
         follow_theme_color(&root);
+        if let Some(phone) = crate::phone::get() {
+            phone.look(self.dark);
+        }
     }
 }
 

@@ -50,6 +50,7 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 | `clock.rs` | `Ago`, `Timestamp`, `Elapsed`, durations and dates |
 | `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, lost connection, pairing |
 | `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
+| `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), back, safe areas, saving files |
 | `demo/` | The made-up server |
 
 ## From one area to another
@@ -89,6 +90,8 @@ let app = use_app();
 
 Call it in the body of a component, not in an event handler, where it panics. `App` is
 `Copy`: move it into as many closures as needed.
+
+The address of the machine is `app.address()`. The page's own origin is another one in the Android app.
 
 ## Call the server
 
@@ -214,6 +217,9 @@ It keeps the focus inside, gives it back on closing, and closes on Escape or on 
 outside. To open one from anywhere, add a variant to `ui::Overlay` and a line in
 `ui::Hosts`, then call `app.ui.show(Overlay::…)`.
 
+Whatever has `data-layer` and does not come from `ui/` calls `crate::phone::layer()` when it is
+mounted. Android's back gesture then closes it, with an Escape, before anything behind it.
+
 ```rust
 app.ui.ask(
     Question::new("Delete this thread?", "Its messages are deleted too."),
@@ -319,6 +325,9 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
 - Nothing animates on load. `base.css` removes motion when the system asks for it. Panels
   take `--panel-duration`, 0 unless the user chose otherwise.
 - Widths that matter are 980, 767 and 639px.
+- What touches an edge of the screen adds `--safe-top`, `-right`, `-bottom` or `-left`: the notch, the
+  bars and the buttons of a phone.
+- `:root[data-app]` is the Android app. Nothing is see-through there.
 - Paths, commands and branches get `.mono` or `<code>`. Text written by people or agents
   gets `dir="auto"`. `.truncate`, `.tabular`, `.unseen` are in `base.css`.
 - Inline `style` attributes pass the server's content policy. Inline scripts pass only

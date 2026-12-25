@@ -87,6 +87,8 @@ struct Inner {
 #[derive(Clone, Copy)]
 pub struct Net {
     pub status: RwSignal<Connection>,
+    /// Why the machine was not reached, when the link knows it.
+    pub problem: RwSignal<Option<String>>,
     access: StoredValue<Access>,
     inner: StoredValue<Rc<Inner>, LocalStorage>,
 }
@@ -123,6 +125,7 @@ impl Net {
         let (wake, woken) = mpsc::unbounded();
         let net = Self {
             status: RwSignal::new(Connection::Connecting),
+            problem: RwSignal::new(None),
             access: StoredValue::new(Access::Full),
             inner: StoredValue::new_local(Rc::new(Inner {
                 link: Rc::new(link),
@@ -279,6 +282,11 @@ enum End {
     Lost {
         lived: i64,
     },
+    /// The link says why and when it tries again.
+    Later {
+        wait_ms: u32,
+        problem: String,
+    },
 }
 
 async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
@@ -296,23 +304,36 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
                 woken.next().await;
                 attempt = 0;
             }
+            // A connection that opened and broke, which the link is already repairing.
+            End::Lost { .. } if net.link().returns_by_itself() => {
+                net.hang_up(Connection::Retrying);
+            }
+            End::Later { wait_ms, problem } => {
+                put(&net.problem, Some(problem));
+                pause(net, &mut woken, wait_ms).await;
+            }
             End::Lost { lived } => {
                 attempt = if lived >= HEALTHY_MS { 0 } else { attempt + 1 };
                 let wait = backoff::delay_ms(attempt, js_sys::Math::random());
-                net.hang_up(if window().navigator().on_line() {
-                    Connection::Waiting {
-                        retry_at: now() + wait as Millis,
-                    }
-                } else {
-                    Connection::Offline
-                });
-                select(TimeoutFuture::new(wait as u32), woken.next()).await;
-                net.status.set(Connection::Retrying);
+                pause(net, &mut woken, wait as u32).await;
             }
         }
         // One wake-up is enough for however many arrived.
         while woken.next().now_or_never().flatten().is_some() {}
     }
+}
+
+/// Waits for the next attempt, or for someone who wants it now.
+async fn pause(net: Net, woken: &mut mpsc::UnboundedReceiver<()>, wait_ms: u32) {
+    net.hang_up(if window().navigator().on_line() {
+        Connection::Waiting {
+            retry_at: now() + Millis::from(wait_ms),
+        }
+    } else {
+        Connection::Offline
+    });
+    select(TimeoutFuture::new(wait_ms), woken.next()).await;
+    net.status.set(Connection::Retrying);
 }
 
 async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
@@ -322,6 +343,7 @@ async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
         Err(Refusal::Unpaired) => return End::Unpaired,
         Err(Refusal::Incompatible(old)) => return End::Incompatible(old),
         Err(Refusal::Unreachable) => return End::Lost { lived: 0 },
+        Err(Refusal::Later { wait_ms, problem }) => return End::Later { wait_ms, problem },
     };
     let hello = select(frames.next(), TimeoutFuture::new(HELLO_MS)).await;
     let Either::Left((Some(ServerFrame::Hello(hello)), _)) = hello else {
@@ -344,13 +366,16 @@ pub fn greet(app: App, hello: Hello) {
         .shell
         .server
         .with_untracked(|server| server.as_ref().map(|s| s.version.clone()));
-    if previous.is_some_and(|version| version != hello.server_version) {
+    // The page of the app comes with the app, so loading it again changes nothing.
+    let is_outdated = previous.is_some_and(|version| version != hello.server_version);
+    if is_outdated && crate::phone::get().is_none() {
         app.ui.toasts.updated(&hello.server_version);
     }
     app.net.access.set_value(hello.access);
     app.shell.hello(hello);
     app.git.clear();
     app.net.status.set(Connection::Live);
+    put(&app.net.problem, None);
     app.open.resume();
     app.terminals.resume();
 }

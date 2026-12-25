@@ -559,7 +559,7 @@ pub fn rename(app: App, id: &ThreadId) {
 }
 
 pub fn copy_link(app: App, id: &ThreadId) {
-    let origin = location().origin().unwrap_or_default();
+    let origin = untrack(|| app.address());
     let link = format!("{origin}{}", app.router.href(Route::Thread(id.clone())));
     copy(app, link, "Link");
 }

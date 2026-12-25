@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::net::link::Content;
+use crate::phone::Phone;
 use crate::ui::Toast;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gloo_timers::future::TimeoutFuture;
@@ -94,7 +95,10 @@ pub fn save(app: App, file: Attachment, busy: RwSignal<bool>) {
     spawn_local(async move {
         let content = Content::Attachment(file.id);
         let outcome = match app.net.link().fetch(&content).await {
-            Ok(blob) => offer(&blob, &file.name),
+            Ok(blob) => match crate::phone::get() {
+                Some(phone) => keep(phone, &blob, &file.name).await,
+                None => offer(&blob, &file.name),
+            },
             Err(error) => Err(error),
         };
         // The message may have left the screen.
@@ -104,6 +108,14 @@ pub fn save(app: App, file: Attachment, busy: RwSignal<bool>) {
             app.ui.toasts.show(Toast::error(title).text(error.message));
         }
     });
+}
+
+/// Hands bytes to the app, whose page has no downloads of its own.
+async fn keep(phone: Phone, blob: &Blob, name: &str) -> Result<(), RpcError> {
+    let bytes = JsFuture::from(blob.array_buffer()).await;
+    let bytes = bytes.map_err(|_| crate::net::http::unreadable())?;
+    phone.save(name, &js_sys::Uint8Array::new(&bytes).to_vec());
+    Ok(())
 }
 
 /// Hands bytes to the browser's downloads.

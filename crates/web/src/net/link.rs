@@ -14,6 +14,10 @@ pub type Task<T> = LocalBoxFuture<'static, T>;
 pub trait Link {
     /// Opens the connection. The first frame is a `Hello`, which the caller checks.
     fn connect(&self) -> Task<Result<Channel, Refusal>>;
+    /// Whether a lost connection comes back without waiting before the next [`Self::connect`].
+    fn returns_by_itself(&self) -> bool {
+        false
+    }
     /// Makes this device known to the machine.
     fn pair(&self, code: &str) -> Task<Result<(), RpcError>>;
     /// Makes the machine forget this device.
@@ -43,7 +47,7 @@ pub trait Outbox {
     fn close(&self);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The machine does not know this device, or no longer.
     Unpaired,
@@ -51,6 +55,8 @@ pub enum Refusal {
     Incompatible(Side),
     /// No usable answer. The machine is down, or something else listens there.
     Unreachable,
+    /// Not reached, for a reason the user can read. The link tries again by itself after this.
+    Later { wait_ms: u32, problem: String },
 }
 
 /// A file that the machine serves.

@@ -2,6 +2,7 @@
 
 use crate::app::use_app;
 use crate::ui::{Icon, IconButton, Kind, Size, write_clipboard};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::time::Duration;
@@ -47,12 +48,27 @@ pub fn CopyButton(
 
 /// Saves text as a file on this device. Returns whether the browser let it.
 pub fn download(name: &str, text: &str) -> bool {
-    save(name, text).is_some()
+    match crate::phone::get() {
+        Some(phone) => {
+            phone.save(name, text.as_bytes());
+            true
+        }
+        None => save(name, text).is_some(),
+    }
 }
 
-/// Saves what an address inside the page holds, such as an image.
+/// Saves what a `data:` address holds, such as an image.
 pub fn download_url(name: &str, url: &str) -> bool {
-    follow(name, url).is_some()
+    let Some(phone) = crate::phone::get() else {
+        return follow(name, url).is_some();
+    };
+    let bytes = url
+        .split_once(";base64,")
+        .and_then(|(_, data)| STANDARD.decode(data).ok());
+    if let Some(bytes) = &bytes {
+        phone.save(name, bytes);
+    }
+    bytes.is_some()
 }
 
 fn follow(name: &str, url: &str) -> Option<()> {

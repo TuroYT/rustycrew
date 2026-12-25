@@ -21,6 +21,7 @@ mod pairing;
 mod palette;
 pub mod panel;
 pub mod paths;
+mod phone;
 pub mod prefs;
 mod pull_requests;
 pub mod router;

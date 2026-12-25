@@ -5,6 +5,7 @@
 //! `settings`, `usage`.
 
 mod areas;
+mod back;
 mod details;
 mod drawer;
 mod header;
@@ -160,6 +161,7 @@ pub fn Layout() -> impl IntoView {
     let frame = Frame::start(app);
     provide_context(frame);
     commands(frame);
+    back::follow(frame);
     follow_keyboard();
     // A phone opened on the start page shows the threads, not an empty form.
     let has_threads = app

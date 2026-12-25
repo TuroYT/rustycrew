@@ -1,16 +1,66 @@
 //! The screen of a browser that has no session yet.
 
 use crate::app::use_app;
-use crate::connection::Standalone;
-use crate::router::take_pairing_code;
-use crate::ui::{Button, Kind, Size, TextField};
+use crate::connection::{MachinesButton, Standalone};
+use crate::phone::Phone;
+use crate::router::{encode, take_pairing_code};
+use crate::ui::{Button, Kind, Size, TextField, button_classes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::PRODUCT;
 
-/// Pairs with the code of a `#pair=…` link, or with one typed by hand.
+/// Where the app is published.
+const RELEASES: &str = "https://github.com/TuroYT/rustycrew/releases";
+/// Builds for work on it install next to the released app.
+const PACKAGE: &str = if cfg!(debug_assertions) {
+    "app.rustycrew.debug"
+} else {
+    "app.rustycrew"
+};
+
+/// Opens the app with a code. It names the package, so that no other app receives it.
+fn app_link(address: &str, code: &str) -> String {
+    format!(
+        "intent://pair#address={}&code={}#Intent;scheme=rustycrew;package={PACKAGE};S.browser_fallback_url={};end",
+        encode(address),
+        encode(code),
+        encode(RELEASES),
+    )
+}
+
+/// Whether the Android app could take the code instead of this browser.
+fn may_have_the_app() -> bool {
+    let agent = window().navigator().user_agent().unwrap_or_default();
+    agent.contains("Android")
+}
+
 #[component]
 pub fn Pairing() -> impl IntoView {
+    match crate::phone::get() {
+        Some(phone) => view! { <Revoked phone/> }.into_any(),
+        None => view! { <PairBrowser/> }.into_any(),
+    }
+}
+
+/// In the app, which is paired before it opens a machine.
+#[component]
+fn Revoked(phone: Phone) -> impl IntoView {
+    view! {
+        <Standalone title=Signal::derive(move || format!("This phone is no longer approved on {}", phone.machine()))>
+            <p class="muted">
+                "Someone removed it from the devices there. To use this machine again, run this on it and scan the new code from the list of machines."
+            </p>
+            <pre class="command">"rustycrew pair"</pre>
+            <div class="standalone-actions">
+                <MachinesButton phone/>
+            </div>
+        </Standalone>
+    }
+}
+
+/// Pairs with the code of a `#pair=…` link, or with one typed by hand.
+#[component]
+fn PairBrowser() -> impl IntoView {
     let app = use_app();
     let code = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
@@ -38,8 +88,15 @@ pub fn Pairing() -> impl IntoView {
     };
     if let Some(linked) = take_pairing_code() {
         code.set(linked);
-        submit();
+        // The code works once: on Android the user first says who takes it.
+        if !may_have_the_app() {
+            submit();
+        }
     }
+    let to_app = move || {
+        let address = location().origin().unwrap_or_default();
+        code.with(|code| (!code.trim().is_empty()).then(|| app_link(&address, code.trim())))
+    };
 
     view! {
         <Standalone title=format!("Pair this browser with {PRODUCT}")>
@@ -56,6 +113,9 @@ pub fn Pairing() -> impl IntoView {
                     <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">
                         {move || if busy.get() { "Pairing..." } else { "Continue" }}
                     </Button>
+                    {may_have_the_app().then_some(move || to_app().map(|link| view! {
+                        <a class=button_classes(Kind::Outline, Size::Sm) href=link>"Open in the app"</a>
+                    }))}
                 </div>
             </form>
             <div class="standalone-note">
@@ -63,5 +123,18 @@ pub fn Pairing() -> impl IntoView {
                 <pre class="command">"rustycrew pair"</pre>
             </div>
         </Standalone>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_link_to_the_app_carries_both_and_nothing_can_leave_its_place() {
+        let link = app_link("http://192.168.1.4:4577", "7K2M;end&x#");
+        let start = "intent://pair#address=http%3A%2F%2F192.168.1.4%3A4577&code=7K2M%3Bend%26x%23#Intent;scheme=rustycrew;package=app.rustycrew";
+        assert!(link.starts_with(start), "{link}");
+        assert!(link.ends_with("releases;end"));
     }
 }

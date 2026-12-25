@@ -1,0 +1,319 @@
+//! The Android app around the page: the machine switcher, the edges of the screen, the back
+//! gesture and files. See `docs/ANDROID.md`.
+//!
+//! The app gives the page an object named `rustycrewShell`. Binary messages go to the core and
+//! are those of [`frames`]. Text ones are JSON for the shell, [`ToShell`] and [`ToPage`].
+
+mod frames;
+mod link;
+mod switcher;
+
+pub use link::Native;
+pub use switcher::Switcher;
+
+use frames::State;
+use leptos::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::cell::Cell;
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use web_sys::MessageEvent;
+
+const OBJECT: &str = "rustycrewShell";
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ToShell<'a> {
+    /// Connect, or try again right now.
+    Connect,
+    /// Whether the page has something to close before the screen itself.
+    Back {
+        closes: bool,
+    },
+    /// For the icons of the system's bars.
+    Look {
+        dark: bool,
+    },
+    /// Show the list of machines.
+    Machines,
+    Switch {
+        id: &'a str,
+    },
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ToPage {
+    /// What the system draws over the page, in CSS pixels.
+    Insets {
+        top: f64,
+        right: f64,
+        bottom: f64,
+        left: f64,
+    },
+    Machines {
+        current: String,
+        list: Vec<Machine>,
+    },
+    /// The back gesture, only after [`ToShell::Back`] said that it closes something.
+    Back,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    /// The one that worked last, to tell machines of one name apart.
+    pub address: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Machines {
+    pub current: String,
+    pub list: Vec<Machine>,
+}
+
+/// The app around this page.
+#[derive(Clone, Copy)]
+pub struct Phone {
+    shell: StoredValue<JsValue, LocalStorage>,
+    pub machines: RwSignal<Machines>,
+    /// The address of the machine that answered.
+    pub address: RwSignal<String>,
+    /// How many menus, dialogs and pickers are open.
+    layers: RwSignal<usize>,
+    /// Whether the screen has something to close, and how it does.
+    screen: RwSignal<Option<(Signal<bool>, Callback<()>)>>,
+}
+
+thread_local! {
+    static PHONE: Cell<Option<Phone>> = const { Cell::new(None) };
+}
+
+/// The app around this page, `None` in a browser.
+pub fn get() -> Option<Phone> {
+    PHONE.get()
+}
+
+/// Counts what carries `data-layer`, for the back gesture. Call it where one is mounted.
+pub fn layer() {
+    if let Some(Phone { layers, .. }) = get() {
+        layers.update(|open| *open += 1);
+        on_cleanup(move || {
+            let _ = layers.try_update(|open| *open = open.saturating_sub(1));
+        });
+    }
+}
+
+/// Closes the menu, dialog or picker opened last, as Escape does.
+fn close_layer() {
+    let Ok(layers) = document().query_selector_all("[data-layer]") else {
+        return;
+    };
+    let last = layers.length().checked_sub(1).and_then(|at| layers.get(at));
+    let Some(layer) = last.and_then(|node| node.dyn_into::<web_sys::Element>().ok()) else {
+        return;
+    };
+    if layer.tag_name() == "DIALOG" {
+        let options = web_sys::EventInit::new();
+        options.set_cancelable(true);
+        if let Ok(cancel) = web_sys::Event::new_with_event_init_dict("cancel", &options) {
+            let _ = layer.dispatch_event(&cancel);
+        }
+    } else {
+        press_escape(&layer);
+    }
+}
+
+/// For what closes on the key and has no other way.
+pub fn press_escape(on: &web_sys::EventTarget) {
+    let options = web_sys::KeyboardEventInit::new();
+    options.set_key("Escape");
+    options.set_bubbles(true);
+    options.set_cancelable(true);
+    let key = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &options);
+    if let Ok(key) = key {
+        let _ = on.dispatch_event(&key);
+    }
+}
+
+/// Looks for the app around this page and starts to listen to it.
+pub fn start() -> Option<Native> {
+    let shell = js_sys::Reflect::get(&window(), &OBJECT.into()).ok()?;
+    if !shell.is_object() {
+        return None;
+    }
+    let phone = Phone {
+        shell: StoredValue::new_local(shell.clone()),
+        machines: RwSignal::new(Machines::default()),
+        address: RwSignal::new(String::new()),
+        layers: RwSignal::new(0),
+        screen: RwSignal::new(None),
+    };
+    PHONE.set(Some(phone));
+    if let Some(root) = document().document_element() {
+        let _ = root.set_attribute("data-app", "");
+    }
+    let closes = Memo::new(move |_| phone.closes());
+    Effect::new(move || {
+        let closes = closes.get();
+        phone.tell(&ToShell::Back { closes });
+    });
+    let link = Native::new(
+        move |frame| phone.post_bytes(&frame),
+        move || phone.tell(&ToShell::Connect),
+    );
+    let core = link.clone();
+    let listener = Closure::<dyn Fn(MessageEvent)>::new(move |event: MessageEvent| {
+        let data = event.data();
+        if let Some(text) = data.as_string() {
+            phone.hear(&text);
+        } else {
+            let bytes = js_sys::Uint8Array::new(&data).to_vec();
+            if let Some(State::Open { address, .. }) = core.receive(&bytes) {
+                phone.address.set(address);
+            }
+        }
+    });
+    let listener = listener.into_js_value();
+    js_sys::Reflect::set(&shell, &"onmessage".into(), &listener).ok()?;
+    Some(link)
+}
+
+impl Phone {
+    fn post(&self, message: &JsValue) {
+        self.shell.with_value(|shell| {
+            let post = js_sys::Reflect::get(shell, &"postMessage".into());
+            if let Ok(post) = post.and_then(JsCast::dyn_into::<js_sys::Function>) {
+                let _ = post.call1(shell, message);
+            }
+        });
+    }
+
+    fn post_bytes(&self, bytes: &[u8]) {
+        self.post(&js_sys::Uint8Array::from(bytes).buffer());
+    }
+
+    fn tell(&self, message: &ToShell) {
+        if let Ok(text) = serde_json::to_string(message) {
+            self.post(&text.into());
+        }
+    }
+
+    fn hear(&self, text: &str) {
+        match serde_json::from_str(text) {
+            Ok(ToPage::Insets {
+                top,
+                right,
+                bottom,
+                left,
+            }) => inset([
+                ("--safe-top", top),
+                ("--safe-right", right),
+                ("--safe-bottom", bottom),
+                ("--safe-left", left),
+            ]),
+            Ok(ToPage::Machines { current, list }) => {
+                self.machines.set(Machines { current, list });
+            }
+            Ok(ToPage::Back) => self.back(),
+            // From a newer shell, which does without an answer.
+            Err(error) => leptos::logging::warn!("unknown message of the app: {error}"),
+        }
+    }
+
+    /// The machine on screen, as the user knows it. Tracked.
+    pub fn machine(&self) -> String {
+        self.machines.with(|machines| {
+            let current = machines.list.iter().find(|m| m.id == machines.current);
+            current.map_or_else(|| "The machine".to_owned(), |machine| machine.name.clone())
+        })
+    }
+
+    pub fn show_machines(&self) {
+        self.tell(&ToShell::Machines);
+    }
+
+    fn switch(&self, id: &str) {
+        self.tell(&ToShell::Switch { id });
+    }
+
+    pub fn look(&self, dark: bool) {
+        self.tell(&ToShell::Look { dark });
+    }
+
+    /// Keeps a file among the downloads of the phone. The app says how it went.
+    pub fn save(&self, name: &str, bytes: &[u8]) {
+        self.post_bytes(&frames::save(name, bytes));
+    }
+
+    /// Hands the back gesture to `back` while `closes` holds, for the life of the component.
+    pub fn on_back(self, closes: Signal<bool>, back: Callback<()>) {
+        self.screen.set(Some((closes, back)));
+        on_cleanup(move || {
+            let _ = self.screen.try_set(None);
+        });
+    }
+
+    fn closes(&self) -> bool {
+        self.layers.get() > 0 || self.screen.get().is_some_and(|(closes, _)| closes.get())
+    }
+
+    fn back(&self) {
+        if self.layers.get_untracked() > 0 {
+            close_layer();
+        } else if let Some((_, back)) = self.screen.get_untracked() {
+            back.run(());
+        }
+    }
+}
+
+fn inset(edges: [(&str, f64); 4]) {
+    let root = document().document_element();
+    let Some(root) = root.and_then(|root| root.dyn_into::<web_sys::HtmlElement>().ok()) else {
+        return;
+    };
+    for (name, pixels) in edges {
+        let _ = root.style().set_property(name, &format!("{pixels}px"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_of_the_shell_are_read() {
+        let machines = r#"{"type":"machines","current":"a","list":[{"id":"a","name":"é","address":"http://desk:4577"}]}"#;
+        assert_eq!(
+            serde_json::from_str::<ToPage>(machines).unwrap(),
+            ToPage::Machines {
+                current: "a".into(),
+                list: vec![Machine {
+                    id: "a".into(),
+                    name: "é".into(),
+                    address: "http://desk:4577".into(),
+                }],
+            }
+        );
+        let insets = r#"{"type":"insets","top":24,"right":0,"bottom":16.5,"left":0}"#;
+        assert!(serde_json::from_str::<ToPage>(insets).is_ok());
+        assert_eq!(
+            serde_json::from_str::<ToPage>(r#"{"type":"back"}"#).unwrap(),
+            ToPage::Back
+        );
+    }
+
+    #[test]
+    fn the_shell_reads_these_words() {
+        let json = |message| serde_json::to_string(&message).unwrap();
+        assert_eq!(json(ToShell::Connect), r#"{"type":"connect"}"#);
+        assert_eq!(
+            json(ToShell::Back { closes: true }),
+            r#"{"type":"back","closes":true}"#
+        );
+        assert_eq!(
+            json(ToShell::Switch { id: "a" }),
+            r#"{"type":"switch","id":"a"}"#
+        );
+    }
+}

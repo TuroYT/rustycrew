@@ -273,7 +273,7 @@ fn ThisServer() -> impl IntoView {
                     <p class="note">
                         {move || server.get().map(|server| format!("Version {}", server.version))}
                         " · "
-                        <span class="mono">{window().location().origin().unwrap_or_default()}</span>
+                        <span class="mono">{move || app.address()}</span>
                     </p>
                 </div>
             </div>
@@ -344,8 +344,8 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
     let pairing = RwSignal::new(None::<Pairing>);
     let problem = RwSignal::new(None::<String>);
     let reply = app.net.call(ServerAddresses {});
+    let page = untrack(|| app.address());
     spawn_local(async move {
-        let page = window().location().origin().unwrap_or_default();
         match reply.await {
             Ok(listed) => {
                 let all = address_choices(listed, &page);
