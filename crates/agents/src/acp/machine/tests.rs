@@ -183,7 +183,7 @@ fn the_conversation_opens_in_the_agents_own_order() {
     assert!(
         new["params"]["cwd"]
             .as_str()
-            .is_some_and(|cwd| cwd.starts_with('/'))
+            .is_some_and(|cwd| std::path::Path::new(cwd).is_absolute())
     );
     assert_eq!(new["params"]["mcpServers"], json!([]));
     rig.reply(&new["id"], json!({ "sessionId": "s1" }));

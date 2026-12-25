@@ -24,7 +24,11 @@ async fn discover_knows_what_is_a_working_tree() {
 #[tokio::test]
 async fn odd_folder_names_work() {
     let sandbox = Sandbox::new();
-    let odd = sandbox.outside("-a 'b\"\n");
+    let odd = sandbox.outside(if cfg!(windows) {
+        "-a 'b%& é"
+    } else {
+        "-a 'b\"\n"
+    });
     fs::rename(&sandbox.path, &odd).unwrap();
     let repo = open(&odd).await;
     repo.checkpoint(&thread(), "c").await.unwrap();
@@ -82,6 +86,12 @@ async fn an_unborn_repository_answers_everything() {
     assert!(status.files.is_empty() && !status.has_remote && !status.can_open_pr);
 }
 
+const ODD_TARGET: &str = if cfg!(windows) {
+    "to a 'new' name"
+} else {
+    "to a \"new\"\nname"
+};
+
 #[tokio::test]
 async fn status_reports_each_kind() {
     let sandbox = Sandbox::new();
@@ -90,10 +100,10 @@ async fn status_reports_each_kind() {
     }
     sandbox.commit_all("more");
     sandbox.remove("gone");
-    sandbox.git(["mv", "renamed", "to a \"new\"\nname"]);
+    sandbox.git(["mv", "renamed", ODD_TARGET]);
     sandbox.git(["rm", "-q", "--cached", "staged"]);
     sandbox.remove("retyped");
-    std::os::unix::fs::symlink("/etc", sandbox.path.join("retyped")).unwrap();
+    symlink("elsewhere", sandbox.path.join("retyped")).unwrap();
     sandbox.write("a.txt", "changed\n");
     sandbox.write("-new é", "");
     sandbox.write(".gitignore", "ignored\n");
@@ -117,7 +127,7 @@ async fn status_reports_each_kind() {
             ("gone", Deleted, false),
             ("retyped", Modified, false),
             ("staged", Modified, false),
-            ("to a \"new\"\nname", Renamed, false),
+            (ODD_TARGET, Renamed, false),
         ]
     );
     assert_eq!(status.files[6].old_path.as_deref(), Some("renamed"));

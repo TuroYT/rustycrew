@@ -17,7 +17,7 @@ pub(crate) fn path_of(bytes: &[u8]) -> PathBuf {
     }
     #[cfg(not(unix))]
     {
-        String::from_utf8_lossy(bytes).into_owned().into()
+        String::from_utf8_lossy(bytes).replace('/', "\\").into()
     }
 }
 

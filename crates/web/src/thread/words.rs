@@ -1,5 +1,6 @@
 //! What the lines of the agent's work say: one call, a group of calls, a thought.
 
+use crate::paths::file_name;
 use crate::ui::Icon;
 use rustycrew_proto::*;
 use std::collections::HashSet;
@@ -111,7 +112,7 @@ pub fn program(command: &str) -> Option<&str> {
             let word = words.find(|word| {
                 !word.contains('=') && !matches!(*word, "env" | "sudo" | "time" | "nohup")
             })?;
-            Some(word.rsplit('/').next().unwrap_or(word))
+            Some(file_name(word))
         })
         .find(|word| !DULL.contains(word) && word.starts_with(|c: char| c.is_ascii_alphanumeric()))
 }

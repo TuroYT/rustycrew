@@ -15,6 +15,7 @@ crates/server   http, auth, hub, engine, mcp, scheduler
 crates/cli      the `rustycrew` command
 crates/peer     encrypted channel between a machine and its clients (docs/CONNECT.md)
 crates/fake-agent  scripted agent speaking all three protocols, for tests
+crates/platform  what differs between Unix and Windows, used by all of the above but proto
 ```
 
 `proto` is the contract. Libraries (`store`, `agents`, `git`, `term`) never
@@ -99,6 +100,29 @@ files git would list, so `.gitignore` is respected.
 - Terminals name themselves after the program in front of the shell (`busy` is set),
   else `Terminal 1`, `Terminal 2`, … in opening order for the thread.
 
+## Windows
+
+It runs natively on Windows 10 (1809) and 11. `crates/platform` holds what differs, one
+module per concern, and the only calls to the Windows API made by hand are in its `win32.rs`.
+
+- Every agent, terminal and git command runs in a job object that Windows ends with the
+  server, even when that crashes. So there are no orphans to look for at the next start.
+  The first process is created suspended and put in its job before it can start others.
+- Stopping closes stdin, then sends Ctrl+Break, then ends the job. A git that was ended may
+  leave `index.lock`; ours removes it unless another git may own it.
+- `stop` asks a server to end: SIGTERM on Unix, a named event on Windows. Ctrl+C, closing the
+  console and logging off count too, but Windows gives only five seconds for the last two.
+- Programs are looked for on `PATH`, on the one in the registry, and where installers put
+  them. For the script that npm writes (`claude.cmd`), the program behind it is started.
+- Paths are shown and passed on as `C:\folder`, never `\\?\C:\folder`. The file API refuses
+  device names, `file:stream`, `C:relative` and names with a final dot, compares without
+  capitals, and sees through short names such as `GIT~1`.
+- Junctions count as links. Git takes them for folders, so a checkpoint does not keep one,
+  and a revert that finds one in its way stops and says so.
+- The data folder, the database and `server.json` allow only the user and the system.
+- `service install` writes a task that starts at logon and is tried again every minute,
+  which is how a server that crashed comes back.
+
 ## Security
 
 RustyCrew runs commands as the user, so access to it is access to the machine.
@@ -127,7 +151,8 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 
 ## Data folder
 
-`$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`:
+`$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`
+(on Windows `%LOCALAPPDATA%\rustycrew` instead of the last two):
 `rustycrew.sqlite`, `attachments/`, `worktrees/<project>/<branch>/`, `scratch/<name>/`,
 `logs/`. Threads without a project belong to one hidden project whose folder is `scratch/`,
 and each works in a folder of its own there. It is no git repository, unless the data folder

@@ -3,6 +3,7 @@
 use super::{limits, workspace};
 use crate::{Shared, util::now};
 use rustycrew_agents::AgentEvent;
+use rustycrew_platform::shell::Shell;
 use rustycrew_proto::*;
 use std::path::PathBuf;
 use tokio::sync::mpsc;
@@ -121,7 +122,7 @@ pub(super) async fn run_commands(
     app: &Shared,
     mut progress: Progress,
     commands: Vec<ProjectAction>,
-    shell: String,
+    shell: Shell,
     folder: PathBuf,
 ) -> Progress {
     let single = commands.len() == 1;

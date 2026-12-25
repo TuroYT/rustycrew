@@ -4,6 +4,7 @@ use crate::Compare;
 use crate::exec::blocking;
 use crate::files::{Tree, path_of};
 use crate::{Repo, Result, invalid};
+use rustycrew_platform::path::is_plain_name;
 use rustycrew_proto::FileLines;
 use std::io::Read;
 
@@ -89,7 +90,9 @@ fn check_path(path: &str) -> Result<()> {
     let bad = path.is_empty()
         || path.contains('\0')
         || path.starts_with('/')
-        || path.split('/').any(|part| matches!(part, "" | "." | ".."));
+        || path
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || (cfg!(windows) && !is_plain_name(part)));
     if bad {
         return invalid(format!(
             "`{}` is not a path inside this folder.",

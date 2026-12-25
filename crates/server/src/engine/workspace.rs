@@ -7,8 +7,11 @@ use super::{
     setup::{self, Progress},
 };
 use crate::{Shared, api::has_repository, util::internal};
-use rustix::process::{Pid, Signal, kill_process_group};
 use rustycrew_git::{Repo, slug};
+use rustycrew_platform::{
+    group::{self, Console},
+    shell::Shell,
+};
 use rustycrew_proto::*;
 use std::{
     path::{Path, PathBuf},
@@ -17,7 +20,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::Command,
     sync::mpsc,
     time::{Instant, timeout, timeout_at},
 };
@@ -290,40 +292,39 @@ impl Taken {
 }
 
 /// Kills everything a command started when it is stopped before its end.
-struct Group(Option<Pid>);
+struct Group(Option<group::Group>);
 
 impl Drop for Group {
     fn drop(&mut self) {
-        if let Some(pid) = self.0 {
-            let _ = kill_process_group(pid, Signal::KILL);
+        if let Some(group) = &self.0 {
+            group.kill();
         }
     }
 }
 
-/// Returns the exit code, or what went wrong. `started` gets the process group, which may
-/// outlive the command.
+/// Returns the exit code, or what went wrong. `started` gets the group of the command, which
+/// may outlive it.
 pub(super) async fn run(
     command: &str,
-    shell: &str,
+    shell: &Shell,
     folder: &Path,
     limit: Duration,
     progress: &mut Progress,
-    started: impl FnOnce(Pid),
+    started: impl FnOnce(group::Group),
 ) -> Result<i32, String> {
-    let mut child = Command::new(shell)
-        .args(["-l", "-c", command])
-        .current_dir(folder)
+    let mut run = shell.run(command);
+    run.current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| format!("could not start ({shell}: {error})"))?;
-    let pid = child.id().and_then(|id| i32::try_from(id).ok());
-    let mut group = Group(pid.and_then(Pid::from_raw));
-    if let Some(pid) = group.0 {
-        started(pid);
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    run.env("PATH", rustycrew_platform::program::search_path());
+    let (mut child, group) = group::spawn(&mut run, Console::Own)
+        .map_err(|error| format!("could not start ({}: {error})", shell.program.display()))?;
+    let mut group = Group(Some(group));
+    if let Some(group) = &group.0 {
+        started(group.clone());
     }
     let (pieces, mut output) = mpsc::channel(64);
     if let Some(pipe) = child.stdout.take() {
@@ -362,30 +363,6 @@ pub(super) async fn run(
     ended.code().ok_or_else(|| "was killed".to_owned())
 }
 
-/// Kills what is left of a setup command. Its number may belong to somebody else by now, so
-/// one of its processes has to be at work in `folder`.
-fn end_group(group: Pid, folder: &Path) {
-    let Ok(processes) = std::fs::read_dir("/proc") else {
-        return;
-    };
-    let ours = processes.flatten().any(|process| {
-        let process = process.path();
-        group_of(&process) == Some(group.as_raw_nonzero().get())
-            && std::fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd.starts_with(folder))
-    });
-    if ours {
-        let _ = kill_process_group(group, Signal::KILL);
-    }
-}
-
-fn group_of(process: &Path) -> Option<i32> {
-    let stat = std::fs::read_to_string(process.join("stat")).ok()?;
-    // The name of the program comes first and may hold anything: state, parent and group
-    // follow its last bracket.
-    let (_, rest) = stat.rsplit_once(')')?;
-    rest.split_whitespace().nth(2)?.parse().ok()
-}
-
 /// Sends text as it comes, holding back a character whose last bytes have not arrived.
 async fn read_text(mut pipe: impl AsyncRead + Unpin, pieces: mpsc::Sender<String>) {
     let mut bytes = Vec::new();
@@ -416,17 +393,6 @@ fn unfinished(bytes: &[u8]) -> usize {
         Err(error) if error.error_len().is_none() => tail.len(),
         _ => 0,
     }
-}
-
-pub(super) fn shell(settings: &Settings) -> String {
-    let chosen = Some(settings.shell.trim().to_owned()).filter(|shell| !shell.is_empty());
-    chosen
-        .or_else(|| {
-            std::env::var("SHELL")
-                .ok()
-                .filter(|shell| !shell.is_empty())
-        })
-        .unwrap_or_else(|| "/bin/sh".into())
 }
 
 /// The name of the remote's branch behind `branch`, e.g. `origin/main` for `main`.
@@ -464,7 +430,7 @@ impl Engine {
     }
 
     /// Remembers what a setup command may leave running in its folder.
-    pub(super) fn set_up_by(&self, folder: &Path, group: Pid) {
+    pub(super) fn set_up_by(&self, folder: &Path, group: group::Group) {
         let folder = folder.to_string_lossy().into_owned();
         let mut leftovers = super::lock(&self.leftovers);
         leftovers.entry(folder).or_default().push(group);
@@ -474,7 +440,7 @@ impl Engine {
     pub(super) fn end_leftovers(&self, folder: &str) {
         let groups = super::lock(&self.leftovers).remove(folder);
         for group in groups.unwrap_or_default() {
-            end_group(group, Path::new(folder));
+            group.kill_leftovers(Path::new(folder));
         }
     }
 }
@@ -608,16 +574,15 @@ mod tests {
     }
 
     /// Runs a command and forgets what it prints.
-    async fn command(command: &str, folder: &Path, limit: Duration) -> (Result<i32, String>, Pid) {
+    async fn command(command: &str, folder: &Path, limit: Duration) -> Result<i32, String> {
         let (rows, mut seen) = mpsc::channel(64);
         let reader = tokio::spawn(async move { while seen.recv().await.is_some() {} });
         let mut progress = Progress::new(&"t".into(), rows);
-        let mut group = None;
-        let started = |pid| group = Some(pid);
-        let ended = run(command, "/bin/sh", folder, limit, &mut progress, started).await;
+        let shell = Shell::choose("sh");
+        let ended = run(command, &shell, folder, limit, &mut progress, |_| {}).await;
         drop(progress);
         reader.await.unwrap();
-        (ended, group.unwrap())
+        ended
     }
 
     #[tokio::test]
@@ -625,7 +590,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ended = |script, limit| {
             let run = command(script, dir.path(), limit);
-            async { timeout(Duration::from_secs(20), run).await.expect("ends").0 }
+            async { timeout(Duration::from_secs(20), run).await.expect("ends") }
         };
         let short = Duration::from_millis(300);
         let stopped = ended("yes", short).await.unwrap_err();
@@ -636,37 +601,6 @@ mod tests {
         assert_eq!(ended("true", long).await, Ok(0));
     }
 
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn only_a_group_at_work_in_the_folder_is_ended() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().canonicalize().unwrap();
-        let limit = Duration::from_secs(60);
-        let script = "sleep 50 >/dev/null 2>&1 & exit 0";
-        let (ended, group) = command(script, &folder, limit).await;
-        assert_eq!(ended, Ok(0));
-        let alive = || {
-            let mut all = std::fs::read_dir("/proc").unwrap().flatten();
-            let stat = |path: PathBuf| std::fs::read_to_string(path.join("stat"));
-            all.any(|process| {
-                group_of(&process.path()) == Some(group.as_raw_nonzero().get())
-                    && !stat(process.path()).unwrap_or_default().contains(") Z ")
-            })
-        };
-        assert!(alive());
-        end_group(group, &folder.join("elsewhere"));
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(alive(), "a group of somebody else");
-        end_group(group, &folder);
-        for _ in 0..200 {
-            if !alive() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the group still runs");
-    }
-
     #[test]
     fn the_worktree_folder_must_be_absolute() {
         let root = |text: &str| {
@@ -674,10 +608,11 @@ mod tests {
                 worktree_root: text.into(),
                 ..Settings::default()
             };
-            worktree_root(&settings, "/data/worktrees".into())
+            worktree_root(&settings, std::env::temp_dir().join("worktrees"))
         };
-        assert_eq!(root(" "), Ok("/data/worktrees".into()));
-        assert_eq!(root("/srv/w"), Ok("/srv/w".into()));
+        assert_eq!(root(" "), Ok(std::env::temp_dir().join("worktrees")));
+        let own = std::env::temp_dir();
+        assert_eq!(root(own.to_str().unwrap()), Ok(own));
         assert!(root("w").is_err());
         assert!(root("~/w").unwrap().is_absolute());
     }

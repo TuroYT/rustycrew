@@ -41,11 +41,11 @@ async fn run(program: &str, args: &[&str]) -> Option<(bool, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn versions_are_found_in_what_tools_print() {
         assert_eq!(version("git version 2.52.0"), "2.52.0");
+        assert_eq!(version("git version 2.52.0.windows.1"), "2.52.0.windows.1");
         assert_eq!(
             version("gh version 2.81.0 (2026-09-30)\nhttps://x"),
             "2.81.0"
@@ -53,12 +53,35 @@ mod tests {
         assert_eq!(version(""), "installed");
     }
 
+    /// A program that answers to `--version`, and fails with `code` at anything else.
+    fn tool(folder: &std::path::Path, code: u8) -> String {
+        let path = folder.join(format!("gh{code}"));
+        if cfg!(windows) {
+            let body = format!(
+                "@if \"%1\"==\"--version\" (echo gh version 2.81.0) else exit /b {code}\r\n"
+            );
+            std::fs::write(path.with_extension("cmd"), body).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let body = format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && echo gh version 2.81.0 && exit 0\nexit {code}\n"
+            );
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path.to_string_lossy().into_owned()
+    }
+
     #[tokio::test]
     async fn missing_and_failing_tools_are_told_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let failing = tool(dir.path(), 3);
         assert_eq!(run("rustycrew-no-such-tool", &[]).await, None);
-        assert_eq!(run("false", &[]).await, Some((false, String::new())));
-        assert_eq!(run("echo", &["é"]).await, Some((true, "é\n".into())));
-        assert_eq!(version_of("false").await, None);
+        assert_eq!(run(&failing, &[]).await, Some((false, String::new())));
+        let (ok, text) = run(&failing, &["--version"]).await.unwrap();
+        assert!(ok && text.trim_end() == "gh version 2.81.0", "{text:?}");
         assert_eq!(find_gh("rustycrew-no-such-tool").await, None);
     }
 
@@ -66,13 +89,7 @@ mod tests {
     async fn a_login_is_told_from_none() {
         let dir = tempfile::tempdir().unwrap();
         for (code, signed_in) in [(0, true), (1, false)] {
-            let path = dir.path().join(format!("gh{code}"));
-            let script = format!(
-                "#!/bin/sh\n[ \"$1\" = --version ] && echo gh version 2.81.0 && exit 0\nexit {code}\n"
-            );
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let found = find_gh(path.to_str().unwrap()).await.unwrap();
+            let found = find_gh(&tool(dir.path(), code)).await.unwrap();
             assert_eq!(found.version, "2.81.0");
             assert_eq!(found.signed_in, Some(signed_in));
         }

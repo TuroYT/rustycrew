@@ -1,7 +1,7 @@
 //! The server ending in the middle of work: killed, or asked to stop.
 
 use crate::harness::*;
-use rustix::process::Signal;
+use rustycrew_platform::testing;
 use rustycrew_proto::{rpc::*, *};
 
 async fn at_work(client: &Client, project: &Project, prompt: &str, sign: &str) -> ThreadId {
@@ -29,7 +29,7 @@ async fn open_sleeper(client: &Client, project: &Project) {
             thread_id: None,
             cols: 80,
             rows: 24,
-            command: Some("sh -c 'echo $$ > ../terminal-pid; exec sleep 1000'".into()),
+            command: Some(format!("sh -c '{}'", testing::sleeper("../terminal-pid"))),
         })
         .await;
 }
@@ -54,7 +54,7 @@ async fn a_killed_server_leaves_no_agent_and_its_threads_can_go_on() {
         .await;
     // With those that were only asked what they offer.
     let agents = world.agent_processes();
-    assert!(agents.iter().filter(|agent| is_alive(**agent)).count() >= 2);
+    assert!(agents.iter().filter(|agent| agent.is_alive()).count() >= 2);
 
     server.kill().await;
     client.until_closed().await;
@@ -102,25 +102,27 @@ async fn a_server_asked_to_stop_ends_agents_and_terminals_first() {
     open_sleeper(&client, &project).await;
     let sleeper = world.process_in(&world.path("terminal-pid")).await;
     at_work(&client, &project, "stubborn", "not leaving").await;
-    let command = "`echo $$ > ../command-pid; exec sleep 1000`";
     let running = client
         .call(ThreadCreate {
-            message: Some(message(&format!("run {command}"))),
+            message: Some(message(&format!(
+                "run `{}`",
+                testing::sleeper("../command-pid")
+            ))),
             ..thread_in(&project, ACP, PermissionMode::FullAccess)
         })
         .await;
     let command = world.process_in(&world.path("command-pid")).await;
     let mut processes = world.agent_processes();
-    assert!(processes.iter().filter(|agent| is_alive(**agent)).count() >= 2);
+    assert!(processes.iter().filter(|agent| agent.is_alive()).count() >= 2);
     processes.extend([sleeper, command]);
 
-    server.signal(Signal::TERM);
+    server.ask_to_stop();
     let (code, reason) = client.until_closed().await;
     assert_eq!((code, reason.contains("stopping")), (1001, true));
     let exit = server.ended().await;
     assert!(exit.status.success(), "{exit:?}");
     for process in &processes {
-        assert!(!is_alive(*process), "{process:?} outlived the server");
+        assert!(!process.is_alive(), "{process:?} outlived the server");
     }
     assert!(!world.home().join("server.json").exists());
     let status = run(&world, &["status"]).await;
@@ -141,9 +143,9 @@ async fn two_signals_stop_at_once() {
     let project = world.add_project(&client).await;
     at_work(&client, &project, "stubborn", "not leaving").await;
     let agents = world.agent_processes();
-    server.signal(Signal::INT);
+    server.interrupt();
     client.until_closed().await;
-    server.signal(Signal::INT);
+    server.interrupt();
     server.ended().await;
     // Whatever was left behind goes when the next server starts.
     let _server = Server::start(&world).await;

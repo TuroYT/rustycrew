@@ -53,25 +53,35 @@ pub(super) fn cut_middle(text: &str, max: usize) -> (String, bool) {
     (format!("{}{mark}{}", &text[..head], &text[tail..]), true)
 }
 
-/// The script of `bash -lc '…'`, which is what the user wants to read. Anything else,
-/// or a script too tangled to unquote safely, is returned as it is.
+/// The script of `bash -lc '…'` or `pwsh -Command '…'`, which is what the user wants to
+/// read. Anything else, or a script too tangled to unquote safely, is returned as it is.
 pub(super) fn inner_command(command: &str) -> &str {
     let command = command.trim();
-    let Some((program, rest)) = command.split_once(char::is_whitespace) else {
+    let Some((program, rest)) = first_word(command) else {
         return command;
     };
-    let shell = program.rsplit('/').next().unwrap_or(program);
-    if !matches!(shell, "bash" | "sh" | "zsh" | "dash" | "fish") {
-        return command;
-    }
+    let shell = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let flags: &[&str] = match shell.strip_suffix(".exe").unwrap_or(shell) {
+        "bash" | "sh" | "zsh" | "dash" | "fish" => &["-lc ", "-c ", "-ic ", "-l -c "],
+        "pwsh" | "powershell" => &["-Command ", "-NoProfile -Command ", "-c "],
+        _ => return command,
+    };
     let rest = rest.trim_start();
-    let script = ["-lc ", "-c ", "-ic ", "-l -c "]
-        .iter()
-        .find_map(|flag| rest.strip_prefix(flag));
+    let script = flags.iter().find_map(|flag| rest.strip_prefix(flag));
     script
         .and_then(|script| unquote(script.trim()))
         .filter(|script| !script.trim().is_empty())
         .unwrap_or(command)
+}
+
+/// A program, which may stand in quotes for the spaces in its folder, and what follows.
+fn first_word(command: &str) -> Option<(&str, &str)> {
+    for quote in ['"', '\''] {
+        if let Some(quoted) = command.strip_prefix(quote) {
+            return quoted.split_once(quote);
+        }
+    }
+    command.split_once(char::is_whitespace)
 }
 
 fn unquote(text: &str) -> Option<&str> {
@@ -141,6 +151,13 @@ mod tests {
             ("bash -lc 'ls -la'", "ls -la"),
             ("/usr/bin/zsh -lc \"cargo test\"", "cargo test"),
             ("sh -c 'echo é'", "echo é"),
+            (r"powershell.exe -Command 'dir C:\x'", r"dir C:\x"),
+            (
+                r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command 'git status'"#,
+                "git status",
+            ),
+            ("'/opt/a b/bash' -lc 'ls'", "ls"),
+            ("\"unclosed -lc 'ls'", "\"unclosed -lc 'ls'"),
             // Quotes inside would make the unwrapped text wrong.
             ("bash -lc 'echo '\\''x'\\'''", "bash -lc 'echo '\\''x'\\'''"),
             ("bash -lc \"echo \\\"x\\\"\"", "bash -lc \"echo \\\"x\\\"\""),

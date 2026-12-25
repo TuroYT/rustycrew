@@ -3,6 +3,7 @@
 use super::Agents;
 use rustycrew_proto::{AgentSettings, Driver};
 use std::{
+    env::consts::EXE_SUFFIX,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -43,7 +44,7 @@ pub fn program() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
         let ours = Path::new(env!("CARGO_BIN_EXE_rustycrew"));
-        let program = ours.with_file_name("rustycrew-fake-agent");
+        let program = ours.with_file_name(format!("rustycrew-fake-agent{EXE_SUFFIX}"));
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-agent/src");
         if modified(&program) <= newest(&sources) {
             let target = ours.parent().and_then(Path::parent).unwrap();

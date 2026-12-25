@@ -3,7 +3,6 @@
 use std::{
     ffi::OsStr,
     io::{self, Read, Write},
-    path::Path,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -13,14 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nix::{sys::signal::Signal, unistd::Pid};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use rustycrew_platform::{accept_ctrl_c, program::search_path, shell::Shell};
 use tokio::sync::broadcast;
 
 use crate::{
-    Attachment, RETAINED_BYTES, TermError, TermEvent, TermSpec,
-    procs::{self, Leader},
-    ring::Ring,
+    Attachment, RETAINED_BYTES, TermError, TermEvent, TermSpec, leader::Leader, ring::Ring,
 };
 
 /// Events a receiver may fall behind by before it has to attach again.
@@ -80,8 +77,8 @@ impl Shared {
     /// Returns false once the shell is gone, so the reader can stop.
     fn push_output(&self, data: &[u8]) -> bool {
         let mut state = lock(&self.state);
-        if state.exit.is_some() {
-            return false;
+        if state.exit.is_some() || data.is_empty() {
+            return state.exit.is_none();
         }
         let offset = state.ring.push(data);
         // No receiver is not an error: the terminal runs on without anyone watching.
@@ -105,36 +102,35 @@ pub(crate) struct Inner {
     pub(crate) shared: Arc<Shared>,
     input: mpsc::Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    /// Gone once the terminal was closed.
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     leader: Arc<Leader>,
     closing: AtomicBool,
 }
 
 impl Inner {
     pub(crate) fn start(spec: TermSpec) -> Result<Self, TermError> {
-        let shell = resolve_shell(&spec.shell);
         if !spec.cwd.is_dir() {
             return Err(TermError::Spawn(format!(
                 "the folder {} does not exist",
                 spec.cwd.display()
             )));
         }
+        let shell = Shell::choose(&spec.shell);
+        let failed = |reason: &dyn std::fmt::Display| {
+            let (shell, folder) = (shell.program.display(), spec.cwd.display());
+            TermError::Spawn(format!("{shell} in {folder}: {reason}"))
+        };
+        accept_ctrl_c();
         let pair = native_pty_system()
             .openpty(pty_size(spec.cols, spec.rows))
             .map_err(|err| TermError::Spawn(format!("no pseudo-terminal available: {err:#}")))?;
         let child = pair
             .slave
             .spawn_command(command(&shell, &spec))
-            .map_err(|err| {
-                TermError::Spawn(format!("{shell} in {}: {err:#}", spec.cwd.display()))
-            })?;
+            .map_err(|err| failed(&format!("{err:#}")))?;
         drop(pair.slave);
-        let leader = child
-            .process_id()
-            .and_then(|pid| i32::try_from(pid).ok())
-            .map(Pid::from_raw)
-            .ok_or_else(|| TermError::Spawn(format!("{shell} has no process id")))?;
-        let leader = Arc::new(Leader::new(leader, child));
+        let leader = Arc::new(Leader::new(child).map_err(|err| failed(&err))?);
 
         let (input, queue) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
@@ -146,7 +142,7 @@ impl Inner {
             shared: Arc::clone(&shared),
             input,
             queued: Arc::clone(&queued),
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Some(pair.master)),
             leader: Arc::clone(&leader),
             closing: AtomicBool::new(false),
         };
@@ -158,6 +154,8 @@ impl Inner {
         spawn_thread("term-wait", move || wait_loop(&leader, &shared, &drained))?;
         spawn_thread("term-write", move || write_loop(writer, &queue, &queued))?;
 
+        #[cfg(windows)]
+        inner.write(crate::handshake::ANSWER.to_vec())?;
         if let Some(command) = &spec.command {
             inner.write(format!("{command}\r").into_bytes())?;
         }
@@ -190,6 +188,8 @@ impl Inner {
             return Err(TermError::Closed);
         }
         lock(&self.master)
+            .as_ref()
+            .ok_or(TermError::Closed)?
             .resize(pty_size(cols, rows))
             .map_err(|err| TermError::Io(io::Error::other(err)))
     }
@@ -197,11 +197,8 @@ impl Inner {
     /// What runs in front of the shell: `Some(name)` for a program the shell started and
     /// waits for, `Some("")` when its name cannot be read, `None` when the shell is in front.
     pub(crate) fn foreground(&self) -> Option<String> {
-        let group = lock(&self.master).process_group_leader()?;
-        if group <= 0 || self.leader.leads(group) {
-            return None;
-        }
-        Some(procs::name_of(group).unwrap_or_default())
+        let master = lock(&self.master);
+        self.leader.foreground(master.as_deref()?)
     }
 
     pub(crate) fn is_over(&self) -> bool {
@@ -212,18 +209,29 @@ impl Inner {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.leader.signal_session(Signal::SIGHUP);
+        self.leader.hang_up();
+        let console = lock(&self.master).take();
         let leader = Arc::clone(&self.leader);
+        let end = move || {
+            // On Windows this is what tells the programs, and it may take a while.
+            drop(console);
+            kill_after_delay(&leader);
+        };
         // Without the thread the grace period cannot be honoured, so do not wait at all.
-        if spawn_thread("term-kill", move || kill_after_delay(&leader)).is_err() {
-            self.leader.signal_session(Signal::SIGKILL);
+        if spawn_thread("term-kill", end).is_err() {
+            self.leader.kill();
         }
     }
 }
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        self.leader.signal_session(Signal::SIGKILL);
+        self.leader.kill();
+        if cfg!(windows) {
+            // Closing a console waits for what it has yet to say.
+            let console = lock(&self.master).take();
+            let _ = spawn_thread("term-close", move || drop(console));
+        }
     }
 }
 
@@ -236,7 +244,7 @@ fn kill_after_delay(leader: &Leader) {
         }
         thread::sleep(KILL_POLL);
     }
-    leader.signal_session(Signal::SIGKILL);
+    leader.kill();
 }
 
 fn spawn_thread(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), TermError> {
@@ -246,9 +254,17 @@ fn spawn_thread(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), 
 
 fn read_loop(mut reader: Box<dyn Read + Send>, shared: &Shared, _done: mpsc::Sender<()>) {
     let mut buffer = vec![0u8; READ_CHUNK];
+    #[cfg(windows)]
+    let mut handshake = crate::handshake::Handshake::default();
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
+            #[cfg(windows)]
+            Ok(len) => {
+                // Read to the end in any case: a console that cannot write does not close.
+                shared.push_output(&handshake.without_question(&buffer[..len]));
+            }
+            #[cfg(unix)]
             Ok(len) => {
                 if !shared.push_output(&buffer[..len]) {
                     break;
@@ -297,27 +313,20 @@ fn pty_size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-fn resolve_shell(requested: &str) -> String {
-    if !requested.is_empty() {
-        return requested.to_owned();
-    }
-    match std::env::var("SHELL") {
-        Ok(shell) if !shell.is_empty() => shell,
-        _ => "/bin/sh".to_owned(),
-    }
-}
-
-fn command(shell: &str, spec: &TermSpec) -> CommandBuilder {
-    let mut command = CommandBuilder::new(shell);
-    command.arg("-l");
+fn command(shell: &Shell, spec: &TermSpec) -> CommandBuilder {
+    let mut command = CommandBuilder::new(&shell.program);
+    command.args(shell.interactive_args());
     command.cwd(&spec.cwd);
+    if cfg!(windows) {
+        command.env("PATH", search_path());
+    }
     for (key, value) in &spec.env {
         command.env(key, value);
     }
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     // fish waits for a terminal query reply that a browser terminal may never send.
-    let is_fish = Path::new(shell).file_name() == Some(OsStr::new("fish"));
+    let is_fish = shell.program.file_name() == Some(OsStr::new("fish"));
     if is_fish && !spec.env.contains_key("fish_features") {
         command.env("fish_features", "no-query-term");
     }

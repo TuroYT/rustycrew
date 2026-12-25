@@ -1,7 +1,7 @@
 //! Branches and commits, and the birth of a repository.
 
 use crate::exec::Run;
-use crate::files::{lossy, records};
+use crate::files::{lossy, path_of, records};
 use crate::{Repo, Result, invalid};
 use rustycrew_proto::*;
 use std::collections::BTreeSet;
@@ -324,7 +324,8 @@ fn parse_branches(output: &str, folder: &str, remote: bool) -> Vec<Branch> {
                 name: name.to_owned(),
                 remote,
                 current,
-                checked_out_at: (!path.is_empty()).then(|| path.to_owned()),
+                checked_out_at: (!path.is_empty())
+                    .then(|| path_of(path.as_bytes()).to_string_lossy().into_owned()),
                 committed_at,
                 default: false,
                 pr: None,

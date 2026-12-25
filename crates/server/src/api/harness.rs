@@ -34,12 +34,14 @@ fn fake_agent() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
         let test = std::env::current_exe().unwrap();
-        let is_target = |dir: &Path| dir.join("CACHEDIR.TAG").is_file();
         let profile = test
             .ancestors()
-            .find(|dir| dir.parent().is_some_and(is_target))
+            .find(|dir| dir.join(".cargo-lock").is_file())
             .expect("tests run from cargo's target folder");
-        let binary = profile.join("rustycrew-fake-agent");
+        let binary = profile.join(format!(
+            "rustycrew-fake-agent{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-agent/src");
         if modified(&binary) <= newest(&sources) {
             let mut build = Command::new(env!("CARGO"));
@@ -110,6 +112,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("project").canonicalize_or_create();
         git(&folder, &["init", "-q", "-b", "main"]);
+        git(&folder, &["config", "core.autocrlf", "false"]);
         std::fs::write(folder.join("README.md"), "# Test\n").unwrap();
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-q", "-m", "first"]);
@@ -146,7 +149,7 @@ impl World {
         let world = Self { app, project, dir };
         world
             .set(|settings| {
-                settings.shell = "/bin/sh".into();
+                settings.shell = rustycrew_platform::testing::SHELL.into();
                 let fake = AgentSettings {
                     driver: Some(Driver::Claude),
                     command: fake_agent().into(),
@@ -156,6 +159,10 @@ impl World {
                             world.dir.path().join("fake").to_str().unwrap().into(),
                         ),
                         ("RUSTYCREW_FAKE_SPEED".into(), "20".into()),
+                        (
+                            "RUSTYCREW_FAKE_PIDS".into(),
+                            world.dir.path().join("pids").to_str().unwrap().into(),
+                        ),
                     ]),
                     ..AgentSettings::default()
                 };
@@ -219,6 +226,14 @@ impl World {
     pub async fn thread(&self, mode: PermissionMode, message: Option<&str>) -> Thread {
         let new = self.options(mode, message);
         self.app.engine.create(&self.app, new).await.unwrap()
+    }
+
+    pub fn kill_agents(&self) {
+        for entry in std::fs::read_dir(self.dir.path().join("pids")).unwrap() {
+            let file = entry.unwrap();
+            let pid = file.file_name().to_str().unwrap().parse().unwrap();
+            rustycrew_platform::testing::Process::told_by(pid, &file.path()).kill();
+        }
     }
 
     /// Waits until the thread is idle again.
@@ -290,6 +305,6 @@ trait CanonicalOrCreate {
 impl CanonicalOrCreate for PathBuf {
     fn canonicalize_or_create(self) -> PathBuf {
         std::fs::create_dir_all(&self).unwrap();
-        self.canonicalize().unwrap()
+        rustycrew_platform::path::canonicalize(self).unwrap()
     }
 }

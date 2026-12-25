@@ -145,6 +145,7 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_platform::testing::{link_file, link_folder};
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
     const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
@@ -157,7 +158,9 @@ mod tests {
 
     fn root() -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap().join("project");
+        let root = rustycrew_platform::path::canonicalize(dir.path())
+            .unwrap()
+            .join("project");
         std::fs::create_dir(&root).unwrap();
         (dir, root)
     }
@@ -218,17 +221,22 @@ mod tests {
         let (dir, root) = root();
         let outside = dir.path().join("secret.png");
         std::fs::write(&outside, PNG).unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("favicon.png")).unwrap();
+        let can_link = link_file(&outside, root.join("favicon.png"));
         assert!(find(&root).is_none());
         put(&root, "brand/mark.png", PNG);
-        std::os::unix::fs::symlink(root.join("brand/mark.png"), root.join("icon.png")).unwrap();
-        assert_eq!(find(&root).unwrap().mime, "image/png");
+        if can_link {
+            assert!(link_file(
+                root.join("brand/mark.png"),
+                root.join("icon.png")
+            ));
+            assert_eq!(find(&root).unwrap().mime, "image/png");
+            std::fs::remove_file(root.join("icon.png")).unwrap();
+            std::fs::remove_file(root.join("favicon.png")).unwrap();
+        }
         // A folder that links out hides what is below it too.
-        std::fs::remove_file(root.join("icon.png")).unwrap();
         std::fs::create_dir(dir.path().join("elsewhere")).unwrap();
         std::fs::write(dir.path().join("elsewhere/favicon.png"), PNG).unwrap();
-        std::os::unix::fs::symlink(dir.path().join("elsewhere"), root.join("public")).unwrap();
-        std::fs::remove_file(root.join("favicon.png")).unwrap();
+        link_folder(&dir.path().join("elsewhere"), &root.join("public"));
         assert!(find(&root).is_none());
     }
 }

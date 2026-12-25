@@ -3,7 +3,10 @@
 use crate::lines::Lines;
 use crate::text;
 use crate::{GitError, Result};
+use rustycrew_platform::group::{self, Console, Group};
+use rustycrew_platform::program::{self, Program};
 use std::ffi::{OsStr, OsString};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -17,6 +20,7 @@ pub(crate) const QUICK: Duration = Duration::from_secs(60);
 pub(crate) const SLOW: Duration = Duration::from_secs(10 * 60);
 pub(crate) const CLONE: Duration = Duration::from_secs(60 * 60);
 
+const GIT: &str = "git";
 const STDOUT_LIMIT: usize = 512 * 1024 * 1024;
 const STDERR_KEPT: usize = 64 * 1024;
 /// A hook may leave a daemon behind that keeps the pipes open after git has exited.
@@ -162,7 +166,14 @@ impl Run {
     }
 
     pub fn git(dir: &Path) -> Self {
-        Self::new("git", dir)
+        let run = Self::new(GIT, dir);
+        if cfg!(windows) {
+            // Paths of any length, and no helper that would stay behind and hold the folder.
+            return run
+                .args(["-c", "core.longpaths=true"])
+                .args(["-c", "core.fsmonitor=false"]);
+        }
+        run
     }
 
     pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
@@ -230,7 +241,9 @@ impl Run {
         if self.watch.is_stopped() {
             return Err(GitError::Cancelled);
         }
-        let mut child = self.spawn().await?;
+        #[cfg(windows)]
+        let started = std::time::SystemTime::now();
+        let (mut child, group) = self.spawn().await?;
         let report = self.watch.report.as_deref();
         let work = timeout(
             self.timeout,
@@ -240,32 +253,40 @@ impl Run {
             finished = work => Some(finished),
             () = self.watch.stopped() => None,
         };
-        match finished {
+        let result = match finished {
             Some(Ok(Ok(mut output))) => {
                 if output.truncated {
-                    stop(&mut child).await;
+                    stop(&mut child, &group).await;
                 }
                 output.stderr = text::redact(&output.stderr);
                 Ok(output)
             }
             Some(Ok(Err(error))) => {
-                stop(&mut child).await;
+                stop(&mut child, &group).await;
                 Err(error.into())
             }
             Some(Err(_)) => {
-                stop(&mut child).await;
+                stop(&mut child, &group).await;
                 Err(GitError::Timeout(self.describe()))
             }
             None => {
-                stop(&mut child).await;
+                stop(&mut child, &group).await;
                 Err(GitError::Cancelled)
             }
+        };
+        #[cfg(windows)]
+        if self.program == GIT && matches!(result, Err(GitError::Timeout(_) | GitError::Cancelled))
+        {
+            drop_lock(&self.dir, started).await;
         }
+        result
     }
 
-    async fn spawn(&self) -> Result<Child> {
-        let mut command = Command::new(&self.program);
+    async fn spawn(&self) -> Result<(Child, Group)> {
+        let program = self.find().ok_or_else(|| self.missing())?;
+        let mut command = Command::new(&program.path);
         command
+            .args(&program.args)
             .args(&self.args)
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
@@ -276,16 +297,17 @@ impl Run {
             command.env_remove(key);
         }
         no_prompts(&mut command);
-        #[cfg(unix)]
-        command.process_group(0);
+        // What was installed since this server started is found too.
+        #[cfg(windows)]
+        command.env("PATH", program::search_path());
         #[cfg(test)]
         command
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1");
         command.envs(self.env.iter().map(|(key, value)| (key, value)));
 
-        match command.spawn() {
-            Ok(child) => Ok(child),
+        match group::spawn(&mut command, Console::Shared) {
+            Ok(started) => Ok(started),
             // A missing working directory gives the same error as a missing program.
             Err(_) if !tokio::fs::try_exists(&self.dir).await.unwrap_or(true) => {
                 Err(GitError::Invalid(format!(
@@ -293,11 +315,27 @@ impl Run {
                     self.dir.display()
                 )))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && self.program == "git" => {
-                Err(GitError::NoGit)
-            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Err(self.missing()),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// On Unix the system looks for the name by itself.
+    fn find(&self) -> Option<Program> {
+        let own = self.env.iter().find(|(name, _)| name == "PATH");
+        if cfg!(windows) && own.is_none() && self.program == GIT {
+            return program::resolve(&program::git(), OsStr::new(""));
+        }
+        let path = own.map_or_else(program::search_path, |(_, path)| path.clone());
+        program::resolve(&self.program, &path)
+    }
+
+    fn missing(&self) -> GitError {
+        if self.program == GIT {
+            return GitError::NoGit;
+        }
+        let name = self.program.to_string_lossy();
+        std::io::Error::new(ErrorKind::NotFound, format!("{name} is not installed")).into()
     }
 
     /// The command for messages and logs, without its `-c` settings.
@@ -305,7 +343,7 @@ impl Run {
         let mut words = vec![self.program.to_string_lossy().into_owned()];
         let mut args = self.args.iter();
         while let Some(arg) = args.next() {
-            if arg == "-c" && self.program == "git" {
+            if arg == "-c" && self.program == GIT {
                 args.next();
             } else {
                 // One by one: joined, a quote or a space in an address looks like its end.
@@ -452,25 +490,42 @@ async fn read_some<R: AsyncReadExt + Unpin>(
     }
 }
 
-/// SIGTERM first: git then removes its lock files. Hooks and helpers are in the same group.
-async fn stop(child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(group) = child
-        .id()
-        .and_then(|id| i32::try_from(id).ok())
-        .and_then(rustix::process::Pid::from_raw)
-    {
-        use rustix::process::{Signal, kill_process_group};
-        // An error means the group is already gone.
-        let _ = kill_process_group(group, Signal::TERM);
-        if timeout(STOP_GRACE, child.wait()).await.is_ok() {
-            let _ = kill_process_group(group, Signal::KILL);
-            return;
-        }
-        let _ = kill_process_group(group, Signal::KILL);
+/// Asks first: git then removes its lock files. Hooks and helpers are in the same group.
+async fn stop(child: &mut Child, group: &Group) {
+    if group.interrupt() && timeout(STOP_GRACE, child.wait()).await.is_ok() {
+        group.kill();
+        return;
     }
+    group.kill();
     if let Err(error) = child.kill().await {
         tracing::warn!(%error, "could not stop a child process");
+    }
+}
+
+/// Removes the lock of the index that a stopped git left behind: on Windows it has no time
+/// to do so, and every later command would refuse to work. One that was there before it
+/// started is not its own, and neither may be one that another git could have made.
+#[cfg(windows)]
+async fn drop_lock(dir: &Path, started: std::time::SystemTime) {
+    let question = ["rev-parse", "--absolute-git-dir"];
+    let Ok(folder) = Box::pin(Run::git(dir).args(question).line()).await else {
+        return;
+    };
+    let lock = Path::new(&folder).join("index.lock");
+    // Another git may hold it for a moment: what is left after that belongs to nobody.
+    for _ in 0..20 {
+        // Not when it was created: a file gets the time of the last one of its name.
+        let made = lock.metadata().and_then(|found| found.modified());
+        let Some(made) = made.ok().filter(|made| *made >= started) else {
+            return;
+        };
+        if !group::runs_since_before("git.exe", made) {
+            if let Err(error) = tokio::fs::remove_file(&lock).await {
+                tracing::warn!(%error, "could not remove the lock of a stopped git");
+            }
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -511,7 +566,12 @@ pub(crate) fn silent(dir: &Path) -> Run {
         "core.splitIndex=false",
         "core.sparseCheckout=false",
         "index.sparse=false",
-        "core.fileMode=true",
+        if cfg!(windows) {
+            // The disk does not know which files are programs.
+            "core.fileMode=false"
+        } else {
+            "core.fileMode=true"
+        },
         "core.checkStat=default",
         "core.trustctime=true",
         "core.ignoreStat=false",

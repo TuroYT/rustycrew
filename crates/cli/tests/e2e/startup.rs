@@ -1,8 +1,9 @@
 //! A machine that is not ready: every error says what is wrong and what to do.
 
 use crate::harness::*;
+use rustycrew_platform::testing::freeze_folder;
 use rustycrew_proto::{rpc::*, *};
-use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt};
+use std::{fs, net::TcpListener};
 
 async fn fails_to_start(world: &World, options: &[&str]) -> String {
     let exit = Server::spawn(world, options).ended().await;
@@ -48,13 +49,13 @@ async fn a_data_folder_that_cannot_be_used_is_named() {
 
     fs::remove_file(world.home()).unwrap();
     fs::create_dir(world.home()).unwrap();
-    fs::set_permissions(world.home(), fs::Permissions::from_mode(0o500)).unwrap();
+    freeze_folder(&world.home());
     if fs::write(world.home().join("probe"), "").is_ok() {
         return; // The administrator may write everywhere.
     }
     let error = fails_to_start(&world, &["--port", "0"]).await;
     assert!(error.contains(world.home().to_str().unwrap()), "{error}");
-    assert!(error.contains("ermission denied"), "{error}");
+    assert!(error.contains("denied"), "{error}");
 }
 
 #[tokio::test]
@@ -80,6 +81,9 @@ async fn a_damaged_database_is_named_and_left_alone() {
     Server::start(&world).await;
 }
 
+/// Windows programs are also looked for where they install themselves, so git cannot be
+/// hidden there. What is said without it is also tested in the git crate, on both systems.
+#[cfg(unix)]
 #[tokio::test]
 async fn without_git_the_error_names_it() {
     let world = World::new();

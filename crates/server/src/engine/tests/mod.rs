@@ -35,12 +35,14 @@ fn fake_agent() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
         let test = std::env::current_exe().unwrap();
-        let is_target = |dir: &Path| dir.join("CACHEDIR.TAG").is_file();
         let profile = test
             .ancestors()
-            .find(|dir| dir.parent().is_some_and(is_target))
+            .find(|dir| dir.join(".cargo-lock").is_file())
             .expect("tests run from cargo's target folder");
-        let binary = profile.join("rustycrew-fake-agent");
+        let binary = profile.join(format!(
+            "rustycrew-fake-agent{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-agent/src");
         if modified(&binary) <= newest(&sources) {
             let mut build = Command::new(env!("CARGO"));
@@ -136,7 +138,10 @@ impl World {
             (id.into(), settings)
         });
         world
-            .set(|settings| settings.agents = agents.into_iter().chain(off).collect())
+            .set(|settings| {
+                settings.shell = rustycrew_platform::testing::SHELL.into();
+                settings.agents = agents.into_iter().chain(off).collect();
+            })
             .await;
         Engine::start(&world.app).await.unwrap();
         world

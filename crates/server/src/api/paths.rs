@@ -1,5 +1,6 @@
 //! Paths typed by a person: `~` expansion, canonical form and readable file system errors.
 
+use rustycrew_platform::path;
 use rustycrew_proto::{ErrorCode, RpcError};
 use std::{
     io,
@@ -18,16 +19,19 @@ pub fn expand(input: &str) -> Result<PathBuf, RpcError> {
     }
     let path = match input.strip_prefix('~') {
         Some("") => home()?,
-        Some(rest) if rest.starts_with('/') => home()?.join(rest.trim_start_matches('/')),
+        Some(rest) if rest.starts_with(std::path::is_separator) => {
+            home()?.join(rest.trim_start_matches(std::path::is_separator))
+        }
         Some(_) => return invalid("Only ~ and ~/folder are understood, not ~user.".into()),
         None => PathBuf::from(input),
     };
     if !path.is_absolute() {
+        let start = if cfg!(windows) { r"C:\" } else { "/" };
         return invalid(format!(
-            "{input} is not an absolute path. Start with / or ~."
+            "{input} is not an absolute path. Start with {start} or ~."
         ));
     }
-    Ok(path)
+    Ok(path::plain(path))
 }
 
 pub fn home() -> Result<PathBuf, RpcError> {
@@ -41,7 +45,7 @@ pub fn home() -> Result<PathBuf, RpcError> {
 
 /// The path with every link resolved. Fails when it does not exist.
 pub fn canonical(path: &Path) -> Result<PathBuf, RpcError> {
-    std::fs::canonicalize(path).map_err(|error| explain(path, &error))
+    path::canonicalize(path).map_err(|error| explain(path, &error))
 }
 
 /// UTF-8 text for the clients, which only deal in strings.
@@ -85,12 +89,30 @@ mod tests {
         assert_eq!(expand("~").unwrap(), home);
         assert_eq!(expand("  ~/work/app ").unwrap(), home.join("work/app"));
         assert_eq!(expand("~//x").unwrap(), home.join("x"));
+        #[cfg(unix)]
         assert_eq!(expand("/tmp/a").unwrap(), PathBuf::from("/tmp/a"));
+        #[cfg(windows)]
+        for (typed, meant) in [
+            (r"C:\a b", r"C:\a b"),
+            (r"\\?\C:\a", r"C:\a"),
+            ("c:/a", r"c:\a"),
+            (r"\\nas\share\a", r"\\nas\share\a"),
+        ] {
+            assert_eq!(expand(typed).unwrap(), PathBuf::from(meant), "{typed}");
+        }
+        #[cfg(windows)]
+        assert_eq!(expand(r"~\a").unwrap(), home.join("a"));
     }
 
     #[test]
     fn other_input_is_refused_with_a_reason() {
-        for bad in ["", "   ", "relative/dir", "~root/x", "a\0b", "."] {
+        let of_windows: &[&str] = if cfg!(windows) {
+            &["C:", "C:a", r"\a", "/a"]
+        } else {
+            &[]
+        };
+        let everywhere = ["", "   ", "relative/dir", "~root/x", "a\0b", "."];
+        for bad in everywhere.iter().chain(of_windows) {
             let error = expand(bad).unwrap_err();
             assert_eq!(error.code, ErrorCode::Invalid, "{bad:?}");
             assert!(!error.message.is_empty());
@@ -99,9 +121,10 @@ mod tests {
 
     #[test]
     fn errors_name_the_path() {
-        let missing = canonical(Path::new("/definitely/not/here")).unwrap_err();
+        let nowhere = std::env::temp_dir().join("rustycrew-not-here");
+        let missing = canonical(&nowhere).unwrap_err();
         assert_eq!(missing.code, ErrorCode::NotFound);
-        assert!(missing.message.contains("/definitely/not/here"));
+        assert!(missing.message.contains(nowhere.to_str().unwrap()));
         let denied = explain(
             Path::new("/root/secret"),
             &io::Error::from(io::ErrorKind::PermissionDenied),

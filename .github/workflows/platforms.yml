@@ -36,21 +36,26 @@ jobs:
           git config --global init.defaultBranch main
       - run: cargo test --no-fail-fast
 
-  # Windows is not supported. The build must say so, not fail on an obscure error.
   windows:
-    name: Windows is refused clearly
+    name: Tests on Windows
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - shell: bash
-        env:
-          CARGO_TERM_COLOR: never
-        run: |
-          if cargo check -p rustycrew 2> check.log; then echo "it built on Windows"; exit 1; fi
-          head -c 3000 check.log
-          grep -F "runs on Linux and macOS only" check.log
+      - run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --no-run
+      # A test that hangs must not take the log of the others with it.
+      - run: cargo test --no-fail-fast
+        timeout-minutes: 15
+      - run: cargo build -p rustycrew
+      - run: ./scripts/test-windows-service.ps1 -Program target/debug/rustycrew.exe
+        shell: pwsh
+        timeout-minutes: 8

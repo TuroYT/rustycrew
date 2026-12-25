@@ -267,7 +267,12 @@ mod tests {
     fn paths_may_be_empty_or_start_with_a_tilde() {
         assert!(check_path("The folder", "", true).is_ok());
         assert!(check_path("The folder", "~/crew", true).is_ok());
-        assert!(check_path("The folder", "/srv/crew", true).is_ok());
+        let absolute = if cfg!(windows) {
+            r"C:\crew"
+        } else {
+            "/srv/crew"
+        };
+        assert!(check_path("The folder", absolute, true).is_ok());
         assert!(check_path("The folder", "relative", true).is_err());
         assert!(check_path("The folder", " /x", true).is_err());
         assert!(check_path("The shell", "zsh", false).is_ok());

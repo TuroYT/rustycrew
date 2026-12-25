@@ -1,6 +1,8 @@
 //! Opens a link in the user's browser.
 
-use std::process::{Command, Stdio};
+use rustycrew_platform::{group, program};
+use std::process::Stdio;
+use tokio::process::Command;
 
 /// False when there is no browser to open, e.g. over SSH.
 pub fn open(url: &str) -> bool {
@@ -12,14 +14,11 @@ pub fn open(url: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // Its own process group, so Ctrl+C on the server does not close the browser.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let Ok(mut child) = command.spawn() else {
+    let Ok(mut child) = group::spawn_apart(&mut command) else {
         return false;
     };
     // Some openers stay as long as the browser: reap them whenever they end.
-    std::thread::spawn(move || child.wait());
+    tokio::spawn(async move { child.wait().await });
     true
 }
 
@@ -28,7 +27,7 @@ fn opener() -> Option<Command> {
         return Some(Command::new("open"));
     }
     if cfg!(windows) {
-        let mut command = Command::new("rundll32");
+        let mut command = Command::new(program::system("rundll32.exe"));
         command.arg("url.dll,FileProtocolHandler");
         return Some(command);
     }

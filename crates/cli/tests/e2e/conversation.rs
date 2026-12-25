@@ -1,6 +1,7 @@
 //! Messages, permissions, questions, diffs, commits and going back.
 
 use crate::harness::*;
+use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::{rpc::*, *};
 use std::path::Path;
 
@@ -42,7 +43,7 @@ async fn an_approved_edit_in_a_worktree_is_compared_then_committed() {
         .await;
     let workspace = client.view(id).thread.workspace;
     let folder = Path::new(&workspace.path);
-    assert!(folder.starts_with(world.home().join("worktrees")));
+    assert!(folder.starts_with(canonicalize(world.home()).unwrap().join("worktrees")));
     assert!(
         !folder.join("notes.md").exists(),
         "nothing before the answer"

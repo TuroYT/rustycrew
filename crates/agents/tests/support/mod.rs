@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tempfile::TempDir;
 
@@ -17,7 +17,10 @@ pub fn fake_agent() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
         let profile = profile_dir();
-        let binary = profile.join("rustycrew-fake-agent");
+        let binary = profile.join(format!(
+            "rustycrew-fake-agent{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-agent/src");
         let newest = std::fs::read_dir(&sources)
             .unwrap()
@@ -36,14 +39,51 @@ pub fn fake_agent() -> &'static Path {
     })
 }
 
+/// How the system words the exit code of a program.
+pub fn exited_with(code: u8) -> String {
+    let kind = if cfg!(windows) { "code" } else { "status" };
+    format!("exit {kind}: {code}")
+}
+
+/// A program that ends at once without a word on its standard output, by the name that
+/// errors give it.
+pub const MUTE: &str = if cfg!(windows) { "fc" } else { "true" };
+
+/// Has the agent run something that writes to a file as long as it lives, and waits for the
+/// first sign. On Linux it leaves the process group too, as agents have their commands do.
+pub async fn start_beating(client: &Client, world: &World) {
+    let apart = if cfg!(target_os = "linux") {
+        "setsid "
+    } else {
+        ""
+    };
+    let beat = "for n in $(seq 3000); do echo $n >> beat; sleep 0.1; done";
+    client.prompt(&format!("run `{apart}sh -c '{beat}'`")).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while world.file("beat").is_none() {
+        assert!(Instant::now() < deadline, "the command never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Waits until nothing writes any more.
+pub async fn assert_stops_beating(world: &World) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let before = world.file("beat");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        if world.file("beat") == before {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the command survived");
+    }
+}
+
 /// `target/<profile>`, found from the running test.
 fn profile_dir() -> PathBuf {
     let test = std::env::current_exe().unwrap();
     test.ancestors()
-        .find(|dir| {
-            dir.parent()
-                .is_some_and(|parent| parent.join("CACHEDIR.TAG").is_file())
-        })
+        .find(|dir| dir.join(".cargo-lock").is_file())
         .expect("tests run from cargo's target folder")
         .to_owned()
 }

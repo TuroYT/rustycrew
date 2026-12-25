@@ -1,10 +1,11 @@
 //! Clone, push and pull.
 
 use crate::exec::Watch;
-use crate::exec::{CLONE, Run, SLOW, failure, finish};
+use crate::exec::{CLONE, Run, SLOW, blocking, failure, finish};
 use crate::files::lossy;
 use crate::text::redact_url;
 use crate::{GitError, Repo, Result, invalid};
+use rustycrew_platform::files::remove_dir_all;
 use std::path::Path;
 
 /// Where the current branch goes and comes from.
@@ -58,9 +59,9 @@ async fn clone_into(url: &str, parent: &Path, name: &str, watch: &Watch) -> Resu
 }
 
 async fn remove_partial(target: &Path) {
-    if let Err(error) = tokio::fs::remove_dir_all(target).await
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
+    let target = target.to_owned();
+    let removed = blocking(move || Ok(remove_dir_all(&target)?)).await;
+    if let Err(error) = removed {
         tracing::warn!(%error, "could not remove the folder of a failed clone");
     }
 }
@@ -75,9 +76,9 @@ fn folder_name(url: &str) -> Result<String> {
         ),
         None => (clean.as_str(), &['/', '\\', ':']),
     };
-    let path = path.trim_end_matches('/');
+    let path = path.trim_end_matches(['/', '\\']);
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let path = path.trim_end_matches('/');
+    let path = path.trim_end_matches(['/', '\\']);
     let name = path.rsplit(ends).next().unwrap_or_default();
     if name.is_empty() || name == "." || name == ".." || name.contains('\0') {
         return invalid("This is not the address of a repository.");

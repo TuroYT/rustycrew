@@ -4,21 +4,17 @@
 //! A driver knows nothing about threads, storage or clients. The server owns
 //! one [`Session`] per live thread, sends [`AgentCommand`]s and records events.
 
-#[cfg(windows)]
-compile_error!(
-    "RustyCrew runs on Linux and macOS only: agents are stopped through process groups. \
-     On Windows, build and run it inside WSL 2"
-);
-
 pub mod acp;
 pub mod claude;
 pub mod codex;
 mod efforts;
+#[cfg(unix)]
+mod family;
+#[cfg_attr(windows, path = "orphans_windows.rs")]
 mod orphans;
 pub mod probe;
 mod process;
 pub mod rpc;
-
 pub use orphans::{end_orphans, mark};
 use rustycrew_proto::*;
 use std::{collections::BTreeMap, path::PathBuf};

@@ -9,9 +9,9 @@
 use crate::session;
 use std::{
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{OnceLock, mpsc},
+    sync::{Mutex, OnceLock, PoisonError, mpsc},
     time::Duration,
 };
 
@@ -202,7 +202,19 @@ pub fn scaled(time: Duration) -> Duration {
             .filter(|speed: &f64| speed.is_finite() && *speed > 0.0)
             .unwrap_or(1.0)
     });
-    time.div_f64(speed.max(0.001))
+    let time = time.div_f64(speed.max(0.001));
+    if cfg!(windows) { owed(time) } else { time }
+}
+
+/// Windows sleeps 16 ms or not at all, so short pauses add up until they are worth one.
+fn owed(time: Duration) -> Duration {
+    static OWED: Mutex<Duration> = Mutex::new(Duration::ZERO);
+    let mut owed = OWED.lock().unwrap_or_else(PoisonError::into_inner);
+    *owed += time;
+    if *owed < Duration::from_millis(16) {
+        return Duration::ZERO;
+    }
+    std::mem::take(&mut *owed)
 }
 
 pub fn play(stage: &mut dyn Stage, prompt: &str) -> Step<End> {
@@ -415,9 +427,15 @@ fn run(stage: &mut dyn Stage, prompt: &str) -> Step {
     say_after(stage, &id, &tool, output, exit_code)
 }
 
+/// `sh`, which is the one of Git on Windows: those who run this have Git.
+fn shell() -> PathBuf {
+    let bash = rustycrew_platform::program::git_bash();
+    bash.map_or_else(|| "sh".into(), |bash| bash.with_file_name("sh.exe"))
+}
+
 /// Runs a command while listening to the client. Stops it when the turn stops.
 fn execute(stage: &mut dyn Stage, id: &str, command: &str) -> Step<(String, i32)> {
-    let child = Command::new("sh")
+    let child = Command::new(shell())
         .args(["-c", &format!("exec 2>&1; {command}")])
         .current_dir(stage.cwd())
         .stdin(Stdio::null())

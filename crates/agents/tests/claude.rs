@@ -385,7 +385,7 @@ async fn crash_ends_the_turn_then_the_session() {
     let ended = client.ended().await;
     assert_eq!(ended.status, TurnStatus::Failed);
     let error = client.exited().await.unwrap();
-    assert!(error.contains("exit status: 3"), "{error}");
+    assert!(error.contains(&exited_with(3)), "{error}");
     assert!(error.contains("crashed as asked"), "{error}");
     assert_eq!(ended.error, Some(error));
 }
@@ -566,33 +566,15 @@ async fn shutdown_during_a_turn() {
     assert_eq!(client.exited().await, None);
 }
 
-// Reads /proc and uses setsid, which macOS has neither of.
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn dropping_a_session_kills_everything() {
     let world = World::new();
     let mut spec = spec(&world);
     spec.mode = PermissionMode::FullAccess;
     let client = Client::start(spec).await;
-    client
-        .prompt("run `setsid sh -c 'echo $$ > pid; exec sleep 300'`")
-        .await;
-    let pid = loop {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        if let Some(pid) = world.file("pid").filter(|pid| pid.ends_with('\n')) {
-            break pid.trim().to_owned();
-        }
-    };
+    start_beating(&client, &world).await;
     drop(client);
-    let stat = format!("/proc/{pid}/stat");
-    for _ in 0..200 {
-        let state = std::fs::read_to_string(&stat);
-        if state.map_or(true, |stat| stat.contains(") Z ")) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("{pid} survived");
+    assert_stops_beating(&world).await;
 }
 
 #[tokio::test]
@@ -606,10 +588,13 @@ async fn programs_that_are_not_claude() {
         "rustycrew-no-such-agent is not installed or not on PATH"
     );
     let mut wrong = spec(&world);
-    wrong.launch.command = "true".into();
+    wrong.launch.command = MUTE.into();
     let mut client = Client::start(wrong).await;
     let error = client.exited().await.unwrap();
-    assert!(error.starts_with("true ended unexpectedly"), "{error}");
+    assert!(
+        error.starts_with(&format!("{MUTE} ended unexpectedly")),
+        "{error}"
+    );
 }
 
 #[tokio::test]

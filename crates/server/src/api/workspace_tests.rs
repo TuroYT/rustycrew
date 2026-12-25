@@ -2,6 +2,8 @@
 //! pull requests, editors and the progress of long operations.
 
 use super::harness::*;
+use rustycrew_platform::path::canonicalize;
+use rustycrew_platform::testing::write_hook;
 use rustycrew_proto::{rpc::*, *};
 use std::{fs, path::Path};
 
@@ -510,12 +512,8 @@ async fn a_worktree_to_come_opens_neither_a_terminal_nor_an_editor() {
 async fn a_commit_keeps_the_folder_to_itself_until_its_end() {
     let world = World::new().await;
     let id = world.thread(PermissionMode::FullAccess, None).await.id;
-    let hook = world.folder().join(".git/hooks/pre-commit");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
     let script = "#!/bin/sh\ntouch .git/begun\nwhile ! [ -e .git/go ]; do sleep 0.02; done\n";
-    fs::write(&hook, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_hook(world.folder(), "pre-commit", script);
     put(world.folder(), "new.txt", "new\n");
     let commit = GitCommit {
         thread_id: id.clone(),
@@ -814,7 +812,7 @@ fn progress_of(
 async fn a_clone_reports_under_its_address_and_never_with_its_password() {
     let world = World::new().await;
     let parent = tempfile::tempdir().unwrap();
-    let parent_path = parent.path().canonicalize().unwrap();
+    let parent_path = canonicalize(parent.path()).unwrap();
     let (_client, mut frames) = world.app.hub.connect();
 
     let local = world.folder().to_str().unwrap().to_owned();
@@ -860,7 +858,6 @@ async fn a_clone_reports_under_its_address_and_never_with_its_password() {
 
 #[tokio::test]
 async fn a_cancel_stops_a_push_that_hangs_and_everyone_hears_it() {
-    use std::os::unix::fs::PermissionsExt;
     let world = World::new().await;
     let id = world.thread(PermissionMode::FullAccess, None).await.id;
     let remote = world.dir.path().join("origin.git");
@@ -872,9 +869,7 @@ async fn a_cancel_stops_a_push_that_hangs_and_everyone_hears_it() {
         world.folder(),
         &["remote", "add", "origin", remote.to_str().unwrap()],
     );
-    let hook = world.folder().join(".git/hooks/pre-push");
-    fs::write(&hook, "#!/bin/sh\nsleep 60\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_hook(world.folder(), "pre-push", "#!/bin/sh\nsleep 60\n");
     let (_client, mut frames) = world.app.hub.connect();
 
     let started = std::time::Instant::now();
@@ -909,6 +904,6 @@ async fn a_cancel_stops_a_push_that_hangs_and_everyone_hears_it() {
         Some(ProgressPhase::Cancelled)
     );
     // The thread can push again: nothing is left registered.
-    fs::remove_file(&hook).unwrap();
+    fs::remove_file(world.folder().join(".git/hooks/pre-push")).unwrap();
     world.call(GitPush { thread_id: id }).await.unwrap();
 }

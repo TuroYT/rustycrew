@@ -12,6 +12,11 @@ mod repositories;
 mod worktrees;
 
 use crate::{GitError, Repo, Result};
+use rustycrew_platform::{
+    files,
+    path::{canonicalize, with_slashes},
+    program,
+};
 use rustycrew_proto::*;
 use std::ffi::OsStr;
 use std::fs;
@@ -29,7 +34,7 @@ impl Sandbox {
     /// No commit yet.
     fn unborn() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap().join("repo");
+        let path = canonicalize(dir.path()).unwrap().join("repo");
         fs::create_dir(&path).unwrap();
         let sandbox = Self { dir, path };
         sandbox.git(["init", "-q", "-b", "main"]);
@@ -47,7 +52,7 @@ impl Sandbox {
     }
 
     fn outside(&self, name: &str) -> PathBuf {
-        self.dir.path().canonicalize().unwrap().join(name)
+        canonicalize(self.dir.path()).unwrap().join(name)
     }
 
     fn git<const N: usize>(&self, args: [&str; N]) -> String {
@@ -78,7 +83,7 @@ impl Sandbox {
         if path.symlink_metadata().unwrap().is_dir() {
             fs::remove_dir_all(path).unwrap();
         } else {
-            fs::remove_file(path).unwrap();
+            files::remove_file(&path).unwrap();
         }
     }
 
@@ -157,10 +162,16 @@ async fn open(path: &Path) -> Repo {
     Repo::discover(path).await.unwrap().unwrap()
 }
 
+/// The `sh` of the system, and on Windows that of Git.
+fn sh_program() -> PathBuf {
+    let bash = program::git_bash();
+    bash.map_or_else(|| "sh".into(), |bash| bash.with_file_name("sh.exe"))
+}
+
 /// Writes an executable shell script. The write goes through another process, because a
 /// file still open for writing in a sibling of a forking test cannot be executed.
 fn script(path: &Path, body: &str) {
-    let status = Command::new("sh")
+    let status = Command::new(sh_program())
         .args([
             OsStr::new("-c"),
             OsStr::new(r#"printf '%s\n' "$2" > "$1" && chmod +x "$1""#),
@@ -170,17 +181,84 @@ fn script(path: &Path, body: &str) {
         .status()
         .unwrap();
     assert!(status.success());
+    // Only git reads the first line of a script there.
+    #[cfg(windows)]
+    {
+        let (sh, script) = (sh_program(), path.display());
+        let start = format!("@\"{}\" \"{script}\" %*\r\n", sh.display());
+        fs::write(path.with_extension("cmd"), start).unwrap();
+    }
 }
 
+/// Windows does not know which files are programs.
+#[cfg(windows)]
+fn executable(_: &Path) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn set_mode(_: &Path, _: u32) {}
+
+#[cfg(unix)]
 fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata().unwrap().permissions().mode() & 0o111 != 0
 }
 
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
+
+/// Opens a file so that nobody else can.
+#[cfg(windows)]
+fn hold(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).share_mode(0).open(path).unwrap()
+}
+
+/// A folder of the system that holds `hosts`.
+const OUTSIDE: &str = if cfg!(windows) {
+    r"C:\Windows\System32\drivers\etc"
+} else {
+    "/etc"
+};
+
+#[cfg(unix)]
+fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// What stands for a link on Windows, where making one takes a right that few have: a
+/// junction to a folder, and a file with the target in it, as git writes it.
+#[cfg(windows)]
+fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    let (target, link) = (target.as_ref(), link.as_ref());
+    if !target.is_absolute() {
+        return fs::write(link, target.to_str().unwrap());
+    }
+    let made = Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/j"])
+        .args([link, target])
+        .output()?;
+    assert!(made.status.success(), "{made:?}");
+    Ok(())
+}
+
+/// The address of a repository on this machine.
+fn file_url(path: &Path) -> String {
+    let path = with_slashes(path.to_str().unwrap());
+    format!("file:///{}", path.trim_start_matches('/'))
+}
+
+/// The least friendly name that the system takes.
+const ODD_NAME: &str = if cfg!(windows) {
+    "-new 'é' &%"
+} else {
+    "-new \"é\"\n"
+};
 
 /// The message of a refusal.
 fn refused<T: std::fmt::Debug>(result: Result<T>) -> String {

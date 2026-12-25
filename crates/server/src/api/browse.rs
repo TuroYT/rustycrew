@@ -2,6 +2,7 @@
 
 use super::{Reply, invalid, paths};
 use crate::util::internal;
+use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::{rpc::*, *};
 use std::{
     fs,
@@ -11,14 +12,37 @@ use std::{
 /// A folder with more entries than this shows its first ones, in the order shown.
 const MAX_FOLDERS: usize = 5_000;
 
+/// What stands above the drives of Windows, and lists them.
+const DRIVES: &str = "/";
+
 pub async fn folders(call: FoldersBrowse) -> Reply<FolderListing> {
     let start = match call.path {
+        Some(path) if cfg!(windows) && path.trim() == DRIVES => {
+            return tokio::task::spawn_blocking(drives).await.map_err(internal);
+        }
         Some(path) => paths::expand(&path)?,
         None => paths::home()?,
     };
     tokio::task::spawn_blocking(move || listing(&start))
         .await
         .map_err(internal)?
+}
+
+fn drives() -> FolderListing {
+    let found = ('A'..='Z')
+        .map(|letter| format!("{letter}:\\"))
+        .filter(|drive| Path::new(drive).is_dir());
+    let folders = found.map(|drive| DirEntry {
+        name: drive.clone(),
+        is_git: Path::new(&drive).join(".git").exists(),
+        path: drive,
+        is_dir: true,
+    });
+    FolderListing {
+        path: DRIVES.into(),
+        parent: None,
+        folders: folders.collect(),
+    }
 }
 
 fn listing(start: &Path) -> Reply<FolderListing> {
@@ -40,7 +64,10 @@ fn listing(start: &Path) -> Reply<FolderListing> {
     folders.truncate(MAX_FOLDERS);
     Ok(FolderListing {
         path: paths::text(&path)?,
-        parent: path.parent().and_then(|parent| paths::text(parent).ok()),
+        parent: match path.parent() {
+            Some(parent) => paths::text(parent).ok(),
+            None => cfg!(windows).then(|| DRIVES.into()),
+        },
         folders,
     })
 }
@@ -56,7 +83,7 @@ fn folder_entry(path: &Path) -> Option<DirEntry> {
     if !fs::metadata(path).ok()?.is_dir() {
         return None;
     }
-    let resolved: PathBuf = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let resolved: PathBuf = canonicalize(path).unwrap_or_else(|_| path.to_owned());
     Some(DirEntry {
         name,
         path: paths::text(path).ok()?,
@@ -73,7 +100,7 @@ mod tests {
     #[test]
     fn folders_come_alone_with_hidden_ones_last() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = canonicalize(dir.path()).unwrap();
         for folder in ["beta", "Alpha", ".config", "repo/.git"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
@@ -92,22 +119,35 @@ mod tests {
         assert_eq!(git[0].path, root.join("repo").to_str().unwrap());
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn drives_stand_above_their_folders() {
+        let root = listing(Path::new(r"C:\")).unwrap();
+        assert_eq!(root.path, r"C:\");
+        let path = root.parent.clone();
+        let above = folders(FoldersBrowse { path }).await.unwrap();
+        assert_eq!(above.parent, None);
+        assert!(above.folders.iter().any(|drive| drive.path == r"C:\"));
+    }
+
     #[test]
     fn the_root_has_no_parent_and_an_empty_folder_lists_nothing() {
+        #[cfg(unix)]
         assert_eq!(listing(Path::new("/")).unwrap().parent, None);
         let dir = tempfile::tempdir().unwrap();
         assert!(listing(dir.path()).unwrap().folders.is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn links_to_folders_are_folders_and_broken_links_are_left_out() {
-        use std::os::unix::fs::symlink;
+        use rustycrew_platform::testing::link_folder;
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = canonicalize(dir.path()).unwrap();
         fs::create_dir(root.join("real")).unwrap();
-        symlink(root.join("real"), root.join("link")).unwrap();
-        symlink(root.join("nothing"), root.join("broken")).unwrap();
+        fs::create_dir(root.join("gone")).unwrap();
+        link_folder(&root.join("real"), &root.join("link"));
+        link_folder(&root.join("gone"), &root.join("broken"));
+        fs::remove_dir(root.join("gone")).unwrap();
         let names: Vec<_> = listing(&root)
             .unwrap()
             .folders
@@ -119,9 +159,9 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained() {
-        let missing = listing(Path::new("/definitely/not/here")).unwrap_err();
-        assert_eq!(missing.code, ErrorCode::NotFound);
         let dir = tempfile::tempdir().unwrap();
+        let missing = listing(&dir.path().join("not/here")).unwrap_err();
+        assert_eq!(missing.code, ErrorCode::NotFound);
         let file = dir.path().join("file");
         fs::write(&file, "x").unwrap();
         let error = listing(&file).unwrap_err();
@@ -133,18 +173,17 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_folder_that_cannot_be_opened_says_so() {
-        use std::os::unix::fs::PermissionsExt;
+        use rustycrew_platform::testing::{is_root, lock_folder, unlock_folder};
         let dir = tempfile::tempdir().unwrap();
         let locked = dir.path().join("locked");
         fs::create_dir(&locked).unwrap();
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        lock_folder(&locked);
         let result = listing(&locked);
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        // Running as root can open anything.
-        if let Err(error) = result {
+        unlock_folder(&locked);
+        if !is_root() {
+            let error = result.unwrap_err();
             assert!(error.message.contains("not allowed"), "{}", error.message);
         }
     }

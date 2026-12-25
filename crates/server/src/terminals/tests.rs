@@ -17,7 +17,7 @@ impl Fixture {
         let config = Config::new(folder.path().to_owned(), ([127, 0, 0, 1], 0).into());
         let store = Store::open(&config.database()).unwrap();
         let settings = Settings {
-            shell: "/bin/sh".into(),
+            shell: rustycrew_platform::testing::SHELL.into(),
             ..Settings::default()
         };
         store.settings_save(&settings).await.unwrap();
@@ -103,7 +103,7 @@ async fn an_ended_terminal_stays_readable_until_closed() {
         terminals.input(&info.id, "%").unwrap_err().code,
         ErrorCode::Invalid
     );
-    input("echo o''k; exit 7\n").unwrap();
+    input("echo o''k; exit 7\r").unwrap();
     assert_eq!(until_exit(&mut frames).await, 7);
 
     assert_eq!(input("x").unwrap_err().code, ErrorCode::Conflict);
@@ -153,7 +153,7 @@ async fn detached_and_disconnected_clients_get_nothing() {
     terminals.attach(app, client, &id).unwrap();
     terminals.attach(app, client, &id).unwrap();
     terminals
-        .input(&id, &STANDARD.encode("echo a''b\n"))
+        .input(&id, &STANDARD.encode("echo a''b\r"))
         .unwrap();
     let mut seen = Vec::new();
     while !String::from_utf8_lossy(&seen).contains("ab\r\n") {
@@ -175,7 +175,7 @@ async fn detached_and_disconnected_clients_get_nothing() {
     terminals.detach(client, &id);
     while frames.try_recv().is_ok() {}
     terminals
-        .input(&id, &STANDARD.encode("echo c''d\n"))
+        .input(&id, &STANDARD.encode("echo c''d\r"))
         .unwrap();
     let silence = timeout(Duration::from_millis(300), frames.recv()).await;
     assert!(silence.is_err(), "{silence:?}");
@@ -193,14 +193,17 @@ async fn a_flood_never_makes_the_client_lag() {
     let fixture = Fixture::new().await;
     let (app, terminals) = (&fixture.app, &fixture.app.terminals);
     let (client, mut frames) = app.hub.connect();
-    let id = fixture
-        .open(
-            "here",
-            "head -c 20000000 /dev/zero | tr '\\0' x; echo; echo the-''end; exit 0",
-        )
-        .await
-        .unwrap()
-        .id;
+    // The console of Windows draws its screen instead of passing on every byte.
+    let size = if cfg!(windows) { 2_000_000 } else { 20_000_000 };
+    let command = format!("head -c {size} /dev/zero | tr '\\0' x; echo; echo the-''end; exit 0");
+    let call = TerminalOpen {
+        project_id: "here".into(),
+        thread_id: None,
+        cols: 80,
+        rows: 24,
+        command: Some(command),
+    };
+    let id = terminals.open(app, call).await.unwrap().id;
     let replay = terminals.attach(app, client, &id).unwrap();
     let mut end = replay.offset + STANDARD.decode(replay.data).unwrap().len() as u64;
     let mut tail = Vec::new();
@@ -215,7 +218,8 @@ async fn a_flood_never_makes_the_client_lag() {
                 assert!(offset >= end, "output is never repeated");
                 let data = STANDARD.decode(data).unwrap();
                 end = offset + data.len() as u64;
-                tail = data;
+                tail.extend(data);
+                tail.drain(..tail.len().saturating_sub(1000));
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
             ServerFrame::Terminal {
@@ -226,7 +230,7 @@ async fn a_flood_never_makes_the_client_lag() {
             other => panic!("{other:?}"),
         }
     }
-    assert!(end > 20_000_000);
+    assert!(cfg!(windows) || end > size);
     assert!(String::from_utf8_lossy(&tail).contains("the-end"));
 }
 
@@ -256,6 +260,7 @@ async fn terminals_close_with_their_project_and_with_the_server() {
 }
 
 /// The title of the terminal at the first announcement with this `busy` flag.
+#[cfg(any(target_os = "linux", windows))]
 async fn title_when_busy(frames: &mut mpsc::Receiver<ServerFrame>, busy: bool) -> String {
     loop {
         if let ServerFrame::Shell {
@@ -346,7 +351,7 @@ async fn numbers_are_per_thread_and_come_back_when_a_terminal_closes() {
     terminals.shutdown().await;
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[tokio::test]
 async fn a_running_program_titles_the_terminal_until_it_ends() {
     let fixture = Fixture::new().await;
@@ -361,7 +366,7 @@ async fn a_running_program_titles_the_terminal_until_it_ends() {
     };
     let info = terminals.open(app, call).await.unwrap();
     let send = |text: &str| terminals.input(&info.id, &STANDARD.encode(text)).unwrap();
-    send("sleep 30\n");
+    send("sleep 30\r");
     assert_eq!(title_when_busy(&mut frames, true).await, "sleep");
     assert_eq!(terminals.list()[0].title, "sleep");
     send("\u{3}");

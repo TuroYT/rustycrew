@@ -3,7 +3,7 @@ use crate::exec::Run;
 use std::time::{Duration, Instant};
 
 fn sh(dir: &Path, script: &str) -> Run {
-    Run::new("sh", dir).args(["-c", script])
+    Run::new(sh_program(), dir).args(["-c", script])
 }
 
 #[tokio::test]
@@ -32,14 +32,14 @@ async fn a_missing_git_is_told_from_a_missing_folder() {
 async fn large_input_and_output_do_not_block_each_other() {
     let dir = tempfile::tempdir().unwrap();
     let input = vec![b'x'; 3_000_000];
-    let output = Run::new("cat", dir.path())
+    let output = sh(dir.path(), "exec cat")
         .stdin(input.clone())
         .stdout()
         .await
         .unwrap();
     assert!(output == input);
     // A child that does not read its input is not an error.
-    let output = Run::new("true", dir.path()).stdin(input).stdout().await;
+    let output = sh(dir.path(), "exit 0").stdin(input).stdout().await;
     assert!(output.unwrap().is_empty());
 }
 
@@ -52,7 +52,7 @@ async fn output_stops_at_the_limit() {
     assert!(!exact.unwrap().truncated);
     let over = over.unwrap();
     assert!(over.truncated && over.stdout == b"1234");
-    let endless = Run::new("yes", dir.path()).limit(1000).output().await;
+    let endless = sh(dir.path(), "yes").limit(1000).output().await;
     assert_eq!(endless.unwrap().stdout.len(), 1000);
 }
 
@@ -69,6 +69,29 @@ async fn a_timeout_ends_the_whole_family() {
     assert!(started.elapsed() < Duration::from_secs(5));
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!dir.path().join("survivor").exists());
+}
+
+/// Git holds the lock of the index while the hook runs.
+#[tokio::test]
+async fn a_stopped_git_leaves_no_lock() {
+    let sandbox = Sandbox::new();
+    let hook = sandbox.path.join(".git/hooks/pre-commit");
+    script(
+        &hook,
+        "touch \"$(git rev-parse --git-dir)/started\"; sleep 30",
+    );
+    sandbox.write("a.txt", "edited");
+    let error = Run::git(&sandbox.path)
+        .args(["commit", "-qam", "x"])
+        .timeout(Duration::from_secs(3))
+        .stdout()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, GitError::Timeout(_)));
+    assert!(sandbox.has(".git/started"), "the hook ran");
+    assert!(!sandbox.has(".git/index.lock"));
+    fs::remove_file(hook).unwrap();
+    sandbox.commit_all("works again");
 }
 
 #[tokio::test]

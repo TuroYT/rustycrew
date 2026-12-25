@@ -298,7 +298,7 @@ async fn a_stopped_clone_leaves_no_folder_and_a_refused_one_keeps_the_old_one() 
     fs::create_dir(&parent).unwrap();
     let (stop, stopped) = tokio::sync::watch::channel(true);
     let watch = Watch::new(|_| {}, stopped);
-    let url = format!("file://{}/", bare.display());
+    let url = format!("{}/", file_url(&bare));
     let result = Repo::clone_watched(&url, &parent, watch).await;
     assert!(matches!(result, Err(GitError::Cancelled)), "{result:?}");
     assert!(!parent.join("origin").exists());

@@ -123,7 +123,7 @@ impl TestServer {
         });
         // The login shell of whoever runs the tests may take seconds to start.
         let settings = Settings {
-            shell: "/bin/sh".into(),
+            shell: rustycrew_platform::testing::SHELL.into(),
             ..Settings::default()
         };
         app.store.settings_save(&settings).await.unwrap();
@@ -1104,4 +1104,15 @@ async fn a_socket_from_loopback_is_marked_local_and_the_mark_dies_with_it() {
     // A client that is not connected cannot be marked.
     server.app.hub.mark_local(ClientId(1));
     assert!(!server.app.hub.is_local(ClientId(1)));
+}
+
+#[tokio::test]
+async fn a_server_on_every_address_also_has_the_one_of_this_machine() {
+    let mut listeners = Listeners::bind("0.0.0.0:0".parse().unwrap()).await.unwrap();
+    let port = listeners.local_addr().unwrap().port();
+    let local = SocketAddr::from(([127, 0, 0, 1], port));
+    let (client, (_, peer)) = tokio::join!(TcpStream::connect(local), listeners.accept());
+    assert_eq!(client.unwrap().local_addr().unwrap(), peer);
+    let error = listen(local).await.unwrap_err();
+    assert!(error.to_string().contains("choose one with --port"));
 }

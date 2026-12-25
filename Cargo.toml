@@ -3,6 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 # The web client targets wasm32, so it is built on its own.
 default-members = [
+    "crates/platform",
     "crates/peer",
     "crates/proto",
     "crates/store",
@@ -22,6 +23,7 @@ license = "MIT"
 authors = ["Romain Pinsolle"]
 
 [workspace.dependencies]
+rustycrew-platform = { path = "crates/platform" }
 rustycrew-proto = { path = "crates/proto" }
 rustycrew-store = { path = "crates/store" }
 rustycrew-agents = { path = "crates/agents" }
@@ -70,6 +72,10 @@ lto = "thin"
 codegen-units = 4
 strip = "symbols"
 
+# The build script of the server compresses the web client.
+[profile.release.build-override]
+opt-level = 3
+
 # A quick bundle to look at, with the demo server of `?demo=1`.
 [profile.web-dev]
 inherits = "dev"
@@ -79,7 +85,9 @@ strip = "symbols"
 # Used by Trunk for the browser bundle.
 [profile.web]
 inherits = "release"
-opt-level = "s"
+# Three quarters of the size of "s", and as quick in docs/PERFORMANCE.md.
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 # All symbols would take the list of wasm features with them, which wasm-opt reads.
 strip = "debuginfo"

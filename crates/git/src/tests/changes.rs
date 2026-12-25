@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::symlink;
 
 fn paths<const N: usize>(paths: [&str; N]) -> Vec<String> {
     paths.map(str::to_owned).to_vec()
@@ -13,7 +12,7 @@ fn staged(sandbox: &Sandbox) -> String {
 async fn commits_everything_but_nested_repositories() {
     let sandbox = Sandbox::new();
     sandbox.write("a.txt", "x\n");
-    sandbox.write("-new \"é\"\n", "x\n");
+    sandbox.write(ODD_NAME, "x\n");
     sandbox.remove("dir/b.txt");
     git(&sandbox.path, ["init", "-q", "nested"]);
     sandbox.write("nested/file", "x");
@@ -45,14 +44,15 @@ async fn commits_only_the_chosen_files() {
     sandbox.write("staged", "x\n");
     sandbox.git(["add", "staged"]);
     sandbox.write("a.txt", "x\n");
-    sandbox.write("*", "literal\n");
+    // As a pattern it would also take `a.txt`.
+    sandbox.write("[a].txt", "literal\n");
     let repo = sandbox.repo().await;
-    repo.commit("rename", Some(&paths(["new", "*", "*"])))
+    repo.commit("rename", Some(&paths(["new", "[a].txt", "[a].txt"])))
         .await
         .unwrap();
     assert_eq!(
         sandbox.git(["show", "--format=", "--name-status", "--find-renames"]),
-        "A\t*\nR100\told\tnew"
+        "A\t[a].txt\nR100\told\tnew"
     );
     assert_eq!(staged(&sandbox), "staged");
     assert_eq!(repo.status().await.unwrap().files.len(), 2);
@@ -200,7 +200,7 @@ async fn discard_never_destroys_an_unnamed_file() {
     sandbox.write("a.txt/new", "work");
     sandbox.write("a.txt/x.secret", "secret");
     sandbox.remove("dir");
-    symlink("/etc", sandbox.path.join("dir")).unwrap();
+    symlink(OUTSIDE, sandbox.path.join("dir")).unwrap();
     let repo = sandbox.repo().await;
     let message = refused(repo.discard(&paths(["a.txt"])).await);
     assert!(message.contains("`a.txt/"), "{message}");
@@ -210,7 +210,13 @@ async fn discard_never_destroys_an_unnamed_file() {
     assert!(message.contains("`dir`"), "{message}");
     assert!(sandbox.has("a.txt/new") && sandbox.path.join("dir").is_symlink());
 
-    repo.discard(&paths(["dir/b.txt", "dir"])).await.unwrap();
+    if cfg!(windows) {
+        // Git takes a junction for a folder, so it cannot be named.
+        sandbox.remove("dir");
+        repo.discard(&paths(["dir/b.txt"])).await.unwrap();
+    } else {
+        repo.discard(&paths(["dir/b.txt", "dir"])).await.unwrap();
+    }
     assert_eq!(sandbox.read("dir/b.txt"), "b\n");
     sandbox.remove("a.txt/x.secret");
     fs::create_dir_all(sandbox.path.join("a.txt/empty/inner")).unwrap();

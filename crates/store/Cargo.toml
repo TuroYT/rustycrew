@@ -11,6 +11,7 @@ description = "SQLite persistence for RustyCrew"
 workspace = true
 
 [dependencies]
+rustycrew-platform.workspace = true
 rustycrew-proto.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -21,4 +22,5 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustycrew-platform = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

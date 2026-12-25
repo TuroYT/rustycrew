@@ -3,7 +3,7 @@
 
 use crate::{
     Launch,
-    process::{self, ProcessId},
+    family::{self, ProcessId},
 };
 use std::collections::HashSet;
 
@@ -35,7 +35,7 @@ pub fn end_orphans(owner: &str) -> usize {
     let agents = agents_of(owner);
     let below = agents
         .iter()
-        .flat_map(|process| process::descendants(process.pid()));
+        .flat_map(|process| family::descendants(process.pid()));
     let all: HashSet<ProcessId> = agents.iter().copied().chain(below).collect();
     all.iter().for_each(ProcessId::kill);
     all.len()
@@ -52,7 +52,7 @@ fn agents_of(owner: &str) -> Vec<ProcessId> {
         .filter_map(|entry| {
             let pid = entry.file_name().to_str()?.parse().ok()?;
             // Before its environment: a number used again meanwhile then does not match.
-            let stat = process::stat(pid)?;
+            let stat = family::stat(pid)?;
             // Not readable for processes of other users.
             let environment = std::fs::read(entry.path().join("environ")).ok()?;
             let session = format!("{SESSION}={}", stat.session);
@@ -137,9 +137,9 @@ mod tests {
         let script = "setsid sh -c 'sleep 600 >/dev/null & echo $!'";
         let (mut shell, server) = detached(owner, script);
         shell.wait().unwrap();
-        let id = ProcessId::new(server, &process::stat(server).unwrap());
+        let id = ProcessId::new(server, &family::stat(server).unwrap());
         assert_eq!(end_orphans(owner), 0);
-        assert!(process::stat(server).is_some());
+        assert!(family::stat(server).is_some());
         id.kill();
     }
 

@@ -1,5 +1,7 @@
 //! Which texts are links, and to what.
 
+use crate::paths::{is_absolute, is_windows};
+
 /// A file of the workspace, as agents write it: `src/a.rs`, `src/a.rs:12`, `src/a.rs#L12`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRef {
@@ -69,8 +71,10 @@ pub fn file_ref(text: &str, root: &str) -> Option<FileRef> {
     if text.is_empty() || text.len() > LONGEST_PATH || text.contains("://") {
         return None;
     }
-    let (path, line) = split_line(text);
-    let path = inside(path, root)?;
+    let has_backslashes = is_windows(root) && text.contains('\\');
+    let slashed = has_backslashes.then(|| text.replace('\\', "/"));
+    // The colon of a drive is no line number: the root goes first.
+    let (path, line) = split_line(inside(slashed.as_deref().unwrap_or(text), root)?);
     let allowed = |c: char| c.is_alphanumeric() || "_-./@+[]()$~, ".contains(c);
     if !path.chars().all(allowed) || path.split('/').any(|part| part.is_empty() || part == "..") {
         return None;
@@ -88,14 +92,25 @@ pub fn file_ref(text: &str, root: &str) -> Option<FileRef> {
 
 /// The path relative to the workspace, or `None` when it is elsewhere.
 fn inside<'a>(path: &'a str, root: &str) -> Option<&'a str> {
-    let root = root.trim_end_matches('/');
-    let path = match path.strip_prefix(root) {
+    let after = match is_windows(root) {
+        true => after_drive(path, root),
+        false => path.strip_prefix(root.trim_end_matches('/')),
+    };
+    let path = match after {
         Some(rest) if !root.is_empty() && rest.starts_with('/') => rest.trim_start_matches('/'),
         _ => path,
     };
     let path = path.strip_prefix("./").unwrap_or(path);
-    let elsewhere = path.starts_with(['/', '~']) || path.is_empty();
+    let elsewhere = is_absolute(path) || path.starts_with('~') || path.is_empty();
     (!elsewhere).then_some(path)
+}
+
+/// What follows `root` in a path with plain slashes, whatever the capitals of both.
+fn after_drive<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    let root = root.trim_end_matches(['/', '\\']);
+    let (start, rest) = path.split_at_checked(root.len())?;
+    let is_same = start.eq_ignore_ascii_case(&root.replace('\\', "/"));
+    is_same.then_some(rest)
 }
 
 /// `sure` says that something else already hints at a file, so that any plausible
@@ -267,6 +282,29 @@ mod tests {
         ] {
             assert_eq!(file_ref(text, ROOT), file(path, line), "{text}");
         }
+    }
+
+    #[test]
+    fn windows_paths_are_recognised_in_every_form() {
+        let root = r"C:\Users\Ada\ledger";
+        for (text, path, line) in [
+            (r"C:\Users\Ada\ledger\src\é.rs:12", "src/é.rs", Some(12)),
+            ("c:/users/ada/ledger/src/a.rs", "src/a.rs", None),
+            (r"src\a.rs#L3", "src/a.rs", Some(3)),
+            (r".\src\a.rs", "src/a.rs", None),
+        ] {
+            assert_eq!(file_ref(text, root), file(path, line), "{text}");
+        }
+        for text in [
+            r"C:\Users\Ada\ledger2\a.rs",
+            r"D:\a.rs",
+            r"\\x\y\a.rs",
+            r"C:\",
+            r"..\a.rs",
+        ] {
+            assert_eq!(file_ref(text, root), None, "{text}");
+        }
+        assert_eq!(file_ref(r"src\a.rs", ROOT), None);
     }
 
     #[test]

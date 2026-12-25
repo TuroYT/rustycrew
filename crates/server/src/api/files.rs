@@ -3,12 +3,14 @@
 
 use super::paths::explain;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustycrew_platform::{files, path};
 use rustycrew_proto::{DirEntry, ErrorCode, FileContent, RpcError};
 use sha2::{Digest, Sha256};
 use std::{
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
 
@@ -61,15 +63,18 @@ pub fn locate(root: &Path, path: &str) -> Result<Located, RpcError> {
     if path.len() > MAX_PATH_BYTES {
         return Err(invalid("This path is too long."));
     }
-    let parts = normalize(root, path)?;
+    let mut parts = normalize(root, path)?;
     let mut current = root.to_owned();
-    for (at, part) in parts.iter().enumerate() {
-        let next = current.join(part);
+    for at in 0..parts.len() {
+        let next = current.join(&parts[at]);
         match fs::symlink_metadata(&next) {
             Ok(meta) if meta.is_symlink() => {
                 current = follow(root, &next, &parts[..=at])?;
             }
-            Ok(_) => current = next,
+            Ok(_) => {
+                parts[at] = own_name(&next).unwrap_or_else(|| parts[at].clone());
+                current.push(&parts[at]);
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let mut full = current;
                 full.extend(&parts[at..]);
@@ -97,7 +102,7 @@ pub fn locate(root: &Path, path: &str) -> Result<Located, RpcError> {
 }
 
 fn follow(root: &Path, link: &Path, parts: &[String]) -> Result<PathBuf, RpcError> {
-    let target = fs::canonicalize(link).map_err(|error| match error.kind() {
+    let target = path::canonicalize(link).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => invalid(format!(
             "{} is a link to something that does not exist.",
             parts.join("/")
@@ -114,24 +119,39 @@ fn follow(root: &Path, link: &Path, parts: &[String]) -> Result<PathBuf, RpcErro
     }
 }
 
+/// The name on the disk, where others lead to the same file: `.GIT` and `GIT~1` for `.git`.
+fn own_name(path: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let real = path::canonicalize(path).ok()?;
+    Some(real.file_name()?.to_str()?.to_owned())
+}
+
 /// The parts of a path without `.` and `..`, which may not climb above the root.
 fn normalize(root: &Path, path: &str) -> Result<Vec<String>, RpcError> {
-    let relative = match path.strip_prefix('/') {
-        None => path,
-        Some(_) => Path::new(path)
-            .strip_prefix(root)
-            .ok()
-            .and_then(Path::to_str)
-            .ok_or_else(|| invalid(format!("{path} is outside the workspace.")))?,
+    let outside = || invalid(format!("{path} is outside the workspace."));
+    let given = Path::new(path);
+    // On Windows `\\a` and `C:a` are neither relative nor absolute.
+    let is_drive = matches!(given.components().next(), Some(Component::Prefix(_)));
+    let relative = if given.has_root() || is_drive {
+        let inside = path::strip_prefix(given, root).ok_or_else(outside)?;
+        inside.to_str().ok_or_else(outside)?.to_owned()
+    } else {
+        path.to_owned()
     };
     let mut parts: Vec<String> = Vec::new();
-    for part in relative.split('/') {
+    for part in relative.split(std::path::is_separator) {
         match part {
             "" | "." => {}
             ".." => {
                 if parts.pop().is_none() {
-                    return Err(invalid(format!("{path} is outside the workspace.")));
+                    return Err(outside());
                 }
+            }
+            // It would lead to a device, or to a hidden part of another file.
+            part if cfg!(windows) && !path::is_plain_name(part) => {
+                return Err(invalid(format!("Windows has no files called {part}.")));
             }
             part => parts.push(part.to_owned()),
         }
@@ -164,13 +184,13 @@ pub fn list(root: &Path, path: &str) -> Result<Vec<DirEntry>, RpcError> {
 
 fn entry_of(root: &Path, parent: &[String], entry: &fs::DirEntry) -> Option<DirEntry> {
     let name = entry.file_name().into_string().ok()?;
-    if name == ".git" {
+    if name.eq_ignore_ascii_case(".git") {
         return None;
     }
     let is_dir = match entry.file_type().ok()? {
         kind if kind.is_symlink() => {
             // A link out of the workspace, or to nothing, is shown as a file nobody can open.
-            fs::canonicalize(entry.path())
+            path::canonicalize(entry.path())
                 .ok()
                 .filter(|target| target.starts_with(root))
                 .is_some_and(|target| target.is_dir())
@@ -327,7 +347,10 @@ pub fn write(
     if at.parts.is_empty() {
         return Err(invalid("Choose a file to save."));
     }
-    if at.parts.iter().any(|part| part == ".git") {
+    // The real place counts too: a link may lead there.
+    let real = at.full.strip_prefix(root).unwrap_or(&at.full);
+    let is_git = |part: &OsStr| part.eq_ignore_ascii_case(".git");
+    if at.parts.iter().any(|part| is_git(part.as_ref())) || real.iter().any(is_git) {
         return Err(invalid("Files inside .git cannot be saved from here."));
     }
     let _alone = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -392,7 +415,7 @@ fn replace(target: &Path, bytes: &[u8], old: Option<&fs::Metadata>) -> io::Resul
         &crate::util::random_token()[..12]
     ));
     let written =
-        write_temporary(&temporary, bytes, old).and_then(|()| fs::rename(&temporary, target));
+        write_temporary(&temporary, bytes, old).and_then(|()| files::replace(&temporary, target));
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
         return written;

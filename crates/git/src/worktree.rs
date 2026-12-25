@@ -3,6 +3,7 @@
 use crate::exec::{SLOW, finish};
 use crate::files::{lossy, path_of};
 use crate::{GitError, Repo, Result, invalid};
+use rustycrew_platform::path::canonicalize;
 use std::path::{Path, PathBuf};
 
 /// One block of `git worktree list --porcelain`.
@@ -125,6 +126,8 @@ impl Repo {
             refuse_changes(&worktree.path).await?;
         }
         self.refuse_lost_commits(&worktree).await?;
+        #[cfg(windows)]
+        refuse_open(worktree.path.clone()).await?;
         // Not from our own folder: it may be the one that goes away.
         let mut run = crate::exec::Run::git(&main).args(["worktree", "remove"]);
         if force {
@@ -206,13 +209,39 @@ async fn refuse_changes(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Windows removes nothing that a program works in. Finding that out halfway would lose a
+/// part, so the folder is moved away and back first, which takes the same permission.
+#[cfg(windows)]
+async fn refuse_open(path: PathBuf) -> Result<()> {
+    use rustycrew_platform::files;
+    if !path.exists() {
+        return Ok(());
+    }
+    crate::exec::blocking(move || {
+        let aside = aside(&path);
+        match files::replace(&path, &aside) {
+            Ok(()) => Ok(files::replace(&aside, &path)?),
+            Err(error) if files::is_in_use(&error) => invalid(format!(
+                "A program still works in {}. Close the terminals, editors and agents that use it, then try again.",
+                path.display()
+            )),
+            Err(error) => Err(error.into()),
+        }
+    })
+    .await
+}
+
+fn aside(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".removed-{}", std::process::id()));
+    path.with_file_name(name)
+}
+
 /// Removes the folder of a worktree git no longer knows. It gets another name first: what
 /// writes to it by its path then stops being in the way.
 async fn remove_rest(path: &Path) -> Result<()> {
     const TRIES: u32 = 10;
-    let mut name = path.file_name().unwrap_or_default().to_owned();
-    name.push(format!(".removed-{}", std::process::id()));
-    let aside = path.with_file_name(name);
+    let aside = aside(path);
     let rest = match tokio::fs::rename(path, &aside).await {
         Ok(()) => aside.as_path(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -238,7 +267,7 @@ async fn remove_rest(path: &Path) -> Result<()> {
 
 /// Follows symlinks in the part of the path that exists.
 fn resolve(path: &Path) -> PathBuf {
-    if let Ok(real) = path.canonicalize() {
+    if let Ok(real) = canonicalize(path) {
         return real;
     }
     match (path.parent(), path.file_name()) {

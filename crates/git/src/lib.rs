@@ -36,6 +36,7 @@ pub use tools::tools;
 use exec::Run;
 pub use exec::{Update, Watch};
 use files::path_of;
+use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::*;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -101,7 +102,8 @@ pub enum Compare {
 impl Repo {
     /// `None` when `path` is not inside a working tree.
     pub async fn discover(path: &Path) -> Result<Option<Self>> {
-        let Ok(root) = tokio::fs::canonicalize(path).await else {
+        let path = path.to_owned();
+        let Ok(root) = exec::blocking(move || Ok(canonicalize(path)?)).await else {
             return Ok(None);
         };
         if !root.is_dir() {

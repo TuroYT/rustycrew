@@ -10,6 +10,7 @@ use super::output::{self, Section};
 use super::patch::{Patch, counts, read};
 use super::words::bare_command;
 use crate::panel::{FileIcon, Surface};
+use crate::paths::{is_absolute, last_slash};
 use crate::ui::float::on_resize;
 use crate::ui::{Axis, Button, InlineButton, InlineTone, Kind, Size, Splitter};
 use leptos::html;
@@ -288,7 +289,7 @@ fn section_view(section: &Section, needles: &[String]) -> impl IntoView + use<> 
 #[component]
 fn FilePath(path: String) -> impl IntoView {
     let chat = Chat::expect();
-    let (folder, name) = match path.rfind('/') {
+    let (folder, name) = match last_slash(&path) {
         Some(at) => path.split_at(at + 1),
         None => ("", path.as_str()),
     };
@@ -297,7 +298,7 @@ fn FilePath(path: String) -> impl IntoView {
         <span class="truncate"><span class="muted">{folder.to_owned()}</span>{name.to_owned()}</span>
     };
     // Outside of the workspace there is nothing to open.
-    if path.starts_with('/') || !untrack(|| chat.app.shell.full_access()) {
+    if is_absolute(&path) || !untrack(|| chat.app.shell.full_access()) {
         return view! { <span class="read-path">{text}</span> }.into_any();
     }
     view! {

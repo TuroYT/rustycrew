@@ -184,10 +184,14 @@ mod tests {
             mime: "text/plain".into(),
             size: 3,
         }];
+        let file = std::path::absolute(config().attachment(&"att_1".into())).unwrap();
         assert_eq!(
             text(&config(), &message, None),
-            "Fix these\n\nReview comments:\n\nsrc/a.rs, lines 3-4:\n> let a = 1;\n> let é = 2;\nRename\n\n\
-             b, line 9:\nWhy?\n\nAttached files:\n- /data/attachments/att_1 (log.txt, text/plain)"
+            format!(
+                "Fix these\n\nReview comments:\n\nsrc/a.rs, lines 3-4:\n> let a = 1;\n> let é = 2;\nRename\n\n\
+             b, line 9:\nWhy?\n\nAttached files:\n- {} (log.txt, text/plain)",
+                file.display()
+            )
         );
     }
 

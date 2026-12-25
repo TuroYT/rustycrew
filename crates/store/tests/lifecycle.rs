@@ -1,18 +1,10 @@
 mod common;
 
 use common::*;
+use rustycrew_platform::testing::{assert_private, expose};
 use rustycrew_proto::*;
 use rustycrew_store::Store;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-
-fn mode(path: &Path) -> u32 {
-    std::fs::metadata(path)
-        .expect("metadata")
-        .permissions()
-        .mode()
-        & 0o777
-}
 
 fn sibling(path: &Path, suffix: &str) -> std::path::PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -35,11 +27,11 @@ async fn the_database_and_its_wal_files_are_private() {
         .items_save(&"t".into(), vec![user("i", None, 1, "x")])
         .await
         .unwrap();
-    assert_eq!(mode(&path), 0o600);
+    assert_private(&path);
     for suffix in ["-wal", "-shm"] {
         let side = sibling(&path, suffix);
         assert!(side.exists(), "{suffix} exists while the store is open");
-        assert_eq!(mode(&side), 0o600, "{suffix}");
+        assert_private(&side);
     }
 }
 
@@ -48,25 +40,22 @@ async fn an_existing_open_file_is_made_private() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.sqlite");
     drop(Store::open(&path).unwrap());
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    expose(&path);
     let store = Store::open(&path).unwrap();
-    assert_eq!(mode(&path), 0o600);
+    assert_private(&path);
     store.project_save(&project("p", "/p")).await.unwrap();
 }
 
 #[tokio::test]
 async fn missing_folders_are_created_private_and_existing_ones_are_left_alone() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    expose(dir.path());
     let nested = dir.path().join("a").join("b");
     let store = Store::open(&nested.join("db.sqlite")).unwrap();
-    assert_eq!(mode(&dir.path().join("a")), 0o700);
-    assert_eq!(mode(&nested), 0o700);
-    assert_eq!(
-        mode(dir.path()),
-        0o755,
-        "a folder that existed is not touched"
-    );
+    assert_private(&dir.path().join("a"));
+    assert_private(&nested);
+    let left_alone = std::panic::catch_unwind(|| assert_private(dir.path()));
+    assert!(left_alone.is_err(), "a folder that existed is not touched");
     assert!(store.projects().await.unwrap().is_empty());
 }
 
