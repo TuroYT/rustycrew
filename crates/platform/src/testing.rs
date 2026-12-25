@@ -144,25 +144,61 @@ pub fn expose(path: &Path) {
     icacls(path, &["/grant", "*S-1-1-0:R"]);
 }
 
-/// Whether a process runs.
-pub fn is_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    return rustix::process::test_kill_process(unix_pid(pid)).is_ok();
+/// A process that told its number in a file. Windows soon gives the number to another one,
+/// which began after the file was written.
+#[derive(Clone, Copy, Debug)]
+pub struct Process {
+    pub(crate) pid: u32,
     #[cfg(windows)]
-    crate::win32::processes()
-        .unwrap()
-        .iter()
-        .any(|one| one.pid == pid)
+    told: std::time::SystemTime,
 }
 
-/// Kills a process, if it is still there.
-pub fn kill(pid: u32) {
-    #[cfg(unix)]
-    let _ = rustix::process::kill_process(unix_pid(pid), rustix::process::Signal::KILL);
+impl Process {
+    pub fn told_by(pid: u32, file: &Path) -> Self {
+        #[cfg(unix)]
+        let _ = file;
+        Self {
+            pid,
+            #[cfg(windows)]
+            told: file.metadata().unwrap().modified().unwrap(),
+        }
+    }
+
+    pub fn is_alive(&self) -> bool {
+        #[cfg(unix)]
+        return rustix::process::test_kill_process(unix_pid(self.pid)).is_ok();
+        #[cfg(windows)]
+        self.open().is_some()
+    }
+
+    /// Kills it, if it is still there.
+    pub fn kill(&self) {
+        #[cfg(unix)]
+        let _ = rustix::process::kill_process(unix_pid(self.pid), rustix::process::Signal::KILL);
+        // Nobody else gets the number while the process is open.
+        #[cfg(windows)]
+        if let Some(_open) = self.open() {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/f", "/pid", &self.pid.to_string()])
+                .output();
+        }
+    }
+
+    /// `None` once it ended, whoever has its number now.
     #[cfg(windows)]
-    let _ = std::process::Command::new("taskkill")
-        .args(["/f", "/pid", &pid.to_string()])
-        .output();
+    fn open(&self) -> Option<std::os::windows::io::OwnedHandle> {
+        use crate::win32;
+        use std::os::windows::io::AsHandle;
+        let process = win32::open_process(self.pid).ok()?;
+        let is_it = win32::started(process.as_handle()).is_ok_and(|began| began <= self.told);
+        let runs = || {
+            win32::processes()
+                .unwrap()
+                .iter()
+                .any(|one| one.pid == self.pid)
+        };
+        (is_it && runs()).then_some(process)
+    }
 }
 
 /// Presses Ctrl+C for a server. On Windows a test shares no console with it, and asks it to

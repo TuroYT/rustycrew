@@ -54,7 +54,7 @@ async fn a_killed_server_leaves_no_agent_and_its_threads_can_go_on() {
         .await;
     // With those that were only asked what they offer.
     let agents = world.agent_processes();
-    assert!(agents.iter().filter(|agent| is_alive(**agent)).count() >= 2);
+    assert!(agents.iter().filter(|agent| agent.is_alive()).count() >= 2);
 
     server.kill().await;
     client.until_closed().await;
@@ -113,7 +113,7 @@ async fn a_server_asked_to_stop_ends_agents_and_terminals_first() {
         .await;
     let command = world.process_in(&world.path("command-pid")).await;
     let mut processes = world.agent_processes();
-    assert!(processes.iter().filter(|agent| is_alive(**agent)).count() >= 2);
+    assert!(processes.iter().filter(|agent| agent.is_alive()).count() >= 2);
     processes.extend([sleeper, command]);
 
     server.ask_to_stop();
@@ -122,7 +122,7 @@ async fn a_server_asked_to_stop_ends_agents_and_terminals_first() {
     let exit = server.ended().await;
     assert!(exit.status.success(), "{exit:?}");
     for process in &processes {
-        assert!(!is_alive(*process), "{process:?} outlived the server");
+        assert!(!process.is_alive(), "{process:?} outlived the server");
     }
     assert!(!world.home().join("server.json").exists());
     let status = run(&world, &["status"]).await;

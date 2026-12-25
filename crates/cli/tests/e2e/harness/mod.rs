@@ -8,7 +8,7 @@ mod server;
 pub use agent::{ACP, CLAUDE};
 pub use client::{Client, Refused, assistant_text};
 pub use http::Answer;
-pub use rustycrew_platform::testing::is_alive;
+pub use rustycrew_platform::testing::Process;
 pub use server::{Server, run};
 
 use rustycrew_platform::testing;
@@ -145,19 +145,25 @@ impl World {
     }
 
     /// Agents started so far, ended or not.
-    pub fn agent_processes(&self) -> Vec<u32> {
+    pub fn agent_processes(&self) -> Vec<Process> {
         let Ok(entries) = std::fs::read_dir(self.path("agent/pids")) else {
             return Vec::new();
         };
-        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
-        names.map(|name| name.parse().unwrap()).collect()
+        let files = entries.map(|entry| entry.unwrap());
+        files
+            .map(|file| {
+                let name = file.file_name().into_string().unwrap();
+                Process::told_by(name.parse().unwrap(), &file.path())
+            })
+            .collect()
     }
 
     /// The process that wrote its number in a file of the project folder.
-    pub async fn process_in(&self, file: &Path) -> u32 {
+    pub async fn process_in(&self, file: &Path) -> Process {
         eventually("a program to tell its number", || {
             let text = std::fs::read_to_string(file).ok()?;
-            text.ends_with('\n').then(|| text.trim().parse().unwrap())
+            let pid = text.strip_suffix('\n')?.trim().parse().unwrap();
+            Some(Process::told_by(pid, file))
         })
         .await
     }
@@ -167,7 +173,7 @@ impl Drop for World {
     /// A test that failed must not leave agents behind.
     fn drop(&mut self) {
         for process in self.agent_processes() {
-            testing::kill(process);
+            process.kill();
         }
     }
 }
@@ -185,9 +191,9 @@ pub fn git(folder: &Path, home: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-pub async fn wait_until_gone(processes: &[u32]) {
+pub async fn wait_until_gone(processes: &[Process]) {
     eventually("every process to be gone", || {
-        (!processes.iter().any(|process| is_alive(*process))).then_some(())
+        (!processes.iter().any(Process::is_alive)).then_some(())
     })
     .await;
 }

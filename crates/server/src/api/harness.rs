@@ -231,8 +231,9 @@ impl World {
 
     pub fn kill_agents(&self) {
         for entry in std::fs::read_dir(self.dir.path().join("pids")).unwrap() {
-            let name = entry.unwrap().file_name();
-            rustycrew_platform::testing::kill(name.to_str().unwrap().parse().unwrap());
+            let file = entry.unwrap();
+            let pid = file.file_name().to_str().unwrap().parse().unwrap();
+            rustycrew_platform::testing::Process::told_by(pid, &file.path()).kill();
         }
     }
 

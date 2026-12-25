@@ -40,7 +40,8 @@ fn is_alive(pid: &str) -> bool {
 
 #[cfg(all(unix, not(target_os = "linux")))]
 fn is_alive(pid: &str) -> bool {
-    crate::testing::is_alive(pid.parse().unwrap())
+    let pid = pid.parse().unwrap();
+    crate::testing::Process { pid }.is_alive()
 }
 
 #[cfg(unix)]
