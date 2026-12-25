@@ -51,7 +51,7 @@ entries! {
     AGENT_TOOLS = General, "agent-tools", "Give agents the RustyCrew tools",
         "Lets an agent list threads, hand work to another thread and schedule prompts.";
     SHELL = General, "shell", "Shell for terminals",
-        "A path or a command name. Empty uses your login shell.";
+        "A path or a command name. Empty uses your login shell, or PowerShell on Windows.";
 
     MODE = Appearance, "mode", "Color scheme", "";
     THEMES = Appearance, "themes", "Themes",

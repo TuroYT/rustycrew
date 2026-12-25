@@ -3,6 +3,7 @@
 
 use super::items::{Item, Run};
 use crate::app::App;
+use crate::paths::{is_absolute, is_windows, last_slash, slashed};
 use crate::router::Route;
 use crate::ui::{Icon, Toast};
 use leptos::prelude::*;
@@ -32,6 +33,7 @@ pub enum Goal {
 /// Whether someone who types this means a folder.
 pub fn is_path(text: &str) -> bool {
     text == "~"
+        || is_windows(text)
         || ["/", "~/", "./", "../"]
             .iter()
             .any(|start| text.starts_with(start))
@@ -40,7 +42,7 @@ pub fn is_path(text: &str) -> bool {
 /// The folder a path goes through, and what is typed after it.
 fn split(text: &str) -> (&str, &str) {
     let text = text.trim_start();
-    let at = text.rfind('/').map_or(0, |at| at + 1);
+    let at = last_slash(text).map_or(0, |at| at + 1);
     match &text[at..] {
         "~" if at == 0 => (text, ""),
         ".." => (text, ""),
@@ -48,19 +50,10 @@ fn split(text: &str) -> (&str, &str) {
     }
 }
 
-/// `folder` followed by one slash.
-fn slashed(folder: &str) -> String {
-    if folder.is_empty() || folder.ends_with('/') {
-        folder.to_owned()
-    } else {
-        format!("{folder}/")
-    }
-}
-
 /// The path as the server needs it: a relative one starts from the project on screen.
 /// `None` without a project.
 fn absolute(path: &str, project: Option<&str>) -> Option<String> {
-    if path.starts_with(['/', '~']) {
+    if is_absolute(path) || path.starts_with('~') {
         return Some(path.to_owned());
     }
     Some(format!("{}{path}", slashed(project?)))
@@ -154,7 +147,12 @@ fn rows(text: &str, listing: &FolderListing) -> (Vec<Item>, usize) {
         } else {
             Icon::Folder
         };
-        let path = format!("{parent}{}/", folder.name);
+        // Above the drives of Windows there is nothing that their names could follow.
+        let path = if is_windows(&folder.name) {
+            folder.name.clone()
+        } else {
+            slashed(&format!("{parent}{}", folder.name))
+        };
         Item::new(
             format!("folder:{}", folder.name),
             icon,
@@ -185,11 +183,8 @@ fn complete(text: &str, folders: &[DirEntry]) -> Option<String> {
         shared.truncate(same);
     }
     let shared: String = shared.into_iter().collect();
-    let done = format!(
-        "{}{shared}{}",
-        slashed(parent),
-        if alone { "/" } else { "" }
-    );
+    let done = format!("{}{shared}", slashed(parent));
+    let done = if alone { slashed(&done) } else { done };
     (alone || shared.chars().count() > leaf.chars().count()).then_some(done)
 }
 
@@ -516,6 +511,10 @@ mod tests {
             ("../é", ("../", "é")),
             ("app", ("", "app")),
             (" ~/a", ("~/", "a")),
+            (r"/a\b", ("/", r"a\b")),
+            (r"C:\", (r"C:\", "")),
+            (r"C:\Users\é", (r"C:\Users\", "é")),
+            (r"C:\Users\..", (r"C:\Users\..", "")),
         ] {
             assert_eq!(split(text), parts, "{text:?}");
         }
@@ -524,7 +523,7 @@ mod tests {
     #[test]
     fn what_looks_like_a_path_is_browsed() {
         assert!(
-            ["~", "~/x", "/", "./", "../a"]
+            ["~", "~/x", "/", "./", "../a", r"C:\", "d:/x"]
                 .iter()
                 .all(|text| is_path(text))
         );
@@ -540,6 +539,8 @@ mod tests {
         assert_eq!(absolute("../x", Some("/srv/app")).unwrap(), "/srv/app/../x");
         assert_eq!(absolute("", Some("/")).unwrap(), "/");
         assert_eq!(absolute("~/x", None).unwrap(), "~/x");
+        assert_eq!(absolute(r"C:\x", None).unwrap(), r"C:\x");
+        assert_eq!(absolute("x", Some(r"C:\app")).unwrap(), r"C:\app\x");
         assert_eq!(absolute("x", None), None);
     }
 
@@ -568,12 +569,17 @@ mod tests {
         let (items, _) = rows("~", &listing(&["app"]));
         assert_eq!(items[0].run, Run::Browse("/home/".into()));
         assert_eq!(items[1].run, Run::Browse("~/app/".into()));
+        let (items, _) = rows(r"C:\Users\", &listing(&["me"]));
+        assert_eq!(items[1].run, Run::Browse(r"C:\Users\me\".into()));
+        let (items, _) = rows("/", &listing(&[r"C:\"]));
+        assert_eq!(items[1].run, Run::Browse(r"C:\".into()));
     }
 
     #[test]
     fn tab_goes_as_far_as_the_folders_agree() {
         let folders: Vec<DirEntry> = ["code", "Codex", "docs"].map(folder).into();
         assert_eq!(complete("~/d", &folders).as_deref(), Some("~/docs/"));
+        assert_eq!(complete(r"C:\d", &folders).as_deref(), Some(r"C:\docs\"));
         assert_eq!(complete("~/c", &folders).as_deref(), Some("~/code"));
         assert_eq!(complete("~/code", &folders), None, "both still fit");
         assert_eq!(complete("~/z", &folders), None);

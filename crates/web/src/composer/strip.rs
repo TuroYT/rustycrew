@@ -4,6 +4,7 @@
 use super::branches::{BranchButton, FromRemote};
 use super::permissions::PermissionsButton;
 use crate::app::use_app;
+use crate::paths::file_name;
 use crate::ui::{Align, Glyph, Icon, MenuButton, MenuEntry, Side};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{GitBranches, GitSwitch};
@@ -17,14 +18,10 @@ const PREVIOUS: &str = "Previous worktree";
 fn workspace_name(workspace: &Workspace) -> String {
     match workspace.kind {
         WorkspaceKind::Local => "Local checkout".to_owned(),
-        WorkspaceKind::Worktree => workspace
-            .path
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .filter(|name| !name.is_empty())
-            .unwrap_or("Worktree")
-            .to_owned(),
+        WorkspaceKind::Worktree => match file_name(&workspace.path) {
+            "" => "Worktree".to_owned(),
+            name => name.to_owned(),
+        },
     }
 }
 

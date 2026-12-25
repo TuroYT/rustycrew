@@ -6,6 +6,7 @@ use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
 use crate::net::Connection;
+use crate::paths::is_absolute;
 use crate::ui::{Badge, BadgeKind, Button, Icon, Kind, Select, SelectOption, Size, Skeleton};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -55,14 +56,8 @@ fn describe(c: char) -> String {
 /// An absolute path, a path under the home folder, or nothing.
 fn check_folder(text: &str) -> Result<String, String> {
     let folder = text.trim();
-    let windows_drive = folder.chars().nth(1) == Some(':')
-        && folder
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic());
-    let absolute =
-        folder.starts_with('/') || folder == "~" || folder.starts_with("~/") || windows_drive;
-    if folder.is_empty() || absolute {
+    let is_known = is_absolute(folder) || folder == "~" || folder.starts_with("~/");
+    if folder.is_empty() || is_known {
         Ok(folder.to_owned())
     } else {
         Err("Use an absolute path such as /home/you/worktrees, or leave it empty.".to_owned())

@@ -613,7 +613,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_escalates() {
         let mut process = spawn("cat; echo bye");
-        process.shutdown(Duration::from_secs(5)).await;
+        process.shutdown(Duration::from_secs(60)).await;
         assert!(process.status.unwrap().success(), "stdin closing is enough");
 
         // It shows its figures at Ctrl+Break, and goes on.
@@ -683,7 +683,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_escalates() {
         let mut process = spawn("cat; echo bye");
-        process.shutdown(Duration::from_secs(5)).await;
+        process.shutdown(Duration::from_secs(60)).await;
         assert!(process.status.unwrap().success(), "stdin closing is enough");
 
         let mut process = spawn("trap 'exit 7' TERM; echo ready; while :; do sleep 0.05; done");

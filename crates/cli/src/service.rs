@@ -594,6 +594,7 @@ fn scheduled_task(launch: &Launch) -> String {
          <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
          \x20 <RegistrationInfo>\n\
          \x20   <Description>RustyCrew, a crew of coding agents in your browser</Description>\n\
+         \x20   <Documentation>{home}</Documentation>\n\
          \x20 </RegistrationInfo>\n\
          \x20 <Triggers>\n\
          \x20   <LogonTrigger>\n\
@@ -627,7 +628,6 @@ fn scheduled_task(launch: &Launch) -> String {
          \x20   <Exec>\n\
          \x20     <Command>{console}</Command>\n\
          \x20     <Arguments>--headless{words}</Arguments>\n\
-         \x20     <WorkingDirectory>{home}</WorkingDirectory>\n\
          \x20   </Exec>\n\
          \x20 </Actions>\n\
          </Task>\n",
@@ -639,8 +639,8 @@ fn scheduled_task(launch: &Launch) -> String {
 }
 
 fn home_in_task(definition: &str) -> Option<PathBuf> {
-    let (_, rest) = definition.split_once("<WorkingDirectory>")?;
-    let (home, _) = rest.split_once("</WorkingDirectory>")?;
+    let (_, rest) = definition.split_once("<Documentation>")?;
+    let (home, _) = rest.split_once("</Documentation>")?;
     Some(xml_unescape(home).into())
 }
 

@@ -58,6 +58,7 @@ try {
     Invoke-Crew 0 @('service', 'uninstall')
 }
 finally {
+    schtasks /Query /V /FO LIST /TN "RustyCrew $env:USERDOMAIN $env:USERNAME"
     & $Program service uninstall | Out-Null
     Get-ChildItem (Join-Path $data 'logs') -ErrorAction SilentlyContinue | Get-Content -Tail 20
     Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
