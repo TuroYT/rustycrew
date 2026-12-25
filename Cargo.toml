@@ -3,6 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 # The web client targets wasm32, so it is built on its own.
 default-members = [
+    "crates/platform",
     "crates/peer",
     "crates/proto",
     "crates/store",
@@ -22,6 +23,7 @@ license = "MIT"
 authors = ["Romain Pinsolle"]
 
 [workspace.dependencies]
+rustycrew-platform = { path = "crates/platform" }
 rustycrew-proto = { path = "crates/proto" }
 rustycrew-store = { path = "crates/store" }
 rustycrew-agents = { path = "crates/agents" }
