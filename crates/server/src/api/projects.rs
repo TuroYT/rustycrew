@@ -85,17 +85,26 @@ fn folder_name(input: &str) -> Reply<&str> {
     Ok(name)
 }
 
+/// Whether git would find a repository here, without asking it.
+fn has_repository(folder: &Path) -> bool {
+    folder
+        .ancestors()
+        .any(|folder| folder.join(".git").exists())
+}
+
 /// The project of this folder, made if it does not exist. The caller holds [`EDITING`].
 async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
     let canonical = folder
         .canonicalize()
         .map_err(|error| paths::explain(folder, &error))?;
     let path = paths::text(&canonical)?;
-    if let Some(known) = app.store.project_by_path(&path).await.map_err(internal)? {
-        return Ok(known);
-    }
+    let known = app.store.project_by_path(&path).await.map_err(internal)?;
     let repo = match Repo::discover(&canonical).await {
         Ok(repo) => repo,
+        // Taken for a plain folder, it would stay one: say what is wrong instead.
+        Err(error) if known.is_none() && has_repository(&canonical) => {
+            return Err(git_error(error));
+        }
         Err(error) => {
             tracing::warn!("cannot read the repository of {path}: {error}");
             None
@@ -105,6 +114,15 @@ async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
         Some(repo) => repo.default_branch().await.unwrap_or_default(),
         None => None,
     };
+    if let Some(mut known) = known {
+        if known.is_git || repo.is_none() {
+            return Ok(known);
+        }
+        // It became a repository since it was added.
+        known.is_git = true;
+        known.default_branch = default_branch;
+        return save(app, known).await;
+    }
     let position = app
         .store
         .projects()
@@ -132,6 +150,10 @@ async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
         default_workspace: None,
         actions: Vec::new(),
     };
+    save(app, project).await
+}
+
+async fn save(app: &Shared, project: Project) -> Reply<Project> {
     app.store.project_save(&project).await.map_err(internal)?;
     app.hub.shell(ShellChange::Project {
         project: project.clone(),
@@ -161,11 +183,7 @@ pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
     project.default_config = sent.default_config;
     project.default_workspace = sent.default_workspace;
     project.missing = !Path::new(&project.path).is_dir();
-    app.store.project_save(&project).await.map_err(internal)?;
-    app.hub.shell(ShellChange::Project {
-        project: project.clone(),
-    });
-    Ok(project)
+    save(app, project).await
 }
 
 /// Known to the catalog, or defined in the settings and not probed yet.
