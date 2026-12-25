@@ -4,9 +4,13 @@ use crate::{
     folder::Folder,
     message::{Choice, Zoom, colour},
 };
+#[cfg(target_os = "linux")]
+use gtk::prelude::GtkWindowExt;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use tao::platform::unix::WindowExtUnix;
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::LogicalPosition,
     window::{Theme, Window},
 };
 
@@ -97,15 +101,14 @@ impl Remembered {
         if self.maximized {
             return;
         }
-        let scale = window.scale_factor();
-        let size: LogicalSize<f64> = window.inner_size().to_logical(scale);
-        if size.width >= MIN_SIZE.0 && size.height >= MIN_SIZE.1 {
-            self.size = (size.width, size.height);
+        let size = size_of(window);
+        if size.0 >= MIN_SIZE.0 && size.1 >= MIN_SIZE.1 {
+            self.size = size;
         }
         if knows_places()
             && let Ok(position) = window.outer_position()
         {
-            let position: LogicalPosition<f64> = position.to_logical(scale);
+            let position: LogicalPosition<f64> = position.to_logical(window.scale_factor());
             self.position = Some((position.x, position.y));
         }
     }
@@ -140,6 +143,20 @@ fn knows_places() -> bool {
     cfg!(target_os = "macos")
         || std::env::var_os("GDK_BACKEND").is_some_and(|backend| backend == "x11")
         || std::env::var_os("WAYLAND_DISPLAY").is_none_or(|display| display.is_empty())
+}
+
+/// The size that opens the same window again. On Wayland the inner size has the title bar and
+/// the shadow in it, and the window would grow at each start.
+#[cfg(target_os = "linux")]
+fn size_of(window: &Window) -> (f64, f64) {
+    let (width, height) = window.gtk_window().size();
+    (width.into(), height.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn size_of(window: &Window) -> (f64, f64) {
+    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+    (size.width, size.height)
 }
 
 #[cfg(test)]

@@ -211,6 +211,11 @@ impl Desktop {
             Message::Look { choice, background } => {
                 self.remembered.look(choice, &background);
                 self.window.set_theme(self.remembered.theme());
+                if let Some((red, green, blue)) = self.remembered.background {
+                    let colour = (red, green, blue, u8::MAX);
+                    self.window.set_background_color(Some(colour));
+                    self.view.paint_behind(colour);
+                }
             }
             Message::Zoom { to } => {
                 let factor = self.remembered.zoom(to);

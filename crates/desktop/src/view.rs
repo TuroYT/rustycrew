@@ -247,6 +247,13 @@ impl View {
         }
     }
 
+    /// What shows until a page has drawn itself.
+    pub fn paint_behind(&self, colour: (u8, u8, u8, u8)) {
+        if let Err(error) = self.web.set_background_color(colour) {
+            tracing::warn!("could not colour the window: {error}");
+        }
+    }
+
     pub fn zoom(&self, factor: f64) {
         if let Err(error) = self.web.zoom(factor) {
             tracing::warn!("could not zoom: {error}");

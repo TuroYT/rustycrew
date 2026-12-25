@@ -55,20 +55,19 @@
     true,
   );
 
+  // Last to hear the wheel, so the page can keep it. Not passive: a zoom must not also scroll.
   let turned = 0;
   addEventListener(
     "wheel",
     (event) => {
-      if (!event.ctrlKey) return;
-      setTimeout(() => {
-        if (event.defaultPrevented) return;
-        turned += event.deltaMode === 0 ? event.deltaY : event.deltaY * 40;
-        if (Math.abs(turned) < 60) return;
-        send({ type: "zoom", to: turned < 0 ? "in" : "out" });
-        turned = 0;
-      });
+      if (!event.ctrlKey || event.defaultPrevented) return;
+      event.preventDefault();
+      turned += event.deltaMode === 0 ? event.deltaY : event.deltaY * 40;
+      if (Math.abs(turned) < 40) return;
+      send({ type: "zoom", to: turned < 0 ? "in" : "out" });
+      turned = 0;
     },
-    { capture: true, passive: true },
+    { passive: false },
   );
 
   // `drop.rs` repeats what is dragged over the window, for a web view that hides the files.
