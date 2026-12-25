@@ -26,9 +26,13 @@ tracing-subscriber.workspace = true
 tracing-appender = "0.2"
 
 [dev-dependencies]
+rustycrew-connect-api.workspace = true
+rustycrew-peer.workspace = true
 rustycrew-platform = { workspace = true, features = ["testing"] }
 base64.workspace = true
 futures-util.workspace = true
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+rusqlite.workspace = true
 tempfile.workspace = true
 tokio-tungstenite = "0.29"
 

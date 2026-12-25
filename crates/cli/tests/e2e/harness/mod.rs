@@ -2,14 +2,16 @@
 
 mod agent;
 mod client;
+mod connect;
 mod http;
 mod server;
 
 pub use agent::{ACP, CLAUDE};
 pub use client::{Client, Refused, assistant_text};
+pub use connect::{Browser, Connect, Linking, Phone};
 pub use http::Answer;
 pub use rustycrew_platform::testing::Process;
-pub use server::{Server, run};
+pub use server::{Exit, Server, run};
 
 use rustycrew_platform::testing;
 use rustycrew_proto::{rpc::*, *};
@@ -202,9 +204,13 @@ pub async fn wait_until_gone(processes: &[Process]) {
 
 /// For what happens outside the server, which sends no event about it.
 pub async fn eventually<T>(what: &str, look: impl Fn() -> Option<T>) -> T {
+    eventually_asked(what, async || look()).await
+}
+
+pub async fn eventually_asked<T>(what: &str, mut look: impl AsyncFnMut() -> Option<T>) -> T {
     let found = async {
         loop {
-            if let Some(found) = look() {
+            if let Some(found) = look().await {
                 return found;
             }
             tokio::time::sleep(POLL).await;

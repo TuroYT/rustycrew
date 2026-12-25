@@ -10,6 +10,7 @@
 mod harness;
 
 mod attachments;
+mod connect;
 mod conversation;
 mod crash;
 mod delegation;

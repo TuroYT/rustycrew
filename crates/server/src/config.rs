@@ -63,10 +63,6 @@ impl Config {
     pub fn database(&self) -> PathBuf {
         self.home.join("rustycrew.sqlite")
     }
-    /// What proves to a Connect server that it hears this machine.
-    pub fn connect_token(&self) -> PathBuf {
-        self.home.join("connect.token")
-    }
     pub fn attachments(&self) -> PathBuf {
         self.home.join("attachments")
     }
@@ -173,6 +169,11 @@ pub(crate) fn machine_secret(home: &Path) -> anyhow::Result<MachineSecret> {
     private::restrict_if_exists(&path)
         .with_context(|| format!("cannot restrict {}", path.display()))?;
     Ok(MachineSecret::from_bytes(bytes))
+}
+
+/// What proves to a Connect server that it hears this machine.
+pub(crate) fn connect_token(home: &Path) -> PathBuf {
+    home.join("connect.token")
 }
 
 /// Replaces the whole file or nothing. It is private from its first byte.

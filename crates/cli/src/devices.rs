@@ -77,12 +77,7 @@ impl Devices {
         if let Some(client) = Client::connect(home).await? {
             return Ok(Self::Running(client));
         }
-        let database = Config::new(home.to_owned(), ([127, 0, 0, 1], 0).into()).database();
-        if !database.exists() {
-            bail!("there is no RustyCrew data in {}", home.display());
-        }
-        let _lock = HomeLock::acquire(home)?;
-        let store = Store::open(&database).context("cannot open the database")?;
+        let (store, _lock) = open_data(home)?;
         Ok(Self::Stopped { store, _lock })
     }
 
@@ -99,6 +94,17 @@ impl Devices {
             Self::Stopped { store, .. } => Ok(store.device_delete(id).await?),
         }
     }
+}
+
+/// The database of a stopped server, and what keeps one from starting meanwhile.
+pub fn open_data(home: &Path) -> anyhow::Result<(Store, HomeLock)> {
+    let database = Config::new(home.to_owned(), ([127, 0, 0, 1], 0).into()).database();
+    if !database.exists() {
+        bail!("there is no RustyCrew data in {}", home.display());
+    }
+    let lock = HomeLock::acquire(home)?;
+    let store = Store::open(&database).context("cannot open the database")?;
+    Ok((store, lock))
 }
 
 /// Ids start with a time, so their ends tell them apart.

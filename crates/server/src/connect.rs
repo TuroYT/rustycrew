@@ -14,7 +14,7 @@ pub(crate) use upkeep::keep;
 use crate::{
     Config, Shared,
     api::{Reply, conflict},
-    config::write_private,
+    config::{connect_token, write_private},
     util::internal,
 };
 use adding::Pending;
@@ -24,6 +24,7 @@ use rustycrew_proto::{ConnectLink, ConnectState, ConnectStatus, ConnectUnlinked}
 use rustycrew_store::{ConnectAccount, Store};
 use std::{
     fs, io,
+    path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::watch;
@@ -86,7 +87,7 @@ impl Connect {
         let Some(account) = store.connect().await? else {
             return Ok(connect);
         };
-        let path = config.connect_token();
+        let path = connect_token(&config.home);
         let token = match fs::read_to_string(&path) {
             Ok(token) => token.trim().to_owned(),
             // The server refuses an empty token, and the status then says what to do.
@@ -141,7 +142,7 @@ impl Connect {
 
 /// The user said yes and the server noted it: from now on the link is kept.
 async fn adopt(app: &Shared, account: ConnectAccount, token: String) -> anyhow::Result<()> {
-    write_private(&app.config.connect_token(), token.as_bytes())
+    write_private(&connect_token(&app.config.home), token.as_bytes())
         .context("cannot write connect.token in the data folder")?;
     app.store.connect_set(Some(account.clone())).await?;
     tracing::info!(url = account.url, account = account.account, "linked");
@@ -156,7 +157,9 @@ pub(crate) async fn unlink(app: &Shared) -> Reply<Option<ConnectUnlinked>> {
     let Some(link) = app.connect.link.borrow().clone() else {
         return Ok(None);
     };
-    forget(&app.config, &app.store).await.map_err(internal)?;
+    forget(&app.config.home, &app.store)
+        .await
+        .map_err(internal)?;
     let told = app.connect.state().health.state == ConnectState::Online;
     // Whoever holds the socket now says goodbye and closes it.
     app.connect.link.send_replace(None);
@@ -168,9 +171,9 @@ pub(crate) async fn unlink(app: &Shared) -> Reply<Option<ConnectUnlinked>> {
 }
 
 /// Forgets the link of a data folder, also of one that no server uses.
-pub async fn forget(config: &Config, store: &Store) -> anyhow::Result<()> {
+pub async fn forget(home: &Path, store: &Store) -> anyhow::Result<()> {
     store.connect_set(None).await?;
-    match fs::remove_file(config.connect_token()) {
+    match fs::remove_file(connect_token(home)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             Err(error).context("cannot remove connect.token from the data folder")
         }

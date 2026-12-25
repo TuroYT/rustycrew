@@ -76,7 +76,7 @@ fn print(pairing: &Pairing, access: Access) {
 
 /// Two rows of modules per line. Colours are explicit, since a code printed light on
 /// dark is unreadable to many scanners.
-fn qr_lines(modules: &[Vec<bool>]) -> String {
+pub fn qr_lines(modules: &[Vec<bool>]) -> String {
     let side = modules.len() + 2 * BORDER;
     let dark = |x: usize, y: usize| {
         let at = |i: usize| i.checked_sub(BORDER);

@@ -2,6 +2,7 @@
 
 mod browser;
 mod client;
+mod connect;
 mod devices;
 mod doctor;
 mod pair;
@@ -37,6 +38,9 @@ enum Command {
     /// List or remove paired devices
     #[command(subcommand)]
     Devices(devices::DevicesCommand),
+    /// Reach this machine from anywhere, through a Connect server of your own
+    #[command(subcommand)]
+    Connect(connect::ConnectCommand),
     /// Keep the server running in the background
     #[command(subcommand)]
     Service(service::ServiceCommand),
@@ -77,6 +81,7 @@ async fn main() -> ExitCode {
         Command::Pair(args) => pair::run(args).await,
         Command::Status(args) => status::run(args).await,
         Command::Devices(command) => devices::run(command).await,
+        Command::Connect(command) => connect::run(command).await,
         Command::Service(command) => service::run(command).await,
         Command::Doctor(args) => doctor::run(args).await,
     };
@@ -116,6 +121,8 @@ mod tests {
         assert!(parse("rustycrew serve --allow-host https://crew.example").is_err());
         assert!(parse("rustycrew fly").is_err());
         parse("rustycrew devices revoke dev_1 --home /x").unwrap();
+        parse("rustycrew connect link connect.example.com --home /x").unwrap();
+        assert!(parse("rustycrew connect link").is_err());
     }
 
     #[test]
