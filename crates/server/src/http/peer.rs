@@ -24,14 +24,14 @@ use axum::{
 use futures_util::{Sink, SinkExt, Stream, StreamExt, future::ready};
 use port::{Asked, Port};
 use rustycrew_peer::{
-    CloseCode, Greeting, HANDSHAKE_TIME, HEADER, MAX_PAYLOAD, MAX_UNFINISHED, PING_EVERY, SILENCE,
-    Versions,
+    CloseCode, Greeting, HANDSHAKE_TIME, HEADER, LinkError, MAX_PAYLOAD, MAX_UNFINISHED,
+    PING_EVERY, SILENCE, Versions,
 };
 use rustycrew_proto::{DeviceId, ErrorCode};
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tally::Tally;
 use tokio::{
@@ -40,9 +40,14 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
-const MAX_FRAME: usize = HEADER + MAX_PAYLOAD;
+pub(crate) const MAX_FRAME: usize = HEADER + MAX_PAYLOAD;
 /// Bytes of messages that one device may have on their way in, over all its connections.
 const MAX_HELD: usize = 16 * 1024 * 1024;
+/// How often a link that this machine dialled looks at the clocks, how far they may differ, and
+/// how long the other end may then take to answer.
+const CLOCK_LOOKS: Duration = Duration::from_secs(5);
+const CLOCK_DRIFT: Duration = Duration::from_secs(15);
+const AFTER_SLEEP: Duration = Duration::from_secs(3);
 /// How long the last frames may take to leave.
 const FAREWELL: Duration = Duration::from_secs(1);
 
@@ -122,6 +127,36 @@ pub(super) async fn upgrade(
         }))
 }
 
+/// Carries the clients that reach this machine through a server it dialled.
+pub(crate) struct Carrier(Web);
+
+impl Carrier {
+    pub fn new(web: &Web) -> Self {
+        Self(web.clone())
+    }
+
+    /// Until the socket or the server ends. `greeted` is called once the other end answered.
+    pub async fn carry<S, K>(&self, stream: S, sink: &mut K, greeted: impl FnOnce()) -> Ending
+    where
+        S: Stream<Item = Arrival> + Unpin,
+        K: Sink<Vec<u8>> + Unpin,
+    {
+        let (port, asked) = Port::dial(&self.0);
+        let running = run(&self.0, &port, asked, stream, sink);
+        tokio::pin!(running);
+        tokio::select! {
+            end = &mut running => return end,
+            () = port.greeted() => greeted(),
+        }
+        running.await
+    }
+
+    /// Resolves when this server stops.
+    pub async fn stopped(&self) {
+        super::until(self.0.stopping.clone()).await;
+    }
+}
+
 async fn serve(
     web: &Web,
     port: Arc<Port>,
@@ -148,7 +183,7 @@ async fn serve(
 }
 
 /// What a socket gives.
-enum Arrival {
+pub(crate) enum Arrival {
     Frame(Vec<u8>),
     /// A sign of life without content.
     Life,
@@ -159,14 +194,19 @@ enum Arrival {
 
 /// Why a whole link ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ending {
+pub(crate) enum Ending {
     Gone,
     Stopping,
     Silent,
     /// No device was connected for too long.
     Idle,
-    /// The other end broke the protocol, or shares no version.
+    /// The other end broke the protocol.
     Broken,
+    /// No version fits both ends.
+    Versions {
+        /// The other end is the one to update.
+        they_are_old: bool,
+    },
 }
 
 impl Ending {
@@ -174,7 +214,9 @@ impl Ending {
         let (code, reason) = match self {
             Self::Gone => return None,
             Self::Stopping => (1001, "The server is stopping."),
-            Self::Broken => (1002, "This is not the protocol of this server."),
+            Self::Broken | Self::Versions { .. } => {
+                (1002, "This is not the protocol of this server.")
+            }
             Self::Silent => (4408, "No sign of life from the client."),
             Self::Idle => (4408, "No device connected in time."),
         };
@@ -243,12 +285,18 @@ async fn read(port: &Port, mut stream: impl Stream<Item = Arrival> + Unpin) -> E
         match timeout(silence(port.pace()), stream.next()).await {
             Err(_) => return Ending::Silent,
             Ok(None | Some(Arrival::End)) => return Ending::Gone,
-            Ok(Some(Arrival::Life)) => {}
+            Ok(Some(Arrival::Life)) => port.heard(),
             Ok(Some(Arrival::Noise)) => return Ending::Broken,
             Ok(Some(Arrival::Frame(frame))) => {
+                port.heard();
                 if let Err(error) = port.act(|link| link.receive(&frame)) {
                     tracing::debug!("encrypted link refused: {error}");
-                    return Ending::Broken;
+                    return match error {
+                        LinkError::Versions { ours, theirs } => Ending::Versions {
+                            they_are_old: theirs.newest < ours.oldest,
+                        },
+                        _ => Ending::Broken,
+                    };
                 }
             }
         }
@@ -276,12 +324,15 @@ fn silence(pace: Duration) -> Duration {
     SILENCE.max(pace * 2 + Duration::from_secs(5))
 }
 
-/// Pings, and closes a socket on which no device is connected.
+/// Pings, closes an accepted socket on which no device is connected, and a dialled one that did
+/// not survive the sleep of this machine.
 async fn keep_time(port: &Port, timing: Timing) -> Ending {
     let mut paces = port.paces();
     let mut ping = Instant::now() + port.pace();
     let mut looks = every(timing.handshake / 10);
     let mut busy = Instant::now();
+    let mut clocks = Clocks::now();
+    let mut clock_looks = every(CLOCK_LOOKS);
     loop {
         tokio::select! {
             () = sleep_until(ping) => {
@@ -289,7 +340,12 @@ async fn keep_time(port: &Port, timing: Timing) -> Ending {
                 ping = Instant::now() + port.pace();
             }
             Ok(()) = paces.changed() => ping = Instant::now() + port.pace(),
-            _ = looks.tick() => {
+            _ = clock_looks.tick(), if port.is_dialled() => {
+                if clocks.slept() && !port.answers(AFTER_SLEEP).await {
+                    return Ending::Silent;
+                }
+            }
+            _ = looks.tick(), if !port.is_dialled() => {
                 if port.has_open_circuit() {
                     busy = Instant::now();
                 } else if busy.elapsed() >= timing.handshake {
@@ -297,6 +353,31 @@ async fn keep_time(port: &Port, timing: Timing) -> Ending {
                 }
             }
         }
+    }
+}
+
+/// The time of day goes on while the machine sleeps, and the other clock does not. Where it does
+/// too, the silence is long enough by itself.
+struct Clocks {
+    wall: SystemTime,
+    awake: Instant,
+}
+
+impl Clocks {
+    fn now() -> Self {
+        Self {
+            wall: SystemTime::now(),
+            awake: Instant::now(),
+        }
+    }
+
+    /// Whether the machine slept since the last look.
+    fn slept(&mut self) -> bool {
+        let now = Self::now();
+        let wall = now.wall.duration_since(self.wall).unwrap_or_default();
+        let awake = now.awake.duration_since(self.awake);
+        *self = now;
+        wall > awake + CLOCK_DRIFT
     }
 }
 
@@ -310,5 +391,19 @@ mod tests {
         assert_eq!(silence(5), 45);
         assert_eq!(silence(20), 45);
         assert_eq!(silence(240), 485);
+    }
+
+    #[test]
+    fn sleep_shows_as_a_jump_of_the_time_of_day() {
+        let mut clocks = Clocks::now();
+        assert!(!clocks.slept());
+        clocks.wall -= CLOCK_DRIFT - Duration::from_secs(1);
+        assert!(!clocks.slept());
+        clocks.wall -= CLOCK_DRIFT + Duration::from_secs(1);
+        assert!(clocks.slept());
+        assert!(!clocks.slept(), "only once");
+        // Somebody set the clock back.
+        clocks.wall += Duration::from_secs(3600);
+        assert!(!clocks.slept());
     }
 }

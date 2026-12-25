@@ -292,6 +292,16 @@ rpcs! {
     write PairingCreate { origin: String, access: Access } -> Pairing;
     /// Addresses other devices may reach this server at.
     private ServerAddresses {} -> Vec<String>;
+
+    // Connect
+    private ConnectStatusGet {} -> ConnectStatus;
+    /// Asks the Connect server at `url` to list this machine, in place of an earlier request.
+    /// Returns with the code that a person opens there.
+    write ConnectStart { url: String } -> ConnectStatus;
+    /// Answers [`ConnectStep::Asked`], or gives a request up. `code` is the one of the request.
+    write ConnectAnswer { code: String, accept: bool } -> ConnectStatus;
+    /// Works also when the server cannot be reached. `None` when there was no link.
+    write ConnectUnlink {} -> Option<ConnectUnlinked>;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

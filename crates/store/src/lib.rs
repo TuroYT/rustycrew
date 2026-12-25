@@ -10,6 +10,7 @@
 mod access;
 mod attachments;
 mod codec;
+mod connect;
 mod db;
 mod history;
 mod items;
@@ -34,6 +35,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use access::{Credential, Paired, PairingCode};
+pub use connect::ConnectAccount;
 pub use settings::{KnownAgent, ScheduleMaker};
 
 #[derive(Debug, thiserror::Error)]
@@ -377,6 +379,14 @@ impl Store {
     }
 
     // Devices. Hashes are computed by the caller.
+    /// The Connect server that this machine is linked to.
+    pub async fn connect(&self) -> Result<Option<ConnectAccount>> {
+        self.db.run(|c| connect::get(c)).await
+    }
+    pub async fn connect_set(&self, link: Option<ConnectAccount>) -> Result<()> {
+        self.db.run(move |c| connect::set(c, link.as_ref())).await
+    }
+
     pub async fn pairing_add(&self, code: PairingCode) -> Result<()> {
         self.db.run(move |c| access::pairing_add(c, &code)).await
     }

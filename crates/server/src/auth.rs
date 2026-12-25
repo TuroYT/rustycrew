@@ -441,7 +441,7 @@ fn clean_device_name(name: &str) -> String {
     }
 }
 
-fn qr_matrix(text: &str) -> Result<Vec<Vec<bool>>, RpcError> {
+pub(crate) fn qr_matrix(text: &str) -> Result<Vec<Vec<bool>>, RpcError> {
     let code = QrCode::encode_text(text, QrCodeEcc::Medium)
         .map_err(|_| RpcError::new(ErrorCode::Invalid, "This address is too long."))?;
     let side = 0..code.size();

@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 rustycrew-assets.workspace = true
+rustycrew-connect-api = { workspace = true, features = ["address"] }
 rustycrew-peer.workspace = true
 rustycrew-platform.workspace = true
 rustycrew-proto.workspace = true
@@ -28,20 +29,25 @@ getrandom = "0.4"
 if-addrs = "0.16"
 jiff = "1.1"
 qrcodegen = "1.8"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-tungstenite = "0.29"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"] }
 tracing.workspace = true
+url = "2.5"
 uuid.workspace = true
 zeroize = "1.9"
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 rustycrew-platform = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite = "0.29"

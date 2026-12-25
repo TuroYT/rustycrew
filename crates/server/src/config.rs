@@ -63,6 +63,10 @@ impl Config {
     pub fn database(&self) -> PathBuf {
         self.home.join("rustycrew.sqlite")
     }
+    /// What proves to a Connect server that it hears this machine.
+    pub fn connect_token(&self) -> PathBuf {
+        self.home.join("connect.token")
+    }
     pub fn attachments(&self) -> PathBuf {
         self.home.join("attachments")
     }
@@ -172,7 +176,7 @@ pub(crate) fn machine_secret(home: &Path) -> anyhow::Result<MachineSecret> {
 }
 
 /// Replaces the whole file or nothing. It is private from its first byte.
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".new");
     let partial = PathBuf::from(partial);

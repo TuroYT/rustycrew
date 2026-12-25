@@ -4,7 +4,7 @@ mod attachments;
 mod calls;
 mod icon;
 mod locality;
-mod peer;
+pub(crate) mod peer;
 mod socket;
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     auth::{self, Auth, PairError},
     catalog::Catalog,
     config::{self, HomeLock, Running, local_url, machine_secret},
+    connect::{self, Connect},
     engine::Engine,
     hub::{ClientId, Hub},
     mcp, scheduler,
@@ -82,7 +83,7 @@ fn dispatch(
 
 /// What every route shares.
 #[derive(Clone)]
-struct Web {
+pub(crate) struct Web {
     app: Shared,
     assets: Arc<Assets>,
     timing: socket::Timing,
@@ -112,6 +113,7 @@ impl Server {
         let store = Store::open(&database).with_context(unreadable)?;
 
         let machine = machine_secret(&config.home)?;
+        let connect = Connect::load(&config, &store).await?;
 
         let app = Arc::new(App {
             boot_id: random_token()[..16].to_owned(),
@@ -121,6 +123,7 @@ impl Server {
             engine: Engine::new(),
             terminals: Terminals::new(),
             auth: Auth::new(),
+            connect,
             machine,
             config,
         });
@@ -168,6 +171,7 @@ impl Server {
             stopping: stopped.clone(),
             peers: Arc::default(),
         };
+        tokio::spawn(connect::keep(app.clone(), peer::Carrier::new(&web)));
         let listener = self.listener.tap_io(|stream| {
             // Keystrokes and tokens are small and must not wait for more.
             let _ = stream.set_nodelay(true);

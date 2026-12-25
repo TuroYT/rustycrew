@@ -17,7 +17,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::{
+    sync::{Notify, mpsc, watch},
+    time::timeout,
+};
 
 /// Bytes a lane takes before its writer waits. Twice what a frame of each lane needs would do:
 /// this leaves room for the time a task takes to wake up.
@@ -33,12 +36,28 @@ pub(super) struct Port {
     /// How often the other end wants to be pinged.
     pace: watch::Sender<Duration>,
     asked: mpsc::UnboundedSender<Asked>,
+    /// This machine opened the socket.
+    dialled: bool,
+    greeted: watch::Sender<bool>,
+    /// Counts what arrived.
+    arrivals: watch::Sender<u64>,
 }
 
 struct State {
     link: Link,
     seats: HashMap<u32, Seat>,
-    place: Share<IpAddr>,
+    /// Only for an accepted socket: one that this machine dialled has the limit of its link.
+    place: Option<Share<IpAddr>>,
+}
+
+impl State {
+    /// Counts the handshakes that go on, and returns whether the address may have as many.
+    fn count(&mut self) -> bool {
+        let unfinished = self.link.unfinished();
+        self.place
+            .as_mut()
+            .is_none_or(|place| place.set(unfinished))
+    }
 }
 
 /// A client opened a circuit, which now needs a task.
@@ -89,12 +108,30 @@ struct Member {
 impl Port {
     /// The end that accepted a socket. `place` counts it among those of its address.
     pub fn accept(web: &Web, place: Share<IpAddr>) -> (Arc<Self>, mpsc::UnboundedReceiver<Asked>) {
+        let link = Link::accept(Side::Machine, web.peers.greeting());
+        Self::new(web, link, Some(place))
+    }
+
+    /// The end that opened a socket to a server which carries the clients of this machine.
+    pub fn dial(web: &Web) -> (Arc<Self>, mpsc::UnboundedReceiver<Asked>) {
+        let link = Link::dial(Side::Machine, web.peers.greeting());
+        Self::new(web, link, None)
+    }
+
+    fn new(
+        web: &Web,
+        link: Link,
+        place: Option<Share<IpAddr>>,
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<Asked>) {
         let (asked, waiting) = mpsc::unbounded_channel();
         let port = Self {
+            dialled: place.is_none(),
+            greeted: watch::Sender::new(false),
+            arrivals: watch::Sender::new(0),
             app: web.app.clone(),
             state: Mutex::new(State {
-                link: Link::accept(Side::Machine, web.peers.greeting()),
                 seats: HashMap::new(),
+                link,
                 place,
             }),
             work: Notify::new(),
@@ -153,6 +190,28 @@ impl Port {
         state.link.circuit(number).ok().map(|circuit| look(circuit))
     }
 
+    pub fn is_dialled(&self) -> bool {
+        self.dialled
+    }
+
+    /// Resolves once the other end has answered the greeting.
+    pub async fn greeted(&self) {
+        // The sender lives as long as this does.
+        let _ = self.greeted.subscribe().wait_for(|greeted| *greeted).await;
+    }
+
+    /// Notes a sign of life.
+    pub fn heard(&self) {
+        self.arrivals.send_modify(|count| *count += 1);
+    }
+
+    /// Pings, and returns whether anything arrives within this time.
+    pub async fn answers(&self, within: Duration) -> bool {
+        let mut arrivals = self.arrivals.subscribe();
+        self.act(|link| link.ping(None));
+        timeout(within, arrivals.changed()).await.is_ok()
+    }
+
     pub fn has_open_circuit(&self) -> bool {
         self.state().link.has_open_circuit()
     }
@@ -207,23 +266,25 @@ impl Port {
     }
 
     fn hand_out(&self, state: &mut State) {
-        let State { link, seats, place } = state;
-        while let Some(event) = link.poll_event() {
+        while let Some(event) = state.link.poll_event() {
             match event {
-                LinkEvent::Greeted(greeting) => self.set_pace(greeting.ping_every),
+                LinkEvent::Greeted(greeting) => {
+                    self.set_pace(greeting.ping_every);
+                    self.greeted.send_replace(true);
+                }
                 LinkEvent::PingEvery(seconds) => self.set_pace(seconds),
                 LinkEvent::Asked { circuit, request } => {
-                    if place.set(link.unfinished()) {
-                        seats.insert(circuit, self.seat(circuit, request));
+                    if state.count() {
+                        state.seats.insert(circuit, self.seat(circuit, request));
                     } else {
-                        link.close(circuit, CloseCode::Busy);
+                        state.link.close(circuit, CloseCode::Busy);
                     }
                 }
-                LinkEvent::Circuit { circuit, event } => deliver(seats, circuit, event),
+                LinkEvent::Circuit { circuit, event } => deliver(&mut state.seats, circuit, event),
             }
         }
-        self.weigh(link, seats);
-        place.set(link.unfinished());
+        self.weigh(&mut state.link, &mut state.seats);
+        state.count();
     }
 
     fn set_pace(&self, seconds: u16) {

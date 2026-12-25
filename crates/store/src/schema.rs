@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -344,6 +344,15 @@ ALTER TABLE new_devices RENAME TO devices;
 ALTER TABLE new_pairings RENAME TO pairings;
 CREATE INDEX pairings_expiry ON pairings (expires_at);
 CREATE INDEX pairings_maker ON pairings (created_by);
+"#;
+
+/// The Connect server that this machine is linked to, one row at most.
+const V6: &str = r#"
+CREATE TABLE connect (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    url     TEXT NOT NULL,
+    account TEXT NOT NULL
+);
 "#;
 
 /// Brings the database to the last version of `steps`.

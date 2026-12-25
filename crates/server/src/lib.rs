@@ -4,6 +4,7 @@ pub mod api;
 pub mod auth;
 pub mod catalog;
 pub mod config;
+pub mod connect;
 pub mod engine;
 pub mod http;
 pub mod hub;
@@ -29,6 +30,7 @@ pub struct App {
     pub engine: engine::Engine,
     pub terminals: terminals::Terminals,
     pub auth: auth::Auth,
+    pub connect: connect::Connect,
     /// The private key by which devices recognise this machine.
     pub machine: rustycrew_peer::MachineSecret,
 }

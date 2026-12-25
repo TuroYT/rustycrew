@@ -107,6 +107,7 @@ fn open_app(data: PathBuf, timing: Timing) -> Shared {
         engine: Engine::with_timing(timing),
         terminals: Terminals::new(),
         auth: Auth::new(),
+        connect: crate::connect::Connect::default(),
         machine: rustycrew_peer::MachineSecret::generate().unwrap(),
         config,
     })
