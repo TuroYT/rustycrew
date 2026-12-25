@@ -5,7 +5,7 @@
 
     <string name="machines">Machines</string>
     <string name="add_machine">Add a machine</string>
-    <string name="no_machine">Run this on the computer where RustyCrew is installed, then open the link it prints on this phone. You can also type the address and the code here.</string>
+    <string name="no_machine">Run this on the computer where RustyCrew is installed, then scan the code it shows. You can also open its link on this phone, or type the address and the code here.</string>
     <string name="pair_command" translatable="false">rustycrew pair</string>
     <string name="address">Address</string>
     <string name="address_hint" translatable="false">192.168.1.4:4577</string>
@@ -29,15 +29,25 @@
     <string name="local_network_reason">%1$s is on your own network. Android asks whether RustyCrew may reach devices there. Without it, this address looks as if nothing answered.</string>
     <string name="continue_action">Continue</string>
 
-    <string name="connecting">Connecting…</string>
-    <string name="connected">Connected through %1$s</string>
-    <string name="retrying">%1$s\n\nTrying again in a moment.</string>
-    <string name="retry">Try now</string>
-    <string name="forget">Forget this machine</string>
+    <string name="answers">Answers at %1$s</string>
+    <string name="silent">Does not answer</string>
+    <string name="forget">Forget</string>
     <string name="forget_question">Forget %1$s?</string>
     <string name="forget_warning">This phone loses its access and the key for it. To use the machine again, pair with a new code.</string>
-    <string name="forget_action">Forget</string>
-    <string name="forgetting">Forgetting…</string>
     <string name="still_listed">The machine did not answer</string>
     <string name="still_listed_detail">The key is gone from this phone, but %1$s still lists it. Remove it there in Settings, Sharing &amp; access.</string>
+
+    <string name="scan">Scan a code</string>
+    <string name="scan_hint">Point the camera at the code that rustycrew pair shows.</string>
+    <string name="other_code">This is not a pairing code of RustyCrew.</string>
+    <string name="no_camera">The camera cannot be used. Go back and type the address and the code, or allow the camera for RustyCrew in the settings of Android.</string>
+
+    <string name="old_web_view">Android System WebView is too old</string>
+    <string name="old_web_view_detail">RustyCrew shows its screens with it. Update it in the app store of this phone, then try again.</string>
+    <string name="page_stopped">The screen stopped twice</string>
+    <string name="page_stopped_detail">Your agents go on working. Close other apps, then open the machine again.</string>
+    <string name="saved">%1$s is in your downloads</string>
+    <string name="not_saved">%1$s could not be saved: %2$s</string>
+    <string name="no_file_app">No app on this phone can choose files.</string>
+    <string name="no_app_for_link">No app on this phone opens %1$s links.</string>
 </resources>

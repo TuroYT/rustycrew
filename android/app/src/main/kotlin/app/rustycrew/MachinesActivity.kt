@@ -1,23 +1,25 @@
 package app.rustycrew
 
-import android.Manifest
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import app.rustycrew.core.Core
 import app.rustycrew.core.CoreException
+import app.rustycrew.core.Forgotten
 import app.rustycrew.core.Machine
 import app.rustycrew.core.PairingLink
 import app.rustycrew.core.readPairingLink
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** The approved machines, and the way to add one. */
 class MachinesActivity : Screen() {
@@ -26,7 +28,13 @@ class MachinesActivity : Screen() {
     private lateinit var address: EditText
     private lateinit var code: EditText
     private lateinit var pair: Button
-    private var permission: CompletableDeferred<Unit>? = null
+    private lateinit var scan: Button
+
+    /** Looking where the machines answer. */
+    private var looking: Job? = null
+    private val scanner = registerForActivityResult(ScanActivity.Contract) { link ->
+        if (link != null) act { pairWith(readPairingLink(link)) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +44,7 @@ class MachinesActivity : Screen() {
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.add(list)
         buildForm(column)
+        if (savedInstanceState == null && intent.data == null) openLast()
         takeLink(intent)
     }
 
@@ -49,10 +58,23 @@ class MachinesActivity : Screen() {
         act { showMachines(core().machines()) }
     }
 
+    override fun onStop() {
+        looking?.cancel()
+        super.onStop()
+    }
+
+    /** From the launcher, the app goes on where it was. Back shows this list. */
+    private fun openLast() = act {
+        val last = lastMachine() ?: return@act
+        core().machines().find { it.id == last }?.let { startActivity(MachineActivity.intent(this, it)) }
+    }
+
     private fun buildForm(column: LinearLayout) {
         column.add(title(getString(R.string.add_machine)), above = 16)
         column.add(text(getString(R.string.no_machine), 14f, R.color.muted_foreground))
         column.add(command(), above = 12)
+        scan = primaryButton(R.string.scan) { scanner.launch(Unit) }
+        column.add(scan, above = 16)
         address = field(R.string.address_hint, InputType.TYPE_TEXT_VARIATION_URI)
         address.imeOptions = EditorInfo.IME_ACTION_NEXT
         column.addField(R.string.address, address)
@@ -67,7 +89,7 @@ class MachinesActivity : Screen() {
             (action == EditorInfo.IME_ACTION_GO).also { if (it) submit() }
         }
         column.addField(R.string.code, code)
-        pair = primaryButton(R.string.pair, ::submit)
+        pair = outlineButton(R.string.pair, ::submit)
         column.add(pair, above = 16)
     }
 
@@ -100,22 +122,57 @@ class MachinesActivity : Screen() {
     private fun showMachines(machines: List<Machine>) {
         heading.visibility = if (machines.isEmpty()) View.GONE else View.VISIBLE
         list.removeAllViews()
-        for (machine in machines) list.add(row(machine), above = 8)
+        looking?.cancel()
+        looking = scope.launch {
+            for (machine in machines) {
+                val place = text(machine.addresses.first(), 14f, R.color.muted_foreground)
+                list.add(row(machine, place), above = 8)
+                if (!needsLocalNetwork(machine.addresses)) launch { look(machine, place) }
+            }
+        }
     }
 
-    private fun row(machine: Machine): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = pressable(outline())
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        addView(text(machine.name))
-        addView(text(machine.addresses.first(), 14f, R.color.muted_foreground))
-        setOnClickListener { open(machine) }
-        accessibilityDelegate = asButton
+    /** Says where a machine answers now, or that it does not. */
+    private suspend fun look(machine: Machine, place: TextView) {
+        place.text = try {
+            getString(R.string.answers, core().route(machine.id))
+        } catch (error: CoreException) {
+            if (error is CoreException.Unreachable) getString(R.string.silent) else error.message
+        }
+    }
+
+    private fun row(machine: Machine, place: TextView): View = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = outline()
+        val main = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pressable(outline())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            addView(text(machine.name))
+            addView(place)
+            setOnClickListener { open(machine) }
+            accessibilityDelegate = asButton
+        }
+        addView(main, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val forget = quietButton(R.string.forget) { askToForget(machine) }
+        forget.contentDescription = getString(R.string.forget_question, machine.name)
+        addView(forget, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
     }
 
     private fun open(machine: Machine) = act {
         allowLocalNetwork(machine.addresses)
         startActivity(MachineActivity.intent(this, machine))
+    }
+
+    private fun askToForget(machine: Machine) = act {
+        val title = getString(R.string.forget_question, machine.name)
+        if (!ask(title, getString(R.string.forget_warning), R.string.forget)) return@act
+        val forgotten = core().forget(machine.id)
+        showMachines(core().machines())
+        if (forgotten == Forgotten.ONLY_HERE) {
+            val detail = getString(R.string.still_listed_detail, machine.name)
+            say(getString(R.string.still_listed), detail)
+        }
     }
 
     /** A link is shown before anything is sent: any app or page can make one. */
@@ -147,6 +204,7 @@ class MachinesActivity : Screen() {
     private suspend fun pairWith(link: PairingLink) {
         if (!pair.isEnabled) return
         pair.isEnabled = false
+        scan.isEnabled = false
         pair.setText(R.string.pairing)
         try {
             val warning = getString(R.string.pair_warning, link.address)
@@ -155,11 +213,12 @@ class MachinesActivity : Screen() {
             val machine = pairOrReplace(link) ?: return
             address.text.clear()
             code.text.clear()
-            showMachines(core().machines())
             val paired = getString(R.string.paired, machine.name)
             Toast.makeText(this, paired, Toast.LENGTH_LONG).show()
+            startActivity(MachineActivity.intent(this, machine))
         } finally {
             pair.isEnabled = true
+            scan.isEnabled = true
             pair.setText(R.string.pair)
         }
     }
@@ -174,23 +233,4 @@ class MachinesActivity : Screen() {
             null
         }
     }
-
-    /** Says why first. A refusal is not the end: the machine may also be on Tailscale. */
-    private suspend fun allowLocalNetwork(addresses: List<String>) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return
-        if (!needsLocalNetwork(addresses)) return
-        val reason = getString(R.string.local_network_reason, addresses.first())
-        val title = getString(R.string.local_network)
-        if (!ask(title, reason, R.string.continue_action)) return
-        val answered = CompletableDeferred<Unit>().also { permission = it }
-        requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), LOCAL_NETWORK_REQUEST)
-        answered.await()
-    }
-
-    override fun onRequestPermissionsResult(request: Int, names: Array<String>, results: IntArray) {
-        super.onRequestPermissionsResult(request, names, results)
-        if (request == LOCAL_NETWORK_REQUEST) permission?.complete(Unit)
-    }
-
-    private suspend fun core(): Core = (application as RustyCrewApp).core.await()
 }

@@ -73,6 +73,19 @@ impl Core {
         .await
     }
 
+    /// The address at which a machine answers now. It proves its key; the phone signs nothing.
+    pub async fn route(&self, machine: String) -> Result<String, CoreError> {
+        let (net, machines) = (self.net.clone(), self.machines.clone());
+        self.run(async move {
+            let record = machines.find(&machine).await?;
+            let mut reached = net.race(&record).await?;
+            reached.wire.close_circuit(reached.circuit);
+            reached.wire.finish().await;
+            Ok(reached.address.to_string())
+        })
+        .await
+    }
+
     /// Removes a machine and this phone's key for it, after asking the machine to remove the
     /// phone. End its session first.
     pub async fn forget(&self, machine: String) -> Result<Forgotten, CoreError> {

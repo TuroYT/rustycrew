@@ -59,7 +59,8 @@ impl Session {
         self.tell(Command::Frame(frame));
     }
 
-    /// For a page that has just been loaded: a fresh `Hello`, on the same socket.
+    /// For a page that has just been loaded: a fresh `Hello`, on the same socket. Without a
+    /// connection, a try right now.
     pub fn reload(&self) {
         self.tell(Command::Reload);
     }
@@ -195,7 +196,9 @@ impl Runner {
                 command = self.commands.recv() => match command {
                     None | Some(Command::Close) => return Err(Closed),
                     Some(Command::Wake) => return Ok(Woken::Yes),
-                    Some(Command::Frame(_) | Command::Reload) => {}
+                    // A page asks when its own count of the wait is over: the next one is longer.
+                    Some(Command::Reload) => return Ok(Woken::No),
+                    Some(Command::Frame(_)) => {}
                 }
             }
         }

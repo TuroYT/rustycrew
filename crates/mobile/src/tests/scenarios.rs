@@ -416,3 +416,42 @@ async fn a_dropped_session_ends() {
     let ended = matches!(screen.next().await, Some(Seen::Frame(_)));
     assert!(ended, "the other session goes on");
 }
+
+#[tokio::test]
+async fn the_list_learns_where_a_machine_answers_without_opening_it() {
+    let machine = Machine::start().await;
+    let phone = Phone::new();
+    let paired = phone.pair(&machine.address, CODE).await.unwrap();
+    let id = paired.id.clone();
+    assert_eq!(
+        phone.core.route(id.clone()).await,
+        Ok(machine.address.clone())
+    );
+    let _impostor = machine.stop().await.replaced().await;
+    let error = phone.core.route(id).await.unwrap_err();
+    assert!(matches!(error, CoreError::WrongMachine(_)), "{error}");
+    let unknown = phone.core.route("00".into()).await;
+    assert_eq!(unknown, Err(CoreError::UnknownMachine));
+}
+
+#[tokio::test]
+async fn a_page_that_asks_during_the_wait_gets_a_try_at_once() {
+    let machine = Machine::start().await;
+    let phone = Phone::new();
+    let paired = phone.pair(&machine.address, CODE).await.unwrap();
+    let stopped = machine.stop().await;
+    let mut screen = phone.open(&paired).await;
+    // Asking does not make the waits short again.
+    let mut last = 0;
+    for _ in 0..5 {
+        let SessionState::Waiting { retry_in_ms, .. } = screen.settled().await else {
+            panic!("nothing answers");
+        };
+        last = retry_in_ms;
+        screen.session.reload();
+    }
+    assert!(last >= 4_000, "{last} ms");
+    let _machine = stopped.start().await;
+    screen.session.reload();
+    screen.opened().await;
+}

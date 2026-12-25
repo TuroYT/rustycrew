@@ -1,35 +1,87 @@
 package app.rustycrew
 
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Insets
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.os.Bundle
-import android.view.View
-import android.widget.Button
-import android.widget.TextView
-import app.rustycrew.core.Forgotten
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.webkit.ValueCallback
+import android.webkit.WebView
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.webkit.JavaScriptReplyProxy
+import app.rustycrew.core.CoreException
 import app.rustycrew.core.Machine
 import app.rustycrew.core.Page
 import app.rustycrew.core.Session
 import app.rustycrew.core.SessionState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
 
 private const val ID = "id"
-private const val NAME = "name"
+private const val URL = "url"
 
-/** One machine: connected for as long as the screen is visible. */
-class MachineActivity : Screen() {
-    private val id by lazy { intent.getStringExtra(ID).orEmpty() }
-    private val name by lazy { intent.getStringExtra(NAME).orEmpty() }
-    private lateinit var state: TextView
-    private lateinit var retry: Button
-    private lateinit var forget: Button
+/**
+ * A short look at another app does not cost a new connection. Since Android 15 the system cuts
+ * the network after some seconds: the core then waits, and tries at once on the return.
+ */
+private const val BACKGROUND_MS = 60_000L
+
+/** A page that dies this soon would do it again. */
+private const val CRASH_MS = 5_000L
+
+/** One machine, in the web client that the app carries. */
+// `canShowPage` checks them before there is a page.
+@SuppressLint("RequiresFeature")
+class MachineActivity : Screen(), PageHost {
+    private lateinit var id: String
+    private lateinit var frame: FrameLayout
+    private val assets by lazy { PageAssets(applicationContext.assets) }
+    private var web: WebView? = null
+    private var url = PAGE
+    private var loadedAt = 0L
+    private var forgetsHistory = false
+
+    /** Where the page listens, once it has spoken. */
+    private var page: JavaScriptReplyProxy? = null
+    private var edges = Insets.NONE
+
     private var session: Session? = null
-    private var started = false
+    private var listener: Listener? = null
+    private var opening: Job? = null
+    private var farewell: Job? = null
 
-    /** The states come from a thread of the core, in order. */
-    private val states = Channel<SessionState>(Channel.UNLIMITED)
+    /** What the core says, in order, from its own threads. */
+    private val arrived = Channel<Pair<Listener, ByteArray>>(Channel.UNLIMITED)
+
+    private var choosing: ValueCallback<Array<Uri>>? = null
+    private val files = registerForActivityResult(StartActivityForResult()) { result ->
+        val chosen = result.data.takeIf { result.resultCode == Activity.RESULT_OK }
+        choosing?.onReceiveValue(chosen?.files())
+        choosing = null
+    }
+
+    private val back = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = tell(JSONObject().put("type", "back"))
+    }
 
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -39,95 +91,269 @@ class MachineActivity : Screen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val column = column()
-        column.add(title(name))
-        state = text(getString(R.string.connecting), color = R.color.muted_foreground)
-        state.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        column.add(state)
-        retry = outlineButton(R.string.retry) { session?.wake() }
-        retry.visibility = View.GONE
-        column.add(retry, above = 16)
-        forget = dangerButton(R.string.forget, ::askToForget)
-        column.add(forget, above = 32)
-        act { for (next in states) show(next) }
+        id = intent.getStringExtra(ID).orEmpty()
+        url = savedInstanceState?.getString(URL) ?: PAGE
+        frame = FrameLayout(this)
+        frame.setBackgroundColor(getColor(R.color.background))
+        frame.setOnApplyWindowInsetsListener { _, insets -> follow(insets) }
+        setContentView(frame)
+        onBackPressedDispatcher.addCallback(this, back)
+        if (!canShowPage()) {
+            act {
+                say(getString(R.string.old_web_view), getString(R.string.old_web_view_detail))
+                finish()
+            }
+            return
+        }
+        load()
+        scope.launch {
+            for ((from, message) in arrived) if (from === listener) page?.postMessage(message)
+        }
     }
 
     override fun onStart() {
         super.onStart()
-        started = true
-        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
-        act { connect() }
+        farewell?.cancel()
+        getSystemService(ConnectivityManager::class.java)
+            .registerDefaultNetworkCallback(network, Handler(Looper.getMainLooper()))
+        if (session != null) session?.wake() else if (page != null) connect()
     }
 
     override fun onStop() {
-        started = false
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
-        disconnect()
+        farewell = scope.launch {
+            delay(BACKGROUND_MS)
+            disconnect()
+        }
         super.onStop()
     }
 
-    private suspend fun connect() {
-        val opened = core().open(id, Listener(states))
-        // The screen may have gone away meanwhile.
-        if (!started) return opened.release()
-        session = opened
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(URL, url)
     }
 
-    private fun disconnect() {
-        session?.release()
-        session = null
+    override fun onDestroy() {
+        disconnect()
+        unload()
+        super.onDestroy()
     }
 
-    private fun show(next: SessionState) {
-        retry.visibility = if (next is SessionState.Waiting) View.VISIBLE else View.GONE
-        state.text = when (next) {
-            is SessionState.Connecting -> getString(R.string.connecting)
-            is SessionState.Open -> getString(R.string.connected, next.address)
-            is SessionState.Waiting -> getString(R.string.retrying, next.problem)
-            is SessionState.Ended -> next.problem
+    // The page
+
+    private fun load() {
+        loadedAt = SystemClock.elapsedRealtime()
+        web = pageView(this, assets, this).also {
+            frame.addView(it)
+            it.loadUrl(url)
         }
     }
 
-    private fun askToForget() {
+    private fun unload() {
+        page = null
+        back.isEnabled = false
+        web?.let {
+            frame.removeView(it)
+            it.destroy()
+        }
+        web = null
+    }
+
+    override fun onGone() {
+        unload()
+        if (SystemClock.elapsedRealtime() - loadedAt > CRASH_MS) return load()
         act {
-            val title = getString(R.string.forget_question, name)
-            if (!ask(title, getString(R.string.forget_warning), R.string.forget_action)) return@act
-            forget.isEnabled = false
-            forget.setText(R.string.forgetting)
+            say(getString(R.string.page_stopped), getString(R.string.page_stopped_detail))
+            finish()
+        }
+    }
+
+    override fun onMoved(url: String) {
+        this.url = url
+    }
+
+    override fun onLoaded() {
+        // The addresses of the machine before this one mean nothing here.
+        if (forgetsHistory) web?.clearHistory()
+        forgetsHistory = false
+    }
+
+    override fun onText(text: String, page: JavaScriptReplyProxy) {
+        val message = JSONObject(text)
+        when (message.getString("type")) {
+            "connect" -> {
+                this.page = page
+                tellEdges()
+                scope.launch { tellMachines() }
+                connect()
+            }
+            "back" -> back.isEnabled = message.getBoolean("closes")
+            "look" -> look(message.getBoolean("dark"))
+            "machines" -> finish()
+            "switch" -> switchTo(message.getString("id"))
+        }
+    }
+
+    override fun onBytes(bytes: ByteArray) {
+        if (bytes.firstOrNull() == SAVE) PageFile.read(bytes)?.let(::save) else session?.send(bytes)
+    }
+
+    private fun tell(message: JSONObject) {
+        page?.postMessage(message.toString())
+    }
+
+    private fun save(file: PageFile) = act {
+        val outcome = try {
+            keep(file)
+            getString(R.string.saved, file.name)
+        } catch (error: IOException) {
+            getString(R.string.not_saved, file.name, error.message)
+        }
+        Toast.makeText(this, outcome, Toast.LENGTH_LONG).show()
+    }
+
+    override fun chooseFiles(intent: Intent, chosen: ValueCallback<Array<Uri>>) {
+        choosing?.onReceiveValue(null)
+        choosing = chosen
+        try {
+            files.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            choosing = null
+            chosen.onReceiveValue(null)
+            Toast.makeText(this, R.string.no_file_app, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun openOutside(url: Uri) {
+        try {
+            if (url.scheme !in setOf("http", "https", "mailto")) throw ActivityNotFoundException()
+            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            val problem = getString(R.string.no_app_for_link, url.scheme)
+            Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // The edges of the screen
+
+    /** The page draws under the bars and stops above the keyboard. */
+    private fun follow(insets: WindowInsets): WindowInsets {
+        val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
+        val bars = insets.getInsets(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+        )
+        frame.setPadding(0, 0, 0, keyboard)
+        edges = if (keyboard > 0) Insets.of(bars.left, bars.top, bars.right, 0) else bars
+        tellEdges()
+        return WindowInsets.CONSUMED
+    }
+
+    private fun tellEdges() {
+        val density = resources.displayMetrics.density.toDouble()
+        val message = JSONObject().put("type", "insets")
+            .put("top", edges.top / density)
+            .put("right", edges.right / density)
+            .put("bottom", edges.bottom / density)
+            .put("left", edges.left / density)
+        tell(message)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        tellEdges()
+    }
+
+    /** The page has a theme of its own, which may not be the phone's. */
+    private fun look(dark: Boolean) {
+        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else bars, bars)
+        // Seen for a moment behind a keyboard that goes away.
+        frame.setBackgroundColor(getColor(if (dark) R.color.page_dark else R.color.page_light))
+    }
+
+    // The machine
+
+    /** The page wants a connection: a new one, a fresh start on this one, or a try right now. */
+    private fun connect() {
+        val current = session
+        if (current != null && listener?.ended == false) return current.reload()
+        if (opening?.isActive == true) return
+        opening = scope.launch {
             disconnect()
+            val next = Listener()
             try {
-                if (core().forget(id) == Forgotten.ONLY_HERE) {
-                    val detail = getString(R.string.still_listed_detail, name)
-                    say(getString(R.string.still_listed), detail)
-                }
+                session = core().open(id, next)
+                listener = next
+                remember(id)
+            } catch (error: CoreException) {
+                say(getString(R.string.failed), error.message.orEmpty())
                 finish()
-            } finally {
-                forget.isEnabled = true
-                forget.setText(R.string.forget)
             }
         }
     }
 
-    private suspend fun core() = (application as RustyCrewApp).core.await()
+    private fun disconnect() {
+        listener = null
+        session?.run {
+            end()
+            close()
+        }
+        session = null
+    }
+
+    private suspend fun tellMachines() {
+        val list = JSONArray()
+        for (machine in core().machines()) {
+            // The one that is open has just said how it is called now.
+            val name = listener?.name.takeIf { machine.id == id } ?: machine.name
+            val address = machine.addresses.firstOrNull().orEmpty()
+            list.put(JSONObject().put("id", machine.id).put("name", name).put("address", address))
+        }
+        tell(JSONObject().put("type", "machines").put("current", id).put("list", list))
+    }
+
+    private fun switchTo(next: String) = act {
+        val machine = core().machines().find { it.id == next } ?: return@act tellMachines()
+        allowLocalNetwork(machine.addresses)
+        opening?.cancel()
+        disconnect()
+        id = next
+        intent.putExtra(ID, next)
+        page = null
+        back.isEnabled = false
+        forgetsHistory = true
+        url = PAGE
+        web?.loadUrl(PAGE)
+    }
+
+    private inner class Listener : Page {
+        @Volatile
+        var ended = false
+
+        @Volatile
+        var name: String? = null
+
+        override fun receive(frame: ByteArray) {
+            arrived.trySend(this to frame)
+        }
+
+        override fun state(state: SessionState) {
+            ended = state is SessionState.Ended
+            if (state is SessionState.Open) {
+                name = state.name
+                scope.launch { tellMachines() }
+            }
+        }
+    }
 
     companion object {
         fun intent(context: Context, machine: Machine): Intent =
-            Intent(context, MachineActivity::class.java)
-                .putExtra(ID, machine.id)
-                .putExtra(NAME, machine.name)
+            Intent(context, MachineActivity::class.java).putExtra(ID, machine.id)
     }
 }
 
-/** Says goodbye to the machine and frees the native half. */
-private fun Session.release() {
-    end()
-    close()
-}
-
-/** The frames are for the web client, which this screen does not show yet. */
-private class Listener(private val states: Channel<SessionState>) : Page {
-    override fun receive(frame: ByteArray) = Unit
-    override fun state(state: SessionState) {
-        states.trySend(state)
-    }
+private fun Intent.files(): Array<Uri>? {
+    val several = clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }
+    return (several ?: listOfNotNull(data)).filterNotNull().toTypedArray().ifEmpty { null }
 }

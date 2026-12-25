@@ -1,10 +1,13 @@
 package app.rustycrew
 
-import android.app.Activity
 import android.app.AlertDialog
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -16,17 +19,37 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.core.content.edit
+import app.rustycrew.core.Core
 import app.rustycrew.core.CoreException
+import app.rustycrew.core.isLocalNetwork
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** A scrolling column with the look of the web client, and the few parts it is made of. */
-abstract class Screen : Activity() {
+private const val PREFERENCES = "app"
+private const val LAST = "last"
+
+/** What every screen shares: the look of the web client, questions, permissions, the core. */
+abstract class Screen : ComponentActivity() {
     protected val scope: CoroutineScope = MainScope()
     private var dialog: AlertDialog? = null
+    private var permission: CompletableDeferred<Boolean>? = null
+    private val permissions = registerForActivityResult(RequestPermission()) { given ->
+        permission?.complete(given)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        // No veil over the page behind the buttons of the system.
+        window.isNavigationBarContrastEnforced = false
+    }
 
     override fun onDestroy() {
         scope.cancel()
@@ -34,6 +57,9 @@ abstract class Screen : Activity() {
         super.onDestroy()
     }
 
+    protected suspend fun core(): Core = (application as RustyCrewApp).core.await()
+
+    /** A scrolling column that stays clear of the bars and the keyboard. */
     protected fun column(): LinearLayout {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -76,8 +102,8 @@ abstract class Screen : Activity() {
     protected fun outlineButton(label: Int, onClick: () -> Unit) =
         button(label, R.color.foreground, outline(), onClick)
 
-    protected fun dangerButton(label: Int, onClick: () -> Unit) =
-        button(label, R.color.destructive_foreground, outline(), onClick)
+    protected fun quietButton(label: Int, onClick: () -> Unit) =
+        button(label, R.color.muted_foreground, outline(), onClick)
 
     private fun button(label: Int, color: Int, shape: GradientDrawable, onClick: () -> Unit) =
         Button(this).apply {
@@ -154,6 +180,43 @@ abstract class Screen : Activity() {
     private fun show(builder: AlertDialog.Builder) {
         dialog = builder.show()
     }
+
+    protected fun allows(permission: String) =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Asks Android for a permission unless it is given. */
+    protected suspend fun allow(permission: String): Boolean {
+        if (allows(permission)) return true
+        val answered = CompletableDeferred<Boolean>().also { this.permission = it }
+        permissions.launch(permission)
+        return answered.await()
+    }
+
+    /**
+     * Whether Android 17 still has to ask before one of these addresses can be reached. A refusal
+     * looks like a machine that does not answer, so this is checked before connecting.
+     */
+    protected fun needsLocalNetwork(addresses: List<String>): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            !allows(Manifest.permission.ACCESS_LOCAL_NETWORK) &&
+            addresses.any(::isLocalNetwork)
+
+    /** Says why first. A refusal is not the end: the machine may also be on Tailscale. */
+    protected suspend fun allowLocalNetwork(addresses: List<String>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return
+        if (!needsLocalNetwork(addresses)) return
+        val reason = getString(R.string.local_network_reason, addresses.first())
+        if (ask(getString(R.string.local_network), reason, R.string.continue_action)) {
+            allow(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
+    }
+
+    /** The machine to open first the next time. */
+    protected fun remember(machine: String) =
+        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit { putString(LAST, machine) }
+
+    protected fun lastMachine(): String? =
+        getSharedPreferences(PREFERENCES, MODE_PRIVATE).getString(LAST, null)
 
     /** Runs a call of the core. What goes wrong there is written for the user. */
     protected fun act(call: suspend () -> Unit) = scope.launch {

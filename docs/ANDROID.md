@@ -1,9 +1,8 @@
 # RustyCrew for Android
 
-Status: step A1 has begun. `crates/mobile` pairs with machines on the LAN and on Tailscale, connects
-to them and carries the messages of the page. `android/` builds an app that pairs by link or by
-address and code, lists the machines, connects, and forgets them. It does not show the web client
-yet, nor scan codes. The rest is designed only.
+Status: step A1 is built, apart from the release. The app pairs by QR code, by link or by address and
+code, on the LAN and on Tailscale, and shows the whole web client for each machine. No release
+workflow signs an APK yet: `android/` builds a debug one. Steps A2 to A5 are designed only.
 
 The app carries the web client and a Rust core that holds the keys and the connections. Every
 route uses the session of `crates/peer`, described in [CONNECT.md](CONNECT.md). Code served by
@@ -13,7 +12,7 @@ Connect never runs in it. It is useful on the LAN before Connect exists.
 
 | Need | Tauri 2 mobile | Kotlin shell |
 |---|---|---|
-| Show the bundled client | Built in | `WebViewAssetLoader`, little code |
+| Show the bundled client | Built in | `PageAssets.kt`, little code |
 | Connection without a screen | Plugins are constructed with an `Activity` and loaded into its web view; the documentation covers no service. A community plugin rates survival after closing as best effort | A plain Android service owns the core |
 | Keystore, camera, sharing, notification actions | Kotlin plugins, most of them to write | The same Kotlin, without the plugin layer |
 | One Rust code base | Yes | Yes, through UniFFI |
@@ -62,11 +61,23 @@ Service: notifications, answers ---------------------------^                   |
   shell's object is present.
 - The page's address is `https://appassets.androidplatform.net/`. The bridge accepts only that origin
   and the main frame. Every other request is answered 403, and outside links open in the browser.
-- The bridge carries binary messages: one byte for the kind, then a message of `main`, a part of an
-  `http` request, or the state of the connection. The table is in `crates/mobile/src/bridge.rs`. The
-  page numbers its requests itself. Keys, tokens and Noise stay in the core.
+  `PageAssets.kt` serves the files itself: `WebViewAssetLoader` can add no content policy. The policy
+  repeats the one of `crates/assets`.
+- The bridge is the object `rustycrewShell`. Binary messages are for the core: one byte for the kind,
+  then a message of `main`, a part of an `http` request, or the state of the connection. The table is
+  in `crates/mobile/src/bridge.rs`. The page numbers its requests itself. Keys, tokens and Noise stay
+  in the core.
+- Kind 8 is for the shell, which keeps the file in the phone's downloads: the length of the name as a
+  big-endian `u32`, the name, the bytes. A web view downloads nothing by itself.
+- Text messages are JSON between the page and the shell, with a `type`. To the shell: `connect` (or try
+  right now), `back` with `closes`, `look` with `dark`, `machines` to show the list, `switch` with `id`.
+  To the page: `insets` in CSS pixels, `machines` with `current` and the `list`, `back`. The page's side
+  is `crates/web/src/phone/`.
 - When Android ends the WebView, the core keeps its connections: `Session::reload` opens a new
-  circuit on the same socket, and the page gets a fresh `Hello`.
+  circuit on the same socket, and the page gets a fresh `Hello`. The page returns to the same address.
+- In the background the shell keeps the session for 60 s, but since Android 15 the system cuts the
+  network of an app out of sight after some seconds, also while its user chooses a file. The core
+  tries at once on the return and when the network changes, and a file that was chosen waits for it.
 - `minSdk` 31, `targetSdk` 37. ABIs: arm64-v8a, and x86_64 for the emulator.
 
 **Routes.** The machine gives its LAN and Tailscale addresses over the encrypted session, from
@@ -85,7 +96,10 @@ Direct routes exist only if the server listens beyond 127.0.0.1.
 - **Back:** the page reports whether something can close (menu, sheet, panel, thread). The shell
   intercepts back only then, so the system's animation to the home screen still works.
 - **Keyboard and safe areas:** edge to edge. The shell passes the insets of the bars and the
-  keyboard as CSS variables. The composer stays above the keyboard and the list keeps its place.
+  keyboard as CSS variables, `--safe-top` and the like. The composer stays above the keyboard and
+  the list keeps its place.
+- **No glass:** in the emulator, parts of the page appeared twice around a `backdrop-filter`. The app
+  draws opaque surfaces instead, and hides the setting.
 - **Terminal:** a row with Esc, Tab, Ctrl, arrows and paste. Suggestions are off while it has focus.
 - **Rotation, split screen, process death:** the current address and drafts are restored.
 
@@ -189,7 +203,8 @@ browser apply the same ones. Opening the thread on any device removes the notifi
 | `uniffi` | Kotlin bindings |
 | `cargo-ndk` (tool) | Builds the core for Android |
 | `rustls-platform-verifier` | Android's own certificate store. Needs its small Kotlin part and a call at start |
-| `androidx.webkit` | Asset loader and binary bridge |
+| `androidx.webkit` | Binary bridge |
+| `androidx.activity` | Back, permissions, choosing files, edge to edge |
 | CameraX, ZXing core | QR scanning offline, without Google services |
 
 ## Tests
@@ -214,7 +229,7 @@ Sizes as in CONNECT.md. New code goes to `crates/mobile` and `android/`.
 
 | Step | Needs | Delivers | Existing files touched | Size |
 |---|---|---|---|---|
-| A1 | C2, C3 | Signed APK: scan or open a link, several machines with a switcher, the whole app on LAN and Tailscale, back, keyboard, safe areas | `web/src/{net/,pairing.rs,layout}`, `web/styles`, `Cargo.toml`, release workflow (none exists yet) | L |
+| A1 | C2, C3 | Built but for the signed APK: scan or open a link, several machines with a switcher, the whole app on LAN and Tailscale, back, keyboard, safe areas | `web/src/{net/,pairing.rs,layout}`, `web/styles`, `Cargo.toml`, release workflow (none exists yet) | L |
 | A2 | A1, C5 | Sign in to Connect, automatic choice of route | None planned | M |
 | A3 | A1 | Sharing, terminal key row, app lock, update check | `web/src/{composer,panel/terminal,settings}` | M |
 | A4 | A1, A2 for Connect | Service and notifications with **Open** only, battery measured | `web/src/notify.rs`, `proto/src`, `server/src` (`watch` stream) | L |
@@ -232,5 +247,9 @@ The order over both documents is in CONNECT.md.
 
 Verified on the Android 16 and 17 emulators: a pairing signed by the Keystore, the question about the
 local network, connection, revocation, forgetting, and Android's certificate store with a good and a
-self-signed certificate. Not verified: a real phone, StrongBox, the battery cost, the wake-up by
-incoming packets in Doze and the binary bridge under load.
+self-signed certificate. On Android 16 only, with the web client: pairing by link, a thread, a file sent
+and saved, the switcher between two machines, back at each level, the keyboard, rotation, font at 200 %,
+dark theme, a server restart, airplane mode, 75 s of sleep, the page's process and the app's killed.
+Not verified: a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
+a real Tailscale network, the battery cost, the wake-up by incoming packets in Doze and the binary
+bridge under load.

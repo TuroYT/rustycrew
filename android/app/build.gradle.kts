@@ -56,15 +56,25 @@ android {
         warningsAsErrors = true
         // Newer versions are taken on purpose, not when a build happens to see one.
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        // Checks inside a library that the library itself has to renew.
+        disable += "ObsoleteLintCustomCheck"
     }
 }
 
 dependencies {
     // Named by the generated Kotlin.
     compileOnly("androidx.annotation:annotation:1.10.0")
+    // CameraX and ZXing read pairing codes without Google's services.
+    implementation("androidx.activity:activity-ktx:1.13.1")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+    implementation("androidx.webkit:webkit:1.18.0")
+    implementation("com.google.zxing:core:3.6.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
+    testImplementation("junit:junit:4.13.2")
 }
 
 /** Builds `crates/mobile` for each processor. Cargo knows by itself what has changed. */
@@ -122,6 +132,29 @@ abstract class WriteBindings @Inject constructor(private val exec: ExecOperation
     }
 }
 
+/** Builds the web client. The page of the app is the one of its own version. */
+@DisableCachingByDefault(because = "Cargo has its own cache")
+abstract class BuildPage @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Internal abstract val client: DirectoryProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    init {
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    fun build() {
+        exec.exec {
+            workingDir(client)
+            commandLine("trunk", "build", "--release", "--dist", assets.dir("web").get().asFile)
+        }
+    }
+}
+
+val buildPage = tasks.register<BuildPage>("buildPage") {
+    client = workspace.dir("crates/web")
+}
+
 val buildCore = tasks.register<BuildCore>("buildCore") {
     workspace = project.rootProject.layout.projectDirectory.dir("..")
     minSdk = android.defaultConfig.minSdk
@@ -137,6 +170,7 @@ val writeBindings = tasks.register<WriteBindings>("writeBindings") {
 androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildCore, BuildCore::libraries)
+        variant.sources.assets?.addGeneratedSourceDirectory(buildPage, BuildPage::assets)
         variant.sources.kotlin?.addGeneratedSourceDirectory(writeBindings, WriteBindings::sources)
     }
 }

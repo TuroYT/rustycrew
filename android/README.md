@@ -20,6 +20,8 @@ kept here. It needs:
   `ndk;29.0.14206865`, and `ANDROID_HOME` set to its folder
 - Rust with `rustup target add aarch64-linux-android x86_64-linux-android`
 - `cargo install --locked cargo-ndk`
+- [Trunk](https://trunkrs.dev) and `rustup target add wasm32-unknown-unknown`, for the web client, which
+  the app carries
 
 ## Try it
 
