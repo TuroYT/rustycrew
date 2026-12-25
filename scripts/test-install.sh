@@ -154,39 +154,47 @@ chmod 755 "$dest/rustycrew"
 run
 expect "updates an older version" 0 "Installed RustyCrew v1.2.3"
 
-# Stopped in the middle of a download: no message about the network, nothing left. Some
+# Stopped while a tool works: no message that blames the tool, and nothing left. Some
 # shells say themselves that a program was stopped.
-fresh
-rm "$tools/curl"
-printf '#!/bin/sh\n: >"%s/started"\nsleep 2\nexit 1\n' "$root" >"$tools/curl"
-chmod 755 "$tools/curl"
 ln -sf "$(command -v sleep)" "$tools/sleep"
 mkdir "$root/tmp"
-for signal in INT TERM; do
-    rm -f "$root/started"
+stopped() { # TOOL SIGNAL
+    fresh
+    rm -f "$root/started" "$tools/$1"
+    printf '#!/bin/sh\n: >"%s/started"\nsleep 2\nexit 1\n' "$root" >"$tools/$1"
+    chmod 755 "$tools/$1"
     # A terminal signals the whole group. A job in the background of a script has none of
     # its own and ignores INT, which python undoes.
     python3 -c '
 import os, signal, sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 os.setpgid(0, 0)
-path, home, tmp, *command = sys.argv[1:]
-os.execve(command[0], command, dict(PATH=path, HOME=home, TMPDIR=tmp))
-' "$tools" "$root/home" "$root/tmp" "$tools/sh" "$install_sh" >"$root/out" 2>&1 &
+path, home, tmp, base, *command = sys.argv[1:]
+os.execve(command[0], command, dict(
+    PATH=path, HOME=home, TMPDIR=tmp,
+    RUSTYCREW_API_URL=base + "/api/latest", RUSTYCREW_DOWNLOAD_URL=base + "/dl"))
+' "$tools" "$root/home" "$root/tmp" "$base" "$tools/sh" "$install_sh" >"$root/out" 2>&1 &
     installer=$!
     while [ ! -e "$root/started" ] && kill -0 "$installer" 2>/dev/null; do sleep 0.05; done
-    kill -s "$signal" -- "-$installer" 2>/dev/null || true
+    kill -s "$2" -- "-$installer" 2>/dev/null || true
     status=0
     wait "$installer" || status=$?
     if [ "$status" -gt 128 ] && ! grep -q "error:" "$root/out" && [ -z "$(ls "$root/tmp")" ]; then
-        pass "stopped by $signal"
+        pass "$1 stopped by $2"
     else
-        fail "stopped by $signal (status $status)"
+        fail "$1 stopped by $2 (status $status)"
         sed 's/^/     /' "$root/out"
     fi
-done
-rm "$tools/curl" "$tools/sleep"
-with_tool curl || true
+    rm "$tools/$1"
+    with_tool "$1"
+}
+if with_tool curl; then
+    for signal in INT TERM; do
+        stopped curl "$signal"
+        stopped tar "$signal"
+    done
+fi
+rm "$tools/sleep"
 
 # The tag of a release has to be the version of the programs.
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$here/../Cargo.toml" | head -n 1)
