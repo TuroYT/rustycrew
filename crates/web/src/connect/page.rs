@@ -14,6 +14,8 @@ pub enum Page {
     Machines,
     /// `/settings`
     Settings,
+    /// `/add`, where the link of a new machine leads.
+    Add,
     /// `/reset`, where the owner types the code of `reset-owner`.
     Reset,
 }
@@ -23,6 +25,7 @@ impl Page {
         match path.trim_end_matches('/') {
             "/settings" => Self::Settings,
             "/reset" => Self::Reset,
+            "/add" => Self::Add,
             _ => Self::Machines,
         }
     }
@@ -32,6 +35,7 @@ impl Page {
             Self::Machines => "/",
             Self::Settings => "/settings",
             Self::Reset => "/reset",
+            Self::Add => "/add",
         }
     }
 
@@ -40,6 +44,7 @@ impl Page {
             Self::Machines => "Machines",
             Self::Settings => "Settings",
             Self::Reset => "New password",
+            Self::Add => "Add a machine",
         }
     }
 }
@@ -137,7 +142,7 @@ mod tests {
 
     #[test]
     fn addresses_round_trip() {
-        for page in [Page::Machines, Page::Settings, Page::Reset] {
+        for page in [Page::Machines, Page::Settings, Page::Reset, Page::Add] {
             assert_eq!(Page::parse(page.path()), page);
         }
         assert_eq!(Page::parse("/settings/"), Page::Settings);

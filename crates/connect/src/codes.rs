@@ -1,4 +1,5 @@
-//! The codes that make someone the owner: random, and only in the log of the server.
+//! Codes that people read and type: those that make someone the owner, only in the log of the
+//! server, and those that name a machine to add.
 
 use crate::util::{digest, random_bytes};
 
@@ -9,8 +10,13 @@ const CHARS: usize = 12;
 
 /// Three groups of four, e.g. `7K2M-9QXD-0HTR`.
 pub fn new() -> String {
-    let mut code = String::with_capacity(CHARS + 2);
-    for (index, byte) in random_bytes::<CHARS>().into_iter().enumerate() {
+    random::<CHARS>()
+}
+
+/// Groups of four.
+pub fn random<const N: usize>() -> String {
+    let mut code = String::with_capacity(N + N / 4);
+    for (index, byte) in random_bytes::<N>().into_iter().enumerate() {
         if index > 0 && index % 4 == 0 {
             code.push('-');
         }
@@ -20,10 +26,14 @@ pub fn new() -> String {
     code
 }
 
-/// What the database keeps of a code. Forgives case, separators, and letters typed for the
-/// digits they look like.
+/// What the database keeps of a code.
 pub fn hash(typed: &str) -> String {
-    let code: String = typed
+    digest(&canonical(typed))
+}
+
+/// Forgives case, separators, and letters typed for the digits they look like.
+pub fn canonical(typed: &str) -> String {
+    typed
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .take(CHARS + 1)
@@ -32,8 +42,7 @@ pub fn hash(typed: &str) -> String {
             'I' | 'L' => '1',
             c => c,
         })
-        .collect();
-    digest(&code)
+        .collect()
 }
 
 #[cfg(test)]

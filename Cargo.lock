@@ -4370,22 +4370,25 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "clap",
+ "futures-util",
  "getrandom 0.4.4",
  "ipnet",
  "rusqlite",
  "rustycrew-assets",
  "rustycrew-connect-api",
+ "rustycrew-peer",
  "rustycrew-platform",
  "rustycrew-proto",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "thiserror 2.0.24",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "tracing",
  "tracing-subscriber",
- "url",
  "uuid",
 ]
 
@@ -4395,6 +4398,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

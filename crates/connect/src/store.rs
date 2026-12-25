@@ -67,6 +67,15 @@ pub struct NewMachine {
     pub version: String,
 }
 
+/// The machine behind a token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownMachine {
+    pub id: String,
+    /// The id of its account.
+    pub account: String,
+    pub name: String,
+}
+
 /// How adding a machine went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Added {
@@ -187,13 +196,14 @@ impl Store {
             .await
     }
 
-    /// Signs a browser in, and forgets sessions and browsers that nobody used for long.
+    /// Signs a browser in, and forgets sessions and browsers that nobody used for long. Returns
+    /// the session that this one replaces.
     pub async fn add_session(
         &self,
         account: String,
         session: NewSession,
         now: Millis,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<i64>> {
         self.db
             .run(move |tx| {
                 tx.execute(
@@ -205,14 +215,21 @@ impl Store {
                     [now - BROWSER_IDLE],
                 )?;
                 let [old_session, old_browser] = &session.replaces;
-                tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [old_session])?;
+                let replaced = tx
+                    .query_row(
+                        "DELETE FROM sessions WHERE token_hash = ?1 RETURNING id",
+                        [old_session],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
                 tx.execute("DELETE FROM browsers WHERE token_hash = ?1", [old_browser])?;
                 tx.execute(
                     "INSERT INTO sessions (token_hash, account_id, name, created_at, last_seen_at)
                      VALUES (?1, ?2, ?3, ?4, ?4)",
                     params![session.token_hash, account, session.name, now],
                 )?;
-                know_browser(tx, &session.browser_hash, &account, now)
+                know_browser(tx, &session.browser_hash, &account, now)?;
+                Ok(replaced)
             })
             .await
     }
@@ -402,6 +419,58 @@ impl Store {
                     [id, account],
                 )?;
                 Ok(removed > 0)
+            })
+            .await
+    }
+
+    pub async fn has_machine(&self, account: String, id: String) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?1 AND account_id = ?2)",
+                    [id, account],
+                    |row| row.get(0),
+                )
+            })
+            .await
+    }
+
+    /// The machine that holds a token, seen now. `None` also when its account is disabled.
+    pub async fn machine_seen(
+        &self,
+        token_hash: String,
+        now: Millis,
+    ) -> anyhow::Result<Option<KnownMachine>> {
+        self.db
+            .run(move |tx| {
+                tx.query_row(
+                    "UPDATE machines SET last_seen_at = ?2
+                     WHERE token_hash = ?1 AND (SELECT disabled_at FROM accounts
+                                                WHERE id = machines.account_id) IS NULL
+                     RETURNING id, account_id, name",
+                    params![token_hash, now],
+                    |row| {
+                        Ok(KnownMachine {
+                            id: row.get(0)?,
+                            account: row.get(1)?,
+                            name: row.get(2)?,
+                        })
+                    },
+                )
+                .optional()
+            })
+            .await
+    }
+
+    /// Notes the version that a machine says when it connects.
+    pub async fn machine_version(&self, id: String, version: String) -> anyhow::Result<()> {
+        self.db
+            .run(move |tx| {
+                tx.execute(
+                    "UPDATE machines SET version = ?2 WHERE id = ?1",
+                    [id, version],
+                )?;
+                Ok(())
             })
             .await
     }

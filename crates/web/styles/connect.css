@@ -117,6 +117,23 @@
   font-weight: 600;
   line-height: 1.25;
 }
+.connect-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.375rem 1rem;
+}
+.connect-facts dt {
+  color: var(--muted-foreground);
+}
+.connect-facts dd {
+  overflow-wrap: anywhere;
+}
+.connect-wait {
+  --icon: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 .connect-notice,
 .connect-problem {
   --icon: 1rem;

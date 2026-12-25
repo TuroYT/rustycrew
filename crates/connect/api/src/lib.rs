@@ -3,6 +3,10 @@
 //! Errors are the `RpcError` of `rustycrew-proto`, with a message to show as it is. The same
 //! rules for names and passwords run on both sides.
 
+#[cfg(feature = "address")]
+pub mod address;
+pub mod link;
+
 use serde::{Deserialize, Serialize};
 
 /// Name of the `<meta>` tag by which the page knows that Connect serves it.
@@ -81,7 +85,7 @@ pub struct ChangePassword {
     pub new: String,
 }
 
-/// A machine of the account. `GET /api/machines`, `DELETE /api/machines/{id}`
+/// A machine of the account, in a [`link::MachineList`]. `DELETE /api/machines/{id}`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Machine {
     pub id: String,

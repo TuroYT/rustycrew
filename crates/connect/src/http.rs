@@ -1,21 +1,25 @@
 //! Routes, sessions and the rules that every request obeys.
 
+mod adding;
 mod entry;
+mod link;
 #[cfg(test)]
 mod tests;
 
 use crate::{
     Config, backup, codes,
     limits::{Key, Limits, Wait},
+    links::Links,
     passwords::{Busy, Passwords},
+    relay::{Budget, Relay},
     store::{Store, Visit},
-    util::{digest, now},
+    util::{digest, now, random_bytes},
 };
 use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{
-        ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Request, State,
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State,
         rejection::JsonRejection,
     },
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, request::Parts},
@@ -25,15 +29,23 @@ use axum::{
     serve::ListenerExt,
 };
 use rustycrew_assets::Assets;
-use rustycrew_connect_api::{Machine, PAGE_MARK, Role, Session, Settings};
+use rustycrew_connect_api::{
+    PAGE_MARK, Role, Session, Settings,
+    link::{LIST_PATIENCE, MachineList},
+};
 use rustycrew_proto::{ErrorCode, RpcError};
+use serde::Deserialize;
 use std::{
     fmt::Display,
     net::{IpAddr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    sync::watch,
+    time::{Instant, timeout_at},
+};
 
 /// The largest request is a name, two passwords and some words around them.
 const MAX_BODY: usize = 16 * 1024;
@@ -52,6 +64,10 @@ pub(crate) struct App {
     limits: Limits,
     passwords: Passwords,
     assets: Assets,
+    relay: Arc<Relay>,
+    links: Arc<Links>,
+    /// Turns true when the server stops.
+    stopping: watch::Receiver<bool>,
 }
 
 type Shared = Arc<App>;
@@ -60,6 +76,7 @@ type Shared = Arc<App>;
 pub struct Server {
     app: Shared,
     listener: TcpListener,
+    stop: watch::Sender<bool>,
 }
 
 impl Server {
@@ -68,7 +85,8 @@ impl Server {
         if backup::apply_restored(&config.data)? {
             tracing::info!("the restored backup is in place");
         }
-        let app = Arc::new(App::open(config)?);
+        let (stop, stopping) = watch::channel(false);
+        let app = Arc::new(App::open(config, stopping)?);
         let listen = app.config.listen;
         let listener = TcpListener::bind(listen)
             .await
@@ -85,12 +103,16 @@ impl Server {
             tracing::warn!("this program was built without the web client");
         }
         tracing::info!("listening on {listen} for {}", app.config.origin);
-        Ok(Self { app, listener })
+        Ok(Self {
+            app,
+            listener,
+            stop,
+        })
     }
 
     /// Serves until `stop` resolves.
     pub async fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
-        let (stopping, mut stopped) = tokio::sync::watch::channel(false);
+        let mut stopped = self.app.stopping.clone();
         let listener = self.listener.tap_io(|stream| {
             let _ = stream.set_nodelay(true);
         });
@@ -101,7 +123,7 @@ impl Server {
         let mut serving = tokio::spawn(serving.into_future());
         tokio::select! {
             () = stop => {
-                let _ = stopping.send(true);
+                self.stop.send_replace(true);
                 if tokio::time::timeout(DRAIN, &mut serving).await.is_err() {
                     serving.abort();
                 }
@@ -113,12 +135,15 @@ impl Server {
 }
 
 impl App {
-    fn open(config: Config) -> anyhow::Result<Self> {
+    fn open(config: Config, stopping: watch::Receiver<bool>) -> anyhow::Result<Self> {
         Ok(Self {
             store: Store::open(&config.database())?,
             limits: Limits::default(),
             passwords: Passwords::new()?,
             assets: Assets::default(),
+            relay: Arc::new(Relay::new(random_bytes(), Budget::default())),
+            links: Arc::default(),
+            stopping,
             config,
         })
     }
@@ -140,6 +165,10 @@ fn router(app: Shared) -> Router {
         .route("/api/settings", get(settings).put(save_settings))
         .route("/api/restored", delete(forget_restore))
         .route("/api/{*rest}", any(async || Failure::not_found()))
+        .route("/api/links/{code}", get(adding::look).post(adding::ask))
+        .route("/link/new", get(adding::upgrade))
+        .route("/link/machine", get(link::machine))
+        .route("/link/client", get(link::client))
         .route("/link/{*rest}", any(async || Failure::not_found()))
         .fallback(page)
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -147,11 +176,15 @@ fn router(app: Shared) -> Router {
         .with_state(app)
 }
 
+fn from_our_page(app: &App, headers: &HeaderMap) -> bool {
+    let origin = headers.get(header::ORIGIN);
+    origin.is_some_and(|origin| origin.as_bytes() == app.config.origin.as_bytes())
+}
+
 /// Refuses writes that do not come from our own page, and hardens every response.
 async fn guard(State(app): State<Shared>, request: Request, next: Next) -> Response {
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
-    let origin = request.headers().get(header::ORIGIN);
-    let ours = origin.is_some_and(|origin| origin.as_bytes() == app.config.origin.as_bytes());
+    let ours = from_our_page(&app, request.headers());
     let mut response = if reads || ours {
         next.run(request).await
     } else {
@@ -294,8 +327,12 @@ impl FromRequestParts<Shared> for Visitor {
 }
 
 impl Visitor {
+    fn household(&self) -> IpAddr {
+        crate::address::household(self.0)
+    }
+
     fn key(&self) -> Key {
-        Key::Address(crate::address::household(self.0))
+        Key::Address(self.household())
     }
 }
 
@@ -303,6 +340,14 @@ impl Display for Visitor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
     }
+}
+
+fn signed_out() -> Failure {
+    Failure::new(
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Forbidden,
+        "You are signed out. Sign in again.",
+    )
 }
 
 /// Handlers that take it are for people who are signed in.
@@ -314,11 +359,7 @@ impl FromRequestParts<Shared> for SignedIn {
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Reply<Self> {
         match entry::visit(app, &parts.headers).await? {
             Some(visit) => Ok(Self(visit)),
-            None => Err(Failure::new(
-                StatusCode::UNAUTHORIZED,
-                ErrorCode::Forbidden,
-                "You are signed out. Sign in again.",
-            )),
+            None => Err(signed_out()),
         }
     }
 }
@@ -366,14 +407,59 @@ async fn end_session(
     SignedIn(visit): SignedIn,
     Path(id): Path<i64>,
 ) -> Reply<StatusCode> {
-    found(app.store.end_session(visit.account.id, id).await?)
+    let ended = app.store.end_session(visit.account.id, id).await?;
+    if ended {
+        app.relay.end_session(id);
+    }
+    found(ended)
 }
 
+#[derive(Deserialize)]
+struct Known {
+    /// The tag of the list that the page has.
+    #[serde(default)]
+    known: String,
+}
+
+/// The list, once it differs from the one that the page has.
 async fn machines(
     State(app): State<Shared>,
     SignedIn(visit): SignedIn,
-) -> Reply<Json<Vec<Machine>>> {
-    Ok(Json(app.store.machines(visit.account.id).await?))
+    Query(Known { known }): Query<Known>,
+    headers: HeaderMap,
+) -> Reply<Json<MachineList>> {
+    let until = Instant::now() + Duration::from_secs(LIST_PATIENCE);
+    let mut changes = app.relay.changes();
+    let mut stopping = app.stopping.clone();
+    loop {
+        changes.mark_unchanged();
+        let list = machine_list(&app, &visit).await?;
+        if list.tag != known {
+            return Ok(Json(list));
+        }
+        let changed = tokio::select! {
+            changed = timeout_at(until, changes.changed()) => changed.is_ok(),
+            _ = stopping.wait_for(|stopping| *stopping) => false,
+        };
+        // The change may be that this session ended.
+        if entry::visit(&app, &headers).await?.is_none() {
+            return Err(signed_out());
+        }
+        if !changed {
+            return Ok(Json(list));
+        }
+    }
+}
+
+async fn machine_list(app: &App, visit: &Visit) -> anyhow::Result<MachineList> {
+    let mut machines = app.store.machines(visit.account.id.clone()).await?;
+    for machine in &mut machines {
+        machine.online = app.relay.is_online(&machine.id);
+    }
+    Ok(MachineList {
+        tag: digest(&serde_json::to_string(&machines)?),
+        machines,
+    })
 }
 
 async fn remove_machine(
@@ -386,6 +472,7 @@ async fn remove_machine(
         .remove_machine(visit.account.id, id.clone())
         .await?;
     if removed {
+        app.relay.end_machine(&id);
         tracing::info!(
             machine = id,
             account = visit.account.name,

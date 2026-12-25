@@ -1,3 +1,7 @@
+//! The routes, asked without a network. Sockets are in [`link`].
+
+mod link;
+
 use super::*;
 use crate::{address::Proxies, store::testing::machine};
 use axum::body::{Body, to_bytes};
@@ -11,6 +15,7 @@ const PASSWORD: &str = "correct horse battery";
 struct Site {
     app: Shared,
     code: String,
+    stop: watch::Sender<bool>,
     _dir: tempfile::TempDir,
 }
 
@@ -47,7 +52,8 @@ impl Site {
             proxies: Proxies::default(),
             data: dir.path().into(),
         };
-        let mut app = App::open(config).unwrap();
+        let (stop, stopping) = watch::channel(false);
+        let mut app = App::open(config, stopping).unwrap();
         let dist = dir.path().join("dist");
         std::fs::create_dir(&dist).unwrap();
         std::fs::write(dist.join("index.html"), "<head></head>").unwrap();
@@ -57,6 +63,7 @@ impl Site {
         Self {
             app: Arc::new(app),
             code,
+            stop,
             _dir: dir,
         }
     }
@@ -344,7 +351,11 @@ async fn an_account_finds_nothing_of_another() {
     let machine = site.machine_of("ada", 1).await;
     let bobs = site.machine_of("bob", 1).await;
     let ids = |answer: Answer| -> Vec<Value> {
-        let list = answer.json().as_array().unwrap().clone();
+        let list = match answer.json() {
+            Value::Object(list) => list["machines"].clone(),
+            list => list,
+        };
+        let list = list.as_array().unwrap().clone();
         list.into_iter().map(|entry| entry["id"].clone()).collect()
     };
     assert_eq!(ids(ada.get("/api/machines").await), [json!(machine)]);
@@ -378,6 +389,8 @@ async fn strangers_and_members_are_kept_out() {
         ("DELETE", "/api/sessions/1"),
         ("GET", "/api/machines"),
         ("DELETE", "/api/machines/mac_1"),
+        ("GET", "/api/links/0000-0000"),
+        ("POST", "/api/links/0000-0000"),
         ("GET", "/api/settings"),
         ("PUT", "/api/settings"),
         ("DELETE", "/api/restored"),

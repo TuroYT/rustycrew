@@ -1,0 +1,160 @@
+//! How a machine is added, and how its socket ends.
+//!
+//! The machine opens a WebSocket at `/link/new` with a bearer token that it made itself, and says
+//! [`FromMachine::Ask`]. It gets a code, which a person types or opens in a browser that is signed
+//! in. The machine then asks its own user, and only its answer adds it to the account. From then
+//! on the same token opens `/link/machine`.
+
+use crate::Millis;
+use serde::{Deserialize, Serialize};
+
+/// How long a person has to open the link and to answer.
+pub const LINK_MINUTES: u32 = 15;
+/// Characters of the code that names a request.
+pub const LINK_CODE_CHARS: usize = 8;
+/// The largest text message on `/link/new`.
+pub const MAX_LINK_MESSAGE: usize = 4 * 1024;
+pub const MAX_MACHINE_NAME: usize = 64;
+
+/// WebSocket close codes on `/link/*`. From Connect: this session or machine has no right to be
+/// here any more. The same credentials will not work again.
+pub const CLOSE_NOT_ALLOWED: u16 = 4401;
+/// From Connect: another process connected with the identity of this machine.
+pub const CLOSE_REPLACED: u16 = 4409;
+/// From a machine: its user unlinked it, so Connect forgets it.
+pub const CLOSE_UNLINKED: u16 = 4410;
+
+/// What a machine says on `/link/new`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromMachine {
+    /// The first message.
+    Ask {
+        name: String,
+        /// For the page, such as `Linux`.
+        system: String,
+        version: String,
+        /// Its public key, 64 hexadecimal digits.
+        key: String,
+    },
+    /// The user answered [`ToMachine::Asked`].
+    Answer { accept: bool },
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// What Connect says on `/link/new`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToMachine {
+    Code {
+        code: String,
+    },
+    /// Somebody who is signed in wants the machine.
+    Asked {
+        account: String,
+        browser: String,
+        address: String,
+    },
+    /// The machine belongs to the account now.
+    Linked,
+    /// It does not, for this reason.
+    Refused {
+        message: String,
+    },
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// A machine that waits to be added. `GET /api/links/{code}`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkOffer {
+    pub name: String,
+    pub system: String,
+    pub version: String,
+    /// Where it called from.
+    pub address: String,
+    pub expires_at: Millis,
+    pub step: LinkStep,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub enum LinkStep {
+    /// Nobody has asked for it yet.
+    Waiting,
+    /// This account did. The user of the machine has to answer.
+    Asked,
+    Linked,
+    /// It was not added, for this reason.
+    Refused {
+        message: String,
+    },
+}
+
+/// Asks for a machine. `POST /api/links/{code}`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkAsk {
+    /// Names this browser to the user of the machine.
+    pub browser: String,
+}
+
+/// The machines of an account. `GET /api/machines?known={tag}` waits until the list differs from
+/// the one of that tag, for [`LIST_PATIENCE`] at most.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineList {
+    pub tag: String,
+    pub machines: Vec<crate::Machine>,
+}
+
+/// In seconds. Under the 60 s after which many proxies give up.
+pub const LIST_PATIENCE: u64 = 25;
+
+/// Text of another party, for a terminal or a page: one line, without anything that moves the
+/// cursor or turns the direction of the text around.
+pub fn plain(text: &str, most_chars: usize) -> String {
+    let shown = |c: &char| {
+        !c.is_control()
+            && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let text: String = text.chars().filter(shown).take(most_chars).collect();
+    text.trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_text_is_one_plain_line() {
+        assert_eq!(plain(" de\u{1b}[31msk\n\u{202e}\u{7} ", 64), "de[31msk");
+        assert_eq!(plain("éééé", 3), "ééé");
+        assert_eq!(plain("\u{7}\t", 9), "");
+        assert_eq!(plain("a", 0), "");
+    }
+
+    #[test]
+    fn messages_of_a_later_version_are_told_apart() {
+        let ask = FromMachine::Ask {
+            name: "desk".into(),
+            system: "Linux".into(),
+            version: "1".into(),
+            key: "00".into(),
+        };
+        let json = serde_json::to_string(&ask).unwrap();
+        assert_eq!(serde_json::from_str::<FromMachine>(&json).unwrap(), ask);
+        let later = r#"{"type":"later","more":1}"#;
+        assert_eq!(
+            serde_json::from_str::<FromMachine>(later).unwrap(),
+            FromMachine::Unknown
+        );
+        assert_eq!(
+            serde_json::from_str::<ToMachine>(later).unwrap(),
+            ToMachine::Unknown
+        );
+        assert_eq!(
+            serde_json::to_string(&ToMachine::Linked).unwrap(),
+            r#"{"type":"linked"}"#
+        );
+    }
+}

@@ -2,6 +2,7 @@
 //! `docs/CONNECT.md`. Styles: `styles/connect.css`.
 
 mod account;
+mod add;
 mod api;
 mod entry;
 mod field;
@@ -144,6 +145,7 @@ fn Inside(me: Signal<Option<Me>>) -> impl IntoView {
         <page::Frame>
             {move || match connect.page.get() {
                 Page::Settings => view! { <settings::Settings me/> }.into_any(),
+                Page::Add => view! { <add::Add/> }.into_any(),
                 _ => view! { <machines::Machines me/> }.into_any(),
             }}
         </page::Frame>

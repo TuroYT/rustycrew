@@ -7,6 +7,7 @@ use super::{
 use crate::{
     codes,
     limits::Key,
+    relay::Party,
     store::{Account, BROWSER_IDLE, NewSession, SESSION_IDLE, Visit},
     util::{digest, now, random_token},
 };
@@ -18,7 +19,7 @@ use axum::{
 };
 use rustycrew_connect_api::{
     ChangePassword, MAX_PASSWORD_BYTES, Me, Millis, Reset, Role, SetUp, SignIn, State as Entry,
-    check_name, check_password,
+    check_name, check_password, link::plain,
 };
 
 const MAX_BROWSER_NAME: usize = 64;
@@ -103,8 +104,17 @@ pub async fn reset(
     let hash = app.passwords.hash(form.password).await.map_err(busy)??;
     let owner = app.store.reset_owner(code, hash, now()).await?;
     let owner = owner.ok_or_else(|| Failure::forbidden(WRONG_CODE))?;
+    end_clients(&app, &owner.id, None);
     tracing::info!(account = owner.name, address = %visitor, "the owner has a new password");
     open(&app, owner, &form.browser, &headers).await
+}
+
+/// Closes the sockets of every session of an account, but one.
+fn end_clients(app: &Shared, account: &str, keep: Option<i64>) {
+    app.relay.end(|of, party| {
+        let ended = |session| Some(session) != keep;
+        of == account && matches!(party, Party::Client { session } if ended(*session))
+    });
 }
 
 /// Checks a code, as often as this address may.
@@ -207,7 +217,9 @@ async fn open(
             cookie_digest(headers, BROWSER),
         ],
     };
-    app.store.add_session(account.id, new, now()).await?;
+    if let Some(replaced) = app.store.add_session(account.id, new, now()).await? {
+        app.relay.end_session(replaced);
+    }
     let cookies = [
         set_cookie(SESSION, &session, SESSION_IDLE),
         set_cookie(BROWSER, &browser, BROWSER_IDLE),
@@ -215,12 +227,10 @@ async fn open(
     Ok((StatusCode::NO_CONTENT, AppendHeaders(cookies)).into_response())
 }
 
-fn clean_name(name: &str) -> String {
-    let printable = name.chars().filter(|c| !c.is_control());
-    let name: String = printable.take(MAX_BROWSER_NAME).collect();
-    match name.trim() {
-        "" => "Unnamed browser".into(),
-        name => name.into(),
+pub fn clean_name(name: &str) -> String {
+    match plain(name, MAX_BROWSER_NAME) {
+        name if name.is_empty() => "Unnamed browser".into(),
+        name => name,
     }
 }
 
@@ -229,6 +239,7 @@ pub async fn sign_out(State(app): State<Shared>, headers: HeaderMap) -> Reply<Re
         app.store
             .end_session(visit.account.id, visit.session)
             .await?;
+        app.relay.end_session(visit.session);
     }
     let gone = AppendHeaders([set_cookie(SESSION, "", 0)]);
     Ok((StatusCode::NO_CONTENT, gone).into_response())
@@ -251,8 +262,10 @@ pub async fn change_password(
     let hash = app.passwords.hash(form.new).await.map_err(busy)??;
     tracing::info!(account = visit.account.name, "password changed");
     let browser = cookie_digest(&headers, BROWSER);
+    let (account, session) = (visit.account.id.clone(), visit.session);
     let change = app.store.change_password(visit, hash, browser, now());
     change.await?;
+    end_clients(&app, &account, Some(session));
     Ok(StatusCode::NO_CONTENT)
 }
 

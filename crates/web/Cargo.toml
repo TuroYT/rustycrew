@@ -32,12 +32,12 @@ wasm-bindgen-futures = "0.4"
 [dependencies.web-sys]
 version = "0.3"
 features = [
-    "AbortController", "AddEventListenerOptions", "Blob", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
+    "AbortController", "AbortSignal", "AddEventListenerOptions", "Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
     "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect",
-    "DomStringMap", "DomTokenList", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "FocusEvent",
+    "DomStringMap", "DomTokenList", "DragEvent", "Element", "Event", "EventInit", "EventTarget", "File", "FileList", "FocusEvent",
     "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",
-    "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "Location", "MediaQueryList",
-    "MediaQueryListEvent", "MouseEvent", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
+    "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList",
+    "MediaQueryListEvent", "MessageEvent", "MouseEvent", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
     "NotificationPermission", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "ScrollBehavior",
     "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Selection", "Storage", "StorageEvent", "Text",
     "TextMetrics", "TouchEvent", "Url", "UrlSearchParams", "VisibilityState", "VisualViewport", "WebSocket", "WheelEvent",

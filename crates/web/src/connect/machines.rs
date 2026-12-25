@@ -1,19 +1,21 @@
 //! The machines of the account.
 
-use super::api;
-use super::use_connect;
+use super::page::{Page, PageLink};
+use super::{Connect, api, use_connect};
 use crate::app::use_app;
 use crate::clock::{AgoLong, Timestamp};
 use crate::settings::controls::Block;
 use crate::ui::{Button, Choice, Glyph, Icon, Kind, Question, Size, Skeleton, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_connect_api::link::MachineList;
 use rustycrew_connect_api::{Machine, Me, Millis};
 use std::collections::HashMap;
 use std::time::Duration;
+use web_sys::AbortController;
 
-/// How often the list is read again while the page is visible.
-const REFRESH: Duration = Duration::from_secs(10);
+/// How long to wait before a list that could not be read is asked for again.
+const RETRY: Duration = Duration::from_secs(5);
 
 /// A machine as it is called here: the second one with the same name is "desk (2)".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,53 +56,97 @@ fn named(mut machines: Vec<Machine>) -> Vec<Named> {
         .collect()
 }
 
+/// Keeps the list as the server has it: each answer is followed by the next question, which the
+/// server answers when something changed. It rests while the page is hidden.
+#[derive(Clone, Copy)]
+struct Follow {
+    connect: Connect,
+    machines: RwSignal<Option<Vec<Named>>>,
+    problem: RwSignal<Option<String>>,
+    tag: StoredValue<String>,
+    /// Ends the question that is open.
+    cancel: StoredValue<Option<AbortController>, LocalStorage>,
+}
+
+impl Follow {
+    fn new(machines: RwSignal<Option<Vec<Named>>>, problem: RwSignal<Option<String>>) -> Self {
+        Self {
+            connect: use_connect(),
+            machines,
+            problem,
+            tag: StoredValue::new(String::new()),
+            cancel: StoredValue::new_local(None),
+        }
+    }
+
+    fn stop(self) {
+        let open = self.cancel.try_update_value(Option::take);
+        if let Some(open) = open.flatten() {
+            open.abort();
+        }
+    }
+
+    /// Asks at once, in place of a question that is still open.
+    fn start(self) {
+        self.stop();
+        let Ok(controller) = AbortController::new() else {
+            return;
+        };
+        let signal = controller.signal();
+        self.cancel.set_value(Some(controller));
+        spawn_local(async move {
+            while !signal.aborted() {
+                let Some(known) = self.tag.try_get_value() else {
+                    return;
+                };
+                let answer = api::machines(&known, &signal).await;
+                if signal.aborted() {
+                    return;
+                }
+                match answer {
+                    Ok(list) => self.show(list),
+                    Err(failed) => {
+                        let text = self.connect.explain(failed);
+                        let _ = self.problem.try_set(Some(text));
+                        gloo_timers::future::sleep(RETRY).await;
+                    }
+                }
+                if document().hidden() {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn show(self, list: MachineList) {
+        self.tag.set_value(list.tag);
+        let list = Some(named(list.machines));
+        if self.machines.with_untracked(|now| *now != list) {
+            self.machines.set(list);
+        }
+        if self.problem.with_untracked(Option::is_some) {
+            self.problem.set(None);
+        }
+    }
+}
+
 #[component]
 pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
     let app = use_app();
     let connect = use_connect();
     let machines = RwSignal::new(None::<Vec<Named>>);
     let problem = RwSignal::new(None::<String>);
-    // Only the newest request may fill the list: an older one may answer late.
-    let latest = StoredValue::new(0u32);
-    let load = move || {
-        let Some(ticket) = latest.try_get_value().map(|last| last + 1) else {
-            return;
-        };
-        latest.set_value(ticket);
-        spawn_local(async move {
-            let answer = api::machines().await;
-            if latest.try_get_value() != Some(ticket) {
-                return;
-            }
-            match answer {
-                Ok(list) => {
-                    let list = Some(named(list));
-                    if machines.with_untracked(|now| *now != list) {
-                        machines.set(list);
-                    }
-                    problem.set(None);
-                }
-                Err(failed) => problem.set(Some(connect.explain(failed))),
-            }
-        });
-    };
-    load();
-    if let Ok(timer) = set_interval_with_handle(
-        move || {
-            if !document().hidden() {
-                load();
-            }
-        },
-        REFRESH,
-    ) {
-        on_cleanup(move || timer.clear());
-    }
+    let follow = Follow::new(machines, problem);
+    follow.start();
     let visible = window_event_listener(leptos::ev::visibilitychange, move |_| {
         if !document().hidden() {
-            load();
+            follow.start();
         }
     });
-    on_cleanup(move || visible.remove());
+    on_cleanup(move || {
+        visible.remove();
+        follow.stop();
+    });
 
     let remove = move |id: String, title: String| {
         app.ui.ask(
@@ -115,7 +161,6 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
                         Ok(()) => app.ui.toasts.info("Machine removed"),
                         Err(problem) => app.ui.toasts.error(connect.explain(problem)),
                     }
-                    load();
                 });
             })],
         );
@@ -126,7 +171,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
         {move || problem.get().map(|text| view! {
             <p class="connect-problem" role="alert">
                 <span>{text}</span>
-                <Button size=Size::Xs on:click=move |_| load()>"Try again"</Button>
+                <Button size=Size::Xs on:click=move |_| follow.start()>"Try again"</Button>
             </p>
         })}
         {move || match is_empty.get() {
@@ -142,7 +187,10 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
                     />
                 </Block>
                 <Block title="Add a machine" description="Run this command on the machine to add.">
-                    <div class="srow-plain"><LinkCommand/></div>
+                    <div class="srow-plain connect-form">
+                        <LinkCommand/>
+                        <TypeCode/>
+                    </div>
                 </Block>
             }.into_any(),
         }}
@@ -230,8 +278,20 @@ fn NoMachine() -> impl IntoView {
             <p class="muted">"Your agents run on your own computers. Add one to reach it from here."</p>
             <p>"Run on your computer:"</p>
             <LinkCommand/>
+            <TypeCode/>
             <p class="note" role="status">"Waiting for your computer. It shows up here by itself."</p>
         </section>
+    }
+}
+
+/// For someone who has the code of the command and not its link.
+#[component]
+fn TypeCode() -> impl IntoView {
+    view! {
+        <p class="note">
+            "Then open the link that it prints, or "
+            <PageLink to=Page::Add class="connect-link">"type its code"</PageLink>"."
+        </p>
     }
 }
 

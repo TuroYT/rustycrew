@@ -1,9 +1,11 @@
 //! The calls of the Connect pages.
 
-use gloo_net::http::{Method, RequestBuilder, Response};
+use gloo_net::http::{Method, Request, RequestBuilder, Response};
+use rustycrew_connect_api::link::{LinkAsk, LinkOffer, MachineList};
 use rustycrew_connect_api::*;
 use rustycrew_proto::RpcError;
 use serde::{Serialize, de::DeserializeOwned};
+use web_sys::AbortSignal;
 
 /// Why a call failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,8 +62,24 @@ pub async fn end_session(id: i64) -> Reply<()> {
     act(Method::DELETE, &format!("/api/sessions/{id}")).await
 }
 
-pub async fn machines() -> Reply<Vec<Machine>> {
-    read(Method::GET, "/api/machines").await
+/// The machines, once they differ from the list of the tag `known`. The server answers after a
+/// while in any case.
+pub async fn machines(known: &str, cancel: &AbortSignal) -> Reply<MachineList> {
+    let path = format!("/api/machines?known={known}");
+    let request = RequestBuilder::new(&path).abort_signal(Some(cancel));
+    understood(sent(request.build()).await?).await
+}
+
+pub async fn link_offer(code: &str) -> Reply<LinkOffer> {
+    read(Method::GET, &link_path(code)).await
+}
+
+pub async fn link_ask(code: &str, form: &LinkAsk) -> Reply<()> {
+    send(Method::POST, &link_path(code), Some(form)).await
+}
+
+fn link_path(code: &str) -> String {
+    format!("/api/links/{}", crate::router::encode(code))
 }
 
 pub async fn remove_machine(id: &str) -> Reply<()> {
@@ -90,7 +108,10 @@ async fn send(method: Method, path: &str, body: Option<&impl Serialize>) -> Repl
 }
 
 async fn read<T: DeserializeOwned>(method: Method, path: &str) -> Reply<T> {
-    let answer = answer(method, path, None::<&()>).await?;
+    understood(answer(method, path, None::<&()>).await?).await
+}
+
+async fn understood<T: DeserializeOwned>(answer: Response) -> Reply<T> {
     let value = answer.json().await;
     value.map_err(|_| {
         Problem::new("The server sent an answer this page does not understand. Reload the page.")
@@ -98,13 +119,17 @@ async fn read<T: DeserializeOwned>(method: Method, path: &str) -> Reply<T> {
 }
 
 async fn answer(method: Method, path: &str, body: Option<&impl Serialize>) -> Reply<Response> {
-    let unreachable =
-        |_| Problem::new("The server cannot be reached. Check your connection, then try again.");
     let request = RequestBuilder::new(path).method(method);
-    let request = match body {
+    sent(match body {
         Some(body) => request.json(body),
         None => request.build(),
-    };
+    })
+    .await
+}
+
+async fn sent(request: Result<Request, gloo_net::Error>) -> Reply<Response> {
+    let unreachable =
+        |_| Problem::new("The server cannot be reached. Check your connection, then try again.");
     let response = request.map_err(unreachable)?.send().await;
     let response = response.map_err(unreachable)?;
     if response.ok() {

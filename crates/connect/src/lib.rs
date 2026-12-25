@@ -7,7 +7,9 @@ pub mod config;
 mod db;
 mod http;
 mod limits;
+mod links;
 mod passwords;
+mod relay;
 pub mod store;
 mod util;
 

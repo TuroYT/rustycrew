@@ -10,8 +10,13 @@ description = "What a RustyCrew Connect server and its pages say to each other"
 [lints]
 workspace = true
 
+[features]
+# Checks the address of a server. The pages have no use for it.
+address = ["dep:url"]
+
 [dependencies]
 serde.workspace = true
+url = { version = "2.5", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
