@@ -266,7 +266,8 @@ pub(crate) fn host_of(url: &str) -> Option<(String, bool)> {
         Some((scheme, rest)) => (scheme.ends_with("ssh"), rest.split('/').next()?),
         None => {
             let (host, _) = url.split_once(':')?;
-            if host.contains('/') {
+            // `C:\folder` is a path for git on Windows.
+            if host.contains('/') || (cfg!(windows) && host.len() == 1) {
                 return None;
             }
             (true, host)

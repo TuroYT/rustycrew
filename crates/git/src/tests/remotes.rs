@@ -32,7 +32,7 @@ async fn clones_a_local_repository() {
     let (sandbox, _) = shared();
     let bare = sandbox.outside("origin.git");
     let parent = sandbox.outside("projects");
-    let url = format!("file://{}/", bare.display());
+    let url = format!("{}/", file_url(&bare));
     assert!(refused(Repo::clone(&url, &parent).await).contains("does not exist"));
     fs::create_dir(&parent).unwrap();
     let repo = Repo::clone(&url, &parent).await.unwrap();
@@ -48,7 +48,7 @@ async fn clones_a_local_repository() {
     assert!(error.is_err() && !parent.join("x").exists());
     let error = Repo::clone("ext::sh -c touch% pwned", &parent).await;
     assert!(error.is_err() && !parent.join("pwned").exists());
-    let gone = format!("file://me:hunter2@{}/x", bare.display());
+    let gone = file_url(&bare).replace("file://", "file://me:hunter2@") + "/x";
     let error = Repo::clone(&gone, &parent).await.unwrap_err();
     assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
     assert!(!parent.join("x").exists());

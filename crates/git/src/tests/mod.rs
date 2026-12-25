@@ -12,7 +12,11 @@ mod repositories;
 mod worktrees;
 
 use crate::{GitError, Repo, Result};
-use rustycrew_platform::{path::canonicalize, program};
+use rustycrew_platform::{
+    files,
+    path::{canonicalize, with_slashes},
+    program,
+};
 use rustycrew_proto::*;
 use std::ffi::OsStr;
 use std::fs;
@@ -79,7 +83,7 @@ impl Sandbox {
         if path.symlink_metadata().unwrap().is_dir() {
             fs::remove_dir_all(path).unwrap();
         } else {
-            fs::remove_file(path).unwrap();
+            files::remove_file(&path).unwrap();
         }
     }
 
@@ -242,6 +246,19 @@ fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<
     assert!(made.status.success(), "{made:?}");
     Ok(())
 }
+
+/// The address of a repository on this machine.
+fn file_url(path: &Path) -> String {
+    let path = with_slashes(path.to_str().unwrap());
+    format!("file:///{}", path.trim_start_matches('/'))
+}
+
+/// The least friendly name that the system takes.
+const ODD_NAME: &str = if cfg!(windows) {
+    "-new 'é' &%"
+} else {
+    "-new \"é\"\n"
+};
 
 /// The message of a refusal.
 fn refused<T: std::fmt::Debug>(result: Result<T>) -> String {

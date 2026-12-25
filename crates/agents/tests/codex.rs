@@ -973,7 +973,7 @@ async fn crash_ends_the_turn_then_the_session() {
     let ended = client.ended().await;
     assert_eq!(ended.status, TurnStatus::Failed);
     let error = client.exited().await.unwrap();
-    assert!(error.contains("exit status: 3"), "{error}");
+    assert!(error.contains(&exited_with(3)), "{error}");
     assert!(error.contains("crashed as asked"), "{error}");
     assert_eq!(ended.error, Some(error));
 }

@@ -23,7 +23,7 @@ fn lines(file: &FileDiff) -> Vec<(LineKind, Option<u32>, Option<u32>, &str)> {
         .collect()
 }
 
-const ODD_NAME: &str = if cfg!(windows) {
+const ODD_TARGET: &str = if cfg!(windows) {
     "new 'name' é"
 } else {
     "new \"name\"\n\t\u{1}é"
@@ -54,7 +54,7 @@ async fn shows_each_kind_of_change() {
     sandbox.git(["config", "color.ui", "always"]);
     sandbox.write("a.txt", "one\n\nthree\n-- x\n");
     sandbox.remove("old");
-    sandbox.write(ODD_NAME, rename.replace('5', "five"));
+    sandbox.write(ODD_TARGET, rename.replace('5', "five"));
     sandbox.remove("typed");
     symlink("target", sandbox.path.join("typed")).unwrap();
     set_mode(&sandbox.path.join("run"), 0o755);
@@ -65,7 +65,7 @@ async fn shows_each_kind_of_change() {
     let state = sandbox.state();
     let diff = uncommitted(&sandbox).await;
     assert_eq!(sandbox.state(), state);
-    assert_eq!(diff.files.len(), 8);
+    assert_eq!(diff.files.len(), if cfg!(windows) { 7 } else { 8 });
     assert!(diff.files.iter().all(|file| !file.truncated));
 
     let edited = find(&diff, "a.txt");
@@ -80,7 +80,7 @@ async fn shows_each_kind_of_change() {
             (Added, None, Some(4), "-- x"),
         ]
     );
-    let renamed = find(&diff, ODD_NAME);
+    let renamed = find(&diff, ODD_TARGET);
     assert_eq!(renamed.kind, ChangeKind::Renamed);
     assert_eq!(renamed.old_path.as_deref(), Some("old"));
     assert_eq!((renamed.additions, renamed.deletions), (1, 1));
@@ -92,9 +92,11 @@ async fn shows_each_kind_of_change() {
             (Added, None, Some(1), "target")
         ]
     );
-    let mode = find(&diff, "run");
-    assert_eq!(mode.kind, ChangeKind::Modified);
-    assert!(mode.hunks.is_empty() && !mode.binary);
+    if cfg!(unix) {
+        let mode = find(&diff, "run");
+        assert_eq!(mode.kind, ChangeKind::Modified);
+        assert!(mode.hunks.is_empty() && !mode.binary);
+    }
     assert_eq!(
         lines(find(&diff, "last"))[1..],
         [(Removed, Some(2), None, "y"), (Added, None, Some(2), "z")]

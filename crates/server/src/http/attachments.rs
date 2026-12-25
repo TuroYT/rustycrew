@@ -10,6 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
+use rustycrew_platform::files;
 use rustycrew_proto::{Access, Attachment, AttachmentId, ErrorCode, MAX_ATTACHMENT_BYTES};
 use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
@@ -57,8 +58,10 @@ pub(super) async fn upload(
         mime: mime(&start, &headers),
         size,
     };
-    tokio::fs::rename(&partial.0, &path)
+    let (from, to) = (partial.0.clone(), path.clone());
+    tokio::task::spawn_blocking(move || files::replace(&from, &to))
         .await
+        .map_err(internal)?
         .map_err(internal)?;
     if let Err(error) = web.app.store.attachment_add(&attachment, now()).await {
         let _ = tokio::fs::remove_file(&path).await;

@@ -4,6 +4,7 @@
 
 use super::{Reply, paths};
 use crate::{Shared, util::internal};
+use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::{Millis, RepoCandidate};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -39,9 +40,7 @@ pub async fn scan(app: &Shared) -> Reply<Vec<RepoCandidate>> {
     let home = paths::home()?;
     let mut known = HashSet::new();
     for project in app.store.projects().await.map_err(internal)? {
-        known.insert(
-            fs::canonicalize(&project.path).unwrap_or_else(|_| PathBuf::from(project.path)),
-        );
+        known.insert(canonicalize(&project.path).unwrap_or_else(|_| PathBuf::from(project.path)));
     }
     let own = [app.config.home.clone(), app.config.worktrees()];
     tokio::task::spawn_blocking(move || {
@@ -92,7 +91,7 @@ fn find(
         .into_iter()
         .filter(|(path, _)| path != home && path.parent().is_some())
         .filter_map(|(path, seen)| {
-            let real = fs::canonicalize(&path).ok()?;
+            let real = canonicalize(&path).ok()?;
             if known.contains(&real) || own.iter().any(|own| real.starts_with(own)) {
                 return None;
             }
@@ -297,7 +296,7 @@ mod tests {
     #[test]
     fn repositories_of_the_usual_folders_are_found_without_credentials() {
         let home = tempfile::tempdir().unwrap();
-        let home = fs::canonicalize(home.path()).unwrap();
+        let home = canonicalize(home.path()).unwrap();
         repo(
             &home.join("git/app"),
             Some("https://user:secret@host.test/o/app.git"),
@@ -321,7 +320,7 @@ mod tests {
     #[test]
     fn known_projects_and_the_apps_own_folders_are_left_out() {
         let home = tempfile::tempdir().unwrap();
-        let home = fs::canonicalize(home.path()).unwrap();
+        let home = canonicalize(home.path()).unwrap();
         repo(&home.join("git/mine"), None);
         repo(&home.join("git/other"), None);
         repo(&home.join("git/data"), None);
@@ -336,7 +335,7 @@ mod tests {
     #[test]
     fn agent_sessions_name_folders_anywhere_and_count_for_them() {
         let home = tempfile::tempdir().unwrap();
-        let home = fs::canonicalize(home.path()).unwrap();
+        let home = canonicalize(home.path()).unwrap();
         let elsewhere = home.join("far/away/thing");
         repo(&elsewhere, None);
         let claude = home.join(".claude/projects/-far-away-thing");
@@ -394,7 +393,7 @@ mod tests {
     #[test]
     fn a_relative_or_root_folder_is_never_offered_and_the_list_is_bounded() {
         let home = tempfile::tempdir().unwrap();
-        let home = fs::canonicalize(home.path()).unwrap();
+        let home = canonicalize(home.path()).unwrap();
         let claude = home.join(".claude/projects/x");
         fs::create_dir_all(&claude).unwrap();
         fs::write(claude.join("a.jsonl"), "{\"cwd\":\"relative/dir\"}\n").unwrap();

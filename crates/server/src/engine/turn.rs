@@ -19,6 +19,7 @@ use crate::{
     util::{internal, new_id, now},
 };
 use rustycrew_agents::{AgentCommand, Failure, capabilities};
+use rustycrew_platform::shell::Shell;
 use rustycrew_proto::*;
 use tokio::time::Instant;
 
@@ -239,7 +240,7 @@ impl Actor {
                 .await;
         }
         let settings = self.app.store.settings().await.map_err(internal)?;
-        let shell = workspace::shell(&settings);
+        let shell = Shell::choose(&settings.shell);
         let folder = self.thread.workspace.path.clone().into();
         let app = self.app.clone();
         self.run_job(JobKind::SetUp, async move {

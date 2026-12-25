@@ -7,6 +7,7 @@ use crate::{
     util::{first_chars, internal, new_id, now},
 };
 use rustycrew_git::Repo;
+use rustycrew_platform::path::is_plain_name;
 use rustycrew_proto::{rpc::*, *};
 use std::{
     collections::HashSet,
@@ -66,9 +67,7 @@ pub async fn scratch(app: &Shared) -> Reply<Project> {
     let _alone = EDITING.lock().await;
     let folder = app.config.scratch();
     create_private_dir(&folder).map_err(|error| paths::explain(&folder, &error))?;
-    let folder = folder
-        .canonicalize()
-        .map_err(|error| paths::explain(&folder, &error))?;
+    let folder = paths::canonical(&folder)?;
     let path = paths::text(&folder)?;
     let projects = app.store.projects().await.map_err(internal)?;
     let project = match projects.iter().find(|project| project.scratch) {
@@ -104,6 +103,11 @@ fn folder_name(input: &str) -> Reply<&str> {
             "A folder name cannot be . or .. or contain / or \\ or control characters.",
         ));
     }
+    if cfg!(windows) && !is_plain_name(name) {
+        return Err(invalid(format!(
+            "Windows cannot call a folder {name}. Leave out < > : \" | ? * and a dot at the end, and names such as NUL."
+        )));
+    }
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(invalid(format!(
             "A folder name can have {MAX_NAME_CHARS} characters at most."
@@ -121,9 +125,7 @@ pub(crate) fn has_repository(folder: &Path) -> bool {
 
 /// The project of this folder, made if it does not exist. The caller holds [`EDITING`].
 async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
-    let canonical = folder
-        .canonicalize()
-        .map_err(|error| paths::explain(folder, &error))?;
+    let canonical = paths::canonical(folder)?;
     let path = paths::text(&canonical)?;
     let known = app.store.project_by_path(&path).await.map_err(internal)?;
     let repo = match Repo::discover(&canonical).await {

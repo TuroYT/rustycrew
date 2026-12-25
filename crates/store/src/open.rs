@@ -2,6 +2,7 @@
 
 use crate::{Result, schema};
 use rusqlite::{Connection, OpenFlags, ffi};
+use rustycrew_platform::private;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,8 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
     )?;
     tune(&conn)?;
     schema::migrate(&mut conn, schema::MIGRATIONS)?;
+    #[cfg(windows)]
+    restrict_siblings(path)?;
     Ok(conn)
 }
 
@@ -61,17 +64,23 @@ fn is_busy(err: &rusqlite::Error) -> bool {
     err.sqlite_error_code() == Some(ffi::ErrorCode::DatabaseBusy)
 }
 
-/// Creates the folder and the file so that only the owner can read them. SQLite gives
-/// `-wal` and `-shm` the mode of the main file.
+/// Creates the folder and the file so that only the owner can read them.
 fn prepare_file(path: &Path) -> Result<()> {
     let context = |what: &str| format!("cannot {what} {}", path.display());
     if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         private::create_dir(folder).map_err(|e| io_error(&context("create the folder of"), &e))?;
     }
-    private::create_file(path).map_err(|e| io_error(&context("create"), &e))?;
+    private::create(path).map_err(|e| io_error(&context("create"), &e))?;
+    restrict_siblings(path)
+}
+
+/// SQLite gives `-wal` and `-shm` the mode of the main file, but on Windows the rules of
+/// the folder.
+fn restrict_siblings(path: &Path) -> Result<()> {
     for suffix in ["-wal", "-shm"] {
-        private::restrict_if_exists(&sibling(path, suffix))
-            .map_err(|e| io_error(&context("restrict"), &e))?;
+        let sibling = sibling(path, suffix);
+        private::restrict_if_exists(&sibling)
+            .map_err(|e| io_error(&format!("cannot restrict {}", sibling.display()), &e))?;
     }
     Ok(())
 }
@@ -88,72 +97,6 @@ pub(crate) fn io_error(message: &str, err: &std::io::Error) -> crate::StoreError
         ffi::Error::new(ffi::SQLITE_CANTOPEN),
         Some(format!("{message}: {err}")),
     ))
-}
-
-#[cfg(unix)]
-mod private {
-    use std::fs::{self, DirBuilder, OpenOptions, Permissions};
-    use std::io;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-    use std::path::Path;
-
-    const FILE_MODE: u32 = 0o600;
-    const DIR_MODE: u32 = 0o700;
-
-    /// Folders that do not exist yet are private. Existing ones are left alone.
-    pub fn create_dir(folder: &Path) -> io::Result<()> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(DIR_MODE)
-            .create(folder)
-    }
-
-    pub fn create_file(path: &Path) -> io::Result<()> {
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(FILE_MODE)
-            .open(path)?;
-        restrict(path)
-    }
-
-    pub fn restrict_if_exists(path: &Path) -> io::Result<()> {
-        match restrict(path) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        }
-    }
-
-    fn restrict(path: &Path) -> io::Result<()> {
-        let mode = fs::metadata(path)?.permissions().mode() & 0o777;
-        if mode == FILE_MODE {
-            return Ok(());
-        }
-        fs::set_permissions(path, Permissions::from_mode(FILE_MODE))
-    }
-}
-
-#[cfg(not(unix))]
-mod private {
-    use std::{fs, io, path::Path};
-
-    pub fn create_dir(folder: &Path) -> io::Result<()> {
-        fs::create_dir_all(folder)
-    }
-
-    pub fn create_file(path: &Path) -> io::Result<()> {
-        fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map(drop)
-    }
-
-    pub fn restrict_if_exists(_: &Path) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[cfg(test)]

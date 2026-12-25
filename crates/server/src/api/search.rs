@@ -4,6 +4,7 @@
 use super::{Reply, files as disk, invalid, not_found, workspace};
 use crate::{Shared, util::internal};
 use rustycrew_git::Repo;
+use rustycrew_platform::path::with_slashes;
 use rustycrew_proto::{ProjectId, ThreadId, rpc::*};
 use std::{
     collections::HashMap,
@@ -227,7 +228,7 @@ fn walk(root: &Path) -> Vec<String> {
                 let Some(relative) = relative.to_str() else {
                     continue;
                 };
-                found.push(relative.to_owned());
+                found.push(with_slashes(relative));
                 if found.len() >= WALK_FILES {
                     return found;
                 }
@@ -316,6 +317,7 @@ fn score(query: &[char], name: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_platform::path::canonicalize;
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|name| (*name).to_owned()).collect()
@@ -336,7 +338,7 @@ mod tests {
     #[test]
     fn a_named_file_is_itself_or_the_only_one_it_can_be() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = canonicalize(dir.path()).unwrap();
         fs::create_dir_all(root.join("src/é.rs")).unwrap();
         fs::write(root.join("Cargo.toml"), "x").unwrap();
         // The list may be a few seconds old: `new.rs` is on disk and not in it yet.
@@ -428,7 +430,7 @@ mod tests {
     #[tokio::test]
     async fn parallel_searches_share_one_listing_for_a_few_seconds() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = canonicalize(dir.path()).unwrap();
         fs::write(root.join("first.txt"), "x").unwrap();
         let before = names_of(&root).await.unwrap();
         assert_eq!(*before, ["first.txt"]);

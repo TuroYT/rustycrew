@@ -4,7 +4,7 @@ use super::*;
 async fn adds_and_removes_but_keeps_the_branch() {
     let sandbox = Sandbox::new();
     let repo = sandbox.repo().await;
-    let path = sandbox.outside("trees/proj/feat x");
+    let path = sandbox.outside("trees").join("proj").join("feat x");
     let tree = repo.worktree_add(&path, "feat/x", "main").await.unwrap();
     assert_eq!(tree.root(), path);
     assert_eq!(

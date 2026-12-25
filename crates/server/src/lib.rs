@@ -11,6 +11,8 @@ pub mod hub;
 pub mod mcp;
 pub mod scheduler;
 pub mod terminals;
+#[cfg(test)]
+mod testing;
 mod util;
 
 pub use config::Config;

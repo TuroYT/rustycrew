@@ -504,7 +504,7 @@ async fn stop(child: &mut Child, group: &Group) {
 
 /// Removes the lock of the index that a stopped git left behind: on Windows it has no time
 /// to do so, and every later command would refuse to work. One that was there before it
-/// started is not its own, and neither may be one that is there while another git runs.
+/// started is not its own, and neither may be one that another git could have made.
 #[cfg(windows)]
 async fn drop_lock(dir: &Path, started: std::time::SystemTime) {
     let question = ["rev-parse", "--absolute-git-dir"];
@@ -512,15 +512,13 @@ async fn drop_lock(dir: &Path, started: std::time::SystemTime) {
         return;
     };
     let lock = Path::new(&folder).join("index.lock");
+    // Another git may hold it for a moment: what is left after that belongs to nobody.
     for _ in 0..20 {
-        let ours = lock
-            .metadata()
-            .and_then(|found| found.created())
-            .is_ok_and(|created| created >= started);
-        if !ours {
+        let made = lock.metadata().and_then(|found| found.created());
+        let Some(made) = made.ok().filter(|made| *made >= started) else {
             return;
-        }
-        if !group::is_running("git.exe") {
+        };
+        if !group::runs_since_before("git.exe", made) {
             if let Err(error) = tokio::fs::remove_file(&lock).await {
                 tracing::warn!(%error, "could not remove the lock of a stopped git");
             }

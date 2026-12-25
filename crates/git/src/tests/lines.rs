@@ -138,6 +138,7 @@ async fn lines_are_refused_outside_the_folder_and_for_what_is_not_text() {
     assert!(refused(ask("blob.bin").await).contains("not text"));
 
     // A link is not the file it points to, even when that file is in the folder.
+    #[cfg(unix)]
     symlink("a.txt", sandbox.path.join("link")).unwrap();
     symlink(OUTSIDE, sandbox.path.join("out")).unwrap();
     assert!(ask("link").await.is_err());

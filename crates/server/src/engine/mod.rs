@@ -32,9 +32,9 @@ use actor::Actor;
 use checkpoint::Revert;
 use futures_util::future::{BoxFuture, join_all};
 use queue::Sender;
-use rustix::process::Pid;
 use rustycrew_agents::capabilities;
 use rustycrew_git::GitError;
+use rustycrew_platform::group::Group;
 use rustycrew_proto::{rpc::*, *};
 use session::ForkPoint;
 use std::{
@@ -69,7 +69,7 @@ pub struct Engine {
     /// Turns share their folder, a restore needs it alone. By path.
     folders: Keyed<RwLock<()>>,
     /// Process groups of setup commands, which may leave servers running. By folder.
-    leftovers: Mutex<HashMap<String, Vec<Pid>>>,
+    leftovers: Mutex<HashMap<String, Vec<Group>>>,
     /// Held while a name is chosen and its worktree created. By project path.
     worktrees: Keyed<AsyncMutex<()>>,
     /// Forked threads that may still branch the native conversation of their source.

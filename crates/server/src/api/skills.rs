@@ -6,6 +6,7 @@ use crate::{
     Shared,
     util::{first_chars, internal},
 };
+use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::{AgentId, Driver, Skill, SkillSource, rpc::SkillsList};
 use std::collections::HashSet;
 use std::fs::File;
@@ -129,7 +130,7 @@ fn scan(folder: &Path, source: SkillSource, inside: Option<&Path>) -> Vec<Skill>
     let mut skills = Vec::new();
     for dir in dirs.into_iter().take(MAX_PER_FOLDER) {
         let file = dir.join("SKILL.md");
-        let Ok(real) = std::fs::canonicalize(&file) else {
+        let Ok(real) = canonicalize(&file) else {
             continue;
         };
         if inside.is_some_and(|root| !real.starts_with(root)) {
@@ -314,7 +315,7 @@ mod tests {
             "---\nname: secret\ndescription: leaked\n---\n",
         );
         std::os::unix::fs::symlink(outside.join("secret"), skills.join("link")).unwrap();
-        let project = std::fs::canonicalize(&project).unwrap();
+        let project = canonicalize(&project).unwrap();
         let found = scan(&skills, SkillSource::Project, Some(&project));
         let names: Vec<_> = found.iter().map(|skill| skill.name.as_str()).collect();
         assert_eq!(names, ["mine"]);
@@ -347,7 +348,7 @@ mod tests {
             "plan",
             "---\nname: plan\n---\n",
         );
-        let project = std::fs::canonicalize(&project).unwrap();
+        let project = canonicalize(&project).unwrap();
         let claude = for_agent(&"claude".into(), Family::Claude, &home, &project);
         let seen: Vec<_> = claude
             .iter()

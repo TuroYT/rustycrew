@@ -19,7 +19,7 @@ pub enum Console {
 #[cfg(unix)]
 pub use unix::Group;
 #[cfg(windows)]
-pub use windows::{Group, is_running};
+pub use windows::{Group, runs_since_before};
 
 /// Starts `command` as the head of a group. The child is killed when the group cannot be
 /// made, so that nothing runs which could not be stopped.
@@ -33,6 +33,15 @@ pub fn spawn(command: &mut Command, console: Console) -> io::Result<(Child, Grou
             Err(error)
         }
     }
+}
+
+/// Starts a program that goes on without this server and whatever ends it, such as an
+/// editor. Ctrl+C in the terminal of the server is not for it.
+pub fn spawn_apart(command: &mut Command) -> io::Result<Child> {
+    #[cfg(unix)]
+    return command.process_group(0).spawn();
+    #[cfg(windows)]
+    windows::spawn_apart(command)
 }
 
 #[cfg(unix)]
@@ -102,7 +111,7 @@ mod unix {
 mod windows {
     use super::{Child, Command, Console, Path, io};
     use crate::win32::{self, Job};
-    use std::{fs::File, os::windows::io::AsHandle, sync::Arc};
+    use std::{fs::File, os::windows::io::AsHandle, sync::Arc, time::SystemTime};
 
     const CREATE_SUSPENDED: u32 = 0x4;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
@@ -227,11 +236,27 @@ mod windows {
         }
     }
 
-    /// Whether any program of this name runs, such as `git.exe`, whoever started it. Also
-    /// true when Windows does not say.
-    pub fn is_running(name: &str) -> bool {
+    pub fn spawn_apart(command: &mut Command) -> io::Result<Child> {
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        let flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+        // The task that starts the server puts it in a job, which may let nothing out.
+        command
+            .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)
+            .spawn()
+            .or_else(|_| command.creation_flags(flags).spawn())
+    }
+
+    /// Whether a program of this name, such as `git.exe`, runs since before `when`,
+    /// whoever started it. Also true when Windows does not say.
+    pub fn runs_since_before(name: &str, when: SystemTime) -> bool {
+        let is_older = |pid: u32| {
+            let began = win32::open_process(pid).and_then(|it| win32::started(it.as_handle()));
+            // One that ended meanwhile cannot be opened, nor one of another user.
+            began.is_ok_and(|began| began <= when)
+        };
         win32::processes().map_or(true, |all| {
-            all.iter().any(|one| one.name.eq_ignore_ascii_case(name))
+            let mut named = all.iter().filter(|one| one.name.eq_ignore_ascii_case(name));
+            named.any(|one| is_older(one.pid))
         })
     }
 
@@ -258,6 +283,18 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn programs_are_known_by_name_and_age() {
+            let own = std::env::current_exe().unwrap();
+            let own = own.file_name().unwrap().to_str().unwrap().to_uppercase();
+            assert!(runs_since_before(&own, SystemTime::now()));
+            assert!(!runs_since_before(&own, SystemTime::UNIX_EPOCH));
+            assert!(!runs_since_before(
+                "rustycrew-no-such.exe",
+                SystemTime::now()
+            ));
+        }
 
         #[test]
         fn descendants_are_found_through_circles_and_twice_the_same() {

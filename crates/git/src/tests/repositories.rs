@@ -86,7 +86,7 @@ async fn an_unborn_repository_answers_everything() {
     assert!(status.files.is_empty() && !status.has_remote && !status.can_open_pr);
 }
 
-const ODD_NAME: &str = if cfg!(windows) {
+const ODD_TARGET: &str = if cfg!(windows) {
     "to a 'new' name"
 } else {
     "to a \"new\"\nname"
@@ -100,10 +100,10 @@ async fn status_reports_each_kind() {
     }
     sandbox.commit_all("more");
     sandbox.remove("gone");
-    sandbox.git(["mv", "renamed", ODD_NAME]);
+    sandbox.git(["mv", "renamed", ODD_TARGET]);
     sandbox.git(["rm", "-q", "--cached", "staged"]);
     sandbox.remove("retyped");
-    symlink(OUTSIDE, sandbox.path.join("retyped")).unwrap();
+    symlink("elsewhere", sandbox.path.join("retyped")).unwrap();
     sandbox.write("a.txt", "changed\n");
     sandbox.write("-new é", "");
     sandbox.write(".gitignore", "ignored\n");
@@ -127,7 +127,7 @@ async fn status_reports_each_kind() {
             ("gone", Deleted, false),
             ("retyped", Modified, false),
             ("staged", Modified, false),
-            (ODD_NAME, Renamed, false),
+            (ODD_TARGET, Renamed, false),
         ]
     );
     assert_eq!(status.files[6].old_path.as_deref(), Some("renamed"));

@@ -13,10 +13,11 @@ use std::{
         io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     },
     ptr::{null, null_mut},
+    time::{Duration, SystemTime},
 };
 use windows_sys::{
     Win32::{
-        Foundation::{HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree},
+        Foundation::{FILETIME, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree},
         Security::{
             ACL,
             Authorization::{
@@ -40,7 +41,7 @@ use windows_sys::{
                 SetInformationJobObject, TerminateJobObject,
             },
             Threading::{
-                GetCurrentProcess, OpenProcess, OpenProcessToken,
+                GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
                 PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME,
                 PROCESS_TERMINATE,
             },
@@ -160,6 +161,19 @@ pub fn open_process(pid: u32) -> io::Result<OwnedHandle> {
         | PROCESS_QUERY_LIMITED_INFORMATION;
     // SAFETY: any number is accepted; the new handle has no other owner.
     unsafe { own(OpenProcess(access, 0, pid)) }
+}
+
+/// When a process began.
+pub fn started(process: BorrowedHandle<'_>) -> io::Result<SystemTime> {
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: the handle is open, and the four times outlive the call.
+    check(unsafe { GetProcessTimes(process.as_raw_handle(), created, exited, kernel, user) })?;
+    let ticks = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
+    // Windows counts tenths of microseconds since 1601.
+    const UNTIL_1970: Duration = Duration::from_secs(11_644_473_600);
+    let since = Duration::from_micros(ticks / 10).saturating_sub(UNTIL_1970);
+    Ok(SystemTime::UNIX_EPOCH + since)
 }
 
 /// Ctrl+Break for the process group `pid` leads. It must share the console of this program.

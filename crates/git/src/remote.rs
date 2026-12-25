@@ -76,9 +76,9 @@ fn folder_name(url: &str) -> Result<String> {
         ),
         None => (clean.as_str(), &['/', '\\', ':']),
     };
-    let path = path.trim_end_matches('/');
+    let path = path.trim_end_matches(['/', '\\']);
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let path = path.trim_end_matches('/');
+    let path = path.trim_end_matches(['/', '\\']);
     let name = path.rsplit(ends).next().unwrap_or_default();
     if name.is_empty() || name == "." || name == ".." || name.contains('\0') {
         return invalid("This is not the address of a repository.");

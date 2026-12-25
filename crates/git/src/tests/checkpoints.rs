@@ -75,7 +75,10 @@ async fn restores_every_kind_of_change() {
     sandbox.write("deep/er/untracked", "u");
     sandbox.write("a.txt", "edited\n");
     symlink("a.txt", sandbox.path.join("link")).unwrap();
-    symlink(OUTSIDE, sandbox.path.join("folder link")).unwrap();
+    // For git a Windows junction is a folder: `an_ignored_symlink_in_the_way…` has that case.
+    if cfg!(unix) {
+        symlink(OUTSIDE, sandbox.path.join("folder link")).unwrap();
+    }
     symlink("nowhere", sandbox.path.join("dangling")).unwrap();
     sandbox.git(["add", "run.sh"]);
     let repo = sandbox.repo().await;
@@ -96,11 +99,15 @@ async fn restores_every_kind_of_change() {
     sandbox.write("deep", "now a file");
     sandbox.remove("link");
     sandbox.write("link", "now a file");
-    sandbox.remove("folder link");
+    if cfg!(unix) {
+        sandbox.remove("folder link");
+    }
     sandbox.write("folder link/passwd", "x");
     sandbox.write("created/by/agent", "x");
     sandbox.remove("dir");
-    symlink(OUTSIDE, sandbox.path.join("dir")).unwrap();
+    if cfg!(unix) {
+        symlink(OUTSIDE, sandbox.path.join("dir")).unwrap();
+    }
     restore(&repo, "start").await;
 
     let mut expected = before;
@@ -297,6 +304,13 @@ async fn an_ignored_symlink_in_the_way_is_not_followed() {
     sandbox.remove("dir");
     symlink(&outside, sandbox.path.join("dir")).unwrap();
     sandbox.write(".git/info/exclude", "dir\n");
+    if cfg!(windows) {
+        // Git takes a junction for a folder and cannot keep it: it is left to the user.
+        let message = refused(repo.restore(&thread(), "start").await);
+        assert!(message.contains("`dir` stands where"), "{message}");
+        assert!(sandbox.path.join("dir").is_symlink());
+        sandbox.remove("dir");
+    }
     restore(&repo, "start").await;
     assert_eq!(sandbox.read("dir/b.txt"), "b\n");
     assert!(!sandbox.path.join("dir").is_symlink());

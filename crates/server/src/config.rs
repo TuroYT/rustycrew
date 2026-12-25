@@ -2,6 +2,8 @@
 
 use crate::util::{random_token, sha256_hex};
 use rustycrew_agents::Launch;
+pub use rustycrew_platform::private::create_dir as create_private_dir;
+use rustycrew_platform::{files, private};
 use rustycrew_proto::AttachmentId;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,12 +40,18 @@ impl Config {
     }
 
     /// `$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`.
+    /// On Windows, `%LOCALAPPDATA%\rustycrew` instead of the last two.
     pub fn default_home() -> Option<PathBuf> {
         let folder = |name| {
             std::env::var_os(name)
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
         };
+        if cfg!(windows) {
+            return folder("RUSTYCREW_HOME")
+                .or_else(|| Some(folder("LOCALAPPDATA")?.join("rustycrew")))
+                .or_else(|| Some(std::env::home_dir()?.join(r"AppData\Local\rustycrew")));
+        }
         folder("RUSTYCREW_HOME")
             .or_else(|| Some(folder("XDG_DATA_HOME")?.join("rustycrew")))
             .or_else(|| Some(std::env::home_dir()?.join(".local/share/rustycrew")))
@@ -114,8 +122,8 @@ impl Running {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        private_file(&partial)?.write_all(&serde_json::to_vec(self)?)?;
-        fs::rename(partial, path)
+        private::create_new(&partial)?.write_all(&serde_json::to_vec(self)?)?;
+        files::replace(&partial, &path)
     }
 
     /// The last server on this folder did not end by itself, or could not end its agents.
@@ -187,24 +195,6 @@ impl HomeLock {
             Err(TryLockError::Error(source)) => Err(failed(source)),
         }
     }
-}
-
-/// Creates a folder and its parents, readable by their owner only.
-pub fn create_private_dir(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(path)
-}
-
-/// A new file only its owner can read.
-fn private_file(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
 }
 
 #[cfg(test)]

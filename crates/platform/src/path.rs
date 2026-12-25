@@ -207,8 +207,8 @@ mod tests {
         #[cfg(windows)]
         {
             let roots = [PathBuf::from(r"C:\Work")];
-            assert_eq!(shorten(r"c:\work\src.rs", &roots), "src/a.rs");
-            assert_eq!(shorten(r"D:\Work.rs", &roots), r"D:\Work\a.rs");
+            assert_eq!(shorten(r"c:\work\src\a.rs", &roots), "src/a.rs");
+            assert_eq!(shorten(r"D:\Work\a.rs", &roots), r"D:\Work\a.rs");
         }
     }
 

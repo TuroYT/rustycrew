@@ -1,5 +1,6 @@
 //! Text helpers: messages for people, reference names, slugs.
 
+use rustycrew_platform::path::is_plain_name;
 use unicode_normalization::UnicodeNormalization;
 
 const MESSAGE_LIMIT: usize = 4_000;
@@ -31,7 +32,11 @@ pub fn slug(text: &str) -> String {
         return "task".into();
     }
     slug.make_ascii_lowercase();
-    slug
+    // It becomes a folder, and Windows keeps a few names such as `aux` for itself.
+    match is_plain_name(&slug) {
+        true => slug,
+        false => format!("task-{slug}"),
+    }
 }
 
 /// Accents split off by the decomposition, and apostrophes: `don't` reads better as `dont`.
@@ -210,6 +215,8 @@ mod tests {
         let word = "b".repeat(36);
         assert_eq!(slug(&format!("{word} abc x")), format!("{word}-abc"));
         assert_eq!(slug(&format!("{word} abcd")), word);
+        assert_eq!(slug("Aux!"), "task-aux");
+        assert_eq!(slug("aux files"), "aux-files");
     }
 
     #[test]
