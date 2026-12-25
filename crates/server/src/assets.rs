@@ -9,9 +9,69 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
+#[cfg(any(embed_web, test))]
+use {flate2::read::GzDecoder, std::io::Read};
+
+/// Bytes to send, and how they are encoded.
+type Encoded = (Bytes, Option<&'static str>);
+
+/// A file of the web client.
+enum Stored {
+    Plain(Bytes),
+    /// Release builds keep nothing else of the files that shrink.
+    #[cfg(any(embed_web, test))]
+    Packed {
+        br: &'static [u8],
+        gzip: &'static [u8],
+    },
+}
+
+impl Stored {
+    /// For a browser that takes these encodings.
+    #[cfg_attr(not(any(embed_web, test)), expect(unused_variables))]
+    fn encoded(self, request: &HeaderMap) -> Encoded {
+        match self {
+            Self::Plain(bytes) => (bytes, None),
+            #[cfg(any(embed_web, test))]
+            Self::Packed { br, .. } if accepts(request, "br") => (br.into(), Some("br")),
+            #[cfg(any(embed_web, test))]
+            Self::Packed { gzip, .. } if accepts(request, "gzip") => (gzip.into(), Some("gzip")),
+            #[cfg(any(embed_web, test))]
+            Self::Packed { gzip, .. } => (unpack(gzip), None),
+        }
+    }
+}
+
+/// Every browser takes one of the encodings: this is for scripts.
+#[cfg(any(embed_web, test))]
+fn unpack(gzip: &[u8]) -> Bytes {
+    let mut bytes = Vec::new();
+    match GzDecoder::new(gzip).read_to_end(&mut bytes) {
+        Ok(_) => bytes.into(),
+        // Our own build made it.
+        Err(error) => unreachable!("a file of the web client is damaged: {error}"),
+    }
+}
+
+/// Whether `Accept-Encoding` names this encoding, and not with `q=0`, which refuses it.
+#[cfg(any(embed_web, test))]
+fn accepts(request: &HeaderMap, encoding: &str) -> bool {
+    request
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|value| {
+            let (name, weight) = value.split_once(';').unwrap_or((value, ""));
+            let weight = weight.trim().strip_prefix("q=").map(str::parse::<f32>);
+            name.trim().eq_ignore_ascii_case(encoding) && weight != Some(Ok(0.0))
+        })
+}
 
 #[cfg(embed_web)]
 mod embedded {
+    use super::Stored;
+
     include!(concat!(env!("OUT_DIR"), "/web.rs"));
 }
 
@@ -42,9 +102,9 @@ impl Assets {
         let name = path.trim_start_matches('/');
         if !name.is_empty()
             && name != "index.html"
-            && let Some(bytes) = self.read(name).await
+            && let Some(found) = self.read(name).await
         {
-            return file(name, bytes, request);
+            return file(name, found.encoded(request), request);
         }
         // The client owns every other address, except those that look like a missing file.
         let last = name.rsplit('/').next().unwrap_or_default();
@@ -52,18 +112,19 @@ impl Assets {
             return StatusCode::NOT_FOUND.into_response();
         }
         match self.read("index.html").await {
-            Some(html) => page(StatusCode::OK, html),
+            Some(html) => page(StatusCode::OK, html.encoded(request).0),
             None => page(StatusCode::SERVICE_UNAVAILABLE, NOT_BUILT.into()),
         }
     }
 
-    async fn read(&self, name: &str) -> Option<Bytes> {
+    /// Files of a folder are compressed on the way out, by the layer around the routes.
+    async fn read(&self, name: &str) -> Option<Stored> {
         match self {
             #[cfg(embed_web)]
             Self::Embedded => embedded::FILES
                 .iter()
                 .find(|(file, _)| *file == name)
-                .map(|(_, bytes)| Bytes::from_static(bytes)),
+                .map(|(_, stored)| stored()),
             Self::Folder(folder) => {
                 let relative = Path::new(name);
                 let inside = relative
@@ -75,7 +136,7 @@ impl Assets {
                 tokio::fs::read(folder.join(relative))
                     .await
                     .ok()
-                    .map(Bytes::from)
+                    .map(|bytes| Stored::Plain(bytes.into()))
             }
         }
     }
@@ -102,14 +163,19 @@ fn page(status: StatusCode, html: Bytes) -> Response {
     response
 }
 
-fn file(name: &str, bytes: Bytes, request: &HeaderMap) -> Response {
-    let cache = if has_content_hash(name) {
+fn file(name: &str, (bytes, encoding): Encoded, request: &HeaderMap) -> Response {
+    let hashed = has_content_hash(name);
+    let cache = if hashed {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
     };
     // Weak, because compression changes the bytes on the wire.
-    let tag = format!("W/\"{}\"", &sha256_hex(&bytes)[..32]);
+    let tag = if hashed {
+        format!("W/\"{name}\"")
+    } else {
+        format!("W/\"{}\"", &sha256_hex(&bytes)[..32])
+    };
     let known = request
         .get_all(header::IF_NONE_MATCH)
         .iter()
@@ -125,8 +191,16 @@ fn file(name: &str, bytes: Bytes, request: &HeaderMap) -> Response {
         (header::CONTENT_TYPE, content_type(name).to_owned()),
         (header::CACHE_CONTROL, cache.to_owned()),
         (header::ETAG, tag),
+        (header::VARY, "accept-encoding".to_owned()),
     ];
-    (status, headers, body).into_response()
+    let mut response = (status, headers, body).into_response();
+    if let Some(encoding) = encoding {
+        let encoding = HeaderValue::from_static(encoding);
+        response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, encoding);
+    }
+    response
 }
 
 /// Trunk names files `client-0123456789abcdef.js`, or `…_bg.wasm`.
@@ -199,6 +273,7 @@ fn has_src(attributes: &str) -> bool {
 mod tests {
     use super::*;
     use axum::body::to_bytes;
+    use std::io::Write;
 
     async fn body(response: Response) -> Vec<u8> {
         to_bytes(response.into_body(), usize::MAX)
@@ -243,6 +318,31 @@ mod tests {
         let again = assets.serve("/fonts/a.woff2", &known).await;
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         assert!(body(again).await.is_empty());
+    }
+
+    #[test]
+    fn packed_files_come_as_the_browser_takes_them() {
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        zip.write_all("é wasm".as_bytes()).unwrap();
+        let gzip: &[u8] = zip.finish().unwrap().leak();
+        let ask = |accept: Option<&str>| {
+            let mut request = HeaderMap::new();
+            if let Some(accept) = accept {
+                request.insert(header::ACCEPT_ENCODING, accept.parse().unwrap());
+            }
+            let packed = Stored::Packed { br: b"br", gzip };
+            packed.encoded(&request)
+        };
+        assert_eq!(ask(Some("gzip, deflate, br, zstd")).1, Some("br"));
+        assert_eq!(ask(Some("BR;q=0.5")), ("br".into(), Some("br")));
+        // Browsers do not take brotli over plain HTTP from another machine.
+        assert_eq!(ask(Some("gzip, deflate")).1, Some("gzip"));
+        assert_eq!(ask(Some("br; q=0, gzip")).1, Some("gzip"));
+        assert_eq!(ask(Some("br;q=0.0")), ("é wasm".into(), None));
+        assert_eq!(ask(Some("")), ("é wasm".into(), None));
+        assert_eq!(ask(None), ("é wasm".into(), None));
+        // The name of another one inside.
+        assert_eq!(ask(Some("brotli, x-gzip")).1, None);
     }
 
     #[tokio::test]

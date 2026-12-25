@@ -3964,6 +3964,8 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "brotli",
+ "flate2",
  "futures-util",
  "gethostname",
  "getrandom 0.4.4",
