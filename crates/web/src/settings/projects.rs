@@ -342,6 +342,7 @@ mod tests {
             default_config: own,
             default_workspace: None,
             actions: vec![],
+            scratch: false,
         }
     }
 

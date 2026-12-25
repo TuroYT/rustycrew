@@ -13,6 +13,7 @@ struct DataOut<'a> {
     default_workspace: &'a Option<WorkspaceKind>,
     actions: &'a [ProjectAction],
     pinned: bool,
+    scratch: bool,
 }
 
 #[derive(Deserialize)]
@@ -22,6 +23,8 @@ struct DataIn {
     actions: Vec<ProjectAction>,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    scratch: bool,
 }
 
 /// A project as stored, JSON not yet decoded.
@@ -44,6 +47,7 @@ impl ProjectRow {
             default_workspace: &project.default_workspace,
             actions: &project.actions,
             pinned: project.pinned,
+            scratch: project.scratch,
         })?;
         Ok(Self {
             id: project.id.to_string(),
@@ -73,6 +77,7 @@ impl ProjectRow {
             default_config: data.default_config,
             default_workspace: data.default_workspace,
             actions: data.actions,
+            scratch: data.scratch,
         })
     }
 

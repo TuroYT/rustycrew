@@ -708,6 +708,7 @@ mod tests {
             created_at: 0,
             default_config: None,
             default_workspace: None,
+            scratch: false,
             actions: vec![ProjectAction {
                 name: "Deploy".into(),
                 command: "TOKEN=secret deploy".into(),

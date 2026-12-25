@@ -316,6 +316,14 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
             Some("thread.new"),
         )
     });
+    let without = full.then(|| {
+        command(
+            "thread.new_without_project",
+            Icon::MessageSquareDashed,
+            "New thread without a project",
+            "new thread, no project, scratch, chat, question",
+        )
+    });
     let copy_link = here.thread.map(|id| {
         Item::new(
             "copy-link",
@@ -401,6 +409,7 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
     [
         new_here,
         new_in,
+        without.flatten(),
         command(
             "thread.find",
             Icon::TextSearch,
@@ -517,6 +526,14 @@ fn new_in(projects: &[Project], current: Option<&ProjectId>) -> Vec<Item> {
     ordered.into_iter().enumerate().map(item).collect()
 }
 
+/// Last in the list of projects to start a thread in.
+fn no_project() -> Item {
+    let run = Run::Command("thread.new_without_project");
+    let mut item = Item::new("new-in:none", Icon::MessageSquareDashed, "No project", run);
+    item.below = Below::Text("Start in a folder of its own".into());
+    item
+}
+
 impl Sources {
     /// Everything as it is now. Tracks nothing.
     pub fn gather(app: App, dark: bool) -> Self {
@@ -608,7 +625,11 @@ impl Sources {
     pub fn list(&self, page: &Page, text: &str, hits: &[SearchHit]) -> Vec<Group> {
         let (name, items) = match page {
             Page::Root => return self.root(text, hits),
-            Page::NewThread => ("Projects", self.new_in.clone()),
+            Page::NewThread => {
+                let mut items = self.new_in.clone();
+                items.push(no_project());
+                ("Projects", items)
+            }
             Page::Themes => ("Change theme", self.themes.clone()),
             Page::Appearance => ("Change appearance", self.appearance.clone()),
             Page::AddProject => ("Add project", add_project()),

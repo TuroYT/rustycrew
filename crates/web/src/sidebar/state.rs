@@ -50,11 +50,17 @@ impl SidebarState {
                 let thread = shell.threads.with(|threads| threads.get(id).cloned())?;
                 Some(thread.with(|t| (t.project_id.clone(), t.last_activity_at)))
             };
-            Some(shell.projects.with(|projects| {
-                listed.with(|listed| {
-                    rows::folders(projects, &listed.sections.active, find, &filter, order)
-                })
-            }))
+            let mut projects = shell.projects.get();
+            let scratch = shell.scratch.get();
+            let aside = scratch.as_ref().map(|scratch| scratch.id.clone());
+            projects.extend(scratch);
+            let mut folders = listed.with(|listed| {
+                rows::folders(&projects, &listed.sections.active, find, &filter, order)
+            });
+            // Threads without a project only take room when there are any.
+            folders
+                .retain(|folder| !folder.threads.is_empty() || Some(&folder.id) != aside.as_ref());
+            Some(folders)
         });
         Self {
             filter,

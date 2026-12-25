@@ -212,6 +212,7 @@ fn Card(row: Row) -> impl IntoView {
         let id = project.clone();
         Memo::new(move |_| app.shell.project(&id).map(|p| p.name).unwrap_or_default())
     };
+    let in_project = !app.shell.is_scratch_untracked(&project);
     let subagents = row.read(|t| t.subagent_count);
     let pr = row.read(|t| t.pull_request.clone());
     let terminals = running_terminals(row.thread.into());
@@ -223,8 +224,10 @@ fn Card(row: Row) -> impl IntoView {
         <div class="card-top">
             <span class="card-origin">
                 <UnsentMark row/>
-                <ProjectIcon id=project/>
-                <span class="card-project truncate" dir="auto">{project_name}</span>
+                {in_project.then(|| view! {
+                    <ProjectIcon id=project/>
+                    <span class="card-project truncate" dir="auto">{project_name}</span>
+                })}
                 <PinMark row/>
             </span>
             <Corner row in_card=true/>

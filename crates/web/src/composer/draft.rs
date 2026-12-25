@@ -13,7 +13,7 @@ use leptos::prelude::*;
 use rustycrew_proto::rpc::Delivery;
 use rustycrew_proto::{
     Attachment, ErrorCode, MessageInput, Millis, ProjectId, QueuedId, QueuedMessage, ReviewComment,
-    RpcError, RunConfig, WorkspaceKind,
+    RpcError, RunConfig, ThreadId, WorkspaceKind,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -44,6 +44,8 @@ pub struct Pending {
 pub struct Choices {
     pub config: Option<RunConfig>,
     pub workspace: Option<WorkspaceKind>,
+    /// The thread whose worktree is used again, instead of `workspace`.
+    pub worktree_of: Option<ThreadId>,
     /// Where a new worktree starts. `None` is the current branch.
     pub base_branch: Option<String>,
     /// Start from the branch as it is on its remote. `None` until the switch is touched.
@@ -672,7 +674,10 @@ pub fn unsent(app: App) -> Signal<Vec<UnsentDraft>> {
     Signal::derive(move || {
         app.shell.projects.with(|projects| {
             let mut list = list.get();
-            list.retain(|draft| projects.iter().any(|project| project.id == draft.project));
+            list.retain(|draft| {
+                projects.iter().any(|project| project.id == draft.project)
+                    || app.shell.is_scratch(&draft.project)
+            });
             list
         })
     })

@@ -160,7 +160,21 @@ fn Block(
 ) -> impl IntoView {
     let app = use_app();
     let thread_id = move || id.get_value();
+    let has_project = untrack(|| {
+        let thread = app.shell.thread(&thread_id());
+        thread.is_none_or(|thread| !app.shell.is_scratch(&thread.project_id))
+    });
     let content = match item {
+        // Nothing here means anything in a folder made for the thread alone.
+        DetailsItem::Workspace
+        | DetailsItem::Scripts
+        | DetailsItem::Branch
+        | DetailsItem::GitActions
+        | DetailsItem::Changes
+            if !has_project =>
+        {
+            ().into_any()
+        }
         DetailsItem::Workspace => view! { <Workspace id/> }.into_any(),
         DetailsItem::OpenIn => {
             view! { <OpenIn folder=Signal::stored(FolderRef::Thread(thread_id()))/> }.into_any()

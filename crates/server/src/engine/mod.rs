@@ -39,6 +39,7 @@ use session::ForkPoint;
 use std::{
     collections::HashMap,
     fmt::Display,
+    path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
@@ -300,6 +301,44 @@ const NO_THREAD: &str = "This thread no longer exists.";
 /// Threads.
 impl Engine {
     pub async fn create(&self, app: &Shared, new: NewThread) -> Reply<Thread> {
+        self.begin(app, new, None).await
+    }
+
+    /// Starts a thread in the worktree that `other` works in.
+    pub async fn create_beside(
+        &self,
+        app: &Shared,
+        other: &ThreadId,
+        config: RunConfig,
+        message: Option<MessageInput>,
+    ) -> Reply<Thread> {
+        let Some(other) = app.store.thread(other).await.map_err(internal)? else {
+            return not_found(NO_THREAD);
+        };
+        let place = other.workspace;
+        if place.kind != WorkspaceKind::Worktree || place.branch.is_none() {
+            return invalid("This thread has no worktree of its own to share.");
+        }
+        if !Path::new(&place.path).is_dir() {
+            return invalid(format!(
+                "The worktree {} no longer exists. Choose another workspace.",
+                place.path
+            ));
+        }
+        let new = NewThread {
+            project_id: other.project_id,
+            config,
+            workspace: place.kind,
+            base_branch: None,
+            title: None,
+            origin: None,
+            message,
+        };
+        self.begin(app, new, Some(place)).await
+    }
+
+    /// `place` is where another thread already works, else it is planned.
+    async fn begin(&self, app: &Shared, new: NewThread, place: Option<Workspace>) -> Reply<Thread> {
         let project = app.store.project(&new.project_id).await.map_err(internal)?;
         let Some(project) = project else {
             return not_found("This project no longer exists.");
@@ -316,8 +355,18 @@ impl Engine {
             Some(message) => Some(message::check(app, message).await?),
             None => None,
         };
-        let workspace = workspace::plan(&project, new.workspace, new.base_branch).await?;
         let id = new_id("thr").into();
+        let workspace = match place {
+            Some(place) => place,
+            None if project.scratch => {
+                let parent = new.origin.as_ref().and_then(|o| o.thread_id.as_ref());
+                let words = message.as_ref().map(|message| message.text.as_str());
+                let about = words.filter(|_| new.title.is_none()).unwrap_or(&title);
+                workspace::scratch(app, &project, parent, about, new.workspace).await?
+            }
+            None => workspace::plan(&project, new.workspace, new.base_branch).await?,
+        };
+        let is_scratch = project.scratch && new.origin.is_none();
         let mut thread = Thread::new(id, project.id, title, config, workspace, now());
         if new.origin.is_none() {
             thread.last_user_message_at = message.as_ref().map(|message| message.created_at);
@@ -342,6 +391,10 @@ impl Engine {
         if sent.is_err() {
             let _ = app.store.thread_delete(&thread.id).await;
             self.remove(&thread.id);
+            if is_scratch {
+                // Made for this thread. It stays if the agent already wrote in it.
+                let _ = std::fs::remove_dir(&thread.workspace.path);
+            }
             app.hub.shell(ShellChange::ThreadRemoved { id: thread.id });
         }
         sent

@@ -77,6 +77,64 @@ pub(super) async fn plan(
     })
 }
 
+/// A folder for a thread without a project: that of the thread that started it, else a new
+/// one named after what it is `about`, so that such threads do not find the files of each other.
+pub(super) async fn scratch(
+    app: &Shared,
+    project: &Project,
+    parent: Option<&ThreadId>,
+    about: &str,
+    kind: WorkspaceKind,
+) -> Reply<Workspace> {
+    if kind == WorkspaceKind::Worktree {
+        return invalid("A thread without a project has no repository to make a worktree from.");
+    }
+    if let Some(parent) = parent
+        && let Some(parent) = app.store.thread(parent).await.map_err(internal)?
+        && parent.project_id == project.id
+    {
+        return Ok(parent.workspace);
+    }
+    let root = Path::new(&project.path);
+    let refused = |folder: &Path, error: std::io::Error| {
+        invalid(format!(
+            "Cannot create the folder {}: {error}",
+            folder.display()
+        ))
+    };
+    if let Err(error) = crate::config::create_private_dir(root) {
+        return refused(root, error);
+    }
+    let name = slug(about);
+    for number in 1..=MAX_SUFFIX {
+        let folder = root.join(numbered(&name, number));
+        match std::fs::create_dir(&folder) {
+            Ok(()) => {
+                return Ok(Workspace {
+                    kind,
+                    path: folder.to_string_lossy().into_owned(),
+                    branch: None,
+                    base_branch: None,
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return refused(&folder, error),
+        }
+    }
+    invalid(format!(
+        "Too many folders are called {name} in {}. Remove some and try again.",
+        root.display()
+    ))
+}
+
+/// `name`, then `name-2`.
+fn numbered(name: &str, number: u32) -> String {
+    match number {
+        1 => name.to_owned(),
+        _ => format!("{name}-{number}"),
+    }
+}
+
 /// Where a detached HEAD stands.
 async fn head_commit(repo: &Repo) -> Option<String> {
     let commits = repo.commits(1).await.unwrap_or_default();
@@ -137,10 +195,7 @@ pub(super) async fn create(
     let name = slug(&thread.title);
     let mut taken = Taken::read(&repo).await?;
     for number in 1..=MAX_SUFFIX {
-        let name = match number {
-            1 => name.clone(),
-            _ => format!("{name}-{number}"),
-        };
+        let name = numbered(&name, number);
         let branch = format!("{}{name}", settings.branch_prefix.trim());
         let path = folder.join(&name);
         if taken.has(&branch) || path.symlink_metadata().is_ok() {

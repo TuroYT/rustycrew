@@ -100,6 +100,7 @@ async fn fake() -> Arc<Fake> {
         default_config: None,
         default_workspace: None,
         actions: Vec::new(),
+        scratch: false,
     };
     store.project_save(&project).await.unwrap();
     store.thread_save(&thread("t", &"p".into())).await.unwrap();

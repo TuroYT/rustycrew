@@ -46,7 +46,12 @@ impl Demo {
             .or_insert_with(|| views::view(now(), thread.clone()));
     }
 
-    pub(super) fn create(self: &Rc<Self>, now: Millis, call: ThreadCreate) -> Thread {
+    pub(super) fn create(
+        self: &Rc<Self>,
+        now: Millis,
+        call: ThreadCreate,
+        place: Option<Workspace>,
+    ) -> Thread {
         let id = self.unique("new");
         let text = call.message.as_ref().map_or("", |m| m.text.as_str());
         let title = match text {
@@ -56,6 +61,14 @@ impl Demo {
         let mut thread = threads::thread(now, &id, call.project_id.as_str(), &title);
         thread.config = call.config;
         thread.workspace.kind = call.workspace;
+        let scratch = super::data::scratch();
+        if let Some(place) = place {
+            thread.workspace = place;
+        } else if thread.project_id == scratch.id {
+            thread.workspace.path = format!("{}/{id}", scratch.path);
+            thread.workspace.branch = None;
+            thread.workspace.base_branch = None;
+        }
         self.start_thread(thread.clone(), Vec::new(), Vec::new());
         if !text.is_empty() {
             self.reply_to(&thread.id, views::user(text));

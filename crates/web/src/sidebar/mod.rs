@@ -68,7 +68,9 @@ pub fn Sidebar() -> impl IntoView {
         move || app.sidebar.selected.with(|selected| !selected.is_empty()),
         move || app.sidebar.clear_selection(),
     );
-    let no_project = Memo::new(move |_| app.shell.projects.with(Vec::is_empty));
+    let no_project = Memo::new(move |_| {
+        app.shell.projects.with(Vec::is_empty) && app.shell.scratch.with(Option::is_none)
+    });
     let tip = move || {
         let keys = |id| {
             let keys = app.commands.shortcut(id);

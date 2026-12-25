@@ -245,7 +245,7 @@ fn Empty() -> impl IntoView {
         })
     });
     let nothing = Memo::new(move |_| {
-        if app.shell.projects.with(Vec::is_empty) {
+        if app.shell.projects.with(Vec::is_empty) && app.shell.scratch.with(Option::is_none) {
             return Some(Nothing::NoProject);
         }
         let (cards, all) = app

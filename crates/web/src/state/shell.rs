@@ -24,6 +24,8 @@ pub struct Shell {
     pub server: RwSignal<Option<ServerInfo>>,
     /// In the user's order.
     pub projects: RwSignal<Vec<Project>>,
+    /// The project of the threads that have none. Not listed among the others.
+    pub scratch: RwSignal<Option<Project>>,
     /// Changes when threads come and go. Includes archived ones we happen to know.
     pub threads: RwSignal<Threads>,
     pub agents: RwSignal<Vec<AgentInfo>>,
@@ -38,6 +40,7 @@ impl Default for Shell {
         Self {
             server: RwSignal::new(None),
             projects: RwSignal::new(Vec::new()),
+            scratch: RwSignal::new(None),
             threads: RwSignal::new(BTreeMap::new()),
             agents: RwSignal::new(Vec::new()),
             settings: RwSignal::new(Settings::default()),
@@ -74,9 +77,11 @@ fn by_age(terminal: &TerminalInfo) -> (Millis, String) {
 impl Shell {
     /// Replaces everything. Threads we already had keep their signals.
     pub fn hello(&self, hello: Hello) {
-        let mut projects = hello.projects;
+        let (scratch, mut projects): (Vec<_>, Vec<_>) =
+            hello.projects.into_iter().partition(|p| p.scratch);
         projects.sort_by_key(by_position);
         put(&self.projects, projects);
+        put(&self.scratch, scratch.into_iter().next());
 
         let known = self.threads.get_untracked();
         let threads: Threads = hello
@@ -117,12 +122,18 @@ impl Shell {
 
     pub fn apply(&self, change: ShellChange) {
         match change {
+            ShellChange::Project { project } if project.scratch => {
+                put(&self.scratch, Some(project));
+            }
             ShellChange::Project { project } => {
                 let id = project.id.clone();
                 upsert(self.projects, project, |p| p.id == id, by_position);
             }
             ShellChange::ProjectRemoved { id } => {
                 self.projects.update(|list| list.retain(|p| p.id != id));
+                if self.is_scratch_untracked(&id) {
+                    self.scratch.set(None);
+                }
                 self.threads.update(|threads| {
                     threads.retain(|_, thread| thread.with_untracked(|t| t.project_id != id));
                 });
@@ -175,8 +186,20 @@ impl Shell {
     }
 
     pub fn project(&self, id: &ProjectId) -> Option<Project> {
-        self.projects
-            .with(|list| list.iter().find(|p| p.id == *id).cloned())
+        let listed = self
+            .projects
+            .with(|list| list.iter().find(|p| p.id == *id).cloned());
+        listed.or_else(|| self.scratch.get().filter(|p| p.id == *id))
+    }
+
+    /// Whether threads of this project are said to have none.
+    pub fn is_scratch(&self, id: &ProjectId) -> bool {
+        self.scratch
+            .with(|scratch| scratch.as_ref().is_some_and(|p| p.id == *id))
+    }
+
+    pub fn is_scratch_untracked(&self, id: &ProjectId) -> bool {
+        untrack(|| self.is_scratch(id))
     }
 
     pub fn agent(&self, id: &AgentId) -> Option<AgentInfo> {
@@ -256,6 +279,30 @@ mod tests {
                 shell.apply(ShellChange::ThreadRemoved { id: "a".into() });
             }
             assert!(shell.threads.with_untracked(BTreeMap::is_empty));
+        });
+    }
+
+    #[test]
+    fn the_project_of_threads_without_one_is_not_listed() {
+        with_shell(|shell| {
+            let scratch = |id| Project {
+                scratch: true,
+                ..project(id, 0)
+            };
+            shell.hello(hello(vec![scratch("none"), project("a", 1)], vec![]));
+            let listed = || shell.projects.with_untracked(Vec::len);
+            assert_eq!(listed(), 1);
+            assert!(shell.is_scratch_untracked(&"none".into()));
+            assert!(!shell.is_scratch_untracked(&"a".into()));
+            let found = |id: &str| untrack(|| shell.project(&id.into())).is_some();
+            assert!(found("none") && found("a") && !found("b"));
+
+            shell.apply(ShellChange::ProjectRemoved { id: "none".into() });
+            assert!(!found("none"));
+            shell.apply(ShellChange::Project {
+                project: scratch("none"),
+            });
+            assert!(found("none") && listed() == 1);
         });
     }
 

@@ -9,18 +9,18 @@ use crate::composer::config::initial_config;
 use crate::composer::draft::{Choices, Draft, Pending};
 use crate::composer::editor::Editor;
 use crate::composer::input::AppCommand;
-use crate::composer::strip::{Setup, SetupStrip, branch_of};
+use crate::composer::strip::{Setup, SetupStrip, Shared, branch_of, previous_worktree};
 use crate::composer::{After, FromRemote, arrive_focused, remember_place, tune};
 use crate::layout::{Crumb, DetailsToggle, StartDetails, WorkspaceHeader};
 use crate::router::Route;
 use crate::sidebar::icon::ProjectIcon;
 use crate::thread::details::SetupDetails;
-use crate::ui::{Button, Icon, Kind, Overlay, Size};
+use crate::ui::{Button, Icon, InlineButton, InlineTone, Kind, Overlay, Size, Toast};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use projects::ProjectPicker;
-use rustycrew_proto::rpc::ThreadCreate;
-use rustycrew_proto::{Project, ProjectId, RunConfig, WorkspaceKind};
+use rustycrew_proto::rpc::{ProjectScratch, ThreadCreate, ThreadCreateBeside};
+use rustycrew_proto::{Project, ProjectId, RunConfig, ShellChange, WorkspaceKind};
 
 /// Where to work: what was asked for, unless the project is no repository.
 fn workspace_for(wanted: WorkspaceKind, is_git: bool) -> WorkspaceKind {
@@ -42,9 +42,39 @@ fn pick<'a>(
 /// The project a new thread is for, given the one the address names.
 pub fn project_of(app: App, asked: Option<&ProjectId>) -> Option<Project> {
     let last = app.prefs.with_untracked(|prefs| prefs.last_project.clone());
+    if let Some(scratch) = asked.filter(|id| app.shell.is_scratch(id)) {
+        return app.shell.project(scratch);
+    }
     app.shell
         .projects
         .with(|projects| pick(projects, asked, last.as_ref()).cloned())
+}
+
+/// Goes to a new thread that has no project, with what was begun in `from`.
+pub fn start_without_project(app: App, from: Option<ProjectId>) {
+    let here = app.router.route.get_untracked();
+    let reply = app.net.call(ProjectScratch {});
+    spawn_local(async move {
+        match reply.await {
+            Ok(project) => {
+                let to = project.id.clone();
+                app.shell.apply(ShellChange::Project { project });
+                // Who went elsewhere meanwhile stays there.
+                if app.router.route.get_untracked() != here {
+                    return;
+                }
+                match from {
+                    Some(from) => change_project(app, &from, to),
+                    None => app.router.go(Route::New { project: Some(to) }),
+                }
+            }
+            Err(error) => {
+                app.ui
+                    .toasts
+                    .show(Toast::error("Unable to start without a project").text(error.message));
+            }
+        }
+    });
 }
 
 /// The call that starts the thread. A branch only means something to a new worktree.
@@ -97,16 +127,25 @@ pub fn NewThread(
 #[component]
 fn NoProjects() -> impl IntoView {
     let app = use_app();
+    let locked = Signal::derive(move || !app.shell.full_access());
     view! {
         <div class="hero-empty">
             <h2>"What should we work on?"</h2>
-            <p>"Add a project to start your first thread."</p>
-            <Button
-                kind=Kind::Primary size=Size::Sm icon=Icon::Plus
-                on:click=move |_| app.ui.show(Overlay::AddProject)
-            >
-                "Add project"
-            </Button>
+            <p>"Add a project, or start without one."</p>
+            <div class="hero-choices">
+                <Button
+                    kind=Kind::Primary size=Size::Sm icon=Icon::Plus disabled=locked
+                    on:click=move |_| app.ui.show(Overlay::AddProject)
+                >
+                    "Add project"
+                </Button>
+                <Button
+                    kind=Kind::Outline size=Size::Sm icon=Icon::MessageSquareDashed disabled=locked
+                    on:click=move |_| start_without_project(app, None)
+                >
+                    "Start without a project"
+                </Button>
+            </div>
         </div>
     }
 }
@@ -138,12 +177,29 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
             .unwrap_or_else(|| app.shell.settings.with_untracked(|s| s.default_workspace));
         workspace_for(wanted, project.is_some_and(|project| project.is_git))
     });
+    let shared = Memo::new(move |_| {
+        let thread = choices.with(|choices| choices.worktree_of.clone())?;
+        Shared::of(&app.shell.thread(&thread)?)
+    });
+    let previous = Memo::new(move |_| {
+        let project = project.with(|project| project.as_ref().map(|p| p.id.clone()))?;
+        app.shell.threads.with(|threads| {
+            let threads: Vec<_> = threads.values().map(|thread| thread.read()).collect();
+            previous_worktree(threads.iter().map(|thread| &**thread), &project)
+        })
+    });
     let setup = Setup {
         project,
+        previous,
+        shared,
+        on_shared: Callback::new(move |shared: Shared| {
+            choices.update(|choices| choices.worktree_of = Some(shared.thread));
+        }),
         workspace: workspace.into(),
         on_workspace: Callback::new(move |kind| {
             choices.update(|choices| {
                 choices.workspace = Some(kind);
+                choices.worktree_of = None;
                 if kind == WorkspaceKind::Local {
                     choices.base_branch = None;
                 }
@@ -181,6 +237,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
             app,
             project,
             (config.get_untracked(), workspace.get_untracked()),
+            shared.get_untracked(),
             pending,
             after,
         );
@@ -203,19 +260,50 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
         app.shell.agent(&agent)
     });
     let read_only = Signal::derive(move || !app.shell.full_access());
+    let is_scratch = Memo::new(move |_| setup.is_scratch());
     let current = id.clone();
+    let without = id.clone();
     let on_pick = Callback::new(move |to: ProjectId| change_project(app, &current, to));
     let project_id = Signal::stored(Some(id));
     view! {
         <div class="hero">
             <div class="hero-space"></div>
             <div class="hero-stack">
-                <h2 class="hero-headline lane">
-                    "What should we build"
-                    <span class="hero-long">" in "</span><span class="hero-short">"?"</span>
-                    <ProjectPicker project on_pick/>
-                    <span class="hero-long">"?"</span>
-                </h2>
+                <div class="hero-heading lane">
+                    <Show
+                        when=move || is_scratch.get()
+                        fallback=move || view! {
+                            <h2 class="hero-headline">
+                                "What should we build"
+                                <span class="hero-long">" in "</span><span class="hero-short">"?"</span>
+                                <ProjectPicker project on_pick/>
+                                <span class="hero-long">"?"</span>
+                            </h2>
+                        }
+                    >
+                        <h2 class="hero-headline">"What should we work on?"</h2>
+                    </Show>
+                    <p class="hero-else">
+                        <Show
+                            when=move || is_scratch.get()
+                            fallback=move || {
+                                let from = without.clone();
+                                view! {
+                                    <InlineButton
+                                        tone=InlineTone::Muted disabled=read_only
+                                        on:click=move |_| start_without_project(app, Some(from.clone()))
+                                        attr:data-tip-keys=move || app.commands.shortcut("thread.new_without_project")
+                                        attr:data-tip="Start in a folder of its own"
+                                    >
+                                        "or start without a project"
+                                    </InlineButton>
+                                }
+                            }
+                        >
+                            <ProjectPicker project on_pick/>
+                        </Show>
+                    </p>
+                </div>
                 <Editor
                     draft project_id thread_id=None config on_config blocker
                     history=Callback::new(|()| Vec::new())
@@ -255,6 +343,7 @@ fn start(
     app: App,
     project: Memo<Option<Project>>,
     setup: (RunConfig, WorkspaceKind),
+    shared: Option<Shared>,
     pending: Pending,
     after: After,
 ) {
@@ -262,16 +351,31 @@ fn start(
         return;
     };
     let (config, workspace) = setup.clone();
+    let is_scratch = app.shell.is_scratch_untracked(&id);
     app.prefs.update(|prefs| {
-        prefs.last_project = Some(id.clone());
-        prefs.last_config = Some(config);
-        prefs.last_workspace = Some(workspace);
+        prefs.last_config = Some(config.clone());
+        // Neither was chosen here.
+        if !is_scratch {
+            prefs.last_project = Some(id.clone());
+        }
+        if !is_scratch && shared.is_none() {
+            prefs.last_workspace = Some(workspace);
+        }
     });
     let draft = Draft::of_new_thread(&id);
     let choices = draft.choices.get_untracked();
-    let reply = app.net.call(call(id, setup, &choices, &pending));
+    let beside = shared.map(|shared| ThreadCreateBeside {
+        worktree_of: shared.thread,
+        config,
+        message: Some(pending.message.clone()),
+    });
+    let alone = call(id, setup, &choices, &pending);
     spawn_local(async move {
-        let thread = match reply.await {
+        let reply = match beside {
+            Some(beside) => app.net.call(beside).await,
+            None => app.net.call(alone).await,
+        };
+        let thread = match reply {
             Ok(thread) => thread,
             Err(error) => {
                 draft.fail(&pending, &error);
@@ -283,6 +387,7 @@ fn start(
         draft.choices.update(|choices| {
             choices.base_branch = None;
             choices.workspace = None;
+            choices.worktree_of = None;
         });
         draft.save_now();
         app.shell.put_thread(thread.clone());
@@ -319,6 +424,7 @@ mod tests {
             default_config: None,
             default_workspace: None,
             actions: Vec::new(),
+            scratch: false,
         }
     }
 

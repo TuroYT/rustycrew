@@ -1620,3 +1620,86 @@ async fn a_client_that_called_is_found_while_it_stays_connected() {
         .unwrap();
     assert!(!super::watch::somebody_looks(&world.app));
 }
+
+fn start_in(project: &ProjectId, workspace: WorkspaceKind) -> ThreadCreate {
+    ThreadCreate {
+        project_id: project.clone(),
+        config: config(PermissionMode::FullAccess),
+        workspace,
+        base_branch: None,
+        start_from_remote: false,
+        message: Some(text("hello")),
+    }
+}
+
+#[tokio::test]
+async fn threads_without_a_project_have_a_folder_each() {
+    let world = World::new().await;
+    let project = world.call(ProjectScratch {}).await.unwrap();
+    assert!(project.scratch && !project.is_git);
+    let again = world.call(ProjectScratch {}).await.unwrap();
+    assert_eq!(again, project, "made once");
+
+    let start = || world.call(start_in(&project.id, WorkspaceKind::Local));
+    let (one, two) = (start().await.unwrap(), start().await.unwrap());
+    let folder = |thread: &Thread| std::path::PathBuf::from(&thread.workspace.path);
+    assert!(folder(&one).ends_with("scratch/hello"));
+    assert!(folder(&two).ends_with("scratch/hello-2"));
+    for thread in [&one, &two] {
+        assert!(folder(thread).starts_with(&project.path) && folder(thread).is_dir());
+        world.settled(&thread.id).await;
+    }
+    let tree = start_in(&project.id, WorkspaceKind::Worktree);
+    assert_eq!(refused(world.call(tree).await), ErrorCode::Invalid);
+
+    fs::remove_dir_all(&project.path).unwrap();
+    let back = world.call(ProjectScratch {}).await.unwrap();
+    assert!(back == project && Path::new(&back.path).is_dir());
+}
+
+#[tokio::test]
+async fn a_thread_goes_on_in_the_worktree_of_another() {
+    let world = World::new().await;
+    let create = |workspace| world.call(start_in(&world.project.id, workspace));
+    let local = create(WorkspaceKind::Local).await.unwrap();
+    let tree = create(WorkspaceKind::Worktree).await.unwrap();
+    world.settled(&local.id).await;
+    let tree = world.settled(&tree.id).await;
+    let beside = |id: &ThreadId| {
+        world.call(ThreadCreateBeside {
+            worktree_of: id.clone(),
+            config: config(PermissionMode::FullAccess),
+            message: Some(text("hello")),
+        })
+    };
+    let second = beside(&tree.id).await.unwrap();
+    let second = world.settled(&second.id).await;
+    assert_eq!(second.workspace, tree.workspace);
+    assert_eq!(second.project_id, tree.project_id);
+
+    assert_eq!(refused(beside(&local.id).await), ErrorCode::Invalid);
+    assert_eq!(refused(beside(&"nope".into()).await), ErrorCode::NotFound);
+    fs::remove_dir_all(&tree.workspace.path).unwrap();
+    assert_eq!(refused(beside(&tree.id).await), ErrorCode::Invalid);
+}
+
+#[tokio::test]
+async fn a_message_can_name_so_many_files_and_no_more() {
+    let world = World::new().await;
+    let created = world.call(start_in(&world.project.id, WorkspaceKind::Local));
+    let id = created.await.unwrap().id;
+    world.settled(&id).await;
+    let ask = |count: usize| FilesResolve {
+        thread_id: id.clone(),
+        paths: vec!["README.md".into(); count],
+    };
+    let found = world.call(ask(RESOLVE_LIMIT)).await.unwrap();
+    assert_eq!(found.len(), RESOLVE_LIMIT);
+    assert_eq!(found[0].as_deref(), Some("README.md"));
+    assert!(world.call(ask(0)).await.unwrap().is_empty());
+    assert_eq!(
+        refused(world.call(ask(RESOLVE_LIMIT + 1)).await),
+        ErrorCode::Invalid
+    );
+    assert!(Call::FilesResolve(ask(1)).needs_full_access());
+}

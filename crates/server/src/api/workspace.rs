@@ -143,6 +143,7 @@ mod tests {
             default_config: None,
             default_workspace: None,
             actions: Vec::new(),
+            scratch: false,
         }
     }
 

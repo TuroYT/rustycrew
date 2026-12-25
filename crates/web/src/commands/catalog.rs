@@ -197,6 +197,12 @@ pub const CATALOG: &[Spec] = &[
         &[("mod+shift+n", PAGE), ("alt+shift+n", PAGE)],
     ),
     spec(
+        "thread.new_without_project",
+        "Threads",
+        "New thread without a project",
+        &[("mod+alt+n", PAGE)],
+    ),
+    spec(
         "thread.next",
         "Threads",
         "Next thread",

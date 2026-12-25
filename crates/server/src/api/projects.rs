@@ -3,6 +3,7 @@
 use super::{Reply, git_error, invalid, not_found, paths};
 use crate::{
     Shared,
+    config::create_private_dir,
     util::{first_chars, internal, new_id, now},
 };
 use rustycrew_git::Repo;
@@ -57,6 +58,38 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     let repo = running.end(cloned).map_err(git_error)?;
     let _alone = EDITING.lock().await;
     register(app, repo.root()).await
+}
+
+/// The project of the threads that have none. Its folder follows the data folder of the
+/// server, which may have moved since.
+pub async fn scratch(app: &Shared) -> Reply<Project> {
+    let _alone = EDITING.lock().await;
+    let folder = app.config.scratch();
+    create_private_dir(&folder).map_err(|error| paths::explain(&folder, &error))?;
+    let folder = folder
+        .canonicalize()
+        .map_err(|error| paths::explain(&folder, &error))?;
+    if has_repository(&folder) {
+        return Err(invalid(format!(
+            "{} is inside a git repository, which a thread without a project would change. Give the server a data folder outside of it.",
+            folder.display()
+        )));
+    }
+    let path = paths::text(&folder)?;
+    let projects = app.store.projects().await.map_err(internal)?;
+    let project = match projects.iter().find(|project| project.scratch) {
+        Some(known) if known.path == path && !known.missing => return Ok(known.clone()),
+        Some(known) => Project {
+            path,
+            missing: false,
+            ..known.clone()
+        },
+        None => Project {
+            scratch: true,
+            ..new_project("No project".into(), path, next_position(&projects))
+        },
+    };
+    save(app, project).await
 }
 
 /// The folder a person typed, resolved. It must exist and be a folder.
@@ -123,25 +156,26 @@ async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
         known.default_branch = default_branch;
         return save(app, known).await;
     }
-    let position = app
-        .store
-        .projects()
-        .await
-        .map_err(internal)?
-        .iter()
-        .map(|project| project.position)
-        .max()
-        .map_or(0, |last| last + 1);
+    let position = next_position(&app.store.projects().await.map_err(internal)?);
     let name = canonical
         .file_name()
         .and_then(|name| name.to_str())
         .map_or_else(|| path.clone(), str::to_owned);
     let project = Project {
+        is_git: repo.is_some(),
+        default_branch,
+        ..new_project(name, path, position)
+    };
+    save(app, project).await
+}
+
+fn new_project(name: String, path: String, position: i64) -> Project {
+    Project {
         id: new_id("prj").into(),
         name,
         path,
-        is_git: repo.is_some(),
-        default_branch,
+        is_git: false,
+        default_branch: None,
         missing: false,
         position,
         pinned: false,
@@ -149,8 +183,13 @@ async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
         default_config: None,
         default_workspace: None,
         actions: Vec::new(),
-    };
-    save(app, project).await
+        scratch: false,
+    }
+}
+
+fn next_position(projects: &[Project]) -> i64 {
+    let last = projects.iter().map(|project| project.position).max();
+    last.map_or(0, |last| last + 1)
 }
 
 async fn save(app: &Shared, project: Project) -> Reply<Project> {

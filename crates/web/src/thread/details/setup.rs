@@ -46,7 +46,9 @@ pub fn SetupDetails(setup: Setup) -> impl IntoView {
 
 #[component]
 fn Block(item: DetailsItem, setup: Setup) -> impl IntoView {
+    let has_project = !untrack(|| setup.is_scratch());
     match item {
+        DetailsItem::Workspace | DetailsItem::Scripts if !has_project => ().into_any(),
         DetailsItem::Workspace => view! { <Workspace setup/> }.into_any(),
         DetailsItem::OpenIn => {
             let folder = Memo::new(move |_| {

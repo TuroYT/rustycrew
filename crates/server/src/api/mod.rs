@@ -76,11 +76,17 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ProjectAdd(call) => done(projects::add(app, call).await),
         Call::ProjectCreate(call) => done(projects::create(app, call).await),
         Call::ProjectClone(call) => done(projects::clone(app, call).await),
+        Call::ProjectScratch(_) => done(projects::scratch(app).await),
         Call::ProjectUpdate(call) => done(projects::update(app, call).await),
         Call::ProjectRemove(call) => done(projects::remove(app, call).await),
         Call::ProjectReorder(call) => done(projects::reorder(app, call).await),
 
         Call::ThreadCreate(call) => done(threads::create(app, call).await),
+        Call::ThreadCreateBeside(call) => done(
+            app.engine
+                .create_beside(app, &call.worktree_of, call.config, call.message)
+                .await,
+        ),
         Call::ThreadUpdate(call) => done(app.engine.update(app, &call.id, call.patch).await),
         Call::ThreadVisit(call) => done(app.engine.visit(app, &call.id).await),
         Call::ThreadReorder(call) => done(app.engine.reorder(app, call).await),

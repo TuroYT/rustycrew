@@ -60,6 +60,7 @@ pub fn project(id: &str, path: &str) -> Project {
         created_at: 1_000,
         default_config: Some(config()),
         default_workspace: Some(WorkspaceKind::Worktree),
+        scratch: false,
         actions: vec![ProjectAction {
             name: "test".into(),
             command: "cargo test".into(),

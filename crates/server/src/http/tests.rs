@@ -235,6 +235,7 @@ impl TestServer {
             default_config: None,
             default_workspace: None,
             actions: Vec::new(),
+            scratch: false,
         };
         self.app.store.project_save(&project).await.unwrap();
         project

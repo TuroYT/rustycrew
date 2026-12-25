@@ -1,6 +1,7 @@
 //! The picture of a project: the icon found in its folder, else its initials.
 
 use crate::app::use_app;
+use crate::ui::{Glyph, Icon};
 use leptos::prelude::*;
 use rustycrew_proto::ProjectId;
 use std::cell::RefCell;
@@ -94,6 +95,12 @@ fn found(id: &ProjectId) -> ArcRwSignal<Found> {
 #[component]
 pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
     let app = use_app();
+    if app.shell.is_scratch_untracked(&id) {
+        return view! {
+            <span class="project-icon" aria-hidden="true"><Glyph icon=Icon::MessageSquareDashed/></span>
+        }
+        .into_any();
+    }
     let source = format!("/api/projects/{}/icon", crate::router::encode(id.as_str()));
     let found = RwSignal::from(found(&id));
     let name = Memo::new(move |_| app.shell.project(&id).map(|p| p.name).unwrap_or_default());
@@ -129,6 +136,7 @@ pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
             }}
         </span>
     }
+    .into_any()
 }
 
 #[cfg(test)]

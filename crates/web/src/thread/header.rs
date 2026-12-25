@@ -54,7 +54,11 @@ fn Project() -> impl IntoView {
     });
     move || {
         project.get().map(|(id, name)| {
-            let tip = format!("New thread in {name}");
+            let tip = if app.shell.is_scratch_untracked(&id) {
+                "New thread without a project".to_owned()
+            } else {
+                format!("New thread in {name}")
+            };
             let href = app.router.href(Route::New {
                 project: Some(id.clone()),
             });

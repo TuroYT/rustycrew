@@ -61,6 +61,10 @@ impl Config {
     pub fn worktrees(&self) -> PathBuf {
         self.home.join("worktrees")
     }
+    /// Holds the folders of threads without a project.
+    pub fn scratch(&self) -> PathBuf {
+        self.home.join("scratch")
+    }
 
     /// Lets the next server on this folder find the agent, should this one be killed.
     pub fn mark(&self, launch: &mut Launch) {

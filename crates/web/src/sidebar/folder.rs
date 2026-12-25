@@ -233,6 +233,10 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
         }),
         on_id("Open a terminal", |app, id| app.open_terminal(&id, None)),
     ];
+    if project.scratch {
+        entries.extend([MenuEntry::Separator, copy_path.into()]);
+        return entries;
+    }
     for action in &project.actions {
         let (id, command) = (id.clone(), action.command.clone());
         let run = move || app.open_terminal(&id, Some(command.clone()));

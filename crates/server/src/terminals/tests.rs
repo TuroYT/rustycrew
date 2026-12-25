@@ -38,6 +38,7 @@ impl Fixture {
                 default_config: None,
                 default_workspace: None,
                 actions: Vec::new(),
+                scratch: false,
             };
             store.project_save(&project).await.unwrap();
         }

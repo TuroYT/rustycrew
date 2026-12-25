@@ -83,6 +83,8 @@ rpcs! {
     /// Creates a folder with `git init` and a first commit.
     write ProjectCreate { parent: String, name: String } -> Project;
     write ProjectClone { url: String, parent: String } -> Project;
+    /// The project of threads that have none, made when it is first asked for.
+    write ProjectScratch {} -> Project;
     write ProjectUpdate { project: Project } -> Project;
     /// Forgets the project and its threads. Never deletes the folder.
     write ProjectRemove { id: ProjectId } -> ();
@@ -100,6 +102,12 @@ rpcs! {
         #[serde(default)]
         start_from_remote: bool,
         /// First message, sent right away.
+        message: Option<MessageInput>,
+    } -> Thread;
+    /// Starts a thread in the worktree that another one of the project works in.
+    write ThreadCreateBeside {
+        worktree_of: ThreadId,
+        config: RunConfig,
         message: Option<MessageInput>,
     } -> Thread;
     write ThreadUpdate { id: ThreadId, patch: ThreadPatch } -> Thread;

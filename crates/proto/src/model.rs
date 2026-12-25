@@ -40,6 +40,10 @@ pub struct Project {
     pub default_config: Option<RunConfig>,
     pub default_workspace: Option<WorkspaceKind>,
     pub actions: Vec<ProjectAction>,
+    /// Holds the threads that have no project, each in a folder of its own. There is one at
+    /// most, and it is not listed among the projects.
+    #[serde(default)]
+    pub scratch: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -333,6 +333,7 @@ fn project(id: &str, folder: &Path) -> Project {
         default_config: None,
         default_workspace: None,
         actions: Vec::new(),
+        scratch: false,
     }
 }
 

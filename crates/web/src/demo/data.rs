@@ -32,6 +32,17 @@ pub fn project(id: &str, name: &str, position: i64) -> Project {
         default_config: None,
         default_workspace: None,
         actions: Vec::new(),
+        scratch: false,
+    }
+}
+
+pub fn scratch() -> Project {
+    Project {
+        path: "/home/ada/.rustycrew/scratch".into(),
+        is_git: false,
+        default_branch: None,
+        scratch: true,
+        ..project("scratch", "No project", 0)
     }
 }
 

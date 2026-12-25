@@ -140,6 +140,7 @@ impl World {
             default_config: None,
             default_workspace: None,
             actions: Vec::new(),
+            scratch: false,
         };
         app.store.project_save(&project).await.unwrap();
         let world = Self { app, project, dir };

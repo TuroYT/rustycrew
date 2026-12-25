@@ -154,12 +154,14 @@ fn search(query: &str, threads: &[(Thread, String)], hits: &[SearchHit]) -> Vec<
 /// Everything the user can look for, most recent first.
 fn threads(app: App) -> Vec<(Thread, String)> {
     let filter = app.sidebar.filter.get();
-    let names = app.shell.projects.with(|projects| {
+    let mut names = app.shell.projects.with(|projects| {
         let names = projects
             .iter()
             .map(|project| (project.id.clone(), project.name.clone()));
         names.collect::<HashMap<_, _>>()
     });
+    let scratch = app.shell.scratch.get();
+    names.extend(scratch.map(|project| (project.id, project.name)));
     let mut all: Vec<(Thread, String)> = app.shell.threads.with(|threads| {
         threads
             .values()

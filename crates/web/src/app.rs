@@ -257,6 +257,9 @@ fn global_commands(app: App) {
     commands.on("thread.new_here", move || {
         crate::sidebar::new_thread_here(app)
     });
+    commands.on("thread.new_without_project", move || {
+        crate::new_thread::start_without_project(app, None)
+    });
     commands.on("theme.choose", move || {
         app.ui.show(crate::ui::Overlay::Themes)
     });

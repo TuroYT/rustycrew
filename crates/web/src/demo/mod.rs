@@ -207,6 +207,13 @@ impl Demo {
                 self.add_project(&format!("{}/{}", call.parent, call.name))
             }
             Call::ProjectClone(call) => self.add_project(&call.url),
+            Call::ProjectScratch(_) => {
+                let project = data::scratch();
+                self.shell(ShellChange::Project {
+                    project: project.clone(),
+                });
+                ok(project)
+            }
             Call::ProjectUpdate(call) => {
                 self.shell(ShellChange::Project {
                     project: call.project.clone(),
@@ -229,7 +236,19 @@ impl Demo {
             Call::SourceToolsGet(_) => ok(data::source_tools()),
             Call::ProjectsScan(_) => ok(data::repositories(now)),
 
-            Call::ThreadCreate(call) => ok(self.create(now, call)),
+            Call::ThreadCreate(call) => ok(self.create(now, call, None)),
+            Call::ThreadCreateBeside(call) => {
+                let other = self.thread(&call.worktree_of)?;
+                let create = ThreadCreate {
+                    project_id: other.project_id,
+                    config: call.config,
+                    workspace: other.workspace.kind,
+                    base_branch: None,
+                    start_from_remote: false,
+                    message: call.message,
+                };
+                ok(self.create(now, create, Some(other.workspace)))
+            }
             Call::ThreadUpdate(call) => self.update(now, &call.id, call.patch),
             Call::ThreadVisit(call) => self.edit_thread(&call.id, |thread| thread.see(now)),
             Call::ThreadReorder(call) => self.reorder(now, call),
@@ -568,7 +587,7 @@ impl Demo {
                     start_from_remote: false,
                     message: Some(message),
                 };
-                self.create(now, call).id
+                self.create(now, call, None).id
             }
         };
         self.edit_schedules(|list| {
