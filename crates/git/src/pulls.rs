@@ -1,5 +1,6 @@
 //! Pull requests in detail and in lists, through `gh`.
 
+use crate::conversation::{Comment, Conversation};
 use crate::exec::{Run, failure};
 use crate::github::{explain, explain_missing, host_of, read_view};
 use crate::text::cut;
@@ -18,7 +19,6 @@ const BRANCH_FIELDS: &str = "number,headRefName,isDraft";
 /// Longest body of a pull request kept, in bytes.
 const MAX_BODY: usize = 20_000;
 const MAX_COMMENTS: usize = 30;
-const MAX_COMMENT: usize = 4_000;
 /// Most pull requests a search returns.
 pub const MAX_SEARCH: u32 = 50;
 const DEFAULT_SEARCH: u32 = 20;
@@ -37,10 +37,18 @@ type Open = HashMap<PathBuf, (Instant, Vec<(String, BranchPr)>)>;
 static REMEMBERED: LazyLock<Mutex<Remembered>> = LazyLock::new(Mutex::default);
 static OPEN: LazyLock<Mutex<Open>> = LazyLock::new(Mutex::default);
 
-#[derive(Deserialize)]
-struct Login {
+#[derive(Deserialize, Default)]
+pub(crate) struct Login {
     #[serde(default)]
-    login: String,
+    pub login: String,
+    #[serde(default, rename = "__typename")]
+    kind: String,
+}
+
+impl Login {
+    pub fn is_bot(&self) -> bool {
+        self.kind == "Bot" || self.login.ends_with("[bot]")
+    }
 }
 
 #[derive(Deserialize)]
@@ -57,15 +65,6 @@ struct Review {
 #[derive(Deserialize)]
 struct Label {
     name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Comment {
-    author: Option<Login>,
-    body: Option<String>,
-    created_at: Option<String>,
-    url: Option<String>,
 }
 
 /// A check run or an older commit status.
@@ -135,7 +134,16 @@ impl Repo {
         let command = run.describe();
         let output = run.output().await.map_err(explain_missing)?;
         if output.ok() {
-            return read_detail(&output.stdout).map(Some);
+            let mut detail = read_detail(&output.stdout)?;
+            match self.conversation(&detail.pr).await {
+                Ok(told) => {
+                    detail.comments = told.comments;
+                    detail.truncated |= told.truncated;
+                }
+                // The comments `gh` gave are still worth showing.
+                Err(error) => tracing::warn!("review threads not read: {error}"),
+            }
+            return Ok(Some(detail));
         }
         if is_missing(&output.stderr) {
             return Ok(None);
@@ -302,7 +310,7 @@ fn is_missing(stderr: &str) -> bool {
     .any(|sign| stderr.contains(sign))
 }
 
-fn parse<T: serde::de::DeserializeOwned>(json: &[u8]) -> Result<T> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(json: &[u8]) -> Result<T> {
     serde_json::from_slice(json)
         .map_err(|error| GitError::Invalid(format!("Unexpected answer from `gh`: {error}")))
 }
@@ -342,36 +350,12 @@ fn state_of(state: &str, draft: bool) -> PrState {
 fn read_detail(json: &[u8]) -> Result<PrDetail> {
     let pr = read_view(json)?;
     let extra: Extra = parse(json)?;
-    let mut truncated = false;
-    let mut shorten = |text: Option<String>, max: usize| {
-        let text = text.unwrap_or_default();
-        if text.len() > max {
-            truncated = true;
-        }
-        cut(&text, max).to_owned()
-    };
-    let body = shorten(extra.body, MAX_BODY);
-    let comments = extra
-        .comments
-        .unwrap_or_default()
-        .into_iter()
-        .rev()
-        .take(MAX_COMMENTS)
-        .rev()
-        .map(|comment| PrComment {
-            author: comment
-                .author
-                .map(|author| author.login)
-                .unwrap_or_default(),
-            body: shorten(comment.body, MAX_COMMENT),
-            created_at: comment
-                .created_at
-                .as_deref()
-                .and_then(parse_time)
-                .unwrap_or(0),
-            url: comment.url,
-        })
-        .collect::<Vec<_>>();
+    let body = extra.body.unwrap_or_default();
+    let mut told = Conversation::default();
+    let written = extra.comments.unwrap_or_default();
+    let older = written.len().saturating_sub(MAX_COMMENTS);
+    let newest = written.into_iter().skip(older);
+    let comments = newest.map(|comment| told.comment(comment)).collect();
     let mut reviewers: Vec<String> = Vec::new();
     let requested = extra
         .review_requests
@@ -391,7 +375,7 @@ fn read_detail(json: &[u8]) -> Result<PrDetail> {
     Ok(PrDetail {
         pr,
         author: extra.author.map(|author| author.login).unwrap_or_default(),
-        body,
+        body: cut(&body, MAX_BODY).to_owned(),
         mergeable: match extra.mergeable.as_deref() {
             Some("MERGEABLE") => Mergeable::Mergeable,
             Some("CONFLICTING") => Mergeable::Conflicting,
@@ -420,7 +404,7 @@ fn read_detail(json: &[u8]) -> Result<PrDetail> {
         files: extra.changed_files,
         additions: extra.additions,
         deletions: extra.deletions,
-        truncated,
+        truncated: told.truncated || older > 0 || body.len() > MAX_BODY,
     })
 }
 
@@ -459,7 +443,7 @@ fn check(item: Item) -> Option<PrCheck> {
 
 /// `2026-12-24T10:30:00Z` as milliseconds since the epoch. `None` for anything else, and
 /// for the year-1 date GitHub sends for something that never started.
-fn parse_time(text: &str) -> Option<Millis> {
+pub(crate) fn parse_time(text: &str) -> Option<Millis> {
     let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
     let mut date = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
     let (year, month, day) = (date.next()??, date.next()??, date.next()??);

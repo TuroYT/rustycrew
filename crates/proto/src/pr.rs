@@ -53,11 +53,27 @@ impl PrCheck {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrPlace {
+    pub path: String,
+    /// `None` when the line is not in the newest version of the file.
+    pub line: Option<u32>,
+}
+
+/// A comment, a review, or the first message of a review thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrComment {
     pub author: String,
+    pub bot: bool,
     pub body: String,
     pub created_at: Millis,
     pub url: Option<String>,
+    /// The thread is resolved, or the review was dismissed.
+    pub settled: bool,
+    /// What a review decided.
+    pub verdict: ReviewDecision,
+    /// The line a review thread is about.
+    pub place: Option<PrPlace>,
+    pub replies: Vec<PrComment>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +91,7 @@ pub struct PrDetail {
     pub files: u32,
     pub additions: u32,
     pub deletions: u32,
-    /// The body or the comments were cut to a size a screen can show.
+    /// The body or a comment was cut to a size a screen can show, or older comments left out.
     pub truncated: bool,
 }
 

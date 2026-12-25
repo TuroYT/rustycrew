@@ -384,15 +384,30 @@
 .request-comments {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 0.25rem;
   min-height: 1.75rem;
+}
+.request-comments h3 {
+  margin-inline-end: auto;
 }
 .request-comment {
   padding: 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
-.request-comment > header {
+.request-place {
+  display: flex;
+  margin-bottom: 0.5rem;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.request-reply {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.request-comment header {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -400,11 +415,11 @@
   color: var(--muted-foreground);
   font-size: var(--text-xs);
 }
-.request-comment > header strong {
+.request-comment header strong {
   color: var(--foreground);
   font-weight: 500;
 }
-.request-comment > header a {
+.request-comment header a {
   margin-inline-start: auto;
   color: inherit;
   --icon: 0.875rem;

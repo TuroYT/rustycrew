@@ -4,6 +4,7 @@
 
 mod actions;
 mod checks;
+mod comments;
 mod commit;
 mod guard;
 mod plan;

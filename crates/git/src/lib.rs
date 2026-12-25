@@ -6,6 +6,7 @@
 
 mod changes;
 mod checkpoint;
+mod conversation;
 mod diff;
 mod exec;
 mod files;
@@ -41,7 +42,9 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
-    #[error("git is not installed")]
+    #[error(
+        "git is not installed, or not on the PATH of the server. Install it and restart RustyCrew"
+    )]
     NoGit,
     /// `message` is the useful part of stderr, credentials removed.
     #[error("{message}")]

@@ -395,9 +395,20 @@ pub fn pull_request_detail(now: Millis, pr: PullRequest) -> PrDetail {
     };
     let comment = |author: &str, body: &str, age| PrComment {
         author: author.into(),
+        bot: author.ends_with("-bot"),
         body: body.into(),
         created_at: now - age,
         url: None,
+        settled: false,
+        verdict: ReviewDecision::None,
+        place: None,
+        replies: Vec::new(),
+    };
+    let place = |line| {
+        Some(PrPlace {
+            path: "src/import/camt.rs".into(),
+            line,
+        })
     };
     PrDetail {
         pr,
@@ -416,6 +427,17 @@ pub fn pull_request_detail(now: Millis, pr: PullRequest) -> PrDetail {
         comments: vec![
             comment("grace", "Does it keep the bank's own reference?", 30 * MINUTE),
             comment("ada", "Yes, in `Booking::origin`.", 22 * MINUTE),
+            PrComment {
+                place: place(Some(48)),
+                replies: vec![comment("ada", "Good point, it now keeps the sign.", 12 * MINUTE)],
+                ..comment("grace", "A credit note comes in negative here.", 18 * MINUTE)
+            },
+            PrComment {
+                place: place(None),
+                settled: true,
+                ..comment("grace", "This name is misleading.", 40 * MINUTE)
+            },
+            comment("coverage-bot", "Coverage went from 91% to 93%.", 50 * MINUTE),
         ],
         files: 3,
         additions: 214,

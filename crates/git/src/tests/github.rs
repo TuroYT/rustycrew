@@ -165,6 +165,27 @@ async fn reads_a_pull_request_in_detail() {
 }
 
 #[tokio::test]
+async fn the_conversation_comes_from_the_api_and_can_do_without_it() {
+    let sandbox = Sandbox::new();
+    on_github(&sandbox);
+    let told = r#"{"data":{"repository":{"pullRequest":{
+        "comments":{"totalCount":1,"nodes":[{"author":{"__typename":"Bot","login":"ci"},"body":"é","createdAt":"2026-12-24T10:00:00Z","url":"u"}]},
+        "reviews":{"totalCount":0,"nodes":[]},"reviewThreads":{"totalCount":0,"nodes":[]}}}}}"#;
+    let body = format!("if [ \"$1\" = api ]; then echo '{told}'; exit; fi\n{DETAIL}");
+    let repo = with_gh(&sandbox, &body).await;
+    let detail = repo.pull_request_detail(Some(7)).await.unwrap().unwrap();
+    assert!(detail.comments[0].bot && detail.comments.len() == 1);
+    let log = std::fs::read_to_string(sandbox.outside("log")).unwrap();
+    let asked = "api|graphql|--hostname|github.com|-f|owner=a|-f|name=b|-F|number=7|";
+    assert!(log.contains(asked), "{log}");
+
+    let body = format!("if [ \"$1\" = api ]; then echo 'HTTP 502' >&2; exit 1; fi\n{DETAIL}");
+    let repo = with_gh(&sandbox, &body).await;
+    let detail = repo.pull_request_detail(Some(7)).await.unwrap().unwrap();
+    assert!(detail.comments.iter().all(|comment| !comment.bot));
+}
+
+#[tokio::test]
 async fn a_pull_request_that_is_not_there_is_none_and_other_failures_are_told() {
     let sandbox = Sandbox::new();
     on_github(&sandbox);

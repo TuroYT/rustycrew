@@ -1,12 +1,11 @@
 //! A pull request in the right panel: its state, text, checks and comments.
 
 use super::checks::{self, Checks};
+use super::comments::Comments;
 use crate::app::use_app;
-use crate::clock::Ago;
 use crate::net::Connection;
 use crate::panel::diff::Counts;
 use crate::panel::{Latest, Load, workspace_changes};
-use crate::prefs::storage;
 use crate::thread::markdown::Markdown;
 use crate::ui::{
     Button, Glyph, Icon, IconButton, Kind, PrMark, ScrollFade, Size, Skeleton, button_classes,
@@ -14,7 +13,7 @@ use crate::ui::{
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{PrDetailGet, PrRefresh};
-use rustycrew_proto::{Mergeable, PrComment, PrDetail, PrState, ReviewDecision, ThreadId};
+use rustycrew_proto::{Mergeable, PrDetail, PrState, ReviewDecision, ThreadId};
 use std::time::Duration;
 
 /// How often running checks are looked at: they end on their own time, and nothing tells
@@ -243,7 +242,7 @@ fn Detail(
                         view! { <Markdown text=body streaming=false/> }.into_any()
                     }}
                     {truncated.then(|| view! {
-                        <p class="note">"Some of the text was too long to show here. Open it in the browser to read the rest."</p>
+                        <p class="note">"Some of the text or of the comments was left out here. Open it in the browser to read the rest."</p>
                     })}
                 </section>
                 <section><h3>"Checks"</h3><Checks checks/></section>
@@ -277,58 +276,6 @@ fn Facts(
                 }).collect_view()}</dd>
             })}
         </dl>
-    }
-}
-
-fn ordered(mut comments: Vec<PrComment>, newest_first: bool) -> Vec<PrComment> {
-    comments.sort_by_key(|comment| comment.created_at);
-    if newest_first {
-        comments.reverse();
-    }
-    comments
-}
-
-/// The order chosen for comments, kept by the browser.
-const ORDER: &str = "rustycrew:pr-comments-newest-first";
-
-#[component]
-fn Comments(comments: Vec<PrComment>) -> impl IntoView {
-    let total = comments.len();
-    let newest_first = RwSignal::new(storage::get_json(ORDER).unwrap_or(true));
-    let turn = move |_| {
-        let newest = !newest_first.get_untracked();
-        newest_first.set(newest);
-        storage::set(ORDER, &newest);
-    };
-    let list = move || ordered(comments.clone(), newest_first.get());
-    view! {
-        <section>
-            <header class="request-comments">
-                <h3>{format!("Comments ({total})")}</h3>
-                <Show when=move || { total > 1 }>
-                    <Button kind=Kind::GhostMuted size=Size::Xs icon=Icon::ArrowUpDown on:click=turn>
-                        {move || if newest_first.get() { "Newest first" } else { "Oldest first" }}
-                    </Button>
-                </Show>
-            </header>
-            {(total == 0).then(|| view! { <p class="note">"No comments yet."</p> })}
-            {move || list().into_iter().map(|comment| view! {
-                <article class="request-comment">
-                    <header>
-                        <strong dir="auto">{comment.author}</strong>
-                        <Ago at=comment.created_at/>
-                        {comment.url.map(|url| view! {
-                            <a
-                                href=url target="_blank" rel="noopener noreferrer"
-                                aria-label="Open the comment in the browser"
-                                data-tip="Open the comment in the browser"
-                            ><Glyph icon=Icon::ExternalLink/></a>
-                        })}
-                    </header>
-                    <Markdown text=comment.body streaming=false/>
-                </article>
-            }).collect_view()}
-        </section>
     }
 }
 
@@ -379,22 +326,5 @@ mod tests {
             words(PrState::Merged, ReviewDecision::Approved, &[]),
             Some("Approved")
         );
-    }
-
-    #[test]
-    fn comments_go_both_ways() {
-        let comment = |at| PrComment {
-            author: String::new(),
-            body: String::new(),
-            created_at: at,
-            url: None,
-        };
-        let at = |newest| {
-            let comments = ordered(vec![comment(2), comment(3), comment(1)], newest);
-            comments.iter().map(|c| c.created_at).collect::<Vec<_>>()
-        };
-        assert_eq!(at(true), [3, 2, 1]);
-        assert_eq!(at(false), [1, 2, 3]);
-        assert!(ordered(Vec::new(), true).is_empty());
     }
 }
