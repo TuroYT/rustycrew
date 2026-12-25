@@ -1,10 +1,11 @@
 //! The agents found on the server, and how to get the others going.
 
 use crate::app::use_app;
+use crate::settings::save::change_settings;
 use crate::ui::{AgentLogo, Button, Glyph, Icon, Kind, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{AgentsRefresh, SettingsSave};
+use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{AgentId, AgentInfo, AgentStatus};
 
 pub(super) fn is_ready(agent: &AgentInfo) -> bool {
@@ -48,7 +49,7 @@ enum Need {
 
 fn need(status: &AgentStatus) -> Option<Need> {
     match status {
-        AgentStatus::Ready | AgentStatus::Checking => None,
+        AgentStatus::Ready | AgentStatus::Checking | AgentStatus::Unknown => None,
         AgentStatus::Disabled => Some(Need::TurnOn),
         AgentStatus::Missing { .. } => Some(Need::Steps("Set up")),
         AgentStatus::SignedOut { .. } => Some(Need::Steps("Sign in")),
@@ -72,6 +73,7 @@ fn state(agent: &AgentInfo) -> String {
         AgentStatus::Missing { .. } => "Not installed on this machine".into(),
         AgentStatus::SignedOut { .. } => "Installed, not signed in".into(),
         AgentStatus::Error { .. } => "Does not start".into(),
+        AgentStatus::Unknown => "Unknown state".into(),
     }
 }
 
@@ -131,11 +133,11 @@ fn AgentRow(id: AgentId, refresh: Callback<()>, checking: RwSignal<bool>) -> imp
     let saving = RwSignal::new(false);
     let turn_on = move || {
         saving.set(true);
-        let mut settings = app.shell.settings.get_untracked();
-        settings.agents.entry(id.clone()).or_default().enabled = true;
-        let reply = app.net.call(SettingsSave { settings });
+        let saved = change_settings(app, |settings| {
+            settings.agents.entry(id.clone()).or_default().enabled = true;
+        });
         spawn_local(async move {
-            match reply.await {
+            match saved.await {
                 Ok(settings) => app.shell.settings.set(settings),
                 Err(error) => app
                     .ui

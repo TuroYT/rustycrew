@@ -187,6 +187,7 @@ pub fn hello(now: Millis) -> Hello {
     };
     Hello {
         protocol: PROTOCOL_VERSION,
+        oldest_client: OLDEST_CLIENT,
         server_name: "workshop".into(),
         server_version: "0.1.0".into(),
         boot_id: "demo".into(),

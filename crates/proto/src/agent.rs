@@ -11,6 +11,9 @@ pub enum Driver {
     Codex,
     /// Any agent speaking the Agent Client Protocol on stdio.
     Acp,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// How much the agent may do without asking.
@@ -26,6 +29,9 @@ pub enum PermissionMode {
     Auto,
     /// Never ask.
     FullAccess,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 impl PermissionMode {
@@ -42,6 +48,7 @@ impl PermissionMode {
             Self::AcceptEdits => "Auto-accept edits",
             Self::Auto => "Auto",
             Self::FullAccess => "Full access",
+            Self::Unknown => "Unknown mode",
         }
     }
 
@@ -53,6 +60,7 @@ impl PermissionMode {
             }
             Self::Auto => "Supported providers approve routine actions; others still ask.",
             Self::FullAccess => "Allow commands and edits without prompts.",
+            Self::Unknown => "Update RustyCrew to see what this mode does.",
         }
     }
 }
@@ -112,6 +120,9 @@ pub enum AgentStatus {
         message: String,
     },
     Disabled,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

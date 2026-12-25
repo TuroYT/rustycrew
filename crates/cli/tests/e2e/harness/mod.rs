@@ -126,12 +126,14 @@ impl World {
     }
 
     pub async fn set_up_agents(&self, client: &Client) {
-        let mut settings = client.read(|state| state.hello.settings.clone());
+        let seen = client.read(|state| state.hello.settings.clone());
+        let mut settings = seen.clone();
         settings.agents = agent::settings(&self.path("agent"));
         if cfg!(windows) {
             settings.shell = testing::SHELL.into();
         }
-        client.call(SettingsSave { settings }).await;
+        let changes = SettingsPatch::between(&seen, &settings).unwrap();
+        client.call(SettingsSave { changes }).await;
     }
 
     pub async fn add_project(&self, client: &Client) -> Project {

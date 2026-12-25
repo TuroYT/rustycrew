@@ -181,12 +181,13 @@ fn target_text(app: App, target: &ScheduleTarget) -> String {
                 .map_or_else(|| "a thread that no longer exists".to_owned(), |t| t.title);
             format!("Continues {title}")
         }
+        ScheduleTarget::Unknown => "Update to see what it starts".to_owned(),
     }
 }
 
 fn badge_kind(status: RunStatus) -> BadgeKind {
     match status {
-        RunStatus::Never | RunStatus::Queued => BadgeKind::Outline,
+        RunStatus::Never | RunStatus::Queued | RunStatus::Unknown => BadgeKind::Outline,
         RunStatus::Running => BadgeKind::Info,
         RunStatus::Succeeded => BadgeKind::Success,
         RunStatus::Failed => BadgeKind::Error,
@@ -232,6 +233,13 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) 
     };
     let edit = Callback::new(move |()| {
         if let Some(current) = schedule.get_untracked() {
+            // The form would replace what it cannot show.
+            if !rustycrew_proto::version::is_known(&current.spec) {
+                return app
+                    .ui
+                    .toasts
+                    .error("This task uses something newer than this page. Update to edit it.");
+            }
             editing.set(Some(Draft::Edit(Box::new(current))));
         }
     });

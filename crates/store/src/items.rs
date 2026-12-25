@@ -79,6 +79,8 @@ fn kind(body: &ItemBody) -> &'static str {
         ItemBody::Answered { .. } => "answered",
         ItemBody::Compacted { .. } => "compacted",
         ItemBody::Setup { .. } => "setup",
+        // Never stored: it cannot be serialized.
+        ItemBody::Unknown => "unknown",
     }
 }
 

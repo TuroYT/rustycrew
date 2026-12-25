@@ -21,10 +21,14 @@ pub(crate) fn tag<T: Serialize>(value: &T) -> Result<String> {
     }
 }
 
-pub(crate) fn untag<T: DeserializeOwned>(name: &str) -> Result<T> {
-    Ok(serde_json::from_value(serde_json::Value::String(
-        name.to_owned(),
-    ))?)
+/// A name this version does not know is an error here, not an `Unknown` to work with.
+pub(crate) fn untag<T: Serialize + DeserializeOwned>(name: &str) -> Result<T> {
+    let value = serde_json::from_value(serde_json::Value::String(name.to_owned()))?;
+    if rustycrew_proto::version::is_known(&value) {
+        Ok(value)
+    } else {
+        Err(corrupt(format!("{name} is not known to this version")))
+    }
 }
 
 /// A stored value that cannot be turned back into the model.

@@ -1,6 +1,6 @@
 //! The settings window. Styles: `styles/settings.css`.
 //!
-//! Server settings are read from `Shell::settings` and saved whole with `SettingsSave`.
+//! Server settings are read from `Shell::settings`, and `SettingsSave` sends what changed.
 //! Preferences of this device live in `App::prefs`. To add a page: a variant of
 //! [`Section`], its place in [`GROUPS`], and its component in [`page`]. A row that the
 //! search should find is declared in [`index`].

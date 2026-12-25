@@ -242,7 +242,9 @@ fn parse(text: &str) -> Result<ClientFrame, Option<(u64, RpcError)>> {
     }
     serde_json::from_str(text).map_err(|error| {
         let Id { id } = serde_json::from_str(text).ok()?;
-        let message = format!("The server does not understand this call: {error}");
+        let message = format!(
+            "The server does not understand this call: {error}. If the app is newer, update RustyCrew on the server's machine."
+        );
         Some((id, RpcError::new(ErrorCode::Invalid, message)))
     })
 }
@@ -462,6 +464,9 @@ pub(super) async fn execute(web: &Web, client: ClientId, device: &Device, call: 
     if device.access == Access::ReadOnly && call.needs_full_access() {
         return Outcome::Err(RpcError::new(ErrorCode::Forbidden, READ_ONLY));
     }
+    if let Err(error) = call.check() {
+        return Outcome::Err(error);
+    }
     let name = call.name();
     let running = (web.dispatch)(web.app.clone(), client, device.clone(), call);
     match AssertUnwindSafe(running).catch_unwind().await {
@@ -575,6 +580,7 @@ async fn hello(app: &Shared, access: Access) -> Result<Hello, rustycrew_store::S
     let home = std::env::home_dir().unwrap_or_default();
     Ok(Hello {
         protocol: PROTOCOL_VERSION,
+        oldest_client: OLDEST_CLIENT,
         server_name: app.config.server_name.clone(),
         server_version: env!("CARGO_PKG_VERSION").into(),
         boot_id: app.boot_id.clone(),
@@ -730,6 +736,7 @@ mod tests {
         let shell = |change| ServerFrame::Shell { change };
         let hello = ServerFrame::Hello(Box::new(Hello {
             protocol: PROTOCOL_VERSION,
+            oldest_client: OLDEST_CLIENT,
             server_name: "s".into(),
             server_version: "1".into(),
             boot_id: "b".into(),

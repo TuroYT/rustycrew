@@ -52,6 +52,9 @@ pub fn row_view(row: Arc<Row>) -> AnyView {
             _ => None,
         })
         .into_any(),
+        ItemBody::Unknown => {
+            notice(NoticeLevel::Info, "Update to see this step".to_owned(), at).into_any()
+        }
     }
 }
 
@@ -260,7 +263,7 @@ fn short_answer(
     (question, answer)
 }
 
-fn notice(level: NoticeLevel, text: String, at: Millis) -> impl IntoView {
+pub fn notice(level: NoticeLevel, text: String, at: Millis) -> impl IntoView {
     let (class, icon) = match level {
         NoticeLevel::Info => ("line line-wraps", Icon::Zap),
         NoticeLevel::Warning => ("line line-wraps line-warning", Icon::CircleAlert),
@@ -294,6 +297,7 @@ fn compacted(
             None => "Context compaction failed".to_owned(),
         },
         CompactState::Stopped => "Context compaction stopped".to_owned(),
+        CompactState::Unknown => "Context compaction".to_owned(),
     };
     let failed = state == CompactState::Failed;
     let icon = if failed {
@@ -409,6 +413,7 @@ fn setup_step(step: SetupStep) -> impl IntoView {
         SetupState::Done => (Some(Icon::Check), "step step-done", "Done"),
         SetupState::Failed => (Some(Icon::X), "step step-failed", "Failed"),
         SetupState::Skipped => (Some(Icon::Minus), "step", "Skipped"),
+        SetupState::Unknown => (Some(Icon::CircleHelp), "step", "Unknown state"),
     };
     let took = step
         .started_at

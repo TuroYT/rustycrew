@@ -112,7 +112,10 @@ fn markdown(title: &str, agent: &str, items: &[ItemBody]) -> String {
                 format!("> {}", text.trim().replace('\n', "\n> ")),
                 false,
             ),
-            ItemBody::Reasoning { .. } | ItemBody::Compacted { .. } | ItemBody::Setup { .. } => {
+            ItemBody::Reasoning { .. }
+            | ItemBody::Compacted { .. }
+            | ItemBody::Setup { .. }
+            | ItemBody::Unknown => {
                 continue;
             }
         };
@@ -190,7 +193,7 @@ fn tool(call: &ToolCall) -> String {
     let state = match call.status {
         ToolStatus::Failed => ", failed",
         ToolStatus::Cancelled => ", not run to the end",
-        ToolStatus::Running | ToolStatus::Completed => "",
+        ToolStatus::Running | ToolStatus::Completed | ToolStatus::Unknown => "",
     };
     format!("- {}: {}{state}", call.name, code(&call.title))
 }

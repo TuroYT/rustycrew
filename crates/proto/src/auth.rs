@@ -21,6 +21,8 @@ pub enum Access {
     #[default]
     Full,
     /// Can watch every thread but change nothing and open no terminal.
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     ReadOnly,
 }
 
@@ -45,6 +47,9 @@ pub struct SessionInfo {
     pub server_name: String,
     pub server_version: String,
     pub protocol: u32,
+    /// The oldest client this server still works with. See [`crate::version`].
+    #[serde(default)]
+    pub oldest_client: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,10 +67,12 @@ pub struct Device {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
-    #[default]
-    Desktop,
     Tablet,
     Mobile,
+    #[default]
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Desktop,
 }
 
 impl DeviceKind {

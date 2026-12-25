@@ -14,10 +14,10 @@ const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_SETTLE_DAYS: u32 = 3_650;
 
 /// Every device saves through its own connection: reading the stored copy, merging the
-/// hidden values into it and writing it back must not interleave.
+/// changes into it and writing it back must not interleave.
 static SAVING: Mutex<()> = Mutex::const_new(());
 
-pub async fn save(app: &Shared, device: &Device, sent: Settings) -> Reply<Settings> {
+pub async fn save(app: &Shared, device: &Device, changes: &SettingsPatch) -> Reply<Settings> {
     // The transport already refuses it. A read-only copy hides launch arguments that
     // `keep_hidden` does not put back, so saving one would wipe them.
     if device.access != Access::Full {
@@ -28,7 +28,8 @@ pub async fn save(app: &Shared, device: &Device, sent: Settings) -> Reply<Settin
     }
     let _alone = SAVING.lock().await;
     let stored = app.store.settings().await.map_err(internal)?;
-    let mut settings = sent.keep_hidden(&stored);
+    let seen = stored.for_client(device.access);
+    let mut settings = changes.apply(&seen)?.keep_hidden(&stored);
     settings.migrate_keybindings();
     validate(app, &settings)?;
     app.store.settings_save(&settings).await.map_err(internal)?;

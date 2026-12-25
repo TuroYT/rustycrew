@@ -208,7 +208,7 @@ enum Gate {
 fn gate(connection: &Connection, greeted: bool) -> Gate {
     match connection {
         Connection::Unpaired => Gate::Pairing,
-        Connection::Incompatible { .. } => Gate::Waiting,
+        Connection::Incompatible(_) => Gate::Waiting,
         _ if greeted => Gate::Open,
         _ => Gate::Waiting,
     }
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(gate(&waiting, true), Gate::Open);
         assert_eq!(gate(&Connection::Offline, true), Gate::Open);
         assert_eq!(gate(&Connection::Unpaired, true), Gate::Pairing);
-        let incompatible = Connection::Incompatible { server: 2 };
+        let incompatible = Connection::Incompatible(Side::Client);
         assert_eq!(gate(&incompatible, true), Gate::Waiting);
     }
 }

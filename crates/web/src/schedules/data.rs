@@ -144,6 +144,7 @@ pub fn recurrence_text(
             weekdays_text(weekdays),
             clock_text(*hour, *minute)
         ),
+        Recurrence::Unknown => "Update to see when it runs".to_owned(),
     }
 }
 
@@ -170,6 +171,7 @@ pub fn run_label(status: RunStatus) -> Option<&'static str> {
         RunStatus::Running => Some("Running"),
         RunStatus::Succeeded => Some("Succeeded"),
         RunStatus::Failed => Some("Failed"),
+        RunStatus::Unknown => Some("Unknown state"),
     }
 }
 
@@ -390,7 +392,7 @@ pub fn initial(
             clock_text(*hour, *minute),
             weekdays.clone(),
         ),
-        None => match template {
+        Some(Recurrence::Unknown) | None => match template {
             Some(t) => (
                 t.when,
                 String::new(),
@@ -419,7 +421,7 @@ pub fn initial(
             defaults.workspace,
             Some(thread_id.clone()),
         ),
-        None => (
+        Some(ScheduleTarget::Unknown) | None => (
             Where::NewThread,
             defaults.project.clone(),
             defaults.config.clone(),

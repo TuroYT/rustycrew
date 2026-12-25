@@ -319,6 +319,7 @@ impl ThreadState {
                 }
             }
             ThreadChange::Queue { queue } => put(&self.queue, queue),
+            ThreadChange::Unknown => {}
         }
         Applied::Done
     }

@@ -66,7 +66,7 @@ fn done<T: Serialize>(result: Reply<T>) -> Reply<Value> {
 
 /// Runs a call and encodes its reply. Read-only devices were already checked.
 ///
-/// `SettingsSave` stores `sent.keep_hidden(&stored)` and replies with
+/// `SettingsSave` applies the changes to what the client sees of the settings and replies with
 /// `Settings::for_client(device.access)`: replies are not filtered later.
 pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Call) -> Reply<Value> {
     watch::seen(client);
@@ -195,7 +195,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ScheduleDelete(call) => done(crate::scheduler::delete(app, &call.id).await),
         Call::ScheduleRunNow(call) => done(crate::scheduler::run_now(app, &call.id).await),
 
-        Call::SettingsSave(call) => done(settings::save(app, device, call.settings).await),
+        Call::SettingsSave(call) => done(settings::save(app, device, &call.changes).await),
         Call::AgentsRefresh(_) => done(Ok(app.catalog.refresh(app).await)),
         Call::UsageGet(call) => done(settings::usage(app, call).await),
         Call::DevicesList(_) => done(settings::devices(app, device).await),

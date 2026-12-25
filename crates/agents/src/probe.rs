@@ -74,6 +74,11 @@ async fn detect(launch: &Launch, folder: &Path, found: &mut Probe) {
         Driver::Claude => claude(launch, folder, found).await,
         Driver::Codex => codex(launch, folder, found).await,
         Driver::Acp => acp::detect(launch, folder, found).await,
+        Driver::Unknown => {
+            found.status = AgentStatus::Error {
+                message: crate::UNKNOWN_DRIVER.into(),
+            };
+        }
     }
 }
 

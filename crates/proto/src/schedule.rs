@@ -16,6 +16,9 @@ pub enum Recurrence {
         minute: u8,
         weekdays: Vec<u8>,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +32,9 @@ pub enum ScheduleTarget {
     Thread {
         thread_id: ThreadId,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// The user-editable part of a schedule.
@@ -56,6 +62,9 @@ pub enum RunStatus {
     Succeeded,
     /// See `Schedule::last_error`.
     Failed,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

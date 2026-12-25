@@ -73,6 +73,7 @@ pub fn ThreadDetails(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
             OriginKind::Fork => format!("Forked from {}", title?),
             OriginKind::Delegate => format!("Handed off from {}", title?),
             OriginKind::Schedule => "Started by a scheduled task".into(),
+            OriginKind::Unknown => return None,
         })
     });
     let worktree = shown.workspace.kind == WorkspaceKind::Worktree;

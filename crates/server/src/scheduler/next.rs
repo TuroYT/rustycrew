@@ -30,6 +30,9 @@ pub fn check(recurrence: &Recurrence) -> Result<(), String> {
             }
             Ok(())
         }
+        Recurrence::Unknown => {
+            Err("This version of RustyCrew cannot repeat a task this way.".into())
+        }
     }
 }
 
@@ -50,6 +53,7 @@ pub fn next_run(recurrence: &Recurrence, after: Millis, zone: &TimeZone) -> Opti
             minute,
             weekdays,
         } => next_daily(*hour, *minute, weekdays, after, zone),
+        Recurrence::Unknown => None,
     }
 }
 

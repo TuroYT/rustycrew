@@ -14,6 +14,9 @@ use rustycrew_proto::{
 
 const PREVIOUS: &str = "Previous worktree";
 
+/// A kind of workspace that only a newer server knows.
+const UNKNOWN: &str = "Other workspace";
+
 /// The name of a workspace: the folder of a worktree says more than its kind.
 fn workspace_name(workspace: &Workspace) -> String {
     match workspace.kind {
@@ -22,6 +25,7 @@ fn workspace_name(workspace: &Workspace) -> String {
             "" => "Worktree".to_owned(),
             name => name.to_owned(),
         },
+        WorkspaceKind::Unknown => UNKNOWN.to_owned(),
     }
 }
 
@@ -29,6 +33,7 @@ fn workspace_label(kind: WorkspaceKind) -> &'static str {
     match kind {
         WorkspaceKind::Local => "Current checkout",
         WorkspaceKind::Worktree => "New worktree",
+        WorkspaceKind::Unknown => UNKNOWN,
     }
 }
 
@@ -36,6 +41,7 @@ fn workspace_icon(kind: WorkspaceKind) -> Icon {
     match kind {
         WorkspaceKind::Local => Icon::Folder,
         WorkspaceKind::Worktree => Icon::FolderGit2,
+        WorkspaceKind::Unknown => Icon::Folder,
     }
 }
 
@@ -128,6 +134,7 @@ impl Setup {
             let hint = match kind {
                 WorkspaceKind::Local => "Work in the folder of the project",
                 WorkspaceKind::Worktree => "Work on a branch and in a folder of its own",
+                WorkspaceKind::Unknown => "",
             };
             MenuEntry::item(workspace_label(kind), move || self.on_workspace.run(kind))
                 .icon(workspace_icon(kind))

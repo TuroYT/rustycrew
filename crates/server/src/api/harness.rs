@@ -196,6 +196,13 @@ impl World {
         self.call_as(&device(Access::Full), call).await
     }
 
+    /// Saves settings from a client that was sent the stored ones.
+    pub async fn save(&self, new: Settings) -> Reply<Settings> {
+        let seen = self.app.store.settings().await.unwrap();
+        let changes = SettingsPatch::between(&seen.for_client(Access::Full), &new).unwrap();
+        self.call(SettingsSave { changes }).await
+    }
+
     pub async fn call_as<R: Rpc>(&self, device: &Device, call: R) -> Reply<R::Output> {
         self.call_from(ClientId(7), device, call).await
     }

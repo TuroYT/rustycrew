@@ -8,6 +8,7 @@ use rustycrew_platform::{
     testing::{SHELL, link_folder},
 };
 use rustycrew_proto::{rpc::*, *};
+use serde_json::json;
 use std::{fs, path::Path};
 
 fn refused<T: std::fmt::Debug>(reply: Result<T, RpcError>) -> ErrorCode {
@@ -36,7 +37,7 @@ async fn settings_keep_their_secrets_hidden_and_stored() {
     let stored = world.app.store.settings().await.unwrap();
     let mut sent = stored.for_client(Access::Full);
     sent.branch_prefix = "team/".into();
-    let reply = world.call(SettingsSave { settings: sent }).await.unwrap();
+    let reply = world.save(sent).await.unwrap();
     let json = serde_json::to_string(&reply).unwrap();
     assert!(
         json.contains("API_KEY") && !json.contains("s3cret"),
@@ -51,7 +52,7 @@ async fn settings_keep_their_secrets_hidden_and_stored() {
     let fake = sent.agents.get_mut(&AgentId::new("fake")).unwrap();
     fake.env.insert("API_KEY".into(), "fresh".into());
     fake.env.insert("OTHER".into(), HIDDEN.into());
-    let reply = world.call(SettingsSave { settings: sent }).await.unwrap();
+    let reply = world.save(sent).await.unwrap();
     assert!(!serde_json::to_string(&reply).unwrap().contains("fresh"));
     let stored = world.app.store.settings().await.unwrap();
     let env = agent_of(&stored, "fake").env;
@@ -72,22 +73,43 @@ async fn a_read_only_device_neither_sees_launch_arguments_nor_saves_settings() {
     let stored = world.app.store.settings().await.unwrap();
     let shown = serde_json::to_string(&stored.for_client(Access::ReadOnly)).unwrap();
     assert!(!shown.contains("abc"), "{shown}");
-    let sent = stored.for_client(Access::ReadOnly);
+    let changes = SettingsPatch::between(&Settings::default(), &stored).unwrap();
     let reply = world
-        .call_as(&device(Access::ReadOnly), SettingsSave { settings: sent })
+        .call_as(&device(Access::ReadOnly), SettingsSave { changes })
         .await;
     assert_eq!(refused(reply), ErrorCode::Forbidden);
     // What the read-only copy hid is still there.
     let after = world.app.store.settings().await.unwrap();
     assert_eq!(agent_of(&after, "fake").args, ["--token=abc"]);
     // A full device sees the arguments and may save them back.
-    let reply = world
-        .call(SettingsSave {
-            settings: stored.for_client(Access::Full),
-        })
-        .await
-        .unwrap();
+    let reply = world.save(stored.for_client(Access::Full)).await.unwrap();
     assert_eq!(agent_of(&reply, "fake").args, ["--token=abc"]);
+}
+
+#[tokio::test]
+async fn a_save_keeps_what_another_device_changed_meanwhile() {
+    let world = World::new().await;
+    let seen = world.app.store.settings().await.unwrap();
+    let mut mine = seen.clone();
+    mine.settle_after_days = 3;
+    let changes = SettingsPatch::between(&seen, &mine).unwrap();
+    world
+        .set(|settings| settings.branch_prefix = "other/".into())
+        .await;
+    let saved = world.call(SettingsSave { changes }).await.unwrap();
+    assert_eq!(saved.settle_after_days, 3);
+    assert_eq!(saved.branch_prefix, "other/");
+}
+
+#[tokio::test]
+async fn a_setting_of_a_newer_client_is_refused_and_changes_nothing() {
+    let world = World::new().await;
+    let before = world.app.store.settings().await.unwrap();
+    let changes = json!({ "branch_prefix": "x/", "later": true });
+    let changes = serde_json::from_value(changes).unwrap();
+    let reply = world.call(SettingsSave { changes }).await;
+    assert_eq!(refused(reply), ErrorCode::Invalid);
+    assert_eq!(world.app.store.settings().await.unwrap(), before);
 }
 
 #[tokio::test]
@@ -115,7 +137,7 @@ async fn bad_settings_are_refused_and_change_nothing() {
     for change in bad {
         let mut sent = before.clone();
         change(&mut sent);
-        let reply = world.call(SettingsSave { settings: sent }).await;
+        let reply = world.save(sent).await;
         assert_eq!(refused(reply), ErrorCode::Invalid);
     }
     assert_eq!(world.app.store.settings().await.unwrap(), before);
@@ -127,7 +149,7 @@ async fn a_change_of_agents_is_announced_and_the_catalog_refreshed() {
     let (_client, mut frames) = world.app.hub.connect();
     let mut sent = world.app.store.settings().await.unwrap();
     sent.shell = SHELL.into();
-    world.call(SettingsSave { settings: sent }).await.unwrap();
+    world.save(sent).await.unwrap();
     let frame = frames.recv().await.unwrap();
     let ServerFrame::Shell {
         change: ShellChange::Settings { settings },
@@ -254,7 +276,7 @@ fn every_call_is_in_the_right_class() {
     ));
     assert!(needs_full(
         SettingsSave {
-            settings: Settings::default()
+            changes: SettingsPatch::default()
         }
         .into_call()
     ));

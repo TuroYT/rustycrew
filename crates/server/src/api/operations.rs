@@ -182,6 +182,7 @@ fn label_of(operation: GitOperation) -> &'static str {
         GitOperation::Pull => "Pulling",
         GitOperation::PullRequest => "Opening the pull request",
         GitOperation::Clone => "Cloning",
+        GitOperation::Unknown => "Working",
     }
 }
 

@@ -496,6 +496,7 @@ async fn session(State(web): State<Web>, headers: HeaderMap) -> Result<Response,
         server_name: web.app.config.server_name.clone(),
         server_version: env!("CARGO_PKG_VERSION").into(),
         protocol: PROTOCOL_VERSION,
+        oldest_client: OLDEST_CLIENT,
     })
     .into_response())
 }

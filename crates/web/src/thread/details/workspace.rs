@@ -31,6 +31,7 @@ pub fn Workspace(id: StoredValue<ThreadId>) -> impl IntoView {
             let (icon, label) = match kind {
                 WorkspaceKind::Local => (Icon::Folder, "Local checkout"),
                 WorkspaceKind::Worktree => (Icon::FolderGit, "Worktree"),
+                WorkspaceKind::Unknown => (Icon::Folder, "Other workspace"),
             };
             view! {
                 <div class="details-row" data-tip=path data-tip-code="">

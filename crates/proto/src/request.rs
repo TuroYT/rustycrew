@@ -40,6 +40,9 @@ pub enum RequestBody {
     Plan {
         markdown: String,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

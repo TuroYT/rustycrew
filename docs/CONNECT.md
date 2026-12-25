@@ -129,6 +129,11 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - `http` requests run in process against the axum router, with the device attached by the
   session instead of a cookie. Only the five requests above are accepted. `/mcp`,
   `/api/pair` and `/api/call` are refused.
+- The head of a request is JSON, `{"method", "path", "content_type"?}`, with the query in `path`.
+  The head of an answer is `{"status", "content_type"?}`. Unknown fields are ignored. An error
+  answers with an `RpcError` as its body, as over HTTP.
+- In the handshake, a device that pairs says its name and a machine always says its own, both as
+  plain UTF-8 text.
 - Such a client is never "on this machine", so `EditorOpen` stays unavailable.
 - Only the machine speaks on `terminals` and `watch`. A client says everything on `main`: a frame
   on another lane closes its circuit.
@@ -180,19 +185,28 @@ the only memory that neither an event nor the credit shows.
 
 ### Versions
 
-Today the page and the server must have the same `PROTOCOL_VERSION`. Connect serves one
-client for machines of several ages, so this becomes a range:
+One client serves machines of several ages, so versions are a range (`proto/src/version.rs`):
 
-- `Hello` and `SessionInfo` gain `oldest_client`. The client has `OLDEST_SERVER`.
+- `Hello` and `SessionInfo` carry `protocol` and `oldest_client`. The client has `OLDEST_SERVER`.
+  Outside the range, the screen says which side to update.
 - Promise: a client works with machines up to two minor releases older, and with newer ones
   until `oldest_client` moves.
-- Fields added later have a default. Enums that clients receive get an `Unknown` value:
-  `#[serde(other)]` for the tagged ones, a hand-written fallback for the plain ones
-  (`ThreadStatus`, `ToolKind`, `PermissionMode`, `Driver`, `ErrorCode`…), because serde
-  supports `other` on tagged enums only. `Unknown` cannot be serialized, so it is never
-  sent back. An unknown item shows "Update to see this step".
-- `SettingsSave` sends only the fields that changed. Today it sends the whole struct, and an
-  older client would reset every field it does not know to its default.
+- Fields added later have a default. A list or struct that a client sends back whole
+  (`ProjectUpdate`, `ScheduleSave`) would reset them: the server must take a missing new field as
+  "unchanged", so make it an `Option`.
+- Enums that clients receive have a value for what they do not know, marked `#[serde(other)]`,
+  which works on plain enums as well as on tagged ones. It is a neutral value when the enum has
+  one (`ToolKind::Other`, `ErrorCode::Internal`), the least one for `Access` (`ReadOnly`), and
+  otherwise `Unknown`. `Unknown` cannot be serialized, so it is never sent back. An unknown item
+  shows "Update to see this step". The value must be the last of its enum.
+- A server refuses a call that holds an unknown value (`Call::check`), and the store refuses to
+  read one: `Unknown` is for clients only.
+- `SettingsSave` sends only what changed, as a JSON merge patch (`SettingsPatch`). An older client
+  therefore leaves alone the settings it does not know, at every depth. An older server refuses a
+  setting that it would lose, and names it.
+- `proto/tests/recorded/3.json` holds what a server of protocol 3 sends. Tests read it with an
+  invented value in every enum and an extra field in every struct. Add one file per released
+  protocol, and never edit an old one.
 - The versions offered by both sides, the purpose (pairing or connection) and, for a
   connection, the machine's key are in the Noise prologue. A device that pairs does not know
   that key yet: it receives it encrypted under the code. If Connect changes the offer to force an old

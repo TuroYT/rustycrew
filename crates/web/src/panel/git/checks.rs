@@ -14,7 +14,7 @@ fn rank(status: CheckStatus) -> u8 {
     match status {
         CheckStatus::Failed | CheckStatus::Cancelled => 0,
         CheckStatus::Running | CheckStatus::Queued => 1,
-        CheckStatus::Passed | CheckStatus::Skipped => 2,
+        CheckStatus::Passed | CheckStatus::Skipped | CheckStatus::Unknown => 2,
     }
 }
 
@@ -103,6 +103,7 @@ fn line(check: PrCheck) -> impl IntoView {
         CheckStatus::Failed => (Icon::CircleX, "check-failed", "Failed"),
         CheckStatus::Skipped => (Icon::CircleSlash, "check-quiet", "Skipped"),
         CheckStatus::Cancelled => (Icon::OctagonX, "check-quiet", "Cancelled"),
+        CheckStatus::Unknown => (Icon::CircleHelp, "check-quiet", "Unknown state"),
     };
     let mark = if check.status == CheckStatus::Running {
         view! { <Spinner label=words/> }.into_any()

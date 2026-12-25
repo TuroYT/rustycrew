@@ -102,7 +102,7 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
                 "target": { "type": "thread", "thread_id": t },
             },
         }),
-        "SettingsSave" => json!({ "settings": Settings::default() }),
+        "SettingsSave" => json!({ "changes": {} }),
         "PairingCreate" => json!({ "origin": "http://127.0.0.1:1", "access": "full" }),
         "ThreadCreateBeside" => json!({
             "worktree_of": t, "config": thread.config, "message": { "text": "hello" },

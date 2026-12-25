@@ -45,6 +45,16 @@ macro_rules! rpcs {
             pub fn needs_full_access(&self) -> bool {
                 match self { $(Self::$name(_) => <$name as Rpc>::FULL_ACCESS),+ }
             }
+            /// Refuses a call holding a value that only a newer client knows.
+            pub fn check(&self) -> Result<(), RpcError> {
+                if version::is_known(self) {
+                    return Ok(());
+                }
+                Err(RpcError::new(
+                    ErrorCode::Invalid,
+                    "This server is older than the app and does not know this choice. Update RustyCrew on the server's machine, then try again.",
+                ))
+            }
             pub fn name(&self) -> String {
                 snake(match self { $(Self::$name(_) => stringify!($name)),+ })
             }
@@ -264,7 +274,8 @@ rpcs! {
     write ScheduleRunNow { id: ScheduleId } -> ();
 
     // Server
-    write SettingsSave { settings: Settings } -> Settings;
+    /// Changes only what the patch names.
+    write SettingsSave { changes: SettingsPatch } -> Settings;
     write AgentsRefresh {} -> Vec<AgentInfo>;
     /// `utc_offset_minutes` is east-positive and sets where days begin.
     read UsageGet {
@@ -366,6 +377,8 @@ pub struct MessageHit {
 #[serde(rename_all = "snake_case")]
 pub enum MessageRole {
     User,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     Assistant,
 }
 

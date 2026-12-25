@@ -14,6 +14,7 @@ pub fn icon_of(mode: PermissionMode) -> Icon {
         PermissionMode::AcceptEdits => Icon::PenLine,
         PermissionMode::Auto => Icon::ShieldCheck,
         PermissionMode::FullAccess => Icon::ShieldOff,
+        PermissionMode::Unknown => Icon::CircleHelp,
     }
 }
 

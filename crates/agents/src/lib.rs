@@ -190,6 +190,9 @@ pub enum AgentError {
     Protocol(String),
 }
 
+const UNKNOWN_DRIVER: &str =
+    "This version of RustyCrew does not know how to talk to this agent. Update RustyCrew.";
+
 /// Starts the process and its protocol. Returns once the process is spawned;
 /// handshake failures arrive as [`AgentEvent::Exited`].
 pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
@@ -197,6 +200,7 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         Driver::Claude => claude::start(spec).await,
         Driver::Codex => codex::start(spec).await,
         Driver::Acp => acp::start(spec).await,
+        Driver::Unknown => Err(AgentError::Protocol(UNKNOWN_DRIVER.into())),
     }
 }
 
@@ -206,5 +210,6 @@ pub fn capabilities(driver: Driver) -> Capabilities {
         Driver::Claude => claude::capabilities(),
         Driver::Codex => codex::capabilities(),
         Driver::Acp => acp::capabilities(),
+        Driver::Unknown => Capabilities::default(),
     }
 }

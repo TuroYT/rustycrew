@@ -4,11 +4,18 @@ use crate::app::use_app;
 use crate::net::Connection;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_proto::{Millis, PRODUCT};
+use rustycrew_proto::{Millis, PRODUCT, Side};
 use std::time::Duration;
 
 /// What is wrong, and what is done about it.
 type Trouble = (String, Option<String>);
+
+fn mismatch(old: Side) -> String {
+    match old {
+        Side::Client => format!("This page and {PRODUCT} do not match"),
+        Side::Server => format!("{PRODUCT} is too old on this server"),
+    }
+}
 
 /// `None` when all is well.
 fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
@@ -25,9 +32,7 @@ fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
             "This device is offline".into(),
             Some("The conversation goes on once the network is back.".into()),
         )),
-        Connection::Incompatible { .. } => {
-            Some((format!("This page and {PRODUCT} do not match"), None))
-        }
+        Connection::Incompatible(old) => Some((mismatch(*old), None)),
     }
 }
 
@@ -99,6 +104,13 @@ pub fn Standalone(#[prop(into)] title: Signal<String>, children: Children) -> im
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Connecting,
+    Down,
+    Mismatch(Side),
+}
+
 /// The whole page, before the first connection or when page and server cannot talk.
 #[component]
 pub fn Splash() -> impl IntoView {
@@ -110,22 +122,22 @@ pub fn Splash() -> impl IntoView {
         on_cleanup(move || timer.clear());
     }
     let state = Memo::new(move |_| match app.net.status.get() {
-        Connection::Incompatible { .. } => Some(false),
-        Connection::Connecting => None,
-        _ => Some(true),
+        Connection::Incompatible(old) => Page::Mismatch(old),
+        Connection::Connecting => Page::Connecting,
+        _ => Page::Down,
     });
     let next = move || trouble.get().and_then(|(_, next)| next);
 
     move || {
         match state.get() {
-        None if !late.get() => ().into_any(),
-        None => view! {
+        Page::Connecting if !late.get() => ().into_any(),
+        Page::Connecting => view! {
             <main class="standalone" role="status">
                 <span class="standalone-wait"><Spinner/>"Connecting to the server"</span>
             </main>
         }
         .into_any(),
-        Some(true) => view! {
+        Page::Down => view! {
             <Standalone title=format!("{PRODUCT} does not answer")>
                 <p class="muted">"Start it on the computer that runs your agents. This page goes on by itself."</p>
                 <pre class="command">"rustycrew"</pre>
@@ -136,9 +148,18 @@ pub fn Splash() -> impl IntoView {
             </Standalone>
         }
         .into_any(),
-        Some(false) => view! {
-            <Standalone title=format!("This page and {PRODUCT} do not match")>
-                <p class="muted">"One of them was updated. Reload the page to get the version that matches."</p>
+        Page::Mismatch(old @ Side::Server) => view! {
+            <Standalone title=mismatch(old)>
+                <p class="muted">"This page is newer than the server. Update "{PRODUCT}" on the server's machine, then try again."</p>
+                <div class="standalone-actions">
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Try again"</Button>
+                </div>
+            </Standalone>
+        }
+        .into_any(),
+        Page::Mismatch(old @ Side::Client) => view! {
+            <Standalone title=mismatch(old)>
+                <p class="muted">"The server was updated. Reload the page to get the version that matches."</p>
                 <div class="standalone-actions">
                     <Button
                         kind=Kind::Primary size=Size::Sm
@@ -167,5 +188,12 @@ mod tests {
         assert_eq!(at(4_001), "Trying again");
         assert_eq!(at(60_000), "Trying again");
         assert_eq!(describe(&Connection::Live, 0), None);
+    }
+
+    #[test]
+    fn a_mismatch_says_which_side_is_too_old() {
+        let title = |old| describe(&Connection::Incompatible(old), 0).unwrap().0;
+        assert_eq!(title(Side::Client), "This page and RustyCrew do not match");
+        assert_eq!(title(Side::Server), "RustyCrew is too old on this server");
     }
 }

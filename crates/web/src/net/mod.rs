@@ -20,6 +20,7 @@ use http::SessionError;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{Ping, Rpc};
+use rustycrew_proto::version::Offer;
 use rustycrew_proto::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -48,10 +49,8 @@ pub enum Connection {
     Offline,
     /// This device has no session: show the pairing screen.
     Unpaired,
-    /// The page and the server speak different versions.
-    Incompatible {
-        server: u32,
-    },
+    /// The page and the server cannot talk until this one is updated.
+    Incompatible(Side),
 }
 
 type Reply = Result<serde_json::Value, RpcError>;
@@ -99,6 +98,14 @@ fn unreadable() -> RpcError {
     RpcError::new(
         ErrorCode::Internal,
         "The server sent an answer this page does not understand. Reload the page.",
+    )
+}
+
+/// The call repeats something this page read but did not understand.
+fn too_old() -> RpcError {
+    RpcError::new(
+        ErrorCode::Invalid,
+        "This page is older than the server and does not know a value this needs. Reload the page to update it, then try again.",
     )
 }
 
@@ -181,11 +188,11 @@ impl Net {
             Transport::Demo(answer) => return answer(call, waiter),
         };
         let id = inner.last_id.get() + 1;
+        let Ok(text) = serde_json::to_string(&ClientFrame { id, call }) else {
+            return waiter(Err(too_old()));
+        };
         inner.last_id.set(id);
-        let sent = serde_json::to_string(&ClientFrame { id, call })
-            .ok()
-            .is_some_and(|text| socket.send_with_str(&text).is_ok());
-        if sent {
+        if socket.send_with_str(&text).is_ok() {
             inner.pending.borrow_mut().insert(id, waiter);
         } else {
             waiter(Err(not_connected()));
@@ -256,7 +263,7 @@ pub fn start(app: App, woken: mpsc::UnboundedReceiver<()>) {
 /// Why a connection ended.
 enum End {
     Unpaired,
-    Incompatible(u32),
+    Incompatible(Side),
     /// Could not connect, or lost it after `lived` milliseconds.
     Lost {
         lived: i64,
@@ -268,8 +275,8 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
     let mut attempt = 0;
     loop {
         match connect(app, &mut woken).await {
-            End::Incompatible(server) => {
-                net.hang_up(Connection::Incompatible { server });
+            End::Incompatible(old) => {
+                net.hang_up(Connection::Incompatible(old));
                 woken.next().await;
             }
             End::Unpaired => {
@@ -302,10 +309,11 @@ async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
     match http::session().await {
         Err(SessionError::Unpaired) => return End::Unpaired,
         Err(SessionError::Unreachable) => return End::Lost { lived: 0 },
-        Ok(session) if session.protocol != PROTOCOL_VERSION => {
-            return End::Incompatible(session.protocol);
+        Ok(session) => {
+            if let Err(old) = Offer::CLIENT.accepts(session.offer()) {
+                return End::Incompatible(old);
+            }
         }
-        Ok(_) => {}
     }
     let Some((socket, mut frames)) = open_socket() else {
         return End::Lost { lived: 0 };
@@ -315,9 +323,9 @@ async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
         let _ = socket.close();
         return End::Lost { lived: 0 };
     };
-    if hello.protocol != PROTOCOL_VERSION {
+    if let Err(old) = Offer::CLIENT.accepts(hello.offer()) {
         let _ = socket.close();
-        return End::Incompatible(hello.protocol);
+        return End::Incompatible(old);
     }
     net.inner().transport.replace(Transport::Socket(socket));
     greet(app, *hello);
@@ -426,7 +434,7 @@ pub fn receive(app: App, frame: ServerFrame) {
         ServerFrame::Terminal { terminal_id, event } => app.terminals.event(&terminal_id, event),
         // We missed frames, but no reply. Another `Hello` follows, which starts afresh.
         ServerFrame::GitProgress { progress } => app.git.follow(progress),
-        ServerFrame::Lagged => {}
+        ServerFrame::Lagged | ServerFrame::Unknown => {}
         ServerFrame::Hello(hello) => greet(app, *hello),
     }
 }

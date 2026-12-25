@@ -307,6 +307,7 @@ impl Brand {
         match driver {
             Driver::Claude => Some(Self::Claude),
             Driver::Codex => Some(Self::OpenAi),
+            Driver::Unknown => None,
             Driver::Acp => {
                 let name = name.to_lowercase();
                 [

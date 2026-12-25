@@ -30,6 +30,7 @@ fn follow(view: &mut ThreadView, seq: u64, change: ThreadChange) {
         ThreadChange::Request { request } => view.requests.push(request),
         ThreadChange::RequestClosed { id } => view.requests.retain(|request| request.id != id),
         ThreadChange::Queue { queue } => view.queue = queue,
+        ThreadChange::Unknown => panic!("a change this version does not know"),
     }
 }
 

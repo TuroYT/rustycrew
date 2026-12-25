@@ -60,6 +60,9 @@ pub enum SkillSource {
     System,
     /// Offered by the agent or one of its plugins.
     Provider,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

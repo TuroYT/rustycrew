@@ -378,6 +378,18 @@ async fn bearer_tokens_work_without_an_origin() {
         assert_eq!(answer.json::<Outcome>(), Outcome::Ok(Value::Null));
         let garbage = server.send("POST /api/call", &headers, b"{").await;
         assert_eq!(garbage.status, 400);
+        // A choice that only a newer client knows never reaches the call.
+        let config = json!({ "agent": "claude", "mode": "later" });
+        let params = json!({ "id": "t", "patch": { "config": config } });
+        let newer = json!({ "method": "thread_update", "params": params }).to_string();
+        let answer = server
+            .send("POST /api/call", &headers, newer.as_bytes())
+            .await;
+        let Outcome::Err(error) = answer.json() else {
+            panic!("the call was made")
+        };
+        assert_eq!(error.code, ErrorCode::Invalid);
+        assert!(error.message.contains("older than the app"), "{error}");
     }
     let wrong = [json, ("Authorization", "Bearer 00")];
     assert_eq!(

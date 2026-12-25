@@ -5,9 +5,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     Added,
-    Modified,
     Deleted,
     Renamed,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Modified,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,10 +50,12 @@ pub struct GitStatus {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GitHost {
-    #[default]
-    Other,
     GitHub,
     GitLab,
+    #[default]
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,9 +118,11 @@ pub enum DiffScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineKind {
-    Context,
     Added,
     Removed,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Context,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +219,9 @@ pub enum GitTarget {
     Clone {
         url: String,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +231,9 @@ pub enum GitOperation {
     Pull,
     PullRequest,
     Clone,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +243,9 @@ pub enum ProgressPhase {
     Done,
     Failed,
     Cancelled,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// Sent while an operation runs, then once more with its end.
@@ -253,15 +268,20 @@ pub enum PrState {
     Open,
     Merged,
     Closed,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckState {
-    None,
     Pending,
     Passing,
     Failing,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    None,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,4 +321,7 @@ pub enum FileContent {
     Binary {
         size: u64,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }

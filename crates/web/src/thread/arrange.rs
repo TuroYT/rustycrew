@@ -91,7 +91,9 @@ fn narrates(text: &str) -> bool {
 pub enum Kind {
     User(MessageState),
     Reply(Reply),
-    Thought { blank: bool },
+    Thought {
+        blank: bool,
+    },
     Tool(ToolKind, ToolStatus),
     Agent(ToolStatus),
     Todo,
@@ -99,7 +101,12 @@ pub enum Kind {
     Notice(NoticeLevel),
     Compacted(CompactState),
     Answered,
-    Setup { open: bool, failed: bool },
+    Setup {
+        open: bool,
+        failed: bool,
+    },
+    /// Something only a newer server knows.
+    Unknown,
 }
 
 impl Kind {
@@ -122,6 +129,7 @@ impl Kind {
                 open: body.is_open(),
                 failed: steps.iter().any(|step| step.state == SetupState::Failed),
             },
+            ItemBody::Unknown => Self::Unknown,
         }
     }
 
@@ -628,7 +636,7 @@ impl TurnParts<'_> {
         let short = match self.turn.status {
             TurnStatus::Failed => true,
             TurnStatus::Interrupted => nothing,
-            TurnStatus::Completed | TurnStatus::Running => false,
+            TurnStatus::Completed | TurnStatus::Running | TurnStatus::Unknown => false,
         };
         let apart = short || out.done.last() != reply.map(Part::Row).as_ref();
         if short {

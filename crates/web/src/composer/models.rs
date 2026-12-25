@@ -8,14 +8,14 @@ use super::permissions::PermissionsButton;
 use crate::app::{App, use_app};
 use crate::fuzzy;
 use crate::router::{Route, Section};
+use crate::settings::save::change_settings;
 use crate::ui::float::{Align, Side};
 use crate::ui::{AgentLogo, Button, Glyph, Icon, Kind, Popover, Size, Switch};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_proto::rpc::{AgentsRefresh, SettingsSave};
-use rustycrew_proto::{
-    AgentId, AgentInfo, AgentStatus, EffortInfo, FavoriteModel, RunConfig, Settings,
-};
+use leptos::task::spawn_local;
+use rustycrew_proto::rpc::AgentsRefresh;
+use rustycrew_proto::{AgentId, AgentInfo, AgentStatus, EffortInfo, FavoriteModel, RunConfig};
 use std::collections::HashSet;
 
 /// What the rail stands on.
@@ -154,16 +154,20 @@ fn toggle_favorite(app: App, row: &Row) {
         agent: row.agent.clone(),
         model,
     };
-    let mut settings: Settings = app.shell.settings.get_untracked();
-    let stars = &mut settings.favorite_models;
-    match stars.iter().position(|known| *known == star) {
-        Some(at) => {
-            stars.remove(at);
+    let saved = change_settings(app, |settings| {
+        let stars = &mut settings.favorite_models;
+        match stars.iter().position(|known| *known == star) {
+            Some(at) => {
+                stars.remove(at);
+            }
+            None => stars.push(star),
         }
-        None => stars.push(star),
-    }
-    app.run_then(SettingsSave { settings }, move |saved| {
-        app.shell.settings.set(saved);
+    });
+    spawn_local(async move {
+        match saved.await {
+            Ok(settings) => app.shell.settings.set(settings),
+            Err(error) => app.ui.toasts.error(error.message),
+        }
     });
 }
 

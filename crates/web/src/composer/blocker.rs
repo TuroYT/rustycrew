@@ -90,7 +90,8 @@ fn agent_problem(agents: &[AgentInfo], wanted: &AgentId) -> Option<Blocker> {
     };
     let name = agent.name.clone();
     match &agent.status {
-        AgentStatus::Ready => None,
+        // The server knows whether it can run.
+        AgentStatus::Ready | AgentStatus::Unknown => None,
         AgentStatus::Checking => Some(Blocker::AgentChecking { name }),
         AgentStatus::Missing { hint } => Some(Blocker::AgentMissing {
             name,
@@ -209,7 +210,7 @@ pub fn link(connection: &Connection) -> Link {
         Connection::Waiting { .. }
         | Connection::Offline
         | Connection::Unpaired
-        | Connection::Incompatible { .. } => Link::Down,
+        | Connection::Incompatible(_) => Link::Down,
     }
 }
 

@@ -4,6 +4,7 @@
 
 use super::chat::Chat;
 use super::plan::PlanCard;
+use super::rows::notice;
 use super::tool::{Changes, Fields};
 use crate::commands::focus;
 use crate::ui::float::{Align, Side, on_resize};
@@ -35,7 +36,7 @@ pub fn Requests() -> impl IntoView {
             requests
                 .iter()
                 .filter(|request| match &request.body {
-                    RequestBody::Approval { .. } => true,
+                    RequestBody::Approval { .. } | RequestBody::Unknown => true,
                     RequestBody::Questions { .. } => false,
                     // The row of the plan has the buttons.
                     RequestBody::Plan { .. } => rows.with(|rows| {
@@ -62,6 +63,13 @@ pub fn Requests() -> impl IntoView {
                     .into_any()
             }
             RequestBody::Questions { .. } => ().into_any(),
+            RequestBody::Unknown => notice(
+                NoticeLevel::Warning,
+                "The agent asks something this version cannot show. Update to answer it."
+                    .to_owned(),
+                request.created_at,
+            )
+            .into_any(),
         };
         view! { <div class="part part-event" data-part=key>{body}</div> }
     };

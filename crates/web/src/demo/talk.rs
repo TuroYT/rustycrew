@@ -341,7 +341,9 @@ impl Demo {
                 thread.last_turn_outcome = Some(match status {
                     TurnStatus::Completed => TurnOutcome::Completed,
                     TurnStatus::Failed => TurnOutcome::Failed,
-                    TurnStatus::Running | TurnStatus::Interrupted => TurnOutcome::Interrupted,
+                    TurnStatus::Running | TurnStatus::Interrupted | TurnStatus::Unknown => {
+                        TurnOutcome::Interrupted
+                    }
                 });
             }
         });
@@ -467,5 +469,6 @@ fn record(view: &mut ThreadView, change: &ThreadChange) {
         ThreadChange::ItemsRemoved { ids } => view.items.retain(|item| !ids.contains(&item.id)),
         ThreadChange::TurnsRemoved { ids } => view.turns.retain(|turn| !ids.contains(&turn.id)),
         ThreadChange::Queue { queue } => view.queue.clone_from(queue),
+        ThreadChange::Unknown => {}
     }
 }

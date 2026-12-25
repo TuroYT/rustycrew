@@ -210,6 +210,7 @@ fn skill_entry(skill: &Skill, agent: Option<&AgentInfo>, first: bool) -> Entry {
         SkillSource::Personal => (Icon::UserRound, "Personal"),
         SkillSource::System => (Icon::Settings, "System"),
         SkillSource::Provider => (Icon::Package, "Provider"),
+        SkillSource::Unknown => (Icon::Package, "Other"),
     };
     // Claude Code runs a skill as a command, which has to come first.
     let as_command = first && agent.is_some_and(|agent| agent.driver == Driver::Claude);

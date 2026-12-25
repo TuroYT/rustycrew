@@ -20,6 +20,8 @@ pub enum ErrorCode {
     Conflict,
     /// An external program (agent, git, gh) failed.
     External,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     Internal,
 }
 
@@ -79,6 +81,9 @@ pub enum ServerFrame {
     },
     /// The client fell too far behind and missed frames. Subscribe again to everything.
     Lagged,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -92,6 +97,9 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
     pub protocol: u32,
+    /// The oldest client this server still works with. See [`crate::version`].
+    #[serde(default)]
+    pub oldest_client: u32,
     pub server_name: String,
     pub server_version: String,
     /// Changes when the server restarts.
@@ -141,6 +149,9 @@ pub enum ShellChange {
     TerminalRemoved {
         id: TerminalId,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// Sent to clients subscribed to a thread.
@@ -174,6 +185,9 @@ pub enum ThreadChange {
     Queue {
         queue: Vec<QueuedMessage>,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,4 +221,7 @@ pub enum TerminalEvent {
     Exited {
         code: i32,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }

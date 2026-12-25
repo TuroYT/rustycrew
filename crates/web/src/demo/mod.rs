@@ -415,10 +415,12 @@ impl Demo {
             Call::ScheduleRunNow(call) => self.run_schedule(now, &call.id),
 
             Call::SettingsSave(call) => {
+                let settings = self.app.shell.settings.get_untracked();
+                let settings = call.changes.apply(&settings)?;
                 self.shell(ShellChange::Settings {
-                    settings: call.settings.clone(),
+                    settings: settings.clone(),
                 });
-                ok(call.settings)
+                ok(settings)
             }
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
             Call::UsageGet(call) => ok(data::usage(now, call.utc_offset_minutes, call.bucket)),
@@ -610,6 +612,7 @@ impl Demo {
                 };
                 self.create(now, call, None).id
             }
+            ScheduleTarget::Unknown => return Err(conflict("The demo cannot run this task.")),
         };
         self.edit_schedules(|list| {
             if let Some(known) = list.iter_mut().find(|known| known.id == *id) {

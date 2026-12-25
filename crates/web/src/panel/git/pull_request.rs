@@ -26,6 +26,7 @@ fn state_name(state: PrState) -> &'static str {
         PrState::Open => "Open",
         PrState::Merged => "Merged",
         PrState::Closed => "Closed",
+        PrState::Unknown => "Unknown state",
     }
 }
 
