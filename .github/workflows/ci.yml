@@ -37,6 +37,26 @@ jobs:
           git config --global init.defaultBranch main
       - run: cargo test --workspace --no-fail-fast
 
+  portable:
+    name: Tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - run: cargo test --no-fail-fast
+
   web:
     name: Web client
     runs-on: ubuntu-latest
