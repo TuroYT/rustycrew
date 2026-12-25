@@ -1,0 +1,150 @@
+//! The pages shown while there is no server to show: starting, and could not start.
+
+use rustycrew_proto::PRODUCT;
+use std::{borrow::Cow, path::Path};
+use wry::http::{Response, header};
+
+pub const SCHEME: &str = "rustycrew";
+/// WebView2 has no schemes of its own, and maps them to a host name.
+#[cfg(windows)]
+macro_rules! origin {
+    () => {
+        "http://rustycrew.localhost"
+    };
+}
+#[cfg(not(windows))]
+macro_rules! origin {
+    () => {
+        "rustycrew://localhost"
+    };
+}
+pub const STARTING: &str = concat!(origin!(), "/starting");
+pub const FAILED: &str = concat!(origin!(), "/failed");
+
+pub fn is_ours(url: &str) -> bool {
+    crate::links::within(url, origin!()).is_some()
+}
+
+/// What went wrong, for the page at [`FAILED`].
+#[derive(Clone, Debug, Default)]
+pub struct Failure {
+    pub reason: String,
+}
+
+pub fn serve(path: &str, failure: &Failure, logs: &Path) -> Response<Cow<'static, [u8]>> {
+    let page = match path {
+        "/failed" => failed(&failure.reason, logs),
+        _ => starting(),
+    };
+    let mut response = Response::new(Cow::Owned(page.into_bytes()));
+    let headers = response.headers_mut();
+    let fixed = [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        (header::CACHE_CONTROL, "no-store"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'",
+        ),
+    ];
+    for (name, value) in fixed {
+        headers.insert(name, header::HeaderValue::from_static(value));
+    }
+    response
+}
+
+fn starting() -> String {
+    page(
+        &format!("Starting {PRODUCT}"),
+        &format!(r#"<p class="late muted" role="status">Starting {PRODUCT}...</p>"#),
+    )
+}
+
+fn failed(reason: &str, logs: &Path) -> String {
+    let title = format!("{PRODUCT} could not start");
+    let version = env!("CARGO_PKG_VERSION");
+    let (reason, logs) = (escape(reason), escape(&logs.display().to_string()));
+    let body = format!(
+        r#"<main>
+<h1>{title}</h1>
+<p>Its server stopped or did not start. Your projects and threads are safe on this computer.</p>
+<pre id="reason" tabindex="0" aria-label="Reason">{reason}</pre>
+<div class="actions">
+<button class="primary" data-send="retry" autofocus>Try again</button>
+<button data-copy>Copy details</button>
+<button data-send="open_logs">Open logs</button>
+<button data-send="close">Quit</button>
+</div>
+<p class="muted">Version {version}. Logs: {logs}</p>
+</main>
+<script>
+for (const button of document.querySelectorAll("[data-send]"))
+  button.onclick = () => window.ipc.postMessage(JSON.stringify({{ type: button.dataset.send }}));
+const copy = document.querySelector("[data-copy]");
+copy.onclick = async () => {{
+  const text = "{title} {version}\n" + document.getElementById("reason").textContent;
+  try {{
+    await navigator.clipboard.writeText(text);
+    copy.textContent = "Copied";
+  }} catch {{
+    getSelection().selectAllChildren(document.getElementById("reason"));
+    copy.textContent = document.execCommand("copy") ? "Copied" : "Could not copy";
+  }}
+  setTimeout(() => (copy.textContent = "Copy details"), 1500);
+}};
+</script>"#
+    );
+    page(&title, &body)
+}
+
+fn page(title: &str, body: &str) -> String {
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{title}</title>
+<style>{STYLE}</style>
+</head>
+<body>{body}</body>
+</html>"#
+    )
+}
+
+const STYLE: &str = include_str!("local.css");
+
+fn escape(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => safe.push_str("&amp;"),
+            '<' => safe.push_str("&lt;"),
+            '>' => safe.push_str("&gt;"),
+            '"' => safe.push_str("&quot;"),
+            c => safe.push(c),
+        }
+    }
+    safe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_is_text_and_never_markup() {
+        let failure = Failure {
+            reason: "cannot open <script>\"é\" & co".into(),
+        };
+        let response = serve("/failed", &failure, Path::new("/logs/<b>"));
+        let page = String::from_utf8(response.into_body().into_owned()).unwrap();
+        assert!(page.contains("cannot open &lt;script&gt;&quot;é&quot; &amp; co"));
+        assert!(page.contains("/logs/&lt;b&gt;"));
+    }
+
+    #[test]
+    fn our_pages_are_told_from_others() {
+        assert!(is_ours(STARTING) && is_ours(FAILED));
+        assert!(!is_ours("rustycrew://localhost.example/"));
+        assert!(!is_ours("http://127.0.0.1:4577/"));
+    }
+}

@@ -1,0 +1,445 @@
+//! The window and its life, from the first page to the end of the server.
+
+#[cfg(target_os = "linux")]
+use crate::drop::{self, Drag, Dropped};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::menu::{Command, MenuBar};
+use crate::{
+    backend::{Backend, News},
+    folder::Folder,
+    instance::Instance,
+    leave::{self, Losses},
+    links,
+    message::Message,
+    view::View,
+    window::{MIN_SIZE, Remembered, Screen},
+};
+use anyhow::Context;
+use rustycrew_proto::PRODUCT;
+use std::{process::ExitCode, time::Duration};
+use tao::{
+    dpi::{LogicalPosition, LogicalSize},
+    event::{Event as Happened, StartCause, WindowEvent},
+    event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
+    window::{Fullscreen, Icon, Window, WindowBuilder},
+};
+use tokio::runtime::Runtime;
+
+/// How long a page may take to say whether it has unsaved changes.
+const PAGE_ANSWER: Duration = Duration::from_secs(1);
+
+/// What reaches the main thread from everywhere else.
+pub enum Event {
+    Server(News),
+    Page(Message),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Menu(Command),
+    /// Another start of the program, with what lets this one take the focus.
+    Raise(Option<String>),
+    Downloaded {
+        name: Option<String>,
+        done: bool,
+    },
+    #[cfg(target_os = "linux")]
+    PageStopped,
+    #[cfg(target_os = "linux")]
+    Dragged(Drag),
+    /// The files of a drop, read.
+    #[cfg(target_os = "linux")]
+    Dropped(Vec<std::io::Result<Dropped>>),
+    /// The page told whether it has unsaved changes, or had no more time to. Answers of an
+    /// earlier `round` are too late.
+    Checked {
+        round: u32,
+        unsaved: bool,
+    },
+    Counted(Losses),
+    Answered(bool),
+    /// The system asks this program to end.
+    Terminated,
+    /// Our server is gone.
+    Ended,
+}
+
+struct Desktop {
+    folder: Folder,
+    instance: Instance,
+    remembered: Remembered,
+    view: View,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    menu: MenuBar,
+    window: Window,
+    backend: Backend,
+    proxy: EventLoopProxy<Event>,
+    runtime: Runtime,
+    leaving: Leaving,
+    /// Counts the times the user asked to quit.
+    round: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    No,
+    /// Looking for what would be lost, or asking about it.
+    Asking,
+    /// Waiting for the server to end.
+    Ending,
+}
+
+pub fn run(folder: Folder, instance: Instance) -> anyhow::Result<ExitCode> {
+    #[cfg(target_os = "linux")]
+    {
+        // The desktop finds the icon of the window and of its notifications through the first.
+        gtk::glib::set_prgname(Some(crate::APP_ID));
+        gtk::glib::set_application_name(PRODUCT);
+        // Else the next line panics.
+        gtk::init().context("cannot open a window, is there a screen?")?;
+    }
+    let events: EventLoop<Event> = EventLoopBuilder::with_user_event().build();
+    let mut desktop = Desktop::new(folder, instance, &events)?;
+    events.run(move |event, _, control| {
+        *control = ControlFlow::Wait;
+        match event {
+            Happened::NewEvents(StartCause::Init) => desktop.backend.open(),
+            Happened::WindowEvent { event, .. } => desktop.on_window(&event),
+            Happened::UserEvent(Event::Ended) => *control = ControlFlow::Exit,
+            Happened::UserEvent(Event::Terminated) if desktop.leaving == Leaving::Ending => {
+                tracing::warn!("ended before the server did");
+                *control = ControlFlow::Exit;
+            }
+            Happened::UserEvent(event) => desktop.on_event(event),
+            #[cfg(target_os = "macos")]
+            Happened::Reopen { .. } => desktop.raise(None),
+            _ => {}
+        }
+    })
+}
+
+impl Desktop {
+    fn new(folder: Folder, instance: Instance, events: &EventLoop<Event>) -> anyhow::Result<Self> {
+        let runtime = Runtime::new().context("cannot start threads")?;
+        let proxy = events.create_proxy();
+        let remembered = Remembered::read(&folder);
+        let window = open_window(events, &remembered)?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let menu = MenuBar::new(&window, sender(&proxy, Event::Menu));
+        let view = View::new(&window, &folder, &remembered, &proxy)?;
+        let backend = Backend::new(
+            folder.clone(),
+            runtime.handle().clone(),
+            sender(&proxy, Event::Server),
+        );
+        if let Err(error) = instance.listen(sender(&proxy, Event::Raise)) {
+            tracing::warn!("a second start will not find this window: {error:#}");
+        }
+        runtime.spawn(watch_signals(proxy.clone()));
+        Ok(Self {
+            folder,
+            instance,
+            remembered,
+            view,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            menu,
+            window,
+            backend,
+            proxy,
+            runtime,
+            leaving: Leaving::No,
+            round: 0,
+        })
+    }
+
+    fn on_window(&mut self, event: &WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => self.ask_to_leave(),
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                self.remembered.follow(&self.window);
+            }
+            // Often enough to survive a crash, and rare enough not to matter.
+            WindowEvent::Focused(false) => self.remembered.write(&self.folder),
+            _ => {}
+        }
+    }
+
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Server(news) => self.on_server(news),
+            Event::Page(message) => self.on_message(message),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Event::Menu(command) => self.on_command(command),
+            Event::Raise(activation) => self.raise(activation),
+            Event::Downloaded { name, done } => self.on_download(name, done),
+            #[cfg(target_os = "linux")]
+            Event::PageStopped => self.backend.open(),
+            #[cfg(target_os = "linux")]
+            Event::Dragged(drag) => self.on_drag(drag),
+            #[cfg(target_os = "linux")]
+            Event::Dropped(files) => self.on_dropped(&files),
+            Event::Checked { round, unsaved } => self.on_checked(round, unsaved),
+            Event::Counted(losses) => {
+                leave::confirm(&self.window, losses, sender(&self.proxy, Event::Answered));
+            }
+            Event::Answered(true) | Event::Terminated => self.end(),
+            Event::Answered(false) => self.leaving = Leaving::No,
+            // Ends the event loop, which only its closure can do.
+            Event::Ended => {}
+        }
+    }
+
+    fn on_server(&mut self, news: News) {
+        if self.leaving == Leaving::Ending {
+            return;
+        }
+        let failed = match news {
+            News::Ready(site) => self
+                .view
+                .show(&site)
+                .err()
+                .map(|error| format!("{error:#}")),
+            News::Failed(reason) => Some(reason),
+        };
+        if let Some(reason) = failed {
+            self.view.fail(reason);
+        }
+        self.view.focus();
+    }
+
+    fn on_message(&mut self, message: Message) {
+        match message {
+            Message::Look { choice, background } => {
+                self.remembered.look(choice, &background);
+                self.window.set_theme(self.remembered.theme());
+            }
+            Message::Zoom { to } => {
+                let factor = self.remembered.zoom(to);
+                self.view.zoom(factor);
+            }
+            Message::Reload => self.backend.open(),
+            Message::Retry => {
+                self.view.start();
+                self.backend.open();
+            }
+            Message::Fullscreen => self.toggle_fullscreen(),
+            Message::Menu => {
+                #[cfg(target_os = "linux")]
+                self.menu.toggle(&self.window);
+            }
+            Message::Raise => self.raise(None),
+            Message::Close => self.ask_to_leave(),
+            Message::OpenLogs => self.open_logs(),
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn on_command(&mut self, command: Command) {
+        #[cfg(target_os = "linux")]
+        self.menu.hide(&self.window);
+        match command {
+            Command::Settings => self.view.open_settings(),
+            Command::Close => self.ask_to_leave(),
+            Command::Reload => self.backend.open(),
+            #[cfg(debug_assertions)]
+            Command::Inspect => self.view.inspect(),
+            Command::Zoom(to) => self.on_message(Message::Zoom { to }),
+            Command::Fullscreen => self.toggle_fullscreen(),
+            Command::Minimize => self.window.set_minimized(true),
+            Command::OpenLogs => self.open_logs(),
+        }
+    }
+
+    fn toggle_fullscreen(&self) {
+        let next = match self.window.fullscreen() {
+            Some(_) => None,
+            None => Some(Fullscreen::Borderless(None)),
+        };
+        self.window.set_fullscreen(next);
+    }
+
+    fn open_logs(&self) {
+        links::open(&self.folder.logs().display().to_string());
+    }
+
+    fn on_download(&self, name: Option<String>, done: bool) {
+        let name = name.unwrap_or_else(|| "The file".into());
+        if done {
+            self.view.notify("Download finished", &name);
+        } else {
+            self.view
+                .notify("Download failed", &format!("{name} was not saved."));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn on_drag(&self, drag: Drag) {
+        match drag {
+            Drag::Over => self.view.drag("dragover", None),
+            Drag::Left => self.view.drag("dragleave", None),
+            Drag::Dropped(paths) => {
+                self.view.drag("dragleave", None);
+                let proxy = self.proxy.clone();
+                self.runtime.spawn_blocking(move || {
+                    let _ = proxy.send_event(Event::Dropped(drop::read(&paths)));
+                });
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn on_dropped(&self, files: &[std::io::Result<Dropped>]) {
+        for file in files {
+            match file {
+                Ok(file) => self.view.drag("drop", Some(file)),
+                Err(error) => self.view.notify("Not attached", &error.to_string()),
+            }
+        }
+    }
+
+    /// `activation` comes from the desktop. Without it, some only show that the window asks
+    /// for attention.
+    fn raise(&self, activation: Option<String>) {
+        if self.leaving == Leaving::Ending {
+            return;
+        }
+        self.window.set_minimized(false);
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::GtkWindowExt;
+            use tao::platform::unix::WindowExtUnix;
+            if let Some(activation) = activation {
+                self.window.gtk_window().set_startup_id(&activation);
+            }
+            self.window.gtk_window().present();
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            // Only Linux desktops have it.
+            std::mem::drop(activation);
+            self.window.set_focus();
+        }
+        self.view.focus();
+    }
+
+    /// Quits at once unless something would be lost.
+    fn ask_to_leave(&mut self) {
+        if self.leaving != Leaving::No {
+            return;
+        }
+        self.leaving = Leaving::Asking;
+        self.round += 1;
+        let round = self.round;
+        let answer = sender(&self.proxy, move |unsaved| Event::Checked {
+            round,
+            unsaved,
+        });
+        self.view.check_unsaved(answer.clone());
+        self.runtime.spawn(async move {
+            tokio::time::sleep(PAGE_ANSWER).await;
+            answer(false);
+        });
+    }
+
+    fn on_checked(&mut self, round: u32, unsaved: bool) {
+        if self.leaving != Leaving::Asking || round != self.round {
+            return;
+        }
+        // The other answer to this round is not needed any more.
+        self.round += 1;
+        let (backend, proxy) = (self.backend.clone(), self.proxy.clone());
+        self.runtime.spawn(async move {
+            let working = backend.working().await;
+            let _ = proxy.send_event(Event::Counted(Losses { working, unsaved }));
+        });
+    }
+
+    /// Closes the window now, and the program once the agents and the server have ended.
+    fn end(&mut self) {
+        self.leaving = Leaving::Ending;
+        self.remembered.write(&self.folder);
+        self.instance.close_door();
+        self.window.set_visible(false);
+        let (backend, proxy) = (self.backend.clone(), self.proxy.clone());
+        self.runtime.spawn(async move {
+            backend.close().await;
+            let _ = proxy.send_event(Event::Ended);
+        });
+    }
+}
+
+/// Turns what another thread has to say into an event of the main one.
+fn sender<T>(
+    proxy: &EventLoopProxy<Event>,
+    event: impl Fn(T) -> Event + Clone + Send + Sync + 'static,
+) -> impl Fn(T) + Clone + Send + Sync + 'static {
+    let proxy = proxy.clone();
+    move |value| {
+        // Fails only once the program ends.
+        let _ = proxy.send_event(event(value));
+    }
+}
+
+fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Result<Window> {
+    let screens: Vec<Screen> = events
+        .available_monitors()
+        .map(|monitor| {
+            let scale = monitor.scale_factor();
+            let position: LogicalPosition<f64> = monitor.position().to_logical(scale);
+            let size: LogicalSize<f64> = monitor.size().to_logical(scale);
+            Screen {
+                position: (position.x, position.y),
+                size: (size.width, size.height),
+            }
+        })
+        .collect();
+    let mut builder = WindowBuilder::new()
+        .with_title(PRODUCT)
+        .with_inner_size(LogicalSize::new(remembered.size.0, remembered.size.1))
+        .with_min_inner_size(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1))
+        .with_maximized(remembered.maximized)
+        .with_theme(remembered.theme())
+        .with_window_icon(icon());
+    if let Some((x, y)) = remembered.place(&screens) {
+        builder = builder.with_position(LogicalPosition::new(x, y));
+    }
+    if let Some((red, green, blue)) = remembered.background {
+        builder = builder.with_background_color((red, green, blue, u8::MAX));
+    }
+    builder.build(events).context("cannot open a window")
+}
+
+/// For desktops that do not take it from the `.desktop` file.
+fn icon() -> Option<Icon> {
+    let picture = image::load_from_memory(include_bytes!("../icons/rustycrew.png"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = picture.dimensions();
+    Icon::from_rgba(picture.into_raw(), width, height).ok()
+}
+
+/// Ctrl+C in a terminal, `kill`, or the end of the session.
+async fn watch_signals(proxy: EventLoopProxy<Event>) {
+    loop {
+        if !signal().await || proxy.send_event(Event::Terminated).is_err() {
+            return;
+        }
+    }
+}
+
+/// False when this program cannot know.
+#[cfg(unix)]
+async fn signal() -> bool {
+    use tokio::signal::unix::{SignalKind, signal};
+    let kinds = [SignalKind::terminate(), SignalKind::hangup()].map(signal);
+    let [Ok(mut terminate), Ok(mut hangup)] = kinds else {
+        return false;
+    };
+    tokio::select! {
+        _ = terminate.recv() => true,
+        _ = hangup.recv() => true,
+        interrupted = tokio::signal::ctrl_c() => interrupted.is_ok(),
+    }
+}
+
+#[cfg(not(unix))]
+async fn signal() -> bool {
+    tokio::signal::ctrl_c().await.is_ok()
+}
