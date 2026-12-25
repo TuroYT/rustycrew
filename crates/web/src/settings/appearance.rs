@@ -27,13 +27,10 @@ pub fn Appearance() -> impl IntoView {
                 entry=&index::CONTRAST binding=Pref::new(|p| p.contrast, |p, v| p.contrast = v)
                 min=50 max=200 step=5 unit="%"
             />
-            // The Android app draws without glass.
-            {crate::phone::get().is_none().then(|| view! {
-                <SliderRow
-                    entry=&index::GLASS binding=Pref::new(|p| p.glass, |p, v| p.glass = v)
-                    min=40 max=100 step=5 unit="%"
-                />
-            })}
+            <SliderRow
+                entry=&index::GLASS binding=Pref::new(|p| p.glass, |p, v| p.glass = v)
+                min=40 max=100 step=5 unit="%"
+            />
             <SwitchRow entry=&index::SHARED_PANEL binding=Pref::new(|p| p.shared_panel_width, |p, v| p.shared_panel_width = v)/>
             <ChoiceRow
                 entry=&index::CHAT_WIDTH binding=Pref::new(|p| p.chat_width, |p, v| p.chat_width = v)

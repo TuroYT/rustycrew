@@ -322,16 +322,6 @@
   backdrop-filter: blur(4px);
   animation: fade-in 200ms;
 }
-/* In the Android app. Around a blur the web view showed parts of the page twice, at least on
-   the emulator, so nothing there is see-through. */
-:root[data-app] {
-  --glass-opacity: 100% !important;
-}
-:root[data-app] *,
-:root[data-app] ::backdrop {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
 .panel-tabs {
   flex: none;
   display: flex;

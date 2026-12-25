@@ -327,7 +327,6 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
 - Widths that matter are 980, 767 and 639px.
 - What touches an edge of the screen adds `--safe-top`, `-right`, `-bottom` or `-left`: the notch, the
   bars and the buttons of a phone.
-- `:root[data-app]` is the Android app. Nothing is see-through there.
 - Paths, commands and branches get `.mono` or `<code>`. Text written by people or agents
   gets `dir="auto"`. `.truncate`, `.tabular`, `.unseen` are in `base.css`.
 - Inline `style` attributes pass the server's content policy. Inline scripts pass only

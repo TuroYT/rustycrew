@@ -98,8 +98,6 @@ Direct routes exist only if the server listens beyond 127.0.0.1.
 - **Keyboard and safe areas:** edge to edge. The shell passes the insets of the bars and the
   keyboard as CSS variables, `--safe-top` and the like. The composer stays above the keyboard and
   the list keeps its place.
-- **No glass:** in the emulator, parts of the page appeared twice around a `backdrop-filter`. The app
-  draws opaque surfaces instead, and hides the setting.
 - **Terminal:** a row with Esc, Tab, Ctrl, arrows and paste. Suggestions are off while it has focus.
 - **Rotation, split screen, process death:** the current address and drafts are restored.
 
@@ -248,8 +246,10 @@ The order over both documents is in CONNECT.md.
 Verified on the Android 16 and 17 emulators: a pairing signed by the Keystore, the question about the
 local network, connection, revocation, forgetting, and Android's certificate store with a good and a
 self-signed certificate. On Android 16 only, with the web client: pairing by link, a thread, a file sent
-and saved, the switcher between two machines, back at each level, the keyboard, rotation, font at 200 %,
+and saved, the camera's screen, the switcher between two machines, back at each level, the keyboard, rotation, font at 200 %,
 dark theme, a server restart, airplane mode, 75 s of sleep, the page's process and the app's killed.
+An emulator that draws without a graphics card shows parts of the page twice. This is its own fault: it
+stops with `--disable-gpu-rasterization` in `/data/local/tmp/webview-command-line`.
 Not verified: a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
 a real Tailscale network, the battery cost, the wake-up by incoming packets in Doze and the binary
 bridge under load.

@@ -150,9 +150,6 @@ pub fn start() -> Option<Native> {
         screen: RwSignal::new(None),
     };
     PHONE.set(Some(phone));
-    if let Some(root) = document().document_element() {
-        let _ = root.set_attribute("data-app", "");
-    }
     let closes = Memo::new(move |_| phone.closes());
     Effect::new(move || {
         let closes = closes.get();
