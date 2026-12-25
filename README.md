@@ -14,9 +14,9 @@
 </p>
 
 <p align="center">
-  <a href="https://turoyt.github.io/rustycrew/">Site</a> ·
-  <a href="https://turoyt.github.io/rustycrew/demo/">Live demo</a> ·
-  <a href="docs/guide/">Guide</a> ·
+  <a href="https://turoyt.github.io/rustycrew/">Site</a> |
+  <a href="https://turoyt.github.io/rustycrew/demo/">Live demo</a> |
+  <a href="docs/guide/">Guide</a> |
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -78,7 +78,14 @@ To keep the server running in the background, `rustycrew service install` sets u
 user service on Linux, a launchd agent on macOS or a scheduled task on Windows, none of which
 needs an administrator (`--dry-run` shows what it would do). The desktop window, built after
 the web client with `cargo run --release -p rustycrew-desktop`, needs the development files of
-GTK 3, WebKitGTK 4.1 and D-Bus on Linux. The other options are in the [guide](docs/guide/).
+GTK 3, WebKitGTK 4.1 and D-Bus on Linux (macOS needs nothing more):
+
+- Debian and Ubuntu: `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev`
+- Fedora: `sudo dnf install gtk3-devel webkit2gtk4.1-devel dbus-devel`
+- Arch: `sudo pacman -S --needed gtk3 webkit2gtk-4.1 dbus`
+
+On Linux, `rustycrew-desktop --add-to-menu` adds it to your applications menu. The other options
+are in the [guide](docs/guide/).
 
 The project is set up to publish archives for Linux and macOS, with checksums and build
 attestations, when a version is tagged. Until the first release exists, `scripts/install.sh`

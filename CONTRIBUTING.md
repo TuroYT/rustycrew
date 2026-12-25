@@ -10,7 +10,7 @@ output of `rustycrew doctor`.
 - Git and a stable Rust toolchain. `rustup` reads `rust-toolchain.toml` and installs the
   components and the WebAssembly target.
 - [Trunk](https://trunkrs.dev) for the web client.
-- The packages of the [desktop app](README.md#desktop-app), if you change `crates/desktop`.
+- The packages of the [desktop app](README.md#build-and-run), if you change `crates/desktop`.
 - On Linux for x86_64, `lld`: `.cargo/config.toml` links with it.
 - ShellCheck, if you change `scripts/`.
 - [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and
