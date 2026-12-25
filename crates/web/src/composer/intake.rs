@@ -6,6 +6,7 @@ use super::gate::group_digits;
 use super::text;
 use super::upload::{self, Rules};
 use crate::app::use_app;
+use crate::net::Net;
 use leptos::prelude::*;
 use rustycrew_proto::{AgentInfo, MAX_MESSAGE_CHARS};
 use wasm_bindgen::JsCast;
@@ -33,6 +34,7 @@ fn paste_keys(mac: bool) -> &'static str {
 
 #[derive(Clone, Copy)]
 pub struct Intake {
+    net: Net,
     draft: StoredValue<Draft, LocalStorage>,
     field: Field,
     agent: Memo<Option<AgentInfo>>,
@@ -56,6 +58,7 @@ impl Intake {
     ) -> Self {
         let app = use_app();
         let this = Self {
+            net: app.net,
             draft,
             field,
             agent,
@@ -95,7 +98,7 @@ impl Intake {
         });
         let refused = self
             .draft
-            .with_value(|draft| upload::add(draft, picked, &rules));
+            .with_value(|draft| upload::add(self.net, draft, picked, &rules));
         self.notes
             .set(refused.iter().map(ToString::to_string).collect());
     }

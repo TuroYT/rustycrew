@@ -8,11 +8,11 @@ use super::markdown::Linked;
 use super::turn::ask_revert;
 use crate::clock::Timestamp;
 use crate::composer::files::format_size;
-use crate::net::http::attachment_url;
+use crate::net::content::save;
 use crate::panel::FileIcon;
 use crate::state::thread::Row;
 use crate::ui::float::on_resize;
-use crate::ui::{Button, Glyph, Icon, Kind, Size};
+use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::{
@@ -61,7 +61,7 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
         let pictures: Vec<Picture> = images
             .into_iter()
             .map(|file| Picture {
-                url: attachment_url(&file.id),
+                url: chat.app.net.picture(&file.id),
                 name: file.name,
             })
             .collect();
@@ -367,21 +367,7 @@ fn Files(files: Vec<Attachment>) -> impl IntoView {
             files
                 .iter()
                 .take(count)
-                .map(|file| {
-                    let about = format!("{} · {}", extension(&file.name), format_size(file.size));
-                    view! {
-                        <li>
-                            <a class="file-card" href=attachment_url(&file.id) download=file.name.clone()>
-                                <span class="file-card-icon"><FileIcon path=&file.name/></span>
-                                <span class="file-card-text">
-                                    <span class="truncate">{file.name.clone()}</span>
-                                    <small>{about}</small>
-                                </span>
-                                <Glyph icon=Icon::Download/>
-                            </a>
-                        </li>
-                    }
-                })
+                .map(|file| view! { <li><FileCard file=file.clone()/></li> })
                 .collect_view()
         })
     };
@@ -392,6 +378,33 @@ fn Files(files: Vec<Attachment>) -> impl IntoView {
                 {format!("Show {hidden} more")}
             </Button>
         </Show>
+    }
+}
+
+/// A file that is saved when it is pressed.
+#[component]
+fn FileCard(file: Attachment) -> impl IntoView {
+    let app = Chat::expect().app;
+    let busy = RwSignal::new(false);
+    let name = file.name.clone();
+    let about = format!("{} · {}", extension(&name), format_size(file.size));
+    view! {
+        <button
+            type="button" class="file-card" aria-label=format!("Download {name}, {about}")
+            aria-busy=move || busy.get().to_string()
+            on:click=move |_| save(app, file.clone(), busy)
+        >
+            <span class="file-card-icon"><FileIcon path=&name/></span>
+            <span class="file-card-text">
+                <span class="truncate">{name.clone()}</span>
+                <small>{about.clone()}</small>
+            </span>
+            {move || if busy.get() {
+                view! { <Spinner label="Downloading"/> }.into_any()
+            } else {
+                view! { <Glyph icon=Icon::Download/> }.into_any()
+            }}
+        </button>
     }
 }
 

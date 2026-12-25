@@ -121,7 +121,13 @@ spawn_local(async move {
 - Read-only devices are refused every call whose `FULL_ACCESS` is true. Hide those
   controls with `app.shell.full_access()`.
 
-Files go through `net::http::upload`, which returns an `Attachment` for `MessageInput`.
+Everything goes through a `Link` (`net/link.rs`): `Direct` is the machine that serves the page.
+Never write an address of the server in a view, since other links have none:
+
+- `app.net.picture(&id)` is the `src` of an attached picture, a signal that is `None` while it loads.
+- `net::content::save(app, file, busy)` downloads any other file. No file of a machine opens as a page.
+- `app.net.link().upload(name, &file, sent)` returns an `Attachment` for `MessageInput`.
+- Dropping one of these tasks stops it. `Running` keeps one going for as long as something needs it.
 
 ## Read state
 

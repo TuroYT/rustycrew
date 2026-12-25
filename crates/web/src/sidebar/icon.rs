@@ -1,11 +1,17 @@
 //! The picture of a project: the icon found in its folder, else its initials.
 
 use crate::app::use_app;
+use crate::clock::now;
+use crate::net::Net;
+use crate::net::content::icon_address;
+use crate::net::link::Content;
 use crate::ui::{Glyph, Icon};
 use leptos::prelude::*;
-use rustycrew_proto::ProjectId;
-use std::cell::RefCell;
+use leptos::task::spawn_local;
+use rustycrew_proto::{ErrorCode, Millis, ProjectId};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Colours of the initials, on a light and on a dark background.
 const COLOURS: [(&str, &str); 18] = [
@@ -68,27 +74,46 @@ fn initials(name: &str) -> String {
     [upper(first), upper(second)].iter().collect()
 }
 
-/// Whether the server has a picture for a project.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Found {
-    /// Asked, no answer yet.
-    Unknown,
-    Yes,
-    No,
+/// How long an answer about an icon holds.
+const FRESH_MS: Millis = 5 * 60 * 1000;
+
+/// The icon of a project, for every place that shows it.
+#[derive(Clone, Default)]
+struct Found {
+    /// Its address. `None` when there is none, or before the first answer.
+    address: ArcRwSignal<Option<String>>,
+    /// When the server was asked. `None` when it could not answer.
+    asked_at: Rc<Cell<Option<Millis>>>,
 }
 
-/// One answer for every place that shows the project.
-fn found(id: &ProjectId) -> ArcRwSignal<Found> {
+/// Whether to ask the server, now for the first time or again.
+fn is_due(asked_at: Option<Millis>, now: Millis) -> bool {
+    asked_at.is_none_or(|at| now - at >= FRESH_MS)
+}
+
+fn found(net: Net, id: &ProjectId) -> ArcRwSignal<Option<String>> {
     thread_local! {
-        static FOUND: RefCell<HashMap<ProjectId, ArcRwSignal<Found>>> = RefCell::default();
+        static FOUND: RefCell<HashMap<ProjectId, Found>> = RefCell::default();
     }
-    FOUND.with(|all| {
-        let mut all = all.borrow_mut();
-        let known = all.entry(id.clone());
-        known
-            .or_insert_with(|| ArcRwSignal::new(Found::Unknown))
-            .clone()
-    })
+    let known = FOUND.with(|all| all.borrow_mut().entry(id.clone()).or_default().clone());
+    let now = now();
+    if is_due(known.asked_at.get(), now) {
+        known.asked_at.set(Some(now));
+        spawn_local(ask(net, id.clone(), known.clone()));
+    }
+    known.address
+}
+
+async fn ask(net: Net, id: ProjectId, known: Found) {
+    let address = match net.link().fetch(&Content::ProjectIcon(id)).await {
+        Ok(blob) => icon_address(&blob).await,
+        Err(error) if error.code == ErrorCode::NotFound => None,
+        // What was shown stays, and the next place that shows it asks again.
+        Err(_) => return known.asked_at.set(None),
+    };
+    if known.address.with_untracked(|shown| *shown != address) {
+        known.address.set(address);
+    }
 }
 
 /// 16 pixels, unless `--project-icon` says otherwise. The name next to it says the rest.
@@ -101,8 +126,7 @@ pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
         }
         .into_any();
     }
-    let source = format!("/api/projects/{}/icon", crate::router::encode(id.as_str()));
-    let found = RwSignal::from(found(&id));
+    let address = RwSignal::from(found(app.net, &id));
     let name = Memo::new(move |_| app.shell.project(&id).map(|p| p.name).unwrap_or_default());
     let monogram = move || {
         let (light, dark) = name.with(|name| colour(name));
@@ -118,21 +142,15 @@ pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
             </svg>
         }
     };
-    let picture = move |hidden: bool| {
-        view! {
-            <img
-                src=source.clone() alt="" hidden=hidden
-                on:load=move |_| found.set(Found::Yes)
-                on:error=move |_| found.set(Found::No)
-            />
-        }
-    };
     view! {
         <span class="project-icon" aria-hidden="true">
-            {move || match found.get() {
-                Found::Yes => picture(false).into_any(),
-                Found::No => monogram().into_any(),
-                Found::Unknown => view! { {monogram()} {picture(true)} }.into_any(),
+            {move || match address.get() {
+                // One the browser cannot draw is no icon.
+                Some(source) => view! {
+                    <img src=source alt="" on:error=move |_| address.set(None)/>
+                }
+                .into_any(),
+                None => monogram().into_any(),
             }}
         </span>
     }
@@ -162,6 +180,13 @@ mod tests {
         ] {
             assert_eq!(initials(name), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn icons_are_asked_for_again_after_a_while() {
+        assert!(is_due(None, 0));
+        assert!(!is_due(Some(10), 10 + FRESH_MS - 1));
+        assert!(is_due(Some(10), 10 + FRESH_MS));
     }
 
     #[test]

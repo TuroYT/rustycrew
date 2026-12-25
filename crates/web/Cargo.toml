@@ -41,5 +41,5 @@ features = [
     "NotificationPermission", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "ScrollBehavior",
     "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Selection", "Storage", "StorageEvent", "Text",
     "TextMetrics", "TouchEvent", "Url", "UrlSearchParams", "VisibilityState", "VisualViewport", "WebSocket", "WheelEvent",
-    "Window", "XmlHttpRequest", "XmlHttpRequestUpload", "ProgressEvent", "FilePropertyBag",
+    "Window", "XmlHttpRequest", "XmlHttpRequestUpload", "ProgressEvent", "FilePropertyBag", "Response",
 ]

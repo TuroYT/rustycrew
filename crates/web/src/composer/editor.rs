@@ -264,7 +264,7 @@ fn Body(
                 <ReviewChips comments=desk.comments on_remove=forget/>
                 <Attachments
                     files=desk.files
-                    on_retry=move |id: u64| desk.draft.with_value(|draft| upload::retry(draft, id))
+                    on_retry=move |id: u64| desk.draft.with_value(|draft| upload::retry(desk.app.net, draft, id))
                     on_remove=move |id: u64| desk.draft.with_value(|draft| upload::remove(draft, id))
                 />
             </Show>

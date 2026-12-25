@@ -1,11 +1,18 @@
-//! The connection to the server: one WebSocket, typed calls, reconnection.
+//! The connection to the server: typed calls and reconnection, over a [`Link`].
 //!
 //! ```ignore
 //! let project = app.net.call(ProjectAdd { path }).await?;
 //! ```
 
 mod backoff;
+pub mod content;
+mod direct;
 pub mod http;
+pub mod link;
+mod pictures;
+mod shelf;
+
+pub use direct::Direct;
 
 use crate::app::App;
 use crate::clock::{document_visible, now};
@@ -13,12 +20,14 @@ use crate::router::Route;
 use crate::state::put;
 use futures_channel::{mpsc, oneshot};
 use futures_util::future::{Either, select};
-use futures_util::{FutureExt, Stream, StreamExt};
-use gloo_net::websocket::{Message, futures::WebSocket};
+use futures_util::stream::LocalBoxStream;
+use futures_util::{FutureExt, StreamExt};
 use gloo_timers::future::TimeoutFuture;
-use http::SessionError;
+use http::unreadable;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use link::{Channel, Link, Outbox, Refusal};
+use pictures::Pictures;
 use rustycrew_proto::rpc::{Ping, Rpc};
 use rustycrew_proto::version::Offer;
 use rustycrew_proto::*;
@@ -60,12 +69,14 @@ type Waiter = Box<dyn FnOnce(Reply)>;
 enum Transport {
     #[default]
     None,
-    Socket(web_sys::WebSocket),
+    Open(Rc<dyn Outbox>),
     #[cfg(debug_assertions)]
     Demo(Rc<dyn Fn(rpc::Call, Waiter)>),
 }
 
 struct Inner {
+    link: Rc<dyn Link>,
+    pictures: RefCell<Pictures>,
     transport: RefCell<Transport>,
     pending: RefCell<HashMap<u64, Waiter>>,
     last_id: Cell<u64>,
@@ -94,13 +105,6 @@ fn dropped() -> RpcError {
     )
 }
 
-fn unreadable() -> RpcError {
-    RpcError::new(
-        ErrorCode::Internal,
-        "The server sent an answer this page does not understand. Reload the page.",
-    )
-}
-
 /// The call repeats something this page read but did not understand.
 fn too_old() -> RpcError {
     RpcError::new(
@@ -115,12 +119,14 @@ fn decode<R: Rpc>(reply: Reply) -> Result<R::Output, RpcError> {
 }
 
 impl Net {
-    pub fn new() -> (Self, mpsc::UnboundedReceiver<()>) {
+    pub fn new(link: impl Link + 'static) -> (Self, mpsc::UnboundedReceiver<()>) {
         let (wake, woken) = mpsc::unbounded();
         let net = Self {
             status: RwSignal::new(Connection::Connecting),
             access: StoredValue::new(Access::Full),
             inner: StoredValue::new_local(Rc::new(Inner {
+                link: Rc::new(link),
+                pictures: RefCell::new(pictures::none()),
                 transport: RefCell::default(),
                 pending: RefCell::default(),
                 last_id: Cell::new(0),
@@ -132,6 +138,11 @@ impl Net {
 
     fn inner(&self) -> Rc<Inner> {
         self.inner.get_value()
+    }
+
+    /// The way to the machine, for files.
+    pub fn link(&self) -> Rc<dyn Link> {
+        self.inner().link.clone()
     }
 
     /// Whether calls can be sent now. Not tracked; read [`Net::status`] in views.
@@ -181,8 +192,8 @@ impl Net {
 
     fn send(&self, call: rpc::Call, waiter: Waiter) {
         let inner = self.inner();
-        let socket = match &*inner.transport.borrow() {
-            Transport::Socket(socket) => socket.clone(),
+        let outbox = match &*inner.transport.borrow() {
+            Transport::Open(outbox) => outbox.clone(),
             Transport::None => return waiter(Err(not_connected())),
             #[cfg(debug_assertions)]
             Transport::Demo(answer) => return answer(call, waiter),
@@ -192,7 +203,7 @@ impl Net {
             return waiter(Err(too_old()));
         };
         inner.last_id.set(id);
-        if socket.send_with_str(&text).is_ok() {
+        if outbox.send(&text) {
             inner.pending.borrow_mut().insert(id, waiter);
         } else {
             waiter(Err(not_connected()));
@@ -210,11 +221,11 @@ impl Net {
         }
     }
 
-    /// Forgets the socket and fails every call still waiting.
+    /// Closes the connection and fails every call still waiting.
     fn hang_up(&self, next: Connection) {
         let inner = self.inner();
-        if let Transport::Socket(socket) = inner.transport.take() {
-            let _ = socket.close();
+        if let Transport::Open(outbox) = inner.transport.take() {
+            outbox.close();
         }
         put(&self.status, next);
         let pending = std::mem::take(&mut *inner.pending.borrow_mut());
@@ -230,14 +241,14 @@ impl Net {
 
     /// Pairs this browser, then connects.
     pub async fn pair(&self, code: &str) -> Result<(), RpcError> {
-        http::pair(code).await?;
+        self.link().pair(code).await?;
         self.wake();
         Ok(())
     }
 
     /// Forgets this browser's session. The pairing screen follows.
     pub async fn log_out(&self) -> Result<(), RpcError> {
-        http::logout().await?;
+        self.link().log_out().await?;
         self.hang_up(Connection::Unpaired);
         Ok(())
     }
@@ -306,28 +317,22 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
 
 async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
     let net = app.net;
-    match http::session().await {
-        Err(SessionError::Unpaired) => return End::Unpaired,
-        Err(SessionError::Unreachable) => return End::Lost { lived: 0 },
-        Ok(session) => {
-            if let Err(old) = Offer::CLIENT.accepts(session.offer()) {
-                return End::Incompatible(old);
-            }
-        }
-    }
-    let Some((socket, mut frames)) = open_socket() else {
-        return End::Lost { lived: 0 };
+    let Channel { outbox, mut frames } = match net.link().connect().await {
+        Ok(channel) => channel,
+        Err(Refusal::Unpaired) => return End::Unpaired,
+        Err(Refusal::Incompatible(old)) => return End::Incompatible(old),
+        Err(Refusal::Unreachable) => return End::Lost { lived: 0 },
     };
     let hello = select(frames.next(), TimeoutFuture::new(HELLO_MS)).await;
     let Either::Left((Some(ServerFrame::Hello(hello)), _)) = hello else {
-        let _ = socket.close();
+        outbox.close();
         return End::Lost { lived: 0 };
     };
     if let Err(old) = Offer::CLIENT.accepts(hello.offer()) {
-        let _ = socket.close();
+        outbox.close();
         return End::Incompatible(old);
     }
-    net.inner().transport.replace(Transport::Socket(socket));
+    net.inner().transport.replace(Transport::Open(outbox));
     greet(app, *hello);
     pump(app, &mut frames, woken).await
 }
@@ -350,37 +355,10 @@ pub fn greet(app: App, hello: Hello) {
     app.terminals.resume();
 }
 
-fn open_socket() -> Option<(web_sys::WebSocket, impl Stream<Item = ServerFrame> + Unpin)> {
-    let location = location();
-    let scheme = match location.protocol().ok()?.as_str() {
-        "https:" => "wss",
-        _ => "ws",
-    };
-    let url = format!("{scheme}://{}/ws", location.host().ok()?);
-    let socket = web_sys::WebSocket::new(&url).ok()?;
-    let stream = WebSocket::try_from(socket.clone()).ok()?;
-    // Ends at the first error or close. A frame we cannot read is treated as an end
-    // too: carrying on would leave the screen silently out of date.
-    let frames = stream
-        .map(|message| match message {
-            Ok(Message::Text(text)) => match serde_json::from_str(&text) {
-                Ok(frame) => Some(frame),
-                Err(error) => {
-                    leptos::logging::error!("unreadable frame: {error}");
-                    None
-                }
-            },
-            _ => None,
-        })
-        .take_while(|frame| std::future::ready(frame.is_some()))
-        .filter_map(std::future::ready);
-    Some((socket, frames))
-}
-
 /// Reads frames until the connection ends, probing it when it is silent.
 async fn pump(
     app: App,
-    frames: &mut (impl Stream<Item = ServerFrame> + Unpin),
+    frames: &mut LocalBoxStream<'static, ServerFrame>,
     woken: &mut mpsc::UnboundedReceiver<()>,
 ) -> End {
     let started = now();
@@ -457,7 +435,7 @@ mod tests {
     }
 
     fn with_net(test: impl FnOnce(Net)) {
-        Owner::new().with(|| test(Net::new().0));
+        Owner::new().with(|| test(Net::new(Direct).0));
     }
 
     #[test]

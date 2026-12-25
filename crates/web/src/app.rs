@@ -167,7 +167,7 @@ fn assemble(net: Net) -> App {
 
 /// Builds the app and starts the connection, or the demo.
 fn boot() -> App {
-    let (net, woken) = Net::new();
+    let (net, woken) = Net::new(net::Direct);
     let app = assemble(net);
     app.router.intercept_links();
     app.commands.listen(move || app.key_context());
@@ -193,7 +193,7 @@ pub fn Root() -> impl IntoView {
 /// The pages of a Connect server, which stands between this browser and its machines.
 #[component]
 fn Hosted() -> impl IntoView {
-    let (net, _) = Net::new();
+    let (net, _) = Net::new(net::Direct);
     provide_context(assemble(net));
     view! {
         <crate::connect::Root/>

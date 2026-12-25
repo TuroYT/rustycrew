@@ -116,9 +116,6 @@
   height: 100%;
   border-radius: 25%;
 }
-.project-icon > [hidden] {
-  display: none;
-}
 .project-icon > img {
   object-fit: contain;
 }

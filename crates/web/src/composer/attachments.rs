@@ -1,9 +1,10 @@
 //! Files and review comments sent with a message. Styles: `styles/composer.css`.
 
 use super::files::{FileEntry, FileState, format_size, short_name};
-use crate::net::http::attachment_url;
+use crate::app::use_app;
+use crate::net::content::save;
 use crate::panel::FileIcon;
-use crate::ui::{Dialog, Glyph, Icon, IconButton, Size};
+use crate::ui::{Dialog, Glyph, Icon, IconButton, Size, Spinner};
 use leptos::prelude::*;
 use rustycrew_proto::ReviewComment;
 
@@ -26,14 +27,6 @@ pub fn Attachments(
                 />
             </For>
         </ul>
-    }
-}
-
-fn source(file: &FileEntry) -> String {
-    match (&file.preview, file.attachment()) {
-        (Some(local), _) => local.clone(),
-        (None, Some(attachment)) => attachment_url(&attachment.id),
-        (None, None) => String::new(),
     }
 }
 
@@ -66,8 +59,17 @@ fn Tile(
     on_retry: Callback<u64>,
     on_remove: Callback<u64>,
 ) -> impl IntoView {
-    let source =
-        Memo::new(move |_| entry.with(|entry| entry.as_ref().map(source).unwrap_or_default()));
+    let app = use_app();
+    let source = Memo::new(move |_| {
+        entry.with(|entry| {
+            let file = entry.as_ref()?;
+            match (&file.preview, file.attachment()) {
+                (Some(local), _) => Some(local.clone()),
+                (None, Some(attachment)) => app.net.picture(&attachment.id).get(),
+                (None, None) => None,
+            }
+        })
+    });
     let zoomed = RwSignal::new(false);
     move || {
         let file = entry.get()?;
@@ -97,7 +99,7 @@ fn Tile(
                     type="button" class="tile-open" aria-label=format!("Preview {name}")
                     data-tip=name.clone() on:click=move |_| zoomed.set(true)
                 >
-                    <img src=source.get() alt=""/>
+                    <img src=source alt=""/>
                 </button>
                 {state}
                 <button
@@ -108,7 +110,7 @@ fn Tile(
                 </button>
                 <Show when=move || zoomed.get()>
                     <Dialog title=zoomed_name.get_value() size="large" on_close=move |()| zoomed.set(false)>
-                        <img class="zoomed-image" src=source.get_untracked() alt=zoomed_name.get_value()/>
+                        <img class="zoomed-image" src=source alt=zoomed_name.get_value()/>
                     </Dialog>
                 </Show>
             </li>
@@ -123,6 +125,8 @@ fn Row(
     on_retry: Callback<u64>,
     on_remove: Callback<u64>,
 ) -> impl IntoView {
+    let app = use_app();
+    let saving = RwSignal::new(false);
     move || {
         let file = entry.get()?;
         let id = file.id;
@@ -148,9 +152,16 @@ fn Row(
         let shown = view! {
             <span class="file-name" dir="auto" data-tip=name.clone()>{short_name(&name, 36)}</span>
         };
-        let name_view = match file.attachment() {
+        let name_view = match file.attachment().cloned() {
             Some(attachment) => view! {
-                <a href=attachment_url(&attachment.id) target="_blank" rel="noopener">{shown}</a>
+                <button
+                    type="button" class="file-save" aria-label=format!("Download {name}")
+                    aria-busy=move || saving.get().to_string()
+                    on:click=move |_| save(app, attachment.clone(), saving)
+                >
+                    {shown}
+                    <Show when=move || saving.get()><Spinner label="Downloading"/></Show>
+                </button>
             }
             .into_any(),
             None => shown.into_any(),

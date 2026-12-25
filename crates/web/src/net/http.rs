@@ -1,114 +1,90 @@
-//! The few HTTP routes: session, pairing, uploads.
+//! What the HTTP requests of every [`super::link::Link`] share: paths, and the reading of answers.
 
-use gloo_net::http::{Request, Response};
 use rustycrew_proto::*;
 use serde::de::DeserializeOwned;
 
-/// Where an attachment's bytes are served.
-pub fn attachment_url(id: &AttachmentId) -> String {
-    format!("/api/attachments/{}", crate::router::encode(id.as_str()))
+pub const ATTACHMENTS: &str = "/api/attachments";
+
+/// Where a file named `name` is sent.
+pub fn upload_path(name: &str) -> String {
+    format!("{ATTACHMENTS}?name={}", crate::router::encode(name))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum SessionError {
-    /// This browser is not paired, or no longer.
-    Unpaired,
-    /// No usable answer. The server is down, or something else listens there.
-    Unreachable,
+/// What was asked, for the words of a failure that the server did not explain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Pair,
+    Upload,
+    Other,
 }
 
-pub async fn session() -> Result<SessionInfo, SessionError> {
-    let response = Request::get("/api/session")
-        .send()
-        .await
-        .map_err(|_| SessionError::Unreachable)?;
-    match response.status() {
-        401 => Err(SessionError::Unpaired),
-        200 => response.json().await.map_err(|_| SessionError::Unreachable),
-        _ => Err(SessionError::Unreachable),
-    }
-}
-
-pub async fn pair(code: &str) -> Result<PairResponse, RpcError> {
-    let request = PairRequest {
-        code: code.trim().to_owned(),
-        device_name: device_name(),
-    };
-    let request = Request::post("/api/pair").json(&request);
-    read(request.map_err(unreachable)?.send().await).await
-}
-
-pub async fn logout() -> Result<(), RpcError> {
-    let response = Request::post("/api/logout")
-        .send()
-        .await
-        .map_err(unreachable)?;
-    if response.ok() {
-        Ok(())
-    } else {
-        Err(failure(response).await)
-    }
-}
-
-/// Sends a file and returns what to put in `MessageInput::attachments`.
-pub async fn upload(name: &str, file: &web_sys::Blob) -> Result<Attachment, RpcError> {
-    if file.size() > MAX_ATTACHMENT_BYTES as f64 {
-        let limit = MAX_ATTACHMENT_BYTES / 1024 / 1024;
-        let message = format!("{name} is larger than {limit} MB.");
-        return Err(RpcError::new(ErrorCode::Invalid, message));
-    }
-    let url = format!("/api/attachments?name={}", crate::router::encode(name));
-    let request = Request::post(&url).body(file.clone());
-    read(request.map_err(unreachable)?.send().await).await
-}
-
-async fn read<T: DeserializeOwned>(
-    response: Result<Response, gloo_net::Error>,
+/// Reads an answer. Status 0 means that there was none.
+pub fn answer<T: DeserializeOwned>(
+    status: u16,
+    body: &str,
+    purpose: Purpose,
 ) -> Result<T, RpcError> {
-    let response = response.map_err(unreachable)?;
-    if !response.ok() {
-        return Err(failure(response).await);
+    if !(200..300).contains(&status) {
+        return Err(failure(status, body, purpose));
     }
-    response.json().await.map_err(|_| {
-        RpcError::new(
-            ErrorCode::Internal,
-            "The server sent an answer this page does not understand. Reload the page.",
-        )
-    })
+    serde_json::from_str(body).map_err(|_| unreadable())
 }
 
-fn unreachable(_: gloo_net::Error) -> RpcError {
+/// The server's own words when it sent some, else a plain reading of the status.
+pub fn failure(status: u16, body: &str, purpose: Purpose) -> RpcError {
+    serde_json::from_str(body).unwrap_or_else(|_| status_error(status, purpose))
+}
+
+pub fn unreadable() -> RpcError {
+    RpcError::new(
+        ErrorCode::Internal,
+        "The server sent an answer this page does not understand. Reload the page.",
+    )
+}
+
+pub fn unreachable() -> RpcError {
     RpcError::new(
         ErrorCode::External,
         "The server did not answer. Check that RustyCrew is running, then try again.",
     )
 }
 
-/// The server's own words when it sent some, else a plain reading of the status.
-async fn failure(response: Response) -> RpcError {
-    let status = response.status();
-    match response.json::<RpcError>().await {
-        Ok(error) => error,
-        Err(_) => status_error(status),
-    }
-}
-
-fn status_error(status: u16) -> RpcError {
-    let (code, message) = match status {
-        401 => (
+fn status_error(status: u16, purpose: Purpose) -> RpcError {
+    let (code, message) = match (status, purpose) {
+        (0, Purpose::Upload) => (
+            ErrorCode::External,
+            "The upload did not go through. Check that RustyCrew is running, and that this is a file, not a folder.".to_owned(),
+        ),
+        (0, _) => return unreachable(),
+        (401, Purpose::Pair) => (
             ErrorCode::Forbidden,
             "The code is wrong, already used or expired. Create a new one.".to_owned(),
         ),
-        403 => (
+        (401 | 403, Purpose::Upload) => (
+            ErrorCode::Forbidden,
+            "This device may not attach files.".to_owned(),
+        ),
+        (401 | 403, _) => (
             ErrorCode::Forbidden,
             "This device may not do that.".to_owned(),
         ),
-        413 => (ErrorCode::Invalid, "The file is too large.".to_owned()),
-        429 => (
+        (404, _) => (
+            ErrorCode::NotFound,
+            "The server does not have this any more.".to_owned(),
+        ),
+        (408, _) => (
+            ErrorCode::Invalid,
+            "The upload was interrupted. Try again.".to_owned(),
+        ),
+        (413, _) => (
+            ErrorCode::Invalid,
+            format!("Files can be up to {} MB.", MAX_ATTACHMENT_BYTES / 1024 / 1024),
+        ),
+        (429, _) => (
             ErrorCode::Conflict,
             "Too many attempts. Wait a minute, then try again.".to_owned(),
         ),
-        other => (
+        (other, _) => (
             ErrorCode::Internal,
             format!("The server answered with error {other}."),
         ),
@@ -188,8 +164,52 @@ mod tests {
         }
     }
 
+    const FILE: &str = r#"{"id":"att-1","name":"a.txt","mime":"text/plain","size":3}"#;
+
+    fn uploaded(status: u16, body: &str) -> Result<Attachment, RpcError> {
+        answer(status, body, Purpose::Upload)
+    }
+
     #[test]
-    fn attachment_urls_escape_their_id() {
-        assert_eq!(attachment_url(&"a/b".into()), "/api/attachments/a%2Fb");
+    fn a_good_answer_is_the_attachment() {
+        let file = uploaded(200, FILE).unwrap();
+        assert_eq!((file.id.as_str(), file.size), ("att-1", 3));
+        assert!(uploaded(299, FILE).is_ok());
+        assert_eq!(uploaded(300, FILE).unwrap_err().code, ErrorCode::Internal);
+    }
+
+    #[test]
+    fn a_success_that_cannot_be_read_is_an_error_not_a_panic() {
+        for body in ["", "{}", "x"] {
+            assert_eq!(uploaded(200, body), Err(unreadable()));
+        }
+    }
+
+    #[test]
+    fn the_servers_own_words_are_kept() {
+        let body = r#"{"code":"invalid","message":"This file is empty."}"#;
+        let error = uploaded(400, body).unwrap_err();
+        assert_eq!(error.message, "This file is empty.");
+    }
+
+    #[test]
+    fn other_failures_get_a_plain_reading_of_the_status() {
+        let why = |status, purpose| failure(status, "<html>", purpose);
+        let too_big = why(413, Purpose::Upload);
+        assert_eq!(too_big.message, "Files can be up to 20 MB.");
+        assert!(why(500, Purpose::Other).message.contains("error 500"));
+        assert!(why(401, Purpose::Pair).message.contains("code"));
+        assert_eq!(
+            why(401, Purpose::Other).message,
+            why(403, Purpose::Other).message
+        );
+        // No status at all: the request never got an answer.
+        assert_eq!(why(0, Purpose::Other), unreachable());
+        assert_eq!(why(0, Purpose::Upload).code, ErrorCode::External);
+    }
+
+    #[test]
+    fn names_of_files_are_escaped() {
+        assert_eq!(upload_path("a&b é"), "/api/attachments?name=a%26b%20%C3%A9");
     }
 }
