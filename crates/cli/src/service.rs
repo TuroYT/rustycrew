@@ -6,9 +6,9 @@ use crate::{
     serve::{ServeArgs, log_folder},
 };
 use anyhow::{Context, bail};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use std::{
-    env, fs,
+    env, fmt, fs,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
     time::{Duration, Instant},
@@ -19,11 +19,26 @@ const READY_WITHIN: Duration = Duration::from_secs(20);
 #[derive(Debug, Subcommand)]
 pub enum ServiceCommand {
     /// Start the server now and at every login
-    Install(ServeArgs),
+    Install(InstallArgs),
     /// Stop the server and remove the service. Your data stays
-    Uninstall,
+    Uninstall(DryRun),
     /// Tell whether the service is installed and running
     Status,
+}
+
+#[derive(Debug, Args)]
+pub struct InstallArgs {
+    #[command(flatten)]
+    serve: ServeArgs,
+    #[command(flatten)]
+    dry_run: DryRun,
+}
+
+#[derive(Clone, Copy, Debug, Args)]
+pub struct DryRun {
+    /// Print the service file and the commands, and change nothing
+    #[arg(long)]
+    dry_run: bool,
 }
 
 /// How the service starts the server.
@@ -38,8 +53,16 @@ struct Launch {
 pub async fn run(command: ServiceCommand) -> anyhow::Result<ExitCode> {
     let manager = Manager::of_this_system()?;
     match command {
-        ServiceCommand::Install(args) => {
+        ServiceCommand::Install(InstallArgs {
+            serve: args,
+            dry_run,
+        }) => {
             let home = args.home.resolve()?;
+            if dry_run.dry_run {
+                let launch = launch(&args, &home)?;
+                print!("{}", manager.describe_install(&launch));
+                return Ok(ExitCode::SUCCESS);
+            }
             if !manager.is_active() && Client::connect(&home).await?.is_some() {
                 bail!("a server already runs on this data folder. Stop it first");
             }
@@ -52,7 +75,10 @@ pub async fn run(command: ServiceCommand) -> anyhow::Result<ExitCode> {
                 println!("{advice}");
             }
         }
-        ServiceCommand::Uninstall => {
+        ServiceCommand::Uninstall(DryRun { dry_run: true }) => {
+            print!("{}", manager.describe_uninstall());
+        }
+        ServiceCommand::Uninstall(DryRun { dry_run: false }) => {
             if !manager.is_installed() {
                 println!("The service is not installed.");
                 return Ok(ExitCode::SUCCESS);
@@ -160,7 +186,10 @@ impl Manager {
                 file: config.join("systemd/user").join(UNIT),
             });
         }
-        bail!("background services are supported on Linux and macOS only");
+        bail!(
+            "background services are supported on Linux and macOS only. Run `rustycrew serve` \
+             in a terminal, or start it with your own service manager"
+        );
     }
 
     fn is_installed(&self) -> bool {
@@ -175,49 +204,88 @@ impl Manager {
         }
     }
 
-    fn install(&self, launch: &Launch) -> anyhow::Result<()> {
-        let definition = match self.kind {
+    fn definition(&self, launch: &Launch) -> String {
+        match self.kind {
             Kind::Systemd => systemd_unit(launch),
             Kind::Launchd => launchd_plist(launch),
-        };
-        let write = || {
-            fs::create_dir_all(self.file.parent().unwrap_or(Path::new("/")))?;
-            fs::write(&self.file, definition)
-        };
-        write().with_context(|| format!("cannot write {}", self.file.display()))?;
-        match self.kind {
-            Kind::Systemd => {
-                must_run("systemctl", &["--user", "daemon-reload"])?;
-                must_run("systemctl", &["--user", "enable", UNIT])?;
-                // Also picks up new options when it already runs.
-                must_run("systemctl", &["--user", "restart", UNIT])
-            }
-            Kind::Launchd => {
-                let (domain, service) = launchd_target()?;
-                // Fails when it was not loaded, which is fine.
-                succeeds("launchctl", &["bootout", &service]);
-                let file = self.file.to_string_lossy();
-                must_run("launchctl", &["bootstrap", &domain, &file])
-            }
         }
     }
 
-    fn uninstall(&self) -> anyhow::Result<()> {
-        match self.kind {
-            Kind::Systemd => must_run("systemctl", &["--user", "disable", "--now", UNIT])?,
+    fn install(&self, launch: &Launch) -> anyhow::Result<()> {
+        let write = || {
+            fs::create_dir_all(self.file.parent().unwrap_or(Path::new("/")))?;
+            fs::write(&self.file, self.definition(launch))
+        };
+        write().with_context(|| format!("cannot write {}", self.file.display()))?;
+        self.install_commands()?.iter().try_for_each(Step::run)
+    }
+
+    fn install_commands(&self) -> anyhow::Result<Vec<Step>> {
+        Ok(match self.kind {
+            Kind::Systemd => vec![
+                Step::new("systemctl", ["--user", "daemon-reload"]),
+                Step::new("systemctl", ["--user", "enable", UNIT]),
+                // Also picks up new options when it already runs.
+                Step::new("systemctl", ["--user", "restart", UNIT]),
+            ],
             Kind::Launchd => {
-                let (_, service) = launchd_target()?;
-                if self.is_active() {
-                    must_run("launchctl", &["bootout", &service])?;
-                }
+                let (domain, service) = launchd_target()?;
+                let file = self.file.to_string_lossy();
+                vec![
+                    // Fails when it was not loaded, which is fine.
+                    Step::new("launchctl", ["bootout", &service]).optional(),
+                    Step::new("launchctl", ["bootstrap", &domain, &file]),
+                ]
             }
+        })
+    }
+
+    fn uninstall(&self) -> anyhow::Result<()> {
+        let steps = self.uninstall_commands()?;
+        // launchd refuses to stop a service that is not loaded.
+        if self.kind == Kind::Systemd || self.is_active() {
+            steps.iter().take(1).try_for_each(Step::run)?;
         }
         fs::remove_file(&self.file)
             .with_context(|| format!("cannot remove {}", self.file.display()))?;
-        if self.kind == Kind::Systemd {
-            must_run("systemctl", &["--user", "daemon-reload"])?;
+        steps.iter().skip(1).try_for_each(Step::run)
+    }
+
+    fn uninstall_commands(&self) -> anyhow::Result<Vec<Step>> {
+        Ok(match self.kind {
+            Kind::Systemd => vec![
+                Step::new("systemctl", ["--user", "disable", "--now", UNIT]),
+                Step::new("systemctl", ["--user", "daemon-reload"]),
+            ],
+            Kind::Launchd => {
+                let (_, service) = launchd_target()?;
+                vec![Step::new("launchctl", ["bootout", &service])]
+            }
+        })
+    }
+
+    /// What `install` would write and run, for `--dry-run`.
+    fn describe_install(&self, launch: &Launch) -> String {
+        let mut text = format!(
+            "Would write {}:\n\n{}\nThen would run:\n",
+            self.file.display(),
+            self.definition(launch)
+        );
+        match self.install_commands() {
+            Ok(steps) => steps.iter().for_each(|step| text += &format!("  {step}\n")),
+            Err(error) => text += &format!("  (unknown here: {error:#})\n"),
         }
-        Ok(())
+        text
+    }
+
+    /// What `uninstall` would run and remove, for `--dry-run`.
+    fn describe_uninstall(&self) -> String {
+        let mut text = String::from("Would run:\n");
+        match self.uninstall_commands() {
+            Ok(steps) => steps.iter().for_each(|step| text += &format!("  {step}\n")),
+            Err(error) => text += &format!("  (unknown here: {error:#})\n"),
+        }
+        text + &format!("Would remove {}.\n", self.file.display())
     }
 
     /// Without lingering, systemd ends user services at logout.
@@ -250,16 +318,45 @@ fn succeeds(program: &str, args: &[&str]) -> bool {
     output.is_ok_and(|output| output.status.success())
 }
 
-fn must_run(program: &str, args: &[&str]) -> anyhow::Result<()> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .with_context(|| format!("cannot run {program}"))?;
-    if !output.status.success() {
-        let reason = String::from_utf8_lossy(&output.stderr);
-        bail!("`{program} {}` failed: {}", args.join(" "), reason.trim());
+/// A command of the service manager.
+struct Step {
+    program: &'static str,
+    args: Vec<String>,
+    /// Its failure is not an error.
+    optional: bool,
+}
+
+impl Step {
+    fn new<const N: usize>(program: &'static str, args: [&str; N]) -> Self {
+        Self {
+            program,
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            optional: false,
+        }
     }
-    Ok(())
+
+    fn optional(mut self) -> Self {
+        self.optional = true;
+        self
+    }
+
+    fn run(&self) -> anyhow::Result<()> {
+        let output = Command::new(self.program)
+            .args(&self.args)
+            .output()
+            .with_context(|| format!("cannot run {}. Is it installed?", self.program))?;
+        if !output.status.success() && !self.optional {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            bail!("`{self}` failed: {}", reason.trim());
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.program, self.args.join(" "))
+    }
 }
 
 fn systemd_unit(launch: &Launch) -> String {
@@ -364,6 +461,57 @@ mod tests {
         );
         assert!(unit.contains("Environment=\"PATH=/usr/bin:/a&b <c>\"\n"));
         assert!(unit.lines().all(|line| !line.starts_with(' ')));
+    }
+
+    fn manager(kind: Kind) -> Manager {
+        Manager {
+            kind,
+            file: "/x/service-file".into(),
+        }
+    }
+
+    #[test]
+    fn a_dry_run_names_the_file_and_every_command() {
+        let text = manager(Kind::Systemd).describe_install(&odd());
+        assert!(
+            text.starts_with("Would write /x/service-file:\n\n[Unit]\n"),
+            "{text}"
+        );
+        for command in [
+            "daemon-reload",
+            "enable rustycrew.service",
+            "restart rustycrew.service",
+        ] {
+            assert!(
+                text.contains(&format!("  systemctl --user {command}\n")),
+                "{text}"
+            );
+        }
+        let text = manager(Kind::Systemd).describe_uninstall();
+        assert_eq!(
+            text,
+            "Would run:\n  systemctl --user disable --now rustycrew.service\n  \
+             systemctl --user daemon-reload\nWould remove /x/service-file.\n"
+        );
+    }
+
+    #[test]
+    fn a_failing_command_is_an_error_unless_it_is_optional() {
+        let fails = || Step::new("sh", ["-c", "echo nope >&2; exit 3"]);
+        let error = fails().run().unwrap_err().to_string();
+        assert!(
+            error.contains("`sh -c echo nope >&2; exit 3` failed: nope"),
+            "{error}"
+        );
+        fails().optional().run().unwrap();
+        let missing = Step::new("rustycrew-no-such-program", [])
+            .run()
+            .unwrap_err();
+        assert!(
+            missing
+                .to_string()
+                .contains("cannot run rustycrew-no-such-program")
+        );
     }
 
     #[test]
