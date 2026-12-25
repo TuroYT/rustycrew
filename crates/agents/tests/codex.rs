@@ -1134,6 +1134,8 @@ async fn shutdown_during_a_turn() {
     assert_eq!(client.exited().await, None);
 }
 
+// Reads /proc and uses setsid, which macOS has neither of.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn dropping_a_session_kills_everything() {
     let world = World::new();
