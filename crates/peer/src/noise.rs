@@ -100,6 +100,10 @@ pub(crate) struct Initiator {
 
 impl Initiator {
     pub fn start(goal: &Goal, context: &Context<'_>) -> Result<(Self, Vec<u8>), Refused> {
+        wiping_the_stack(|| Self::greet(goal, context))
+    }
+
+    fn greet(goal: &Goal, context: &Context<'_>) -> Result<(Self, Vec<u8>), Refused> {
         let state = match goal {
             Goal::Connect(key) => builder(CONNECT, &context.prologue(Some(key)))?
                 .remote_public_key(key.as_bytes())?
@@ -116,7 +120,11 @@ impl Initiator {
 
     /// Reads the machine's answer. Returns the machine's key: the pinned one, or the one that a
     /// machine that knows the code gave. In both cases the machine has just used the private key.
-    pub fn finish(mut self, answer: &[u8]) -> Result<(Session, MachineKey), Refused> {
+    pub fn finish(self, answer: &[u8]) -> Result<(Session, MachineKey), Refused> {
+        wiping_the_stack(|| self.conclude(answer))
+    }
+
+    fn conclude(mut self, answer: &[u8]) -> Result<(Session, MachineKey), Refused> {
         read(&mut self.state, answer)?;
         let machine = self.state.get_remote_static().ok_or(Refused)?;
         let machine = MachineKey::from_bytes(machine.try_into().map_err(|_| Refused)?);
@@ -149,6 +157,14 @@ impl Responder {
         codes: Vec<Candidate>,
         context: &Context<'_>,
     ) -> Result<Self, Refused> {
+        wiping_the_stack(|| Self::prepare(secret, codes, context))
+    }
+
+    fn prepare(
+        secret: &MachineSecret,
+        codes: Vec<Candidate>,
+        context: &Context<'_>,
+    ) -> Result<Self, Refused> {
         Ok(match context.purpose {
             Purpose::Connect => Self::Connect {
                 state: Box::new(
@@ -167,6 +183,10 @@ impl Responder {
 
     /// Returns the session, the answer to send and, for a pairing, the code that fits.
     pub fn answer(self, hello: &[u8]) -> Result<(Session, Vec<u8>, Option<String>), Refused> {
+        wiping_the_stack(|| self.reply(hello))
+    }
+
+    fn reply(self, hello: &[u8]) -> Result<(Session, Vec<u8>, Option<String>), Refused> {
         match self {
             Self::Connect { mut state } => {
                 read(&mut state, hello)?;
@@ -209,6 +229,28 @@ fn forget_code(state: &mut HandshakeState) -> Result<(), Refused> {
     state.set_psk(0, &[0; 32])?;
     black_box(state);
     Ok(())
+}
+
+/// Runs `run`, then overwrites the stack that it used. `snow` returns its states by value, keys
+/// included, and each move leaves a copy on the stack. The next value built there can take that
+/// copy to the heap in its padding.
+pub(crate) fn wiping_the_stack<T>(run: impl FnOnce() -> T) -> T {
+    /// Several times what a handshake takes without optimization.
+    const DEPTH: usize = 64 * 1024;
+
+    // Neither may be inlined: both must start at the same place of the stack.
+    #[inline(never)]
+    fn apart<T>(run: impl FnOnce() -> T) -> T {
+        run()
+    }
+    #[inline(never)]
+    fn overwrite() {
+        black_box(&mut [0_u8; DEPTH]);
+    }
+
+    let result = apart(run);
+    overwrite();
+    result
 }
 
 /// The messages of the handshake carry keys and no payload.
