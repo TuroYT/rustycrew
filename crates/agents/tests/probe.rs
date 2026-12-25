@@ -204,7 +204,11 @@ async fn claude_answers_to_initialize_alone() {
     );
     assert!(found.models.iter().all(|model| model.id != "default"));
     // No user message was ever sent: the fake keeps a transcript of those.
-    assert_eq!(std::fs::read_dir(world.home.path()).unwrap().count(), 0);
+    let kept: Vec<_> = std::fs::read_dir(world.home.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(kept.is_empty(), "{kept:?}");
 }
 
 #[tokio::test]

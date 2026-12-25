@@ -386,14 +386,19 @@ async fn a_lagged_receiver_recovers_by_attaching_again() {
     );
     let mut slow = terminal.attach();
     // Let the output race far past the receiver's backlog without reading anything.
+    // The shell then waits for input, so the output stops: wait for it to stand still,
+    // or the second attachment would lag too on a slow machine.
     let started = Instant::now();
+    let mut last = 0;
     loop {
         let so_far = terminal.attach();
-        if so_far.offset + so_far.retained.len() as u64 > 10_000_000 {
+        let total = so_far.offset + so_far.retained.len() as u64;
+        if total > 10_000_000 && total == last {
             break;
         }
+        last = total;
         assert!(started.elapsed() < WAIT, "the output never came");
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let lagged = loop {
         match timeout(WAIT, slow.events.recv())
@@ -446,7 +451,15 @@ async fn exit_is_reported_while_a_background_job_keeps_the_pty_open() {
     let pid = find_pid(&text, "PID<").expect("pid printed");
     assert!(is_running(pid), "the background job must outlive the shell");
     drop(terminal);
-    assert_gone_within(pid, Duration::from_secs(3)).await;
+    if cfg!(target_os = "linux") {
+        assert_gone_within(pid, Duration::from_secs(3)).await;
+    } else {
+        // Only /proc tells which program belongs to a session whose shell is gone.
+        std::process::Command::new("kill")
+            .arg(pid.to_string())
+            .status()
+            .expect("run kill");
+    }
 }
 
 #[tokio::test]

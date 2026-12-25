@@ -39,8 +39,9 @@ curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/insta
 Windows is not supported, because agents are stopped through Unix process groups.
 Use WSL 2.
 
-On macOS, a program that an agent starts in a session of its own (`setsid`) is not found
-when the agent is stopped, because that search reads `/proc`. Linux has no such gap.
+On macOS, two kinds of program are not stopped with their owner, because finding them reads
+`/proc`: one that an agent starts in a session of its own (`setsid`), and one that keeps
+running after its terminal shell has exited. Linux has no such gap.
 
 ## Build and run
 
