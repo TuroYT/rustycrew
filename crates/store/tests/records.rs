@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use rustycrew_proto::*;
-use rustycrew_store::{Credential, KnownAgent, PairingCode, ScheduleMaker, Store};
+use rustycrew_store::{ConnectAccount, Credential, KnownAgent, PairingCode, ScheduleMaker, Store};
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU32, Ordering},
@@ -781,4 +781,22 @@ async fn limits_are_replaced_per_agent() {
         (all[1].used, all[2].used, all[2].resets_at),
         (0.0, 1.5, None)
     );
+}
+
+#[tokio::test]
+async fn the_link_to_connect_and_its_rule_are_kept_apart() {
+    let fx = fixture();
+    let s = &fx.store;
+    assert_eq!(s.connect_browsers().await.unwrap(), BrowserRule::Full);
+    let account = ConnectAccount {
+        url: "https://c.example".into(),
+        account: "ada".into(),
+        machine: "m1".into(),
+    };
+    s.connect_set(Some(account.clone())).await.unwrap();
+    s.connect_browsers_set(BrowserRule::Off).await.unwrap();
+    assert_eq!(s.connect().await.unwrap(), Some(account));
+    s.connect_set(None).await.unwrap();
+    assert_eq!(s.connect().await.unwrap(), None);
+    assert_eq!(s.connect_browsers().await.unwrap(), BrowserRule::Off);
 }

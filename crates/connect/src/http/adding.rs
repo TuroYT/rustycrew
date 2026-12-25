@@ -181,14 +181,17 @@ async fn decide(
     }
     // The machine first: the browser then finds it on its way online.
     let told = match &outcome {
-        Ok(()) => line.say(&ToMachine::Linked).await,
+        Ok(id) => {
+            let machine = id.clone();
+            line.say(&ToMachine::Linked { machine }).await
+        }
         Err(message) => Err(message.clone()),
     };
     request.finish(outcome, now());
     told
 }
 
-async fn accept(app: &Shared, asker: &Asker, machine: NewMachine) -> Result<(), String> {
+async fn accept(app: &Shared, asker: &Asker, machine: NewMachine) -> Result<String, String> {
     let broken = |error: anyhow::Error| {
         tracing::error!("cannot add a machine: {error:#}");
         "Something went wrong on the server. Its log has the details.".to_owned()
@@ -207,7 +210,7 @@ async fn accept(app: &Shared, asker: &Asker, machine: NewMachine) -> Result<(), 
         Added::Machine(id) => {
             // An older link of the same machine has just lost its token.
             app.relay.end_machine(&id);
-            Ok(())
+            Ok(id)
         }
         Added::Full(limit) => Err(format!(
             "This account has {limit} machines already, the most that this server allows. Remove one first."

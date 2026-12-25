@@ -4,7 +4,7 @@ use crate::{HomeArgs, client::Client};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use rustycrew_proto::{
-    Access, ClientKind, Device, DeviceId, Millis,
+    Access, ClientKind, Device, DeviceId, Millis, approved_by,
     rpc::{DeviceRevoke, DevicesList},
 };
 use rustycrew_server::{Config, config::HomeLock};
@@ -124,24 +124,6 @@ fn find<'a>(devices: &'a [Device], id: &str) -> anyhow::Result<&'a Device> {
     }
 }
 
-/// The devices that `chosen` approved, directly or through each other. Whoever stole a device
-/// may have paired others with it.
-fn approved_by<'a>(devices: &'a [Device], chosen: &[&Device]) -> Vec<&'a Device> {
-    let mut makers: Vec<&DeviceId> = chosen.iter().map(|device| &device.id).collect();
-    let mut found = Vec::new();
-    loop {
-        let next = devices.iter().find(|device| {
-            let maker = device.approved_by.as_ref();
-            !makers.contains(&&device.id) && maker.is_some_and(|maker| makers.contains(&maker))
-        });
-        let Some(device) = next else {
-            return found;
-        };
-        makers.push(&device.id);
-        found.push(device);
-    }
-}
-
 fn offer(approved: &[&Device]) -> Option<String> {
     let names: Vec<_> = approved.iter().map(|device| device.name.as_str()).collect();
     let ids: Vec<_> = approved.iter().map(|device| device.id.as_str()).collect();
@@ -181,6 +163,7 @@ fn table(devices: &[Device], now: Millis) -> String {
             let client = match device.client {
                 ClientKind::Browser => "browser",
                 ClientKind::App => "app",
+                ClientKind::ConnectBrowser => "connect",
                 ClientKind::Unknown => "unknown",
             };
             let seen = ago(now - device.last_seen_at);

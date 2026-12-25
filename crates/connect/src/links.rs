@@ -50,7 +50,8 @@ struct Pending {
     /// The account that asked first. Nobody else sees the request from then on.
     account: Option<String>,
     tell: Option<oneshot::Sender<Asker>>,
-    outcome: Option<Result<(), String>>,
+    /// The id of the machine, or why it was not added.
+    outcome: Option<Result<String, String>>,
 }
 
 /// The side of the machine. The request ends when this is dropped.
@@ -126,7 +127,9 @@ impl Links {
             address: request.address.to_string(),
             expires_at: request.expires_at,
             step: match (&request.outcome, &request.account) {
-                (Some(Ok(())), _) => LinkStep::Linked,
+                (Some(Ok(machine)), _) => LinkStep::Linked {
+                    machine: machine.clone(),
+                },
                 (Some(Err(message)), _) => LinkStep::Refused {
                     message: message.clone(),
                 },
@@ -156,7 +159,7 @@ impl Links {
 
 impl Request {
     /// Says how it ended to the browser that asked.
-    pub fn finish(self, outcome: Result<(), String>, now: Millis) {
+    pub fn finish(self, outcome: Result<String, String>, now: Millis) {
         if let Some(request) = self.links.pending(now).get_mut(&self.code) {
             request.outcome = Some(outcome);
             request.expires_at = now + REMEMBERED;
@@ -218,8 +221,10 @@ mod tests {
         assert!(links.ask(&typed, asker("ada"), 1), "pressed twice");
         assert_eq!(asked.try_recv().unwrap(), asker("ada"));
         assert_eq!((step("ada"), step("eve")), (Some(LinkStep::Asked), None));
-        request.finish(Ok(()), 1);
-        assert_eq!((step("ada"), step("eve")), (Some(LinkStep::Linked), None));
+        request.finish(Ok("m1".into()), 1);
+        let machine = "m1".into();
+        assert_eq!(step("ada"), Some(LinkStep::Linked { machine }));
+        assert_eq!(step("eve"), None);
         assert!(links.look(&typed, "ada", REMEMBERED + 1).is_none());
     }
 

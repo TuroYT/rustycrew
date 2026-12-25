@@ -302,6 +302,8 @@ rpcs! {
     write ConnectAnswer { code: String, accept: bool } -> ConnectStatus;
     /// Works also when the server cannot be reached. `None` when there was no link.
     write ConnectUnlink {} -> Option<ConnectUnlinked>;
+    /// Decides for the browsers that come through Connect, and closes their connections.
+    write ConnectBrowsers { rule: BrowserRule } -> ConnectStatus;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

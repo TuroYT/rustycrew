@@ -56,8 +56,10 @@ pub enum ToMachine {
         browser: String,
         address: String,
     },
-    /// The machine belongs to the account now.
-    Linked,
+    /// The machine belongs to the account now, and has this id.
+    Linked {
+        machine: String,
+    },
     /// It does not, for this reason.
     Refused {
         message: String,
@@ -85,11 +87,10 @@ pub enum LinkStep {
     Waiting,
     /// This account did. The user of the machine has to answer.
     Asked,
-    Linked,
+    /// It is in the list, with this id.
+    Linked { machine: String },
     /// It was not added, for this reason.
-    Refused {
-        message: String,
-    },
+    Refused { message: String },
 }
 
 /// Asks for a machine. `POST /api/links/{code}`
@@ -152,9 +153,10 @@ mod tests {
             serde_json::from_str::<ToMachine>(later).unwrap(),
             ToMachine::Unknown
         );
+        let machine = "m1".to_owned();
         assert_eq!(
-            serde_json::to_string(&ToMachine::Linked).unwrap(),
-            r#"{"type":"linked"}"#
+            serde_json::to_string(&ToMachine::Linked { machine }).unwrap(),
+            r#"{"type":"linked","machine":"m1"}"#
         );
     }
 }

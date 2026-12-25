@@ -13,6 +13,7 @@ struct Phone {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     link: Link,
     key: SigningKey,
+    about: &'static str,
     seen: VecDeque<(u32, Event)>,
 }
 
@@ -28,6 +29,7 @@ impl Phone {
             socket,
             link: Link::dial(Side::Client, greeting),
             key: SigningKey::from_slice(&[seed; 32]).unwrap(),
+            about: "Pixel\u{7} de Zoé",
             seen: VecDeque::new(),
         }
     }
@@ -104,7 +106,7 @@ impl Phone {
         let proof = Proof {
             device: self.device_key(),
             signature: Signature::from_raw(&signature.to_bytes()).unwrap(),
-            about: "Pixel\u{7} de Zoé".as_bytes().to_vec(),
+            about: self.about.as_bytes().to_vec(),
         };
         self.circuit(circuit).prove(&proof).unwrap();
     }
@@ -391,6 +393,64 @@ async fn the_same_key_paired_again_replaces_its_first_approval() {
     second.call(watching, 1, DevicesList {});
     let (_, _, outcome) = second.reply(watching).await;
     assert!(refused(&outcome, ErrorCode::Forbidden), "{outcome:?}");
+}
+
+/// The access that a circuit starts with.
+async fn granted(client: &mut Phone, circuit: u32) -> Access {
+    match client.frame(circuit).await {
+        (_, ServerFrame::Hello(hello)) => hello.access,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_rule_for_browsers_through_connect_spares_the_app() {
+    let server = TestServer::start().await;
+    let (mut phone, on_phone) = Phone::paired(&server, 1, Access::Full).await;
+    let mut browser = Phone::dial(&server, 2).await;
+    browser.about = "Firefox on Linux\nbrowser";
+    let code = server.code(Access::Full).await;
+    let circuit = browser.enter(pairing(&code)).await.unwrap();
+    assert_eq!(granted(&mut browser, circuit).await, Access::Full);
+    let known = devices(&server).await;
+    assert_eq!(known[1].name, "Firefox on Linux");
+    assert_eq!(known[1].client, ClientKind::ConnectBrowser);
+    // A code that it made with the access that it is about to lose.
+    let (origin, maker) = (server.origin(), Some(&known[1].id));
+    let made = Auth::create_pairing(&server.app, &origin, Access::Full, maker);
+    let made = made.await.unwrap();
+
+    let limit = async |rule| {
+        let status = crate::connect::set_browsers(&server.app, rule).await;
+        assert_eq!(status.unwrap().browsers, rule);
+    };
+    limit(BrowserRule::Watch).await;
+    let done = Some(Event::Closed(CloseCode::Done));
+    assert_eq!(browser.end(circuit).await, done, "it may come back");
+    let circuit = browser.enter(to(&server)).await.unwrap();
+    assert_eq!(granted(&mut browser, circuit).await, Access::ReadOnly);
+    browser.call(circuit, 1, DevicesList {});
+    let (_, _, outcome) = browser.reply(circuit).await;
+    assert!(refused(&outcome, ErrorCode::Forbidden), "{outcome:?}");
+    let mut stranger = Phone::dial(&server, 3).await;
+    let handshake = Err(Event::Closed(CloseCode::Handshake));
+    assert_eq!(stranger.enter(pairing(&made.code)).await, handshake);
+
+    limit(BrowserRule::Off).await;
+    assert_eq!(browser.end(circuit).await, done);
+    let not_allowed = Err(Event::Refused(Refusal::NotAllowed));
+    assert_eq!(browser.enter(to(&server)).await, not_allowed);
+    // Refused before the code is used, which then still works for the app.
+    let code = server.code(Access::Full).await;
+    assert_eq!(browser.enter(pairing(&code)).await, not_allowed);
+    stranger.enter(pairing(&code)).await.unwrap();
+
+    limit(BrowserRule::Full).await;
+    let circuit = browser.enter(to(&server)).await.unwrap();
+    assert_eq!(granted(&mut browser, circuit).await, Access::Full);
+    phone.call(on_phone, 1, DevicesList {});
+    let (_, _, outcome) = phone.reply(on_phone).await;
+    assert!(matches!(outcome, Outcome::Ok(_)), "never cut: {outcome:?}");
 }
 
 #[tokio::test]

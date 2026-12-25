@@ -9,7 +9,7 @@ use super::{
     requests::Requests,
 };
 use crate::{
-    auth::{Auth, Identity, Session},
+    auth::{Auth, Identity, Session, Stranger},
     util::first_chars,
 };
 use rustycrew_peer::{
@@ -59,8 +59,9 @@ pub(super) async fn serve(web: Web, port: Arc<Port>, asked: Asked) {
     match end {
         End::Gone => {}
         End::Revoked => Turned::Away(Refusal::NotApproved).tell(&seated),
+        End::Barred => Turned::Away(Refusal::NotAllowed).tell(&seated),
         End::Garbled | End::TooLarge => Turned::Closed(CloseCode::Protocol).tell(&seated),
-        End::Stopping | End::Silent | End::Failed => {
+        End::Stopping | End::Silent | End::Failed | End::Changed => {
             Turned::Closed(CloseCode::Done).tell(&seated);
         }
     }
@@ -92,6 +93,16 @@ impl Turned {
 impl From<RpcError> for Turned {
     fn from(_: RpcError) -> Self {
         Self::Closed(CloseCode::Busy)
+    }
+}
+
+impl From<Stranger> for Turned {
+    fn from(stranger: Stranger) -> Self {
+        match stranger {
+            Stranger::Unknown => Self::Away(Refusal::NotApproved),
+            Stranger::Barred => Self::Away(Refusal::NotAllowed),
+            Stranger::Failed(error) => error.into(),
+        }
     }
 }
 
@@ -146,16 +157,13 @@ async fn recognise(
     about: &[u8],
     code: Option<String>,
 ) -> Result<Device, Turned> {
-    match code {
-        Some(code) => {
-            let name = String::from_utf8_lossy(about);
-            let paired = Auth::pair_key(&web.app, &code, key, &name).await?;
-            paired.ok_or(Turned::Away(Refusal::CodeGone))
-        }
-        None => {
-            let known = Auth::identify(&web.app, &Identity::Key(*key)).await?;
-            known.ok_or(Turned::Away(Refusal::NotApproved))
-        }
+    let Some(code) = code else {
+        return Ok(Auth::identify(&web.app, &Identity::Key(*key)).await?);
+    };
+    let about = String::from_utf8_lossy(about);
+    match Auth::pair_key(&web.app, &code, key, &about).await {
+        Err(Stranger::Unknown) => Err(Turned::Away(Refusal::CodeGone)),
+        paired => Ok(paired?),
     }
 }
 
@@ -171,6 +179,7 @@ async fn enter(
     // It may have been revoked just before it was registered.
     session.check().await.map_err(|end| match end {
         End::Revoked => Turned::Away(Refusal::NotApproved),
+        End::Barred => Turned::Away(Refusal::NotAllowed),
         _ => Turned::Closed(CloseCode::Busy),
     })?;
     let held = web.peers.held.join(device.id.clone(), 0);
@@ -216,7 +225,7 @@ async fn talk(
     tokio::select! {
         // Revocation first: nothing that waits may delay it.
         biased;
-        () = calls.session.revoked() => End::Revoked,
+        end = calls.session.cut() => end,
         _ = stopping.wait_for(|stopping| *stopping) => End::Stopping,
         end = writer.run(frames, replies) => end,
         end = run_messages(&calls, waiting, &queued) => end,

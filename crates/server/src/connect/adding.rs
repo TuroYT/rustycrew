@@ -9,15 +9,18 @@ use super::{
 use crate::{
     Shared,
     api::{Reply, invalid, not_found},
-    auth::qr_matrix,
+    auth::{Auth, new_code, qr_matrix},
     util::{first_chars, now, random_token},
 };
 use futures_util::{SinkExt, StreamExt};
 use rustycrew_connect_api::{
     address,
-    link::{FromMachine, LINK_MINUTES, MAX_LINK_MESSAGE, MAX_MACHINE_NAME, ToMachine},
+    link::{FromMachine, LINK_MINUTES, MAX_LINK_MESSAGE, MAX_MACHINE_NAME, ToMachine, plain},
 };
-use rustycrew_proto::{ConnectRequest, ConnectStatus, ConnectStep, ErrorCode, Millis, RpcError};
+use rustycrew_peer::MAX_TARGET;
+use rustycrew_proto::{
+    Access, ConnectRequest, ConnectStatus, ConnectStep, ErrorCode, Millis, RpcError,
+};
 use rustycrew_store::ConnectAccount;
 use std::{fmt::Write, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
@@ -119,10 +122,17 @@ pub(crate) async fn start(app: &Shared, url: &str) -> Reply<ConnectStatus> {
         Ok(_) => return Err(external(format!("{url} did not give a code. Update it."))),
         Err(message) => return Err(external(message)),
     };
-    let link = format!("{url}/add#{code}");
+    let approves = app.connect.browsers().allows(Access::Full);
+    let pairing = approves.map(|access| (new_code(), access));
+    let link = match &pairing {
+        // In the fragment: the server never sees the second half, which lets a browser in.
+        Some((pairing, _)) => format!("{url}/add#{code}-{pairing}"),
+        None => format!("{url}/add#{code}"),
+    };
     let request = ConnectRequest {
         qr: qr_matrix(&link)?,
         link,
+        approves,
         url: url.clone(),
         code: code.clone(),
         expires_at: now() + Millis::from(LINK_MINUTES) * 60 * 1000,
@@ -131,8 +141,12 @@ pub(crate) async fn start(app: &Shared, url: &str) -> Reply<ConnectStatus> {
     let (answer, answers) = mpsc::channel(1);
     // In place of an earlier request, whose task ends with its channel.
     app.connect.state().request = Some(Pending { request, answer });
-    let task = follow(app.clone(), line, code, url, token, answers);
-    tokio::spawn(task);
+    let wanted = Wanted {
+        url,
+        token,
+        pairing,
+    };
+    tokio::spawn(follow(app.clone(), line, code, wanted, answers));
     Ok(app.connect.status())
 }
 
@@ -181,19 +195,31 @@ impl Line {
     }
 }
 
+/// What a yes will store.
+struct Wanted {
+    url: String,
+    token: String,
+    /// Lets the browser in that opened the link.
+    pairing: Option<(String, Access)>,
+}
+
+/// The list that has this machine now.
+struct Added {
+    account: String,
+    machine: String,
+}
+
 /// Follows a request to its end, and shows what comes of it.
 async fn follow(
     app: Shared,
     mut line: Line,
     code: String,
-    url: String,
-    token: String,
+    wanted: Wanted,
     answers: mpsc::Receiver<bool>,
 ) {
     let ended = match settle(&app, &mut line, &code, answers).await {
-        Ok(Some(account)) => {
-            let account = ConnectAccount { url, account };
-            let adopted = adopt(&app, account, token).await;
+        Ok(Some(added)) => {
+            let adopted = keep(&app, added, wanted).await;
             adopted.err().map(|error| {
                 tracing::error!("cannot keep the link: {error:#}");
                 "The link could not be saved. The log of RustyCrew has the details.".into()
@@ -208,13 +234,30 @@ async fn follow(
     let _ = line.0.close(None).await;
 }
 
-/// The name of the account that has this machine now. `None` when the user gave the request up.
+async fn keep(app: &Shared, added: Added, wanted: Wanted) -> anyhow::Result<()> {
+    let Added { account, machine } = added;
+    // Before the machine is online: the browser tries as soon as it is.
+    if let Some((code, access)) = wanted.pairing
+        && app.connect.browsers().allows(access).is_some()
+    {
+        let kept = Auth::keep_code(app, &code, access, None).await;
+        kept.map_err(|error| anyhow::anyhow!(error.message))?;
+    }
+    let account = ConnectAccount {
+        url: wanted.url,
+        account,
+        machine,
+    };
+    adopt(app, account, wanted.token).await
+}
+
+/// `None` when the user gave the request up.
 async fn settle(
     app: &Shared,
     line: &mut Line,
     code: &str,
     mut answers: mpsc::Receiver<bool>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Added>, String> {
     let mut asker = None;
     loop {
         let heard = tokio::select! {
@@ -245,8 +288,13 @@ async fn settle(
                 app.connect.advance(code, Some(step));
             }
             // A server that skips the question gets no machine.
-            ToMachine::Linked if is_answered(app, code) => return Ok(asker),
-            ToMachine::Linked => return Err("The server did not wait for your answer.".into()),
+            ToMachine::Linked { machine } if is_answered(app, code) => {
+                let machine = plain(&machine, MAX_TARGET);
+                return Ok(asker.map(|account| Added { account, machine }));
+            }
+            ToMachine::Linked { .. } => {
+                return Err("The server did not wait for your answer.".into());
+            }
             ToMachine::Refused { message } => return Err(shown(&message)),
             ToMachine::Code { .. } | ToMachine::Unknown => {}
         }

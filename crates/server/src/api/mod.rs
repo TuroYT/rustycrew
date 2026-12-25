@@ -211,5 +211,6 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ConnectStart(call) => done(crate::connect::start(app, &call.url).await),
         Call::ConnectAnswer(call) => done(app.connect.answer(&call.code, call.accept)),
         Call::ConnectUnlink(_) => done(crate::connect::unlink(app).await),
+        Call::ConnectBrowsers(call) => done(crate::connect::set_browsers(app, call.rule).await),
     }
 }

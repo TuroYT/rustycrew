@@ -72,6 +72,24 @@ pub struct Device {
     pub approved_by: Option<DeviceId>,
 }
 
+/// The devices that `chosen` approved, directly or through each other. Whoever stole a device
+/// may have paired others with it.
+pub fn approved_by<'a>(devices: &'a [Device], chosen: &[&Device]) -> Vec<&'a Device> {
+    let mut makers: Vec<&DeviceId> = chosen.iter().map(|device| &device.id).collect();
+    let mut found = Vec::new();
+    loop {
+        let next = devices.iter().find(|device| {
+            let maker = device.approved_by.as_ref();
+            !makers.contains(&&device.id) && maker.is_some_and(|maker| makers.contains(&maker))
+        });
+        let Some(device) = next else {
+            return found;
+        };
+        makers.push(&device.id);
+        found.push(device);
+    }
+}
+
 /// What a device is approved with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +99,9 @@ pub enum ClientKind {
     Browser,
     /// The RustyCrew app, with a key that never leaves the phone.
     App,
+    /// A browser on the pages of a Connect server, with a key that it cannot read. The machine
+    /// may allow it less, see [`crate::BrowserRule`].
+    ConnectBrowser,
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
     Unknown,

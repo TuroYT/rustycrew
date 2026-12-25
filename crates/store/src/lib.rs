@@ -386,6 +386,13 @@ impl Store {
     pub async fn connect_set(&self, link: Option<ConnectAccount>) -> Result<()> {
         self.db.run(move |c| connect::set(c, link.as_ref())).await
     }
+    /// What browsers may do that come through Connect.
+    pub async fn connect_browsers(&self) -> Result<BrowserRule> {
+        self.db.run(|c| connect::browsers(c)).await
+    }
+    pub async fn connect_browsers_set(&self, rule: BrowserRule) -> Result<()> {
+        self.db.run(move |c| connect::set_browsers(c, rule)).await
+    }
 
     pub async fn pairing_add(&self, code: PairingCode) -> Result<()> {
         self.db.run(move |c| access::pairing_add(c, &code)).await

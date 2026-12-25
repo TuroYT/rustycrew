@@ -2,11 +2,11 @@
 
 use crate::{HomeArgs, client::Client, devices::open_data, pair::qr_lines, service};
 use anyhow::{Context, bail};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use rustycrew_platform::stop::Asks;
 use rustycrew_proto::{
-    ConnectLink, ConnectRequest, ConnectState, ConnectStatus, ConnectStep,
-    rpc::{ConnectAnswer, ConnectStart, ConnectStatusGet, ConnectUnlink},
+    Access, BrowserRule, ConnectLink, ConnectRequest, ConnectState, ConnectStatus, ConnectStep,
+    rpc::{ConnectAnswer, ConnectBrowsers, ConnectStart, ConnectStatusGet, ConnectUnlink},
 };
 use std::{
     io::{self, IsTerminal, Write},
@@ -33,6 +33,26 @@ pub enum ConnectCommand {
     Status(HomeArgs),
     /// Take this machine off its Connect server, also when that server is down
     Unlink(HomeArgs),
+    /// Decide what browsers may do here that come through Connect. Apps are not concerned
+    Browsers(BrowsersArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BrowsersArgs {
+    /// Left out, the command tells the rule of now
+    rule: Option<Rule>,
+    #[command(flatten)]
+    home: HomeArgs,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Rule {
+    /// As much as each browser was approved for
+    Full,
+    /// Watching, at most
+    Watch,
+    /// Nothing
+    Off,
 }
 
 #[derive(Debug, Args)]
@@ -48,6 +68,37 @@ pub async fn run(command: ConnectCommand) -> anyhow::Result<ExitCode> {
         ConnectCommand::Link(args) => link(&args.home.resolve()?, args.url).await,
         ConnectCommand::Status(home) => status(&home.resolve()?).await,
         ConnectCommand::Unlink(home) => unlink(&home.resolve()?).await,
+        ConnectCommand::Browsers(args) => browsers(&args.home.resolve()?, args.rule).await,
+    }
+}
+
+async fn browsers(home: &Path, rule: Option<Rule>) -> anyhow::Result<ExitCode> {
+    let rule = rule.map(|rule| match rule {
+        Rule::Full => BrowserRule::Full,
+        Rule::Watch => BrowserRule::Watch,
+        Rule::Off => BrowserRule::Off,
+    });
+    let rule = match (Client::connect(home).await?, rule) {
+        (Some(client), None) => client.call(ConnectStatusGet {}).await?.browsers,
+        (Some(client), Some(rule)) => client.call(ConnectBrowsers { rule }).await?.browsers,
+        (None, None) => open_data(home)?.0.connect_browsers().await?,
+        (None, Some(rule)) => {
+            open_data(home)?.0.connect_browsers_set(rule).await?;
+            rule
+        }
+    };
+    println!("{}", what_browsers_may(rule));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn what_browsers_may(rule: BrowserRule) -> &'static str {
+    match rule {
+        BrowserRule::Full => {
+            "Browsers that you approved can use this machine through Connect. \
+             The owner of that server could change the pages it sends them."
+        }
+        BrowserRule::Watch => "Browsers can only watch this machine through Connect.",
+        BrowserRule::Off => "Browsers cannot reach this machine through Connect. Apps can.",
     }
 }
 
@@ -116,6 +167,9 @@ fn print(request: &ConnectRequest) {
         "Open the link and sign in, or type the code at {}/add. It works once, within 15 minutes.",
         request.url
     );
+    if request.approves.is_some() {
+        println!("Only show the link to yourself: the browser that opens it is let in here.");
+    }
 }
 
 /// Waits for somebody to open the link, asks here, and waits for the server.
@@ -170,6 +224,7 @@ enum Progress {
 
 fn progress(status: ConnectStatus, code: &str) -> anyhow::Result<Progress> {
     let request = status.request.filter(|request| request.code == code);
+    let approves = request.as_ref().and_then(|request| request.approves);
     match (request.map(|request| request.step), status.link) {
         (Some(ConnectStep::Ended { message }), _) => bail!(message),
         (
@@ -179,9 +234,20 @@ fn progress(status: ConnectStatus, code: &str) -> anyhow::Result<Progress> {
                 address,
             }),
             _,
-        ) => Ok(Progress::Asked(format!(
-            "Link this machine to account {account}, asked by {browser} ({address})?"
-        ))),
+        ) => {
+            let also = match approves {
+                Some(Access::Full) => {
+                    "The browser that opened the link can then use this machine as you.\n"
+                }
+                Some(Access::ReadOnly) => {
+                    "The browser that opened the link can then watch this machine.\n"
+                }
+                None => "",
+            };
+            Ok(Progress::Asked(format!(
+                "{also}Link this machine to account {account}, asked by {browser} ({address})?"
+            )))
+        }
         (Some(_), _) => Ok(Progress::Waiting),
         (None, Some(link)) => Ok(Progress::Linked(link)),
         (None, None) => bail!("this request was given up or replaced by another one"),
@@ -298,6 +364,7 @@ mod tests {
             url: "https://c.example".into(),
             code: code.into(),
             link: String::new(),
+            approves: Some(Access::Full),
             qr: Vec::new(),
             expires_at: 0,
             step,
@@ -325,7 +392,14 @@ mod tests {
 
     #[test]
     fn a_request_is_followed_to_its_end() {
-        let of = |request, link| progress(ConnectStatus { link, request }, "A");
+        let of = |request, link| {
+            let status = ConnectStatus {
+                link,
+                request,
+                ..ConnectStatus::default()
+            };
+            progress(status, "A")
+        };
         let waiting = of(request("A", ConnectStep::Waiting), None);
         assert_eq!(waiting.unwrap(), Progress::Waiting);
         // Linked before, to the server that removed the machine: the request goes on.
@@ -340,6 +414,10 @@ mod tests {
             panic!("not asked")
         };
         assert!(question.contains("account ada") && question.contains("(1.2.3.4)"));
+        assert!(
+            question.starts_with("The browser that opened"),
+            "{question}"
+        );
         let end = ConnectStep::Ended {
             message: "Too late.".into(),
         };

@@ -69,6 +69,8 @@ fn close_frame(end: End) -> Option<CloseFrame> {
         End::TooLarge => (1009, "This message is too large."),
         End::Failed => (1011, "The server could not read its data."),
         End::Revoked => (4401, "This device is no longer paired."),
+        End::Barred => (1008, "This machine takes no browsers through Connect."),
+        End::Changed => (1012, "What this device may do has changed."),
         End::Silent => (4408, "No sign of life from the client."),
     };
     Some(CloseFrame {
@@ -144,7 +146,7 @@ async fn talk(
     tokio::select! {
         // Revocation first: neither a blocked write nor waiting messages may delay it.
         biased;
-        () = calls.session.revoked() => End::Revoked,
+        end = calls.session.cut() => end,
         _ = stopping.wait_for(|stopping| *stopping) => End::Stopping,
         end = writer.run(frames, replies) => end,
         end = read(&calls, stream, timing.silence) => end,

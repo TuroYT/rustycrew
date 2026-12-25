@@ -14,13 +14,14 @@ pub(crate) use upkeep::keep;
 use crate::{
     Config, Shared,
     api::{Reply, conflict},
+    auth::Auth,
     config::{connect_token, write_private},
     util::internal,
 };
 use adding::Pending;
 use anyhow::Context;
 use rustycrew_connect_api::link::plain;
-use rustycrew_proto::{ConnectLink, ConnectState, ConnectStatus, ConnectUnlinked};
+use rustycrew_proto::{BrowserRule, ConnectLink, ConnectState, ConnectStatus, ConnectUnlinked};
 use rustycrew_store::{ConnectAccount, Store};
 use std::{
     fs, io,
@@ -47,6 +48,7 @@ pub struct Connect {
 struct State {
     health: Health,
     request: Option<Pending>,
+    browsers: BrowserRule,
 }
 
 /// A server that has this machine in its list.
@@ -84,6 +86,7 @@ impl Default for Connect {
 impl Connect {
     pub(crate) async fn load(config: &Config, store: &Store) -> anyhow::Result<Self> {
         let connect = Self::default();
+        connect.state().browsers = store.connect_browsers().await?;
         let Some(account) = store.connect().await? else {
             return Ok(connect);
         };
@@ -121,7 +124,21 @@ impl Connect {
                 problem: state.health.problem.clone(),
             }),
             request: state.request.as_ref().map(Pending::shown),
+            browsers: state.browsers,
         }
+    }
+
+    /// What browsers may do that come through Connect.
+    pub(crate) fn browsers(&self) -> BrowserRule {
+        self.state().browsers
+    }
+
+    /// The page of this machine on the server at `origin`, if it is linked there.
+    pub(crate) fn page_at(&self, origin: &str) -> Option<String> {
+        let link = self.link.borrow();
+        let account = &link.as_ref()?.account;
+        (account.url == origin && !account.machine.is_empty())
+            .then(|| format!("{origin}/m/{}", account.machine))
     }
 
     /// Whether another request to `url` makes sense now.
@@ -150,6 +167,16 @@ async fn adopt(app: &Shared, account: ConnectAccount, token: String) -> anyhow::
     let link = Link { account, token };
     app.connect.link.send_replace(Some(Arc::new(link)));
     Ok(())
+}
+
+/// Browsers that come through Connect connect again by themselves, and get what `rule` leaves.
+pub(crate) async fn set_browsers(app: &Shared, rule: BrowserRule) -> Reply<ConnectStatus> {
+    let stored = app.store.connect_browsers_set(rule).await;
+    stored.map_err(internal)?;
+    app.connect.state().browsers = rule;
+    Auth::end_connect_browsers(app).await?;
+    tracing::info!(?rule, "rule for browsers through Connect changed");
+    Ok(app.connect.status())
 }
 
 /// Ends the link at once, whether the server can be reached or not.

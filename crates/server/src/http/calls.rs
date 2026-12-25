@@ -40,6 +40,10 @@ pub(crate) enum End {
     Silent,
     /// The device was revoked.
     Revoked,
+    /// This machine takes no browsers through Connect.
+    Barred,
+    /// What the device may do has changed. It connects again to learn it.
+    Changed,
     TooLarge,
     Garbled,
     /// The server could not read or send its data.
@@ -240,7 +244,7 @@ impl Calls {
     }
 
     async fn run(&self, job: Job) {
-        if self.session.is_revoked() {
+        if self.session.is_cut() {
             return;
         }
         let ClientFrame { id, call } = job.frame;
