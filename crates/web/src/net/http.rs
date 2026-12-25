@@ -116,7 +116,8 @@ fn status_error(status: u16) -> RpcError {
     RpcError::new(code, message)
 }
 
-fn device_name() -> String {
+/// What this browser calls itself, such as `Firefox on Android`.
+pub fn device_name() -> String {
     let agent = web_sys::window()
         .and_then(|window| window.navigator().user_agent().ok())
         .unwrap_or_default();

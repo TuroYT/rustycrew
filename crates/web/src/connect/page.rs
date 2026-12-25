@@ -1,0 +1,148 @@
+//! Addresses of the Connect pages, and the frame around them.
+
+use super::use_connect;
+use crate::app::use_app;
+use crate::ui::{Button, Glyph, Icon, Kind, Size};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use rustycrew_proto::PRODUCT;
+use wasm_bindgen::JsValue;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    /// `/`, and any address that is not known.
+    Machines,
+    /// `/settings`
+    Settings,
+    /// `/reset`, where the owner types the code of `reset-owner`.
+    Reset,
+}
+
+impl Page {
+    pub fn parse(path: &str) -> Self {
+        match path.trim_end_matches('/') {
+            "/settings" => Self::Settings,
+            "/reset" => Self::Reset,
+            _ => Self::Machines,
+        }
+    }
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Machines => "/",
+            Self::Settings => "/settings",
+            Self::Reset => "/reset",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Machines => "Machines",
+            Self::Settings => "Settings",
+            Self::Reset => "New password",
+        }
+    }
+}
+
+/// The page of the address bar.
+pub fn current() -> Page {
+    Page::parse(&location().pathname().unwrap_or_default())
+}
+
+/// Puts a page in the address bar.
+pub fn push(page: Page) {
+    if page != current()
+        && let Ok(history) = window().history()
+    {
+        // Browsers throttle runaway navigation by throwing; the screen still changes.
+        let _ = history.push_state_with_url(&JsValue::NULL, "", Some(page.path()));
+    }
+}
+
+/// A link to a page, followed without loading the document again.
+#[component]
+pub fn PageLink(
+    to: Page,
+    #[prop(default = "")] class: &'static str,
+    children: Children,
+) -> impl IntoView {
+    let connect = use_connect();
+    view! {
+        <a
+            href=to.path() class=class
+            aria-current=move || (connect.page.get() == to).then_some("page")
+            on:click=move |event| {
+                let elsewhere =
+                    event.ctrl_key() || event.meta_key() || event.shift_key() || event.alt_key();
+                if !elsewhere {
+                    event.prevent_default();
+                    connect.go(to);
+                }
+            }
+        >
+            {children()}
+        </a>
+    }
+}
+
+/// The bar at the top, and the page under it.
+#[component]
+pub fn Frame(children: Children) -> impl IntoView {
+    let app = use_app();
+    let connect = use_connect();
+    let busy = RwSignal::new(false);
+    let sign_out = move |_| {
+        busy.set(true);
+        spawn_local(async move {
+            match super::api::sign_out().await {
+                Ok(()) => {
+                    // The next one to sign in starts from the machines.
+                    connect.go(Page::Machines);
+                    connect.load();
+                }
+                Err(problem) => app.ui.toasts.error(problem.message),
+            }
+            let _ = busy.try_set(false);
+        });
+    };
+    view! {
+        <div class="connect">
+            <header class="connect-bar">
+                <PageLink to=Page::Machines class="connect-brand">
+                    <img src="/icon.svg" alt="" width="20" height="20"/>
+                    <span>{PRODUCT}</span>
+                </PageLink>
+                <nav class="connect-nav" aria-label="Pages">
+                    <PageLink to=Page::Machines>
+                        <Glyph icon=Icon::Server/>
+                        <span>"Machines"</span>
+                    </PageLink>
+                    <PageLink to=Page::Settings>
+                        <Glyph icon=Icon::Settings2/>
+                        <span>"Settings"</span>
+                    </PageLink>
+                </nav>
+                <Button kind=Kind::Ghost size=Size::Sm busy on:click=sign_out>"Sign out"</Button>
+            </header>
+            <main class="page-scroll topbar-fade">
+                <div class="page settings-body">{children()}</div>
+            </main>
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_round_trip() {
+        for page in [Page::Machines, Page::Settings, Page::Reset] {
+            assert_eq!(Page::parse(page.path()), page);
+        }
+        assert_eq!(Page::parse("/settings/"), Page::Settings);
+        for unknown in ["", "/nothing", "/settings/more", "/m/mac_1"] {
+            assert_eq!(Page::parse(unknown), Page::Machines, "{unknown}");
+        }
+    }
+}

@@ -6,6 +6,7 @@ pub mod app;
 pub mod clock;
 pub mod commands;
 pub mod composer;
+mod connect;
 mod connection;
 #[cfg(debug_assertions)]
 mod demo;

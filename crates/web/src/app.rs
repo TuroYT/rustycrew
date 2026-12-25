@@ -143,13 +143,12 @@ impl App {
     }
 }
 
-/// Builds the app and starts the connection, or the demo.
-fn boot() -> App {
-    let (net, woken) = Net::new();
+/// What components need, not connected to any machine.
+fn assemble(net: Net) -> App {
     let shell = Shell::default();
     let router = Router::start();
     let prefs = Prefs::start();
-    let app = App {
+    App {
         net,
         shell,
         open: OpenThreads::new(net, shell),
@@ -163,11 +162,17 @@ fn boot() -> App {
         ui: Ui::new(),
         clock: Clock::start(),
         sidebar: SidebarState::new(shell, prefs),
-    };
-    router.intercept_links();
+    }
+}
+
+/// Builds the app and starts the connection, or the demo.
+fn boot() -> App {
+    let (net, woken) = Net::new();
+    let app = assemble(net);
+    app.router.intercept_links();
     app.commands.listen(move || app.key_context());
     #[cfg(debug_assertions)]
-    if router.is_demo() {
+    if app.router.is_demo() {
         crate::demo::start(app);
         return app;
     }
@@ -178,6 +183,27 @@ fn boot() -> App {
 /// The whole page.
 #[component]
 pub fn Root() -> impl IntoView {
+    if crate::connect::serves_this_page() {
+        view! { <Hosted/> }.into_any()
+    } else {
+        view! { <Machine/> }.into_any()
+    }
+}
+
+/// The pages of a Connect server, which stands between this browser and its machines.
+#[component]
+fn Hosted() -> impl IntoView {
+    let (net, _) = Net::new();
+    provide_context(assemble(net));
+    view! {
+        <crate::connect::Root/>
+        <crate::ui::Hosts/>
+    }
+}
+
+/// The app, on the machine that serves this page.
+#[component]
+fn Machine() -> impl IntoView {
     let app = boot();
     provide_context(app);
     let gate = Memo::new(move |_| {
