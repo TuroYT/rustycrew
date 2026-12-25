@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- assets/icon.svg without its square, moved into the zone that no launcher cuts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <group
+        android:translateX="18"
+        android:translateY="16">
+        <path
+            android:fillColor="#9FB0AD"
+            android:pathData="M11,27a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0zM6,51a10.5,10.5 0,0 1,21 0zM42,27a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0zM37,51a10.5,10.5 0,0 1,21 0z" />
+        <path
+            android:fillColor="#5CC4BA"
+            android:pathData="M25,22a7,7 0,1 1,14 0a7,7 0,1 1,-14 0zM18.5,52a13.5,13.5 0,0 1,27 0z"
+            android:strokeColor="#12211F"
+            android:strokeWidth="3" />
+    </group>
+</vector>

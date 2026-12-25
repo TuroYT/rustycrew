@@ -63,7 +63,7 @@ impl Core {
         .await
     }
 
-    /// Connects a page to a machine and keeps it connected until the session is closed.
+    /// Connects a page to a machine and keeps it connected until the session ends.
     pub async fn open(&self, machine: String, page: Arc<dyn Page>) -> Result<Session, CoreError> {
         let (net, machines) = (self.net.clone(), self.machines.clone());
         self.run(async move {
@@ -74,7 +74,7 @@ impl Core {
     }
 
     /// Removes a machine and this phone's key for it, after asking the machine to remove the
-    /// phone. Close its session first.
+    /// phone. End its session first.
     pub async fn forget(&self, machine: String) -> Result<Forgotten, CoreError> {
         let (net, machines) = (self.net.clone(), self.machines.clone());
         self.run(async move {

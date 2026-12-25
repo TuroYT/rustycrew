@@ -54,7 +54,7 @@ async fn a_phone_pairs_connects_and_talks() {
     screen.session.send(vec![MESSAGE, b'x']);
     assert_eq!(screen.frame(MESSAGE).await, b"x");
 
-    screen.session.close();
+    screen.session.end();
     while screen.next().await.is_some() {}
 }
 

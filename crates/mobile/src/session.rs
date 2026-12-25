@@ -46,7 +46,7 @@ enum Command {
     Close,
 }
 
-/// Ends when it is closed or dropped.
+/// Goes on until [`Self::end`] or until it is dropped.
 #[derive(uniffi::Object)]
 pub struct Session {
     commands: mpsc::UnboundedSender<Command>,
@@ -70,7 +70,8 @@ impl Session {
         self.tell(Command::Wake);
     }
 
-    pub fn close(&self) {
+    /// Says goodbye to the machine. The name `close` belongs to the generated Kotlin.
+    pub fn end(&self) {
         self.tell(Command::Close);
     }
 }

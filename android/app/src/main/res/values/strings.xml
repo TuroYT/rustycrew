@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">RustyCrew</string>
+    <string name="phone_name">RustyCrew on %1$s</string>
+
+    <string name="machines">Machines</string>
+    <string name="add_machine">Add a machine</string>
+    <string name="no_machine">Run this on the computer where RustyCrew is installed, then open the link it prints on this phone. You can also type the address and the code here.</string>
+    <string name="pair_command" translatable="false">rustycrew pair</string>
+    <string name="address">Address</string>
+    <string name="address_hint" translatable="false">192.168.1.4:4577</string>
+    <string name="code">Pairing code</string>
+    <string name="code_hint" translatable="false">7K2M-9QXD-0HTR</string>
+    <string name="missing_address">Type the address of the machine.</string>
+    <string name="missing_code">Type the pairing code.</string>
+    <string name="cancel">Cancel</string>
+    <string name="pair">Pair</string>
+    <string name="pairing">Pairing…</string>
+    <string name="pair_question">Pair with this machine?</string>
+    <string name="pair_warning">%1$s\n\nContinue only if you have just made this code yourself. This phone gets the access that the code carries: normally full control of the agents there, and through them of the computer.</string>
+    <string name="paired">%1$s is paired</string>
+    <string name="replace_question">Replace the approval?</string>
+    <string name="replace_warning">%1$s\n\nReplacing it makes a new key for this phone. The machine keeps the old entry in its device list until you remove it there.</string>
+    <string name="replace">Replace</string>
+    <string name="failed">That did not work</string>
+    <string name="ok">OK</string>
+
+    <string name="local_network">Access to your local network</string>
+    <string name="local_network_reason">%1$s is on your own network. Android asks whether RustyCrew may reach devices there. Without it, this address looks as if nothing answered.</string>
+    <string name="continue_action">Continue</string>
+
+    <string name="connecting">Connecting…</string>
+    <string name="connected">Connected through %1$s</string>
+    <string name="retrying">%1$s\n\nTrying again in a moment.</string>
+    <string name="retry">Try now</string>
+    <string name="forget">Forget this machine</string>
+    <string name="forget_question">Forget %1$s?</string>
+    <string name="forget_warning">This phone loses its access and the key for it. To use the machine again, pair with a new code.</string>
+    <string name="forget_action">Forget</string>
+    <string name="forgetting">Forgetting…</string>
+    <string name="still_listed">The machine did not answer</string>
+    <string name="still_listed_detail">The key is gone from this phone, but %1$s still lists it. Remove it there in Settings, Sharing &amp; access.</string>
+</resources>
