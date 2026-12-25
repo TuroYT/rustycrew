@@ -1,2 +1,7 @@
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+# Every Leptos component returns the same type. The browser bundle is a fifth smaller, and
+# builds faster.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", "erase_components"]

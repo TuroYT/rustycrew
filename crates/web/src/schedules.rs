@@ -619,19 +619,17 @@ fn Destination(fields: Fields) -> impl IntoView {
 #[component]
 fn Timing(fields: Fields, browser: Option<String>) -> impl IntoView {
     let units: Vec<(Unit, &'static str)> = Unit::ALL.iter().map(|u| (*u, u.label())).collect();
-    let weekday_buttons = (0u8..7)
-        .map(|day| {
-            view! {
-                <button
-                    type="button" class="chip"
-                    aria-pressed=move || fields.weekdays.with(|d| d.contains(&day)).to_string()
-                    on:click=move |_| fields.weekdays.update(|d| *d = data::toggle_weekday(d, day))
-                >
-                    {data::WEEKDAYS[usize::from(day)]}
-                </button>
-            }
-        })
-        .collect_view();
+    let weekday = move |day: u8| {
+        view! {
+            <button
+                type="button" class="chip"
+                aria-pressed=move || fields.weekdays.with(|d| d.contains(&day)).to_string()
+                on:click=move |_| fields.weekdays.update(|d| *d = data::toggle_weekday(d, day))
+            >
+                {data::WEEKDAYS[usize::from(day)]}
+            </button>
+        }
+    };
     let zones = Signal::derive(move || {
         data::zone_options(browser.as_deref(), &fields.zone.get())
             .into_iter()
@@ -686,7 +684,7 @@ fn Timing(fields: Fields, browser: Option<String>) -> impl IntoView {
                     </div>
                     <div class="field" role="group" aria-labelledby="schedule-days">
                         <span class="setting-label" id="schedule-days">"Days to run"</span>
-                        <div class="chips">{weekday_buttons.clone()}</div>
+                        <div class="chips">{(0u8..7).map(weekday).collect_view()}</div>
                         <p class="note">"None selected means every day."</p>
                     </div>
                 }.into_any(),
