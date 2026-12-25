@@ -1,54 +1,69 @@
-# RustyCrew
+<p align="center">
+  <img src="assets/icon.svg" alt="" width="72" height="72">
+</p>
+
+<h1 align="center">RustyCrew</h1>
+
+<p align="center">
+  Run coding agents on your own machine and follow them from a browser, a desktop window or a paired phone.
+</p>
+
+<p align="center">
+  <a href="https://github.com/TuroYT/rustycrew/actions/workflows/ci.yml"><img src="https://github.com/TuroYT/rustycrew/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
+</p>
+
+<p align="center">
+  <a href="https://turoyt.github.io/rustycrew/">Site</a> ·
+  <a href="https://turoyt.github.io/rustycrew/demo/">Live demo</a> ·
+  <a href="docs/guide/">Guide</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/app-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/app-light.webp">
+    <img src="assets/readme/app-light.webp" alt="A thread in RustyCrew: the list of threads on the left, a plan, a steering message and the answer of the agent in the middle, and the message box below. The data is made up, from the demo." width="900">
+  </picture>
+</p>
 
 RustyCrew is an unofficial Rust transcription of [T3 Code](https://github.com/pingdotgg/t3code).
-It runs coding agents on your machine, and you follow and steer them from a browser.
-The screens and their behaviour are ported from T3 Code. The server is written in Rust,
-and so is the web client, which is compiled to WebAssembly.
-
-RustyCrew is not affiliated with T3 Tools and is not endorsed by them.
+It is not affiliated with T3 Tools and is not endorsed by them. The screens and their
+behaviour are ported from T3 Code. The server is written in Rust, and so is the web client,
+which is compiled to WebAssembly.
 
 **Status: work in progress.** The screens were rewritten recently and are still being
-compared with the original. It is developed on Linux and tested on Linux, macOS
-and Windows.
-There is no release yet, so you have to build it.
+compared with the original. There is no release yet, so you have to build it.
 
 ## What it does
 
 - Projects and threads, with approvals, questions, plans and a message queue.
-- Claude Code, Codex, and agents that speak the [Agent Client Protocol](https://agentclientprotocol.com).
-  You install and sign in to the agents yourself.
+- Claude Code, Codex, OpenCode, Gemini CLI, and any other agent that speaks the
+  [Agent Client Protocol](https://agentclientprotocol.com). You install and sign in to the
+  agents yourself.
 - One git worktree per thread if you want it, a diff for each turn, and revert.
 - A terminal, a file editor, search in project files, commits and GitHub pull requests.
 - Scheduled prompts, and token usage per agent and per model.
-- Pairing, to open the same threads from a phone or another computer.
+- Pairing, to open the same threads from a phone or another computer on your network.
 
-T3 Code's mobile apps, cloud relay and built-in browser are not ported.
+T3 Code's cloud relay and built-in browser are not ported.
 
-## Install
+## State of each platform
 
-There is no release yet, so there is nothing to download today. The project is set up to
-publish them: a version tag builds archives for Linux (x86_64 and aarch64, glibc 2.35 or
-newer) and macOS (Apple silicon and Intel), with a `SHA256SUMS` file and build
-attestations. Until the first one exists, `scripts/install.sh` stops with the message
-"there is no release yet". Once a release is published, this installs it in `~/.local/bin`
-after checking its SHA-256:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh | sh
-```
-
-Windows 10 (1809 or newer) and 11 run it natively, without WSL. There is no archive for it
-yet, so [build it](#build-and-run). Install [Git for Windows](https://git-scm.com) first:
-Claude Code also runs its commands in the Bash that comes with it.
-
-On macOS, two kinds of program are not stopped with their owner, because finding them reads
-`/proc`: one that an agent starts in a session of its own (`setsid`), and one that keeps
-running after its terminal shell has exited. Linux has no such gap.
+| | Server and command line | Desktop window | Notes |
+|---|---|---|---|
+| Linux | Developed and used here | Tried by hand | |
+| macOS | Tested on GitHub's macOS machines | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
+| Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's Windows machines only | Not built | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
+| Android | In progress, not released | | See [docs/ANDROID.md](docs/ANDROID.md) |
+| RustyCrew Connect | In progress, not released | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
 
 ## Build and run
 
-You need Git, a stable Rust toolchain (rustup reads `rust-toolchain.toml`) and
-[Trunk](https://trunkrs.dev). Pull requests also need the GitHub CLI, `gh`.
+There is no release yet, so nothing to download. You need Git, a stable Rust toolchain
+(rustup reads `rust-toolchain.toml`) and [Trunk](https://trunkrs.dev). On Linux for x86_64,
+the build links with `lld`. Pull requests also need the GitHub CLI, `gh`.
 
 ```sh
 git clone https://github.com/TuroYT/rustycrew
@@ -59,39 +74,33 @@ cargo run --release -p rustycrew
 This starts the server and opens the browser. `rustycrew doctor` checks what is
 installed on the machine, and `rustycrew pair` prints a link for another device.
 
-To keep it running in the background, `rustycrew service install` sets up a systemd user
-service on Linux, a launchd agent on macOS or a scheduled task on Windows, none of which
-needs an administrator. Add `--dry-run` to see what it would write
-and run. `rustycrew service status` and `rustycrew service uninstall` do what they say.
-Without lingering, systemd stops user services when you log out: see `loginctl enable-linger`.
+To keep the server running in the background, `rustycrew service install` sets up a systemd
+user service on Linux, a launchd agent on macOS or a scheduled task on Windows, none of which
+needs an administrator (`--dry-run` shows what it would do). The desktop window, built after
+the web client with `cargo run --release -p rustycrew-desktop`, needs the development files of
+GTK 3, WebKitGTK 4.1 and D-Bus on Linux. The other options are in the [guide](docs/guide/).
 
-## Desktop app
+The project is set up to publish archives for Linux and macOS, with checksums and build
+attestations, when a version is tagged. Until the first release exists, `scripts/install.sh`
+stops with "there is no release yet".
 
-`rustycrew-desktop` shows the same client in a window of its own. It uses the server that
-already runs on your data folder, or else starts one that ends with the window. It is not
-in the releases yet, so build it, after the web client as above:
+## Security in short
 
-```sh
-cargo run --release -p rustycrew-desktop
-```
+RustyCrew runs commands with your rights, so access to it is access to your machine. It
+listens on 127.0.0.1 unless you ask otherwise. Another device needs a pairing code that
+works once and expires after 15 minutes. The agents are not sandboxed by RustyCrew. To
+report a vulnerability, read [SECURITY.md](SECURITY.md).
 
-macOS needs nothing more. Linux needs the development files of GTK 3, WebKitGTK 4.1 and D-Bus:
+## Contributing
 
-- Debian and Ubuntu: `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev`
-- Fedora: `sudo dnf install gtk3-devel webkit2gtk4.1-devel dbus-devel`
-- Arch: `sudo pacman -S --needed gtk3 webkit2gtk-4.1 dbus`
+Bug reports, questions and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Please follow the [code of conduct](CODE_OF_CONDUCT.md). The crates and the rules between them
+are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-On Linux, `rustycrew-desktop --add-to-menu` puts it in your applications menu and
-`--remove-from-menu` takes it out again.
+## Licence and origin
 
-## Documentation
-
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the crates, the engine and the security rules
-- [CONTRIBUTING.md](CONTRIBUTING.md): build, test and conventions
-- [docs/WEB.md](docs/WEB.md): how the web client is organised
-- [DESIGN.md](DESIGN.md): colours, sizes and components
-
-## License
-
-[MIT](LICENSE). [NOTICE](NOTICE) has the licences of T3 Code, the Lucide icons and the
-Inter font.
+[MIT](LICENSE). The interface and parts of the behaviour come from
+[T3 Code](https://github.com/pingdotgg/t3code), which is MIT too. [NOTICE](NOTICE) has the
+licences of T3 Code, the Lucide icons and the Inter font, and says whose marks the agent logos
+are. Every release archive will carry `THIRD_PARTY_LICENSES.txt`, the licences of the Rust
+crates inside the program.
