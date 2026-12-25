@@ -11,6 +11,7 @@ pub mod appearance;
 pub mod archive;
 pub mod chat;
 pub mod config;
+pub mod connect;
 pub mod controls;
 pub mod device;
 pub mod devices;
@@ -129,7 +130,15 @@ fn page(section: Section) -> AnyView {
         Section::Projects => view! { <projects::Projects/> }.into_any(),
         Section::SourceControl => view! { <git::SourceControl/> }.into_any(),
         Section::Worktrees => view! { <git::Worktrees/> }.into_any(),
-        Section::Access => view! { <devices::Devices/> }.into_any(),
+        Section::Access => {
+            // The page of the devices says what a read-only one cannot do.
+            let full = untrack(|| use_app().shell.full_access());
+            view! {
+                <devices::Devices/>
+                {full.then(|| view! { <connect::Connect/> })}
+            }
+            .into_any()
+        }
         Section::About => view! { <about::About/> }.into_any(),
         Section::Archive => view! { <archive::Archive/> }.into_any(),
     }

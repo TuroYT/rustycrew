@@ -41,6 +41,7 @@ pub fn start(app: App) {
         saved: RefCell::default(),
         edited_by_others: Cell::new(asks_for("edited")),
         last_id: Cell::new(0),
+        connect: RefCell::default(),
     });
     let mut hello = data::hello(now());
     if asks_for("readonly") {
@@ -83,6 +84,7 @@ struct Demo {
     /// Somebody else is about to change the next file that is saved.
     edited_by_others: Cell<bool>,
     last_id: Cell<u32>,
+    connect: RefCell<ConnectStatus>,
 }
 
 fn ok(value: impl Serialize) -> Answer {
@@ -424,6 +426,23 @@ impl Demo {
             }
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
             Call::UsageGet(call) => ok(data::usage(now, call.utc_offset_minutes, call.bucket)),
+            Call::ConnectStatusGet(_) => {
+                let status = self.connect.borrow().clone();
+                data::connect_goes_on(&mut self.connect.borrow_mut());
+                ok(status)
+            }
+            Call::ConnectStart(call) => {
+                *self.connect.borrow_mut() = data::connect_request(now, &call.url);
+                ok(&*self.connect.borrow())
+            }
+            Call::ConnectAnswer(call) => {
+                *self.connect.borrow_mut() = data::connect_answer(call.accept);
+                ok(&*self.connect.borrow())
+            }
+            Call::ConnectUnlink(_) => ok(self.connect.take().link.map(|link| ConnectUnlinked {
+                url: link.url,
+                told: true,
+            })),
             Call::DevicesList(_) => ok(data::devices(now)),
             Call::DevicesStatus(_) => ok(data::device_status(&data::devices(now))),
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),

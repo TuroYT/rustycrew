@@ -127,6 +127,9 @@ entries! {
         "Put before the name of the branches that threads create.";
     GIT_WORKTREE_ROOT = Worktrees, "worktree-root", "Worktree folder",
         "Where worktrees go. Empty uses the RustyCrew data folder.";
+
+    CONNECT = Access, "connect", "Connect server",
+        "Lists this machine on your own Connect server, where you sign in from any device.";
 }
 
 /// Rows that match `query`, the best first: a title that starts with the words, then any

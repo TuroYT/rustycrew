@@ -193,7 +193,7 @@ fn Offer(
             LinkStep::Asked => view! {
                 <p class="connect-wait" role="status">
                     <Spinner/>
-                    <span>"Answer the question in the terminal of "<bdi>{name}</bdi>"."</span>
+                    <span>"Answer the question on "<bdi>{name}</bdi>", where you asked for this code."</span>
                 </p>
                 // A page that was loaded again does not know that it was waiting.
                 <Show when=move || !busy.get()>
@@ -203,7 +203,7 @@ fn Offer(
                 </Show>
             }.into_any(),
             LinkStep::Waiting | LinkStep::Linked => view! {
-                <p>"Continue only if you have just run this command yourself."</p>
+                <p>"Continue only if you have just asked for this code yourself."</p>
                 <div class="standalone-actions">
                     <Button kind=Kind::Primary size=Size::Sm busy on:click=move |_| ask()>"Add machine"</Button>
                     <PageLink to=Page::Machines class="connect-link">"Cancel"</PageLink>
