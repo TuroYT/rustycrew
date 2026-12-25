@@ -48,41 +48,6 @@ jobs:
       - run: shellcheck -s sh scripts/*.sh
       - run: sh scripts/test-install.sh
 
-  macos:
-    name: Tests on macOS
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - run: |
-          git config --global user.name CI
-          git config --global user.email ci@example.invalid
-          git config --global init.defaultBranch main
-      - run: cargo test --no-fail-fast
-
-  # Windows is not supported. The build must say so, not fail on an obscure error.
-  windows:
-    name: Windows is refused clearly
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - shell: bash
-        env:
-          CARGO_TERM_COLOR: never
-        run: |
-          if cargo check -p rustycrew 2> check.log; then echo "it built on Windows"; exit 1; fi
-          head -c 3000 check.log
-          grep -F "runs on Linux and macOS only" check.log
-
   desktop:
     name: Desktop app on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

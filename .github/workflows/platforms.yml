@@ -1,0 +1,56 @@
+name: Platforms
+
+# Apart from CI, whose runs a newer push replaces while they wait: these take long, and
+# a result is wanted for every commit.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  macos:
+    name: Tests on macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - run: cargo test --no-fail-fast
+
+  # Windows is not supported. The build must say so, not fail on an obscure error.
+  windows:
+    name: Windows is refused clearly
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          if cargo check -p rustycrew 2> check.log; then echo "it built on Windows"; exit 1; fi
+          head -c 3000 check.log
+          grep -F "runs on Linux and macOS only" check.log
