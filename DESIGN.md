@@ -44,8 +44,9 @@ the dark). There is `destructive`, `warning`, `success` and `info`, and
 ## Type
 
 The font of the system for the interface and prose, its monospace for code, commands, paths
-and branches. No font is downloaded. The user can put a family in front for the interface,
-the prompt, code and the terminal.
+and branches. Inter is served with the page, for systems whose own font a browser cannot
+name; nothing comes from another site. The user can put a family in front for the
+interface, the prompt, code and the terminal.
 
 | | Size on line | Use |
 |---|---|---|
@@ -68,8 +69,8 @@ by 1px lines.
 
 What floats is glass: the background at 80% over a blur. `.surface-glass`, `.dropdown-glass`
 and `.dialog-glass` are the only three materials. They turn opaque when the browser cannot
-blur or the system asks for less transparency. A faint grain covers the window and the
-sidebar.
+blur or the system asks for less transparency. A faint grain covers the
+sidebar and the pages that stand alone.
 
 ## The frame
 

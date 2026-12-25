@@ -13,7 +13,7 @@ crates/server   http, auth, hub, engine, mcp, scheduler
    |-- crates/git      worktrees, checkpoints, diffs, commits, pull requests
    `-- crates/term     pseudo-terminals with replay
 crates/cli      the `rustycrew` command
-crates/desktop  optional native window around the same page
+crates/peer     encrypted channel between a machine and its clients (docs/CONNECT.md)
 crates/fake-agent  scripted agent speaking all three protocols, for tests
 ```
 
@@ -62,6 +62,10 @@ next prompt starts a fresh native session carrying a bounded transcript of the
 turns that remain. Switching agent and forking without native support use the same
 transcript handoff.
 
+A message marked `fresh` (`/clear`) also starts a new native session, but with nothing of
+the turns before it. It is queued rather than given to a running turn, and a later handoff
+begins at the last fresh message.
+
 ## Git
 
 The `git` executable, never libgit2, so the user's config, hooks and credentials
@@ -82,9 +86,10 @@ files git would list, so `.gitignore` is respected.
 
 ## Machine access
 
-- `EditorOpen` starts an editor of a fixed list found in the `PATH`, with arguments given
+- `EditorOpen` opens the folder of a thread or of a project in an editor of a fixed list found in the `PATH`, with arguments given
   one by one (no shell). It is offered only to a browser on the server's own machine: the
   peer must be loopback, the `Host` a loopback name, and no proxy header present.
+- `SourceToolsGet` runs `git` and `gh` to say their versions and whether `gh` is signed in.
 - `ProjectsScan` reads session folders of agents and the usual code folders, within a
   time and count limit, and never writes. Addresses are returned without credentials.
 - `SkillsList` reads the head of `SKILL.md` files in the folders each agent uses. Skills

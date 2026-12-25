@@ -63,7 +63,7 @@ Each area is reached through one function, so that none has to know the inside o
 | `composer::remember_place()` | Call it right before going to the thread a message starts: the composer then glides from where it was |
 | `new_thread::project_of(app, asked)` | The project a new thread is for: the one asked for, else the last used, else the first |
 | `composer::draft::unsent(app)` | New threads begun and not sent: project, first line, attachments, date. Newest first |
-| `composer::draft::discard_unsent(&project)` | Throws one away |
+| `composer::start_fresh(&thread)` | What `/clear` does: the next message of the thread starts a new session of its agent |
 | `settings::open(app, Section::…)` | Opens a page of the settings |
 | `app.open_terminal(&project, command)` | Starts a terminal and shows it |
 | `app.git.of(&target)` | The push, pull, clone or pull request that runs for a thread, if any |
@@ -220,7 +220,7 @@ copies and says so next to the button.
 | A panel next to a button, or on hover | `Popover`, `HoverCard` |
 | Fields | `TextField`, `Switch`, `Checkbox`, `Segmented` |
 | Small things | `Kbd`, `Badge`, `Skeleton`, `Spinner`, `ScrollFade`, `CollapsibleSectionHeader` |
-| Icons | `Glyph` (line), `FilledGlyph` (states), `AgentLogo`, `Logo` (ours), `StatusMark`, `PrMark` |
+| Icons | `Glyph` (line), `FilledGlyph` (states), `AgentLogo`, `Logo` (ours), `PrMark` |
 
 `data-tip="…"` on any element gives it a tooltip, `data-tip-keys` adds a shortcut to it.
 `IconButton` takes a `command` and does both. Attributes and handlers put on `Button` and
@@ -275,8 +275,8 @@ the user come after ours. Browsers keep Ctrl+N, T, W and 1 to 9 for themselves u
 page runs as an app: `Commands::shortcut` then gives another shortcut of the command, if it
 has one.
 
-Text zones say what they are, since shortcuts depend on it: `data-keys="composer"` and
-`data-keys="terminal"` on their root. A floating layer that handles its own keys carries
+Text zones say what they are, since shortcuts depend on it: `data-keys="composer"`,
+`"terminal"` or `"find"` (it has a search of its own) on their root. A floating layer that handles its own keys carries
 `data-layer`, which turns shortcuts off while it is there.
 
 ## CSS
@@ -300,8 +300,7 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
 - Set `--icon` where icons need another size than 1rem.
 - Nothing animates on load. `base.css` removes motion when the system asks for it. Panels
   take `--panel-duration`, 0 unless the user chose otherwise.
-- Widths that matter are 980, 767 and 639px. `.only-narrow` and `.only-wide` switch at the
-  last one.
+- Widths that matter are 980, 767 and 639px.
 - Paths, commands and branches get `.mono` or `<code>`. Text written by people or agents
   gets `dir="auto"`. `.truncate`, `.tabular`, `.unseen` are in `base.css`.
 - Inline `style` attributes pass the server's content policy. Inline scripts pass only
