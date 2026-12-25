@@ -8,8 +8,8 @@ and so is the web client, which is compiled to WebAssembly.
 RustyCrew is not affiliated with T3 Tools and is not endorsed by them.
 
 **Status: work in progress.** The screens were rewritten recently and are still being
-compared with the original. It is developed and tested on Linux only. There is no
-release yet, so you have to build it.
+compared with the original. It is developed on Linux and tested on Linux and macOS.
+There is no release yet, so you have to build it.
 
 ## What it does
 
@@ -22,6 +22,22 @@ release yet, so you have to build it.
 - Pairing, to open the same threads from a phone or another computer.
 
 T3 Code's mobile apps, cloud relay and built-in browser are not ported.
+
+## Install
+
+There is no release yet, so there is nothing to download today. The project is set up to
+publish them: a version tag builds archives for Linux (x86_64 and aarch64, glibc 2.35 or
+newer) and macOS (Apple silicon and Intel), with a `SHA256SUMS` file and build
+attestations. Until the first one exists, `scripts/install.sh` stops with the message
+"there is no release yet". Once a release is published, this installs it in `~/.local/bin`
+after checking its SHA-256:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh | sh
+```
+
+Windows is not supported, because agents are stopped through Unix process groups.
+Use WSL 2.
 
 ## Build and run
 
@@ -37,9 +53,15 @@ cargo run --release -p rustycrew
 This starts the server and opens the browser. `rustycrew doctor` checks what is
 installed on the machine, and `rustycrew pair` prints a link for another device.
 
+To keep it running in the background, `rustycrew service install` sets up a systemd user
+service on Linux or a launchd agent on macOS. Add `--dry-run` to see what it would write
+and run. `rustycrew service status` and `rustycrew service uninstall` do what they say.
+Without lingering, systemd stops user services when you log out: see `loginctl enable-linger`.
+
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the crates, the engine and the security rules
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test and conventions
 - [docs/WEB.md](docs/WEB.md): how the web client is organised
 - [DESIGN.md](DESIGN.md): colours, sizes and components
 

@@ -56,5 +56,5 @@ The web client is in `crates/web`.
   item, the limit and one past it, multi-byte characters where text is cut.
 - No `unwrap` or `expect` outside tests. Errors tell the user what to do.
 - Remove code that a change makes dead, with its CSS and its tests.
-- Do not add the names or logos of the project RustyCrew is ported from.
-  See `NOTICE` for what is credited.
+- Keep the name and logos of the original project out of the product. `NOTICE` and the
+  README credit it.
