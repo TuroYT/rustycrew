@@ -22,14 +22,23 @@ fn spec(command: &str) -> TermSpec {
     }
 }
 
-/// Turns off history expansion, which an interactive bash applies to the `!` of `$!`.
-/// A shell that does not know the option says so and goes on.
-fn typed(command: &str) -> String {
-    format!("set +H 2>/dev/null; {command}")
-}
-
 fn open(command: &str) -> Terminal {
     Terminal::open(spec(command)).expect("open the terminal")
+}
+
+/// Like `open`, for a command with `$!`: an interactive bash applies history expansion to
+/// the `!` of a whole line before running any of it, so it is turned off by a line of its
+/// own. A shell that does not know the option says so and goes on.
+fn open_with_history_off(command: &str) -> Terminal {
+    let mut spec = spec(command);
+    let command = spec.command.take().expect("a command");
+    let terminal = Terminal::open(spec).expect("open the terminal");
+    for line in ["set +H 2>/dev/null", &command] {
+        terminal
+            .write(format!("{line}\r").into_bytes())
+            .expect("type");
+    }
+    terminal
 }
 
 /// Everything the terminal printed, read from a fresh attachment until the shell exits.
@@ -425,7 +434,7 @@ async fn a_lagged_receiver_recovers_by_attaching_again() {
 
 #[tokio::test]
 async fn exit_is_reported_while_a_background_job_keeps_the_pty_open() {
-    let terminal = open(&typed("sleep 300 & echo \"PID<$!>\"; exit 5"));
+    let terminal = open_with_history_off("sleep 300 & echo \"PID<$!>\"; exit 5");
     let started = Instant::now();
     let (text, code) = run_to_exit(&terminal).await;
     assert_eq!(code, 5);
@@ -442,7 +451,7 @@ async fn exit_is_reported_while_a_background_job_keeps_the_pty_open() {
 
 #[tokio::test]
 async fn dropping_the_last_clone_kills_the_whole_process_group() {
-    let terminal = open(&typed("sleep 300 & echo \"PID<$!>\"; sleep 300"));
+    let terminal = open_with_history_off("sleep 300 & echo \"PID<$!>\"; sleep 300");
     let mut attachment = terminal.attach();
     let pid = wait_for_pid(&mut attachment, "PID<").await;
     let clone = terminal.clone();
@@ -454,9 +463,9 @@ async fn dropping_the_last_clone_kills_the_whole_process_group() {
 
 #[tokio::test]
 async fn close_hangs_up_then_kills_what_ignores_the_hangup() {
-    let terminal = open(&typed(
+    let terminal = open_with_history_off(
         "trap '' HUP; (trap '' HUP; sleep 300) & echo \"STUBBORN<$!>\"; while :; do sleep 1; done",
-    ));
+    );
     let mut attachment = terminal.attach();
     let pid = wait_for_pid(&mut attachment, "STUBBORN<").await;
     let started = Instant::now();
