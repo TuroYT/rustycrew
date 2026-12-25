@@ -2,6 +2,7 @@
 
 use crate::{error::CoreError, session::SessionState};
 use rustycrew_peer::{Challenge, DeviceKey, Signature};
+use rustycrew_proto::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -45,6 +46,22 @@ pub trait Page: Send + Sync {
     /// One binary message for the page. Its format is in `bridge.rs`.
     fn receive(&self, frame: Vec<u8>);
     fn state(&self, state: SessionState);
+}
+
+/// What a message can take of what another app shares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ShareLimits {
+    pub files: u32,
+    /// Of one file.
+    pub bytes: u64,
+}
+
+#[uniffi::export]
+pub fn share_limits() -> ShareLimits {
+    ShareLimits {
+        files: MAX_ATTACHMENTS as u32,
+        bytes: MAX_ATTACHMENT_BYTES as u64,
+    }
 }
 
 /// Runs a call of the shell that may block away from the network threads.

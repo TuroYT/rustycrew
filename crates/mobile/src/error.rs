@@ -46,6 +46,8 @@ pub enum CoreError {
     Keystore(String),
     #[error("The list of machines could not be read or saved: {0}")]
     Storage(String),
+    #[error("GitHub answered something else than a release of RustyCrew: {0}")]
+    BadRelease(String),
     #[error("The app could not start its network part: {0}")]
     Start(String),
 }

@@ -6,20 +6,27 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.core.content.edit
@@ -30,15 +37,22 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
-private const val PREFERENCES = "app"
 private const val LAST = "last"
 
 /** What every screen shares: the look of the web client, questions, permissions, the core. */
 abstract class Screen : ComponentActivity() {
     protected val scope: CoroutineScope = MainScope()
+    protected val app get() = application as RustyCrewApp
+    private var cover: View? = null
+    private var asksToUnlock = false
     private var dialog: AlertDialog? = null
+    /** The dialog that the lock took away, until it is opened. */
+    private var hidden: AlertDialog? = null
     private var permission: CompletableDeferred<Boolean>? = null
     private val permissions = registerForActivityResult(RequestPermission()) { given ->
         permission?.complete(given)
@@ -49,6 +63,29 @@ abstract class Screen : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // No veil over the page behind the buttons of the system.
         window.isNavigationBarContrastEnforced = false
+        // The screen that asked may not be the one in front when the answer comes.
+        scope.launch { app.lock.locked.collect { showLock() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.lock.screenShown()
+        app.updates.opened()
+        hideFromRecents()
+        showLock()
+        asksToUnlock = app.lock.locked.value
+    }
+
+    // Android asks only for a screen that has come to the front.
+    override fun onResume() {
+        super.onResume()
+        if (asksToUnlock && !app.lock.isAsking) unlock()
+        asksToUnlock = false
+    }
+
+    override fun onStop() {
+        app.lock.screenHidden()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -57,7 +94,102 @@ abstract class Screen : ComponentActivity() {
         super.onDestroy()
     }
 
-    protected suspend fun core(): Core = (application as RustyCrewApp).core.await()
+    protected suspend fun core(): Core = app.core.await()
+
+    // The lock
+
+    /** With the lock on, the list of recent apps shows no conversation either. */
+    protected fun hideFromRecents() {
+        val isOn = app.lock.isOn
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!isOn)
+        } else if (isOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    /** Leaving the app is all that can be done with a screen that is locked. */
+    private val leave = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            moveTaskToBack(true)
+        }
+    }
+
+    /** Covers the screen while the app is locked. What is under it gets no key and no touch. */
+    private fun showLock() {
+        val isLocked = app.lock.locked.value
+        val content = findViewById<View>(android.R.id.content)
+        content.visibility = if (isLocked) View.INVISIBLE else View.VISIBLE
+        val shown = cover
+        if (isLocked && shown == null) {
+            // Dialogs are windows of their own, over everything here.
+            hidden = dialog?.takeIf { it.isShowing }?.also { it.hide() }
+            cover = lockView().also { (window.decorView as ViewGroup).addView(it, MATCH_PARENT, MATCH_PARENT) }
+            onBackPressedDispatcher.addCallback(this, leave)
+        } else if (!isLocked && shown != null) {
+            (window.decorView as ViewGroup).removeView(shown)
+            cover = null
+            leave.remove()
+            hidden?.show()
+            hidden = null
+        }
+    }
+
+    private fun lockView() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        isClickable = true
+        setBackgroundColor(getColor(R.color.background))
+        setPadding(dp(32), dp(32), dp(32), dp(32))
+        addView(title(getString(R.string.locked)), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(primaryButton(R.string.unlock, ::unlock), LinearLayout.LayoutParams(dp(200), WRAP_CONTENT))
+    }
+
+    private fun unlock() {
+        scope.launch {
+            if (authenticate(R.string.unlock_title)) app.lock.unlock()
+        }
+    }
+
+    /** Asks for the fingerprint, the face or the PIN of the phone. */
+    protected suspend fun authenticate(title: Int): Boolean {
+        if (app.lock.isAsking) return false
+        app.lock.isAsking = true
+        try {
+            return suspendCancellableCoroutine { waiting ->
+                val stop = CancellationSignal()
+                waiting.invokeOnCancellation { stop.cancel() }
+                val answer = object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        if (waiting.isActive) waiting.resume(true)
+                    }
+
+                    override fun onAuthenticationError(code: Int, message: CharSequence?) {
+                        val isChoice = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
+                            code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                        if (!isChoice && message != null) {
+                            Toast.makeText(this@Screen, message, Toast.LENGTH_LONG).show()
+                        }
+                        if (waiting.isActive) waiting.resume(false)
+                    }
+                }
+                BiometricPrompt.Builder(this)
+                    .setTitle(getString(title))
+                    .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)
+                    .build()
+                    .authenticate(stop, mainExecutor, answer)
+            }
+        } finally {
+            app.lock.isAsking = false
+        }
+    }
+
+    /** Nothing is asked or told over a locked screen. */
+    private suspend fun unlocked() {
+        app.lock.locked.first { !it }
+    }
 
     /** A scrolling column that stays clear of the bars and the keyboard. */
     protected fun column(): LinearLayout {
@@ -97,17 +229,19 @@ abstract class Screen : ComponentActivity() {
         }
 
     protected fun primaryButton(label: Int, onClick: () -> Unit) =
-        button(label, R.color.primary_foreground, fill(R.color.primary), onClick)
+        button(getString(label), R.color.primary_foreground, fill(R.color.primary), onClick)
 
-    protected fun outlineButton(label: Int, onClick: () -> Unit) =
+    protected fun outlineButton(label: Int, onClick: () -> Unit) = outlineButton(getString(label), onClick)
+
+    protected fun outlineButton(label: String, onClick: () -> Unit) =
         button(label, R.color.foreground, outline(), onClick)
 
     protected fun quietButton(label: Int, onClick: () -> Unit) =
-        button(label, R.color.muted_foreground, outline(), onClick)
+        button(getString(label), R.color.muted_foreground, outline(), onClick)
 
-    private fun button(label: Int, color: Int, shape: GradientDrawable, onClick: () -> Unit) =
+    private fun button(label: String, color: Int, shape: GradientDrawable, onClick: () -> Unit) =
         Button(this).apply {
-            setText(label)
+            text = label
             isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setTextColor(getColor(color))
@@ -153,6 +287,7 @@ abstract class Screen : ComponentActivity() {
 
     /** Asks and waits. Closing the dialog in any other way is a no. */
     protected suspend fun ask(title: String, message: String, yes: Int): Boolean {
+        unlocked()
         val answer = CompletableDeferred<Boolean>()
         show(
             AlertDialog.Builder(this)
@@ -166,6 +301,7 @@ abstract class Screen : ComponentActivity() {
     }
 
     protected suspend fun say(title: String, message: String) {
+        unlocked()
         val read = CompletableDeferred<Unit>()
         show(
             AlertDialog.Builder(this)
@@ -213,10 +349,10 @@ abstract class Screen : ComponentActivity() {
 
     /** The machine to open first the next time. */
     protected fun remember(machine: String) =
-        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit { putString(LAST, machine) }
+        preferences().edit { putString(LAST, machine) }
 
     protected fun lastMachine(): String? =
-        getSharedPreferences(PREFERENCES, MODE_PRIVATE).getString(LAST, null)
+        preferences().getString(LAST, null)
 
     /** Runs a call of the core. What goes wrong there is written for the user. */
     protected fun act(call: suspend () -> Unit) = scope.launch {

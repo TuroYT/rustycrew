@@ -22,6 +22,7 @@ mod remote;
 mod session;
 mod shell;
 mod socket;
+mod update;
 mod wire;
 
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub use core::{Core, Forgotten};
 pub use error::CoreError;
 pub use machines::Machine;
 pub use session::{Session, SessionState};
-pub use shell::{Keystore, Page, ShellError, Vault};
+pub use shell::{Keystore, Page, ShareLimits, ShellError, Vault, share_limits};
+pub use update::{Update, newer_release};
 
 uniffi::setup_scaffolding!();

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Builds for work on the app may ask a server on the developer's computer for updates. A library
+     brings rules for the network that forbid it, so a flag on the application would not do. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:networkSecurityConfig="@xml/debug_network"
+        tools:replace="android:networkSecurityConfig" />
+</manifest>

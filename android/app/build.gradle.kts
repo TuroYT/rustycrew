@@ -15,6 +15,13 @@ fun toml(file: String, table: String, key: String): String {
     return line.substringAfter('"').substringBefore('"')
 }
 
+/** Grows with the version, as Android wants it for an update: 0.2.13 gives 2013. */
+fun versionCode(version: String): Int {
+    val (major, minor, patch) = version.substringBefore('-').split('.').map(String::toInt)
+    check(minor < 1000 && patch < 1000) { "No room for $version" }
+    return major * 1_000_000 + minor * 1000 + patch
+}
+
 /** Gradle must take the version that Cargo chose. */
 val verifierVersion: String = providers.fileContents(workspace.file("Cargo.lock")).asText.get()
     .substringAfter("name = \"rustls-platform-verifier-android\"\nversion = \"")
@@ -30,10 +37,18 @@ android {
         applicationId = "app.rustycrew"
         minSdk = 31
         targetSdk = 37
-        versionCode = 1
         versionName = toml("Cargo.toml", "[workspace.package]", "version")
+        versionCode = versionCode(versionName.orEmpty())
+        // Another address, to try an update without a release: `-Preleases=http://…`.
+        val releases = providers.gradleProperty("releases")
+            .getOrElse("https://api.github.com/repos/TuroYT/rustycrew/releases/latest")
+        buildConfigField("String", "RELEASES", "\"$releases\"")
         // Only what the core is built for: JNA brings other processors.
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

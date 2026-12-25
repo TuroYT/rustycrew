@@ -50,7 +50,7 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 | `clock.rs` | `Ago`, `Timestamp`, `Elapsed`, durations and dates |
 | `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, lost connection, pairing |
 | `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
-| `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), back, safe areas, saving files |
+| `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
 | `demo/` | The made-up server |
 
 ## From one area to another
@@ -219,6 +219,10 @@ outside. To open one from anywhere, add a variant to `ui::Overlay` and a line in
 
 Whatever has `data-layer` and does not come from `ui/` calls `crate::phone::layer()` when it is
 mounted. Android's back gesture then closes it, with an Escape, before anything behind it.
+
+Rows of the settings that only the app has are in `phone/settings.rs` and listed in `OF_APP` of
+`settings/index.rs`, so that a browser's search does not find them. To put text and files from outside the
+page in a message, call `Draft::give`: the composer checks them once it is on screen.
 
 ```rust
 app.ui.ask(

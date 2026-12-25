@@ -1,6 +1,8 @@
 package app.rustycrew
 
 import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import app.rustycrew.core.Core
 import kotlinx.coroutines.CoroutineScope
@@ -11,7 +13,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import java.io.File
 
-/** Holds the one core of the process. */
+private const val PREFERENCES = "app"
+
+fun Context.preferences(): SharedPreferences = getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+/** Holds what the screens share: the one core of the process, the lock, updates. */
 class RustyCrewApp : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -23,4 +29,11 @@ class RustyCrewApp : Application() {
             Core(name, PhoneKeys(), PhoneVault(File(filesDir, "machines")))
         }
     }
+
+    val lock by lazy { AppLock(this) }
+    val updates by lazy { Updates(this, scope) }
+    val shares by lazy { Shares(File(cacheDir, "shared")) }
+
+    /** The machine that has a page now, on the screen or behind another app. */
+    var openMachine: MachineActivity? = null
 }

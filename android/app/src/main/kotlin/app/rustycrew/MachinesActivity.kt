@@ -1,5 +1,6 @@
 package app.rustycrew
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
@@ -21,10 +22,14 @@ import app.rustycrew.core.readPairingLink
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+private const val MACHINE = "machine"
+
 /** The approved machines, and the way to add one. */
 class MachinesActivity : Screen() {
     private lateinit var heading: TextView
     private lateinit var list: LinearLayout
+    private lateinit var update: Button
+    private lateinit var updateNote: TextView
     private lateinit var address: EditText
     private lateinit var code: EditText
     private lateinit var pair: Button
@@ -39,18 +44,27 @@ class MachinesActivity : Screen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val column = column()
+        update = primaryButton(R.string.update) { act { app.updates.install(this) } }
+        updateNote = text("", 14f, R.color.muted_foreground)
+        updateNote.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        column.add(update)
+        column.add(updateNote)
+        showUpdate(app.updates.state.value)
+        scope.launch { app.updates.state.collect(::showUpdate) }
         heading = title(getString(R.string.machines))
         column.add(heading)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.add(list)
         buildForm(column)
-        if (savedInstanceState == null && intent.data == null) openLast()
+        if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN) openLast()
         takeLink(intent)
+        takeMachine(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeLink(intent)
+        takeMachine(intent)
     }
 
     override fun onStart() {
@@ -67,6 +81,26 @@ class MachinesActivity : Screen() {
     private fun openLast() = act {
         val last = lastMachine() ?: return@act
         core().machines().find { it.id == last }?.let { startActivity(MachineActivity.intent(this, it)) }
+    }
+
+    /** Another screen of the app wants this machine open over the list. */
+    private fun takeMachine(intent: Intent) {
+        val id = intent.getStringExtra(MACHINE) ?: return
+        setIntent(Intent(this, javaClass))
+        act { core().machines().find { it.id == id }?.let(::open) }
+    }
+
+    private fun showUpdate(state: UpdateState) {
+        val version = state.update?.version
+        update.visibility = if (version == null) View.GONE else View.VISIBLE
+        update.isEnabled = state.step == Step.Idle
+        update.text = when (val step = state.step) {
+            is Step.Loading -> getString(R.string.update_loading, step.percent)
+            Step.Installing -> getString(R.string.update_installing)
+            Step.Idle, Step.Checking -> getString(R.string.update, version)
+        }
+        updateNote.text = state.note
+        updateNote.visibility = if (state.note.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun buildForm(column: LinearLayout) {
@@ -232,5 +266,13 @@ class MachinesActivity : Screen() {
         } else {
             null
         }
+    }
+
+    companion object {
+        /** The list, with `machine` open over it when there is one. */
+        fun intent(context: Context, machine: Machine? = null): Intent =
+            Intent(context, MachinesActivity::class.java)
+                .putExtra(MACHINE, machine?.id)
+                .addFlags(TO_THE_APP)
     }
 }

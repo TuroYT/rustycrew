@@ -2,6 +2,7 @@
 
 use super::{Phone, ToShell, get};
 use crate::app::App;
+use crate::router::{Route, Section};
 use crate::settings::controls::{Binding, Block, Ctx, Row, SwitchRow};
 use crate::settings::index;
 use crate::settings::save::Status;
@@ -114,7 +115,11 @@ pub fn AppRows(phone: Phone) -> impl IntoView {
                 note=move || view! {
                     <span role="status">{move || {
                         let state = state();
-                        format!("{} {}", state.version, state.note).trim().to_owned()
+                        if state.note.is_empty() {
+                            state.version
+                        } else {
+                            format!("{}. {}", state.version, state.note)
+                        }
                     }}</span>
                 }
             >
@@ -137,9 +142,14 @@ pub fn follow(app: App) {
     });
     Effect::new(move || {
         if let Some(version) = found.get() {
+            let update = move || {
+                phone.tell(&ToShell::Update);
+                // The download and what may go wrong with it are shown there.
+                app.router.go(Route::Settings(Section::General));
+            };
             app.ui.toasts.show(
                 Toast::info(format!("Version {version} of the app is available"))
-                    .action("Update", move || phone.tell(&ToShell::Update))
+                    .action("Update", update)
                     .stay(),
             );
         }

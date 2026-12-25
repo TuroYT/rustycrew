@@ -2,17 +2,16 @@
 //! connects again by itself: this side only follows.
 
 use super::frames::{self, FromCore, Part, State};
-use crate::net::http::{self, Purpose};
+use crate::net::http;
 use crate::net::link::{Channel, Content, Link, Outbox, Refusal, Task};
+use crate::net::request::{self, Answer, AnswerHead, nothing, part_of};
 use futures_channel::{mpsc, oneshot};
 use futures_util::{FutureExt, StreamExt};
 use rustycrew_proto::*;
-use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use wasm_bindgen_futures::JsFuture;
-use web_sys::{Blob, BlobPropertyBag};
+use web_sys::Blob;
 
 /// Bytes of one upload that may wait in the core.
 const ROOM: usize = 256 * 1024;
@@ -211,30 +210,6 @@ impl Outbox for Open {
     }
 }
 
-#[derive(Serialize)]
-struct RequestHead<'a> {
-    method: &'a str,
-    path: &'a str,
-}
-
-#[derive(Debug, Deserialize)]
-struct AnswerHead {
-    status: u16,
-    #[serde(default)]
-    content_type: Option<String>,
-}
-
-struct Answer {
-    head: AnswerHead,
-    body: Vec<u8>,
-}
-
-impl Answer {
-    fn text(&self) -> std::borrow::Cow<'_, str> {
-        String::from_utf8_lossy(&self.body)
-    }
-}
-
 /// A request under way. Dropping it before its end gives it up.
 struct Request {
     inner: Rc<Inner>,
@@ -257,8 +232,7 @@ impl Request {
         if inner.core.get() != Core::Open {
             return Err(http::unreachable());
         }
-        let head = serde_json::to_string(&RequestHead { method, path })
-            .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))?;
+        let head = request::head(method, path)?;
         let id = inner.last_id.get().wrapping_add(1).max(1);
         inner.last_id.set(id);
         let (sender, parts) = mpsc::unbounded();
@@ -304,13 +278,10 @@ impl Request {
                     gone = (gone + u64::from(bytes)).min(read_to);
                     sent(gone);
                 }
-                Some(Part::Head(json)) => {
-                    let read = serde_json::from_slice(&json);
-                    head = Some(read.map_err(|_| http::unreadable())?);
-                }
+                Some(Part::Head(json)) => head = Some(AnswerHead::read(&json)?),
                 Some(Part::Body(bytes)) => {
                     if body.len() + bytes.len() > MAX_ATTACHMENT_BYTES {
-                        return Err(http::failure(413, "", Purpose::Other));
+                        return Err(request::too_large());
                     }
                     (self.inner.post)(frames::taken(self.id, bytes.len() as u32));
                     body.extend(bytes);
@@ -331,29 +302,10 @@ impl Request {
 
 fn refused(code: u8) -> RpcError {
     match code {
-        1 => http::failure(413, "", Purpose::Other),
-        2 => RpcError::new(
-            ErrorCode::Conflict,
-            "Too many files are on their way. Try again in a moment.",
-        ),
+        1 => request::too_large(),
+        2 => request::too_many(),
         _ => http::unreachable(),
     }
-}
-
-async fn nothing(_: u64, _: u64) -> Result<Vec<u8>, RpcError> {
-    Ok(Vec::new())
-}
-
-async fn part_of(file: &Blob, from: u64, to: u64) -> Result<Vec<u8>, RpcError> {
-    let unreadable = |_| {
-        RpcError::new(
-            ErrorCode::Invalid,
-            "The file could not be read. Attach it again.",
-        )
-    };
-    let part = file.slice_with_f64_and_f64(from as f64, to as f64);
-    let bytes = JsFuture::from(part.map_err(unreadable)?.array_buffer()).await;
-    Ok(js_sys::Uint8Array::new(&bytes.map_err(unreadable)?).to_vec())
 }
 
 impl Link for Native {
@@ -388,10 +340,7 @@ impl Link for Native {
         let request = Request::start(self.0.clone(), "POST", "/api/logout");
         async move {
             let answer = request?.run(0, nothing, |_| {}).await?;
-            match answer.head.status {
-                200..300 => Ok(()),
-                status => Err(http::failure(status, &answer.text(), Purpose::Other)),
-            }
+            answer.accepted().map(|_| ())
         }
         .boxed_local()
     }
@@ -408,8 +357,7 @@ impl Link for Native {
             let read = async |from, to| part_of(&file, from, to).await;
             inner.opened().await?;
             let request = Request::start(inner, "POST", &path)?;
-            let answer = request.run(size, read, sent).await?;
-            http::answer(answer.head.status, &answer.text(), Purpose::Upload)
+            request.run(size, read, sent).await?.attachment()
         }
         .boxed_local()
     }
@@ -419,17 +367,7 @@ impl Link for Native {
         async move {
             inner.opened().await?;
             let request = Request::start(inner, "GET", &path)?;
-            let answer = request.run(0, nothing, |_| {}).await?;
-            if !(200..300).contains(&answer.head.status) {
-                let status = answer.head.status;
-                return Err(http::failure(status, &answer.text(), Purpose::Other));
-            }
-            let bytes = js_sys::Uint8Array::from(answer.body.as_slice());
-            let options = BlobPropertyBag::new();
-            options.set_type(answer.head.content_type.as_deref().unwrap_or_default());
-            let parts = js_sys::Array::of1(&bytes);
-            Blob::new_with_u8_array_sequence_and_options(&parts, &options)
-                .map_err(|_| http::unreadable())
+            request.run(0, nothing, |_| {}).await?.blob()
         }
         .boxed_local()
     }

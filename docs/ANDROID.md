@@ -1,8 +1,9 @@
 # RustyCrew for Android
 
-Status: step A1 is built, apart from the release. The app pairs by QR code, by link or by address and
-code, on the LAN and on Tailscale, and shows the whole web client for each machine. No release
-workflow signs an APK yet: `android/` builds a debug one. Steps A2 to A5 are designed only.
+Status: steps A1 and A3 are built, apart from the release. The app pairs by QR code, by link or by
+address and code, on the LAN and on Tailscale, and shows the whole web client for each machine. It takes
+what other apps share, can ask for the fingerprint, and updates itself. No release workflow signs an APK
+yet: `android/` builds a debug one. Steps A2, A4 and A5 are designed only.
 
 The app carries the web client and a Rust core that holds the keys and the connections. Every
 route uses the session of `crates/peer`, described in [CONNECT.md](CONNECT.md). Code served by
@@ -40,8 +41,10 @@ HTTP addresses of the LAN, `/peer` refuses pages, and the connection would end w
    first, and checks the permission before it connects, since a refusal looks like a timeout.
 6. Machines appear with their state and route: "desk, on Wi-Fi", "vps, through Connect".
    A switcher opens one at a time.
-7. **Share** text or pictures from another app: choose the machine, then a thread or a new
-   one. The composer opens filled in. Nothing leaves the phone before that choice.
+7. **Share** text or files from another app: choose the machine, unless there is only one, then a
+   thread or a new one. The composer opens filled in. Nothing leaves the phone before the thread is
+   chosen; the files are then uploaded, as when they are picked in the composer, and nothing is sent to
+   the agent before the user presses Send.
 8. **Notifications** are turned on by the user, on a screen that states the battery cost.
 
 ## Parts
@@ -73,6 +76,16 @@ Service: notifications, answers ---------------------------^                   |
   right now), `back` with `closes`, `look` with `dark`, `machines` to show the list, `switch` with `id`.
   To the page: `insets` in CSS pixels, `machines` with `current` and the `list`, `back`. The page's side
   is `crates/web/src/phone/`.
+- Settings of the app live in the shell. `app` tells the page `version`, `lock`, `checks`, `update`,
+  `news`, `step` and `note`. The page asks with `lock` and `checks` (`on`), `check` and `update`. The
+  shell asks for the fingerprint itself, so a page cannot turn the lock off.
+- `paste` asks for the clipboard, answered by `pasted` with `text`: a web view may not read it. `plain`
+  with `on` says that a terminal has the focus.
+- **Shared content.** The shell copies it to its cache at once, since the permission to read it ends with
+  the screen that received it. It repeats `shared` (`id`, `text`, `files` with `name` and `mime`) at each
+  connection until the page answers `taken`. The page reads the files at `/shared/{id}/{position}`,
+  which `PageAssets.kt` serves only for the share that waits. Only `content:` addresses are read: with a
+  path, another app could name a private file of this one.
 - When Android ends the WebView, the core keeps its connections: `Session::reload` opens a new
   circuit on the same socket, and the page gets a fresh `Hello`. The page returns to the same address.
 - In the background the shell keeps the session for 60 s, but since Android 15 the system cuts the
@@ -98,14 +111,19 @@ Direct routes exist only if the server listens beyond 127.0.0.1.
 - **Keyboard and safe areas:** edge to edge. The shell passes the insets of the bars and the
   keyboard as CSS variables, `--safe-top` and the like. The composer stays above the keyboard and
   the list keeps its place.
-- **Terminal:** a row with Esc, Tab, Ctrl, arrows and paste. Suggestions are off while it has focus.
+- **Terminal:** a row with Esc, Tab, Ctrl, arrows and paste. While it has the focus, the shell gives the
+  keyboard the type of a visible password, the only one with which every keyboard sends each letter at
+  once and suggests nothing.
 - **Rotation, split screen, process death:** the current address and drafts are restored.
 
 ## Keys and local data
 
 - One P-256 key per machine in the Android Keystore, not exportable, in StrongBox when present.
   It does not require unlocking for each use, because the service reconnects while the phone is
-  locked. An optional app lock asks for the fingerprint or PIN on opening.
+  locked. An optional app lock asks for the fingerprint, the face or the PIN on opening and after a
+  minute away. It covers every screen of the app and its picture among the recent apps. It protects the
+  screens, not the keys. If the phone's own screen lock is removed, there is nothing left to ask for and
+  the app opens.
 - The Connect token and the pinned machine keys are in a file encrypted with a second Keystore key.
 - Backup is disabled: a new phone is approved again.
 - Pairing again with a known machine asks first. It makes a new key and keeps the old one until the
@@ -181,11 +199,17 @@ browser apply the same ones. Opening the thread on any device removes the notifi
 
 ## Build, release, update
 
-- CI builds the web bundle, the core with `cargo ndk`, then Gradle. The signed APK and its SHA-256
-  go into the same GitHub release as the binaries.
+- CI builds the web bundle, the core with `cargo ndk`, then Gradle. The signed APK goes into the same
+  GitHub release as the binaries. Its name must end in `-android.apk`, which is how the app finds it.
+- Android's version number comes from the one of the workspace: 0.2.13 gives 2013.
 - The signing key is a CI secret with an offline copy. Losing it means that every user reinstalls.
 - **Update check:** at most once a day when the app opens, against the GitHub releases API. It can be
-  turned off. The app downloads the file, checks the hash and opens Android's installer.
+  turned off. The app compares the versions, downloads the file, checks its size and the SHA-256 that
+  GitHub computed for it, and opens Android's installer. Drafts and prereleases are not seen. Settings >
+  General > This phone has the switch and the button, and the list of machines shows a found version too,
+  for an app too old to open any. To try it without a release: `./gradlew assembleDebug
+  -Preleases=http://10.0.2.2:PORT/latest`, with a server that answers as the GitHub API does. Only debug
+  builds may use plain HTTP for this.
 - **Developer verification.** Google requires apps on certified phones to be registered by a verified
   developer, also outside the Play Store. It began on 30 September 2026 in Brazil, Indonesia, Singapore and
   Thailand and extends to all countries from 2027. No Play Store account is needed. The choices are:
@@ -229,7 +253,7 @@ Sizes as in CONNECT.md. New code goes to `crates/mobile` and `android/`.
 |---|---|---|---|---|
 | A1 | C2, C3 | Built but for the signed APK: scan or open a link, several machines with a switcher, the whole app on LAN and Tailscale, back, keyboard, safe areas | `web/src/{net/,pairing.rs,layout}`, `web/styles`, `Cargo.toml`, release workflow (none exists yet) | L |
 | A2 | A1, C5 | Sign in to Connect, automatic choice of route | None planned | M |
-| A3 | A1 | Sharing, terminal key row, app lock, update check | `web/src/{composer,panel/terminal,settings}` | M |
+| A3 | A1 | Built: sharing, terminal key row, app lock, update check | `web/src/{composer,palette,new_thread,panel/terminal,settings,ui}` | M |
 | A4 | A1, A2 for Connect | Service and notifications with **Open** only, battery measured | `web/src/notify.rs`, `proto/src`, `server/src` (`watch` stream) | L |
 | A5 | A4 | Approve and decline | None planned | S |
 
@@ -248,8 +272,14 @@ local network, connection, revocation, forgetting, and Android's certificate sto
 self-signed certificate. On Android 16 only, with the web client: pairing by link, a thread, a file sent
 and saved, the camera's screen, the switcher between two machines, back at each level, the keyboard, rotation, font at 200 %,
 dark theme, a server restart, airplane mode, 75 s of sleep, the page's process and the app's killed.
+Also on Android 16: sharing text, 21 pictures, and files of exactly 20 MiB and one byte more, with the app
+open, closed and locked; leaving without choosing a thread, which deletes the copies; pasting in the
+terminal; the app lock at start, after 20 and 66 s away, over an open question, and without a PIN on the
+phone; an update from 0.1.0 to 0.2.0 from a local server, with a wrong hash, a file cut short, the same
+and an older version, and no server.
 An emulator that draws without a graphics card shows parts of the page twice. This is its own fault: it
 stops with `--disable-gpu-rasterization` in `/data/local/tmp/webview-command-line`.
-Not verified: a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
+Not verified: an update signed by another key, an update from GitHub itself, a fingerprint or a face
+instead of the PIN, the lock on Android 12 where the whole window is kept out of pictures, a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
 a real Tailscale network, the battery cost, the wake-up by incoming packets in Doze and the binary
 bridge under load.

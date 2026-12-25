@@ -4,8 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.InputType
 import android.view.ViewGroup.LayoutParams
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -37,10 +41,31 @@ fun canShowPage(): Boolean =
     WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
         WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
 
+class PageView(context: Context) : WebView(context) {
+    /** What is typed goes to a terminal: suggestions would hold back or change it. */
+    var typesPlainly = false
+        set(on) {
+            if (field == on) return
+            field = on
+            context.getSystemService(InputMethodManager::class.java).restartInput(this)
+        }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val connection = super.onCreateInputConnection(outAttrs) ?: return null
+        // The one kind of text that every keyboard types letter by letter.
+        if (typesPlainly) {
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        return connection
+    }
+}
+
 /** The web client, which reaches nothing but this app. Needs [canShowPage]. */
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
-fun pageView(context: Context, assets: PageAssets, host: PageHost): WebView {
-    val view = WebView(context)
+fun pageView(context: Context, assets: PageAssets, host: PageHost): PageView {
+    val view = PageView(context)
     view.layoutParams = LayoutParams(MATCH_PARENT, MATCH_PARENT)
     view.setBackgroundColor(context.getColor(R.color.background))
     view.settings.apply {

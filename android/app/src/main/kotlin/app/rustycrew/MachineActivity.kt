@@ -2,6 +2,7 @@ package app.rustycrew
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -17,7 +18,6 @@ import android.os.SystemClock
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.webkit.ValueCallback
-import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -54,8 +54,8 @@ private const val CRASH_MS = 5_000L
 class MachineActivity : Screen(), PageHost {
     private lateinit var id: String
     private lateinit var frame: FrameLayout
-    private val assets by lazy { PageAssets(applicationContext.assets) }
-    private var web: WebView? = null
+    private val assets by lazy { PageAssets(applicationContext.assets, app.shares) }
+    private var web: PageView? = null
     private var url = PAGE
     private var loadedAt = 0L
     private var forgetsHistory = false
@@ -106,9 +106,18 @@ class MachineActivity : Screen(), PageHost {
             return
         }
         load()
+        app.openMachine = this
+        scope.launch { app.updates.state.collect { tellApp() } }
         scope.launch {
             for ((from, message) in arrived) if (from === listener) page?.postMessage(message)
         }
+    }
+
+    /** Something was shared while this page was open. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val next = intent.getStringExtra(ID) ?: return
+        if (next == id) tellShare() else switchTo(next)
     }
 
     override fun onStart() {
@@ -134,6 +143,7 @@ class MachineActivity : Screen(), PageHost {
     }
 
     override fun onDestroy() {
+        if (app.openMachine === this) app.openMachine = null
         disconnect()
         unload()
         super.onDestroy()
@@ -185,11 +195,24 @@ class MachineActivity : Screen(), PageHost {
                 this.page = page
                 tellEdges()
                 scope.launch { tellMachines() }
+                tellApp()
+                tellShare()
                 connect()
             }
             "back" -> back.isEnabled = message.getBoolean("closes")
             "look" -> look(message.getBoolean("dark"))
             "machines" -> finish()
+            "lock" -> setLock(message.getBoolean("on"))
+            "checks" -> {
+                app.updates.isOn = message.getBoolean("on")
+                app.updates.opened()
+                tellApp()
+            }
+            "check" -> app.updates.check(isAsked = true)
+            "update" -> act { app.updates.install(this) }
+            "paste" -> tell(JSONObject().put("type", "pasted").put("text", clipboard()))
+            "plain" -> web?.typesPlainly = message.getBoolean("on")
+            "taken" -> app.shares.taken(message.getString("id"))
             "switch" -> switchTo(message.getString("id"))
         }
     }
@@ -200,6 +223,28 @@ class MachineActivity : Screen(), PageHost {
 
     private fun tell(message: JSONObject) {
         page?.postMessage(message.toString())
+    }
+
+    private fun tellApp() = tell(appMessage(app.lock, app.updates))
+
+    private fun tellShare() {
+        app.shares.waitingFor(id)?.let { tell(it.message()) }
+    }
+
+    /** The page shows the switch as the user left it, so it hears in any case what holds. */
+    private fun setLock(on: Boolean) = act {
+        if (on && !app.lock.isPhoneSecure()) {
+            say(getString(R.string.no_screen_lock), getString(R.string.no_screen_lock_detail))
+        } else if (authenticate(if (on) R.string.lock_on else R.string.lock_off)) {
+            app.lock.isOn = on
+            hideFromRecents()
+        }
+        tellApp()
+    }
+
+    private fun clipboard(): String {
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        return clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
     }
 
     private fun save(file: PageFile) = act {

@@ -530,7 +530,10 @@ fn KeyRow(view: View) -> impl IntoView {
                 Some(text) if text.is_empty() => {
                     view.app.ui.toasts.info("The clipboard holds no text.");
                 }
-                Some(text) => view.paste(&text),
+                Some(text) => {
+                    view.paste(&text);
+                    view.focus();
+                }
                 None => {
                     let refused = "The browser refused to read the clipboard.";
                     view.app.ui.toasts.error(refused);

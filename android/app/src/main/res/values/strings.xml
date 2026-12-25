@@ -50,4 +50,38 @@
     <string name="not_saved">%1$s could not be saved: %2$s</string>
     <string name="no_file_app">No app on this phone can choose files.</string>
     <string name="no_app_for_link">No app on this phone opens %1$s links.</string>
+
+    <string name="share_title">Share with RustyCrew</string>
+    <string name="share_copying">Copying…</string>
+    <string name="share_where">Which machine?</string>
+    <string name="share_nothing">That app shared no text and no file that RustyCrew can read.</string>
+    <string name="share_no_machine">This phone has no machine yet. Add one, then share again.</string>
+    <string name="share_no_room">What was shared could not be copied: %1$s</string>
+    <string name="share_too_large">%1$s is larger than 20 MB and was left out.</string>
+    <string name="share_unreadable">%1$s could not be read and was left out.</string>
+    <plurals name="share_more">
+        <item quantity="one">and %1$d more file</item>
+        <item quantity="other">and %1$d more files</item>
+    </plurals>
+    <plurals name="share_too_many">
+        <item quantity="one">A message holds 20 files, so %1$d was left out.</item>
+        <item quantity="other">A message holds 20 files, so %1$d were left out.</item>
+    </plurals>
+
+    <string name="locked">RustyCrew is locked</string>
+    <string name="unlock">Unlock</string>
+    <string name="unlock_title">Unlock RustyCrew</string>
+    <string name="lock_on">Turn on the app lock</string>
+    <string name="lock_off">Turn off the app lock</string>
+    <string name="no_screen_lock">This phone has no screen lock</string>
+    <string name="no_screen_lock_detail">The app asks for the fingerprint, the face or the PIN that unlocks the phone. Set one in the settings of Android, then turn this on.</string>
+
+    <string name="update">Update to %1$s</string>
+    <string name="update_loading">Downloading, %1$d%%</string>
+    <string name="update_installing">Installing…</string>
+    <string name="newest">This is the newest version.</string>
+    <string name="check_failed">The check did not work: %1$s</string>
+    <string name="update_failed">The update was not downloaded: %1$s</string>
+    <string name="wrong_hash">the file is not the one that was released</string>
+    <string name="install_failed">Android did not install the update: %1$s</string>
 </resources>

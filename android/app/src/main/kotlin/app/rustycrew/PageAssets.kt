@@ -18,7 +18,7 @@ const val PAGE = "https://$PAGE_HOST"
 fun isPage(url: Uri): Boolean = url.scheme == "https" && url.host == PAGE_HOST
 
 /** The web client that the app carries, with the headers that its own server gives it. */
-class PageAssets(private val assets: AssetManager) {
+class PageAssets(private val assets: AssetManager, private val shares: Shares) {
     private val html by lazy { assets.open("web/index.html").use(InputStream::readBytes) }
     private val policy by lazy { contentPolicy(String(html)) }
 
@@ -28,6 +28,10 @@ class PageAssets(private val assets: AssetManager) {
         if (url.scheme == "data" || url.scheme == "blob") return null
         if (!isPage(url) || request.method != "GET") return refusal(403, "Forbidden")
         val name = url.path.orEmpty().trimStart('/')
+        if (name.startsWith(SHARED)) {
+            val file = shares.open(name.removePrefix(SHARED)) ?: return refusal(404, "Not Found")
+            return answer("application/octet-stream", file, mapOf("Cache-Control" to "no-store"))
+        }
         if (name.isNotEmpty() && name != "index.html") {
             open(name)?.let { return answer(contentType(name), it) }
             // The client owns every other address, except those that look like a missing file.
