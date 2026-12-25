@@ -112,16 +112,18 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
   the `Host`, and `Host` must be a loopback name, an IP address or an allowed host
   name (DNS rebinding).
 - Read-only devices follow conversations and the changes of each thread, not of other
-  branches and commits. They cannot change anything, open or see a terminal, read the
+  branches and commits, which are not listed to them either. They cannot change anything, open or see a terminal, read the
   commands of a project, or browse files, folders and devices.
 - Agent environment variables are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`
   unless they are images.
 - Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`,
-  `SkillsList`, `ProjectsScan`, `PrSearch`) need a full-access device.
+  `SkillsList`, `ProjectsScan`, `PrSearch`, `FilesResolve`) need a full-access device.
 
 ## Data folder
 
 `$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`:
-`rustycrew.sqlite`, `attachments/`, `worktrees/<project>/<branch>/`, `logs/`.
+`rustycrew.sqlite`, `attachments/`, `worktrees/<project>/<branch>/`, `scratch/<name>/`,
+`logs/`. Threads without a project belong to one hidden project whose folder is `scratch/`,
+and each works in a folder of its own there, which is no git repository.

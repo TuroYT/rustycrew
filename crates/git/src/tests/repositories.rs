@@ -153,6 +153,25 @@ async fn files_leaves_out_what_is_not_there() {
 }
 
 #[tokio::test]
+async fn commits_since_a_branch_are_its_own() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    assert!(repo.commits_since("main", 9).await.unwrap().is_empty());
+    sandbox.git(["switch", "-qc", "work"]);
+    for n in 0..2 {
+        sandbox.git(["commit", "-q", "--allow-empty", "-m", &format!("é {n}")]);
+    }
+    let own = repo.commits_since("main", 9).await.unwrap();
+    let subjects: Vec<&str> = own.iter().map(|commit| commit.subject.as_str()).collect();
+    assert_eq!(subjects, ["é 1", "é 0"]);
+    for commit in &own {
+        assert!(repo.is_commit_since(&commit.sha, "main").await.unwrap());
+    }
+    assert_eq!(repo.commits_since("main", 1).await.unwrap().len(), 1);
+    assert!(repo.commits_since("nope", 9).await.is_err());
+}
+
+#[tokio::test]
 async fn commits_are_newest_first_and_limited() {
     let sandbox = Sandbox::new();
     for n in 0..3 {

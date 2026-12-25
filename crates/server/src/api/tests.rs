@@ -881,6 +881,13 @@ async fn git_shows_status_history_and_branches_and_follows_a_switch() {
         .await
         .unwrap();
     assert_eq!(commits.len(), 2);
+    // The thread works on the default branch: none of them is its own.
+    let watching = GitCommits {
+        thread_id: id.clone(),
+        limit: 10,
+    };
+    let seen = world.call_as(&device(Access::ReadOnly), watching).await;
+    assert_eq!(seen.unwrap(), []);
     for (message, paths) in [("   ", None), ("m", Some(vec![]))] {
         let call = GitCommit {
             thread_id: id.clone(),

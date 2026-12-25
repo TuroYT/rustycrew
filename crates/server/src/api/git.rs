@@ -111,16 +111,21 @@ pub async fn compare(
     })
 }
 
-pub async fn commits(app: &Shared, call: GitCommits) -> Reply<Vec<Commit>> {
+/// A device that only watches is told of the commits it may open.
+pub async fn commits(app: &Shared, access: Access, call: GitCommits) -> Reply<Vec<Commit>> {
     let located = workspace::locate(app, &call.thread_id).await?;
     let Some(repo) = workspace::repository(&located).await? else {
         return Ok(Vec::new());
     };
     let limit = call.limit.clamp(1, MAX_COMMITS);
-    match repo.commits(limit).await {
-        Ok(commits) => Ok(commits),
-        Err(error) => Err(git_error(error)),
-    }
+    let commits = match access {
+        Access::Full => repo.commits(limit).await,
+        Access::ReadOnly => {
+            let start = located.base_branch(&repo).await?;
+            repo.commits_since(&start, limit).await
+        }
+    };
+    commits.map_err(git_error)
 }
 
 pub async fn branches(app: &Shared, call: GitBranches) -> Reply<BranchPage> {

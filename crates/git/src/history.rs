@@ -175,15 +175,30 @@ impl Repo {
     /// The commits leading to HEAD, newest first; only those that touch our folder when it
     /// is a part of the repository.
     pub async fn commits(&self, limit: u32) -> Result<Vec<Commit>> {
+        self.log(None, limit).await
+    }
+
+    /// Those that HEAD has and `base` has not: the ones [`Repo::is_commit_since`] accepts.
+    pub async fn commits_since(&self, base: &str, limit: u32) -> Result<Vec<Commit>> {
+        match self.fork_point(base).await? {
+            Some(start) => self.log(Some(&start), limit).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn log(&self, start: Option<&str>, limit: u32) -> Result<Vec<Commit>> {
         if limit == 0 || self.head().await?.is_none() {
             return Ok(Vec::new());
         }
+        let left_out = start.map(|start| format!("^{start}"));
         let mut run = self
             .git()
             .args(["log", "-z", "--no-show-signature", "--encoding=UTF-8"])
             .args(["--no-color", "--format=%H%x1f%ct%x1f%an%x1f%s"])
             .arg(format!("--max-count={limit}"))
-            .args(["HEAD", "--"]);
+            .arg("HEAD")
+            .args(left_out)
+            .arg("--");
         if !self.prefix.is_empty() {
             run = run.arg(".");
         }

@@ -172,7 +172,7 @@ impl Repo {
 
     /// Where HEAD left `base`. The local and the remote branch are both looked at, because
     /// either may be behind. `None` before the first commit.
-    async fn fork_point(&self, base: &str) -> Result<Option<String>> {
+    pub(crate) async fn fork_point(&self, base: &str) -> Result<Option<String>> {
         let mut tips = Vec::new();
         let mut names = vec![format!("refs/heads/{base}")];
         if let Some(remote) = self.main_remote().await? {

@@ -151,7 +151,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::GitDiffGet(call) => done(git::diff(app, device.access, call).await),
         Call::GitTotals(call) => done(git::totals(app, device.access, call).await),
         Call::GitFileLines(call) => done(git::file_lines(app, call).await),
-        Call::GitCommits(call) => done(git::commits(app, call).await),
+        Call::GitCommits(call) => done(git::commits(app, device.access, call).await),
         Call::GitBranches(call) => done(git::branches(app, call).await),
         Call::GitSwitch(call) => done(gitwork::switch(app, call).await),
         Call::GitDraftMessage(call) => done(gitwork::draft_message(app, call).await),
