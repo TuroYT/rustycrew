@@ -154,7 +154,8 @@ chmod 755 "$dest/rustycrew"
 run
 expect "updates an older version" 0 "Installed RustyCrew v1.2.3"
 
-# Stopped in the middle of a download: no message about the network, nothing left.
+# Stopped in the middle of a download: no message about the network, nothing left. Some
+# shells say themselves that a program was stopped.
 fresh
 rm "$tools/curl"
 printf '#!/bin/sh\n: >"%s/started"\nsleep 2\nexit 1\n' "$root" >"$tools/curl"
@@ -177,7 +178,7 @@ os.execve(command[0], command, dict(PATH=path, HOME=home, TMPDIR=tmp))
     kill -s "$signal" -- "-$installer" 2>/dev/null || true
     status=0
     wait "$installer" || status=$?
-    if [ "$status" -gt 128 ] && [ ! -s "$root/out" ] && [ -z "$(ls "$root/tmp")" ]; then
+    if [ "$status" -gt 128 ] && ! grep -q "error:" "$root/out" && [ -z "$(ls "$root/tmp")" ]; then
         pass "stopped by $signal"
     else
         fail "stopped by $signal (status $status)"
