@@ -6,7 +6,7 @@
 
 use crate::{
     AgentError, Launch, acp, efforts,
-    process::{Output, Process},
+    process::{Output, Process, program_name},
     rpc::{CallError, Incoming, Peer, RpcError},
 };
 use rustycrew_proto::*;
@@ -61,7 +61,7 @@ pub async fn probe(launch: &Launch) -> Probe {
         found.status = AgentStatus::Error {
             message: format!(
                 "{} did not answer within {} seconds.",
-                acp::program_name(&launch.command),
+                program_name(&launch.command),
                 LIMIT.as_secs()
             ),
         };

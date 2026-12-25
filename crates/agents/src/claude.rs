@@ -187,9 +187,27 @@ fn launch(
     if let Some(mcp) = &spec.mcp {
         launch.env.insert(TOKEN_VAR.to_owned(), mcp.bearer.clone());
     }
+    // Windows has no such user: an administrator is not refused.
+    #[cfg(windows)]
+    let root = false;
+    #[cfg(unix)]
     let root = rustix::process::geteuid().is_root();
+    #[cfg(windows)]
+    name_git_bash(&mut launch);
     let args = arguments(config, resume, fork, spec.mcp.as_ref(), root);
     Process::spawn(&launch, &args, &spec.cwd)
+}
+
+/// Claude Code runs its commands in Git Bash, which it only looks for in the usual place.
+#[cfg(windows)]
+fn name_git_bash(launch: &mut Launch) {
+    const NAME: &str = "CLAUDE_CODE_GIT_BASH_PATH";
+    let is_named = std::env::var_os(NAME).is_some()
+        || launch.env.keys().any(|key| key.eq_ignore_ascii_case(NAME));
+    if !is_named && let Some(bash) = rustycrew_platform::program::git_bash() {
+        let bash = bash.to_string_lossy().into_owned();
+        launch.env.insert(NAME.into(), bash);
+    }
 }
 
 fn arguments(

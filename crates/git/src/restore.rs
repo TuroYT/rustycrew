@@ -7,6 +7,7 @@ use crate::checkpoint::{Capture, reference, tree_lock};
 use crate::exec::{Run, blocking, finish};
 use crate::files::{RawPath, Tree, lossy, nul_list, parents, path_of, records};
 use crate::{GitError, Repo, Result, invalid};
+use rustycrew_platform::files;
 use rustycrew_proto::*;
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
@@ -346,7 +347,7 @@ pub(crate) async fn delete_files(root: &Path, paths: BTreeSet<RawPath>) -> Resul
             if tree.look(path).is_none_or(|found| found.is_dir()) {
                 continue;
             }
-            if let Err(error) = std::fs::remove_file(tree.full(path))
+            if let Err(error) = files::remove_file(&tree.full(path))
                 && error.kind() != ErrorKind::NotFound
             {
                 return invalid(format!("Could not delete `{}`: {error}", lossy(path)));

@@ -1,6 +1,4 @@
 use super::*;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
 
 /// Every file, symlink and folder outside of `.git`, with content and executable bit.
 fn disk(root: &Path) -> Vec<(PathBuf, String)> {
@@ -29,6 +27,13 @@ fn disk(root: &Path) -> Vec<(PathBuf, String)> {
     seen
 }
 
+/// The least friendly name that the system takes.
+const QUOTED: &str = if cfg!(windows) {
+    "a 'quoted' name é"
+} else {
+    "a \"quoted\"\nname é"
+};
+
 async fn save(repo: &Repo, name: &str) {
     repo.checkpoint(&thread(), name).await.unwrap();
 }
@@ -53,16 +58,15 @@ fn holds(sandbox: &Sandbox, name: &str) -> Vec<String> {
 #[tokio::test]
 async fn restores_every_kind_of_change() {
     let sandbox = Sandbox::new();
-    // macOS refuses file names that are not UTF-8.
-    let odd = if cfg!(target_os = "macos") {
-        std::ffi::OsStr::new("not utf8 \u{ff}")
-    } else {
-        std::ffi::OsStr::from_bytes(b"not utf8 \xff")
-    };
+    // Only Linux has file names that are not UTF-8.
+    #[cfg(target_os = "linux")]
+    let odd: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(b"not utf8 \xff");
+    #[cfg(not(target_os = "linux"))]
+    let odd = "not utf8 \u{ff}";
     sandbox.write(".gitignore", "ignored/\n");
     sandbox.write("ignored/keep", "1");
     sandbox.write("-rf", "dash");
-    sandbox.write("a \"quoted\"\nname é", "odd");
+    sandbox.write(QUOTED, "odd");
     sandbox.write(odd, "bytes");
     sandbox.write("run.sh", "#!/bin/sh\n");
     set_mode(&sandbox.path.join("run.sh"), 0o755);
@@ -71,7 +75,7 @@ async fn restores_every_kind_of_change() {
     sandbox.write("deep/er/untracked", "u");
     sandbox.write("a.txt", "edited\n");
     symlink("a.txt", sandbox.path.join("link")).unwrap();
-    symlink("/etc", sandbox.path.join("folder link")).unwrap();
+    symlink(OUTSIDE, sandbox.path.join("folder link")).unwrap();
     symlink("nowhere", sandbox.path.join("dangling")).unwrap();
     sandbox.git(["add", "run.sh"]);
     let repo = sandbox.repo().await;
@@ -82,7 +86,7 @@ async fn restores_every_kind_of_change() {
 
     sandbox.write("ignored/new", "2");
     sandbox.remove("-rf");
-    sandbox.write("a \"quoted\"\nname é", "changed");
+    sandbox.write(QUOTED, "changed");
     sandbox.write(odd, "changed");
     set_mode(&sandbox.path.join("run.sh"), 0o644);
     sandbox.write("binary", "text");
@@ -96,7 +100,7 @@ async fn restores_every_kind_of_change() {
     sandbox.write("folder link/passwd", "x");
     sandbox.write("created/by/agent", "x");
     sandbox.remove("dir");
-    symlink("/etc", sandbox.path.join("dir")).unwrap();
+    symlink(OUTSIDE, sandbox.path.join("dir")).unwrap();
     restore(&repo, "start").await;
 
     let mut expected = before;
@@ -104,6 +108,36 @@ async fn restores_every_kind_of_change() {
     expected.sort();
     assert_eq!(disk(&sandbox.path), expected);
     assert_eq!(sandbox.state(), state);
+}
+
+#[tokio::test]
+async fn line_breaks_come_back_as_they_were() {
+    let sandbox = Sandbox::new();
+    sandbox.git(["config", "core.autocrlf", "true"]);
+    sandbox.write(".gitattributes", "*.txt text\n*.sh text eol=lf\n");
+    let files: [(&str, &[u8]); 4] = [
+        ("windows.txt", b"a\r\nb\r\n"),
+        ("unix.txt", b"a\nb\n"),
+        ("mixed.txt", b"a\r\nb\nc"),
+        ("run.sh", b"a\r\nb\r\n"),
+    ];
+    for (name, content) in files {
+        sandbox.write(name, content);
+    }
+    sandbox.commit_all("files");
+    let repo = sandbox.repo().await;
+    save(&repo, "start").await;
+    for (name, _) in files {
+        sandbox.write(name, "edited\r\n");
+    }
+    restore(&repo, "start").await;
+    for (name, content) in files {
+        assert_eq!(
+            fs::read(sandbox.path.join(name)).unwrap(),
+            content,
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -608,6 +642,8 @@ async fn a_damaged_cache_or_unreadable_file_is_not_fatal() {
     fs::write(cache, "garbage").unwrap();
     sandbox.write("locked", "x");
     set_mode(&sandbox.path.join("locked"), 0);
+    #[cfg(windows)]
+    let _held = hold(&sandbox.path.join("locked"));
     save(&repo, "next").await;
     assert_eq!(holds(&sandbox, "next"), ["a.txt", "dir/b.txt"]);
     // Never backed up, so never deleted.
@@ -615,6 +651,8 @@ async fn a_damaged_cache_or_unreadable_file_is_not_fatal() {
     assert!(sandbox.has("locked"));
 }
 
+// Windows files take the rights of their folder, which git leaves alone.
+#[cfg(unix)]
 #[tokio::test]
 async fn private_files_stay_private() {
     use std::os::unix::fs::PermissionsExt;

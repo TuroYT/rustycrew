@@ -23,6 +23,12 @@ fn lines(file: &FileDiff) -> Vec<(LineKind, Option<u32>, Option<u32>, &str)> {
         .collect()
 }
 
+const ODD_NAME: &str = if cfg!(windows) {
+    "new 'name' é"
+} else {
+    "new \"name\"\n\t\u{1}é"
+};
+
 #[tokio::test]
 async fn shows_each_kind_of_change() {
     use LineKind::*;
@@ -48,9 +54,9 @@ async fn shows_each_kind_of_change() {
     sandbox.git(["config", "color.ui", "always"]);
     sandbox.write("a.txt", "one\n\nthree\n-- x\n");
     sandbox.remove("old");
-    sandbox.write("new \"name\"\n\t\u{1}é", rename.replace('5', "five"));
+    sandbox.write(ODD_NAME, rename.replace('5', "five"));
     sandbox.remove("typed");
-    std::os::unix::fs::symlink("target", sandbox.path.join("typed")).unwrap();
+    symlink("target", sandbox.path.join("typed")).unwrap();
     set_mode(&sandbox.path.join("run"), 0o755);
     sandbox.write("last", "x\nz");
     sandbox.write("bin", b"\0\x01");
@@ -74,7 +80,7 @@ async fn shows_each_kind_of_change() {
             (Added, None, Some(4), "-- x"),
         ]
     );
-    let renamed = find(&diff, "new \"name\"\n\t\u{1}é");
+    let renamed = find(&diff, ODD_NAME);
     assert_eq!(renamed.kind, ChangeKind::Renamed);
     assert_eq!(renamed.old_path.as_deref(), Some("old"));
     assert_eq!((renamed.additions, renamed.deletions), (1, 1));

@@ -18,7 +18,7 @@ mod tools;
 mod workspace;
 
 use crate::{
-    process::{Output, Process},
+    process::{Output, Process, program_name},
     rpc::Peer,
     *,
 };
@@ -145,14 +145,6 @@ impl Driver {
         }
         true
     }
-}
-
-/// What to call the agent until it says its own name: the file name of its command.
-pub(crate) fn program_name(command: &str) -> String {
-    std::path::Path::new(command).file_name().map_or_else(
-        || command.to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }
 
 async fn wait_until(deadline: Option<StdInstant>) {

@@ -1,11 +1,16 @@
-//! Child processes: spawning in their own process group, line framing, stderr
-//! tail, killing the whole tree.
+//! Child processes: finding and starting them, line framing, stderr tail, killing the
+//! whole tree.
 
+#[cfg(unix)]
+use crate::family::{ProcessId, descendants};
 use crate::{AgentError, Launch};
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use rustycrew_platform::{
+    group::{self, Console, Group},
+    program::{self, Program},
+};
 use std::{
     collections::VecDeque,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io,
     path::Path,
     process::{ExitStatus, Stdio},
@@ -73,7 +78,7 @@ impl Exit {
 pub(crate) struct Process {
     program: String,
     child: Child,
-    pid: Option<Pid>,
+    group: Group,
     lines: mpsc::Receiver<Result<String, String>>,
     outbox: Outbox,
     close_stdin: Option<oneshot::Sender<()>>,
@@ -96,22 +101,26 @@ impl Process {
                 cwd.display()
             )));
         }
-        let mut command = Command::new(&launch.command);
+        let path = path_for(launch);
+        let program = program::resolve(OsStr::new(&launch.command), &path)
+            .ok_or_else(|| AgentError::NotFound(launch.command.clone()))?;
+        let mut command = Command::new(&program.path);
         for name in parent_session_vars(std::env::vars_os().map(|(name, _)| name)) {
             command.env_remove(name);
         }
-        let mut child = command
+        command
+            .args(&program.args)
             .args(driver_args)
             .args(&launch.args)
+            .env("PATH", path)
             .envs(&launch.env)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|source| spawn_error(&launch.command, source))?;
+            .kill_on_drop(true);
+        let (mut child, group) = group::spawn(&mut command, Console::Shared)
+            .map_err(|source| spawn_error(launch, &program, source))?;
 
         let (outbox, queue) = mpsc::unbounded_channel();
         let (close_stdin, closed) = oneshot::channel();
@@ -130,10 +139,7 @@ impl Process {
 
         Ok(Self {
             program: program_name(&launch.command),
-            pid: child
-                .id()
-                .and_then(|id| i32::try_from(id).ok())
-                .and_then(Pid::from_raw),
+            group,
             child,
             lines,
             outbox,
@@ -195,28 +201,29 @@ impl Process {
         })
     }
 
-    /// Closes stdin, then after `grace` sends SIGTERM, then SIGKILL. Remaining output is dropped.
+    /// Closes stdin, then after `grace` asks it to stop, then kills it. Remaining output is
+    /// dropped.
     pub async fn shutdown(&mut self, grace: Duration) {
+        #[cfg(unix)]
         let descendants = self.descendants();
         self.close_stdin.take();
         if !self.exits_within(grace).await {
-            if let Some(pid) = self.pid {
-                let _ = kill_process_group(pid, Signal::TERM);
-            }
-            if !self.exits_within(TERM_GRACE).await {
+            let asked = self.group.interrupt();
+            if !asked || !self.exits_within(TERM_GRACE).await {
                 self.kill();
                 self.exits_within(TERM_GRACE).await;
             }
         }
+        #[cfg(unix)]
         descendants.iter().for_each(ProcessId::kill);
     }
 
-    /// Kills the process group and every descendant that left it.
+    /// Kills the group and every descendant that left it.
     pub fn kill(&self) {
+        #[cfg(unix)]
         let descendants = self.descendants();
-        if let Some(pid) = self.pid {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
+        self.group.kill();
+        #[cfg(unix)]
         descendants.iter().for_each(ProcessId::kill);
     }
 
@@ -236,15 +243,15 @@ impl Process {
         }
         self.deadline = Some(Instant::now() + DRAIN);
         // Whatever it left behind in its group has no reason to live on.
-        if let Some(pid) = self.pid {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
+        self.group.kill();
     }
 
+    /// Nobody leaves a group on Windows.
+    #[cfg(unix)]
     fn descendants(&self) -> Vec<ProcessId> {
-        match (self.pid, self.status) {
-            (Some(pid), None) => descendants(pid.as_raw_nonzero().get()),
-            _ => Vec::new(),
+        match self.status {
+            None => descendants(self.group.id()),
+            Some(_) => Vec::new(),
         }
     }
 
@@ -276,21 +283,46 @@ async fn until(deadline: Option<Instant>) {
     }
 }
 
-fn spawn_error(command: &str, source: io::Error) -> AgentError {
+/// Where to look for the agent, and where it looks for others.
+fn path_for(launch: &Launch) -> OsString {
+    // The user's own value comes in any capitals on Windows.
+    let own = launch
+        .env
+        .iter()
+        .find(|(name, _)| *name == "PATH" || (cfg!(windows) && name.eq_ignore_ascii_case("PATH")));
+    own.map_or_else(program::search_path, |(_, path)| path.into())
+}
+
+fn spawn_error(launch: &Launch, program: &Program, source: io::Error) -> AgentError {
+    let command = launch.command.clone();
+    if program.is_script() && source.kind() == io::ErrorKind::InvalidInput {
+        return AgentError::Protocol(format!(
+            "{} is a script, which cannot be given these arguments. Enter the path of the program it starts (.exe) in the agent's settings.",
+            program.path.display()
+        ));
+    }
     // A script whose interpreter is missing is "not found" too, though the file is there.
-    let missing = source.kind() == io::ErrorKind::NotFound && !Path::new(command).is_file();
+    let missing = source.kind() == io::ErrorKind::NotFound && !Path::new(&command).is_file();
     if missing {
-        AgentError::NotFound(command.to_owned())
+        AgentError::NotFound(command)
     } else {
-        AgentError::Spawn {
-            command: command.to_owned(),
-            source,
-        }
+        AgentError::Spawn { command, source }
     }
 }
 
-fn program_name(command: &str) -> String {
-    Path::new(command).file_name().map_or_else(
+/// The name of an agent as its user knows it: the file name of its command.
+pub(crate) fn program_name(command: &str) -> String {
+    let path = Path::new(command);
+    let ending = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+    let is_ending = ["exe", "cmd", "bat"]
+        .iter()
+        .any(|known| cfg!(windows) && ending.eq_ignore_ascii_case(known));
+    let name = if is_ending {
+        path.file_stem()
+    } else {
+        path.file_name()
+    };
+    name.map_or_else(
         || command.to_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
@@ -406,83 +438,18 @@ async fn keep_tail(mut pipe: impl AsyncRead + Unpin, tail: Arc<Mutex<VecDeque<u8
     }
 }
 
-/// A process that cannot be confused with a later one reusing its number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ProcessId {
-    pid: i32,
-    started: u64,
-}
-
-impl ProcessId {
-    pub fn new(pid: i32, stat: &Stat) -> Self {
-        let started = stat.started;
-        Self { pid, started }
-    }
-
-    pub fn pid(&self) -> i32 {
-        self.pid
-    }
-
-    pub fn kill(&self) {
-        if stat(self.pid).is_some_and(|stat| stat.started == self.started)
-            && let Some(pid) = Pid::from_raw(self.pid)
-        {
-            let _ = kill_process(pid, Signal::KILL);
-        }
-    }
-}
-
-/// Everything started below `root`. Agents run commands in their own sessions, which
-/// signals to the process group miss. Empty where there is no `/proc`.
-pub(crate) fn descendants(root: i32) -> Vec<ProcessId> {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    let all: Vec<(ProcessId, i32)> = entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .filter_map(|pid| stat(pid).map(|stat| (ProcessId::new(pid, &stat), stat.parent)))
-        .collect();
-    let mut found = Vec::new();
-    let mut parents = vec![root];
-    while let Some(wanted) = parents.pop() {
-        for &(process, parent) in &all {
-            if parent == wanted {
-                found.push(process);
-                parents.push(process.pid);
-            }
-        }
-    }
-    found
-}
-
-/// What the system says about a process.
-pub(crate) struct Stat {
-    pub parent: i32,
-    pub session: i32,
-    started: u64,
-}
-
-pub(crate) fn stat(pid: i32) -> Option<Stat> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // The name sits between parentheses and may contain anything, spaces included.
-    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-    Some(Stat {
-        parent: fields.nth(1)?.parse().ok()?,
-        session: fields.nth(1)?.parse().ok()?,
-        started: fields.nth(15)?.parse().ok()?,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::family::stat;
     use rustycrew_proto::Driver;
 
     fn shell(script: &str) -> Launch {
         Launch {
             driver: Driver::Claude,
-            command: "sh".into(),
+            command: program::git_bash()
+                .map_or_else(|| "sh".into(), |bash| bash.to_string_lossy().into_owned()),
             args: vec!["-c".into(), script.into()],
             env: Default::default(),
         }
@@ -512,6 +479,7 @@ mod tests {
         lines
     }
 
+    #[cfg(unix)]
     async fn gone(pid: i32) -> bool {
         for _ in 0..100 {
             let state = std::fs::read_to_string(format!("/proc/{pid}/stat"));
@@ -578,7 +546,14 @@ mod tests {
         let (lines, exit) = collect(&mut process).await;
         assert_eq!(lines, ["one", "half"]);
         let text = exit.describe();
-        assert!(text.contains("exit status: 3"), "{text}");
+        assert!(
+            text.contains(if cfg!(windows) {
+                "exit code: 3"
+            } else {
+                "exit status: 3"
+            }),
+            "{text}"
+        );
         assert!(text.ends_with("oops"), "{text}");
     }
 
@@ -614,13 +589,79 @@ mod tests {
         let (lines, _) = collect(&mut process).await;
         assert!(started.elapsed() < Duration::from_secs(4));
         let pid = lines[0].parse().unwrap();
-        ProcessId {
-            pid,
-            started: stat(pid).unwrap().started,
-        }
-        .kill();
+        ProcessId::new(pid, &stat(pid).unwrap()).kill();
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn drop_kills_grandchildren() {
+        let mut process = spawn("sleep 300 & (sleep 300 &) ; echo ready; wait");
+        assert!(matches!(process.next().await, Output::Line(_)));
+        let group = process.group.clone();
+        assert!(group.is_running());
+        drop(process);
+        for _ in 0..100 {
+            if !group.is_running() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("something survived");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shutdown_escalates() {
+        let mut process = spawn("cat; echo bye");
+        process.shutdown(Duration::from_secs(5)).await;
+        assert!(process.status.unwrap().success(), "stdin closing is enough");
+
+        // It shows its figures at Ctrl+Break, and goes on.
+        let mut launch = shell("");
+        launch.command = "ping".into();
+        launch.args = ["-n", "300", "127.0.0.1"].map(str::to_owned).into();
+        let mut process = Process::spawn(&launch, &[], &std::env::temp_dir()).unwrap();
+        assert!(matches!(process.next().await, Output::Line(_)));
+        process.shutdown(Duration::from_millis(50)).await;
+        assert_eq!(process.status.unwrap().code(), Some(1), "ended by force");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_script_that_cannot_take_an_argument_says_what_to_do() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("agent.cmd"), "@echo %*\r\n").unwrap();
+        let mut launch = shell("");
+        launch.command = folder.path().join("agent").to_string_lossy().into_owned();
+        launch.args = vec!["100% \"sure\" & more".into()];
+        let mut process = Process::spawn(&launch, &[], folder.path()).unwrap();
+        let (lines, _) = collect(&mut process).await;
+        assert!(
+            lines[0].contains("100%") && lines[0].contains("& more"),
+            "{lines:?}"
+        );
+        launch.args = vec!["two\nlines".into()];
+        let error = Process::spawn(&launch, &[], folder.path()).err().unwrap();
+        assert!(error.to_string().contains(".exe"), "{error}");
+    }
+
+    #[test]
+    fn programs_are_named_as_their_user_knows_them() {
+        for (command, name) in [("claude", "claude"), ("/opt/a b/codex", "codex"), ("", "")] {
+            assert_eq!(program_name(command), name);
+        }
+        let shim = program_name("x/claude.cmd");
+        assert_eq!(
+            shim,
+            if cfg!(windows) {
+                "claude"
+            } else {
+                "claude.cmd"
+            }
+        );
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn drop_kills_grandchildren() {
         // One grandchild stays in the group, the other leaves it for its own session.
@@ -638,6 +679,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn shutdown_escalates() {
         let mut process = spawn("cat; echo bye");

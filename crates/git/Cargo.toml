@@ -11,6 +11,7 @@ description = "Worktrees, checkpoints, diffs and pull requests"
 workspace = true
 
 [dependencies]
+rustycrew-platform.workspace = true
 rustycrew-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,6 +21,3 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-normalization = "0.1"
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }

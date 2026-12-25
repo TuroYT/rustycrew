@@ -130,8 +130,31 @@ async fn commits_of_a_stopped_rebase_are_protected() {
     assert!(!path.exists());
 }
 
+/// What Windows does not remove, it does not touch either.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_worktree_in_use_is_kept_whole() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let path = sandbox.outside("w");
+    repo.worktree_add(&path, "x", "main").await.unwrap();
+    let held = hold(&path.join("dir/b.txt"));
+    let message = refused(repo.worktree_remove(&path, true).await);
+    assert!(message.contains("still works in"), "{message}");
+    assert!(path.join("a.txt").exists() && path.join("dir/b.txt").exists());
+    assert_eq!(sandbox.git(["worktree", "list"]).lines().count(), 2);
+    let free = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        drop(held);
+    };
+    let (removed, ()) = tokio::join!(repo.worktree_remove(&path, true), free);
+    removed.unwrap();
+    assert!(!path.exists());
+}
+
 /// A folder that cannot be written to stands for a program that still fills it: git gives up
-/// halfway and has forgotten the worktree by then.
+/// halfway and has forgotten the worktree by then. Windows has no such folders.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_removal_git_does_not_finish_is_finished() {
     let sandbox = Sandbox::new();

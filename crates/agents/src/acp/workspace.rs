@@ -1,5 +1,6 @@
 //! The working folder, as the agent sees it.
 
+use rustycrew_platform::path;
 use std::path::{Component, Path, PathBuf};
 
 /// Used to shorten the paths an agent reports and to tell whether one is inside.
@@ -12,10 +13,10 @@ pub(super) struct Root {
 }
 
 impl Root {
-    pub fn new(path: &Path) -> Self {
+    pub fn new(folder: &Path) -> Self {
         Self {
-            path: path.to_owned(),
-            real: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
+            path: folder.to_owned(),
+            real: path::canonicalize(folder).unwrap_or_else(|_| folder.to_owned()),
         }
     }
 
@@ -26,23 +27,21 @@ impl Root {
 
     /// Relative inside the working folder, untouched outside.
     pub fn shorten(&self, path: &str) -> String {
-        let inside = [&self.path, &self.real]
-            .into_iter()
-            .find_map(|root| Path::new(path).strip_prefix(root).ok());
-        match inside {
-            Some(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
-            Some(inside) => inside.to_string_lossy().into_owned(),
-            None => path.to_owned(),
-        }
+        path::shorten(path, [&self.path, &self.real])
     }
 
     /// Whether the path leads to a place inside the folder, links and `..` included.
     /// Relative paths are taken from the folder.
-    pub fn contains(&self, path: &str) -> bool {
-        if path.is_empty() {
+    pub fn contains(&self, wanted: &str) -> bool {
+        if wanted.is_empty() {
             return false;
         }
-        let wanted = Path::new(path);
+        let wanted = Path::new(wanted);
+        // Windows reads `file:stream`, `NUL` and the like as something else than a file here.
+        let is_odd = |part: Component<'_>| matches!(part, Component::Normal(name) if !name.to_str().is_some_and(path::is_plain_name));
+        if cfg!(windows) && wanted.components().any(is_odd) {
+            return false;
+        }
         let full = if wanted.is_absolute() {
             wanted.to_owned()
         } else {
@@ -60,13 +59,13 @@ fn resolve(path: &Path) -> PathBuf {
     for component in path.components() {
         match component {
             Component::ParentDir => {
-                current = current.canonicalize().unwrap_or(current);
+                current = path::canonicalize(&current).unwrap_or(current);
                 current.pop();
             }
             Component::CurDir => {}
             other => {
                 current.push(other);
-                if let Ok(real) = current.canonicalize() {
+                if let Ok(real) = path::canonicalize(&current) {
                     current = real;
                 }
             }
@@ -86,16 +85,6 @@ mod tests {
     }
 
     #[test]
-    fn paths_are_shortened_inside_only() {
-        let root = Root::new(Path::new("/work"));
-        assert_eq!(root.shorten("/work/src/a.rs"), "src/a.rs");
-        assert_eq!(root.shorten("/work"), ".");
-        assert_eq!(root.shorten("/workshop/a"), "/workshop/a");
-        assert_eq!(root.shorten("/etc/hosts"), "/etc/hosts");
-        assert_eq!(root.shorten("a.rs"), "a.rs");
-    }
-
-    #[test]
     fn containment_follows_the_file_system() {
         let (dir, root) = root();
         let inside = dir.path().join("src");
@@ -110,6 +99,18 @@ mod tests {
         assert!(!root.contains("../outside"));
         assert!(!root.contains(&name(&inside.join("../../elsewhere"))));
         assert!(!root.contains("/etc/passwd"));
+        #[cfg(windows)]
+        for odd in [
+            "a.txt:stream",
+            "nul",
+            "src/COM1.txt",
+            "C:a.txt",
+            r"\x",
+            "a. ",
+            r"D:\a",
+        ] {
+            assert!(!root.contains(odd), "{odd}");
+        }
         assert!(!root.contains(""), "an empty path is not a place");
     }
 
@@ -117,7 +118,7 @@ mod tests {
     fn a_link_out_of_the_folder_is_outside() {
         let (dir, root) = root();
         let outside = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+        crate::testing::link_folder(outside.path(), &dir.path().join("link"));
         assert!(!root.contains("link/secret"));
         assert!(!root.contains(&dir.path().join("link").to_string_lossy()));
     }

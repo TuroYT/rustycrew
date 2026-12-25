@@ -19,7 +19,7 @@ pub enum Console {
 #[cfg(unix)]
 pub use unix::Group;
 #[cfg(windows)]
-pub use windows::Group;
+pub use windows::{Group, is_running};
 
 /// Starts `command` as the head of a group. The child is killed when the group cannot be
 /// made, so that nothing runs which could not be stopped.
@@ -56,13 +56,13 @@ mod unix {
                 .ok_or_else(|| io::Error::other("it has no process id"))
         }
 
-        /// Asks every program of the group to stop.
-        pub fn interrupt(&self) {
-            // An error means that the group is already gone, here and below.
-            let _ = kill_process_group(self.0, Signal::TERM);
+        /// Asks every program of the group to stop. False when nobody could be asked.
+        pub fn interrupt(&self) -> bool {
+            kill_process_group(self.0, Signal::TERM).is_ok()
         }
 
         pub fn kill(&self) {
+            // An error means that the group is already gone.
             let _ = kill_process_group(self.0, Signal::KILL);
         }
 
@@ -169,10 +169,13 @@ mod windows {
         }
 
         /// Asks every program of the group to stop, which only works in a shared console.
-        pub fn interrupt(&self) {
-            if let Err(error) = win32::send_break(self.pid) {
+        /// False when nobody could be asked.
+        pub fn interrupt(&self) -> bool {
+            let sent = win32::send_break(self.pid);
+            if let Err(error) = &sent {
                 tracing::debug!(pid = self.pid, "cannot send Ctrl+Break: {error}");
             }
+            sent.is_ok()
         }
 
         pub fn kill(&self) {
@@ -222,6 +225,14 @@ mod windows {
         pub fn kill_leftovers(&self, _: &Path) {
             self.kill();
         }
+    }
+
+    /// Whether any program of this name runs, such as `git.exe`, whoever started it. Also
+    /// true when Windows does not say.
+    pub fn is_running(name: &str) -> bool {
+        win32::processes().map_or(true, |all| {
+            all.iter().any(|one| one.name.eq_ignore_ascii_case(name))
+        })
     }
 
     /// Its output can only be opened by a program that has one.

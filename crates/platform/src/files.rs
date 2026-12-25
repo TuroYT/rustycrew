@@ -34,6 +34,27 @@ pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
     patiently(|| fs::rename(from, to))
 }
 
+/// Removes a folder with all that is in it. One that is not there is fine.
+pub fn remove_dir_all(folder: &Path) -> io::Result<()> {
+    match patiently(|| fs::remove_dir_all(folder)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Removes a file, or a link of any kind without what it leads to. Windows has another way
+/// for links to folders.
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    let is_link = || {
+        path.symlink_metadata()
+            .is_ok_and(|found| found.is_symlink())
+    };
+    patiently(|| match fs::remove_file(path) {
+        Err(_) if cfg!(windows) && is_link() && fs::remove_dir(path).is_ok() => Ok(()),
+        done => done,
+    })
+}
+
 /// Tries again for two seconds while somebody else has the file open.
 pub fn patiently<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let deadline = Instant::now() + PATIENCE;

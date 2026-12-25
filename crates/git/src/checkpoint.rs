@@ -9,6 +9,7 @@ use crate::exec::{Run, blocking, finish};
 use crate::files::{RawPath, Tree, nul_list, records};
 use crate::text::{decode, encode};
 use crate::{GitError, Repo, Result, invalid};
+use rustycrew_platform::files;
 use rustycrew_proto::*;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
@@ -160,7 +161,8 @@ impl Repo {
         // Even this one reads recent files again, through their filter unless told not to.
         let run = self.exactly(self.indexed(&index)).await?;
         let tree = run.arg("write-tree").line().await?;
-        if let Err(error) = tokio::fs::rename(&index, &cache).await {
+        let kept = blocking(move || Ok(files::replace(&index, &cache)?)).await;
+        if let Err(error) = kept {
             tracing::debug!(%error, "could not keep the checkpoint index");
         }
         Ok(Capture {
@@ -202,7 +204,9 @@ impl Repo {
                 let Some(found) = tree.look(&path).filter(|found| !found.is_dir()) else {
                     continue;
                 };
-                if !(found.is_file() || found.is_symlink()) || selection.kept.contains(&path) {
+                let is_kind_of_git =
+                    found.is_file() || found.is_symlink() && !is_folder_link(&found);
+                if !is_kind_of_git || selection.kept.contains(&path) {
                     continue;
                 }
                 let huge = !forced && found.len() > HUGE;
@@ -304,6 +308,20 @@ impl Repo {
             )
         }))
     }
+}
+
+/// Windows links folders in ways that git takes for folders, `node_modules` of pnpm for
+/// example. They are not files to keep, and what is behind them is somewhere else.
+#[cfg(windows)]
+fn is_folder_link(found: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::FileTypeExt;
+    found.file_type().is_symlink_dir()
+}
+
+/// Elsewhere a link is a file for git.
+#[cfg(not(windows))]
+fn is_folder_link(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// `None` when there is nothing to copy. The time of the copy must stay the one of the

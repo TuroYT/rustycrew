@@ -3,7 +3,6 @@
 
 use super::{
     machine::{Machine, Setup},
-    program_name,
     settings::Wanted,
     wait_until,
     workspace::Root,
@@ -11,7 +10,7 @@ use super::{
 use crate::{
     Launch,
     probe::{Probe, unavailable},
-    process::{Output, Process},
+    process::{Output, Process, program_name},
     rpc::Peer,
 };
 use rustycrew_proto::*;

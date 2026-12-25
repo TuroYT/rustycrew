@@ -18,8 +18,9 @@ fn launch(world: &World, driver: Driver, args: &[&str], env: &[(&str, &str)]) ->
 }
 
 /// An executable script, for agents that say things the fake does not.
-fn script(world: &World, name: &str, body: &str) -> String {
-    let path = world.home.path().join(name);
+#[cfg(unix)]
+fn script(world: &World, body: &str) -> String {
+    let path = world.home.path().join("agent");
     let draft = path.with_extension("draft");
     std::fs::write(&draft, format!("#!/bin/sh\n{body}\n")).unwrap();
     // Not written by this process: a test that starts a program at the same time would
@@ -30,10 +31,21 @@ fn script(world: &World, name: &str, body: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// The same through a `.cmd`, which is how npm installs an agent. Found without its ending.
+#[cfg(windows)]
+fn script(world: &World, body: &str) -> String {
+    let path = world.home.path().join("agent");
+    std::fs::write(path.with_extension("sh"), format!("{body}\n")).unwrap();
+    let bash = rustycrew_platform::program::git_bash().expect("Git for Windows");
+    let start = format!("@\"{}\" \"%~dp0agent.sh\"\r\n", bash.display());
+    std::fs::write(path.with_extension("cmd"), start).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
 fn scripted(world: &World, driver: Driver, body: &str) -> Launch {
     Launch {
         driver,
-        command: script(world, "agent.sh", body),
+        command: script(world, body),
         args: Vec::new(),
         env: Default::default(),
     }
@@ -136,7 +148,7 @@ async fn other_protocol_versions_and_broken_agents_are_errors_in_words() {
             panic!("{driver:?}: {:?}", found.status);
         };
         assert!(
-            message.contains("exit status: 3") && message.contains("it went wrong: é"),
+            message.contains(&exited_with(3)) && message.contains("it went wrong: é"),
             "{driver:?}: {message}"
         );
     }
@@ -153,7 +165,7 @@ async fn an_agent_that_says_nothing_is_given_up_on_after_twenty_seconds() {
         panic!("{:?}", found.status);
     };
     assert!(
-        message.contains("agent.sh did not answer within 20 seconds"),
+        message.contains("agent did not answer within 20 seconds"),
         "{message}"
     );
     assert!(

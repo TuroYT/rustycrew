@@ -138,10 +138,10 @@ async fn lines_are_refused_outside_the_folder_and_for_what_is_not_text() {
     assert!(refused(ask("blob.bin").await).contains("not text"));
 
     // A link is not the file it points to, even when that file is in the folder.
-    std::os::unix::fs::symlink("a.txt", sandbox.path.join("link")).unwrap();
-    std::os::unix::fs::symlink("/etc/hostname", sandbox.path.join("out")).unwrap();
+    symlink("a.txt", sandbox.path.join("link")).unwrap();
+    symlink(OUTSIDE, sandbox.path.join("out")).unwrap();
     assert!(ask("link").await.is_err());
-    assert!(ask("out").await.is_err());
+    assert!(ask("out/hosts").await.is_err());
 
     let range = repo.file_lines(&Compare::Uncommitted, "a.txt", 0, 1).await;
     assert!(refused(range).contains("from 1"));
@@ -162,7 +162,7 @@ async fn text_is_searched_in_listed_files_only() {
     sandbox.write("src/lib.rs", "fn needle() {}\nlet Needle = 1;\n");
     sandbox.write("untracked é.txt", "a needle here\n");
     sandbox.write("bin", b"needle\0");
-    std::os::unix::fs::symlink("src/lib.rs", sandbox.path.join("link.rs")).unwrap();
+    symlink("src/lib.rs", sandbox.path.join("link.rs")).unwrap();
     let repo = sandbox.repo().await;
     let names = repo.files().await.unwrap();
     let spec = crate::GrepSpec {

@@ -13,6 +13,7 @@ use crate::{
     *,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
+use rustycrew_platform::path::with_slashes;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -829,7 +830,7 @@ impl Machine {
             return;
         }
         let path = input["file_path"].as_str().unwrap_or_default();
-        if name == "Write" && path.contains("/plans/") {
+        if name == "Write" && with_slashes(path).contains("/plans/") {
             self.plan = input["content"].as_str().map(str::to_owned);
         }
         self.open_row(id, name, input, parent);

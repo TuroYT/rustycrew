@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::symlink;
 
 fn paths<const N: usize>(paths: [&str; N]) -> Vec<String> {
     paths.map(str::to_owned).to_vec()
@@ -200,7 +199,7 @@ async fn discard_never_destroys_an_unnamed_file() {
     sandbox.write("a.txt/new", "work");
     sandbox.write("a.txt/x.secret", "secret");
     sandbox.remove("dir");
-    symlink("/etc", sandbox.path.join("dir")).unwrap();
+    symlink(OUTSIDE, sandbox.path.join("dir")).unwrap();
     let repo = sandbox.repo().await;
     let message = refused(repo.discard(&paths(["a.txt"])).await);
     assert!(message.contains("`a.txt/"), "{message}");

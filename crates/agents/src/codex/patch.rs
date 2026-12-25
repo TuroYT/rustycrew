@@ -1,5 +1,6 @@
 //! What Codex reports for file changes, as unified diffs a client can draw.
 
+use rustycrew_platform::path;
 use rustycrew_proto::*;
 use serde_json::Value;
 use similar::TextDiff;
@@ -23,23 +24,18 @@ pub(super) struct Root {
 }
 
 impl Root {
-    pub fn new(path: &Path) -> Self {
+    pub fn new(folder: &Path) -> Self {
         Self {
-            path: path.to_owned(),
-            real: path.canonicalize().ok().filter(|real| real != path),
+            path: folder.to_owned(),
+            real: path::canonicalize(folder)
+                .ok()
+                .filter(|real| real != folder),
         }
     }
 
     /// Relative inside the working folder, untouched outside.
     pub fn shorten(&self, path: &str) -> String {
-        let inside = std::iter::once(&self.path)
-            .chain(&self.real)
-            .find_map(|root| Path::new(path).strip_prefix(root).ok());
-        match inside {
-            Some(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
-            Some(inside) => inside.to_string_lossy().into_owned(),
-            None => path.to_owned(),
-        }
+        path::shorten(path, std::iter::once(&self.path).chain(&self.real))
     }
 }
 

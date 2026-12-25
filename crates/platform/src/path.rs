@@ -109,6 +109,19 @@ fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
     cfg!(windows) && lower(a) == lower(b)
 }
 
+/// How to show a path of an agent: relative inside one of `roots`, which are forms of the
+/// same folder, untouched outside.
+pub fn shorten<'a>(path: &str, roots: impl IntoIterator<Item = &'a PathBuf>) -> String {
+    let inside = roots
+        .into_iter()
+        .find_map(|root| strip_prefix(Path::new(path), root));
+    match inside {
+        Some(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
+        Some(inside) => with_slashes(&inside.to_string_lossy()),
+        None => path.to_owned(),
+    }
+}
+
 /// `a/b` for what Windows writes `a\b`: how git and the clients name files.
 pub fn with_slashes(path: &str) -> String {
     match cfg!(windows) {
@@ -179,6 +192,24 @@ mod tests {
         assert!(!is_same(Path::new("/work/a"), Path::new("/work")));
         let other_case = is_same(Path::new("/Work"), Path::new("/work"));
         assert_eq!(other_case, cfg!(windows));
+    }
+
+    #[test]
+    fn paths_are_shortened_inside_only() {
+        let roots = [PathBuf::from("/link"), "/work".into()];
+        let short = |path: &str| shorten(path, &roots);
+        assert_eq!(short("/work/src/a.rs"), "src/a.rs");
+        assert_eq!(short("/link/a.rs"), "a.rs");
+        assert_eq!(short("/work"), ".");
+        assert_eq!(short("/workshop/a"), "/workshop/a");
+        assert_eq!(short("a.rs"), "a.rs");
+        assert_eq!(short(""), "");
+        #[cfg(windows)]
+        {
+            let roots = [PathBuf::from(r"C:\Work")];
+            assert_eq!(shorten(r"c:\work\src.rs", &roots), "src/a.rs");
+            assert_eq!(shorten(r"D:\Work.rs", &roots), r"D:\Work\a.rs");
+        }
     }
 
     #[cfg(windows)]

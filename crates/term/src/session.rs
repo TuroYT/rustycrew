@@ -196,8 +196,6 @@ impl Inner {
 
     /// What runs in front of the shell: `Some(name)` for a program the shell started and
     /// waits for, `Some("")` when its name cannot be read, `None` when the shell is in front.
-    /// What runs in front of the shell: `Some(name)` for a program the shell started and
-    /// waits for, `Some("")` when its name cannot be read, `None` when the shell is in front.
     pub(crate) fn foreground(&self) -> Option<String> {
         let master = lock(&self.master);
         self.leader.foreground(master.as_deref()?)

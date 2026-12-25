@@ -1267,37 +1267,15 @@ async fn shutting_down_during_a_turn_interrupts_it() {
     assert_eq!(client.exited().await, None);
 }
 
-/// Processes that run with this fake data folder, found through their environment.
-#[cfg(target_os = "linux")]
-fn running_with(home: &std::path::Path) -> usize {
-    let needle = format!("RUSTYCREW_FAKE_HOME={}", home.display());
-    let found = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| {
-            let environment = std::fs::read(entry.path().join("environ")).unwrap_or_default();
-            environment
-                .split(|byte| *byte == 0)
-                .any(|var| var == needle.as_bytes())
-        });
-    found.count()
-}
-
-// Finds the process through /proc, which macOS does not have.
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn dropping_the_session_ends_the_process() {
     let world = World::new();
-    let mut client = started(&world, "").await;
-    client.say("hello").await;
-    assert_eq!(running_with(world.home.path()), 1);
+    let mut spec = spec(&world, "");
+    spec.mode = PermissionMode::FullAccess;
+    let client = Client::start(spec).await;
+    start_beating(&client, &world).await;
     drop(client);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while running_with(world.home.path()) > 0 {
-        assert!(Instant::now() < deadline, "the agent is still running");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    assert_stops_beating(&world).await;
 }
 
 #[tokio::test]
