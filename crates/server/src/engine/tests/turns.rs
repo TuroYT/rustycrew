@@ -264,9 +264,13 @@ async fn an_agent_that_cannot_start_fails_the_turn() {
 
 #[tokio::test]
 async fn a_folder_that_disappeared_fails_the_turn() {
-    let world = World::new().await;
+    let mut world = World::new().await;
     let id = world.start("hello").await;
     world.settled(&id).await;
+    if cfg!(windows) {
+        // Nobody can move the folder that a program works in.
+        world.restart().await;
+    }
     std::fs::rename(world.folder(), world.dir.path().join("moved")).unwrap();
     let view = world.turn(&id, "again").await;
     let turn = &view.turns[1];

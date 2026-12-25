@@ -3,6 +3,7 @@
 use crate::{HomeArgs, browser};
 use anyhow::Context;
 use clap::Args;
+use rustycrew_platform::stop::Asks;
 use rustycrew_proto::Access;
 use rustycrew_server::{
     Config,
@@ -11,6 +12,7 @@ use rustycrew_server::{
     http::Server,
 };
 use std::{
+    io::{self, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -52,6 +54,8 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<ExitCode> {
     config.allowed_hosts = args.allow_host;
 
     let _log = start_logging(&home)?;
+    // From here on, so that being asked early is not missed.
+    let asks = Asks::new().context("cannot listen to Ctrl+C")?;
     let server = Server::bind(config).await?;
     let address = server.local_addr();
     let url = server.app.config.local_url.clone();
@@ -77,7 +81,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<ExitCode> {
     println!("Press Ctrl+C to stop.");
 
     let (stop, stopped) = oneshot::channel();
-    tokio::spawn(watch_signals(stop));
+    tokio::spawn(watch_signals(asks, stop));
     server
         .run(async {
             let _ = stopped.await;
@@ -132,39 +136,15 @@ pub fn log_folder(home: &Path) -> PathBuf {
     home.join("logs")
 }
 
-/// The first signal stops politely, the second at once.
-async fn watch_signals(stop: oneshot::Sender<()>) {
-    signal().await;
-    eprintln!("Stopping. Press Ctrl+C again to stop at once.");
+/// The first time stops politely, the second at once.
+async fn watch_signals(mut asks: Asks, stop: oneshot::Sender<()>) {
+    asks.next().await;
+    // The terminal may be the reason, and gone.
+    let _ = writeln!(
+        io::stderr(),
+        "Stopping. Press Ctrl+C again to stop at once."
+    );
     let _ = stop.send(());
-    signal().await;
+    asks.next().await;
     std::process::exit(130);
-}
-
-#[cfg(unix)]
-async fn signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let terminate = async {
-        match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                terminate.recv().await;
-            }
-            Err(_) => std::future::pending().await,
-        }
-    };
-    tokio::select! {
-        () = terminate => {}
-        () = interrupt() => {}
-    }
-}
-
-#[cfg(not(unix))]
-async fn signal() {
-    interrupt().await;
-}
-
-async fn interrupt() {
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
-    }
 }

@@ -1657,6 +1657,8 @@ async fn threads_without_a_project_have_a_folder_each() {
     let tree = start_in(&project.id, WorkspaceKind::Worktree);
     assert_eq!(refused(world.call(tree).await), ErrorCode::Invalid);
 
+    // Windows keeps the folder that an agent works in.
+    world.app.engine.shutdown(&world.app).await;
     fs::remove_dir_all(&project.path).unwrap();
     let back = world.call(ProjectScratch {}).await.unwrap();
     assert!(back == project && Path::new(&back.path).is_dir());
@@ -1708,6 +1710,8 @@ async fn a_thread_goes_on_in_the_worktree_of_another() {
 
     assert_eq!(refused(beside(&local.id).await), ErrorCode::Invalid);
     assert_eq!(refused(beside(&"nope".into()).await), ErrorCode::NotFound);
+    // Windows keeps the folder that an agent works in.
+    world.app.engine.shutdown(&world.app).await;
     fs::remove_dir_all(&tree.workspace.path).unwrap();
     assert_eq!(refused(beside(&tree.id).await), ErrorCode::Invalid);
 }

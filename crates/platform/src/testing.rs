@@ -1,6 +1,8 @@
 //! What the tests of several crates need from the system.
 
 use std::path::Path;
+#[cfg(windows)]
+use std::path::PathBuf;
 
 /// A link from `link` to the folder `target`.
 pub fn link_folder(target: &Path, link: &Path) {
@@ -11,7 +13,8 @@ pub fn link_folder(target: &Path, link: &Path) {
     {
         let made = std::process::Command::new("cmd")
             .args(["/d", "/c", "mklink", "/j"])
-            .args([link, target])
+            // It takes `/` for the start of an option.
+            .args([link, target].map(|path| path.components().collect::<PathBuf>()))
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");

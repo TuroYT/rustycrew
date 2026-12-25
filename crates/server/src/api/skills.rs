@@ -279,13 +279,7 @@ mod tests {
         let names: Vec<_> = found.iter().map(|skill| skill.name.as_str()).collect();
         assert_eq!(names, ["a-skill", "Beta"]);
         assert_eq!(found[1].description, "Second");
-        assert!(
-            found[1]
-                .path
-                .as_deref()
-                .unwrap()
-                .ends_with("b-skill/SKILL.md")
-        );
+        assert!(Path::new(found[1].path.as_deref().unwrap()).ends_with("b-skill/SKILL.md"));
         assert!(scan(&dir.path().join("missing"), SkillSource::Personal, None).is_empty());
     }
 

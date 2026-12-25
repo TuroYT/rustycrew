@@ -1,6 +1,7 @@
 //! `rustycrew doctor`: what RustyCrew needs, and what is wrong with it.
 
 use crate::{HomeArgs, client::Client};
+use rustycrew_platform::program;
 use rustycrew_proto::{AgentInfo, AgentStatus, GhTool, Settings, rpc::AgentsRefresh};
 use rustycrew_server::{
     Config,
@@ -9,7 +10,11 @@ use rustycrew_server::{
     config::{DEFAULT_PORT, HomeLock},
 };
 use rustycrew_store::Store;
-use std::{net::SocketAddr, path::Path, process::ExitCode};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 use tokio::net::TcpListener;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +66,9 @@ pub async fn run(args: HomeArgs) -> anyhow::Result<ExitCode> {
     let tools = rustycrew_git::tools().await;
     findings.push(check_git(tools.git));
     findings.push(check_gh(tools.gh));
+    if cfg!(windows) {
+        findings.push(check_git_bash(program::git_bash()));
+    }
     findings.extend(agents.iter().map(check_agent));
     if !agents
         .iter()
@@ -165,6 +173,19 @@ fn check_git(found: Option<String>) -> Finding {
             Level::Bad,
             "git",
             "not found: install it from https://git-scm.com",
+        ),
+    }
+}
+
+fn check_git_bash(found: Option<PathBuf>) -> Finding {
+    match found {
+        Some(path) => finding(Level::Good, "Git Bash", path.display().to_string()),
+        None => finding(
+            Level::Note,
+            "Git Bash",
+            "not found: Claude Code runs its commands in it. It comes with Git for Windows, \
+             see https://git-scm.com. If it is elsewhere, name bash.exe in \
+             CLAUDE_CODE_GIT_BASH_PATH",
         ),
     }
 }

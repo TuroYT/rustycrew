@@ -44,10 +44,15 @@ enum Command {
     Doctor(HomeArgs),
 }
 
+const HOME_HELP: &str = if cfg!(windows) {
+    r"Data folder [default: %LOCALAPPDATA%\rustycrew]"
+} else {
+    "Data folder [default: ~/.local/share/rustycrew]"
+};
+
 #[derive(Clone, Debug, Args)]
 struct HomeArgs {
-    /// Data folder [default: ~/.local/share/rustycrew]
-    #[arg(long, env = "RUSTYCREW_HOME", value_name = "FOLDER")]
+    #[arg(long, env = "RUSTYCREW_HOME", value_name = "FOLDER", help = HOME_HELP)]
     home: Option<PathBuf>,
 }
 
@@ -122,7 +127,8 @@ mod tests {
             .resolve()
             .unwrap()
         };
-        assert_eq!(home("/x"), PathBuf::from("/x"));
+        let absolute = if cfg!(windows) { r"C:\x" } else { "/x" };
+        assert_eq!(home(absolute), PathBuf::from(absolute));
         assert!(home("relative").is_absolute());
         assert!(home("").is_absolute());
     }

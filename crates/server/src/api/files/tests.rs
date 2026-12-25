@@ -378,12 +378,12 @@ fn a_cut_in_the_middle_of_a_character_drops_that_character() {
 fn invalid_text_and_nul_bytes_are_binary() {
     let s = space();
     s.put("latin1.txt", b"caf\xe9 au lait");
-    s.put("nul.bin", b"ab\0cd");
+    s.put("zero.bin", b"ab\0cd");
     s.put(
         "late-invalid.txt",
         [b"a".repeat(100_000), vec![0xff], b"b".repeat(10)].concat(),
     );
-    for name in ["latin1.txt", "nul.bin", "late-invalid.txt"] {
+    for name in ["latin1.txt", "zero.bin", "late-invalid.txt"] {
         let found = read(&s.root, name).unwrap();
         assert!(
             matches!(found, FileContent::Binary { .. }),
@@ -391,7 +391,7 @@ fn invalid_text_and_nul_bytes_are_binary() {
         );
     }
     assert_eq!(
-        read(&s.root, "nul.bin").unwrap(),
+        read(&s.root, "zero.bin").unwrap(),
         FileContent::Binary { size: 5 }
     );
     // A truncated file that is not UTF-8 before the cut is still binary.

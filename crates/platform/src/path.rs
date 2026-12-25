@@ -84,8 +84,9 @@ pub fn is_plain_name(name: &str) -> bool {
 }
 
 /// The rest of `path` below `root`. On Windows capitals make no difference, and neither
-/// does the direction of the slashes.
+/// does the direction of the slashes, nor the long form of `path`.
 pub fn strip_prefix(path: &Path, root: &Path) -> Option<PathBuf> {
+    let path = plain(path.to_owned());
     let mut rest = path.components();
     for wanted in root.components() {
         if !same_component(rest.next()?, wanted) {

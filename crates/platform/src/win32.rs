@@ -17,7 +17,7 @@ use std::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::{FILETIME, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree},
+        Foundation::{FILETIME, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0},
         Security::{
             ACL,
             Authorization::{
@@ -41,9 +41,10 @@ use windows_sys::{
                 SetInformationJobObject, TerminateJobObject,
             },
             Threading::{
-                GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME,
-                PROCESS_TERMINATE,
+                CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetProcessTimes, INFINITE,
+                OpenEventW, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE, SetEvent,
+                WaitForSingleObject,
             },
         },
     },
@@ -150,6 +151,41 @@ pub fn resume(process: BorrowedHandle<'_>) -> io::Result<()> {
         status => Err(io::Error::other(format!(
             "it could not be started (status {status:#x})"
         ))),
+    }
+}
+
+/// Something that a program waits for and another, with the same user, makes happen.
+pub struct Event(OwnedHandle);
+
+impl Event {
+    /// Each `set` ends one `wait`.
+    pub fn create(name: &str) -> io::Result<Self> {
+        let name = wide(name);
+        // SAFETY: the name ends with a zero and outlives the call, and the rights may be
+        // null; the new handle has no other owner.
+        let event = unsafe { own(CreateEventW(null(), 0, 0, name.as_ptr())) };
+        event.map(Self)
+    }
+
+    pub fn open(name: &str) -> io::Result<Self> {
+        let name = wide(name);
+        // SAFETY: the name ends with a zero and outlives the call; the new handle has no
+        // other owner.
+        let event = unsafe { own(OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr())) };
+        event.map(Self)
+    }
+
+    pub fn set(&self) -> io::Result<()> {
+        // SAFETY: the handle is open.
+        check(unsafe { SetEvent(self.0.as_raw_handle()) })
+    }
+
+    pub fn wait(&self) -> io::Result<()> {
+        // SAFETY: the handle stays open during the call.
+        match unsafe { WaitForSingleObject(self.0.as_raw_handle(), INFINITE) } {
+            WAIT_OBJECT_0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
     }
 }
 
@@ -271,14 +307,19 @@ unsafe fn from_wide(text: PWSTR) -> OsString {
     OsString::from_wide(unsafe { std::slice::from_raw_parts(text, length) })
 }
 
+/// The text as Windows takes it, with a zero at its end.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
 /// Only the user, and the system itself, may use `file` from now on, whatever its folder
 /// allows. The handle needs the right to change this. What is inside a folder follows.
 pub fn make_private(file: &File, is_folder: bool) -> io::Result<()> {
     let inherited = if is_folder { "OICI" } else { "" };
     let user = user()?;
-    let rules: Vec<u16> = format!("D:P(A;{inherited};FA;;;{user})(A;{inherited};FA;;;SY)\0")
-        .encode_utf16()
-        .collect();
+    let rules = wide(&format!(
+        "D:P(A;{inherited};FA;;;{user})(A;{inherited};FA;;;SY)"
+    ));
     let mut descriptor = null_mut();
     // SAFETY: `rules` ends with a zero; the last argument may be null.
     check(unsafe {

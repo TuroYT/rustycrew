@@ -211,7 +211,8 @@ async fn a_flood_never_makes_the_client_lag() {
                 assert!(offset >= end, "output is never repeated");
                 let data = STANDARD.decode(data).unwrap();
                 end = offset + data.len() as u64;
-                tail = data;
+                tail.extend(data);
+                tail.drain(..tail.len().saturating_sub(1000));
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
             ServerFrame::Terminal {

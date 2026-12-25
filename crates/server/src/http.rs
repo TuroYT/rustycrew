@@ -27,15 +27,22 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get, post},
-    serve::ListenerExt,
+    serve::{Listener, ListenerExt},
 };
 use futures_util::future::BoxFuture;
 use rustycrew_proto::{rpc::Call, *};
 use rustycrew_store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
-use tokio::{net::TcpListener, sync::watch};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::watch,
+};
 use tower_http::compression::CompressionLayer;
 
 /// How long open requests may take to finish when the server stops.
@@ -49,7 +56,7 @@ const MAX_MCP_BYTES: usize = 4 * 1024 * 1024;
 /// A bound server, ready to run.
 pub struct Server {
     pub app: Shared,
-    listener: TcpListener,
+    listener: Listeners,
     assets: Assets,
     timing: socket::Timing,
     _lock: HomeLock,
@@ -85,7 +92,7 @@ impl Server {
     /// Fails with [`LockError::AlreadyRunning`](crate::config::LockError) when another server uses the data folder.
     pub async fn bind(mut config: Config) -> anyhow::Result<Self> {
         let lock = HomeLock::acquire(&config.home)?;
-        let listener = listen(config.bind).await?;
+        let listener = Listeners::bind(config.bind).await?;
         config.bind = listener.local_addr()?;
         config.local_url = local_url(config.bind);
         for folder in [config.attachments(), config.worktrees()] {
@@ -186,6 +193,51 @@ impl Server {
     }
 }
 
+/// What the server listens on.
+struct Listeners {
+    main: TcpListener,
+    /// The same port of this machine alone. Without it Windows lets another program take
+    /// that one from a server that listens on every address, and get what is meant for us.
+    local: Option<TcpListener>,
+}
+
+impl Listeners {
+    async fn bind(address: SocketAddr) -> anyhow::Result<Self> {
+        let main = listen(address).await?;
+        let port = main.local_addr()?.port();
+        let local = match address.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => Some(Ipv4Addr::LOCALHOST.into()),
+            IpAddr::V6(ip) if ip.is_unspecified() => Some(Ipv6Addr::LOCALHOST.into()),
+            _ => None,
+        };
+        let local = match local.filter(|_| cfg!(windows)) {
+            Some(ip) => Some(listen(SocketAddr::new(ip, port)).await?),
+            None => None,
+        };
+        Ok(Self { main, local })
+    }
+}
+
+impl Listener for Listeners {
+    type Io = TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (TcpStream, SocketAddr) {
+        // The calls of axum also wait out errors, such as too many open files.
+        match &mut self.local {
+            None => Listener::accept(&mut self.main).await,
+            Some(local) => tokio::select! {
+                accepted = Listener::accept(&mut self.main) => accepted,
+                accepted = Listener::accept(local) => accepted,
+            },
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.main.local_addr()
+    }
+}
+
 async fn listen(address: SocketAddr) -> anyhow::Result<TcpListener> {
     TcpListener::bind(address).await.map_err(|error| {
         let advice = match error.kind() {
@@ -193,6 +245,9 @@ async fn listen(address: SocketAddr) -> anyhow::Result<TcpListener> {
                 "another program uses this port, choose one with --port"
             }
             std::io::ErrorKind::AddrNotAvailable => "this machine does not have this address",
+            std::io::ErrorKind::PermissionDenied if cfg!(windows) => {
+                "Windows keeps this port for something else, choose one with --port"
+            }
             std::io::ErrorKind::PermissionDenied => "ports below 1024 need special rights",
             _ => "the port cannot be opened",
         };

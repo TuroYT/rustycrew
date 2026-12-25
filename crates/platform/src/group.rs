@@ -110,7 +110,7 @@ mod unix {
 #[cfg(windows)]
 mod windows {
     use super::{Child, Command, Console, Path, io};
-    use crate::win32::{self, Job};
+    use crate::win32::{self, Job, Process};
     use std::{fs::File, os::windows::io::AsHandle, sync::Arc, time::SystemTime};
 
     const CREATE_SUSPENDED: u32 = 0x4;
@@ -202,6 +202,14 @@ mod windows {
         /// for below the scripts that only start others. The name comes without `.exe`.
         pub fn foreground(&self) -> Option<String> {
             let all = win32::processes().ok()?;
+            let is = |one: &Process, name: &str| one.name.eq_ignore_ascii_case(name);
+            // A number used again may name the parent of a stranger.
+            let is_ours = |one: &&Process| {
+                let process = win32::open_process(one.pid);
+                !is(one, "conhost.exe")
+                    && process.is_ok_and(|it| self.job.holds(it.as_handle()).unwrap_or(false))
+            };
+            let shell = &all.iter().find(|one| one.pid == self.pid)?.name;
             let mut parent = self.pid;
             let mut front = None;
             // Numbers are used again, so the parents of the table might go in circles.
@@ -209,21 +217,27 @@ mod windows {
                 let mut children = all
                     .iter()
                     .filter(|one| one.parent == parent && one.pid != parent)
-                    .filter(|one| !one.name.eq_ignore_ascii_case("conhost.exe"))
-                    // A number used again may name the parent of a stranger.
-                    .filter(|one| {
-                        let process = win32::open_process(one.pid);
-                        process.is_ok_and(|it| self.job.holds(it.as_handle()).unwrap_or(false))
-                    });
+                    .filter(is_ours);
                 let Some(child) = children.next_back() else {
                     break;
                 };
-                front = Some(child.name.clone());
-                if !child.name.eq_ignore_ascii_case("cmd.exe") {
-                    break;
+                // The shell of Git starts itself once more, and that one is the shell.
+                if !is(child, shell) {
+                    front = Some(child.name.clone());
+                    if !is(child, "cmd.exe") {
+                        break;
+                    }
                 }
                 parent = child.pid;
             }
+            // That shell also hides who started a program: its parent is gone at once.
+            let lost = |one: &&Process| {
+                !is(one, shell) && !all.iter().any(|other| other.pid == one.parent)
+            };
+            let front = front.or_else(|| {
+                let mut lost = all.iter().filter(lost).filter(is_ours);
+                Some(lost.next_back()?.name.clone())
+            });
             front.map(|name| match name.rsplit_once('.') {
                 Some((stem, extension)) if extension.eq_ignore_ascii_case("exe") => stem.to_owned(),
                 _ => name,

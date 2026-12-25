@@ -113,6 +113,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("project").canonicalize_or_create();
         git(&folder, &["init", "-q", "-b", "main"]);
+        git(&folder, &["config", "core.autocrlf", "false"]);
         std::fs::write(folder.join("README.md"), "# Test\n").unwrap();
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-q", "-m", "first"]);

@@ -4,7 +4,7 @@ use super::{Failure, Web, authenticate};
 use crate::util::{first_chars, internal, new_id, now};
 use axum::{
     Json,
-    body::Body,
+    body::{Body, BodyDataStream},
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
@@ -22,6 +22,8 @@ use tokio::{
 const MAX_NAME: usize = 200;
 /// Longest silence in the middle of an upload.
 const STALL: Duration = Duration::from_secs(60);
+/// How long the rest of a refused upload is waited for.
+const REFUSED: Duration = Duration::from_secs(5);
 /// Enough for every signature in [`image_type`].
 const SIGNATURE: usize = 12;
 
@@ -45,7 +47,7 @@ pub(super) async fn upload(
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
     if announced.is_some_and(|size| size > MAX_ATTACHMENT_BYTES as u64) {
-        return Err(too_large());
+        return Err(too_large(body.into_data_stream()).await);
     }
 
     let id = AttachmentId::new(new_id("att"));
@@ -93,7 +95,7 @@ async fn receive(body: Body, path: &std::path::Path) -> Result<(u64, Vec<u8>), F
         let chunk = chunk.map_err(|_| interrupted())?;
         size += chunk.len();
         if size > MAX_ATTACHMENT_BYTES {
-            return Err(too_large());
+            return Err(too_large(chunks).await);
         }
         let missing = SIGNATURE - start.len();
         start.extend_from_slice(&chunk[..chunk.len().min(missing)]);
@@ -106,7 +108,11 @@ async fn receive(body: Body, path: &std::path::Path) -> Result<(u64, Vec<u8>), F
     Ok((size as u64, start))
 }
 
-fn too_large() -> Failure {
+/// Takes in what is still coming first: a connection closed in the middle of an upload
+/// loses the answer, always so on Windows.
+async fn too_large(mut rest: BodyDataStream) -> Failure {
+    let sent = async { while let Some(Ok(_)) = rest.next().await {} };
+    let _ = tokio::time::timeout(REFUSED, sent).await;
     Failure::new(
         StatusCode::PAYLOAD_TOO_LARGE,
         ErrorCode::Invalid,

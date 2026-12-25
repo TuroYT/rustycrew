@@ -7,6 +7,7 @@ pub mod path;
 pub mod private;
 pub mod program;
 pub mod shell;
+pub mod stop;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(windows)]
