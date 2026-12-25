@@ -1,5 +1,6 @@
 //! Where a server keeps its data, how it is reached, and who runs it.
 
+use rustycrew_agents::{Launch, OWNER};
 use rustycrew_proto::AttachmentId;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -59,6 +60,15 @@ impl Config {
     }
     pub fn worktrees(&self) -> PathBuf {
         self.home.join("worktrees")
+    }
+
+    /// Lets the next server on this folder find the agent, should this one be killed.
+    pub fn mark(&self, launch: &mut Launch) {
+        launch.env.insert(OWNER.into(), self.owner());
+    }
+
+    pub fn owner(&self) -> String {
+        self.home.to_string_lossy().into_owned()
     }
 }
 

@@ -174,6 +174,11 @@ impl Engine {
 
     /// Recovers from the previous run, then starts housekeeping (idle sessions, auto-settle, uploads).
     pub async fn start(app: &Shared) -> anyhow::Result<()> {
+        // Before any thread goes on: two agents must not write the same conversation.
+        let orphans = rustycrew_agents::end_orphans(&app.config.owner());
+        if orphans > 0 {
+            tracing::info!("ended {orphans} processes left by a server that was killed");
+        }
         let recovery = app.store.recover(now()).await?;
         if !recovery.interrupted.is_empty() {
             tracing::info!(

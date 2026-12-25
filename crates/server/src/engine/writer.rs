@@ -100,12 +100,13 @@ impl Engine {
         let Some(writer) = &settings.writer else {
             return Ok(None);
         };
-        let Some(launch) = app.catalog.launch(&writer.agent, &settings) else {
+        let Some(mut launch) = app.catalog.launch(&writer.agent, &settings) else {
             return Err(failed(format!(
                 "The agent chosen to write texts, {}, is turned off or not set up. Check the settings.",
                 writer.agent
             )));
         };
+        app.config.mark(&mut launch);
         let spec = SessionSpec {
             launch,
             cwd: cwd.to_owned(),

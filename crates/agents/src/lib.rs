@@ -14,10 +14,12 @@ pub mod acp;
 pub mod claude;
 pub mod codex;
 mod efforts;
+mod orphans;
 pub mod probe;
 mod process;
 pub mod rpc;
 
+pub use orphans::{OWNER, end_orphans};
 use rustycrew_proto::*;
 use std::{collections::BTreeMap, path::PathBuf};
 use tokio::sync::mpsc;

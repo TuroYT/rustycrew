@@ -407,15 +407,24 @@ async fn keep_tail(mut pipe: impl AsyncRead + Unpin, tail: Arc<Mutex<VecDeque<u8
 }
 
 /// A process that cannot be confused with a later one reusing its number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ProcessId {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ProcessId {
     pid: i32,
     started: u64,
 }
 
 impl ProcessId {
-    fn kill(&self) {
-        if stat(self.pid).is_some_and(|(_, started)| started == self.started)
+    pub fn new(pid: i32, stat: &Stat) -> Self {
+        let started = stat.started;
+        Self { pid, started }
+    }
+
+    pub fn pid(&self) -> i32 {
+        self.pid
+    }
+
+    pub fn kill(&self) {
+        if stat(self.pid).is_some_and(|stat| stat.started == self.started)
             && let Some(pid) = Pid::from_raw(self.pid)
         {
             let _ = kill_process(pid, Signal::KILL);
@@ -425,36 +434,44 @@ impl ProcessId {
 
 /// Everything started below `root`. Agents run commands in their own sessions, which
 /// signals to the process group miss. Empty where there is no `/proc`.
-fn descendants(root: i32) -> Vec<ProcessId> {
+pub(crate) fn descendants(root: i32) -> Vec<ProcessId> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
-    let all: Vec<(i32, i32, u64)> = entries
+    let all: Vec<(ProcessId, i32)> = entries
         .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .filter_map(|pid| stat(pid).map(|(parent, started)| (pid, parent, started)))
+        .filter_map(|pid| stat(pid).map(|stat| (ProcessId::new(pid, &stat), stat.parent)))
         .collect();
     let mut found = Vec::new();
     let mut parents = vec![root];
     while let Some(wanted) = parents.pop() {
-        for &(pid, parent, started) in &all {
+        for &(process, parent) in &all {
             if parent == wanted {
-                found.push(ProcessId { pid, started });
-                parents.push(pid);
+                found.push(process);
+                parents.push(process.pid);
             }
         }
     }
     found
 }
 
-/// Parent and start time of a process.
-fn stat(pid: i32) -> Option<(i32, u64)> {
+/// What the system says about a process.
+pub(crate) struct Stat {
+    pub parent: i32,
+    pub session: i32,
+    started: u64,
+}
+
+pub(crate) fn stat(pid: i32) -> Option<Stat> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The name sits between parentheses and may contain anything, spaces included.
     let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-    let parent = fields.nth(1)?.parse().ok()?;
-    let started = fields.nth(17)?.parse().ok()?;
-    Some((parent, started))
+    Some(Stat {
+        parent: fields.nth(1)?.parse().ok()?,
+        session: fields.nth(1)?.parse().ok()?,
+        started: fields.nth(15)?.parse().ok()?,
+    })
 }
 
 #[cfg(test)]
@@ -588,6 +605,8 @@ mod tests {
         assert!(matches!(error, Some(AgentError::Protocol(text)) if text.contains("/no/such")));
     }
 
+    // `setsid` does not exist on macOS.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn exit_is_seen_while_a_grandchild_holds_the_pipes() {
         let mut process = spawn("setsid sh -c 'echo $$; exec sleep 300' & sleep 0.3");
@@ -597,7 +616,7 @@ mod tests {
         let pid = lines[0].parse().unwrap();
         ProcessId {
             pid,
-            started: stat(pid).unwrap().1,
+            started: stat(pid).unwrap().started,
         }
         .kill();
     }

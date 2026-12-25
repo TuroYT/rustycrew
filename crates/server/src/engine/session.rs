@@ -179,9 +179,10 @@ impl Actor {
     /// `None` when the agent cannot run with the current settings.
     async fn how_to_start(&self, agent: &AgentId) -> Reply<Option<Start>> {
         let settings = self.app.store.settings().await.map_err(internal)?;
-        let Some(launch) = self.app.catalog.launch(agent, &settings) else {
+        let Some(mut launch) = self.app.catalog.launch(agent, &settings) else {
             return Ok(None);
         };
+        self.app.config.mark(&mut launch);
         let url = &self.app.config.local_url;
         let offers_tools =
             settings.agent_tools && capabilities(launch.driver).mcp && !url.is_empty();
