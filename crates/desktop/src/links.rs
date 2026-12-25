@@ -6,6 +6,8 @@ use crate::local;
 pub enum Place {
     /// In the window.
     Here,
+    /// Among the downloads: a file of a conversation.
+    Download,
     /// In the user's browser, or their mail program.
     Outside,
     /// Files, scripts, and whatever other programs registered.
@@ -18,8 +20,10 @@ pub fn place(url: &str, site: Option<&str>) -> Place {
         return Place::Here;
     }
     if let Some(path) = site.and_then(|site| within(url, site)) {
-        // The answers of the server are not pages. Downloads do not come through here.
-        return if path.starts_with("/api/") {
+        // The answers of the server are not pages.
+        return if path.starts_with("/api/attachments/") {
+            Place::Download
+        } else if path.starts_with("/api/") {
             Place::Nowhere
         } else {
             Place::Here
@@ -63,7 +67,8 @@ mod tests {
             ("http://127.0.0.1:4577#x", Place::Here),
             ("about:blank", Place::Here),
             (local::STARTING, Place::Here),
-            ("http://127.0.0.1:4577/api/attachments/a", Place::Nowhere),
+            ("http://127.0.0.1:4577/api/attachments/a", Place::Download),
+            ("http://127.0.0.1:4577/api/session", Place::Nowhere),
             ("http://127.0.0.1:45771/", Place::Outside),
             ("http://127.0.0.1:4577@evil.example/", Place::Outside),
             ("http://127.0.0.1:4577.evil.example/", Place::Outside),

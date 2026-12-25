@@ -53,7 +53,6 @@ impl Folder {
         }
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         options
             .open(&partial)?
@@ -86,7 +85,6 @@ mod tests {
         assert!(!folder.path("port.json").exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn only_the_owner_reads_it() {
         use std::os::unix::fs::PermissionsExt;

@@ -174,7 +174,7 @@ fn build() -> muda::Result<Menu> {
             &own("close"),
         ],
     )?)?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     menu.append(&Submenu::with_items(
         "File",
         true,

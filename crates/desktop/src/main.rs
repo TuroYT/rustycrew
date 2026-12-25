@@ -1,20 +1,16 @@
 //! RustyCrew in a window of its own: the same web client as in a browser, with a server
 //! that starts and stops with it, or with the one already running.
 
-#![cfg_attr(windows, windows_subsystem = "windows")]
-
 mod app;
 mod backend;
 #[cfg(target_os = "linux")]
 mod drop;
-#[cfg(unix)]
 mod environment;
 mod folder;
 mod instance;
 mod leave;
 mod links;
 mod local;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod menu;
 mod message;
 #[cfg(target_os = "linux")]
@@ -56,7 +52,6 @@ struct Args {
     #[arg(long, conflicts_with = "add_to_menu")]
     remove_from_menu: bool,
     /// Set by the program itself once it has the environment of a terminal.
-    #[cfg(unix)]
     #[arg(long, hide = true)]
     environment_ready: bool,
 }
@@ -94,7 +89,6 @@ fn run(args: &Args) -> anyhow::Result<ExitCode> {
         // The window that was already open is in front now.
         return Ok(ExitCode::SUCCESS);
     };
-    #[cfg(unix)]
     let instance = if args.environment_ready {
         instance
     } else {

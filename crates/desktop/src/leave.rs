@@ -61,7 +61,7 @@ fn ask(window: &Window, question: &str, answer: impl Fn(bool) + 'static) {
     dialog.show_all();
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn ask(window: &Window, question: &str, answer: impl Fn(bool) + 'static) {
     use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 

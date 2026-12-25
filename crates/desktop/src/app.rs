@@ -2,14 +2,13 @@
 
 #[cfg(target_os = "linux")]
 use crate::drop::{self, Drag, Dropped};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use crate::menu::{Command, MenuBar};
 use crate::{
     backend::{Backend, News},
     folder::Folder,
     instance::Instance,
     leave::{self, Losses},
     links,
+    menu::{Command, MenuBar},
     message::Message,
     view::View,
     window::{MIN_SIZE, Remembered, Screen},
@@ -32,10 +31,11 @@ const PAGE_ANSWER: Duration = Duration::from_secs(1);
 pub enum Event {
     Server(News),
     Page(Message),
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Menu(Command),
     /// Another start of the program, with what lets this one take the focus.
     Raise(Option<String>),
+    #[cfg(target_os = "linux")]
+    Download(String),
     Downloaded {
         name: Option<String>,
         done: bool,
@@ -66,7 +66,10 @@ struct Desktop {
     instance: Instance,
     remembered: Remembered,
     view: View,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg_attr(
+        target_os = "macos",
+        expect(dead_code, reason = "it goes away when dropped")
+    )]
     menu: MenuBar,
     window: Window,
     backend: Backend,
@@ -121,7 +124,6 @@ impl Desktop {
         let proxy = events.create_proxy();
         let remembered = Remembered::read(&folder);
         let window = open_window(events, &remembered)?;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let menu = MenuBar::new(&window, sender(&proxy, Event::Menu));
         let view = View::new(&window, &folder, &remembered, &proxy)?;
         let backend = Backend::new(
@@ -138,7 +140,6 @@ impl Desktop {
             instance,
             remembered,
             view,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
             menu,
             window,
             backend,
@@ -165,9 +166,10 @@ impl Desktop {
         match event {
             Event::Server(news) => self.on_server(news),
             Event::Page(message) => self.on_message(message),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
             Event::Menu(command) => self.on_command(command),
             Event::Raise(activation) => self.raise(activation),
+            #[cfg(target_os = "linux")]
+            Event::Download(url) => self.view.download(&url),
             Event::Downloaded { name, done } => self.on_download(name, done),
             #[cfg(target_os = "linux")]
             Event::PageStopped => self.backend.open(),
@@ -230,7 +232,6 @@ impl Desktop {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn on_command(&mut self, command: Command) {
         #[cfg(target_os = "linux")]
         self.menu.hide(&self.window);
@@ -310,10 +311,9 @@ impl Desktop {
             }
             self.window.gtk_window().present();
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         {
-            // Only Linux desktops have it.
-            std::mem::drop(activation);
+            let _ = activation;
             self.window.set_focus();
         }
         self.view.focus();
@@ -425,7 +425,6 @@ async fn watch_signals(proxy: EventLoopProxy<Event>) {
 }
 
 /// False when this program cannot know.
-#[cfg(unix)]
 async fn signal() -> bool {
     use tokio::signal::unix::{SignalKind, signal};
     let kinds = [SignalKind::terminate(), SignalKind::hangup()].map(signal);
@@ -437,9 +436,4 @@ async fn signal() -> bool {
         _ = hangup.recv() => true,
         interrupted = tokio::signal::ctrl_c() => interrupted.is_ok(),
     }
-}
-
-#[cfg(not(unix))]
-async fn signal() -> bool {
-    tokio::signal::ctrl_c().await.is_ok()
 }

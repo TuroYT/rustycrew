@@ -41,7 +41,7 @@ struct Shown {
     /// Origin of the server, once there is one.
     site: Option<String>,
     failure: Failure,
-    /// The address to come back to when the server works again.
+    /// The path to come back to when the server works again.
     left: Option<String>,
 }
 
@@ -78,10 +78,18 @@ impl View {
             })
             .with_navigation_handler({
                 let shown = shown.clone();
+                #[cfg(target_os = "linux")]
+                let proxy = proxy.clone();
                 move |url| {
                     let place = links::place(&url, shown.site().as_deref());
-                    if place == Place::Outside {
-                        links::open(&url);
+                    match place {
+                        Place::Outside => links::open(&url),
+                        // Elsewhere the web view downloads such a link by itself.
+                        #[cfg(target_os = "linux")]
+                        Place::Download => {
+                            let _ = proxy.send_event(Event::Download(url));
+                        }
+                        _ => {}
                     }
                     place == Place::Here
                 }
@@ -99,7 +107,7 @@ impl View {
             .with_download_started_handler({
                 let shown = shown.clone();
                 move |url, path| {
-                    let ours = is_download(&url, &shown.site());
+                    let ours = links::place(&url, shown.site().as_deref()) == Place::Download;
                     if let Some(folder) = path.parent().filter(|_| ours) {
                         let _ = std::fs::create_dir_all(folder);
                     }
@@ -129,12 +137,7 @@ impl View {
         if let Some((red, green, blue)) = remembered.background {
             builder = builder.with_background_color((red, green, blue, u8::MAX));
         }
-        #[cfg(windows)]
-        {
-            use wry::WebViewBuilderExtWindows;
-            builder = builder.with_browser_accelerator_keys(false);
-        }
-        let web = build(builder, window).context(ADVICE)?;
+        let web = build(builder, window).context("cannot show web pages")?;
         #[cfg(target_os = "linux")]
         linux::prepare(&web, &shown, proxy);
         let view = Self {
@@ -151,28 +154,31 @@ impl View {
     pub fn show(&self, site: &Site) -> anyhow::Result<()> {
         // Before the address: the first request must carry it.
         self.web.set_cookie(&site.cookie()?)?;
-        let left = {
-            let mut shown = self.shown.get();
-            shown.site = Some(site.url.clone());
-            shown.left.take()
-        };
         let current = self.web.url().unwrap_or_default();
+        let (before, left) = {
+            let mut shown = self.shown.get();
+            let before = shown.site.replace(site.url.clone());
+            (before, shown.left.take())
+        };
         if links::within(&current, &site.url).is_some() {
             self.web.reload()?;
             return Ok(());
         }
-        let back = left.filter(|url| links::within(url, &site.url).is_some());
-        self.web
-            .load_url(&back.unwrap_or_else(|| format!("{}/", site.url)))?;
+        // Another server for the same data may have another port, but has the same threads.
+        let here = path_on(&current, &before).or(left);
+        let path = here.unwrap_or_else(|| "/".into());
+        self.web.load_url(&format!("{}{path}", site.url))?;
         Ok(())
     }
 
     pub fn fail(&self, reason: String) {
-        let current = self.web.url().ok().filter(|url| !local::is_ours(url));
+        let current = self.web.url().unwrap_or_default();
         {
             let mut shown = self.shown.get();
             shown.failure = Failure { reason };
-            shown.left = current.or(shown.left.take());
+            if let Some(path) = path_on(&current, &shown.site) {
+                shown.left = Some(path);
+            }
         }
         self.load(local::FAILED);
     }
@@ -208,6 +214,14 @@ impl View {
         if let Err(error) = asked {
             tracing::warn!("could not ask the page about unsaved changes: {error}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn download(&self, url: &str) {
+        use webkit2gtk::WebViewExt;
+        use wry::WebViewExtUnix;
+        // Goes on in the handlers above.
+        let _ = self.web.webview().download_uri(url);
     }
 
     /// Repeats a drag to the page, with a file if it is a drop.
@@ -249,11 +263,9 @@ impl View {
     }
 }
 
-const ADVICE: &str = if cfg!(windows) {
-    "cannot show web pages, install the WebView2 runtime"
-} else {
-    "cannot show web pages"
-};
+fn path_on(url: &str, site: &Option<String>) -> Option<String> {
+    links::within(url, site.as_deref()?).map(str::to_owned)
+}
 
 /// The message, if the page at `from` may send it.
 fn accept(from: &str, body: &str, site: &Option<String>) -> Option<Message> {
@@ -267,15 +279,6 @@ fn accept(from: &str, body: &str, site: &Option<String>) -> Option<Message> {
         tracing::warn!("ignored a message of a page");
     }
     message.filter(|message| ours || !message.is_ours_alone())
-}
-
-/// Files of the conversations, and what the page made itself.
-fn is_download(url: &str, site: &Option<String>) -> bool {
-    let Some(site) = site else {
-        return false;
-    };
-    let url = url.strip_prefix("blob:").unwrap_or(url);
-    links::within(url, site).is_some() || url.starts_with("data:")
 }
 
 fn permission(kind: PermissionKind) -> PermissionResponse {
@@ -294,7 +297,7 @@ fn build(builder: wry::WebViewBuilder, window: &Window) -> anyhow::Result<WebVie
     Ok(builder.build_gtk(container)?)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn build(builder: wry::WebViewBuilder, window: &Window) -> anyhow::Result<WebView> {
     Ok(builder.build(window)?)
 }
@@ -343,19 +346,5 @@ mod tests {
         for stranger in ["http://127.0.0.1:45771/", "https://example.com/", ""] {
             assert_eq!(accept(stranger, reload, &site), None, "{stranger}");
         }
-    }
-
-    #[test]
-    fn downloads_come_from_our_server_only() {
-        let site = Some("http://127.0.0.1:4577".to_owned());
-        assert!(is_download(
-            "http://127.0.0.1:4577/api/attachments/a",
-            &site
-        ));
-        assert!(is_download("blob:http://127.0.0.1:4577/uuid", &site));
-        assert!(is_download("data:text/plain,x", &site));
-        assert!(!is_download("https://example.com/a.zip", &site));
-        assert!(!is_download("file:///etc/passwd", &site));
-        assert!(!is_download("data:text/plain,x", &None));
     }
 }

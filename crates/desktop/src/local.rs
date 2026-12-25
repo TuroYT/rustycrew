@@ -5,24 +5,12 @@ use std::{borrow::Cow, path::Path};
 use wry::http::{Response, header};
 
 pub const SCHEME: &str = "rustycrew";
-/// WebView2 has no schemes of its own, and maps them to a host name.
-#[cfg(windows)]
-macro_rules! origin {
-    () => {
-        "http://rustycrew.localhost"
-    };
-}
-#[cfg(not(windows))]
-macro_rules! origin {
-    () => {
-        "rustycrew://localhost"
-    };
-}
-pub const STARTING: &str = concat!(origin!(), "/starting");
-pub const FAILED: &str = concat!(origin!(), "/failed");
+const ORIGIN: &str = "rustycrew://localhost";
+pub const STARTING: &str = "rustycrew://localhost/starting";
+pub const FAILED: &str = "rustycrew://localhost/failed";
 
 pub fn is_ours(url: &str) -> bool {
-    crate::links::within(url, origin!()).is_some()
+    crate::links::within(url, ORIGIN).is_some()
 }
 
 /// What went wrong, for the page at [`FAILED`].
@@ -66,7 +54,7 @@ fn failed(reason: &str, logs: &Path) -> String {
     let body = format!(
         r#"<main>
 <h1>{title}</h1>
-<p>Its server stopped or did not start. Your projects and threads are safe on this computer.</p>
+<p>Its server did not start, or stopped. This is the reason:</p>
 <pre id="reason" tabindex="0" aria-label="Reason">{reason}</pre>
 <div class="actions">
 <button class="primary" data-send="retry" autofocus>Try again</button>

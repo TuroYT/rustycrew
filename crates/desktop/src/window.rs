@@ -137,7 +137,7 @@ impl Remembered {
 
 /// Wayland tells no program where its window is.
 fn knows_places() -> bool {
-    !cfg!(target_os = "linux")
+    cfg!(target_os = "macos")
         || std::env::var_os("GDK_BACKEND").is_some_and(|backend| backend == "x11")
         || std::env::var_os("WAYLAND_DISPLAY").is_none_or(|display| display.is_empty())
 }
