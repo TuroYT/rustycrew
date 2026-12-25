@@ -1,0 +1,37 @@
+[package]
+name = "rustycrew-connect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "The self-hosted server that lets you reach your RustyCrew machines from anywhere"
+
+[lints]
+workspace = true
+
+[dependencies]
+rustycrew-assets.workspace = true
+rustycrew-connect-api.workspace = true
+rustycrew-platform.workspace = true
+rustycrew-proto.workspace = true
+anyhow.workspace = true
+argon2 = "0.6"
+axum.workspace = true
+base64.workspace = true
+clap.workspace = true
+getrandom = "0.4"
+ipnet = "2.12"
+rusqlite.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url = "2.5"
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+tower = { version = "0.5", features = ["util"] }
