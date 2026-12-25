@@ -22,6 +22,7 @@ pub fn settings(home: &Path) -> Agents {
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         env: [
             ("RUSTYCREW_FAKE_HOME", home.to_str().unwrap()),
+            ("RUSTYCREW_FAKE_PIDS", home.join("pids").to_str().unwrap()),
             ("RUSTYCREW_FAKE_SPEED", "1000"),
             ("RUSTYCREW_FAKE_ACP", "usage"),
         ]

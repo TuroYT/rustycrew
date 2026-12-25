@@ -80,13 +80,12 @@ pub fn home() -> PathBuf {
     )
 }
 
-/// Leaves a file named after this process in `$RUSTYCREW_FAKE_HOME/pids`, for tests that
-/// check that no agent outlives its server.
+/// Leaves a file named after this process in `$RUSTYCREW_FAKE_PIDS`, for tests that check
+/// that no agent outlives its server.
 pub fn record_process() {
-    if std::env::var_os("RUSTYCREW_FAKE_HOME").is_none() {
+    let Some(folder) = std::env::var_os("RUSTYCREW_FAKE_PIDS").map(PathBuf::from) else {
         return;
-    }
-    let folder = home().join("pids");
+    };
     let file = folder.join(std::process::id().to_string());
     if let Err(error) = fs::create_dir_all(folder).and_then(|()| fs::write(file, "")) {
         eprintln!("could not record this process: {error}");
