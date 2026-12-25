@@ -81,4 +81,6 @@ strip = "symbols"
 inherits = "release"
 opt-level = "s"
 codegen-units = 1
+# All symbols would take the list of wasm features with them, which wasm-opt reads.
+strip = "debuginfo"
 panic = "abort"
