@@ -1,6 +1,6 @@
 # RustyCrew Connect
 
-Status: `crates/peer` is written. `crates/connect` has its accounts, sessions, settings and pages, and
+Status: `crates/peer` is written, and a machine serves it at `/peer` for the app. `crates/connect` has its accounts, sessions, settings and pages, and
 no relay yet: no machine can be linked to it. The rest is designed only.
 
 Connect is an optional server that you host yourself. It lets a phone or another
@@ -128,9 +128,9 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 | `http` | One per request: upload, attachment, project icon, session, logout |
 | `watch` | What needs the user, for notifications (see ANDROID.md) |
 
-- `http` requests run in process against the axum router, with the device attached by the
-  session instead of a cookie. Only the five requests above are accepted. `/mcp`,
-  `/api/pair` and `/api/call` are refused.
+- `http` requests run in process against an axum router that has the five requests above and
+  nothing else, with the device attached by the session instead of a cookie. Any other method or
+  path, such as `/mcp`, `/api/pair` or `/api/call`, answers 403.
 - The head of a request is JSON, `{"method", "path", "content_type"?}`, with the query in `path`.
   The head of an answer is `{"status", "content_type"?}`. Unknown fields are ignored. An error
   answers with an `RpcError` as its body, as over HTTP.
@@ -154,7 +154,12 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - The machine accepts or refuses the device inside the session. A relay cannot claim that a
   device was revoked; it can only close the circuit. A revocation also drops the commands that had
   arrived and were not read yet.
-- When a client stops reading, the credit runs out and the hub's `Lagged` path takes over.
+- When a client stops reading, the credit runs out and the hub's `Lagged` path takes over. The
+  machine adds nothing to a lane on which 128 KiB wait. Terminals are told when theirs is full and
+  skip old output, so they never hold back the messages behind them.
+- An answer over 8 MiB is replaced by an error, since a circuit cannot carry it.
+- A logout is answered by the refusal `NotApproved`: the device is gone before its answer can leave.
+- A key that pairs again replaces its older approval, whose circuits close.
 - No compression inside the session: it would mix secrets with text an attacker may choose.
 
 ### Limits
@@ -167,7 +172,8 @@ through Connect. The two are counted apart, so one cannot use up the other.
 On `/peer`, a socket without an open circuit counts as an unfinished handshake, even if it has said
 nothing, and is closed after 10 seconds of that. The machine also adds up, for each device, the
 messages that are not whole yet (`Circuit::assembling`) and closes circuits above 16 MiB: they are
-the only memory that neither an event nor the credit shows.
+the only memory that neither an event nor the credit shows. Messages that wait for the calls before
+them count in the same sum, so a device whose calls are stuck cannot fill the memory either.
 
 ### Heartbeat and reconnection
 
@@ -227,7 +233,9 @@ One client serves machines of several ages, so versions are a range (`proto/src/
 - **Connect serves no content of a machine.** The client fetches it through an `http` stream.
   It chooses the type itself: a short list of picture types becomes a `blob:` URL for `<img>`,
   anything else is `application/octet-stream` with a download name. No blob opens as a page.
-  SVG icons are shown by `<img>` from a `data:` URL, which browsers refuse to open as a page.
+  Project icons are shown by `<img>` from a `data:` URL, because an SVG may hold script and
+  browsers refuse to open such a URL as a page. This holds for `Direct` too, so every link shows
+  files in the same way (`web/src/net/content.rs`).
 - The policy is the one of `crates/assets`, with its `form-action 'none'` and `base-uri 'none'`.
 - The session cookie is `__Host-rustycrew_connect`, `HttpOnly; Secure; SameSite=Strict`. It gives
   the machine list and the right to open circuits, and nothing on a machine. A second one,
@@ -356,7 +364,10 @@ Connect, `/data/connect.sqlite`, one writer thread:
 Link requests, circuits and presence are in memory. Sign-ins, links and refusals are log lines.
 
 Machine: `devices` gains `public_key`, `client_kind` and `approved_by`, and `token_hash` becomes
-optional. `pairings` gains `psk`, deleted with the row. A new `connect` table holds the address,
+optional: a device has one or the other. `approved_by` stays when that device is gone, so that
+`rustycrew devices revoke` can name what it had approved. `pairings` gains `psk`, deleted with the row.
+`machine.key` in the data folder is the private key. A damaged one stops the server and is never
+replaced, since every phone would take the machine for another. A new `connect` table holds the address,
 on or off, and the rule for browsers.
 
 ## Deployment

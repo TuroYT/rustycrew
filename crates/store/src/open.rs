@@ -102,8 +102,8 @@ pub(crate) fn io_error(message: &str, err: &std::io::Error) -> crate::StoreError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Store, StoreError};
-    use rustycrew_proto::{ItemBody, MessageState, ThreadId, TurnOutcome};
+    use crate::{Credential, Store, StoreError};
+    use rustycrew_proto::{Access, ClientKind, ItemBody, MessageState, ThreadId, TurnOutcome};
 
     /// A file as the first release wrote it: the v1 script, then data through plain SQL.
     fn write_v1_file(path: &Path) {
@@ -183,6 +183,38 @@ mod tests {
         let sent = MessageState::Sent;
         assert_eq!(states, [sent, sent, MessageState::Read, sent]);
         assert_eq!(store.turns(&"done".into()).await.expect("turns").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn devices_and_their_codes_survive_the_move_to_keys() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("v4.sqlite");
+        {
+            let mut conn = Connection::open(&path).expect("create");
+            tune(&conn).expect("tune");
+            schema::migrate(&mut conn, &schema::MIGRATIONS[..4]).expect("v4 schema");
+            conn.execute_batch(
+                "INSERT INTO devices VALUES (3, 'd', 'Phone', 'read_only', 1, 2, 'hash');
+                 INSERT INTO pairings VALUES ('of-d', 'full', 100, 'd'), ('own', 'full', 100, NULL);",
+            )
+            .expect("rows");
+        }
+        let store = Store::open(&path).expect("open a v4 file");
+        let token = |hash: &str| Credential::Token(hash.into());
+        let device = store.device_by(token("hash"), 2).await.expect("read");
+        let device = device.expect("still approved");
+        assert_eq!(device.access, Access::ReadOnly);
+        assert_eq!(device.client, ClientKind::Browser);
+        // Made before codes had a key: they work in a browser only.
+        assert_eq!(store.pairing_keys(1).await.expect("keys"), []);
+        let mut new = device.clone();
+        new.id = "new".into();
+        let paired = store.pair("own", &new, token("n"), 1).await.expect("pair");
+        assert!(paired.is_some());
+        store.device_delete(&device.id).await.expect("delete");
+        new.id = "late".into();
+        let paired = store.pair("of-d", &new, token("l"), 1).await.expect("pair");
+        assert_eq!(paired, None, "the reference still deletes the codes");
     }
 
     #[test]

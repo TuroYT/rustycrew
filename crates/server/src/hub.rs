@@ -44,6 +44,8 @@ struct Client {
     frames: mpsc::Sender<ServerFrame>,
     /// `Lagged` is in the buffer and was not read yet.
     lagged: bool,
+    /// Terminal output waits behind the hub, where [`Hub::waiting`] does not count it.
+    congested: bool,
     threads: HashSet<ThreadId>,
 }
 
@@ -95,6 +97,7 @@ impl Hub {
             Client {
                 frames,
                 lagged: false,
+                congested: false,
                 threads: HashSet::new(),
             },
         );
@@ -118,6 +121,18 @@ impl Hub {
         let state = self.state();
         let frames = &state.clients.get(&client)?.frames;
         Some(frames.max_capacity() - frames.capacity())
+    }
+
+    /// Tells that this client has much terminal output on its way, or no longer.
+    pub fn set_congested(&self, client: ClientId, congested: bool) {
+        if let Some(client) = self.state().clients.get_mut(&client) {
+            client.congested = congested;
+        }
+    }
+
+    /// See [`Self::set_congested`]. `None` once disconnected.
+    pub fn is_congested(&self, client: ClientId) -> Option<bool> {
+        Some(self.state().clients.get(&client)?.congested)
     }
 
     /// The client's browser runs on the machine of the server.

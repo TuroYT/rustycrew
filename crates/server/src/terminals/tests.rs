@@ -50,6 +50,7 @@ impl Fixture {
             engine: engine::Engine::new(),
             terminals: Terminals::new(),
             auth: Auth::new(),
+            machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });
         Self { app, folder }

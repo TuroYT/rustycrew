@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use rustycrew_platform::testing::{assert_private, expose};
 use rustycrew_proto::*;
-use rustycrew_store::Store;
+use rustycrew_store::{Credential, Store};
 use std::path::Path;
 
 fn sibling(path: &Path, suffix: &str) -> std::path::PathBuf {
@@ -236,8 +236,10 @@ async fn two_stores_writing_to_one_file_wait_for_each_other_instead_of_failing()
                 created_at: 1,
                 last_seen_at: 1,
                 current: false,
+                client: ClientKind::Browser,
+                approved_by: None,
             },
-            "token",
+            Credential::Token("token".into()),
         )
         .await
         .unwrap();
@@ -246,15 +248,23 @@ async fn two_stores_writing_to_one_file_wait_for_each_other_instead_of_failing()
         tasks.push(tokio::spawn(async move {
             for n in 0..100 {
                 // Reads, then writes: the shape that fails at once on a stale snapshot.
-                store.device_by_token("token", 10 + n).await.unwrap();
-                store.pairing_take("nothing", n).await.unwrap();
+                store
+                    .device_by(Credential::Token("token".into()), 10 + n)
+                    .await
+                    .unwrap();
+                store.device_delete(&"nobody".into()).await.unwrap();
             }
         }));
     }
     for task in tasks {
         task.await.unwrap();
     }
-    let device = fx.store.device_by_token("token", 0).await.unwrap().unwrap();
+    let device = fx
+        .store
+        .device_by(Credential::Token("token".into()), 0)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(device.last_seen_at, 109);
 }
 

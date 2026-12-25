@@ -1,5 +1,7 @@
 //! End to end over a real port, with a temporary data folder.
 
+mod peer;
+
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use rustycrew_proto::rpc::*;
@@ -119,6 +121,7 @@ impl TestServer {
             engine: Engine::new(),
             terminals: Terminals::new(),
             auth: Auth::new(),
+            machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });
         // The login shell of whoever runs the tests may take seconds to start.
@@ -134,6 +137,7 @@ impl TestServer {
             timing,
             dispatch: scripted,
             stopping,
+            peers: Arc::default(),
         };
         let service = router(web).into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(axum::serve(listener, service).into_future());

@@ -241,3 +241,49 @@ async fn a_revoked_device_is_cut_off_at_once() {
     let turn = owner.turn_end(&thread.id, 1).await;
     assert_eq!(turn.status, TurnStatus::Completed);
 }
+
+#[tokio::test]
+async fn revoking_a_device_offers_those_it_approved() {
+    let world = World::new();
+    let (server, _owner) = world.start().await;
+    let approve = async |maker: &Client| {
+        let pairing = maker
+            .call(PairingCreate {
+                origin: "http://127.0.0.1:1".into(),
+                access: Access::Full,
+            })
+            .await;
+        let answer = server.use_code(&pairing.code).await;
+        let paired = answer.json::<PairResponse>();
+        let client = server.connect(&paired.token.unwrap()).await.unwrap();
+        (paired.device, client)
+    };
+    let revoke = |ids: &[&str]| {
+        let output = world
+            .command(&[&["devices", "revoke"], ids].concat())
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let laptop = server.pair(&world, false).await;
+    let info = server.get("/api/session", Some(&laptop.token)).await;
+    let laptop_id = info.json::<SessionInfo>().device.id;
+    let (phone, phone_client) = approve(&laptop).await;
+    assert_eq!(phone.approved_by.as_ref(), Some(&laptop_id));
+    let (tablet, tablet_client) = approve(&phone_client).await;
+
+    let (worked, _) = revoke(&[laptop_id.as_str(), "nobody"]);
+    assert!(!worked, "one wrong id changes nothing");
+    let (worked, said) = revoke(&[laptop_id.as_str()]);
+    assert!(worked);
+    let offered = |id: &DeviceId| said.lines().last().unwrap().contains(id.as_str());
+    assert!(offered(&phone.id) && offered(&tablet.id), "{said}");
+    assert_eq!(phone_client.call(DevicesList {}).await.len(), 3, "still in");
+
+    let (worked, said) = revoke(&["--approved", phone.id.as_str()]);
+    assert!(worked && said.lines().count() == 2, "{said}");
+    assert_eq!(tablet_client.until_closed().await.0, 4401);
+}

@@ -8,9 +8,11 @@
 //! - `GET /api/attachments/{id}` returns the bytes.
 //! - `POST /api/call` with one [`crate::rpc::Call`], returns its [`crate::Outcome`]. Bearer token only.
 //! - `GET /ws` upgrades to the WebSocket.
+//! - `GET /peer` upgrades to the encrypted session of `docs/CONNECT.md`. Not for web pages.
 //! - `GET /healthz` returns 200 without authentication.
 //!
-//! The browser sends its session as an `HttpOnly` cookie, the CLI as a bearer token.
+//! The browser sends its session as an `HttpOnly` cookie, the CLI as a bearer token. The app
+//! proves inside its session that it holds its key.
 
 use crate::{DeviceId, Millis};
 use serde::{Deserialize, Serialize};
@@ -62,6 +64,26 @@ pub struct Device {
     /// The device making the request.
     #[serde(default)]
     pub current: bool,
+    #[serde(default)]
+    pub client: ClientKind,
+    /// The device whose code approved this one, which may be gone since. `None` when the code
+    /// was made on the machine itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_by: Option<DeviceId>,
+}
+
+/// What a device is approved with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientKind {
+    /// A session token: a browser or a program.
+    #[default]
+    Browser,
+    /// The RustyCrew app, with a key that never leaves the phone.
+    App,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

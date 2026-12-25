@@ -2,9 +2,11 @@
 //! pull requests, editors and the progress of long operations.
 
 use super::harness::*;
+use crate::auth::{Auth, Identity};
 use rustycrew_platform::path::canonicalize;
 use rustycrew_platform::testing::write_hook;
 use rustycrew_proto::{rpc::*, *};
+use rustycrew_store::Credential;
 use std::{fs, path::Path};
 
 fn refused<T: std::fmt::Debug>(reply: Result<T, RpcError>) -> ErrorCode {
@@ -571,6 +573,8 @@ async fn devices_tell_their_kind_and_whether_they_are_connected_now() {
         created_at: 1,
         last_seen_at: 2,
         current: false,
+        client: ClientKind::Browser,
+        approved_by: None,
     };
     for (id, name) in [
         ("d1", "Firefox on Linux"),
@@ -581,12 +585,17 @@ async fn devices_tell_their_kind_and_whether_they_are_connected_now() {
         world
             .app
             .store
-            .device_add(&named(id, name), id)
+            .device_add(&named(id, name), Credential::Token(id.into()))
             .await
             .unwrap();
     }
     let (client, _frames) = world.app.hub.connect();
-    let _session = crate::auth::Auth::socket_opened(&world.app, &"d2".into(), client);
+    let _session = Auth::socket_opened(
+        &world.app,
+        &"d2".into(),
+        client,
+        Identity::Headers(Default::default()),
+    );
     let status = world.call(DevicesStatus {}).await.unwrap();
     let seen: Vec<_> = status
         .iter()

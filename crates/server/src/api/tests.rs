@@ -8,6 +8,7 @@ use rustycrew_platform::{
     testing::{SHELL, link_folder},
 };
 use rustycrew_proto::{rpc::*, *};
+use rustycrew_store::Credential;
 use serde_json::json;
 use std::{fs, path::Path};
 
@@ -1358,14 +1359,26 @@ async fn devices_are_listed_paired_and_revoked() {
         created_at: 1,
         last_seen_at: 2,
         current: false,
+        client: ClientKind::Browser,
+        approved_by: None,
     };
     let other = Device {
         id: "d2".into(),
         name: "Phone".into(),
         ..me.clone()
     };
-    world.app.store.device_add(&me, "h1").await.unwrap();
-    world.app.store.device_add(&other, "h2").await.unwrap();
+    world
+        .app
+        .store
+        .device_add(&me, Credential::Token("h1".into()))
+        .await
+        .unwrap();
+    world
+        .app
+        .store
+        .device_add(&other, Credential::Token("h2".into()))
+        .await
+        .unwrap();
     let listed = world.call_as(&me, DevicesList {}).await.unwrap();
     let current: Vec<_> = listed
         .iter()

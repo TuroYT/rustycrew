@@ -86,6 +86,8 @@ pub fn device(access: Access) -> Device {
         created_at: 0,
         last_seen_at: 0,
         current: true,
+        client: ClientKind::Browser,
+        approved_by: None,
     }
 }
 
@@ -128,6 +130,7 @@ impl World {
             engine: Engine::new(),
             terminals: Terminals::new(),
             auth: Auth::new(),
+            machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });
         let project = Project {

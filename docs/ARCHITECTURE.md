@@ -33,7 +33,8 @@ depend on each other or on `server`.
 5. Commit to the store first, then publish.
 6. Never delete a worktree, branch or folder the user did not ask to delete.
 7. Text is truncated on `char` boundaries.
-8. Secrets (pairing codes, tokens) are stored hashed and never logged.
+8. Secrets (pairing codes, tokens) are stored hashed and never logged. The key made from a code
+   is stored as it is until the code ends, because an encrypted pairing needs it.
 
 ## Engine
 
@@ -130,7 +131,9 @@ module per concern, and the only calls to the Windows API made by hand are in it
 RustyCrew runs commands as the user, so access to it is access to the machine.
 
 - Binds to 127.0.0.1 unless asked otherwise.
-- Every route but `/healthz`, `/api/pair`, `/api/proof` and static files needs a device session.
+- `/peer` carries the encrypted link of [CONNECT.md](CONNECT.md) for the app. It refuses web
+  pages, limits unfinished handshakes to 8 for each address, and knows a device by its key.
+- Every route but `/healthz`, `/peer`, `/api/pair`, `/api/proof` and static files needs a device session.
 - Pairing codes work once, expire after 15 minutes and go with the device that made them.
   Wrong codes are rate limited; a valid one always works, since everybody behind a proxy
   shares one address.
@@ -155,7 +158,8 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 
 `$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`
 (on Windows `%LOCALAPPDATA%\rustycrew` instead of the last two):
-`rustycrew.sqlite`, `attachments/`, `worktrees/<project>/<branch>/`, `scratch/<name>/`,
+`rustycrew.sqlite`, `machine.key` (the identity of the machine for phones: back it up with the
+database), `attachments/`, `worktrees/<project>/<branch>/`, `scratch/<name>/`,
 `logs/`. Threads without a project belong to one hidden project whose folder is `scratch/`,
 and each works in a folder of its own there. It is no git repository, unless the data folder
 is inside one: then it is its own, so that the thread leaves the one around it alone.

@@ -4519,10 +4519,12 @@ dependencies = [
  "getrandom 0.4.4",
  "if-addrs",
  "jiff",
+ "p256",
  "qrcodegen",
  "rustycrew-agents",
  "rustycrew-assets",
  "rustycrew-git",
+ "rustycrew-peer",
  "rustycrew-platform",
  "rustycrew-proto",
  "rustycrew-store",
@@ -4534,9 +4536,11 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-tungstenite",
+ "tower",
  "tower-http",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

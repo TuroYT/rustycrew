@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 rustycrew-assets.workspace = true
+rustycrew-peer.workspace = true
 rustycrew-platform.workspace = true
 rustycrew-proto.workspace = true
 rustycrew-store.workspace = true
@@ -32,11 +33,15 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"] }
 tracing.workspace = true
 uuid.workspace = true
+zeroize = "1.9"
 
 [dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 rustycrew-platform = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.29"

@@ -29,6 +29,8 @@ pub struct App {
     pub engine: engine::Engine,
     pub terminals: terminals::Terminals,
     pub auth: auth::Auth,
+    /// The private key by which devices recognise this machine.
+    pub machine: rustycrew_peer::MachineSecret,
 }
 
 pub type Shared = Arc<App>;

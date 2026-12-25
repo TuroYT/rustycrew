@@ -59,7 +59,8 @@
     {"thread_id": "t1", "title": "t", "project_id": "p1", "snippet": "s", "message": {"item_id": "i", "ordinal": 1, "role": "assistant", "created_at": 1}}
   ],
   "devices": [
-    {"id": "d", "name": "Firefox on Linux", "access": "read_only", "created_at": 1, "last_seen_at": 2, "current": true}
+    {"id": "d", "name": "Firefox on Linux", "access": "read_only", "created_at": 1, "last_seen_at": 2, "current": true, "client": "browser"},
+    {"id": "e", "name": "Pixel", "access": "full", "created_at": 1, "last_seen_at": 2, "current": false, "client": "app", "approved_by": "d"}
   ],
   "devices_status": [
     {"id": "d", "kind": "desktop", "connected": true},

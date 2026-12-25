@@ -1,16 +1,20 @@
 //! Device sessions, pairing codes, and checks on `Host` and `Origin`.
 //!
-//! Tokens and codes reach the store only as SHA-256 hashes. Looking a hash up leaks
-//! nothing useful through timing, because the caller does not choose the hash.
+//! Tokens reach the store only as SHA-256 hashes, and codes as a hash and the key that an
+//! encrypted pairing needs. Looking a hash up leaks nothing useful through timing, because the
+//! caller does not choose the hash.
 
 use crate::{
     Shared,
+    http::End,
     hub::ClientId,
     util::{first_chars, internal, new_id, now, random_bytes, random_token, sha256_hex},
 };
 use axum::http::{HeaderMap, header};
 use qrcodegen::{QrCode, QrCodeEcc};
+use rustycrew_peer::{Candidate, DeviceKey, PairingKey};
 use rustycrew_proto::*;
+use rustycrew_store::{Credential, Paired, PairingCode};
 use std::{
     collections::{HashMap, VecDeque},
     net::{IpAddr, Ipv6Addr},
@@ -58,6 +62,14 @@ pub enum PairError {
     Failed(RpcError),
 }
 
+/// How a connection proves which device it is.
+pub(crate) enum Identity {
+    /// The bearer token or the cookie of its upgrade.
+    Headers(HeaderMap),
+    /// The key that signed its handshake.
+    Key(DeviceKey),
+}
+
 /// What one socket does in the name of its device. Its calls may outlive it, so keep
 /// this until the last one ends: a session that was let go cannot be told it is revoked.
 pub(crate) struct Session {
@@ -65,11 +77,21 @@ pub(crate) struct Session {
     device: DeviceId,
     client: ClientId,
     revoked: watch::Receiver<bool>,
+    identity: Identity,
 }
 
 impl Session {
     pub(crate) fn is_revoked(&self) -> bool {
         *self.revoked.borrow()
+    }
+
+    /// Looks the device up again, which also keeps an open connection from counting as idle.
+    pub(crate) async fn check(&self) -> Result<(), End> {
+        match Auth::identify(&self.app, &self.identity).await {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(End::Revoked),
+            Err(_) => Err(End::Failed),
+        }
     }
 
     pub(crate) async fn revoked(&self) {
@@ -133,12 +155,15 @@ impl Auth {
         }
         let code = new_code();
         let expires_at = now() + PAIRING_TTL;
-        let creator = creator.filter(|id| id.as_str() != LOCAL);
-        let hash = sha256_hex(canonical_code(&code));
-        app.store
-            .pairing_add(&hash, access, expires_at, creator)
-            .await
-            .map_err(internal)?;
+        let psk = PairingKey::from_code(&code).map_err(internal)?;
+        let pairing = PairingCode {
+            hash: sha256_hex(canonical_code(&code)),
+            psk: *psk.expose(),
+            access,
+            expires_at,
+            created_by: creator.filter(|id| id.as_str() != LOCAL).cloned(),
+        };
+        app.store.pairing_add(pairing).await.map_err(internal)?;
         let url = format!("{origin}/#pair={code}");
         let qr = qr_matrix(&url)?;
         Ok(Pairing {
@@ -161,57 +186,86 @@ impl Auth {
         address: IpAddr,
     ) -> Result<NewDevice, PairError> {
         let failed = |error| PairError::Failed(internal(error));
-        let access = app
-            .store
-            .pairing_take(&sha256_hex(canonical_code(code)), now())
-            .await
-            .map_err(failed)?;
-        let Some(access) = access else {
+        let token = random_token();
+        let hash = sha256_hex(canonical_code(code));
+        let device = new_device(device_name, ClientKind::Browser);
+        let credential = Credential::Token(sha256_hex(&token));
+        let paired = app.store.pair(&hash, &device, credential, now()).await;
+        let Some(Paired { device, .. }) = paired.map_err(failed)? else {
             lock(&app.auth.failures)
                 .record(address, Instant::now())
                 .map_err(|retry_after| PairError::TooManyAttempts { retry_after })?;
             return Err(PairError::WrongCode);
         };
 
-        let at = now();
-        let device = Device {
-            id: DeviceId::new(new_id("dev")),
-            name: clean_device_name(device_name),
-            access,
-            created_at: at,
-            last_seen_at: at,
-            current: true,
-        };
-        let token = random_token();
-        app.store
-            .device_add(&device, &sha256_hex(&token))
-            .await
-            .map_err(failed)?;
         tracing::info!(device = %device.id, "device paired");
         Ok(NewDevice { device, token })
+    }
+
+    /// The codes valid now, for a device that proves in its handshake that it knows one. Each
+    /// is named by its hash.
+    pub(crate) async fn candidates(app: &Shared) -> Result<Vec<Candidate>, RpcError> {
+        let keys = app.store.pairing_keys(now()).await.map_err(internal)?;
+        let candidate = |(id, psk)| Candidate {
+            id,
+            key: PairingKey::from_bytes(psk),
+        };
+        Ok(keys.into_iter().map(candidate).collect())
+    }
+
+    /// Approves a key whose owner proved that it knows the code of this hash. `None` when the
+    /// code was used or ended during the handshake.
+    pub(crate) async fn pair_key(
+        app: &Shared,
+        code_hash: &str,
+        key: &DeviceKey,
+        device_name: &str,
+    ) -> Result<Option<Device>, RpcError> {
+        let device = new_device(device_name, ClientKind::App);
+        let credential = Credential::Key(key.as_bytes().to_vec());
+        let paired = app.store.pair(code_hash, &device, credential, now()).await;
+        let Some(Paired { device, replaced }) = paired.map_err(internal)? else {
+            return Ok(None);
+        };
+        if let Some(replaced) = replaced {
+            app.auth.cut(app, &replaced);
+        }
+        tracing::info!(device = %device.id, "device paired with a key");
+        Ok(Some(device))
+    }
+
+    /// The device behind a connection, seen now. `None` when it is not approved, or no longer.
+    pub(crate) async fn identify(
+        app: &Shared,
+        identity: &Identity,
+    ) -> Result<Option<Device>, RpcError> {
+        let credential = match identity {
+            Identity::Key(key) => Credential::Key(key.as_bytes().to_vec()),
+            Identity::Headers(headers) => {
+                let token = bearer(headers)
+                    .or_else(|| cookie(headers, &cookie_name(app.config.bind.port())));
+                let Some(token) = token else {
+                    return Ok(None);
+                };
+                let hash = sha256_hex(token);
+                if constant_time_eq(&hash, &sha256_hex(&app.auth.local_token)) {
+                    return Ok(Some(local_device()));
+                }
+                Credential::Token(hash)
+            }
+        };
+        let device = app.store.device_by(credential, now()).await;
+        Ok(device.map_err(internal)?.map(|device| Device {
+            current: true,
+            ..device
+        }))
     }
 
     /// From the `Authorization: Bearer` header or the session cookie. Another scheme is not
     /// for us: a proxy in front may ask for a password of its own.
     pub async fn device(app: &Shared, headers: &HeaderMap) -> Option<Device> {
-        let token = match bearer(headers) {
-            Some(token) => token,
-            None => cookie(headers, &cookie_name(app.config.bind.port()))?,
-        };
-        let hash = sha256_hex(token);
-        if constant_time_eq(&hash, &sha256_hex(&app.auth.local_token)) {
-            return Some(local_device());
-        }
-        match app.store.device_by_token(&hash, now()).await {
-            Ok(device) => device.map(|device| Device {
-                current: true,
-                ..device
-            }),
-            Err(error) => {
-                tracing::error!("could not check a session: {error}");
-                None
-            }
-        }
+        let identity = Identity::Headers(headers.clone());
+        Self::identify(app, &identity).await.ok().flatten()
     }
 
     /// Drops the device with the pairing codes it made, and closes its sockets.
@@ -224,7 +278,14 @@ impl Auth {
             ));
         }
         app.store.device_delete(id).await.map_err(internal)?;
-        let sockets = lock(&app.auth.sockets).remove(id).unwrap_or_default();
+        app.auth.cut(app, id);
+        tracing::info!(device = %id, "device revoked");
+        Ok(())
+    }
+
+    /// Closes the open connections of a device that is no longer approved.
+    fn cut(&self, app: &Shared, id: &DeviceId) {
+        let sockets = lock(&self.sockets).remove(id).unwrap_or_default();
         // Told directly: a socket whose client stopped reading does not notice that the
         // hub let it go, and would keep running its calls.
         for revoked in sockets.values() {
@@ -232,13 +293,16 @@ impl Auth {
         }
         app.hub
             .disconnect_all_of(&sockets.into_keys().collect::<Vec<_>>());
-        tracing::info!(device = %id, "device revoked");
-        Ok(())
     }
 
     /// Remembers which device a socket belongs to, so revoking can close it. Check the
     /// session again afterwards: it may have been revoked just before.
-    pub(crate) fn socket_opened(app: &Shared, device: &DeviceId, client: ClientId) -> Session {
+    pub(crate) fn socket_opened(
+        app: &Shared,
+        device: &DeviceId,
+        client: ClientId,
+        identity: Identity,
+    ) -> Session {
         let (revoked, receiver) = watch::channel(false);
         lock(&app.auth.sockets)
             .entry(device.clone())
@@ -249,6 +313,7 @@ impl Auth {
             device: device.clone(),
             client,
             revoked: receiver,
+            identity,
         }
     }
 
@@ -304,6 +369,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The store gives it the access of its code.
+fn new_device(name: &str, client: ClientKind) -> Device {
+    let at = now();
+    Device {
+        id: DeviceId::new(new_id("dev")),
+        name: clean_device_name(name),
+        access: Access::ReadOnly,
+        created_at: at,
+        last_seen_at: at,
+        current: true,
+        client,
+        approved_by: None,
+    }
+}
+
 fn local_device() -> Device {
     let at = now();
     Device {
@@ -313,6 +393,8 @@ fn local_device() -> Device {
         created_at: at,
         last_seen_at: at,
         current: true,
+        client: ClientKind::Browser,
+        approved_by: None,
     }
 }
 
@@ -401,7 +483,7 @@ impl Failures {
 }
 
 /// One IPv6 customer owns at least a /64, so its addresses count as one.
-fn network_of(address: IpAddr) -> IpAddr {
+pub(crate) fn network_of(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
         IpAddr::V6(ip) => Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64)).into(),
         ip => ip,

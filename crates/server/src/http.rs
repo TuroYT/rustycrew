@@ -1,8 +1,10 @@
-//! Routes, middleware and the WebSocket loop.
+//! Routes, middleware and the connections of clients.
 
 mod attachments;
+mod calls;
 mod icon;
 mod locality;
+mod peer;
 mod socket;
 
 use crate::{
@@ -10,7 +12,7 @@ use crate::{
     assets::Assets,
     auth::{self, Auth, PairError},
     catalog::Catalog,
-    config::{self, HomeLock, Running, local_url},
+    config::{self, HomeLock, Running, local_url, machine_secret},
     engine::Engine,
     hub::{ClientId, Hub},
     mcp, scheduler,
@@ -21,9 +23,10 @@ use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{
-        ConnectInfo, DefaultBodyLimit, Path, Query, Request, State, rejection::JsonRejection,
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State,
+        rejection::JsonRejection,
     },
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get, post},
@@ -44,6 +47,8 @@ use tokio::{
     sync::watch,
 };
 use tower_http::compression::CompressionLayer;
+
+pub(crate) use calls::End;
 
 /// How long open requests may take to finish when the server stops.
 const DRAIN: Duration = Duration::from_secs(5);
@@ -84,6 +89,8 @@ struct Web {
     dispatch: Dispatch,
     /// Turns true when the server stops.
     stopping: watch::Receiver<bool>,
+    /// What the encrypted connections share.
+    peers: Arc<peer::Peers>,
 }
 
 impl Server {
@@ -104,6 +111,8 @@ impl Server {
         let unreadable = || format!("cannot open the database {}", database.display());
         let store = Store::open(&database).with_context(unreadable)?;
 
+        let machine = machine_secret(&config.home)?;
+
         let app = Arc::new(App {
             boot_id: random_token()[..16].to_owned(),
             store,
@@ -112,6 +121,7 @@ impl Server {
             engine: Engine::new(),
             terminals: Terminals::new(),
             auth: Auth::new(),
+            machine,
             config,
         });
         if let Err(error) = app.catalog.recall(&app.store).await {
@@ -156,6 +166,7 @@ impl Server {
             timing: self.timing,
             dispatch,
             stopping: stopped.clone(),
+            peers: Arc::default(),
         };
         let listener = self.listener.tap_io(|stream| {
             // Keystrokes and tokens are small and must not wait for more.
@@ -261,19 +272,27 @@ async fn until(mut flag: watch::Receiver<bool>) {
     let _ = flag.wait_for(|set| *set).await;
 }
 
+/// What a paired device may ask besides its calls. Encrypted connections reach these and
+/// nothing else: see [`peer`].
+fn device_routes() -> Router<Web> {
+    Router::new()
+        .route("/api/session", get(session))
+        .route("/api/logout", post(logout))
+        .route("/api/attachments", post(attachments::upload))
+        .route("/api/attachments/{id}", get(attachments::download))
+        .route("/api/projects/{id}/icon", get(icon::project_icon))
+}
+
 fn router(web: Web) -> Router {
     Router::new()
         .route("/healthz", get(async || "ok"))
         .route("/api/pair", post(pair))
-        .route("/api/session", get(session))
         .route("/api/proof/{challenge}", get(proof))
-        .route("/api/logout", post(logout))
         .route("/api/call", post(call))
-        .route("/api/attachments", post(attachments::upload))
-        .route("/api/attachments/{id}", get(attachments::download))
-        .route("/api/projects/{id}/icon", get(icon::project_icon))
+        .merge(device_routes())
         .route("/api/{*rest}", any(async || StatusCode::NOT_FOUND))
         .route("/ws", get(socket::upgrade))
+        .route("/peer", get(peer::upgrade))
         .route(
             "/mcp",
             post(agent_tools).layer(DefaultBodyLimit::max(MAX_MCP_BYTES)),
@@ -429,6 +448,22 @@ async fn authenticate(
         .ok_or_else(Failure::unpaired)
 }
 
+/// The device behind a request, which must be paired.
+struct Paired(Device);
+
+impl FromRequestParts<Web> for Paired {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, web: &Web) -> Result<Self, Failure> {
+        // Only this process can attach one: the request came through an encrypted connection.
+        if let Some(peer::Carried(device)) = parts.extensions.get() {
+            return Ok(Self(device.clone()));
+        }
+        let device = authenticate(&web.app, &parts.method, &parts.headers).await?;
+        Ok(Self(device))
+    }
+}
+
 #[derive(Deserialize)]
 struct PairOptions {
     token: Option<String>,
@@ -489,16 +524,14 @@ fn too_many_attempts(retry_after: Duration) -> Response {
     ([(header::RETRY_AFTER, seconds.to_string())], failure).into_response()
 }
 
-async fn session(State(web): State<Web>, headers: HeaderMap) -> Result<Response, Failure> {
-    let device = authenticate(&web.app, &Method::GET, &headers).await?;
-    Ok(Json(SessionInfo {
+async fn session(State(web): State<Web>, Paired(device): Paired) -> Json<SessionInfo> {
+    Json(SessionInfo {
         device,
         server_name: web.app.config.server_name.clone(),
         server_version: env!("CARGO_PKG_VERSION").into(),
         protocol: PROTOCOL_VERSION,
         oldest_client: OLDEST_CLIENT,
     })
-    .into_response())
 }
 
 /// Open to everybody: the token cannot be found from the answer.
@@ -506,8 +539,11 @@ async fn proof(State(web): State<Web>, Path(challenge): Path<String>) -> String 
     config::proof(web.app.auth.local_token(), &challenge)
 }
 
-async fn logout(State(web): State<Web>, headers: HeaderMap) -> Result<Response, Failure> {
-    let device = authenticate(&web.app, &Method::POST, &headers).await?;
+async fn logout(
+    State(web): State<Web>,
+    Paired(device): Paired,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
     Auth::revoke(&web.app, &device.id).await?;
     let cookie = auth::expired_cookie(web.app.config.bind.port(), from_https(&headers));
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
@@ -526,9 +562,7 @@ async fn call(
     let device = authenticate(&web.app, &Method::POST, &headers).await?;
     let Json(call) = call?;
     // No client ever gets this id: the hub counts from one.
-    Ok(Json(
-        socket::execute(&web, ClientId(0), &device, call).await,
-    ))
+    Ok(Json(calls::execute(&web, ClientId(0), &device, call).await))
 }
 
 /// MCP over streamable HTTP, always answered with plain JSON.

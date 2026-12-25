@@ -330,6 +330,8 @@ pub fn devices(now: Millis) -> Vec<Device> {
         created_at: now - 20 * DAY,
         last_seen_at: if current { now } else { now - 2 * DAY },
         current,
+        client: ClientKind::Browser,
+        approved_by: None,
     };
     vec![
         device("d1", "Firefox on Linux", Access::Full, true),

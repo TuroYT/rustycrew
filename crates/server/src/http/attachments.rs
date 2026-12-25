@@ -1,22 +1,22 @@
 //! Uploads and downloads of message attachments.
 
-use super::{Failure, Web, authenticate};
+use super::{Failure, Paired, Web};
 use crate::util::{first_chars, internal, new_id, now};
 use axum::{
     Json,
     body::{Body, BodyDataStream},
     extract::{Path, Query, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream};
 use rustycrew_platform::files;
 use rustycrew_proto::{Access, Attachment, AttachmentId, ErrorCode, MAX_ATTACHMENT_BYTES};
 use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 use tokio::{
     fs::File,
-    io::{AsyncWriteExt, BufWriter},
+    io::{AsyncReadExt, AsyncWriteExt, BufWriter},
 };
 
 const MAX_NAME: usize = 200;
@@ -24,6 +24,8 @@ const MAX_NAME: usize = 200;
 const STALL: Duration = Duration::from_secs(60);
 /// How long the rest of a refused upload is waited for.
 const REFUSED: Duration = Duration::from_secs(5);
+/// Bytes of a download read at once.
+const PIECE: usize = 64 * 1024;
 /// Enough for every signature in [`image_type`].
 const SIGNATURE: usize = 12;
 
@@ -35,11 +37,11 @@ pub(super) struct Upload {
 
 pub(super) async fn upload(
     State(web): State<Web>,
+    Paired(device): Paired,
     Query(query): Query<Upload>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<Attachment>, Failure> {
-    let device = authenticate(&web.app, &Method::POST, &headers).await?;
     if device.access == Access::ReadOnly {
         return Err(Failure::read_only());
     }
@@ -133,10 +135,9 @@ fn interrupted() -> Failure {
 
 pub(super) async fn download(
     State(web): State<Web>,
+    _device: Paired,
     Path(id): Path<String>,
-    headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    authenticate(&web.app, &Method::GET, &headers).await?;
     let missing = || {
         Failure::new(
             StatusCode::NOT_FOUND,
@@ -152,9 +153,9 @@ pub(super) async fn download(
         .await
         .map_err(internal)?;
     let attachment = known.into_iter().next().ok_or_else(missing)?;
-    let bytes = tokio::fs::read(web.app.config.attachment(&attachment.id))
-        .await
-        .map_err(|_| missing())?;
+    let path = web.app.config.attachment(&attachment.id);
+    let file = File::open(path).await.map_err(|_| missing())?;
+    let size = file.metadata().await.map_err(internal)?.len();
 
     let mime = if attachment.is_image() {
         &attachment.mime
@@ -162,6 +163,7 @@ pub(super) async fn download(
         "application/octet-stream"
     };
     let headers = [
+        (header::CONTENT_LENGTH, HeaderValue::from(size)),
         (
             header::CONTENT_TYPE,
             HeaderValue::from_str(mime).map_err(internal)?,
@@ -179,7 +181,16 @@ pub(super) async fn download(
             HeaderValue::from_static("private, max-age=31536000, immutable"),
         ),
     ];
-    Ok((headers, bytes).into_response())
+    Ok((headers, contents(file)).into_response())
+}
+
+/// Read as it is sent: many downloads that wait must not hold their files in memory.
+fn contents(file: File) -> Body {
+    Body::from_stream(stream::try_unfold(file, async |mut file| {
+        let mut bytes = Vec::with_capacity(PIECE);
+        let read = file.read_buf(&mut bytes).await?;
+        std::io::Result::Ok((read > 0).then_some((bytes, file)))
+    }))
 }
 
 fn disposition(attachment: &Attachment) -> String {

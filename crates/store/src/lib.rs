@@ -33,6 +33,7 @@ use rustycrew_proto::*;
 use std::path::Path;
 use std::sync::Arc;
 
+pub use access::{Credential, Paired, PairingCode};
 pub use settings::{KnownAgent, ScheduleMaker};
 
 #[derive(Debug, thiserror::Error)]
@@ -375,41 +376,40 @@ impl Store {
             .await
     }
 
-    // Devices. Hashes are hex SHA-256 computed by the caller.
-    /// The code is forgotten with the device that made it. `None` when this machine did.
-    pub async fn pairing_add(
+    // Devices. Hashes are computed by the caller.
+    pub async fn pairing_add(&self, code: PairingCode) -> Result<()> {
+        self.db.run(move |c| access::pairing_add(c, &code)).await
+    }
+    /// The hash and the key of each code that is valid now. One may be used or end meanwhile:
+    /// only [`Store::pair`] decides.
+    pub async fn pairing_keys(&self, now: Millis) -> Result<Vec<(String, [u8; 32])>> {
+        self.db.run(move |c| access::pairing_keys(c, now)).await
+    }
+    /// Consumes the code and adds the device, whose access becomes the one of the code. `None`
+    /// when the code is unknown, used or expired.
+    pub async fn pair(
         &self,
         code_hash: &str,
-        access: Access,
-        expires_at: Millis,
-        created_by: Option<&DeviceId>,
-    ) -> Result<()> {
-        let (code_hash, created_by) = (code_hash.to_owned(), created_by.cloned());
+        device: &Device,
+        credential: Credential,
+        now: Millis,
+    ) -> Result<Option<Paired>> {
+        let (code_hash, device) = (code_hash.to_owned(), device.clone());
         self.db
-            .run(move |c| {
-                access::pairing_add(c, &code_hash, access, expires_at, created_by.as_ref())
-            })
+            .run(move |c| access::pair(c, &code_hash, device, &credential, now))
             .await
     }
-    /// Consumes the code. `None` when unknown, used or expired.
-    pub async fn pairing_take(&self, code_hash: &str, now: Millis) -> Result<Option<Access>> {
-        let code_hash = code_hash.to_owned();
+    pub async fn device_add(&self, device: &Device, credential: Credential) -> Result<()> {
+        let device = device.clone();
         self.db
-            .run(move |c| access::pairing_take(c, &code_hash, now))
-            .await
-    }
-    pub async fn device_add(&self, device: &Device, token_hash: &str) -> Result<()> {
-        let (device, token_hash) = (device.clone(), token_hash.to_owned());
-        self.db
-            .run(move |c| access::device_add(c, &device, &token_hash))
+            .run(move |c| access::device_add(c, &device, &credential))
             .await
     }
     /// Finds the device and updates `last_seen_at`. `None` when idle for more than 30 days.
-    pub async fn device_by_token(&self, token_hash: &str, now: Millis) -> Result<Option<Device>> {
-        let token_hash = token_hash.to_owned();
+    pub async fn device_by(&self, credential: Credential, now: Millis) -> Result<Option<Device>> {
         let row = self
             .db
-            .run(move |c| access::device_by_token(c, &token_hash, now))
+            .run(move |c| access::device_by(c, &credential, now))
             .await?;
         row.map(access::DeviceRow::decode).transpose()
     }
