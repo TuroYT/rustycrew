@@ -78,6 +78,7 @@ jobs:
       - shell: bash
         run: |
           if cargo check -p rustycrew 2> check.log; then echo "it built on Windows"; exit 1; fi
+          grep -E "^error" -A3 check.log | head -40
           grep -F "runs on Linux and macOS only" check.log
 
   desktop:
