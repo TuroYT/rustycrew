@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use rustycrew_proto::*;
-use rustycrew_store::ScheduleMaker;
+use rustycrew_store::{KnownAgent, ScheduleMaker};
 use std::collections::BTreeMap;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -286,6 +286,26 @@ async fn an_attachment_added_twice_is_one_attachment() {
         i64::MAX as u64,
         "sizes beyond the database range are capped"
     );
+}
+
+#[tokio::test]
+async fn known_agents_are_replaced_and_leave_the_settings_alone() {
+    let fx = fixture();
+    let s = &fx.store;
+    assert_eq!(s.known_agents().await.unwrap(), []);
+    let known = KnownAgent {
+        id: "claude".into(),
+        driver: Driver::Claude,
+        command: "claude".into(),
+        args: Vec::new(),
+        models: Vec::new(),
+        default_model: Some("haïku".into()),
+    };
+    s.known_agents_save(vec![known.clone()]).await.unwrap();
+    assert_eq!(s.known_agents().await.unwrap(), [known]);
+    assert_eq!(s.settings().await.unwrap(), Settings::default());
+    s.known_agents_save(Vec::new()).await.unwrap();
+    assert_eq!(s.known_agents().await.unwrap(), []);
 }
 
 #[tokio::test]

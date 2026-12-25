@@ -4,6 +4,7 @@ use crate::Shared;
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use rustycrew_agents::{Launch, capabilities, probe::Probe};
 use rustycrew_proto::*;
+use rustycrew_store::{KnownAgent, Store};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -75,6 +76,8 @@ struct Agent {
     /// `None` until the first probe ends.
     probe: Option<Probe>,
     learned: Learned,
+    /// What it offered before this server started, shown until it answers.
+    known: Option<KnownAgent>,
 }
 
 /// What a live session told us. It knows more than a probe, and later probes keep it.
@@ -117,6 +120,20 @@ impl Catalog {
         Some(agent.info())
     }
 
+    /// Takes up what the agents offered the last time, so that a chosen model has its name
+    /// before they answer again.
+    pub async fn recall(&self, store: &Store) -> rustycrew_store::Result<()> {
+        let definitions = definitions(&store.settings().await?);
+        let known = store.known_agents().await?;
+        let mut agents = self.agents();
+        apply(&mut agents, definitions);
+        for agent in agents.iter_mut() {
+            let same = |known: &&KnownAgent| agent.definition.is_known_as(known);
+            agent.known = known.iter().find(same).cloned();
+        }
+        Ok(())
+    }
+
     /// How to start this agent with the current settings. `None` when it is unknown,
     /// disabled or incomplete.
     pub fn launch(&self, id: &AgentId, settings: &Settings) -> Option<Launch> {
@@ -142,6 +159,10 @@ impl Catalog {
         let mut probes = probe_all(&definitions);
         while let Some((id, probe)) = probes.next().await {
             self.change(app, |agents| record(agents, &id, probe));
+        }
+        let known = self.agents().iter().filter_map(Agent::to_keep).collect();
+        if let Err(error) = app.store.known_agents_save(known).await {
+            tracing::warn!("could not keep the models of the agents: {error}");
         }
         self.list()
     }
@@ -296,6 +317,11 @@ impl Definition {
         })
     }
 
+    fn is_known_as(&self, known: &KnownAgent) -> bool {
+        (&self.id, self.driver, &self.command, &self.args)
+            == (&known.id, known.driver, &known.command, &known.args)
+    }
+
     /// Whether what is known about `self` still holds for `other`.
     fn starts_like(&self, other: &Self) -> bool {
         let how = |d: &Self| (d.enabled, d.problem);
@@ -317,7 +343,46 @@ impl Agent {
             definition,
             probe: None,
             learned: Learned::default(),
+            known: None,
         }
+    }
+
+    /// What to remember of it for the next start: the last word of an agent that is not
+    /// ready now is still the best there is.
+    fn to_keep(&self) -> Option<KnownAgent> {
+        let ready = self.probe.as_ref()?.status == AgentStatus::Ready;
+        let models = self.offered()?;
+        if !ready || models.is_empty() {
+            return self.known.clone();
+        }
+        let definition = &self.definition;
+        Some(KnownAgent {
+            id: definition.id.clone(),
+            driver: definition.driver,
+            command: definition.command.clone(),
+            args: definition.args.clone(),
+            models: models.clone(),
+            default_model: self.default_model(),
+        })
+    }
+
+    /// The probe has an answer, or there is only the one from before the restart.
+    fn default_model(&self) -> Option<String> {
+        match self.probe.as_ref() {
+            Some(probe) if !probe.models.is_empty() => probe.default_model.clone(),
+            _ => self.known.as_ref()?.default_model.clone(),
+        }
+    }
+
+    /// The models of the agent itself, from who knows best.
+    fn offered(&self) -> Option<&Vec<ModelInfo>> {
+        let probed = self.probe.as_ref().map(|probe| &probe.models);
+        let known = self.known.as_ref().map(|known| &known.models);
+        self.learned
+            .models
+            .as_ref()
+            .or(probed.filter(|models| !models.is_empty()))
+            .or(known)
     }
 
     fn info(&self) -> AgentInfo {
@@ -340,7 +405,7 @@ impl Agent {
             status,
             version: probe.and_then(|probe| probe.version.clone()),
             models: self.models(),
-            default_model: probe.and_then(|probe| probe.default_model.clone()),
+            default_model: self.default_model(),
             commands: commands
                 .as_ref()
                 .or(probe.map(|probe| &probe.commands))
@@ -351,9 +416,7 @@ impl Agent {
     }
 
     fn models(&self) -> Vec<ModelInfo> {
-        let probed = self.probe.as_ref().map(|probe| &probe.models);
-        let known = self.learned.models.as_ref().or(probed);
-        let mut models = known.cloned().unwrap_or_default();
+        let mut models = self.offered().cloned().unwrap_or_default();
         for id in &self.definition.extra_models {
             if let Some(id) = non_empty(id)
                 && models.iter().all(|model| model.id != id)
@@ -517,6 +580,43 @@ mod tests {
         assert_eq!(infos[0].status, AgentStatus::Ready);
         assert_eq!(infos[1].status, AgentStatus::Checking);
         assert_eq!(infos[2].status, AgentStatus::Ready);
+    }
+
+    #[test]
+    fn a_model_keeps_its_name_until_the_agent_answers_again() {
+        let mut before = Agent::new(definitions(&Settings::default()).remove(0));
+        assert_eq!(before.to_keep(), None, "nothing is known yet");
+        before.probe = Some(Probe {
+            default_model: Some("haiku".into()),
+            ..ready(&["haiku"])
+        });
+        let kept = before.to_keep().expect("it answered");
+
+        let mut after = Agent::new(before.definition.clone());
+        assert!(after.definition.is_known_as(&kept));
+        after.known = Some(kept.clone());
+        let info = after.info();
+        assert_eq!(info.status, AgentStatus::Checking);
+        assert_eq!(info.models[0].name, "HAIKU");
+        assert_eq!(info.default_model.as_deref(), Some("haiku"));
+
+        // Signed out: the name stays, and is still there at the next start.
+        after.probe = Some(Probe {
+            status: AgentStatus::SignedOut { hint: "x".into() },
+            ..ready(&[])
+        });
+        assert_eq!(after.info().models[0].name, "HAIKU");
+        assert_eq!(after.to_keep(), Some(kept.clone()));
+
+        after.probe = Some(ready(&["opus"]));
+        assert_eq!(after.info().models[0].name, "OPUS");
+        assert_eq!(after.info().default_model, None);
+
+        let moved = Definition {
+            command: "/opt/claude".into(),
+            ..after.definition
+        };
+        assert!(!moved.is_known_as(&kept));
     }
 
     #[test]

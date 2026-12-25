@@ -33,12 +33,16 @@ use rustycrew_proto::*;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use settings::ScheduleMaker;
+pub use settings::{KnownAgent, ScheduleMaker};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("database error: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(#[source] rusqlite::Error),
+    #[error(
+        "the database is damaged ({0}). Move the file away to start with an empty one, or put a backup in its place"
+    )]
+    Damaged(rusqlite::Error),
     #[error("stored data could not be read: {0}")]
     Decode(#[from] serde_json::Error),
     #[error(
@@ -47,6 +51,16 @@ pub enum StoreError {
     TooNew { found: i64, supported: i64 },
     #[error("the database thread stopped")]
     Closed,
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        match error.sqlite_error_code() {
+            Some(DatabaseCorrupt | NotADatabase) => Self::Damaged(error),
+            _ => Self::Sqlite(error),
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -294,12 +308,31 @@ impl Store {
     }
 
     pub async fn settings(&self) -> Result<Settings> {
-        let stored = self.db.run(|c| settings::get(c)).await?;
+        let stored = self
+            .db
+            .run(|c| settings::get(c, settings::SETTINGS_KEY))
+            .await?;
         settings::decode(stored)
     }
     pub async fn settings_save(&self, settings: &Settings) -> Result<()> {
         let settings = settings.clone();
-        self.db.run(move |c| settings::save(c, &settings)).await
+        self.db
+            .run(move |c| settings::save(c, settings::SETTINGS_KEY, &settings))
+            .await
+    }
+
+    /// The agents that answered the last time they were asked.
+    pub async fn known_agents(&self) -> Result<Vec<KnownAgent>> {
+        let stored = self
+            .db
+            .run(|c| settings::get(c, settings::AGENTS_KEY))
+            .await?;
+        stored.map_or(Ok(Vec::new()), |json| codec::from_json(&json))
+    }
+    pub async fn known_agents_save(&self, agents: Vec<KnownAgent>) -> Result<()> {
+        self.db
+            .run(move |c| settings::save(c, settings::AGENTS_KEY, &agents))
+            .await
     }
 
     pub async fn schedules(&self) -> Result<Vec<Schedule>> {

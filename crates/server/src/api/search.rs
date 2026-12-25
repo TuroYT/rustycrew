@@ -1,10 +1,12 @@
-//! `FilesSearch`: file names for `@` mentions, best match first.
+//! `FilesSearch`: file names for `@` mentions, best match first. `FilesResolve`: the files
+//! that a message names.
 
-use super::{Reply, invalid, not_found, workspace};
+use super::{Reply, files as disk, invalid, not_found, workspace};
 use crate::{Shared, util::internal};
 use rustycrew_git::Repo;
 use rustycrew_proto::{ProjectId, ThreadId, rpc::*};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -53,6 +55,57 @@ pub async fn files(app: &Shared, call: FilesSearch) -> Reply<Vec<String>> {
     tokio::task::spawn_blocking(move || rank(&names, &call.query, limit))
         .await
         .map_err(internal)
+}
+
+pub async fn resolve(app: &Shared, call: FilesResolve) -> Reply<Vec<Option<String>>> {
+    if call.paths.len() > RESOLVE_LIMIT {
+        return Err(invalid(format!(
+            "At most {RESOLVE_LIMIT} files can be looked up at once."
+        )));
+    }
+    let root = workspace::locate(app, &call.thread_id).await?.root;
+    let names = names_of(&root).await?;
+    tokio::task::spawn_blocking(move || find(&root, &names, call.paths))
+        .await
+        .map_err(internal)
+}
+
+fn find(root: &Path, names: &[String], paths: Vec<String>) -> Vec<Option<String>> {
+    let exists = |path: &String| {
+        let located = disk::locate(root, path).ok();
+        located.is_some_and(|located| located.existing().is_some_and(Path::is_file))
+    };
+    let mut found: Vec<Option<String>> = paths
+        .iter()
+        .map(|path| exists(path).then(|| path.clone()))
+        .collect();
+    let mut missing: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, path) in paths.iter().enumerate() {
+        if found[at].is_none() && !path.is_empty() {
+            missing.entry(base(path)).or_default().push(at);
+        }
+    }
+    if missing.is_empty() {
+        return found;
+    }
+    let mut matches = vec![0; paths.len()];
+    for name in names {
+        for &at in missing.get(base(name)).into_iter().flatten() {
+            let whole = name
+                .strip_suffix(paths[at].as_str())
+                .is_some_and(|folder| folder.ends_with('/'));
+            if whole {
+                matches[at] += 1;
+                found[at] = (matches[at] == 1).then(|| name.clone());
+            }
+        }
+    }
+    found
+}
+
+/// The name of a file without its folders.
+fn base(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 pub(super) async fn search_root(
@@ -258,6 +311,35 @@ mod tests {
         ]);
         assert_eq!(rank(&all, "mod.rs", 3)[0], "src/api/mod.rs");
         assert_eq!(rank(&all, "MOD.RS", 1)[0], "src/api/mod.rs");
+    }
+
+    #[test]
+    fn a_named_file_is_itself_or_the_only_one_it_can_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("src/é.rs")).unwrap();
+        fs::write(root.join("Cargo.toml"), "x").unwrap();
+        // The list may be a few seconds old: `new.rs` is on disk and not in it yet.
+        fs::write(root.join("new.rs"), "x").unwrap();
+        let all = names(&[
+            "Cargo.toml",
+            "a/mod.rs",
+            "b/mod.rs",
+            "web/src/row.rs",
+            "web/src/arrow.rs",
+        ]);
+        let one = |path: &str| find(&root, &all, vec![path.to_owned()]).remove(0);
+        let some = |path: &str| Some(path.to_owned());
+        assert_eq!(one("Cargo.toml"), some("Cargo.toml"));
+        assert_eq!(one("new.rs"), some("new.rs"));
+        assert_eq!(one("row.rs"), some("web/src/row.rs"));
+        assert_eq!(one("src/row.rs"), some("web/src/row.rs"));
+        for path in ["gone.rs", "mod.rs", "c/mod.rs", "src/é.rs", "../x", ""] {
+            assert_eq!(one(path), None, "{path}");
+        }
+        let both = find(&root, &all, names(&["gone.rs", "row.rs", "row.rs"]));
+        assert_eq!(both, [None, some("web/src/row.rs"), some("web/src/row.rs")]);
+        assert!(find(&root, &all, Vec::new()).is_empty());
     }
 
     #[test]

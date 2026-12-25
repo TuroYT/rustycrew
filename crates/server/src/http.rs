@@ -92,8 +92,8 @@ impl Server {
                 .with_context(|| format!("cannot create {}", folder.display()))?;
         }
         let database = config.database();
-        let store = Store::open(&database)
-            .with_context(|| format!("cannot open the database {}", database.display()))?;
+        let unreadable = || format!("cannot open the database {}", database.display());
+        let store = Store::open(&database).with_context(unreadable)?;
 
         let app = Arc::new(App {
             boot_id: random_token()[..16].to_owned(),
@@ -105,7 +105,11 @@ impl Server {
             auth: Auth::new(),
             config,
         });
-        Engine::start(&app).await?;
+        if let Err(error) = app.catalog.recall(&app.store).await {
+            tracing::warn!("the models of the agents are unknown until they answer: {error}");
+        }
+        // The first to read the conversations.
+        Engine::start(&app).await.with_context(unreadable)?;
         scheduler::start(&app);
         tokio::spawn({
             let app = app.clone();

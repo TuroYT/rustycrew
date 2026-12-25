@@ -57,6 +57,9 @@ macro_rules! rpcs {
     (@full_access write) => { true };
 }
 
+/// Paths that one [`FilesResolve`] can ask for.
+pub const RESOLVE_LIMIT: usize = 500;
+
 fn snake(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 4);
     for (index, c) in name.char_indices() {
@@ -202,6 +205,10 @@ rpcs! {
     private FilesList { thread_id: ThreadId, path: String } -> Vec<DirEntry>;
     /// Fuzzy file names for `@` mentions. `thread_id: None` needs `project_id`.
     private FilesSearch { project_id: ProjectId, thread_id: Option<ThreadId>, query: String, limit: u32 } -> Vec<String>;
+    /// Finds files that a message names, at most [`RESOLVE_LIMIT`]. One answer for each path:
+    /// the path itself when there is such a file, else that of the only file it is the end
+    /// of, else `None`.
+    private FilesResolve { thread_id: ThreadId, paths: Vec<String> } -> Vec<Option<String>>;
     private FileRead { thread_id: ThreadId, path: String } -> FileContent;
     /// Fails with `Conflict` when the file no longer matches `version`. `None` creates it.
     write FileWrite { thread_id: ThreadId, path: String, text: String, version: Option<String> } -> String;

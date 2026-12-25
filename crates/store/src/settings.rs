@@ -3,7 +3,9 @@
 use crate::Result;
 use crate::codec::{from_json, to_json};
 use rusqlite::{Connection, OptionalExtension, params};
-use rustycrew_proto::{PermissionMode, Schedule, ScheduleId, Settings, ThreadId};
+use rustycrew_proto::{
+    AgentId, Driver, ModelInfo, PermissionMode, Schedule, ScheduleId, Settings, ThreadId,
+};
 use serde::{Deserialize, Serialize};
 
 /// The thread whose agent made a schedule, with the mode it worked in at that time.
@@ -13,13 +15,25 @@ pub struct ScheduleMaker {
     pub mode: PermissionMode,
 }
 
-const SETTINGS_KEY: &str = "settings";
+/// What an agent offered the last time it answered, for the time until it does again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownAgent {
+    pub id: AgentId,
+    pub driver: Driver,
+    pub command: String,
+    pub args: Vec<String>,
+    pub models: Vec<ModelInfo>,
+    pub default_model: Option<String>,
+}
 
-/// The stored settings, or the defaults before the first save.
-pub(crate) fn get(conn: &Connection) -> Result<Option<String>> {
+pub(crate) const SETTINGS_KEY: &str = "settings";
+pub(crate) const AGENTS_KEY: &str = "known_agents";
+
+/// What is stored under a key, nothing before the first save.
+pub(crate) fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .prepare_cached("SELECT value FROM kv WHERE key = ?1")?
-        .query_row([SETTINGS_KEY], |row| row.get(0))
+        .query_row([key], |row| row.get(0))
         .optional()?)
 }
 
@@ -30,12 +44,12 @@ pub(crate) fn decode(stored: Option<String>) -> Result<Settings> {
     }
 }
 
-pub(crate) fn save(conn: &Connection, settings: &Settings) -> Result<()> {
+pub(crate) fn save<T: Serialize + ?Sized>(conn: &Connection, key: &str, value: &T) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO kv (key, value) VALUES (?1, ?2)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
     )?
-    .execute(params![SETTINGS_KEY, to_json(settings)?])?;
+    .execute(params![key, to_json(value)?])?;
     Ok(())
 }
 
