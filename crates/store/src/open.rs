@@ -3,10 +3,12 @@
 use crate::{Result, schema};
 use rusqlite::{Connection, OpenFlags, ffi};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a statement waits for a lock held by another process.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Pause between two tries when SQLite does not wait for the lock by itself.
+const BUSY_PAUSE: Duration = Duration::from_millis(5);
 /// Most prepared statements kept per connection. The store uses about sixty.
 const STATEMENT_CACHE: usize = 128;
 /// The WAL file is cut back to this size after a checkpoint.
@@ -29,8 +31,7 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
 
 fn tune(conn: &Connection) -> Result<()> {
     conn.busy_timeout(BUSY_TIMEOUT)?;
-    let mode: String =
-        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+    let mode = switch_to_wal(conn)?;
     if !mode.eq_ignore_ascii_case("wal") {
         tracing::warn!("the database cannot use WAL here, it runs in {mode} mode");
     }
@@ -40,6 +41,24 @@ fn tune(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     Ok(())
+}
+
+/// Asks for WAL and returns the mode in use. When two programs switch the same new file at
+/// once, SQLite answers "busy" to one of them without waiting, so the wait is done here.
+fn switch_to_wal(conn: &Connection) -> Result<String> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0)) {
+            Err(err) if is_busy(&err) && Instant::now() < deadline => {
+                std::thread::sleep(BUSY_PAUSE);
+            }
+            answer => return Ok(answer?),
+        }
+    }
+}
+
+fn is_busy(err: &rusqlite::Error) -> bool {
+    err.sqlite_error_code() == Some(ffi::ErrorCode::DatabaseBusy)
 }
 
 /// Creates the folder and the file so that only the owner can read them. SQLite gives

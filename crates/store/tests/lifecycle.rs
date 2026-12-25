@@ -198,6 +198,13 @@ async fn a_call_that_stops_waiting_still_completes() {
 
 #[test]
 fn two_stores_may_open_the_same_file_at_once() {
+    // The race is on the very first open of a file, so it takes many new files to meet it.
+    for _ in 0..25 {
+        open_one_new_file_four_times();
+    }
+}
+
+fn open_one_new_file_four_times() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.sqlite");
     let runtime = tokio::runtime::Builder::new_current_thread()
