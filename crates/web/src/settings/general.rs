@@ -71,6 +71,7 @@ fn permission_now() -> Permission {
 #[component]
 pub fn General() -> impl IntoView {
     view! {
+        {crate::phone::get().map(|phone| view! { <crate::phone::settings::AppRows phone/> })}
         <Block title="Notifications">
             <ThreadNotifications/>
             <SwitchRow entry=&index::NOTIFY_WAITING binding=Pref::new(|p| p.notify_only_waiting, |p, v| p.notify_only_waiting = v)/>

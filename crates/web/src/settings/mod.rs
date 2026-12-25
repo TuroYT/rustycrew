@@ -257,7 +257,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
     let app = use_app();
     let query = RwSignal::new(String::new());
     let search = NodeRef::<html::Input>::new();
-    let results = Memo::new(move |_| index::search(&query.get()));
+    let results = Memo::new(move |_| index::search(&query.get(), crate::phone::get().is_some()));
     let searching = move || !query.with(|text| text.trim().is_empty());
     let link = move |other: Section| {
         view! {

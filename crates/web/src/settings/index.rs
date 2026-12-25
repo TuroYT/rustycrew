@@ -53,6 +53,12 @@ entries! {
     SHELL = General, "shell", "Shell for terminals",
         "A path or a command name. Empty uses your login shell, or PowerShell on Windows.";
 
+    APP_LOCK = General, "app-lock", "App lock",
+        "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it.";
+    APP_CHECKS = General, "app-checks", "Look for new versions of the app",
+        "Asks GitHub once a day, when the app opens. Nothing is installed before you agree.";
+    APP_VERSION = General, "app-version", "Version of the app", "";
+
     MODE = Appearance, "mode", "Color scheme", "";
     THEMES = Appearance, "themes", "Themes",
         "Pick a palette for light mode and one for dark mode.";
@@ -130,17 +136,23 @@ entries! {
 
     CONNECT = Access, "connect", "Connect server",
         "Lists this machine on your own Connect server, where you sign in from any device.";
+    CONNECT_BROWSERS = Access, "connect-browsers", "Browsers through Connect",
+        "A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it.";
 }
+
+/// Rows that only the Android app has.
+const OF_APP: [&Entry; 3] = [&APP_LOCK, &APP_CHECKS, &APP_VERSION];
 
 /// Rows that match `query`, the best first: a title that starts with the words, then any
 /// title, then a description or the name of the page. Every word must be found.
-pub fn search(query: &str) -> Vec<&'static Entry> {
+pub fn search(query: &str, in_app: bool) -> Vec<&'static Entry> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
         return Vec::new();
     }
     let mut found: Vec<(u8, &'static Entry)> = ALL
         .iter()
+        .filter(|entry| in_app || !OF_APP.contains(entry))
         .filter_map(|entry| {
             let title = entry.title.to_lowercase();
             let rest = format!("{} {}", entry.hint, entry.section.label()).to_lowercase();
@@ -186,13 +198,13 @@ mod tests {
 
     #[test]
     fn an_empty_search_finds_nothing() {
-        assert!(search("").is_empty());
-        assert!(search("   ").is_empty());
+        assert!(search("", false).is_empty());
+        assert!(search("   ", false).is_empty());
     }
 
     #[test]
     fn titles_rank_before_descriptions() {
-        let found = search("confirmation");
+        let found = search("confirmation", false);
         assert!(found.len() >= 4);
         assert!(
             found
@@ -200,7 +212,7 @@ mod tests {
                 .take(4)
                 .all(|e| e.title.contains("confirmation"))
         );
-        let found = search("pull request");
+        let found = search("pull request", false);
         let first_title = found
             .iter()
             .position(|e| !e.title.to_lowercase().contains("pull request"));
@@ -215,18 +227,24 @@ mod tests {
     #[test]
     fn every_word_must_match_and_case_does_not_matter() {
         assert_eq!(
-            search("SHELL terminals").first().map(|e| e.id),
+            search("SHELL terminals", false).first().map(|e| e.id),
             Some("shell")
         );
-        assert!(search("shell zzzz").is_empty());
-        assert!(search("é").is_empty());
+        assert!(search("shell zzzz", false).is_empty());
+        assert!(search("é", false).is_empty());
+    }
+
+    #[test]
+    fn rows_of_the_app_are_found_only_there() {
+        let has = |in_app| search("app lock", in_app).contains(&&APP_LOCK);
+        assert!(has(true) && !has(false));
     }
 
     #[test]
     fn the_page_name_finds_its_rows() {
-        let found = search("worktrees");
+        let found = search("worktrees", false);
         assert!(found.iter().any(|e| e.section == Section::Worktrees));
-        let diffs = search("diff");
+        let diffs = search("diff", false);
         assert!(diffs.iter().any(|e| e.id == "diff-layout"));
     }
 }

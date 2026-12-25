@@ -1,6 +1,6 @@
 //! What is dropped, pasted or picked on its way into the message.
 
-use super::draft::Draft;
+use super::draft::{Draft, Given};
 use super::field::Field;
 use super::gate::group_digits;
 use super::text;
@@ -70,6 +70,10 @@ impl Intake {
             mac: app.commands.is_mac(),
         };
         this.listen();
+        Effect::new(move || {
+            let given = this.draft.with_value(Draft::take_given);
+            given.into_iter().for_each(|given| this.receive(given));
+        });
         this
     }
 
@@ -87,6 +91,11 @@ impl Intake {
             self.notes.set(vec![note.into()]);
             return;
         }
+        self.notes.set(self.upload(picked));
+    }
+
+    /// Starts to send files. Returns why some were refused.
+    fn upload(&self, picked: Vec<web_sys::File>) -> Vec<String> {
         let rules = self.agent.with_untracked(|agent| Rules {
             images: agent
                 .as_ref()
@@ -99,8 +108,30 @@ impl Intake {
         let refused = self
             .draft
             .with_value(|draft| upload::add(self.net, draft, picked, &rules));
-        self.notes
-            .set(refused.iter().map(ToString::to_string).collect());
+        refused.iter().map(ToString::to_string).collect()
+    }
+
+    /// Adds what came from outside the page to the message, also while the field holds an
+    /// answer: the message waits behind it.
+    fn receive(&self, given: Given) {
+        let Given { text, mut files } = given;
+        let mut notes = Vec::new();
+        if !text.trim().is_empty() {
+            let draft = self.draft.get_value();
+            let written = draft.text.with_untracked(|text| text.chars().count());
+            let long = text::paste_as_file(&text, written, false);
+            match long.then(|| self.text_file(&text)).flatten() {
+                Some((file, name)) => {
+                    notes.push(format!(
+                        "The shared text is long, so it was attached as {name}."
+                    ));
+                    files.insert(0, file);
+                }
+                None => draft.restore(&text, Vec::new(), Vec::new()),
+            }
+        }
+        notes.extend(self.upload(files));
+        self.notes.set(notes);
     }
 
     /// Remembers that the paste about to come is to stay text.
@@ -138,15 +169,20 @@ impl Intake {
         }
     }
 
-    /// Attaches a long text as a file, and says so. False when the browser cannot make one.
-    fn attach_text(&self, pasted: &str) -> bool {
+    /// A text as a file, with a name that no other file has.
+    fn text_file(&self, text: &str) -> Option<(web_sys::File, String)> {
         let taken: Vec<String> = self.draft.with_value(|draft| {
             draft
                 .files
                 .with_untracked(|files| files.iter().map(|file| file.name.clone()).collect())
         });
         let name = text::pasted_name(&taken);
-        let Some(file) = upload::text_file(&name, pasted) else {
+        Some((upload::text_file(&name, text)?, name))
+    }
+
+    /// Attaches a long text as a file, and says so. False when the browser cannot make one.
+    fn attach_text(&self, pasted: &str) -> bool {
+        let Some((file, name)) = self.text_file(pasted) else {
             return false;
         };
         let reason = if pasted.len() >= text::LONG_PASTE_BYTES {

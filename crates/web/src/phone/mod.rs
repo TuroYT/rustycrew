@@ -6,15 +6,20 @@
 
 mod frames;
 mod link;
+pub mod settings;
+pub mod share;
 mod switcher;
 
 pub use link::Native;
 pub use switcher::Switcher;
 
 use frames::State;
+use futures_channel::oneshot;
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::cell::Cell;
+use settings::AppState;
+use share::Share;
+use std::cell::{Cell, RefCell};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::MessageEvent;
 
@@ -38,6 +43,28 @@ enum ToShell<'a> {
     Switch {
         id: &'a str,
     },
+    /// Ask for the fingerprint or the PIN when the app opens.
+    Lock {
+        on: bool,
+    },
+    /// Look for a new version of the app once a day.
+    Checks {
+        on: bool,
+    },
+    /// Look for a new version now.
+    Check,
+    /// Install the version that was found.
+    Update,
+    /// Send the text of the clipboard, which a web view cannot read.
+    Paste,
+    /// What is typed is for a program: no suggestions, and each key at once.
+    Plain {
+        on: bool,
+    },
+    /// The page has what was shared, or the user did not want it.
+    Taken {
+        id: &'a str,
+    },
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -56,6 +83,13 @@ enum ToPage {
     },
     /// The back gesture, only after [`ToShell::Back`] said that it closes something.
     Back,
+    App(AppState),
+    /// The answer to [`ToShell::Paste`].
+    Pasted {
+        text: String,
+    },
+    /// Again at each connection, until [`ToShell::Taken`].
+    Shared(Share),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -83,9 +117,17 @@ pub struct Phone {
     layers: RwSignal<usize>,
     /// Whether the screen has something to close, and how it does.
     screen: RwSignal<Option<(Signal<bool>, Callback<()>)>>,
+    /// The app's own settings, once it has told them.
+    pub app: RwSignal<Option<AppState>>,
+    /// What another app shared and nobody has placed yet.
+    offered: RwSignal<Option<Share>>,
+    /// The share heard of last: the shell repeats it until the page has it.
+    heard: StoredValue<String>,
 }
 
 thread_local! {
+    /// Who waits for the clipboard.
+    static PASTING: RefCell<Option<oneshot::Sender<String>>> = const { RefCell::new(None) };
     static PHONE: Cell<Option<Phone>> = const { Cell::new(None) };
 }
 
@@ -148,6 +190,9 @@ pub fn start() -> Option<Native> {
         address: RwSignal::new(String::new()),
         layers: RwSignal::new(0),
         screen: RwSignal::new(None),
+        app: RwSignal::new(None),
+        offered: RwSignal::new(None),
+        heard: StoredValue::new(String::new()),
     };
     PHONE.set(Some(phone));
     let closes = Memo::new(move |_| phone.closes());
@@ -213,6 +258,13 @@ impl Phone {
                 self.machines.set(Machines { current, list });
             }
             Ok(ToPage::Back) => self.back(),
+            Ok(ToPage::App(app)) => self.app.set(Some(app)),
+            Ok(ToPage::Pasted { text }) => {
+                if let Some(waiting) = PASTING.take() {
+                    let _ = waiting.send(text);
+                }
+            }
+            Ok(ToPage::Shared(share)) => self.offer(share),
             // From a newer shell, which does without an answer.
             Err(error) => leptos::logging::warn!("unknown message of the app: {error}"),
         }
@@ -236,6 +288,19 @@ impl Phone {
 
     pub fn look(&self, dark: bool) {
         self.tell(&ToShell::Look { dark });
+    }
+
+    /// The text of the phone's clipboard, empty when it holds none.
+    pub async fn clipboard(&self) -> String {
+        let (sender, text) = oneshot::channel();
+        PASTING.set(Some(sender));
+        self.tell(&ToShell::Paste);
+        text.await.unwrap_or_default()
+    }
+
+    /// Whether what is typed is for a program, such as a shell.
+    pub fn type_plainly(&self, on: bool) {
+        self.tell(&ToShell::Plain { on });
     }
 
     /// Keeps a file among the downloads of the phone. The app says how it went.
@@ -311,6 +376,32 @@ mod tests {
         assert_eq!(
             json(ToShell::Switch { id: "a" }),
             r#"{"type":"switch","id":"a"}"#
+        );
+        assert_eq!(
+            json(ToShell::Lock { on: true }),
+            r#"{"type":"lock","on":true}"#
+        );
+        assert_eq!(json(ToShell::Paste), r#"{"type":"paste"}"#);
+        assert_eq!(
+            json(ToShell::Taken { id: "a" }),
+            r#"{"type":"taken","id":"a"}"#
+        );
+    }
+
+    #[test]
+    fn a_share_is_read() {
+        let json =
+            r#"{"type":"shared","id":"a","text":"","files":[{"name":"é.png","mime":"image/png"}]}"#;
+        let Ok(ToPage::Shared(share)) = serde_json::from_str(json) else {
+            panic!("not a share");
+        };
+        assert_eq!(share.files[0].name, "é.png");
+        let pasted = serde_json::from_str::<ToPage>(r#"{"type":"pasted","text":""}"#);
+        assert_eq!(
+            pasted.unwrap(),
+            ToPage::Pasted {
+                text: String::new()
+            }
         );
     }
 }

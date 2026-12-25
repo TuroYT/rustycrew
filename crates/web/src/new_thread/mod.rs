@@ -20,7 +20,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use projects::ProjectPicker;
 use rustycrew_proto::rpc::{ProjectScratch, ThreadCreate, ThreadCreateBeside};
-use rustycrew_proto::{Project, ProjectId, RunConfig, ShellChange, WorkspaceKind};
+use rustycrew_proto::{Project, ProjectId, RpcError, RunConfig, ShellChange, WorkspaceKind};
 
 /// Where to work: what was asked for, unless the project is no repository.
 fn workspace_for(wanted: WorkspaceKind, is_git: bool) -> WorkspaceKind {
@@ -50,15 +50,26 @@ pub fn project_of(app: App, asked: Option<&ProjectId>) -> Option<Project> {
         .with(|projects| pick(projects, asked, last.as_ref()).cloned())
 }
 
+/// A folder for a thread that has no project.
+pub async fn scratch(app: App) -> Result<ProjectId, RpcError> {
+    let project = app.net.call(ProjectScratch {}).await?;
+    let id = project.id.clone();
+    app.shell.apply(ShellChange::Project { project });
+    Ok(id)
+}
+
+/// Says that [`scratch`] failed.
+pub fn no_scratch(app: App, error: RpcError) {
+    let title = "Unable to start without a project";
+    app.ui.toasts.show(Toast::error(title).text(error.message));
+}
+
 /// Goes to a new thread that has no project, with what was begun in `from`.
 pub fn start_without_project(app: App, from: Option<ProjectId>) {
     let here = app.router.route.get_untracked();
-    let reply = app.net.call(ProjectScratch {});
     spawn_local(async move {
-        match reply.await {
-            Ok(project) => {
-                let to = project.id.clone();
-                app.shell.apply(ShellChange::Project { project });
+        match scratch(app).await {
+            Ok(to) => {
                 // Who went elsewhere meanwhile stays there.
                 if app.router.route.get_untracked() != here {
                     return;
@@ -68,11 +79,7 @@ pub fn start_without_project(app: App, from: Option<ProjectId>) {
                     None => app.router.go(Route::New { project: Some(to) }),
                 }
             }
-            Err(error) => {
-                app.ui
-                    .toasts
-                    .show(Toast::error("Unable to start without a project").text(error.message));
-            }
+            Err(error) => no_scratch(app, error),
         }
     });
 }

@@ -40,6 +40,8 @@ pub enum Page {
     GitHub,
     /// The folder of a project, or the one that will hold it.
     Folder(Goal),
+    /// The message for what another app shared.
+    Share,
 }
 
 impl Page {
@@ -55,6 +57,7 @@ impl Page {
             Self::Url => "Enter Git clone URL",
             Self::GitHub => "Enter repository (e.g. owner/name)",
             Self::Folder(_) => "Enter path (e.g. ~/projects/my-app)",
+            Self::Share => "Search threads and projects...",
             _ => "Search...",
         }
     }
@@ -93,10 +96,13 @@ struct Palette {
 impl Palette {
     fn new(app: App, page: Page) -> Self {
         let sources = StoredValue::new(Sources::gather(app, app.prefs.dark.get_untracked()));
-        let mut steps = vec![Step {
-            page: Page::Root,
-            text: String::new(),
-        }];
+        let mut steps = Vec::new();
+        if page != Page::Share {
+            steps.push(Step {
+                page: Page::Root,
+                text: String::new(),
+            });
+        }
         if page != Page::Root {
             steps.push(Step {
                 page,
@@ -171,6 +177,12 @@ impl Palette {
     }
 
     fn close(self) {
+        // Whoever leaves without a choice does not want it.
+        if self.page.with_untracked(|page| *page == Page::Share)
+            && let Some(phone) = crate::phone::get()
+        {
+            phone.decline();
+        }
         self.app.ui.close_overlay();
     }
 
@@ -252,6 +264,10 @@ impl Palette {
             Run::Page(page) => self.enter(page, self.text.get_untracked()),
             Run::Browse(path) => self.write(path),
             run => {
+                // Taken before the palette closes, which would give it up.
+                if let Run::Share(target) = &run {
+                    crate::phone::share::deliver(self.app, target.clone());
+                }
                 self.close();
                 self.app.ui.nav_open.set(false);
                 self.app.prefs.update(|prefs| count_use(prefs, &item.key));
@@ -398,6 +414,8 @@ fn do_run(app: App, run: Run) {
         Run::Script(id, command) => app.open_terminal(&id, Some(command)),
         // These stay in the palette.
         Run::Page(_) | Run::Browse(_) => {}
+        // Under way since it was chosen.
+        Run::Share(_) => {}
     }
 }
 
@@ -522,20 +540,25 @@ fn Submit(palette: Palette) -> impl IntoView {
     }
 }
 
-/// The project that the chosen folder will hold.
+/// The project that the chosen folder will hold, or what was shared.
 #[component]
 fn Summary(palette: Palette) -> impl IntoView {
     let known = move || {
         palette.page.with(|page| match page {
             Page::Folder(goal) => palette.browser.summary(goal),
+            Page::Share => crate::phone::get().and_then(|phone| phone.offer_in_words()),
             _ => None,
         })
+    };
+    let icon = move || match palette.page.with(|page| *page == Page::Share) {
+        true => Icon::Paperclip,
+        false => Icon::FolderGit2,
     };
     move || {
         known().map(|(name, about)| {
             view! {
                 <div class="palette-summary">
-                    <Glyph icon=Icon::FolderGit2/>
+                    <Glyph icon=icon()/>
                     <span class="palette-text">
                         <span class="palette-title truncate" dir="auto">{name}</span>
                         <span class="palette-below truncate" dir="auto">{about}</span>

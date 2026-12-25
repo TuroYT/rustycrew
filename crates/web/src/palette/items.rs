@@ -6,6 +6,7 @@ use crate::app::App;
 use crate::clock;
 use crate::commands::{CATALOG, Commands, Spec};
 use crate::new_thread::project_of;
+use crate::phone::share::Target;
 use crate::prefs::{Palette, PrefsData, Theme};
 use crate::settings::index::{self, Entry};
 use crate::state::sidebar::folders;
@@ -18,6 +19,8 @@ use std::collections::BTreeSet;
 
 /// Threads listed before anything is typed.
 const RECENT: usize = 12;
+/// Fewer where projects are listed below, so that these are in sight on a phone.
+const RECENT_TO_SHARE: usize = 3;
 const MOST_SUGGESTIONS: usize = 3;
 const MOST_THREADS: usize = 20;
 /// Projects listed next to threads that match too.
@@ -49,6 +52,8 @@ pub enum Run {
     Setting(&'static str),
     /// A command of a project, in a terminal.
     Script(ProjectId, String),
+    /// Puts what another app shared in a message.
+    Share(Target),
     /// Writes this path in the field.
     Browse(String),
 }
@@ -534,6 +539,20 @@ fn no_project() -> Item {
     item
 }
 
+/// The same entry, to put something in its message.
+fn to_share(item: &Item) -> Item {
+    let target = match &item.run {
+        Run::Thread(id) => Target::Thread(id.clone()),
+        Run::NewThread(id) => Target::New(Some(id.clone())),
+        _ => Target::New(None),
+    };
+    Item {
+        keys: None,
+        run: Run::Share(target),
+        ..item.clone()
+    }
+}
+
 impl Sources {
     /// Everything as it is now. Tracks nothing.
     pub fn gather(app: App, dark: bool) -> Self {
@@ -625,6 +644,7 @@ impl Sources {
     pub fn list(&self, page: &Page, text: &str, hits: &[SearchHit]) -> Vec<Group> {
         let (name, items) = match page {
             Page::Root => return self.root(text, hits),
+            Page::Share => return self.share(text),
             Page::NewThread => {
                 let mut items = self.new_in.clone();
                 items.push(no_project());
@@ -647,6 +667,30 @@ impl Sources {
             Some(found) => vec![found],
             None => self.root(text, hits),
         }
+    }
+
+    /// The messages that can take what another app shared: of a thread, or of a new one.
+    fn share(&self, text: &str) -> Vec<Group> {
+        let threads = self.threads.iter().map(to_share).collect::<Vec<_>>();
+        let without = no_project();
+        let new_in = self.new_in.iter().chain([&without]).map(to_share);
+        let new_in = new_in.collect::<Vec<_>>();
+        let query = Query::new(text);
+        let groups = |threads, new_in| {
+            let groups = [group("Threads", threads), group("New thread in", new_in)];
+            groups.into_iter().flatten().collect::<Vec<_>>()
+        };
+        if query.is_empty() {
+            let recent = threads.into_iter().take(RECENT_TO_SHARE).collect();
+            return groups(recent, new_in);
+        }
+        let found = |typos| {
+            let mut threads = ranked(&query, &threads, typos).items;
+            threads.truncate(MOST_THREADS);
+            groups(threads, ranked(&query, &new_in, typos).items)
+        };
+        let exact = found(false);
+        if exact.is_empty() { found(true) } else { exact }
     }
 
     fn root(&self, text: &str, hits: &[SearchHit]) -> Vec<Group> {
@@ -775,7 +819,10 @@ fn settings(query: &Query, text: &str) -> Ranked {
         item.keywords = vec![entry.hint.to_owned(), entry.section.label().to_owned()];
         item
     };
-    let items: Vec<Item> = index::search(text).iter().map(item).collect();
+    let items: Vec<Item> = index::search(text, crate::phone::get().is_some())
+        .iter()
+        .map(item)
+        .collect();
     ranked(query, &items, false).most(MOST_SETTINGS)
 }
 
@@ -878,6 +925,31 @@ mod tests {
                 created_at: 0,
             }),
         }
+    }
+
+    #[test]
+    fn a_share_goes_to_a_thread_or_a_new_one_and_nowhere_else() {
+        let sources = sources();
+        let all = sources.list(&Page::Share, " ", &[]);
+        let expected = [
+            // The open one too: it may well be the one meant.
+            ("Threads", vec!["Rename the login form", "Settle invoices"]),
+            ("New thread in", vec!["Shop", "No project"]),
+        ];
+        assert_eq!(names(&all), expected);
+        let runs: Vec<_> = all.into_iter().flat_map(|group| group.items).collect();
+        let runs: Vec<_> = runs.into_iter().map(|item| item.run).collect();
+        let expected = [
+            Target::Thread("login".into()),
+            Target::Thread("bills".into()),
+            Target::New(Some("p".into())),
+            Target::New(None),
+        ];
+        assert_eq!(runs, expected.map(Run::Share));
+        let found = sources.list(&Page::Share, "login", &[]);
+        assert_eq!(names(&found), [("Threads", vec!["Rename the login form"])]);
+        // Never the settings or the actions, unlike the other pages.
+        assert!(sources.list(&Page::Share, "settings", &[]).is_empty());
     }
 
     #[test]
