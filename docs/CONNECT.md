@@ -1,7 +1,8 @@
 # RustyCrew Connect
 
-Status: `crates/peer` is written, and a machine serves it at `/peer` for the app. `crates/connect` has its accounts, sessions, settings and pages, and
-no relay yet: no machine can be linked to it. The rest is designed only.
+Status: steps C1 to C4 are written. A machine is linked with a code, stays online through Connect,
+and the relay carries its clients. The pages of Connect list the machines and cannot open them yet:
+that is step C5, and the parts below that need it say so.
 
 Connect is an optional server that you host yourself. It lets a phone or another
 computer reach your machines from anywhere. It is one container, one domain name and one
@@ -22,19 +23,21 @@ The Android app is described in [ANDROID.md](ANDROID.md). It uses the same chann
 
 ### Add a machine
 
-1. Run `rustycrew connect link https://connect.example.com`, or use Settings > Connect.
-   It prints a link, its QR code and the first 8 characters of its code. The request ends
-   after 15 minutes. If no server runs, the command offers to start one.
+1. Run `rustycrew connect link https://connect.example.com`, or use Settings >
+   Sharing & access. It prints a link, its QR code and a code of 8 characters. The request ends
+   after 15 minutes. If no server runs, the command offers to install the background service.
 2. Open the link and sign in. The page names the machine, its system and its address, and
-   says "Continue only if you have just run this command yourself." Press **Add**.
+   says "Continue only if you have just asked for this code yourself." Press **Add machine**.
 3. The terminal always asks, and stores nothing before `y`:
-   "Link this machine to account *name*, and give Firefox on Linux (*address*) full access? [y/N]"
-4. The machine is online. The command then checks `rustycrew service` and offers to install
-   it, with its warning about lingering. Without the service, a restart of the computer
-   leaves the machine offline.
+   "Link this machine to account *name*, asked by Firefox on Linux (*address*)? [y/N]"
+4. The machine is online. Without the background service, a restart of the computer leaves the
+   machine offline, so the command says how to install it. It cannot do it by itself: a server
+   already runs on the data folder.
 
-Someone who types only the 8 characters can link the machine, after the same question, but
-their browser gets no access: the question then names the account alone.
+Linking gives no access: the browser that asked still needs the approval of the machine. Step C5
+adds 12 characters to the link, which never reach Connect. They pair the browser that opened it, and
+the question then says that this browser gets full access. Someone who types only the 8 characters
+still gets none.
 
 A second machine with the same name is shown as "desk (2), added today". A machine that has
 just been added never opens by itself.
@@ -62,8 +65,9 @@ matters to someone who is about to travel.
 | Device revoked | "This browser is no longer approved on desk", then the pairing screen |
 | Versions too far apart | "Update RustyCrew on desk" or "Update your Connect server", with the command |
 
-Other commands: `rustycrew connect status` and `rustycrew connect unlink`. `unlink` works
-while Connect is down.
+Other commands: `rustycrew connect status` and `rustycrew connect unlink`. Both work
+while Connect is down and while the machine's own server is stopped. When Connect could not be told,
+`unlink` says to remove the machine from its list there.
 
 ## Parts
 
@@ -119,6 +123,24 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - Relay buffers have a total budget (128 MiB) and a share per account (32 MiB). When one is
   reached, the circuit holding the most is closed.
 
+### Linking, and the list
+
+- `/link/new`: the machine makes its own token of 256 bits and sends it as its bearer. JSON text
+  messages follow: it says its name, system, version and public key, and gets the code. When
+  somebody asks for it, it is told by whom, and answers. After "linked", the same token opens
+  `/link/machine`. Connect keeps its hash only. Texts from Connect lose their control characters
+  before a terminal shows them.
+- One account at a time can ask for a code. A second one is told that the code does not exist.
+- 8 requests wait at most for each address, and 500 in all.
+- A client says its `Origin`, which must be the address of Connect. A machine must not have one.
+- WebSocket close codes: 4401 the session ended or the machine was removed, 4408 silence, 4409
+  another process with the same identity came, 4410 sent by a machine that unlinks itself, which
+  Connect then removes from the list. 1001 and 1002 have their usual meaning.
+- The list is a long question: `GET /api/machines?known={tag}` is answered when the list differs from
+  the one with this tag, or after 25 s. It answers 401 as soon as the session ends.
+- Rights are read again when a client opens a machine and every 10 minutes. Removing a machine or
+  ending a session also closes the sockets at once.
+
 ### Inner layer, inside the Noise session
 
 | Stream | Content |
@@ -165,7 +187,7 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 ### Limits
 
 32 circuits per machine, 64 streams per circuit, 8 MiB per message of the machine, 2 MiB per message
-of a client, 20 MiB per attachment, 20 machines per account by default. A handshake has 10
+of a client, 20 MiB per attachment, 20 machines per account by default, 64 client sockets per account on Connect. A handshake has 10
 seconds. At most 8 are unfinished at once for each address on `/peer` and for each account
 through Connect. The two are counted apart, so one cannot use up the other.
 
@@ -182,11 +204,13 @@ them count in the same sum, so a device whose calls are stuck cannot fill the me
 - The machine compares wall time with monotonic time every 5 s. A jump of more than 15 s
   means it slept: it pings at once and gives up after 3 s. The page does the same when it
   becomes visible.
-- Reconnection waits 0.5 s, doubling to 10 s, with random spread. A wake or a network change
-  resets it.
+- Reconnection waits 0.5 s, doubling to 10 s, with random spread. A link that lasted 10 s resets
+  it. The machine is not told about network changes: it notices them by the silence.
 - The newest socket of a machine replaces the older one. `HELLO` carries a random id per
-  process start. Two ids that keep replacing each other are two copies of one identity: both
-  say so and slow down to one attempt every 5 minutes. They never stop for good.
+  process start. A machine that is replaced by another id has a copy of its identity somewhere: it
+  says so and tries again every 5 minutes. When it then replaces the copy, the copy says the same.
+- A machine that was removed, or whose version does not fit, also tries every 5 minutes, and says
+  what to do. It never stops for good.
 - Nothing is replayed. A new circuit gets a fresh `Hello`, subscribes again and resumes
   terminals by offset, as the client does today. `MessageSend` is safe to repeat thanks to
   `client_key`. Interrupted uploads and downloads start again.
@@ -321,7 +345,7 @@ app needs the same code, where the protection is real.
 as compromised.** Revoking the browser is not enough: the page may have approved another
 device, or changed anything through a terminal.
 
-What reduces the risk is a setting of each machine, "Browsers through Connect": Full
+What will reduce the risk is a setting of each machine (step C5), "Browsers through Connect": Full
 (default), Watch only, or Off. The machine enforces it.
 
 - A browser approved with full access is held to that level at once, and its sockets close.
@@ -367,8 +391,9 @@ Machine: `devices` gains `public_key`, `client_kind` and `approved_by`, and `tok
 optional: a device has one or the other. `approved_by` stays when that device is gone, so that
 `rustycrew devices revoke` can name what it had approved. `pairings` gains `psk`, deleted with the row.
 `machine.key` in the data folder is the private key. A damaged one stops the server and is never
-replaced, since every phone would take the machine for another. A new `connect` table holds the address,
-on or off, and the rule for browsers.
+replaced, since every phone would take the machine for another. The `connect` table holds the address and
+the name of the account, and will hold the rule for browsers with step C5. The token is in a file of
+its own, `connect.token`, that only the user can read. Unlinking deletes both.
 
 ## Deployment
 
