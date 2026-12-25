@@ -90,3 +90,12 @@ jobs:
           tool: trunk@0.22.3
       - run: trunk build --release --locked
         working-directory: crates/web
+      # The tests make commits.
+      - run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      # Both servers and the client that was just built, in the Chrome of the runner.
+      - run: cargo test -p rustycrew --test e2e browser -- --test-threads=1
+        env:
+          RUSTYCREW_BROWSER_TESTS: 1

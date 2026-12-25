@@ -26,7 +26,7 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message, client::IntoClientRequest},
 };
 
-const PASSWORD: &str = "correct horse battery";
+pub const PASSWORD: &str = "correct horse battery";
 
 pub struct Connect {
     child: Child,
@@ -242,6 +242,13 @@ impl Linking {
 
     pub fn said(&self) -> String {
         std::fs::read_to_string(&self.stdout).unwrap()
+    }
+
+    /// What to open in a browser.
+    pub fn link(&self) -> String {
+        let said = self.said();
+        let link = said.lines().find(|line| line.contains("/add#"));
+        link.expect("a link").to_owned()
     }
 
     /// What the terminal asks.

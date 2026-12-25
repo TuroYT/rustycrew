@@ -1,14 +1,16 @@
 //! A place to run the program in, and what the tests use to talk to it.
 
 mod agent;
+mod chrome;
 mod client;
 mod connect;
 mod http;
 mod server;
 
 pub use agent::{ACP, CLAUDE};
+pub use chrome::{Chrome, Page};
 pub use client::{Client, Refused, assistant_text};
-pub use connect::{Browser, Connect, Linking, Phone};
+pub use connect::{Browser, Connect, Linking, PASSWORD, Phone};
 pub use http::Answer;
 pub use rustycrew_platform::testing::Process;
 pub use server::{Exit, Server, run};
