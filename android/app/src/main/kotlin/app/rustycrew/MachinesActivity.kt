@@ -132,7 +132,12 @@ class MachinesActivity : Screen() {
     private fun submit() {
         address.error = getString(R.string.missing_address).takeIf { address.text.isBlank() }
         code.error = getString(R.string.missing_code).takeIf { code.text.isBlank() }
-        if (address.error != null || code.error != null) return
+        // Android shows the words of an error only beside the field that has the focus.
+        val wrong = listOf(address, code).firstOrNull { it.error != null }
+        if (wrong != null) {
+            wrong.requestFocus()
+            return
+        }
         act {
             core()
             pairWith(PairingLink(address.text.toString().trim(), code.text.toString()))

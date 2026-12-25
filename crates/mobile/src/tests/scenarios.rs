@@ -137,6 +137,7 @@ async fn places_that_are_no_machine_are_named() {
     let empty = nowhere().await;
     let error = phone.pair(&empty, CODE).await.unwrap_err();
     assert!(matches!(error, CoreError::Unreachable { .. }), "{error}");
+    assert!(!error.to_string().contains("os error"), "{error}");
 
     let web = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", web.local_addr().unwrap());

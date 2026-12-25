@@ -89,7 +89,15 @@ async fn encrypt(
 fn unreachable(address: &Address, error: &io::Error) -> CoreError {
     CoreError::Unreachable {
         address: address.to_string(),
-        reason: error.to_string(),
+        reason: plain(&error.to_string()),
+    }
+}
+
+/// Without the number that Rust adds to errors of the system, which tells the user nothing.
+fn plain(reason: &str) -> String {
+    match reason.split_once(" (os error ") {
+        Some((words, _)) => words.to_owned(),
+        None => reason.to_owned(),
     }
 }
 
@@ -109,7 +117,7 @@ fn tls_failed(address: &Address, error: &io::Error) -> CoreError {
         },
         None => CoreError::Unreachable {
             address,
-            reason: error.to_string(),
+            reason: plain(&error.to_string()),
         },
     }
 }

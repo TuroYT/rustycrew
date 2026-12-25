@@ -1,6 +1,9 @@
 # RustyCrew for Android
 
-Status: designed, not written yet.
+Status: step A1 has begun. `crates/mobile` pairs with machines on the LAN and on Tailscale, connects
+to them and carries the messages of the page. `android/` builds an app that pairs by link or by
+address and code, lists the machines, connects, and forgets them. It does not show the web client
+yet, nor scan codes. The rest is designed only.
 
 The app carries the web client and a Rust core that holds the keys and the connections. Every
 route uses the session of `crates/peer`, described in [CONNECT.md](CONNECT.md). Code served by
@@ -29,8 +32,10 @@ HTTP addresses of the LAN, `/peer` refuses pages, and the connection would end w
    access. Today's codes work unchanged, but the app never sends the code itself: it proves
    that it knows it. The app names the machine and its address and asks before pairing.
 3. **Link:** the pairing page opened in Chrome has "Open in the app". It is an `intent:` link
-   that names our package, with the release page as fallback. A custom scheme would let another
-   app receive the code.
+   that names our package, with the release page as fallback. A custom scheme alone would let
+   another app receive the code. The app reads
+   `rustycrew://pair#address=http%3A%2F%2F192.168.1.4%3A4577&code=7K2M-9QXD-0HTR`, so the link is
+   `intent://pair#address=…&code=…#Intent;scheme=rustycrew;package=app.rustycrew;S.browser_fallback_url=…;end`.
 4. **Connect:** address, name and password. Each machine then asks for its pairing code once.
 5. For a LAN address, Android 17 asks for access to the local network. The app explains why
    first, and checks the permission before it connects, since a refusal looks like a timeout.
@@ -48,8 +53,8 @@ Service: notifications, answers ---------------------------^                   |
                                                                                `- sockets, routes
 ```
 
-- `crates/mobile` (new, `cdylib`): machines, routes, connections, notices, sharing. It has no
-  Android types, so it is tested on the host. The workspace denies `unsafe_code`; this crate alone
+- `crates/mobile` (`cdylib`): machines, routes, connections, later notices and sharing. Only
+  `android.rs` has Android types, so the rest is tested on the host, also against the real server. The workspace denies `unsafe_code`; this crate alone
   gets an exception, for the generated bindings and the start of the certificate verifier.
 - `android/` (new, Gradle): activity, service, Keystore, camera, notifications, installer.
   Target: about 2,000 lines of Kotlin.
@@ -57,14 +62,18 @@ Service: notifications, answers ---------------------------^                   |
   shell's object is present.
 - The page's address is `https://appassets.androidplatform.net/`. The bridge accepts only that origin
   and the main frame. Every other request is answered 403, and outside links open in the browser.
-- The bridge carries binary messages with the format of the inner streams. Keys, tokens and
-  Noise stay in the core.
-- When Android ends the WebView, the core keeps its connections and the page gets a fresh `Hello`.
+- The bridge carries binary messages: one byte for the kind, then a message of `main`, a part of an
+  `http` request, or the state of the connection. The table is in `crates/mobile/src/bridge.rs`. The
+  page numbers its requests itself. Keys, tokens and Noise stay in the core.
+- When Android ends the WebView, the core keeps its connections: `Session::reload` opens a new
+  circuit on the same socket, and the page gets a fresh `Hello`.
 - `minSdk` 31, `targetSdk` 37. ABIs: arm64-v8a, and x86_64 for the emulator.
 
 **Routes.** The machine gives its LAN and Tailscale addresses over the encrypted session, from
 the existing address list. The app tries those, then Connect 300 ms later, and keeps the first
-that proves the pinned key. It looks for a better route on a network change, on a reconnection
+that proves the pinned key. The phone's own key signs only for that one. The core asks for the
+address list at each connection, on a short connection of its own. A phone that may only watch gets
+no list and keeps the address it paired with. The app looks for a better route on a network change, on a reconnection
 and on returning to the foreground, not in the middle of use, because a new route means a fresh
 `Hello`. Plain HTTP is acceptable: the session is encrypted and both ends are authenticated.
 Direct routes exist only if the server listens beyond 127.0.0.1.
@@ -87,6 +96,8 @@ Direct routes exist only if the server listens beyond 127.0.0.1.
   locked. An optional app lock asks for the fingerprint or PIN on opening.
 - The Connect token and the pinned machine keys are in a file encrypted with a second Keystore key.
 - Backup is disabled: a new phone is approved again.
+- Pairing again with a known machine asks first. It makes a new key and keeps the old one until the
+  machine has accepted the new one. The code is not spent by the question.
 - Forgetting a machine revokes the device there when it can be reached, then deletes the key.
   Otherwise the app says that the revocation remains to be done on the machine.
 
@@ -191,7 +202,8 @@ browser apply the same ones. Opening the thread on any device removes the notifi
   approve while locked, two devices answering together, commands of 300 and 301 characters, two requests
   at once, default nginx.
 - LAN over plain HTTP with a recorder in the middle: no readable text and no code. Tailscale
-  addresses with the local network permission refused: Android's page does not say if they are local.
+  addresses with the local network permission refused: the app takes them for not local, since a VPN
+  is not the local network, and Android's page does not say.
 - Update: older version, equal version, wrong hash, other signature, no network.
 - By hand on a real phone: battery over 24 hours, camera, StrongBox, one manufacturer known for
   aggressive battery saving.
@@ -218,5 +230,7 @@ The order over both documents is in CONNECT.md.
 - F-Droid: a reproducible build and a flavour without the update check. No Google library is used from
   the start, so nothing blocks it.
 
-Not verified: nothing here was built or measured, in particular the battery cost, the wake-up by
+Verified on the Android 16 and 17 emulators: a pairing signed by the Keystore, the question about the
+local network, connection, revocation, forgetting, and Android's certificate store with a good and a
+self-signed certificate. Not verified: a real phone, StrongBox, the battery cost, the wake-up by
 incoming packets in Doze and the binary bridge under load.

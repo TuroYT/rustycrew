@@ -18,6 +18,7 @@
         <activity
             android:name=".MachinesActivity"
             android:exported="true"
+            android:configChanges="density|keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -35,6 +36,7 @@
 
         <activity
             android:name=".MachineActivity"
+            android:configChanges="density|keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize"
             android:exported="false"
             android:parentActivityName=".MachinesActivity" />
     </application>

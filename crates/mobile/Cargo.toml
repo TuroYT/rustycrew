@@ -44,4 +44,6 @@ jni = { version = "0.22", default-features = false }
 
 [dev-dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc", "pkcs8"] }
+rustycrew-server.workspace = true
+tempfile.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
