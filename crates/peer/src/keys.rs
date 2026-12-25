@@ -6,7 +6,7 @@ use hkdf::Hkdf;
 use p256::ecdsa::{self, VerifyingKey, signature::Verifier};
 use sha2::Sha256;
 use snow::{params::DHChoice, resolvers::CryptoResolver};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{limits::MAX_ABOUT, noise::Wiping};
 
@@ -24,7 +24,28 @@ pub enum KeyError {
 
 /// 32 secret bytes that stay at one address, so that moving them leaves no copy behind and the
 /// wiping reaches the only one.
-type Secret = Box<Zeroizing<[u8; 32]>>;
+#[derive(Default)]
+struct Secret(Box<Zeroizing<[u8; 32]>>);
+
+impl Secret {
+    /// Wipes the copy that the caller gave.
+    fn from_bytes(mut bytes: [u8; 32]) -> Self {
+        let mut secret = Self::default();
+        secret.0.copy_from_slice(&bytes);
+        bytes.zeroize();
+        secret
+    }
+}
+
+impl Clone for Secret {
+    /// From one box to the other. The derived one would go through the stack and leave the
+    /// secret there.
+    fn clone(&self) -> Self {
+        let mut secret = Self::default();
+        secret.0.copy_from_slice(self.0.as_slice());
+        secret
+    }
+}
 
 /// A machine's X25519 private key.
 #[derive(Clone)]
@@ -33,24 +54,24 @@ pub struct MachineSecret(Secret);
 impl MachineSecret {
     pub fn generate() -> Result<Self, KeyError> {
         let mut bytes = Secret::default();
-        getrandom::fill(bytes.as_mut_slice()).map_err(|_| KeyError::Random)?;
+        getrandom::fill(bytes.0.as_mut_slice()).map_err(|_| KeyError::Random)?;
         Ok(Self(bytes))
     }
 
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(Box::new(Zeroizing::new(bytes)))
+        Self(Secret::from_bytes(bytes))
     }
 
     /// The secret itself, to write it to its file.
     pub fn expose(&self) -> &[u8; 32] {
-        &self.0
+        &self.0.0
     }
 
     pub fn public(&self) -> MachineKey {
         let mut dh = Wiping
             .resolve_dh(&DHChoice::Curve25519)
             .expect("the manifest turns this curve on");
-        dh.set(self.0.as_slice());
+        dh.set(self.expose());
         let mut key = [0; 32];
         key.copy_from_slice(dh.pubkey());
         MachineKey(key)
@@ -113,19 +134,19 @@ impl PairingKey {
         }
         let mut key = Secret::default();
         Hkdf::<Sha256>::new(Some(b"RustyCrew pairing 1"), code.as_ref())
-            .expand(b"psk", key.as_mut_slice())
+            .expand(b"psk", key.0.as_mut_slice())
             .map_err(|_| KeyError::Code)?;
         Ok(Self(key))
     }
 
     /// The key as the machine stored it with the code.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(Box::new(Zeroizing::new(bytes)))
+        Self(Secret::from_bytes(bytes))
     }
 
     /// The secret itself, to store it until the code ends.
     pub fn expose(&self) -> &[u8; 32] {
-        &self.0
+        &self.0.0
     }
 }
 
