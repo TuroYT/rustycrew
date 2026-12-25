@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "app.rustycrew.core"
+cdylib_name = "rustycrew_mobile"
+android = true
+generate_immutable_records = true

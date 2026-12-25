@@ -1,0 +1,47 @@
+[package]
+name = "rustycrew-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "The core of the RustyCrew app: machines, keys held by the phone, connections"
+
+[lints]
+workspace = true
+
+[lib]
+name = "rustycrew_mobile"
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Writes the Kotlin side. The Gradle build turns it on, the app never contains it.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+rustycrew-peer.workspace = true
+rustycrew-proto.workspace = true
+futures-util.workspace = true
+getrandom = "0.4"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-tungstenite = "0.29"
+uniffi = "0.33"
+url = "2.5"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22", default-features = false }
+
+[dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc", "pkcs8"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
