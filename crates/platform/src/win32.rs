@@ -134,6 +134,13 @@ impl Job {
     }
 }
 
+impl Drop for Job {
+    /// Closing it would end its processes as well, but as if they had succeeded.
+    fn drop(&mut self) {
+        let _ = self.terminate();
+    }
+}
+
 /// Lets a process created with `CREATE_SUSPENDED` begin.
 pub fn resume(process: BorrowedHandle<'_>) -> io::Result<()> {
     // SAFETY: the handle is open.

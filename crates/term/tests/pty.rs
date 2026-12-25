@@ -1,4 +1,8 @@
 //! Real shells on real ptys. Every test uses `/bin/sh` and a temp directory.
+//!
+//! Only on Unix: they rest on its signals and on a pty that passes every byte on. What they
+//! promise is checked for Windows in `conpty.rs`.
+#![cfg(unix)]
 
 use std::{
     collections::BTreeMap,

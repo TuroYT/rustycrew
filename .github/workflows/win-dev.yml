@@ -26,4 +26,4 @@ jobs:
           git config --global user.name CI
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
-      - run: cargo test --no-fail-fast -p rustycrew-platform
+      - run: cargo test --no-fail-fast -p rustycrew-platform -p rustycrew-term

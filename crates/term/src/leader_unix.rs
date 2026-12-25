@@ -19,7 +19,7 @@ use nix::{
     sys::signal::{Signal, kill, killpg},
     unistd::Pid,
 };
-use portable_pty::Child;
+use portable_pty::{Child, MasterPty};
 
 /// The shell. It leads its session, so its pid is also its session and group id.
 pub(crate) struct Leader {
@@ -30,13 +30,17 @@ pub(crate) struct Leader {
 }
 
 impl Leader {
-    pub(crate) fn new(pid: Pid, child: Box<dyn Child + Send + Sync>) -> Self {
-        Self {
-            pid,
+    pub(crate) fn new(child: Box<dyn Child + Send + Sync>) -> io::Result<Self> {
+        let pid = child
+            .process_id()
+            .and_then(|pid| i32::try_from(pid).ok())
+            .ok_or_else(|| io::Error::other("it has no process id"))?;
+        Ok(Self {
+            pid: Pid::from_raw(pid),
             child: Mutex::new(child),
             #[cfg(not(target_os = "linux"))]
             reaped: false.into(),
-        }
+        })
     }
 
     /// Blocks until the shell exits and returns its code, or 128 plus the signal that
@@ -81,7 +85,16 @@ impl Leader {
         code
     }
 
-    pub(crate) fn signal_session(&self, signal: Signal) {
+    /// Asks the shell and its jobs to leave.
+    pub(crate) fn hang_up(&self) {
+        self.signal_session(Signal::SIGHUP);
+    }
+
+    pub(crate) fn kill(&self) {
+        self.signal_session(Signal::SIGKILL);
+    }
+
+    fn signal_session(&self, signal: Signal) {
         #[cfg(not(target_os = "linux"))]
         if self.reaped.load(std::sync::atomic::Ordering::Acquire) {
             return;
@@ -94,9 +107,14 @@ impl Leader {
         }
     }
 
-    /// Whether `group` is the shell's own process group: the shell is in front.
-    pub(crate) fn leads(&self, group: i32) -> bool {
-        self.pid.as_raw() == group
+    /// `Some(name)` for a program the shell started and waits for, `Some("")` when its name
+    /// cannot be read, `None` when the shell is in front.
+    pub(crate) fn foreground(&self, terminal: &dyn MasterPty) -> Option<String> {
+        let group = terminal.process_group_leader()?;
+        if group <= 0 || self.pid.as_raw() == group {
+            return None;
+        }
+        Some(name_of(group).unwrap_or_default())
     }
 
     /// Whether anything in the shell's session still runs. A zombie does not count.
@@ -195,14 +213,14 @@ fn descendants(root: i32, table: &str) -> Vec<i32> {
 
 /// The name of a process, as the system keeps it: at most 15 bytes of its program's name.
 #[cfg(target_os = "linux")]
-pub(crate) fn name_of(pid: i32) -> Option<String> {
+fn name_of(pid: i32) -> Option<String> {
     let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn name_of(pid: i32) -> Option<String> {
+fn name_of(pid: i32) -> Option<String> {
     let command = ps(&["-o", "comm=", "-p", &pid.to_string()])?;
     let name = std::path::Path::new(command.trim()).file_name()?;
     Some(name.to_string_lossy().into_owned())
@@ -236,8 +254,8 @@ mod tests {
                 .args(["-c", script])
                 .spawn()
                 .unwrap();
-            let pid = Pid::from_raw(i32::try_from(child.id()).unwrap());
-            let leader = Leader::new(pid, Box::new(child));
+            let leader = Leader::new(Box::new(child)).unwrap();
+            let pid = leader.pid;
             assert_eq!(leader.wait_exit().unwrap(), code, "{script}");
             assert!(exists(pid), "{script}: the zombie holds the pid");
             assert!(!leader.session_alive());

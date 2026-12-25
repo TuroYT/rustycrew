@@ -4,12 +4,10 @@
 //! ever produced, so a client can attach late, or again, without losing or repeating any.
 
 #[cfg(windows)]
-compile_error!(
-    "RustyCrew runs on Linux and macOS only: terminals are stopped through Unix sessions. \
-     On Windows, build and run it inside WSL 2"
-);
-
-mod procs;
+mod handshake;
+#[cfg_attr(unix, path = "leader_unix.rs")]
+#[cfg_attr(windows, path = "leader_windows.rs")]
+mod leader;
 mod ring;
 mod session;
 
@@ -33,7 +31,7 @@ pub enum TermError {
 #[derive(Clone, Debug)]
 pub struct TermSpec {
     pub cwd: PathBuf,
-    /// Empty uses `$SHELL`, then `/bin/sh`.
+    /// A name or a path. Empty uses that of the system: see [`rustycrew_platform::shell`].
     pub shell: String,
     pub env: BTreeMap<String, String>,
     pub cols: u16,
