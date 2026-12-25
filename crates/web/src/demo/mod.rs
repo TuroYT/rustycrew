@@ -439,6 +439,10 @@ impl Demo {
                 *self.connect.borrow_mut() = data::connect_answer(call.accept);
                 ok(&*self.connect.borrow())
             }
+            Call::ConnectBrowsers(call) => {
+                self.connect.borrow_mut().browsers = call.rule;
+                ok(&*self.connect.borrow())
+            }
             Call::ConnectUnlink(_) => ok(self.connect.take().link.map(|link| ConnectUnlinked {
                 url: link.url,
                 told: true,

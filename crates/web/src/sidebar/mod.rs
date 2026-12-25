@@ -9,6 +9,7 @@ mod footer;
 pub mod icon;
 mod jumps;
 mod list;
+pub mod machine;
 mod motion;
 pub mod project_actions;
 mod rename;
@@ -82,9 +83,10 @@ pub fn Sidebar() -> impl IntoView {
     view! {
         <div class="sidebar" class:selecting=move || app.sidebar.selected.with(|s| !s.is_empty())>
             <header class="sidebar-top">
-                {match crate::phone::get() {
-                    Some(phone) => view! { <crate::phone::Switcher phone/> }.into_any(),
-                    None => view! {
+                {match (crate::phone::get(), crate::remote::get()) {
+                    (Some(phone), _) => view! { <crate::phone::Switcher phone/> }.into_any(),
+                    (None, Some(remote)) => view! { <crate::remote::Switcher remote/> }.into_any(),
+                    (None, None) => view! {
                         <a class="brand" href=move || app.router.href(Route::New { project: None })>
                             <img src="/icon.svg" alt="" width="16" height="16"/>
                             <span>{PRODUCT}</span>

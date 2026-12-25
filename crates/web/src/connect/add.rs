@@ -1,8 +1,9 @@
 //! Adding a machine: the page that `rustycrew connect link` leads to.
 
 use super::api;
+use super::approve::approve_here;
 use super::field::{Field, Purpose};
-use super::page::{Page, PageLink};
+use super::page::{Page, PageLink, forget_code};
 use super::use_connect;
 use crate::app::use_app;
 use crate::net::http::device_name;
@@ -16,11 +17,35 @@ use rustycrew_proto::PRODUCT;
 /// How often the answer of the machine is asked for, in milliseconds.
 const POLL: u32 = 1000;
 
-/// The code of a link, `/add#7K2M-9QXD`.
-fn code_of_link(hash: &str) -> Option<String> {
-    let code = hash.strip_prefix('#')?;
-    let count = code.chars().filter(char::is_ascii_alphanumeric).count();
-    (count == LINK_CODE_CHARS).then(|| code.to_owned())
+/// Characters of the code that approves this browser on the machine.
+const PAIRING_CODE_CHARS: usize = 12;
+
+/// What a link such as `/add#7K2M-9QXD-4T8P-Z0AC-6WNE` holds. Only the machine knows the second
+/// code, and it must not reach the Connect server, which could approve itself with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Codes {
+    link: String,
+    /// Not there when the machine lets no browser in.
+    pairing: Option<String>,
+}
+
+fn codes_of_link(hash: &str) -> Option<Codes> {
+    let codes = hash.strip_prefix('#')?;
+    if !codes.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let codes: String = codes.chars().filter(|c| *c != '-').collect();
+    let (link, pairing) = codes.split_at_checked(LINK_CODE_CHARS)?;
+    let pairing = match pairing.len() {
+        0 => None,
+        PAIRING_CODE_CHARS => Some(pairing.to_owned()),
+        _ => return None,
+    };
+    let (start, end) = link.split_at(LINK_CODE_CHARS / 2);
+    Some(Codes {
+        link: format!("{start}-{end}"),
+        pairing,
+    })
 }
 
 #[derive(Clone, PartialEq)]
@@ -30,6 +55,10 @@ enum View {
     Offer {
         code: String,
         offer: LinkOffer,
+    },
+    /// It was added, and approves this browser.
+    Approving {
+        name: String,
     },
 }
 
@@ -65,8 +94,10 @@ pub fn Add() -> impl IntoView {
             let _ = busy.try_set(false);
         });
     };
-    if let Some(code) = code_of_link(&location().hash().unwrap_or_default()) {
-        typed.set(code);
+    let pairing = StoredValue::new(None::<String>);
+    if let Some(codes) = codes_of_link(&location().hash().unwrap_or_default()) {
+        pairing.set_value(codes.pairing);
+        typed.set(codes.link);
         find();
     }
 
@@ -91,10 +122,24 @@ pub fn Add() -> impl IntoView {
                     }
                 };
                 match &offer.step {
-                    LinkStep::Linked => {
+                    LinkStep::Linked { machine } => {
+                        let name = offer.name.clone();
+                        let approved = match pairing.try_get_value().flatten() {
+                            Some(code) => {
+                                let name = name.clone();
+                                let _ = view.try_set(View::Approving { name });
+                                approve_here(machine, &code).await
+                            }
+                            None => false,
+                        };
                         // Not when the page was left meanwhile.
                         if view.try_get_untracked().is_some() {
-                            app.ui.toasts.info(format!("{} was added", offer.name));
+                            app.ui.toasts.info(if approved {
+                                format!("{name} was added, and this browser is approved on it")
+                            } else {
+                                format!("{name} was added")
+                            });
+                            forget_code(Page::Add);
                             connect.go(Page::Machines);
                         }
                         return;
@@ -121,6 +166,8 @@ pub fn Add() -> impl IntoView {
     };
     let again = move |_| {
         typed.set(String::new());
+        pairing.set_value(None);
+        forget_code(Page::Add);
         problem.set(None);
         view.set(View::Typing);
     };
@@ -148,8 +195,15 @@ pub fn Add() -> impl IntoView {
                         </div>
                     </form>
                 }.into_any(),
+                View::Approving { name } => view! {
+                    <h1 dir="auto">{format!("{name} was added")}</h1>
+                    <p class="connect-wait" role="status">
+                        <Spinner/>
+                        <span>"Approving this browser on "<bdi>{name}</bdi></span>
+                    </p>
+                }.into_any(),
                 View::Offer { offer, .. } => view! {
-                    <Offer offer problem busy ask/>
+                    <Offer offer approves=pairing.with_value(Option::is_some) problem busy ask/>
                     <Show when=move || !busy.get()>
                         <p class="note">
                             <button type="button" class="connect-link" on:click=again>"Type another code"</button>
@@ -164,6 +218,8 @@ pub fn Add() -> impl IntoView {
 #[component]
 fn Offer(
     offer: LinkOffer,
+    /// The machine lets this browser in as well.
+    approves: bool,
     problem: RwSignal<Option<String>>,
     busy: RwSignal<bool>,
     ask: impl Fn() + Copy + Send + Sync + 'static,
@@ -202,8 +258,11 @@ fn Offer(
                     </div>
                 </Show>
             }.into_any(),
-            LinkStep::Waiting | LinkStep::Linked => view! {
-                <p>"Continue only if you have just asked for this code yourself."</p>
+            LinkStep::Waiting | LinkStep::Linked { .. } => view! {
+                <p>
+                    "Continue only if you have just asked for this code yourself."
+                    {approves.then_some(" The machine then also lets this browser in.")}
+                </p>
                 <div class="standalone-actions">
                     <Button kind=Kind::Primary size=Size::Sm busy on:click=move |_| ask()>"Add machine"</Button>
                     <PageLink to=Page::Machines class="connect-link">"Cancel"</PageLink>
@@ -218,11 +277,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn links_hold_a_whole_code_or_none() {
-        assert_eq!(code_of_link("#7K2M-9QXD").as_deref(), Some("7K2M-9QXD"));
-        assert_eq!(code_of_link("#7k2m9qxd").as_deref(), Some("7k2m9qxd"));
-        for none in ["", "#", "7K2M-9QXD", "#7K2M-9QX", "#7K2M-9QXD0", "#é"] {
-            assert_eq!(code_of_link(none), None, "{none}");
+    fn links_hold_whole_codes_or_none() {
+        let read = |hash| {
+            let codes = codes_of_link(hash)?;
+            Some((codes.link, codes.pairing))
+        };
+        let link = || "7K2M-9QXD".to_owned();
+        assert_eq!(read("#7K2M-9QXD"), Some((link(), None)));
+        assert_eq!(read("#7K2M9QXD"), Some((link(), None)));
+        assert_eq!(
+            read("#7K2M-9QXD-4T8P-Z0AC-6WNE"),
+            Some((link(), Some("4T8PZ0AC6WNE".into())))
+        );
+        for none in [
+            "",
+            "#",
+            "7K2M-9QXD",
+            "#7K2M-9QX",
+            "#7K2M-9QXD0",
+            "#7K2M-9QXD-4T8P-Z0AC-6WN",
+            "#7K2M-9QXD-4T8P-Z0AC-6WNE0",
+            "#7K2M-9QX\u{e9}",
+        ] {
+            assert_eq!(read(none), None, "{none}");
         }
     }
 }

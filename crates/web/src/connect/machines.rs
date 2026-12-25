@@ -1,152 +1,26 @@
 //! The machines of the account.
 
+use super::list::{Follow, Named};
 use super::page::{Page, PageLink};
-use super::{Connect, api, use_connect};
+use super::{api, use_connect};
 use crate::app::use_app;
 use crate::clock::{AgoLong, Timestamp};
 use crate::settings::controls::Block;
-use crate::ui::{Button, Choice, Glyph, Icon, Kind, Question, Size, Skeleton, copy};
+use crate::ui::{
+    Button, Choice, Glyph, Icon, Kind, Question, Size, Skeleton, button_classes, copy,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_connect_api::link::MachineList;
-use rustycrew_connect_api::{Machine, Me, Millis};
-use std::collections::HashMap;
-use std::time::Duration;
-use web_sys::AbortController;
-
-/// How long to wait before a list that could not be read is asked for again.
-const RETRY: Duration = Duration::from_secs(5);
-
-/// A machine as it is called here: the second one with the same name is "desk (2)".
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Named {
-    machine: Machine,
-    title: String,
-    /// Another one has the same name, so the row says when each was added.
-    shared: bool,
-}
-
-/// Numbers the machines that call themselves the same, the oldest first.
-fn named(mut machines: Vec<Machine>) -> Vec<Named> {
-    machines.sort_by(|a, b| {
-        let key = |m: &Machine| (m.name.to_lowercase(), m.added_at, m.id.clone());
-        key(a).cmp(&key(b))
-    });
-    let mut count: HashMap<String, usize> = HashMap::new();
-    for machine in &machines {
-        *count.entry(machine.name.to_lowercase()).or_default() += 1;
-    }
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    machines
-        .into_iter()
-        .map(|machine| {
-            let name = machine.name.to_lowercase();
-            let number = seen.entry(name.clone()).or_default();
-            *number += 1;
-            let title = match *number {
-                1 => machine.name.clone(),
-                number => format!("{} ({number})", machine.name),
-            };
-            Named {
-                title,
-                shared: count.get(&name).is_some_and(|count| *count > 1),
-                machine,
-            }
-        })
-        .collect()
-}
-
-/// Keeps the list as the server has it: each answer is followed by the next question, which the
-/// server answers when something changed. It rests while the page is hidden.
-#[derive(Clone, Copy)]
-struct Follow {
-    connect: Connect,
-    machines: RwSignal<Option<Vec<Named>>>,
-    problem: RwSignal<Option<String>>,
-    tag: StoredValue<String>,
-    /// Ends the question that is open.
-    cancel: StoredValue<Option<AbortController>, LocalStorage>,
-}
-
-impl Follow {
-    fn new(machines: RwSignal<Option<Vec<Named>>>, problem: RwSignal<Option<String>>) -> Self {
-        Self {
-            connect: use_connect(),
-            machines,
-            problem,
-            tag: StoredValue::new(String::new()),
-            cancel: StoredValue::new_local(None),
-        }
-    }
-
-    fn stop(self) {
-        let open = self.cancel.try_update_value(Option::take);
-        if let Some(open) = open.flatten() {
-            open.abort();
-        }
-    }
-
-    /// Asks at once, in place of a question that is still open.
-    fn start(self) {
-        self.stop();
-        let Ok(controller) = AbortController::new() else {
-            return;
-        };
-        let signal = controller.signal();
-        self.cancel.set_value(Some(controller));
-        spawn_local(async move {
-            while !signal.aborted() {
-                let Some(known) = self.tag.try_get_value() else {
-                    return;
-                };
-                let answer = api::machines(&known, &signal).await;
-                if signal.aborted() {
-                    return;
-                }
-                match answer {
-                    Ok(list) => self.show(list),
-                    Err(failed) => {
-                        let text = self.connect.explain(failed);
-                        let _ = self.problem.try_set(Some(text));
-                        gloo_timers::future::sleep(RETRY).await;
-                    }
-                }
-                if document().hidden() {
-                    return;
-                }
-            }
-        });
-    }
-
-    fn show(self, list: MachineList) {
-        self.tag.set_value(list.tag);
-        let list = Some(named(list.machines));
-        if self.machines.with_untracked(|now| *now != list) {
-            self.machines.set(list);
-        }
-        if self.problem.with_untracked(Option::is_some) {
-            self.problem.set(None);
-        }
-    }
-}
+use rustycrew_connect_api::{Me, Millis};
 
 #[component]
 pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
     let app = use_app();
     let connect = use_connect();
-    let machines = RwSignal::new(None::<Vec<Named>>);
-    let problem = RwSignal::new(None::<String>);
-    let follow = Follow::new(machines, problem);
-    follow.start();
-    let visible = window_event_listener(leptos::ev::visibilitychange, move |_| {
-        if !document().hidden() {
-            follow.start();
-        }
-    });
-    on_cleanup(move || {
-        visible.remove();
-        follow.stop();
-    });
+    let follow = Follow::begin(Callback::new(move |()| connect.load()));
+    let Follow {
+        machines, problem, ..
+    } = follow;
 
     let remove = move |id: String, title: String| {
         app.ui.ask(
@@ -171,7 +45,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
         {move || problem.get().map(|text| view! {
             <p class="connect-problem" role="alert">
                 <span>{text}</span>
-                <Button size=Size::Xs on:click=move |_| follow.start()>"Try again"</Button>
+                <Button size=Size::Xs on:click=move |_| follow.ask()>"Try again"</Button>
             </p>
         })}
         {move || match is_empty.get() {
@@ -249,6 +123,13 @@ fn MachineRow(
                 <p class="device-name" dir="auto">{title}</p>
                 <p class="note">{state}</p>
             </div>
+            <div class="connect-machine-actions">
+            <a
+                class=button_classes(Kind::Outline, Size::Xs) href=crate::remote::path_of(&id)
+                aria-label=move || format!("Open {}", title.get())
+            >
+                "Open"
+            </a>
             <Button
                 kind=Kind::DestructiveOutline size=Size::Xs
                 attr:aria-label=move || format!("Remove {}", title.get())
@@ -256,6 +137,7 @@ fn MachineRow(
             >
                 "Remove"
             </Button>
+            </div>
         </div>
     }
 }
@@ -342,51 +224,5 @@ fn Restored(me: Signal<Option<Me>>) -> impl IntoView {
                 </section>
             }
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn machine(id: &str, name: &str, added_at: Millis) -> Machine {
-        Machine {
-            id: id.into(),
-            name: name.into(),
-            version: "0.1.0".into(),
-            online: false,
-            added_at,
-            last_seen_at: None,
-        }
-    }
-
-    #[test]
-    fn machines_with_one_name_are_numbered_by_age() {
-        let list = named(vec![
-            machine("c", "desk", 30),
-            machine("b", "Desk", 20),
-            machine("a", "attic", 40),
-            machine("d", "desk", 10),
-        ]);
-        let shown: Vec<_> = list
-            .iter()
-            .map(|named| {
-                (
-                    named.machine.id.as_str(),
-                    named.title.as_str(),
-                    named.shared,
-                )
-            })
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                ("a", "attic", false),
-                ("d", "desk", true),
-                ("b", "Desk (2)", true),
-                ("c", "desk (3)", true),
-            ]
-        );
-        assert!(named(Vec::new()).is_empty());
     }
 }

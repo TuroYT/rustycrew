@@ -10,6 +10,7 @@ mod direct;
 pub mod http;
 pub mod link;
 mod pictures;
+pub mod request;
 mod shelf;
 
 pub use direct::Direct;
@@ -60,6 +61,8 @@ pub enum Connection {
     Unpaired,
     /// The page and the server cannot talk until this one is updated.
     Incompatible(Side),
+    /// The machine takes no browsers through Connect now.
+    Barred,
 }
 
 type Reply = Result<serde_json::Value, RpcError>;
@@ -184,7 +187,8 @@ impl Net {
         then: impl FnOnce(Result<R::Output, RpcError>) + 'static,
     ) {
         if R::FULL_ACCESS && self.access.get_value() == Access::ReadOnly {
-            let message = "This device is read-only. Pair it again with full access to do that.";
+            let more = crate::remote::more_access();
+            let message = format!("This device is read-only. {more}");
             return then(Err(RpcError::new(ErrorCode::Forbidden, message)));
         }
         self.send(
@@ -278,6 +282,7 @@ pub fn start(app: App, woken: mpsc::UnboundedReceiver<()>) {
 enum End {
     Unpaired,
     Incompatible(Side),
+    Barred,
     /// Could not connect, or lost it after `lived` milliseconds.
     Lost {
         lived: i64,
@@ -296,6 +301,10 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
         match connect(app, &mut woken).await {
             End::Incompatible(old) => {
                 net.hang_up(Connection::Incompatible(old));
+                woken.next().await;
+            }
+            End::Barred => {
+                net.hang_up(Connection::Barred);
                 woken.next().await;
             }
             End::Unpaired => {
@@ -342,6 +351,7 @@ async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
         Ok(channel) => channel,
         Err(Refusal::Unpaired) => return End::Unpaired,
         Err(Refusal::Incompatible(old)) => return End::Incompatible(old),
+        Err(Refusal::Barred) => return End::Barred,
         Err(Refusal::Unreachable) => return End::Lost { lived: 0 },
         Err(Refusal::Later { wait_ms, problem }) => return End::Later { wait_ms, problem },
     };
@@ -366,9 +376,11 @@ pub fn greet(app: App, hello: Hello) {
         .shell
         .server
         .with_untracked(|server| server.as_ref().map(|s| s.version.clone()));
-    // The page of the app comes with the app, so loading it again changes nothing.
+    // The page of the app comes with the app, and the one of Connect with Connect: loading it
+    // again changes nothing.
+    let from_machine = crate::phone::get().is_none() && crate::remote::get().is_none();
     let is_outdated = previous.is_some_and(|version| version != hello.server_version);
-    if is_outdated && crate::phone::get().is_none() {
+    if is_outdated && from_machine {
         app.ui.toasts.updated(&hello.server_version);
     }
     app.net.access.set_value(hello.access);

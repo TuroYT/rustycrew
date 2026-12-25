@@ -26,6 +26,13 @@ cargo clippy -p rustycrew-web --all-targets -- -D warnings
 Tests run on the host, so logic worth testing goes in plain functions that touch neither
 `web_sys` nor `js_sys`. Those panic outside a browser.
 
+`crates/cli/tests/e2e/browser.rs` drives a real Chrome through a Connect server. It uses `dist/` as it is,
+so build the client first:
+
+```sh
+RUSTYCREW_BROWSER_TESTS=1 cargo test -p rustycrew --test e2e browser -- --test-threads=1
+```
+
 ## Modules
 
 | Path | What is in it |
@@ -50,6 +57,7 @@ Tests run on the host, so logic worth testing goes in plain functions that touch
 | `clock.rs` | `Ago`, `Timestamp`, `Elapsed`, durations and dates |
 | `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, lost connection, pairing |
 | `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
+| `remote/` | A machine opened through Connect: `line` (the encrypted session on a WebSocket), `link` (calls, files and pairing over it), `vault` (the keys of this browser, in IndexedDB), `switcher` |
 | `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
 | `demo/` | The made-up server |
 
@@ -127,6 +135,11 @@ spawn_local(async move {
 Everything goes through a `Link` (`net/link.rs`): `Direct` is the machine that serves the page.
 Never write an address of the server in a view, since other links have none:
 
+- `remote::link::Peer` carries everything in one encrypted session, `phone::link` hands it to the app.
+- The page is then at `/m/{id}/…`. Write links with `app.router.href(route)`, never by hand, and
+  `app.link_to(route)` for one to copy.
+- `prefs::storage` keeps what it is given apart for each machine. Only the preferences and the end of
+  the welcome are common.
 - `app.net.picture(&id)` is the `src` of an attached picture, a signal that is `None` while it loads.
 - `net::content::save(app, file, busy)` downloads any other file. No file of a machine opens as a page.
 - `app.net.link().upload(name, &file, sent)` returns an `Attachment` for `MessageInput`.

@@ -46,7 +46,10 @@ fn since(thread: &Thread) -> Millis {
 fn lost(app: App) -> Memo<Option<&'static str>> {
     Memo::new(move |_| {
         app.net.status.with(|status| match status {
-            Connection::Live | Connection::Unpaired | Connection::Incompatible(_) => None,
+            Connection::Live
+            | Connection::Unpaired
+            | Connection::Incompatible(_)
+            | Connection::Barred => None,
             Connection::Connecting => Some("Connecting"),
             Connection::Offline => Some("Offline"),
             Connection::Retrying | Connection::Waiting { .. } => Some("Reconnecting"),

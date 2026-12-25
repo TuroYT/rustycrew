@@ -1,8 +1,8 @@
 # RustyCrew Connect
 
-Status: steps C1 to C4 are written. A machine is linked with a code, stays online through Connect,
-and the relay carries its clients. The pages of Connect list the machines and cannot open them yet:
-that is step C5, and the parts below that need it say so.
+Status: steps C1 to C6 are written. A machine is linked with a code, stays online through Connect,
+and opens in a browser from its list. The app reaches machines through Connect with step A2 of
+[ANDROID.md](ANDROID.md).
 
 Connect is an optional server that you host yourself. It lets a phone or another
 computer reach your machines from anywhere. It is one container, one domain name and one
@@ -44,17 +44,18 @@ A wrong code on `/join` counts against the address like a wrong setup code.
    Sharing & access. It prints a link, its QR code and a code of 8 characters. The request ends
    after 15 minutes. If no server runs, the command offers to install the background service.
 2. Open the link and sign in. The page names the machine, its system and its address, and
-   says "Continue only if you have just asked for this code yourself." Press **Add machine**.
+   says "Continue only if you have just asked for this code yourself. The machine then also lets this
+   browser in." Press **Add machine**.
 3. The terminal always asks, and stores nothing before `y`:
    "Link this machine to account *name*, asked by Firefox on Linux (*address*)? [y/N]"
 4. The machine is online. Without the background service, a restart of the computer leaves the
    machine offline, so the command says how to install it. It cannot do it by itself: a server
    already runs on the data folder.
 
-Linking gives no access: the browser that asked still needs the approval of the machine. Step C5
-adds 12 characters to the link, which never reach Connect. They pair the browser that opened it, and
-the question then says that this browser gets full access. Someone who types only the 8 characters
-still gets none.
+The link also holds 12 characters after the code. The page keeps them from Connect and pairs this
+browser with them once the machine is linked, and the question in the terminal says that the browser
+gets full access. Someone who types only the 8 characters gets the machine in the list and no access.
+Neither does a browser that the machine's rule stops, see below.
 
 A second machine with the same name is shown as "desk (2), added today". A machine that has
 just been added never opens by itself.
@@ -63,10 +64,12 @@ just been added never opens by itself.
 
 1. Open the address, sign in and see the machines: name, version, online or "last seen 2 h ago".
 2. On a device that this machine does not know yet, the machine opens the existing pairing
-   screen: "This browser is not approved on desk. Run `rustycrew pair` on it, or open
-   Settings > Sharing & access on a device that has access, and type the code here."
-   The code carries the access: full, or watch only.
-3. The whole app opens at `/m/{machine}/…`.
+   screen: "This browser is not approved on desk", with a field for the code of `rustycrew pair` or of
+   Settings > Sharing & access. The code carries the access: full, or watch only.
+   `rustycrew pair --address https://connect.example.com` prints a link that holds it,
+   `/m/{machine}/#pair=CODE`. It is the default when the machine listens on its own only.
+3. The whole app opens at `/m/{machine}/…`. The name of the machine, above the sidebar, is a menu of
+   the others. Choosing one loads the page again, so nothing of one machine is left for the next.
 
 The approval stays until it is revoked or unused for 30 days, as for any device today. The
 browser may also lose its key when site data is erased, so the client asks for persistent
@@ -77,9 +80,12 @@ matters to someone who is about to travel.
 
 | State | Screen |
 |---|---|
-| Machine asleep or off | "desk is offline, last seen 14:02." It opens by itself when it returns |
+| Machine asleep or off | "desk is offline", "Last seen 14:02". In an open conversation, a banner. It goes on by itself when the machine returns |
 | Connect restarting | The existing countdown banner. Threads keep running on the machine |
 | Device revoked | "This browser is no longer approved on desk", then the pairing screen |
+| Browsers are blocked by the machine | "desk is closed to browsers through Connect" |
+| Signed out of Connect | The sign-in page, then the same address |
+| Machine removed, or of another account | "That machine is not in your list" |
 | Versions too far apart | "Update RustyCrew on desk" or "Update your Connect server", with the command |
 
 Other commands: `rustycrew connect status` and `rustycrew connect unlink`. Both work
@@ -288,8 +294,9 @@ One client serves machines of several ages, so versions are a range (`proto/src/
 - A machine belongs to one account. Another account's machine answers the same 404 as one
   that does not exist.
 
-Several machines: step C5 opens one at a time, with a switcher in the sidebar header. One
-merged sidebar comes later, see the end.
+Several machines: one opens at a time, with a switcher in the sidebar header. One merged sidebar
+comes later, see the end. Drafts, open panels and the rest that the page remembers are stored under
+the public key of the machine; only the look and the shortcuts are common to all.
 
 ## Identity and keys
 
@@ -319,7 +326,8 @@ revocation work as today.
 code (60 bits) that `rustycrew pair` already makes. The machine tries its unexpired codes.
 The machine's answer carries its public key and proves that it holds the private one, so nobody can
 pair under the key of another machine. The device then gives its own public key, signs the
-handshake hash, and pins the machine's key once it is accepted. If the client already has an
+handshake hash, and pins the machine's key once it is accepted. A browser stores its key before it
+sends the proof, so that a page closed at that moment leaves no approval without a key. If the client already has an
 approval for that key, it asks before replacing it. Connect never sees the code, and finding it within its 15 minutes
 takes about 10^15 guesses per second. When a machine is added, the code is in the link, after `#`:
 8 characters that name the request to Connect and 12 that the page keeps.
@@ -362,15 +370,18 @@ app needs the same code, where the protection is real.
 as compromised.** Revoking the browser is not enough: the page may have approved another
 device, or changed anything through a terminal.
 
-What will reduce the risk is a setting of each machine (step C5), "Browsers through Connect": Full
-(default), Watch only, or Off. The machine enforces it.
+What reduces the risk is a setting of each machine, "Browsers through Connect": Full access
+(default), Watch only, or Blocked. It is in Sharing & access, and `rustycrew connect browsers
+[full|watch|off]` does the same, also while the server is stopped. The machine enforces it.
 
-- A browser approved with full access is held to that level at once, and its sockets close.
-- With Watch only or Off, a code can still pair the app. The machine cannot verify that a new
-  device really is the app, so a code typed into a changed page would defeat the rule. The
-  pairing QR is then plain text that only the app's scanner understands, and the command says
-  "Scan this with the app. Never type it into a web page."
-- With Off, codes kept away from web pages and only the app in use, a compromised Connect
+- A browser approved with full access is held to that level at once: its circuits close, and those that
+  come back get what the rule leaves. With Full access again, it has what it was approved for.
+- A browser says that it is one when it pairs, by a second line `browser` after its name, and the
+  machine remembers it (`ClientKind::ConnectBrowser`). Only an honest page says so. The machine
+  cannot verify that a new device really is the app, so a code typed into a changed page would defeat
+  the rule. With Watch only or Blocked, `rustycrew pair` therefore says to type the code in the app or
+  on the machine's own page, never on a page of Connect.
+- With Blocked, codes kept away from web pages and only the app in use, a compromised Connect
   cannot run a command.
 
 This setting and the Connect address are not in `Settings`. They have their own table and
@@ -396,7 +407,7 @@ Connect, `/data/connect.sqlite`, one writer thread:
 - `accounts(id, name, password_hash, role, disabled_at, created_at)`
 - `sessions(id, token_hash, account_id, name, created_at, last_seen_at)`
 - `browsers(token_hash, account_id, last_used_at)`: those that signed in before, for 180 days
-- `invitations(id, hash, account_id, created_by, created_at, expires_at)`, with step C6: a new member, or a reset when an
+- `invitations(id, hash, account_id, created_by, created_at, expires_at)`: a new member, or a reset when an
   account is given
 - `machines(id, account_id, name, public_key, token_hash, version, added_at, last_seen_at)`
 - `settings(key, value)`: machines per account, which the owner changes in the settings page,
@@ -409,7 +420,8 @@ optional: a device has one or the other. `approved_by` stays when that device is
 `rustycrew devices revoke` can name what it had approved. `pairings` gains `psk`, deleted with the row.
 `machine.key` in the data folder is the private key. A damaged one stops the server and is never
 replaced, since every phone would take the machine for another. The `connect` table holds the address and
-the name of the account, and will hold the rule for browsers with step C5. The token is in a file of
+the name of the account and the id that Connect gave the machine. The rule for browsers is in
+`connect_rule`, apart, so that it outlives the link. The token is in a file of
 its own, `connect.token`, that only the user can read. Unlinking deletes both.
 
 ## Deployment
@@ -482,8 +494,11 @@ one domain.
   Recorded frames of the two previous releases.
 - Revocation during a blocked write, a running call and a handshake.
 - Real Caddy, Traefik and nginx in containers: one idle hour, one upload, one reload.
-- Browser: sign in, pair, thread, terminal, attachment, diff, machine offline and back, two
-  accounts in one browser, an HTML file sent as an attachment.
+- Browser (`crates/cli/tests/e2e/browser.rs`), with both programs and a headless Chrome: link and
+  approve, open, thread, a large picture both ways, diff, terminal, machine offline and back,
+  revocation, wrong and right codes, the rule for browsers, the switcher, sign out and forget. The
+  tests need `trunk build` first, and pass over themselves without it or without Chrome, unless
+  `RUSTYCREW_BROWSER_TESTS` is set. `RUSTYCREW_BROWSER_PICTURES=DIR` keeps pictures.
 
 ## Steps
 

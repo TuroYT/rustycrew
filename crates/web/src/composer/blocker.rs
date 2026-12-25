@@ -137,9 +137,10 @@ impl Blocker {
     /// More about it, or what to do.
     pub fn about(&self) -> Option<String> {
         Some(match self {
-            Self::ReadOnly => {
-                "It can follow threads, not write in them. Pair it again with full access.".into()
-            }
+            Self::ReadOnly => format!(
+                "It can follow threads, not write in them. {}",
+                crate::remote::more_access()
+            ),
             Self::Archived => "Restore it to write in it.".into(),
             Self::NoProject => "Add the folder where the agent will work.".into(),
             Self::ProjectMissing { path, .. } => {
@@ -210,6 +211,7 @@ pub fn link(connection: &Connection) -> Link {
         Connection::Waiting { .. }
         | Connection::Offline
         | Connection::Unpaired
+        | Connection::Barred
         | Connection::Incompatible(_) => Link::Down,
     }
 }

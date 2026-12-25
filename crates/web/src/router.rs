@@ -2,9 +2,13 @@
 //!
 //! Settings and usage open over the screen before them, which stays as it was:
 //! [`Router::workspace`] still names it.
+//!
+//! A Connect server shows a machine at `/m/{id}/`. Everything here then happens under that path,
+//! its base, which only the address bar and the links of [`Router::href`] carry.
 
 use leptos::prelude::*;
 use rustycrew_proto::{ProjectId, ThreadId};
+use std::cell::RefCell;
 use wasm_bindgen::{JsCast, JsValue};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -207,6 +211,27 @@ pub fn pairing_code(fragment: &str) -> Option<String> {
         .map(|(_, code)| code.trim().to_owned())
 }
 
+thread_local! {
+    static BASE: RefCell<String> = RefCell::default();
+}
+
+/// From now on the app is at `base`, such as `/m/mac_1`, and not at the top of its origin. Call
+/// it before [`Router::start`].
+pub fn use_base(base: String) {
+    BASE.set(base);
+}
+
+/// The base, empty when the app is at the top.
+pub fn base() -> String {
+    BASE.with_borrow(Clone::clone)
+}
+
+/// The part of `path` under `base`, `None` when it leads elsewhere.
+fn under_base<'a>(base: &str, path: &'a str) -> Option<&'a str> {
+    let rest = path.strip_prefix(base)?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
 /// The open address.
 #[derive(Clone, Copy)]
 pub struct Router {
@@ -264,7 +289,7 @@ impl Router {
 
     /// The link to a screen.
     pub fn href(&self, route: Route) -> String {
-        self.address_of(route).href()
+        base() + &self.address_of(route).href()
     }
 
     fn address_of(&self, route: Route) -> Address {
@@ -332,7 +357,7 @@ impl Router {
         if self.address.with_untracked(|now| *now == address) {
             return;
         }
-        let href = Some(address.href());
+        let href = Some(base() + &address.href());
         if let Ok(history) = window().history() {
             // Browsers throttle runaway navigation by throwing; the screen still changes.
             let _ = if replace {
@@ -365,16 +390,22 @@ impl Router {
             if !own || elsewhere || link.pathname().starts_with("/api/") {
                 return;
             }
+            let path = link.pathname();
+            // Another machine, or the pages of the Connect server.
+            let Some(path) = under_base(&base(), &path) else {
+                return;
+            };
             event.prevent_default();
-            self.follow(&link.pathname(), &link.search());
+            self.follow(path, &link.search());
         });
     }
 }
 
 fn current() -> Address {
     let location = location();
+    let path = location.pathname().unwrap_or_default();
     Address::parse(
-        &location.pathname().unwrap_or_default(),
+        under_base(&base(), &path).unwrap_or_default(),
         &location.search().unwrap_or_default(),
     )
 }
@@ -383,7 +414,7 @@ fn current() -> Address {
 pub fn take_pairing_code() -> Option<String> {
     let code = pairing_code(&location().hash().ok()?)?;
     if let Ok(history) = window().history() {
-        let clean = current().href();
+        let clean = base() + &current().href();
         let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&clean));
     }
     Some(code)
@@ -436,6 +467,16 @@ mod tests {
         ];
         for (address, section) in sections {
             assert_eq!(parse(address).route, Route::Settings(section), "{address}");
+        }
+    }
+
+    #[test]
+    fn only_what_is_under_the_base_belongs_to_the_app() {
+        assert_eq!(under_base("", "/t/a"), Some("/t/a"));
+        assert_eq!(under_base("/m/mac_1", "/m/mac_1/t/a"), Some("/t/a"));
+        assert_eq!(under_base("/m/mac_1", "/m/mac_1"), Some(""));
+        for elsewhere in ["/", "/m/mac_12/t/a", "/m/mac_2", "/settings"] {
+            assert_eq!(under_base("/m/mac_1", elsewhere), None, "{elsewhere}");
         }
     }
 

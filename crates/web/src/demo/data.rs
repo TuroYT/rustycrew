@@ -355,8 +355,10 @@ pub fn connect_request(now: Millis, url: &str) -> ConnectStatus {
     let code = "7K2M-9QXD".to_owned();
     ConnectStatus {
         link: None,
+        browsers: BrowserRule::Full,
         request: Some(ConnectRequest {
-            link: format!("{url}/add#{code}"),
+            link: format!("{url}/add#{code}-R4VN-08WT-5EYC"),
+            approves: Some(Access::Full),
             url,
             code,
             qr: qr(),
@@ -386,6 +388,7 @@ pub fn connect_answer(accept: bool) -> ConnectStatus {
             problem: None,
         }),
         request: None,
+        browsers: BrowserRule::Full,
     }
 }
 

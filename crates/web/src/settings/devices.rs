@@ -3,6 +3,7 @@
 use super::controls::{Block, Row, Words};
 use crate::app::use_app;
 use crate::clock::{self, AgoLong, full_date};
+use crate::remote;
 use crate::ui::{
     Badge, BadgeKind, Button, Choice, Glyph, Icon, Kind, Question, Segmented, Select, SelectOption,
     Size, copy,
@@ -10,9 +11,12 @@ use crate::ui::{
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{
-    DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses,
+    ConnectStatusGet, DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses,
 };
-use rustycrew_proto::{Access, Device, DeviceId, DeviceKind, DeviceStatus, Millis, Pairing};
+use rustycrew_proto::{
+    Access, BrowserRule, ClientKind, ConnectState, ConnectStatus, Device, DeviceId, DeviceKind,
+    DeviceStatus, Millis, Pairing, approved_by,
+};
 use std::time::Duration;
 
 /// Margin around the code that scanners need, in modules.
@@ -85,6 +89,12 @@ fn address_choices(listed: Vec<String>, page: &str) -> Vec<String> {
     all
 }
 
+/// The Connect server, when it lists this machine and browsers may come through it.
+fn through_connect(status: ConnectStatus) -> Option<String> {
+    let link = status.link?;
+    (status.browsers != BrowserRule::Off && link.state != ConnectState::Removed).then_some(link.url)
+}
+
 /// The first address a phone could use, else the first.
 fn default_address(addresses: &[String]) -> Option<&String> {
     addresses
@@ -119,6 +129,25 @@ fn access_label(access: Access) -> &'static str {
     }
 }
 
+/// How a device comes in, when that is not a browser on the machine's own page.
+fn client_label(client: ClientKind) -> Option<&'static str> {
+    match client {
+        ClientKind::Browser | ClientKind::Unknown => None,
+        ClientKind::App => Some("App"),
+        ClientKind::ConnectBrowser => Some("Browser through Connect"),
+    }
+}
+
+/// The devices that were approved from this one, directly or through each other.
+fn by_device(all: &[Device], device: &Device) -> Vec<Device> {
+    approved_by(all, &[device]).into_iter().cloned().collect()
+}
+
+/// Losing the only device that can approve another means going to the machine itself.
+fn only_one_can_approve(all: &[Device]) -> bool {
+    all.iter().filter(|d| d.access == Access::Full).count() == 1
+}
+
 /// Paired devices and new pairing links. Data: `DevicesList`, `DevicesStatus`, `PairingCreate`, `ServerAddresses`.
 #[component]
 pub fn Devices() -> impl IntoView {
@@ -134,6 +163,7 @@ pub fn Devices() -> impl IntoView {
     }
     let devices = RwSignal::new(Load::<Vec<Device>>::Loading);
     let statuses = RwSignal::new(Statuses::new());
+    let linked = RwSignal::new(false);
     // Only the newest request may fill the list: an older one may answer late.
     let latest = StoredValue::new(0u32);
     let load = move || {
@@ -141,6 +171,11 @@ pub fn Devices() -> impl IntoView {
         latest.set_value(ticket);
         let reply = app.net.call(DevicesList {});
         let status = app.net.call(DevicesStatus {});
+        let connect = app.net.call(ConnectStatusGet {});
+        spawn_local(async move {
+            let connect = connect.await.unwrap_or_default();
+            let _ = linked.try_set(connect.link.is_some());
+        });
         spawn_local(async move {
             let result = match reply.await {
                 Ok(list) => Load::Ready(list),
@@ -155,26 +190,53 @@ pub fn Devices() -> impl IntoView {
         });
     };
     load();
+    let revoke = move |ids: Vec<DeviceId>, done: &'static str| {
+        spawn_local(async move {
+            let mut failed = None;
+            for id in ids {
+                if let Err(error) = app.net.call(DeviceRevoke { id }).await {
+                    failed = Some(error.message);
+                }
+            }
+            match failed {
+                None => app.ui.toasts.info(done),
+                Some(message) => app.ui.toasts.error(message),
+            }
+            load();
+        });
+    };
     let revoke_one = move |device: Device| {
-        let text = if device.current {
+        let mut text = if device.current {
             "This is the device you are using. It is signed out at once and needs a new pairing link to come back."
         } else {
             "It is signed out at once and needs a new pairing link to come back."
-        };
-        let id: DeviceId = device.id.clone();
-        app.ui.ask(
-            Question::new(format!("Revoke {}?", device.name), text),
-            vec![Choice::danger("Revoke device", move || {
-                let reply = app.net.call(DeviceRevoke { id: id.clone() });
-                spawn_local(async move {
-                    match reply.await {
-                        Ok(()) => app.ui.toasts.info("Device revoked"),
-                        Err(error) => app.ui.toasts.error(error.message),
-                    }
-                    load();
-                });
-            })],
-        );
+        }
+        .to_owned();
+        let approved = devices.with_untracked(|devices| match devices {
+            Load::Ready(all) => by_device(all, &device),
+            _ => Vec::new(),
+        });
+        let alone = vec![device.id.clone()];
+        let mut choices = vec![Choice::danger("Revoke device", move || {
+            revoke(alone.clone(), "Device revoked");
+        })];
+        if !approved.is_empty() {
+            let names: Vec<_> = approved.iter().map(|d| d.name.as_str()).collect();
+            text.push_str(&format!(
+                " Devices that were approved from it can still connect: {}.",
+                names.join(", ")
+            ));
+            let mut all = approved;
+            all.push(device.clone());
+            // The device of this page last: it can do nothing more afterwards.
+            all.sort_by_key(|device| device.current);
+            let ids: Vec<DeviceId> = all.into_iter().map(|device| device.id).collect();
+            choices.push(Choice::quiet_danger("Revoke them too", move || {
+                revoke(ids.clone(), "Devices revoked");
+            }));
+        }
+        let title = format!("Revoke {}?", device.name);
+        app.ui.ask(Question::new(title, text), choices);
     };
     let revoke_others = move |_| {
         let others: Vec<DeviceId> = match devices.get_untracked() {
@@ -192,23 +254,7 @@ pub fn Devices() -> impl IntoView {
                 "They are signed out at once and need a new pairing link to come back. This device stays signed in.",
             ),
             vec![Choice::danger("Revoke others", move || {
-                let calls: Vec<_> = others
-                    .iter()
-                    .map(|id| app.net.call(DeviceRevoke { id: id.clone() }))
-                    .collect();
-                spawn_local(async move {
-                    let mut failed = None;
-                    for call in calls {
-                        if let Err(error) = call.await {
-                            failed = Some(error.message);
-                        }
-                    }
-                    match failed {
-                        None => app.ui.toasts.info("Other devices revoked"),
-                        Some(message) => app.ui.toasts.error(message),
-                    }
-                    load();
-                });
+                revoke(others.clone(), "Other devices revoked");
             })],
         );
     };
@@ -243,11 +289,21 @@ pub fn Devices() -> impl IntoView {
                 Load::Ready(list) if list.is_empty() => {
                     view! { <p class="srow-plain">"No pairing links or client sessions."</p> }.into_any()
                 }
-                Load::Ready(list) => list
-                    .into_iter()
-                    .map(|device| view! { <DeviceRow device statuses revoke=revoke_one/> })
-                    .collect_view()
-                    .into_any(),
+                Load::Ready(list) => {
+                    let alone = only_one_can_approve(&list);
+                    view! {
+                        {move || (alone && linked.get()).then(|| view! {
+                            <p class="srow-plain note">
+                                "Only one device has full access. Pair a second one, or losing it means going to this machine to let another in."
+                            </p>
+                        })}
+                        {list
+                            .into_iter()
+                            .map(|device| view! { <DeviceRow device statuses revoke=revoke_one/> })
+                            .collect_view()}
+                    }
+                    .into_any()
+                }
             }}
         </Block>
         <Block title="Pair a phone or another computer">
@@ -301,6 +357,7 @@ fn DeviceRow(
     let seen = device.last_seen_at;
     let created = device.created_at;
     let access = access_label(device.access);
+    let client = client_label(device.client);
     let words = Words::Text {
         title: Signal::stored(name.clone()),
         hint: Signal::stored(String::new()),
@@ -308,7 +365,7 @@ fn DeviceRow(
     let revoke_device = device.clone();
     let line = move || {
         view! {
-            {kind} " · " {access}
+            {kind} " · " {client.map(|client| format!("{client} · "))} {access}
             {current.then(|| view! { " · " <Badge kind=BadgeKind::Outline small=true>"This device"</Badge> })}
             " · paired " {move || full_date(created, app.prefs.with(|p| p.time_format))}
             " · "
@@ -339,19 +396,31 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
     let app = use_app();
     let addresses = RwSignal::new(Load::<Vec<String>>::Loading);
     let address = RwSignal::new(String::new());
+    let through = RwSignal::new(None::<String>);
     let read_only = RwSignal::new(false);
     let creating = RwSignal::new(false);
     let pairing = RwSignal::new(None::<Pairing>);
     let problem = RwSignal::new(None::<String>);
     let reply = app.net.call(ServerAddresses {});
-    let page = untrack(|| app.address());
+    let status = app.net.call(ConnectStatusGet {});
+    // The page of the machine at its Connect server is not an address of the machine.
+    let remote = remote::get().is_some();
+    let page = (!remote).then(|| untrack(|| app.address()));
     spawn_local(async move {
         match reply.await {
             Ok(listed) => {
-                let all = address_choices(listed, &page);
-                if let Some(first) = default_address(&all) {
+                let mut all = address_choices(listed, &page.unwrap_or_default());
+                // An older server does not know Connect, and the list stands without it.
+                let connect = status.await.ok().and_then(through_connect);
+                let first = match &connect {
+                    Some(url) if remote => Some(url),
+                    _ => default_address(&all).or(connect.as_ref()),
+                };
+                if let Some(first) = first {
                     let _ = address.try_set(first.clone());
                 }
+                all.extend(connect.clone());
+                let _ = through.try_set(connect);
                 let _ = addresses.try_set(Load::Ready(all));
             }
             Err(error) => {
@@ -403,6 +472,8 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                         let mut option = SelectOption::new(a.clone(), a.clone());
                         if is_local_only(a) {
                             option.hint = "Only this computer can use it".into();
+                        } else if through.get_untracked().as_ref() == Some(a) {
+                            option.hint = "Through Connect, from anywhere".into();
                         }
                         option
                     })
@@ -490,6 +561,7 @@ fn PairingCard(made: Pairing) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_proto::ConnectLink;
 
     #[test]
     fn a_matrix_becomes_runs_of_black_modules() {
@@ -557,6 +629,28 @@ mod tests {
         let local = list(&["http://127.0.0.1:4577"]);
         assert_eq!(default_address(&local).unwrap(), "http://127.0.0.1:4577");
         assert!(default_address(&[]).is_none());
+    }
+
+    #[test]
+    fn connect_is_offered_while_browsers_may_come_through_it() {
+        let link = |state| ConnectLink {
+            url: "https://c.example".into(),
+            account: "ada".into(),
+            state,
+            problem: None,
+        };
+        let of = |state, browsers| {
+            through_connect(ConnectStatus {
+                link: Some(link(state)),
+                request: None,
+                browsers,
+            })
+        };
+        let url = Some("https://c.example".to_owned());
+        assert_eq!(of(ConnectState::Offline, BrowserRule::Watch), url);
+        assert_eq!(of(ConnectState::Online, BrowserRule::Off), None);
+        assert_eq!(of(ConnectState::Removed, BrowserRule::Full), None);
+        assert_eq!(through_connect(ConnectStatus::default()), None);
     }
 
     #[test]

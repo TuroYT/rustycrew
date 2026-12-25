@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Also read by the inline script of `index.html`.
-const KEY: &str = "rustycrew.prefs";
+pub(crate) const KEY: &str = "rustycrew.prefs";
 /// Marks what was stored since only choices are.
 const VERSION_KEY: &str = "version";
 const VERSION: u64 = 2;

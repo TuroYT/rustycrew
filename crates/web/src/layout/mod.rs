@@ -303,7 +303,8 @@ fn follow_keyboard() {
 #[component]
 fn Screen() -> impl IntoView {
     let app = use_app();
-    move || match app.router.workspace.get() {
+    move || {
+        match app.router.workspace.get() {
         Route::New { project } => {
             view! { <crate::new_thread::NewThread project_id=project/> }.into_any()
         }
@@ -317,9 +318,10 @@ fn Screen() -> impl IntoView {
             <div class="empty">
                 <h2>"Nothing lives at this address."</h2>
                 <p>"The thread may have been deleted, or the link is not complete."</p>
-                <a class="button" href="/">"Start a new thread"</a>
+                <a class="button" href=app.router.href(Route::New { project: None })>"Start a new thread"</a>
             </div>
         }
         .into_any(),
+    }
     }
 }

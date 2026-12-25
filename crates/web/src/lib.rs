@@ -24,6 +24,7 @@ pub mod paths;
 mod phone;
 pub mod prefs;
 mod pull_requests;
+mod remote;
 pub mod router;
 mod schedules;
 pub mod settings;

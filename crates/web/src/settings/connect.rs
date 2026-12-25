@@ -5,13 +5,18 @@ use super::devices::{countdown, qr_path};
 use super::index;
 use crate::app::use_app;
 use crate::clock;
-use crate::ui::{Badge, BadgeKind, Button, Choice, Icon, Kind, Question, Size, Spinner, copy};
+use crate::ui::{
+    Badge, BadgeKind, Button, Choice, Icon, Kind, Question, Segmented, Size, Spinner, copy,
+};
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{ConnectAnswer, ConnectStart, ConnectStatusGet, ConnectUnlink};
+use rustycrew_proto::rpc::{
+    ConnectAnswer, ConnectBrowsers, ConnectStart, ConnectStatusGet, ConnectUnlink,
+};
 use rustycrew_proto::{
-    ConnectLink, ConnectRequest, ConnectState, ConnectStatus, ConnectStep, Millis, RpcError,
+    Access, BrowserRule, ConnectLink, ConnectRequest, ConnectState, ConnectStatus, ConnectStep,
+    Millis, RpcError,
 };
 use std::time::Duration;
 
@@ -127,6 +132,27 @@ impl Control {
         self.run(self.app.net.call(ConnectAnswer { code, accept }));
     }
 
+    fn rule(self) -> Option<BrowserRule> {
+        self.status
+            .try_with_untracked(|status| Some(status.as_ref()?.as_ref().ok()?.browsers))
+            .flatten()
+    }
+
+    fn limit(self, rule: BrowserRule) {
+        let net = self.app.net;
+        self.run(async move {
+            let changed = net.call(ConnectBrowsers { rule }).await;
+            let Err(error) = changed else {
+                return changed;
+            };
+            // A page that comes through Connect is cut off by its own change, before the answer.
+            match net.call(ConnectStatusGet {}).await {
+                Ok(status) if status.browsers == rule => Ok(status),
+                _ => Err(error),
+            }
+        });
+    }
+
     fn unlink(self) {
         let app = self.app;
         self.run(async move {
@@ -149,6 +175,12 @@ pub fn Connect() -> impl IntoView {
     let control = Control::new();
     control.follow();
     let stage = Memo::new(move |_| stage(control.status.get()));
+    let rule = Memo::new(move |_| {
+        let known = |status: &Option<Result<ConnectStatus, String>>| {
+            Some(status.as_ref()?.as_ref().ok()?.browsers)
+        };
+        control.status.with(known)
+    });
     // Kept here, so that an answer of the server does not empty the field.
     let url = RwSignal::new(String::new());
     view! {
@@ -165,6 +197,7 @@ pub fn Connect() -> impl IntoView {
                 Stage::Linked(link) => view! { <Linked control link/> }.into_any(),
                 Stage::Request(request) => view! { <Request control request/> }.into_any(),
             }}
+            {move || rule.get().map(|rule| view! { <Browsers control rule/> })}
             {move || control.problem.get().map(|text| view! {
                 <p class="srow-plain" role="alert"><span class="form-error">{text}</span></p>
             })}
@@ -251,6 +284,61 @@ fn Linked(control: Control, link: ConnectLink) -> impl IntoView {
     }
 }
 
+/// What a change of the rule does at once, when it needs a question.
+fn consequence(rule: BrowserRule, here: bool) -> Option<String> {
+    let text = match rule {
+        BrowserRule::Full => return None,
+        BrowserRule::Watch => "Browsers that are connected through Connect can then only watch.",
+        BrowserRule::Off => "Browsers that are connected through Connect are cut off at once.",
+    };
+    let here = match (here, rule) {
+        (false, _) => "",
+        (true, BrowserRule::Off) => {
+            " So is this page: only the app, or a browser on your network, can allow it again."
+        }
+        (true, _) => {
+            " So can this page: only the app, or a browser on your network, can allow more again."
+        }
+    };
+    Some(format!("{text}{here}"))
+}
+
+#[component]
+fn Browsers(control: Control, rule: BrowserRule) -> impl IntoView {
+    // Back to what the machine says when the question is cancelled.
+    let shown = RwSignal::new(rule);
+    let change = move |rule: BrowserRule| {
+        let Some(text) = consequence(rule, crate::remote::get().is_some()) else {
+            return control.limit(rule);
+        };
+        shown.set(rule);
+        // On the next frame: a control is only drawn again when its value was another one.
+        request_animation_frame(move || {
+            if let Some(kept) = control.rule() {
+                let _ = shown.try_set(kept);
+            }
+        });
+        let title = match rule {
+            BrowserRule::Off => "Block browsers through Connect?",
+            _ => "Only let browsers through Connect watch?",
+        };
+        let choice = Choice::danger("Change", move || control.limit(rule));
+        control.app.ui.ask(Question::new(title, text), vec![choice]);
+    };
+    view! {
+        <Row words=&index::CONNECT_BROWSERS>
+            <Segmented
+                label="Browsers through Connect" disabled=control.busy value=shown on_change=change
+                options=vec![
+                    (BrowserRule::Full, "Full access"),
+                    (BrowserRule::Watch, "Watch only"),
+                    (BrowserRule::Off, "Blocked"),
+                ]
+            />
+        </Row>
+    }
+}
+
 #[component]
 fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
     let code = request.code.clone();
@@ -262,6 +350,10 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
             <Button size=Size::Sm disabled=control.busy on:click=move |_| refuse(false)>{label}</Button>
         }
     };
+    let also = request.approves.map(|access| match access {
+        Access::Full => "The browser that opened the link can then use this machine as you.",
+        Access::ReadOnly => "The browser that opened the link can then watch this machine.",
+    });
     match request.step.clone() {
         ConnectStep::Waiting | ConnectStep::Unknown => view! {
             <div class="srow-plain"><Invitation request>{give_up("Cancel")}</Invitation></div>
@@ -279,6 +371,7 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
                     <span class="mono">{request.url}</span>
                     ". Accept only if that was you."
                 </p>
+                {also.map(|text| view! { <p>{text}</p> })}
                 <div class="connect-actions">
                     <Button
                         kind=Kind::Primary size=Size::Sm busy=control.busy
@@ -382,6 +475,7 @@ mod tests {
             url: "https://c.example".into(),
             code: "7K2M-9QXD".into(),
             link: String::new(),
+            approves: None,
             qr: Vec::new(),
             expires_at: 0,
             step,
@@ -390,7 +484,13 @@ mod tests {
 
     #[test]
     fn a_request_is_shown_before_the_link_that_it_replaces() {
-        let of = |link, request| stage(Some(Ok(ConnectStatus { link, request })));
+        let of = |link, request| {
+            stage(Some(Ok(ConnectStatus {
+                link,
+                request,
+                ..ConnectStatus::default()
+            })))
+        };
         assert_eq!(stage(None), Stage::Loading);
         assert_eq!(stage(Some(Err("x".into()))), Stage::Failed("x".into()));
         assert_eq!(of(None, None), Stage::Unlinked);
@@ -416,6 +516,17 @@ mod tests {
         };
         assert_eq!(pause(&Stage::Request(request(ended))), SELDOM);
         assert_eq!(pause(&Stage::Unlinked), SELDOM);
+    }
+
+    #[test]
+    fn only_a_rule_that_takes_away_needs_a_question() {
+        assert_eq!(consequence(BrowserRule::Full, true), None);
+        let elsewhere = consequence(BrowserRule::Off, false).unwrap();
+        assert!(elsewhere.ends_with("at once."), "{elsewhere}");
+        for rule in [BrowserRule::Watch, BrowserRule::Off] {
+            let here = consequence(rule, true).unwrap();
+            assert!(here.contains("this page"), "{here}");
+        }
     }
 
     #[test]

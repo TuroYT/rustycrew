@@ -13,7 +13,7 @@ use leptos::prelude::*;
 use projects::{Import, Projects};
 
 /// Set once the welcome was gone through, on this device.
-const DONE: &str = "rustycrew.welcome";
+pub(crate) const DONE: &str = "rustycrew.welcome";
 
 /// Whether to welcome: nothing is there yet, and the address asks for nothing else, so that
 /// a direct link always opens.

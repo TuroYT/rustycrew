@@ -211,7 +211,8 @@ pub fn Settings() -> impl IntoView {
                         <div class="page settings-body">
                             <Show when=read_only>
                                 <p class="settings-lock">
-                                    "This device is read-only, so these settings can be read but not changed. Pair it again with full access to edit them."
+                                    "This device is read-only, so these settings can be read but not changed. "
+                                    {crate::remote::more_access()}
                                 </p>
                             </Show>
                             {move || page(section.get())}

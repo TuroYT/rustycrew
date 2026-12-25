@@ -53,6 +53,8 @@ pub enum Refusal {
     Unpaired,
     /// They cannot talk until this side is updated.
     Incompatible(Side),
+    /// The machine knows this device, and its rule for browsers through Connect keeps it out.
+    Barred,
     /// No usable answer. The machine is down, or something else listens there.
     Unreachable,
     /// Not reached, for a reason the user can read. The link tries again by itself after this.

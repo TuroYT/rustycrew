@@ -94,6 +94,10 @@
   min-width: 0;
   font-size: var(--text-sm);
 }
+.connect-machine-actions {
+  display: flex;
+  gap: 0.375rem;
+}
 
 .connect-command {
   display: flex;
