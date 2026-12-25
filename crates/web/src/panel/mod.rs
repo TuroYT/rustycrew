@@ -26,6 +26,7 @@ use crate::state::review::{DiffTarget, FileTarget};
 use crate::ui::{Icon, MenuEntry, copy};
 use leptos::prelude::*;
 use rustycrew_proto::{Checkpoint, RpcError, ThreadId, TurnStatus};
+use std::time::Duration;
 
 /// Opens a surface in the right panel of the thread on screen, or goes to its tab. A file
 /// opens to be looked at: the next one takes its place unless the user keeps it. Nothing
@@ -119,12 +120,38 @@ impl Latest {
     }
 }
 
-/// Changes whenever files of the workspace probably did: a turn ended or was measured,
-/// git was used here, the page was shown again, the connection came back. Zero while
-/// disconnected.
-fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
+/// Tools that end within this time count as one change.
+const WORK_SETTLES: Duration = Duration::from_millis(300);
+
+/// Follows a count that may go up in bursts, a moment later.
+fn settled(count: ArcRwSignal<u64>) -> RwSignal<u64> {
+    let shown = RwSignal::new(count.get_untracked());
+    let waits = StoredValue::new(false);
+    Effect::new(move || {
+        if count.get() == shown.get_untracked() || waits.get_value() {
+            return;
+        }
+        waits.set_value(true);
+        let count = count.clone();
+        set_timeout(
+            move || {
+                waits.try_set_value(false);
+                shown.try_set(count.get_untracked());
+            },
+            WORK_SETTLES,
+        );
+    });
+    shown
+}
+
+/// Changes whenever files of the workspace probably did: a tool or a turn ended, a turn was
+/// measured or taken back, git was used here, the page was shown again, the connection came
+/// back. Zero while disconnected.
+pub(crate) fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
     let id = thread_id.clone();
-    let turns = RwSignal::from(app.open.open(thread_id).turns);
+    let state = app.open.open(thread_id);
+    let turns = RwSignal::from(state.turns);
+    let worked = settled(state.worked);
     let shown = RwSignal::new(0u64);
     let listener = window_event_listener(leptos::ev::visibilitychange, move |_| {
         if !document().hidden() {
@@ -132,7 +159,7 @@ fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
         }
     });
     on_cleanup(move || listener.remove());
-    let settled = Memo::new(move |_| {
+    let ended = Memo::new(move |_| {
         turns.with(|turns| {
             let last = turns.last().map(|turn| turn.id.clone());
             let ended = turns
@@ -149,7 +176,8 @@ fn workspace_changes(app: App, thread_id: &ThreadId) -> Memo<u64> {
     let live = Memo::new(move |_| app.net.status.get() == Connection::Live);
     let count = StoredValue::new(0u64);
     Memo::new(move |_| {
-        settled.with(|_| ());
+        ended.with(|_| ());
+        worked.track();
         shown.track();
         git::uses(&id);
         if !live.get() {

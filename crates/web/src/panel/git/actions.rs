@@ -343,10 +343,14 @@ struct Totals {
     deletions: u32,
 }
 
-/// The branch against its base, or what is not committed when that adds up to nothing.
-fn totals(branch: DiffTotals, uncommitted: Option<&DiffTotals>) -> Totals {
+/// The branch against its base, or what is not committed when that adds up to nothing or
+/// when the base itself is checked out: `current`.
+fn totals(branch: DiffTotals, uncommitted: Option<&DiffTotals>, current: Option<&str>) -> Totals {
     let is_nothing = |totals: &DiffTotals| totals.additions == 0 && totals.deletions == 0;
-    match uncommitted.filter(|totals| is_nothing(&branch) && !is_nothing(totals)) {
+    let on_base = current.is_some() && branch.base.as_deref() == current;
+    let uncommitted =
+        uncommitted.filter(|totals| on_base || (is_nothing(&branch) && !is_nothing(totals)));
+    match uncommitted {
         Some(totals) => Totals {
             label: Some("Uncommitted".into()),
             additions: totals.additions,
@@ -393,6 +397,7 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
             })
         };
         let (branch, uncommitted) = (ask(DiffScope::Branch), ask(DiffScope::Uncommitted));
+        let id = thread_id.clone();
         spawn_local(async move {
             let (branch, uncommitted) = (branch.await, uncommitted.await.ok());
             if !latest.is(ticket) {
@@ -401,7 +406,9 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
             // Without a base to compare with, there is still what is not committed.
             let branch = branch.ok().or_else(|| uncommitted.clone());
             failed.set(branch.is_none());
-            shown.set(branch.map(|branch| totals(branch, uncommitted.as_ref())));
+            let current = untrack(|| app.shell.thread(&id)).and_then(|t| t.workspace.branch);
+            shown
+                .set(branch.map(|branch| totals(branch, uncommitted.as_ref(), current.as_deref())));
         });
     });
     let label = move || shown.with(|totals| totals.as_ref()?.label.clone());
@@ -479,7 +486,7 @@ mod tests {
             deletions: 0,
         };
         let label = |branch, uncommitted: Option<DiffTotals>| {
-            let totals = totals(branch, uncommitted.as_ref());
+            let totals = totals(branch, uncommitted.as_ref(), Some("feat/x"));
             (totals.label.unwrap_or_default(), totals.additions)
         };
         let main = Some("main");
@@ -496,5 +503,10 @@ mod tests {
             ("vs main".into(), 0)
         );
         assert_eq!(label(some(None, 0), None), (String::new(), 0));
+        // On the base there is nothing to compare with but the last commit.
+        let on_main = totals(some(main, 0), Some(&some(None, 0)), main);
+        assert_eq!(on_main.label.as_deref(), Some("Uncommitted"));
+        let detached = totals(some(None, 0), Some(&some(None, 0)), None);
+        assert_eq!(detached.label, None);
     }
 }

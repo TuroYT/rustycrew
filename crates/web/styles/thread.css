@@ -1267,6 +1267,10 @@ button.read-path:hover {
 .approval-asked > .change {
   width: 100%;
 }
+/* The answers stay in view under it. */
+.approval-asked .patch {
+  max-height: min(16rem, 30vh);
+}
 .approval-asked > .fields {
   padding: 0;
 }

@@ -2,8 +2,10 @@
 
 use super::chat::Chat;
 use super::header::Header;
+use super::markdown::files;
 use super::timeline::Timeline;
 use crate::app::use_app;
+use crate::panel::workspace_changes;
 use crate::state::thread::Phase;
 use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon};
@@ -29,6 +31,14 @@ pub fn ThreadView(
         if let Some(foot) = foot.try_get_untracked().flatten() {
             height.try_set(foot.offset_height());
         }
+    });
+    let revision = workspace_changes(app, &thread_id);
+    Effect::new(move |before: Option<u64>| {
+        let now = revision.get();
+        if now != 0 && before.is_some() {
+            files::look_again(app, &thread_id);
+        }
+        now
     });
     let content = move || match phase.get() {
         Phase::Loading => view! { <Loading/> }.into_any(),

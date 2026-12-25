@@ -327,6 +327,10 @@ impl Demo {
                     crate::fuzzy::rank(&call.query, repo::FILES, |file| (**file).to_owned());
                 ok(found.into_iter().map(|(file, _)| *file).collect::<Vec<_>>())
             }
+            Call::FilesResolve(call) => {
+                let known = |path: String| repo::FILES.contains(&&*path).then_some(path);
+                ok(call.paths.into_iter().map(known).collect::<Vec<_>>())
+            }
             Call::FilesGrep(call) => ok(repo::grep(&call.query, call.case_sensitive)),
             Call::FileRead(call) => {
                 let (text, version) = self.read_file(&call.path);

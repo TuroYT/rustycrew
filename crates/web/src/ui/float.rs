@@ -156,25 +156,34 @@ pub fn float(
     opener: Option<web_sys::Element>,
     on_dismiss: Callback<()>,
 ) {
+    let placed = move |element: &web_sys::HtmlDivElement| {
+        // Not the box on screen, which is smaller while the layer appears.
+        let size = (element.offset_width(), element.offset_height());
+        let size = (f64::from(size.0), f64::from(size.1));
+        place(anchor, size, viewport(), side, align)
+    };
     Effect::new(move || {
         let Some(element) = layer.get() else {
             return;
         };
         let _ = element.show_popover();
-        let size = element.get_bounding_client_rect();
-        let placed = place(
-            anchor,
-            (size.width(), size.height()),
-            viewport(),
-            side,
-            align,
-        );
+        let placed = placed(&element);
         placed.apply(&element);
         // A stylesheet may ask for less.
         let _ = (*element).style().set_property(
             "max-height",
             &format!("min({}px, var(--most, 100vh))", placed.max_height),
         );
+    });
+    // A layer that grows wider stays in the window. It never changes sides: a list that a
+    // search makes shorter would jump.
+    on_resize(layer, move || {
+        if side != Side::Beside
+            && let Some(element) = layer.try_get_untracked().flatten()
+        {
+            let left = format!("{}px", placed(&element).left);
+            let _ = (*element).style().set_property("left", &left);
+        }
     });
     let opener = StoredValue::new_local(opener);
     let press = window_event_listener(leptos::ev::pointerdown, move |event| {

@@ -70,6 +70,13 @@ impl Row {
     }
 }
 
+/// A tool that ended and may have written files. Commands and tools of other programs do
+/// not say which ones.
+fn may_change_files(body: &ItemBody) -> bool {
+    matches!(body, ItemBody::Tool(call) if !call.is_running()
+        && !matches!(call.kind, ToolKind::Read | ToolKind::Search | ToolKind::Web))
+}
+
 /// Moves the text that [`ThreadChange::Append`] extends out of the body.
 fn take_text(body: &mut ItemBody) -> String {
     body.text_mut().map(std::mem::take).unwrap_or_default()
@@ -134,6 +141,9 @@ pub struct ThreadState {
     pub turns: ArcRwSignal<Vec<Turn>>,
     pub requests: ArcRwSignal<Vec<Request>>,
     pub queue: ArcRwSignal<Vec<QueuedMessage>>,
+    /// Goes up each time files of the workspace may have changed: a tool ended, or turns
+    /// were taken back.
+    pub worked: ArcRwSignal<u64>,
     /// Older rows can be fetched with `OpenThreads::load_older`.
     pub has_older: ArcRwSignal<bool>,
     pub loading_older: ArcRwSignal<bool>,
@@ -149,6 +159,7 @@ impl ThreadState {
             turns: ArcRwSignal::new(Vec::new()),
             requests: ArcRwSignal::new(Vec::new()),
             queue: ArcRwSignal::new(Vec::new()),
+            worked: ArcRwSignal::new(0),
             has_older: ArcRwSignal::new(false),
             loading_older: ArcRwSignal::new(false),
             book: Arc::default(),
@@ -275,9 +286,19 @@ impl ThreadState {
                     }
                 }
             }),
-            ThreadChange::Item { item } => self.put_item(item),
+            ThreadChange::Item { item } => {
+                let worked = may_change_files(&item.body) && !self.has_ended(&item.id);
+                self.put_item(item);
+                if worked {
+                    self.has_worked();
+                }
+            }
             ThreadChange::Append { item_id, text } => return self.append(item_id, &text),
-            ThreadChange::ItemsRemoved { ids } => self.remove_rows(&ids),
+            ThreadChange::ItemsRemoved { ids } => {
+                self.remove_rows(&ids);
+                // Files are restored before the rows go.
+                self.has_worked();
+            }
             ThreadChange::TurnsRemoved { ids } => {
                 self.turns
                     .update(|turns| turns.retain(|turn| !ids.contains(&turn.id)));
@@ -300,6 +321,16 @@ impl ThreadState {
             ThreadChange::Queue { queue } => put(&self.queue, queue),
         }
         Applied::Done
+    }
+
+    fn has_worked(&self) {
+        self.worked.update(|times| *times += 1);
+    }
+
+    /// The row was there already, and said that its tool had ended.
+    fn has_ended(&self, id: &ItemId) -> bool {
+        self.row(id)
+            .is_some_and(|row| row.body.with_untracked(|body| !body.is_open()))
     }
 
     fn put_item(&self, item: Item) {
@@ -406,6 +437,35 @@ impl ThreadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_that_ends_counts_once_as_work() {
+        let state = open(Vec::new());
+        let mut seq = 10;
+        let mut apply = |change| {
+            seq += 1;
+            state.apply(seq, change);
+            state.worked.get_untracked()
+        };
+        let tool = |id: &str, kind, status| {
+            let mut call = ToolCall::new("x", kind, "x");
+            call.status = status;
+            let body = ItemBody::Tool(call);
+            let item = Item {
+                body,
+                ..said(id, 1, "")
+            };
+            ThreadChange::Item { item }
+        };
+        assert_eq!(apply(tool("a", ToolKind::Edit, ToolStatus::Running)), 0);
+        assert_eq!(apply(tool("a", ToolKind::Edit, ToolStatus::Completed)), 1);
+        assert_eq!(apply(tool("a", ToolKind::Edit, ToolStatus::Completed)), 1);
+        assert_eq!(apply(tool("b", ToolKind::Read, ToolStatus::Completed)), 1);
+        // Seen for the first time when it is over already.
+        assert_eq!(apply(tool("c", ToolKind::Command, ToolStatus::Failed)), 2);
+        let ids = vec!["a".into()];
+        assert_eq!(apply(ThreadChange::ItemsRemoved { ids }), 3);
+    }
 
     fn config() -> RunConfig {
         Settings::default().default_config

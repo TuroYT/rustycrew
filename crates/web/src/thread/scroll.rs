@@ -274,12 +274,13 @@ impl Scroller {
         }
         match self.hold.get_value() {
             Hold::End | Hold::Sent => self.follow(&view, smooth),
-            Hold::Line => {
-                if let Some(top) = self.line_top(&view) {
+            Hold::Line => match self.line_top(&view) {
+                Some(top) => {
                     self.move_to(&view, top);
                     self.come_back(&view);
                 }
-            }
+                None => self.lose_line(&view),
+            },
         }
         self.save();
     }
@@ -292,6 +293,19 @@ impl Scroller {
         }
         let from_top = element.get_bounding_client_rect().top() - top_of(view);
         Some(f64::from(view.scroll_top()) + from_top - offset)
+    }
+
+    /// The line that was read went away with its turn: what is left shows from its end, or
+    /// the line now at the same height is held.
+    fn lose_line(self, view: &web_sys::HtmlDivElement) {
+        let end = self.content() - f64::from(view.client_height());
+        if f64::from(view.scroll_top()) >= end - AT_END {
+            self.set_hold(Hold::End);
+            self.follow(view, false);
+        } else {
+            self.remember();
+            self.come_back(view);
+        }
     }
 
     /// What was opened fits: the reader is still at the end.

@@ -14,7 +14,7 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::rpc::{RequestRespond, TurnInterrupt};
+use rustycrew_proto::rpc::{RequestRespond, ThreadPatch, ThreadUpdate, TurnInterrupt};
 use rustycrew_proto::*;
 use std::time::Duration;
 
@@ -86,24 +86,67 @@ impl Reply {
     }
 
     pub fn send(self, answer: RequestAnswer) {
+        let net = self.chat.app.net;
+        let call = self.answer(answer);
+        self.act(async move || net.call(call).await);
+    }
+
+    /// Changes the permissions of the thread, where everybody sees it, then allows this edit.
+    fn accept_edits(self) {
+        let Some(thread) = self.chat.thread.get_untracked() else {
+            return;
+        };
+        let net = self.chat.app.net;
+        let config = RunConfig {
+            mode: PermissionMode::AcceptEdits,
+            ..thread.config
+        };
+        let update = ThreadUpdate {
+            id: thread.id,
+            patch: ThreadPatch {
+                config: Some(config),
+                ..ThreadPatch::default()
+            },
+        };
+        let scope = AllowScope::Once;
+        let call = self.answer(RequestAnswer::Allow { scope });
+        self.act(async move || {
+            net.call(update).await?;
+            net.call(call).await
+        });
+    }
+
+    fn answer(self, answer: RequestAnswer) -> RequestRespond {
+        RequestRespond {
+            thread_id: self.chat.id(),
+            request_id: self.request.get_value(),
+            answer,
+        }
+    }
+
+    /// One answer at a time. The card goes when the server says that the request is closed.
+    fn act(self, answer: impl AsyncFnOnce() -> Result<(), RpcError> + 'static) {
         if self.busy.get_untracked() {
             return;
         }
         self.busy.set(true);
-        let reply = self.chat.app.net.call(RequestRespond {
-            thread_id: self.chat.id(),
-            request_id: self.request.get_value(),
-            answer,
-        });
         let toasts = self.chat.app.ui.toasts;
         spawn_local(async move {
-            // The card goes when the server says that the request is closed.
-            if let Err(error) = reply.await {
+            if let Err(error) = answer().await {
                 toasts.error(error.message);
                 self.busy.try_set(false);
             }
         });
     }
+}
+
+/// Whether the thread asks before each edit, and its agent can do without.
+fn can_accept_edits(config: &RunConfig, agent: Option<&AgentInfo>) -> bool {
+    config.mode == PermissionMode::Supervised
+        && agent.is_some_and(|agent| {
+            let mode = PermissionMode::AcceptEdits;
+            agent.capabilities.disabled_reason(mode).is_none()
+        })
 }
 
 fn title_of(kind: ToolKind) -> &'static str {
@@ -146,9 +189,17 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
     let reply = Reply::to(chat, id);
     let allow = move |scope| reply.send(RequestAnswer::Allow { scope });
     let decline = move || reply.send(RequestAnswer::Deny { feedback: None });
+    let accepts_edits = Memo::new(move |_| {
+        chat.thread.with(|thread| {
+            let thread = thread.as_ref()?;
+            let agent = chat.app.shell.agent(&thread.config.agent);
+            Some(kind == ToolKind::Edit && can_accept_edits(&thread.config, agent.as_ref()))
+        }) == Some(true)
+    });
     on_digits(chat, first, move |digit| match digit {
         1 => allow(AllowScope::Once),
         2 if can_allow_session => allow(AllowScope::Session),
+        2 if accepts_edits.get_untracked() => reply.accept_edits(),
         3 => decline(),
         _ => {}
     });
@@ -164,6 +215,14 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
                 })
                 .shortcut(Some("2".to_owned()))
                 .into(),
+            );
+        }
+        if accepts_edits.get_untracked() {
+            entries.push(
+                MenuEntry::item("Accept edits for this thread", move || reply.accept_edits())
+                    .tip("Changes the permissions of this thread to “Auto-accept edits”.")
+                    .shortcut((!can_allow_session).then(|| "2".to_owned()))
+                    .into(),
             );
         }
         if can_allow_project {
@@ -443,6 +502,36 @@ mod tests {
         assert_eq!(asked(ToolKind::Command, &json!({}), title()), title());
         let input = json!({ "command": "ls" });
         assert_eq!(asked(ToolKind::Mcp, &input, title()), title());
+    }
+
+    #[test]
+    fn edits_can_be_accepted_from_now_on_only_where_that_changes_something() {
+        let mut agent = AgentInfo {
+            id: "a".into(),
+            name: "A".into(),
+            driver: Driver::Claude,
+            status: AgentStatus::Ready,
+            version: None,
+            models: Vec::new(),
+            default_model: None,
+            commands: Vec::new(),
+            capabilities: Capabilities {
+                modes: PermissionMode::ALL.to_vec(),
+                ..Capabilities::default()
+            },
+        };
+        let config = |mode| RunConfig {
+            mode,
+            ..Settings::default().default_config
+        };
+        let asks = config(PermissionMode::Supervised);
+        assert!(can_accept_edits(&asks, Some(&agent)));
+        assert!(!can_accept_edits(&asks, None));
+        for mode in &PermissionMode::ALL[1..] {
+            assert!(!can_accept_edits(&config(*mode), Some(&agent)));
+        }
+        agent.capabilities.modes = vec![PermissionMode::Supervised, PermissionMode::FullAccess];
+        assert!(!can_accept_edits(&asks, Some(&agent)));
     }
 
     #[test]

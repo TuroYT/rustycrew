@@ -5,6 +5,7 @@
 
 pub mod ast;
 mod chip;
+pub mod files;
 pub mod links;
 mod split;
 mod table;
@@ -14,6 +15,7 @@ use crate::app::use_app;
 use crate::ui::{Glyph, Icon};
 use ast::{Block, Inline, ListItem, References, Tone, notes, parse, plain};
 use chip::file_chip;
+use files::Found;
 use leptos::prelude::*;
 use links::{FileRef, Piece, file_ref, pieces, safe_url};
 use rustycrew_proto::ThreadId;
@@ -296,7 +298,7 @@ fn inline_view(inline: Inline, place: Place) -> AnyView {
             .collect_view()
             .into_any(),
         Inline::Code(code) => match place.with_root(|root| file_ref(&code, root)).flatten() {
-            Some(file) => file_link(None, file, place),
+            Some(file) => file_link(None, file, Plain::Code(code), place),
             None => code_view(code),
         },
         Inline::Emphasis(children) => view! { <em>{inlines(children, place)}</em> }.into_any(),
@@ -326,7 +328,7 @@ fn text_view(text: &str, place: Place) -> AnyView {
         .map(|piece| match piece {
             Piece::Text(text) => text.to_owned().into_any(),
             Piece::Url(url) => site_link(url.to_owned(), url.to_owned()),
-            Piece::File(_, file) => file_link(None, file, place),
+            Piece::File(text, file) => file_link(None, file, Plain::Text(text.to_owned()), place),
         })
         .collect_view()
         .into_any()
@@ -345,7 +347,7 @@ fn link_view(url: &str, children: Vec<Inline>, place: Place) -> AnyView {
             let text = plain(&children);
             // A path as its own text shows as any other file.
             let named = text != path && text != url;
-            file_link(named.then_some(text), file, place)
+            file_link(named.then(|| text.clone()), file, Plain::Text(text), place)
         }
         None => inlines(children, place),
     }
@@ -377,12 +379,41 @@ fn code_view(code: String) -> AnyView {
     view! { <code on:dblclick=select>{code}</code> }.into_any()
 }
 
-/// Without a `label`, the name of the file.
-fn file_link(label: Option<String>, file: FileRef, place: Place) -> AnyView {
-    match place.thread.get_value() {
-        Some((thread, root)) => file_chip(label, file, thread, root).into_any(),
-        None => label.unwrap_or(file.path).into_any(),
+/// What was written, for a file that does not exist.
+enum Plain {
+    Text(String),
+    Code(String),
+}
+
+impl Plain {
+    fn view(&self) -> AnyView {
+        match self {
+            Self::Text(text) => text.clone().into_any(),
+            Self::Code(code) => code_view(code.clone()),
+        }
     }
+}
+
+/// Without a `label`, the name of the file.
+fn file_link(label: Option<String>, file: FileRef, plain: Plain, place: Place) -> AnyView {
+    let Some((thread, root)) = place.thread.get_value() else {
+        return plain.view();
+    };
+    let found = files::find(use_app(), &thread, &file.path);
+    let shown = move || match found.get() {
+        Found::Missing => plain.view(),
+        Found::At(path) => {
+            let line = file.line;
+            file_chip(
+                label.clone(),
+                FileRef { path, line },
+                thread.clone(),
+                root.clone(),
+            )
+            .into_any()
+        }
+    };
+    shown.into_any()
 }
 
 #[cfg(test)]
