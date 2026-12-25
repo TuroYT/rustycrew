@@ -260,6 +260,7 @@ async fn terminals_close_with_their_project_and_with_the_server() {
 }
 
 /// The title of the terminal at the first announcement with this `busy` flag.
+#[cfg(any(target_os = "linux", windows))]
 async fn title_when_busy(frames: &mut mpsc::Receiver<ServerFrame>, busy: bool) -> String {
     loop {
         if let ServerFrame::Shell {

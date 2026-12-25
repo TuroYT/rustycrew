@@ -38,7 +38,12 @@ fn is_alive(pid: &str) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_alive(pid: &str) -> bool {
+    crate::testing::is_alive(pid.parse().unwrap())
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn everything_below_ends_with_the_group() {
     let mut command = parent();

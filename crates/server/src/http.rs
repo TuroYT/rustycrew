@@ -196,8 +196,9 @@ impl Server {
 /// What the server listens on.
 struct Listeners {
     main: TcpListener,
-    /// The same port of this machine alone. Without it Windows lets another program take
-    /// that one from a server that listens on every address, and get what is meant for us.
+    /// The same port of this machine alone. Without it Windows and macOS let another program
+    /// take that one from a server that listens on every address, and get what is meant for us.
+    /// Linux refuses that to everybody, this server included.
     local: Option<TcpListener>,
 }
 
@@ -210,7 +211,7 @@ impl Listeners {
             IpAddr::V6(ip) if ip.is_unspecified() => Some(Ipv6Addr::LOCALHOST.into()),
             _ => None,
         };
-        let local = match local.filter(|_| cfg!(windows)) {
+        let local = match local.filter(|_| cfg!(any(windows, target_os = "macos"))) {
             Some(ip) => Some(listen(SocketAddr::new(ip, port)).await?),
             None => None,
         };

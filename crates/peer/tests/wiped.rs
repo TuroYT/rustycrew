@@ -51,13 +51,12 @@ unsafe impl GlobalAlloc for Searching {
         if ON.load(Ordering::SeqCst) && layout.size() >= 32 {
             let bytes = unsafe { std::slice::from_raw_parts(block, layout.size()) };
             for (key, found) in KEYS.iter().zip(&FOUND) {
-                let key = key
-                    .each_ref()
-                    .map(|word| (word.load(Ordering::SeqCst) ^ MASK) as u64);
-                let first = key[0].to_le_bytes();
+                // Masked words are compared. The key itself, on the stack of this function,
+                // would end up in the padding of a later block.
                 let holds = bytes.windows(32).any(|part| {
-                    part[..8] == first
-                        && (1..4).all(|at| part[8 * at..8 * at + 8] == key[at].to_le_bytes())
+                    words(part)
+                        .zip(key)
+                        .all(|(word, key)| word ^ MASK == key.load(Ordering::Relaxed))
                 });
                 found.fetch_add(holds.into(), Ordering::SeqCst);
             }
