@@ -42,7 +42,13 @@ pub fn ProjectPicker(
             .with(|project| project.as_ref().map(|project| project.name.clone()))
             .unwrap_or_else(|| "Choose a project".to_owned())
     };
-    let path = move || project.with(|project| project.as_ref().map(|project| project.path.clone()));
+    // The folder of threads without a project says nothing to anybody.
+    let path = move || {
+        project.with(|project| {
+            let project = project.as_ref().filter(|project| !project.scratch)?;
+            Some(project.path.clone())
+        })
+    };
     view! {
         <Popover
             label=Signal::derive(move || format!("Project: {}", name()))

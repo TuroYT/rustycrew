@@ -39,10 +39,15 @@ pub fn start(app: App) {
         git: RefCell::default(),
         git_stopped: Cell::new(false),
         saved: RefCell::default(),
+        edited_by_others: Cell::new(asks_for("edited")),
         last_id: Cell::new(0),
     });
     let mut hello = data::hello(now());
-    if is_fresh() {
+    if asks_for("readonly") {
+        hello.access = Access::ReadOnly;
+    }
+    // The first visit: agents, and nothing else yet.
+    if asks_for("fresh") {
         hello.projects.clear();
         hello.threads.clear();
         hello.schedules.clear();
@@ -55,10 +60,13 @@ pub fn start(app: App) {
     });
 }
 
-/// `&fresh=1` in the address shows the first visit: agents, and nothing else yet.
-fn is_fresh() -> bool {
+/// States to ask for in the address: `&fresh=1`, `&readonly=1`, and `&edited=1` for a file
+/// that somebody else changes while it is being edited.
+fn asks_for(state: &str) -> bool {
     let query = window().location().search().unwrap_or_default();
-    query.contains("fresh=1")
+    query
+        .split(['?', '&'])
+        .any(|pair| pair == format!("{state}=1"))
 }
 
 struct Demo {
@@ -66,13 +74,14 @@ struct Demo {
     views: RefCell<HashMap<ThreadId, ThreadView>>,
     /// Everything a terminal printed.
     output: RefCell<HashMap<TerminalId, Vec<u8>>>,
-    /// One repository for every thread.
     /// The repository of each thread, once something asked for it.
     git: RefCell<HashMap<ThreadId, GitStatus>>,
     /// Someone asked git to stop.
     git_stopped: Cell<bool>,
     /// Files that were saved, and how many times.
     saved: RefCell<HashMap<String, (String, u32)>>,
+    /// Somebody else is about to change the next file that is saved.
+    edited_by_others: Cell<bool>,
     last_id: Cell<u32>,
 }
 
@@ -180,6 +189,12 @@ impl Demo {
     }
 
     fn write_file(&self, call: FileWrite) -> Answer {
+        if self.edited_by_others.take() {
+            let (text, version) = self.read_file(&call.path);
+            let text = format!("{text}\nAdded by somebody else.\n");
+            let mut saved = self.saved.borrow_mut();
+            saved.insert(call.path.clone(), (text, version + 1));
+        }
         let (_, version) = self.read_file(&call.path);
         if call
             .version
@@ -194,6 +209,12 @@ impl Demo {
 
     fn answer(self: &Rc<Self>, call: Call) -> Answer {
         let now = now();
+        if call.needs_full_access() && !untrack(|| self.app.shell.full_access()) {
+            return Err(RpcError::new(
+                ErrorCode::Forbidden,
+                "This device may only read.",
+            ));
+        }
         match call {
             Call::Ping(_)
             | Call::ThreadUnsubscribe(_)
