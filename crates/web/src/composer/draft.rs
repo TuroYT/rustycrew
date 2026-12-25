@@ -678,11 +678,6 @@ pub fn unsent(app: App) -> Signal<Vec<UnsentDraft>> {
     })
 }
 
-/// Throws one of them away.
-pub fn discard_unsent(project: &ProjectId) {
-    Draft::of_new_thread(project).discard();
-}
-
 /// Removes the saved drafts nobody came back to.
 fn prune(now: Millis) {
     let old = storage::keys(PREFIX)

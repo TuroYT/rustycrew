@@ -1352,7 +1352,7 @@ button.read-path:hover {
 
 /* What goes on, at the end */
 
-.now {
+.now-line {
   --icon: 0.875rem;
   display: flex;
   align-items: center;
@@ -1363,7 +1363,7 @@ button.read-path:hover {
   font-size: var(--text-xs);
   animation: appear 0.15s ease-out;
 }
-.now > .icon {
+.now-line > .icon {
   flex: none;
 }
 .now-detail {

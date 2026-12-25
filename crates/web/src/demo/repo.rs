@@ -104,7 +104,9 @@ pub fn pull_request() -> PullRequest {
     }
 }
 
-pub fn git_status() -> GitStatus {
+/// The branch of a thread, with the same files changed in each. A branch without a pull
+/// request was never pushed.
+pub fn git_status(thread: &Thread) -> GitStatus {
     let file = |path: &str, kind, untracked| FileStatus {
         path: path.into(),
         old_path: None,
@@ -112,9 +114,15 @@ pub fn git_status() -> GitStatus {
         untracked,
         conflicted: false,
     };
+    let branch = thread.workspace.branch.clone();
+    let is_default = branch.as_deref() == Some("main");
+    let is_pushed = is_default || thread.pull_request.is_some();
     GitStatus {
-        branch: Some("crew/review".into()),
-        upstream: Some("origin/crew/review".into()),
+        upstream: branch
+            .as_ref()
+            .filter(|_| is_pushed)
+            .map(|branch| format!("origin/{branch}")),
+        branch,
         ahead: 2,
         behind: 0,
         files: vec![
@@ -127,7 +135,7 @@ pub fn git_status() -> GitStatus {
         default_branch: Some("main".into()),
         ahead_of_default: 2,
         host: GitHost::GitHub,
-        pr: Some(pull_request()),
+        pr: thread.pull_request.clone(),
     }
 }
 

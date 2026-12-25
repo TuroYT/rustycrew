@@ -168,6 +168,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::EditorsList(_) => done(Ok(editors::list(app, client))),
         Call::EditorOpen(call) => done(editors::open(app, client, call).await),
         Call::SkillsList(call) => done(skills::list(app, call).await),
+        Call::SourceToolsGet(_) => done(Ok(rustycrew_git::tools().await)),
         Call::ProjectsScan(_) => done(scan::scan(app).await),
 
         Call::TerminalOpen(call) => done(app.terminals.open(app, call).await),

@@ -183,6 +183,7 @@ async fn lines_between_hunks_come_from_the_file_and_stay_inside_the_folder() {
         full::<FilesGrep>(),
         full::<SkillsList>(),
         full::<ProjectsScan>(),
+        full::<SourceToolsGet>(),
         full::<EditorsList>(),
         full::<EditorOpen>(),
         full::<GitCancel>(),

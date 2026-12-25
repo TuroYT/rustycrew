@@ -352,6 +352,16 @@ pub fn device_status(devices: &[Device]) -> Vec<DeviceStatus> {
     status.collect()
 }
 
+pub fn source_tools() -> SourceTools {
+    SourceTools {
+        git: Some("2.52.0".into()),
+        gh: Some(GhTool {
+            version: "2.81.0".into(),
+            signed_in: Some(true),
+        }),
+    }
+}
+
 pub fn editors() -> Vec<Editor> {
     [("vscode", "VS Code"), ("zed", "Zed")]
         .map(|(id, name)| Editor {

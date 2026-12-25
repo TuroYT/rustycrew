@@ -36,7 +36,7 @@ pub fn start(app: App) {
         app,
         views: RefCell::default(),
         output: RefCell::default(),
-        git: RefCell::new(repo::git_status()),
+        git: RefCell::default(),
         git_stopped: Cell::new(false),
         saved: RefCell::default(),
         last_id: Cell::new(0),
@@ -67,7 +67,8 @@ struct Demo {
     /// Everything a terminal printed.
     output: RefCell<HashMap<TerminalId, Vec<u8>>>,
     /// One repository for every thread.
-    git: RefCell<GitStatus>,
+    /// The repository of each thread, once something asked for it.
+    git: RefCell<HashMap<ThreadId, GitStatus>>,
     /// Someone asked git to stop.
     git_stopped: Cell<bool>,
     /// Files that were saved, and how many times.
@@ -225,6 +226,7 @@ impl Demo {
                 }
                 ok(())
             }
+            Call::SourceToolsGet(_) => ok(data::source_tools()),
             Call::ProjectsScan(_) => ok(data::repositories(now)),
 
             Call::ThreadCreate(call) => ok(self.create(now, call)),
@@ -263,32 +265,35 @@ impl Demo {
             Call::QueueSendNow(call) => self.send_now(&call.thread_id, &call.id),
             Call::QueueResume(call) => self.resume(&call.thread_id),
 
-            Call::GitStatusGet(_) => ok(&*self.git.borrow()),
+            Call::GitStatusGet(call) => self.edit_git(&call.thread_id, |_| {}),
             Call::GitDiffGet(_) => ok(repo::diff()),
             Call::GitTotals(call) => ok(repo::totals(&call.scope, call.base)),
             Call::GitFileLines(call) => ok(repo::lines(&call.path, call.from, call.to)),
             Call::GitCommits(_) => ok(repo::commits(now)),
             Call::GitBranches(call) => ok(repo::branches(now, &call.query)),
             Call::GitDraftMessage(_) => ok("fix: read the cookie before the token"),
-            Call::GitSwitch(call) => self.edit_git(|git| {
-                git.branch = Some(call.branch);
-                git.upstream = None;
-                git.pr = None;
-            }),
-            Call::GitDiscard(call) => self.edit_git(|git| {
+            Call::GitSwitch(call) => {
+                self.edit_thread(&call.thread_id, |thread| {
+                    thread.workspace.branch = Some(call.branch);
+                    thread.pull_request = None;
+                })?;
+                self.git.borrow_mut().remove(&call.thread_id);
+                self.edit_git(&call.thread_id, |_| {})
+            }
+            Call::GitDiscard(call) => self.edit_git(&call.thread_id, |git| {
                 git.files.retain(|file| !call.paths.contains(&file.path));
             }),
             Call::GitPush(call) => self.end_git(&call.thread_id, GitOperation::Push, || {
-                self.edit_git(|git| {
+                self.edit_git(&call.thread_id, |git| {
                     git.ahead = 0;
                     git.upstream = git.branch.as_ref().map(|branch| format!("origin/{branch}"));
                 })
             }),
             Call::GitPull(call) => self.end_git(&call.thread_id, GitOperation::Pull, || {
-                self.edit_git(|git| git.behind = 0)
+                self.edit_git(&call.thread_id, |git| git.behind = 0)
             }),
             Call::GitCommit(call) => {
-                self.edit_git(|git| {
+                self.edit_git(&call.thread_id, |git| {
                     git.files.retain(|file| {
                         call.paths
                             .as_ref()
@@ -309,9 +314,9 @@ impl Demo {
                     self.open_pull_request(&call.thread_id, call.text, call.draft)
                 })
             }
-            Call::PrRefresh(_) => ok(&self.git.borrow().pr),
-            Call::PrDetailGet(_) => {
-                let pr = self.git.borrow().pr.clone();
+            Call::PrRefresh(call) => ok(self.thread(&call.thread_id)?.pull_request),
+            Call::PrDetailGet(call) => {
+                let pr = self.thread(&call.thread_id)?.pull_request;
                 ok(pr.map(|pr| repo::pull_request_detail(now, pr)))
             }
             Call::PrSearch(call) => ok(repo::pull_requests(now, &call.query)),
@@ -473,9 +478,13 @@ impl Demo {
         self.edit_thread(&call.id, |thread| thread.put(section, moved.key, now))
     }
 
-    fn edit_git(&self, edit: impl FnOnce(&mut GitStatus)) -> Answer {
-        let mut git = self.git.borrow_mut();
-        edit(&mut git);
+    fn edit_git(&self, id: &ThreadId, edit: impl FnOnce(&mut GitStatus)) -> Answer {
+        let thread = self.thread(id)?;
+        let mut all = self.git.borrow_mut();
+        let git = all
+            .entry(id.clone())
+            .or_insert_with(|| repo::git_status(&thread));
+        edit(git);
         ok(&*git)
     }
 
@@ -486,7 +495,7 @@ impl Demo {
             checks: CheckState::Pending,
             ..repo::pull_request()
         };
-        self.edit_git(|git| {
+        self.edit_git(id, |git| {
             git.ahead = 0;
             git.pr = Some(pr.clone());
         })?;

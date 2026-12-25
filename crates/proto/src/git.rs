@@ -185,6 +185,22 @@ pub struct FileLines {
     pub total: u32,
 }
 
+/// The programs found on the server's machine to work with repositories.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceTools {
+    /// The version of git. `None` when it is not installed.
+    pub git: Option<String>,
+    /// The GitHub CLI, which pull requests need.
+    pub gh: Option<GhTool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhTool {
+    pub version: String,
+    /// `None` when it did not say.
+    pub signed_in: Option<bool>,
+}
+
 /// What a long git or `gh` operation works on, to follow it and to stop it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

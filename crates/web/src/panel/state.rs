@@ -176,26 +176,6 @@ impl ThreadPanel {
         }
     }
 
-    pub fn close_others(&mut self, id: &str) {
-        let others: Vec<String> = self.ids().into_iter().filter(|other| other != id).collect();
-        self.close(&others);
-        self.activate(id);
-    }
-
-    pub fn close_right(&mut self, id: &str) {
-        let Some(at) = self.position(id) else { return };
-        let active_goes = self.active.as_ref().and_then(|id| self.position(id)) > Some(at);
-        let right = self.ids().split_off(at + 1);
-        self.close(&right);
-        if active_goes {
-            self.activate(id);
-        }
-    }
-
-    pub fn close_all(&mut self) {
-        self.close(&self.ids());
-    }
-
     /// Opens again the tab closed last. False when there is none.
     pub fn reopen(&mut self) -> bool {
         let Some(surface) = self.closed.pop() else {
@@ -215,10 +195,6 @@ impl ThreadPanel {
             .unwrap_or(rest.len());
         rest.splice(at..at, moved);
         self.tabs = rest;
-    }
-
-    fn ids(&self) -> Vec<String> {
-        self.tabs.iter().map(Tab::id).collect()
     }
 
     /// Whether there is nothing worth remembering.
@@ -346,6 +322,11 @@ mod tests {
         format!("{names}:{}", active.unwrap_or_default())
     }
 
+    fn close_all(panel: &mut ThreadPanel) {
+        let ids: Vec<String> = panel.tabs.iter().map(Tab::id).collect();
+        panel.close(&ids);
+    }
+
     #[test]
     fn a_surface_opens_once() {
         let mut panel = panel("ab");
@@ -412,28 +393,10 @@ mod tests {
     }
 
     #[test]
-    fn others_and_those_to_the_right_close() {
-        let mut others = panel("abc");
-        others.close_others(&id("a"));
-        assert_eq!(look(&others), "a:a");
-        let mut right = panel("abcd");
-        right.close_right(&id("b"));
-        assert_eq!(look(&right), "ab:b");
-        let mut right = panel("abc");
-        right.activate(&id("a"));
-        right.close_right(&id("b"));
-        assert_eq!(look(&right), "ab:a");
-        right.close_right(&id("b"));
-        assert_eq!(look(&right), "ab:a");
-        right.close_all();
-        assert!(!right.open && right.tabs.is_empty());
-    }
-
-    #[test]
     fn closed_tabs_come_back_but_not_terminals() {
         let mut panel = panel("ab");
         panel.show(Surface::Terminal("t".into()), false);
-        panel.close_all();
+        close_all(&mut panel);
         assert!(panel.reopen());
         assert_eq!(look(&panel), "b:b");
         assert!(panel.reopen());
@@ -442,7 +405,7 @@ mod tests {
         for n in 0..REMEMBERED + 1 {
             panel.show(file(&n.to_string()), false);
         }
-        panel.close_all();
+        close_all(&mut panel);
         assert_eq!(panel.closed.len(), REMEMBERED);
     }
 

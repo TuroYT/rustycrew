@@ -195,6 +195,9 @@ rpcs! {
     /// Stops a push, a pull, a pull request creation or a clone that is running.
     write GitCancel { target: GitTarget } -> bool;
 
+    /// Looks again for git and `gh` on the server's machine.
+    private SourceToolsGet {} -> SourceTools;
+
     // Files, relative to the thread's workspace
     private FilesList { thread_id: ThreadId, path: String } -> Vec<DirEntry>;
     /// Fuzzy file names for `@` mentions. `thread_id: None` needs `project_id`.

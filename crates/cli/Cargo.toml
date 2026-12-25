@@ -11,6 +11,7 @@ description = "Run a crew of coding agents from any browser. One Rust binary."
 workspace = true
 
 [dependencies]
+rustycrew-git.workspace = true
 rustycrew-proto.workspace = true
 rustycrew-server.workspace = true
 rustycrew-store.workspace = true

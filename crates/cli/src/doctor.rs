@@ -1,7 +1,7 @@
 //! `rustycrew doctor`: what RustyCrew needs, and what is wrong with it.
 
 use crate::{HomeArgs, client::Client};
-use rustycrew_proto::{AgentInfo, AgentStatus, Settings, rpc::AgentsRefresh};
+use rustycrew_proto::{AgentInfo, AgentStatus, GhTool, Settings, rpc::AgentsRefresh};
 use rustycrew_server::{
     Config,
     assets::Assets,
@@ -9,10 +9,8 @@ use rustycrew_server::{
     config::{DEFAULT_PORT, HomeLock},
 };
 use rustycrew_store::Store;
-use std::{net::SocketAddr, path::Path, process::ExitCode, process::Stdio, time::Duration};
-use tokio::{net::TcpListener, process::Command, time::timeout};
-
-const TOOL_TIMEOUT: Duration = Duration::from_secs(10);
+use std::{net::SocketAddr, path::Path, process::ExitCode};
+use tokio::net::TcpListener;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Level {
@@ -60,8 +58,9 @@ pub async fn run(args: HomeArgs) -> anyhow::Result<ExitCode> {
             catalog::check(&settings).await
         }
     };
-    findings.push(check_git().await);
-    findings.push(check_gh().await);
+    let tools = rustycrew_git::tools().await;
+    findings.push(check_git(tools.git));
+    findings.push(check_gh(tools.gh));
     findings.extend(agents.iter().map(check_agent));
     if !agents
         .iter()
@@ -159,10 +158,10 @@ fn check_agent(agent: &AgentInfo) -> Finding {
     finding(level, &agent.name, detail.trim())
 }
 
-async fn check_git() -> Finding {
-    match output("git", &["--version"]).await {
-        Some((true, text)) => finding(Level::Good, "git", version(&text)),
-        _ => finding(
+fn check_git(found: Option<String>) -> Finding {
+    match found {
+        Some(version) => finding(Level::Good, "git", version),
+        None => finding(
             Level::Bad,
             "git",
             "not found: install it from https://git-scm.com",
@@ -170,61 +169,23 @@ async fn check_git() -> Finding {
     }
 }
 
-async fn check_gh() -> Finding {
-    let Some((true, text)) = output("gh", &["--version"]).await else {
-        return finding(
+fn check_gh(found: Option<GhTool>) -> Finding {
+    match found {
+        None => finding(
             Level::Note,
             "gh",
             "not found: needed only to open pull requests, see https://cli.github.com",
-        );
-    };
-    // Its text names the account, so only success or failure is used.
-    match output("gh", &["auth", "status"]).await {
-        Some((true, _)) => finding(Level::Good, "gh", format!("{}, signed in", version(&text))),
-        _ => finding(Level::Note, "gh", "signed out: run `gh auth login`"),
+        ),
+        Some(gh) if gh.signed_in == Some(true) => {
+            finding(Level::Good, "gh", format!("{}, signed in", gh.version))
+        }
+        Some(_) => finding(Level::Note, "gh", "signed out: run `gh auth login`"),
     }
-}
-
-/// The first word that starts with a digit.
-fn version(text: &str) -> String {
-    text.split_whitespace()
-        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
-        .unwrap_or("installed")
-        .to_owned()
-}
-
-/// Whether a tool succeeded, and what it wrote. `None` when it is missing or hangs.
-async fn output(program: &str, args: &[&str]) -> Option<(bool, String)> {
-    let running = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = timeout(TOOL_TIMEOUT, running).await.ok()?.ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    Some((output.status.success(), text))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn versions_are_found_in_what_tools_print() {
-        assert_eq!(version("git version 2.52.0"), "2.52.0");
-        assert_eq!(
-            version("gh version 2.81.0 (2026-09-30)\nhttps://x"),
-            "2.81.0"
-        );
-        assert_eq!(version(""), "installed");
-    }
-
-    #[tokio::test]
-    async fn missing_and_failing_tools_are_told_apart() {
-        assert_eq!(output("rustycrew-no-such-tool", &[]).await, None);
-        assert_eq!(output("false", &[]).await, Some((false, String::new())));
-        assert_eq!(output("echo", &["é"]).await, Some((true, "é\n".into())));
-    }
 
     #[tokio::test]
     async fn a_broken_database_is_reported_and_a_missing_one_is_fine() {

@@ -92,7 +92,7 @@ fn failure(error: rustycrew_store::StoreError) -> RpcError {
 }
 
 fn not_found() -> RpcError {
-    RpcError::new(ErrorCode::NotFound, "This schedule no longer exists.")
+    RpcError::new(ErrorCode::NotFound, "This task no longer exists.")
 }
 
 async fn load<H: Host>(host: &H, id: &ScheduleId) -> Reply<Option<Schedule>> {
@@ -150,7 +150,7 @@ pub(crate) async fn save_by<H: Host>(
     if existing.is_none() && all.len() >= MAX_SCHEDULES {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            format!("There are already {MAX_SCHEDULES} schedules. Delete one first."),
+            format!("There are already {MAX_SCHEDULES} tasks. Delete one first."),
         ));
     }
     let next_run_at = plan_next(&spec, existing.as_ref(), now, &zone_of(&spec, zone))?;
@@ -289,7 +289,7 @@ fn plan_next(
     }
     next_run(&spec.recurrence, now, zone)
         .map(Some)
-        .ok_or_else(|| RpcError::new(ErrorCode::Invalid, "This schedule would never run."))
+        .ok_or_else(|| RpcError::new(ErrorCode::Invalid, "This task would never run."))
 }
 
 pub(crate) async fn delete<H: Host>(host: &H, id: &ScheduleId) -> Reply<()> {
@@ -362,7 +362,7 @@ pub(crate) async fn fire<H: Host>(
 fn still_working() -> RpcError {
     RpcError::new(
         ErrorCode::Conflict,
-        "The previous run of this schedule is still working.",
+        "The previous run of this task is still working.",
     )
 }
 
@@ -443,7 +443,7 @@ async fn check_rights<H: Host>(host: &H, id: &ScheduleId, target: &ThreadId) -> 
         Some(mode) if rank(mode) > rank(maker.mode) => Err(RpcError::new(
             ErrorCode::Conflict,
             format!(
-                "An agent made this schedule while it worked in the mode “{}”, and this thread now works in “{}”. Read the prompt, then save the schedule to send it anyway.",
+                "An agent made this task while it worked in the mode “{}”, and this thread now works in “{}”. Read the prompt, then save the task to send it anyway.",
                 maker.mode.label(),
                 mode.label()
             ),
@@ -583,10 +583,10 @@ pub(crate) async fn target_gone<H: Host>(
     for mut schedule in all {
         let reason = match &schedule.spec.target {
             ScheduleTarget::NewThread { project_id, .. } if Some(project_id) == project => {
-                "The project of this schedule was removed."
+                "The project of this task was removed."
             }
             ScheduleTarget::Thread { thread_id } if Some(thread_id) == thread => {
-                "The thread of this schedule was deleted."
+                "The thread of this task was deleted."
             }
             _ => continue,
         };

@@ -19,6 +19,7 @@ mod remote;
 mod restore;
 mod status;
 mod text;
+mod tools;
 mod worktree;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub use grep::{DEFAULT_MATCHES, GrepSpec, MAX_MATCHES, grep};
 pub use history::{DEFAULT_PAGE, MAX_PAGE};
 pub use pulls::MAX_SEARCH;
 pub use text::{redact, redact_url, slug};
+pub use tools::tools;
 
 use exec::Run;
 pub use exec::{Update, Watch};

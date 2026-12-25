@@ -1,13 +1,15 @@
 //! Settings: git.
 
 use super::config::{agent_options, model_options};
-use super::controls::{Block, Row, Server, TextRow, locked};
+use super::controls::{Block, Row, Server, TextRow, Words, locked};
 use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
-use crate::ui::{Select, SelectOption, Size};
+use crate::ui::{Badge, BadgeKind, Button, Icon, Kind, Select, SelectOption, Size, Skeleton};
 use leptos::prelude::*;
-use rustycrew_proto::{AgentId, WriterConfig};
+use leptos::task::spawn_local;
+use rustycrew_proto::rpc::SourceToolsGet;
+use rustycrew_proto::{AgentId, GhTool, SourceTools, WriterConfig};
 
 const MAX_PREFIX_CHARS: usize = 40;
 
@@ -69,13 +71,109 @@ fn check_folder(text: &str) -> Result<String, String> {
 /// The writer of titles and commit messages, and instructions for them.
 #[component]
 pub fn SourceControl() -> impl IntoView {
+    let app = use_app();
     view! {
+        <Show when=move || app.shell.full_access()><Tools/></Show>
         <Block title="Titles and commit messages">
             <Writer/>
             <TextRow
                 words=&index::GIT_INSTRUCTIONS lines=5
                 binding=Server::new(|s| s.commit_instructions.clone(), |s, v| s.commit_instructions = v)
             />
+        </Block>
+    }
+}
+
+/// What a program is called, what is known of it, and its state in a word.
+type ToolRow = (&'static str, String, BadgeKind, &'static str);
+
+fn git_row(version: Option<&str>) -> ToolRow {
+    match version {
+        Some(version) => ("Git", version.to_owned(), BadgeKind::Success, "Available"),
+        None => (
+            "Git",
+            "Install Git on the server, then scan again: threads need it for branches and changes."
+                .to_owned(),
+            BadgeKind::Error,
+            "Not found",
+        ),
+    }
+}
+
+fn gh_row(gh: Option<&GhTool>) -> ToolRow {
+    const NAME: &str = "GitHub";
+    let Some(gh) = gh else {
+        let hint = "Install the GitHub CLI, gh, on the server to open and follow pull requests.";
+        return (NAME, hint.to_owned(), BadgeKind::Secondary, "Not found");
+    };
+    let version = format!("gh {}", gh.version);
+    match gh.signed_in {
+        Some(true) => (NAME, version, BadgeKind::Success, "Authenticated"),
+        Some(false) => (
+            NAME,
+            format!("{version}. Run gh auth login on the server, then scan again."),
+            BadgeKind::Warning,
+            "Not authenticated",
+        ),
+        None => (NAME, version, BadgeKind::Secondary, "Status unknown"),
+    }
+}
+
+/// What the server found to work with repositories.
+#[component]
+fn Tools() -> impl IntoView {
+    let app = use_app();
+    let found = RwSignal::new(None::<Result<SourceTools, String>>);
+    let scanning = RwSignal::new(false);
+    let scan = move || {
+        scanning.set(true);
+        let reply = app.net.call(SourceToolsGet {});
+        spawn_local(async move {
+            let answer = reply.await.map_err(|error| error.message);
+            let _ = found.try_set(Some(answer));
+            let _ = scanning.try_set(false);
+        });
+    };
+    scan();
+    let row = |(title, hint, kind, state): ToolRow| {
+        let words = Words::Text {
+            title: Signal::stored(title.to_owned()),
+            hint: Signal::stored(hint),
+        };
+        view! { <Row words><Badge kind>{state}</Badge></Row> }
+    };
+    let waiting = |title: &str| {
+        let words = Words::Text {
+            title: Signal::stored(title.to_owned()),
+            hint: Signal::stored("Scanning the server".to_owned()),
+        };
+        view! { <Row words><Skeleton width="4.5rem" height="1.125rem"/></Row> }
+    };
+    view! {
+        <Block
+            title="Server environment"
+            actions=move || view! {
+                <Button
+                    kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=scanning
+                    on:click=move |_| scan()
+                >
+                    "Scan again"
+                </Button>
+            }
+        >
+            {move || found.with(|found| match found {
+                None => view! { {waiting("Git")}{waiting("GitHub")} }.into_any(),
+                Some(Ok(tools)) => view! {
+                    {row(git_row(tools.git.as_deref()))}{row(gh_row(tools.gh.as_ref()))}
+                }
+                .into_any(),
+                Some(Err(why)) => view! {
+                    <p class="settings-empty" role="alert">
+                        {format!("Could not scan the server environment. {why}")}
+                    </p>
+                }
+                .into_any(),
+            })}
         </Block>
     }
 }
@@ -166,6 +264,28 @@ fn Writer() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_tool_says_its_state() {
+        let state = |(_, hint, _, state): ToolRow| (hint, state);
+        assert_eq!(
+            state(git_row(Some("2.52.0"))),
+            ("2.52.0".into(), "Available")
+        );
+        assert_eq!(state(git_row(None)).1, "Not found");
+        assert_eq!(state(gh_row(None)).1, "Not found");
+        let gh = |signed_in| {
+            state(gh_row(Some(&GhTool {
+                version: "2.81.0".into(),
+                signed_in,
+            })))
+        };
+        assert_eq!(gh(Some(true)), ("gh 2.81.0".into(), "Authenticated"));
+        assert_eq!(gh(None), ("gh 2.81.0".into(), "Status unknown"));
+        let (hint, state) = gh(Some(false));
+        assert_eq!(state, "Not authenticated");
+        assert!(hint.contains("gh auth login"), "{hint}");
+    }
 
     #[test]
     fn prefixes_git_accepts() {

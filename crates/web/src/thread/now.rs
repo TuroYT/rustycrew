@@ -52,7 +52,7 @@ fn Line(
     children: Children,
 ) -> impl IntoView {
     view! {
-        <div class=format!("now {class}")>
+        <div class=format!("now-line {class}")>
             <Glyph icon/>
             <span class="truncate" dir="auto" role=alert.then_some("alert")>
                 {title}

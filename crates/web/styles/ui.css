@@ -317,13 +317,6 @@ textarea.input {
   min-height: var(--control-height-sm);
   padding-inline: calc(0.625rem - 1px);
 }
-.input-compact {
-  min-height: 1.75rem;
-  padding-inline: calc(0.5rem - 1px);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-  line-height: 1rem;
-}
 .input.mono {
   font-size: var(--text-code);
 }
