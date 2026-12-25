@@ -48,8 +48,8 @@ async fn clones_a_local_repository() {
     assert!(error.is_err() && !parent.join("x").exists());
     let error = Repo::clone("ext::sh -c touch% pwned", &parent).await;
     assert!(error.is_err() && !parent.join("pwned").exists());
-    let gone = file_url(&bare).replace("file://", "file://me:hunter2@") + "/x";
-    let error = Repo::clone(&gone, &parent).await.unwrap_err();
+    let gone = "https://me:hunter2@127.0.0.1:1/x";
+    let error = Repo::clone(gone, &parent).await.unwrap_err();
     assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
     assert!(!parent.join("x").exists());
 }

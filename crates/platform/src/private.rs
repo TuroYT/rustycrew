@@ -175,46 +175,8 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::assert_private;
     use std::{fs, io::Write};
-
-    /// Who may use a file, in the words of the system.
-    #[cfg(windows)]
-    fn rules(path: &Path) -> Vec<String> {
-        let output = std::process::Command::new("icacls")
-            .arg(path)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stdout).into_owned();
-        let shown = path.to_str().unwrap();
-        text.lines()
-            .map(|line| line.trim_start_matches(shown).trim().to_owned())
-            .take_while(|line| !line.is_empty())
-            .collect()
-    }
-
-    #[cfg(windows)]
-    #[track_caller]
-    fn assert_private(path: &Path) {
-        let user = std::env::var("USERNAME").unwrap().to_lowercase();
-        let rules = rules(path);
-        assert_eq!(rules.len(), 2, "{rules:?}");
-        assert!(
-            rules.iter().any(|rule| rule.to_lowercase().contains(&user)),
-            "{rules:?}"
-        );
-        assert!(
-            rules.iter().any(|rule| rule.contains("SYSTEM")),
-            "{rules:?}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[track_caller]
-    fn assert_private(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o077, 0, "{mode:o}");
-    }
 
     #[test]
     fn new_folders_and_files_are_private() {

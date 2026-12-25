@@ -2,6 +2,10 @@
 
 use super::harness::*;
 use crate::hub::ClientId;
+use rustycrew_platform::{
+    path::canonicalize,
+    testing::{SHELL, link_folder},
+};
 use rustycrew_proto::{rpc::*, *};
 use std::{fs, path::Path};
 
@@ -121,7 +125,7 @@ async fn a_change_of_agents_is_announced_and_the_catalog_refreshed() {
     let world = World::new().await;
     let (_client, mut frames) = world.app.hub.connect();
     let mut sent = world.app.store.settings().await.unwrap();
-    sent.shell = "/bin/sh".into();
+    sent.shell = SHELL.into();
     world.call(SettingsSave { settings: sent }).await.unwrap();
     let frame = frames.recv().await.unwrap();
     let ServerFrame::Shell {
@@ -130,7 +134,7 @@ async fn a_change_of_agents_is_announced_and_the_catalog_refreshed() {
     else {
         panic!("{frame:?}")
     };
-    assert_eq!(settings.shell, "/bin/sh");
+    assert_eq!(settings.shell, SHELL);
 }
 
 #[test]
@@ -336,13 +340,12 @@ async fn files_are_listed_read_and_saved_inside_the_workspace() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn links_and_dots_cannot_leave_the_workspace() {
     let world = World::new().await;
     let outside = tempfile::tempdir().unwrap();
     put(outside.path(), "secret.txt", "top secret");
-    std::os::unix::fs::symlink(outside.path(), world.folder().join("out")).unwrap();
+    link_folder(outside.path(), &world.folder().join("out"));
     let id = world.thread(PermissionMode::FullAccess, None).await.id;
     for path in [
         "out/secret.txt",
@@ -461,7 +464,7 @@ async fn files_are_found_by_a_few_letters_and_git_decides_what_exists() {
 async fn folders_are_browsed_and_projects_added_by_their_real_path() {
     let world = World::new().await;
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = canonicalize(dir.path()).unwrap();
     fs::create_dir_all(root.join("beta/.git")).unwrap();
     fs::create_dir_all(root.join("alpha")).unwrap();
     fs::write(root.join("file.txt"), "x").unwrap();
@@ -478,9 +481,7 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
     let home = world.call(browse(None)).await.unwrap();
     assert_eq!(
         home.path,
-        std::env::home_dir()
-            .unwrap()
-            .canonicalize()
+        canonicalize(std::env::home_dir().unwrap())
             .unwrap()
             .to_str()
             .unwrap()
@@ -556,7 +557,7 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
 async fn a_project_can_be_made_from_nothing_or_cloned() {
     let world = World::new().await;
     let dir = tempfile::tempdir().unwrap();
-    let parent = dir.path().canonicalize().unwrap();
+    let parent = canonicalize(dir.path()).unwrap();
     let created = world
         .call(ProjectCreate {
             parent: parent.to_str().unwrap().into(),
@@ -593,10 +594,7 @@ async fn a_project_can_be_made_from_nothing_or_cloned() {
     assert!(cloned.is_git);
     assert_eq!(
         cloned.path,
-        world
-            .dir
-            .path()
-            .canonicalize()
+        canonicalize(world.dir.path())
             .unwrap()
             .join("new-app")
             .to_str()
@@ -1253,7 +1251,7 @@ async fn discarding_restores_files_and_a_repository_without_a_remote_says_so() {
 async fn a_folder_that_is_not_a_repository_has_no_git_state() {
     let world = World::new().await;
     let plain = tempfile::tempdir().unwrap();
-    let path = plain.path().canonicalize().unwrap();
+    let path = canonicalize(plain.path()).unwrap();
     let project = world
         .call(ProjectAdd {
             path: path.to_str().unwrap().into(),
@@ -1677,7 +1675,7 @@ async fn threads_without_a_project_leave_a_repository_around_the_data_folder_alo
     let thread = world.settled(&thread.id).await;
     let folder = Path::new(&thread.workspace.path);
     let top = git(folder, &["rev-parse", "--show-toplevel"]);
-    assert_eq!(Path::new(&top), folder.canonicalize().unwrap());
+    assert_eq!(Path::new(&top), canonicalize(folder).unwrap());
     assert_eq!(git(home, &["for-each-ref"]), "");
 
     // One that cannot begin leaves nothing behind.

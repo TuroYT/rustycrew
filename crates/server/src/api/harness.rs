@@ -39,7 +39,10 @@ fn fake_agent() -> &'static str {
             .ancestors()
             .find(|dir| dir.parent().is_some_and(is_target))
             .expect("tests run from cargo's target folder");
-        let binary = profile.join("rustycrew-fake-agent");
+        let binary = profile.join(format!(
+            "rustycrew-fake-agent{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-agent/src");
         if modified(&binary) <= newest(&sources) {
             let mut build = Command::new(env!("CARGO"));
@@ -146,7 +149,7 @@ impl World {
         let world = Self { app, project, dir };
         world
             .set(|settings| {
-                settings.shell = "/bin/sh".into();
+                settings.shell = rustycrew_platform::testing::SHELL.into();
                 let fake = AgentSettings {
                     driver: Some(Driver::Claude),
                     command: fake_agent().into(),
@@ -290,6 +293,6 @@ trait CanonicalOrCreate {
 impl CanonicalOrCreate for PathBuf {
     fn canonicalize_or_create(self) -> PathBuf {
         std::fs::create_dir_all(&self).unwrap();
-        self.canonicalize().unwrap()
+        rustycrew_platform::path::canonicalize(self).unwrap()
     }
 }

@@ -10,6 +10,10 @@ description = "What differs between Unix and Windows: processes, programs, paths
 [lints]
 workspace = true
 
+[features]
+# Helpers for the tests of the other crates.
+testing = []
+
 [dependencies]
 tokio.workspace = true
 

@@ -200,6 +200,7 @@ impl HomeLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_platform::testing::assert_private;
 
     #[test]
     fn local_urls_point_at_an_address_that_answers() {
@@ -238,10 +239,8 @@ mod tests {
         assert!(Running::read(&home).is_none());
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_token_file_is_private_even_over_a_leftover() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("server.json.new"), "left by a crash").unwrap();
         let running = Running {
@@ -250,8 +249,7 @@ mod tests {
             token: "t".into(),
         };
         running.write(dir.path()).unwrap();
-        let mode = fs::metadata(dir.path().join("server.json")).unwrap();
-        assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+        assert_private(&dir.path().join("server.json"));
         assert_eq!(Running::read(dir.path()).unwrap().token, "t");
     }
 

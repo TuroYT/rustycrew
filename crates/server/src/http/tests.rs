@@ -123,7 +123,7 @@ impl TestServer {
         });
         // The login shell of whoever runs the tests may take seconds to start.
         let settings = Settings {
-            shell: "/bin/sh".into(),
+            shell: rustycrew_platform::testing::SHELL.into(),
             ..Settings::default()
         };
         app.store.settings_save(&settings).await.unwrap();

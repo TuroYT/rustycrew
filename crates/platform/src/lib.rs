@@ -7,6 +7,8 @@ pub mod path;
 pub mod private;
 pub mod program;
 pub mod shell;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(windows)]
 mod win32;
 

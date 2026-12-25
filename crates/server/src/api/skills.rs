@@ -227,6 +227,7 @@ fn unquote(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_platform::testing::link_folder;
 
     fn skill(dir: &Path, folder: &str, text: &str) {
         let at = dir.join(folder);
@@ -314,7 +315,7 @@ mod tests {
             "secret",
             "---\nname: secret\ndescription: leaked\n---\n",
         );
-        std::os::unix::fs::symlink(outside.join("secret"), skills.join("link")).unwrap();
+        link_folder(&outside.join("secret"), &skills.join("link"));
         let project = canonicalize(&project).unwrap();
         let found = scan(&skills, SkillSource::Project, Some(&project));
         let names: Vec<_> = found.iter().map(|skill| skill.name.as_str()).collect();

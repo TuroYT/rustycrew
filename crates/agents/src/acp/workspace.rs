@@ -118,7 +118,7 @@ mod tests {
     fn a_link_out_of_the_folder_is_outside() {
         let (dir, root) = root();
         let outside = tempfile::tempdir().unwrap();
-        crate::testing::link_folder(outside.path(), &dir.path().join("link"));
+        rustycrew_platform::testing::link_folder(outside.path(), &dir.path().join("link"));
         assert!(!root.contains("link/secret"));
         assert!(!root.contains(&dir.path().join("link").to_string_lossy()));
     }

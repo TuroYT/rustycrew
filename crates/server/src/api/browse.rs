@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn links_to_folders_are_folders_and_broken_links_are_left_out() {
-        use crate::testing::link_folder;
+        use rustycrew_platform::testing::link_folder;
         let dir = tempfile::tempdir().unwrap();
         let root = canonicalize(dir.path()).unwrap();
         fs::create_dir(root.join("real")).unwrap();

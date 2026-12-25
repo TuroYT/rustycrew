@@ -514,7 +514,8 @@ async fn drop_lock(dir: &Path, started: std::time::SystemTime) {
     let lock = Path::new(&folder).join("index.lock");
     // Another git may hold it for a moment: what is left after that belongs to nobody.
     for _ in 0..20 {
-        let made = lock.metadata().and_then(|found| found.created());
+        // Not when it was created: a file gets the time of the last one of its name.
+        let made = lock.metadata().and_then(|found| found.modified());
         let Some(made) = made.ok().filter(|made| *made >= started) else {
             return;
         };

@@ -1,5 +1,7 @@
 use super::*;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use rustycrew_platform::testing::{
+    freeze_folder, is_root, link_file, link_folder, lock_folder, unlock_folder,
+};
 
 /// A canonical workspace root with an `outside` folder beside it.
 struct Space {
@@ -10,7 +12,7 @@ struct Space {
 
 fn space() -> Space {
     let home = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(home.path()).unwrap();
+    let base = path::canonicalize(home.path()).unwrap();
     let (root, outside) = (base.join("work"), base.join("outside"));
     fs::create_dir_all(&root).unwrap();
     fs::create_dir_all(&outside).unwrap();
@@ -108,17 +110,23 @@ fn absolute_paths_work_only_inside_the_root() {
 fn links_inside_the_workspace_work_and_links_out_do_not() {
     let s = space();
     s.put("real/inner.txt", "hello");
-    symlink(s.root.join("real"), s.root.join("alias")).unwrap();
-    symlink("real/inner.txt", s.root.join("file-link")).unwrap();
-    symlink(&s.outside, s.root.join("escape")).unwrap();
-    symlink(s.outside.join("secret.txt"), s.root.join("steal.txt")).unwrap();
-    symlink("nowhere", s.root.join("dangling")).unwrap();
-    symlink("loop-b", s.root.join("loop-a")).unwrap();
-    symlink("loop-a", s.root.join("loop-b")).unwrap();
-
+    link_folder(&s.root.join("real"), &s.root.join("alias"));
+    link_folder(&s.outside, &s.root.join("escape"));
     assert_eq!(s.text("alias/inner.txt").0, "hello");
-    assert_eq!(s.text("file-link").0, "hello");
-    for bad in ["escape", "escape/secret.txt", "steal.txt"] {
+    let mut escapes = vec!["escape", "escape/secret.txt"];
+    if link_file(s.outside.join("secret.txt"), s.root.join("steal.txt")) {
+        escapes.push("steal.txt");
+        let inner = Path::new("real").join("inner.txt");
+        assert!(link_file(inner, s.root.join("file-link")));
+        assert!(link_file("nowhere", s.root.join("dangling")));
+        assert!(link_file("loop-b", s.root.join("loop-a")));
+        assert!(link_file("loop-a", s.root.join("loop-b")));
+        assert_eq!(s.text("file-link").0, "hello");
+        let dangling = error_of(read(&s.root, "dangling"));
+        assert!(dangling.message.contains("does not exist"));
+        assert_eq!(error_of(read(&s.root, "loop-a")).code, ErrorCode::External);
+    }
+    for &bad in &escapes {
         let error = error_of(read(&s.root, bad));
         assert_eq!(error.code, ErrorCode::Invalid, "{bad}");
         assert!(
@@ -127,14 +135,9 @@ fn links_inside_the_workspace_work_and_links_out_do_not() {
             error.message
         );
     }
-    assert!(
-        error_of(read(&s.root, "dangling"))
-            .message
-            .contains("does not exist")
-    );
-    assert_eq!(error_of(read(&s.root, "loop-a")).code, ErrorCode::External);
     // Writing through them is refused the same way, and the outside file is untouched.
-    for bad in ["steal.txt", "escape/new.txt"] {
+    escapes.push("escape/new.txt");
+    for bad in escapes {
         let error = error_of(write(&s.root, bad, "pwned", None));
         assert_eq!(error.code, ErrorCode::Invalid, "{bad}");
     }
@@ -166,8 +169,8 @@ fn listings_put_folders_first_and_hide_git() {
     let s = space();
     s.put("b.txt", "");
     s.put("A.txt", "");
-    // The default file system of macOS does not tell a.txt from A.txt.
-    let both_cases = !cfg!(target_os = "macos");
+    // The usual file systems of macOS and Windows do not tell a.txt from A.txt.
+    let both_cases = cfg!(target_os = "linux");
     if both_cases {
         s.put("a.txt", "");
     }
@@ -176,9 +179,9 @@ fn listings_put_folders_first_and_hide_git() {
     s.put("Beta/x", "");
     s.put(".hidden", "");
     fs::create_dir(s.root.join(".git")).unwrap();
-    symlink(s.root.join("zed"), s.root.join("link-to-folder")).unwrap();
-    symlink(&s.outside, s.root.join("link-out")).unwrap();
-    symlink("nowhere", s.root.join("broken")).unwrap();
+    link_folder(&s.root.join("zed"), &s.root.join("link-to-folder"));
+    link_folder(&s.outside, &s.root.join("link-out"));
+    link_folder(&s.outside.join("gone"), &s.root.join("broken"));
 
     let list = list(&s.root, "").unwrap();
     let names: Vec<_> = list.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
@@ -218,7 +221,7 @@ fn a_git_file_of_a_worktree_is_hidden_too() {
 fn listed_paths_are_relative_to_the_workspace() {
     let s = space();
     s.put("src/deep/x.rs", "");
-    symlink(s.root.join("src"), s.root.join("alias")).unwrap();
+    link_folder(&s.root.join("src"), &s.root.join("alias"));
     let paths = |folder: &str| -> Vec<String> {
         list(&s.root, folder)
             .unwrap()
@@ -244,17 +247,74 @@ fn listing_errors_are_readable() {
     assert!(file.message.contains("not a folder"), "{}", file.message);
     let locked = s.root.join("locked");
     fs::create_dir(&locked).unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    lock_folder(&locked);
     let denied = list(&s.root, "locked");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-    if nix_is_root() {
-        return;
+    unlock_folder(&locked);
+    if !is_root() {
+        assert!(error_of(denied).message.contains("not allowed"));
     }
-    assert!(error_of(denied).message.contains("not allowed"));
 }
 
-fn nix_is_root() -> bool {
-    fs::metadata("/proc/self").is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0)
+/// Ways out of the workspace, or into its `.git`, that only Windows has.
+#[cfg(windows)]
+#[test]
+fn windows_paths_cannot_escape_either() {
+    let s = space();
+    s.put("a.txt", "x");
+    s.put("sub/b.txt", "x");
+    s.put(".git/config", "[core]");
+    let root = s.root.display().to_string();
+    let drive = &root[..2];
+    let outside = s.outside.join("secret.txt").display().to_string();
+    for bad in [
+        r"..\outside\secret.txt".to_owned(),
+        r"sub\..\..\outside\secret.txt".to_owned(),
+        r"\Windows\win.ini".to_owned(),
+        "/Windows/win.ini".to_owned(),
+        format!("{drive}a.txt"),
+        format!("{drive}..\\outside\\secret.txt"),
+        r"\\localhost\C$\Windows\win.ini".to_owned(),
+        r"\\.\C:".to_owned(),
+        format!(r"\\?\{outside}"),
+        outside,
+        "a.txt:stream".to_owned(),
+        "a.txt::$DATA".to_owned(),
+        "sub::$INDEX_ALLOCATION/b.txt".to_owned(),
+        "NUL".to_owned(),
+        "con.txt".to_owned(),
+        "sub/COM1".to_owned(),
+        "a.txt.".to_owned(),
+        "a.txt ".to_owned(),
+    ] {
+        let read = error_of(read(&s.root, &bad));
+        assert_eq!(read.code, ErrorCode::Invalid, "{bad}: {read:?}");
+        let written = error_of(write(&s.root, &bad, "pwned", None));
+        assert_eq!(written.code, ErrorCode::Invalid, "{bad}: {written:?}");
+    }
+    // The same place in the other ways to write it.
+    for same in [
+        r"SUB\B.TXT".to_owned(),
+        format!("{}/Sub/b.txt", root.to_lowercase()),
+        format!(r"\\?\{root}\sub\b.txt"),
+    ] {
+        assert_eq!(
+            locate(&s.root, &same).unwrap().parts,
+            ["sub", "b.txt"],
+            "{same}"
+        );
+    }
+    let mut hidden = vec![r".GIT\config", ".git./config", ".Git/hooks/post-commit"];
+    if s.root.join("GIT~1").exists() {
+        hidden.push("GIT~1/config");
+    }
+    for path in hidden {
+        let version = version_of(b"[core]");
+        error_of(write(&s.root, path, "x", Some(&version)));
+        error_of(write(&s.root, path, "x", None));
+    }
+    let config = fs::read_to_string(s.root.join(".git/config")).unwrap();
+    assert_eq!(config, "[core]");
+    assert!(!s.root.join(".git/hooks").exists());
 }
 
 #[test]
@@ -405,8 +465,9 @@ fn things_that_are_not_files_are_refused_without_blocking() {
     );
     assert_eq!(error_of(read(&s.root, "missing")).code, ErrorCode::NotFound);
     let fifo = s.root.join("pipe");
-    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
-    if made.is_ok_and(|status| status.success()) {
+    let make = || std::process::Command::new("mkfifo").arg(&fifo).status();
+    // Windows keeps its devices out of folders: their names are refused.
+    if cfg!(unix) && make().is_ok_and(|status| status.success()) {
         assert!(
             error_of(read(&s.root, "pipe"))
                 .message
@@ -466,18 +527,22 @@ fn saving_needs_the_version_that_was_read() {
 #[test]
 fn saving_keeps_the_mode_and_writes_through_links_inside() {
     let s = space();
-    s.put("run.sh", "#!/bin/sh\n");
-    fs::set_permissions(s.root.join("run.sh"), fs::Permissions::from_mode(0o750)).unwrap();
-    let version = s.text("run.sh").1;
-    write(&s.root, "run.sh", "#!/bin/sh\necho hi\n", Some(&version)).unwrap();
-    let mode = fs::metadata(s.root.join("run.sh"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o750);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        s.put("run.sh", "#!/bin/sh\n");
+        let script = s.root.join("run.sh");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+        let version = s.text("run.sh").1;
+        write(&s.root, "run.sh", "#!/bin/sh\necho hi\n", Some(&version)).unwrap();
+        let mode = fs::metadata(script).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o750);
+    }
 
     s.put("real.txt", "old");
-    symlink("real.txt", s.root.join("link.txt")).unwrap();
+    if !link_file("real.txt", s.root.join("link.txt")) {
+        return;
+    }
     let version = s.text("link.txt").1;
     write(&s.root, "link.txt", "new", Some(&version)).unwrap();
     assert!(
@@ -493,10 +558,17 @@ fn read_only_files_and_git_internals_are_not_saved() {
     let s = space();
     s.put("locked.txt", "x");
     let version = s.text("locked.txt").1;
-    fs::set_permissions(s.root.join("locked.txt"), fs::Permissions::from_mode(0o444)).unwrap();
+    let set_read_only = |is_read_only: bool| {
+        let file = s.root.join("locked.txt");
+        let mut rights = fs::metadata(&file).unwrap().permissions();
+        rights.set_readonly(is_read_only);
+        fs::set_permissions(file, rights).unwrap();
+    };
+    set_read_only(true);
     let error = error_of(write(&s.root, "locked.txt", "y", Some(&version)));
     assert!(error.message.contains("read-only"), "{}", error.message);
     assert_eq!(fs::read_to_string(s.root.join("locked.txt")).unwrap(), "x");
+    set_read_only(false);
 
     for path in [".git/hooks/pre-commit", "sub/.git/config", ".git"] {
         let error = error_of(write(&s.root, path, "x", None));
@@ -539,10 +611,10 @@ fn a_failed_save_leaves_the_old_file_and_no_temporary_file() {
     s.put("dir/a.txt", "old");
     let version = s.text("dir/a.txt").1;
     let folder = s.root.join("dir");
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    freeze_folder(&folder);
     let result = write(&s.root, "dir/a.txt", "new", Some(&version));
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
-    if !nix_is_root() {
+    unlock_folder(&folder);
+    if !is_root() {
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "old");
     }
