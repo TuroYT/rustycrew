@@ -1,0 +1,142 @@
+name: Release
+
+# A tag v* builds every archive and opens a draft release. A manual run builds the
+# same files but publishes nothing: take them from the run's artifacts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  web:
+    name: Web client
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - run: trunk build --release
+        working-directory: crates/web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: crates/web/dist
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: web
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built on the oldest runner image, so that the program needs glibc 2.35 or newer.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal --target ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: crates/web/dist
+      - run: cargo build --release --locked -p rustycrew --target ${{ matrix.target }}
+      - name: Archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          version="$REF_NAME"
+          if [ "$IS_TAG" != true ]; then version="dev-${GITHUB_SHA::7}"; fi
+          name="rustycrew-$version-$TARGET"
+          mkdir "$name" dist
+          cp LICENSE NOTICE "$name/"
+          if [[ "$TARGET" == *windows* ]]; then
+            cp "target/$TARGET/release/rustycrew.exe" "$name/"
+            7z a -bso0 "dist/$name.zip" "$name"
+          else
+            cp "target/$TARGET/release/rustycrew" "$name/"
+            tar -czf "dist/$name.tar.gz" "$name"
+          fi
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  checksums:
+    name: Checksums and attestations
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          path: files
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: files
+        run: sha256sum rustycrew-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: files/rustycrew-*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: files/*
+          if-no-files-found: error
+
+  publish:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+          path: files
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --title "$TAG" --generate-notes
