@@ -11,7 +11,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{OnceLock, mpsc},
+    sync::{Mutex, OnceLock, PoisonError, mpsc},
     time::Duration,
 };
 
@@ -202,7 +202,19 @@ pub fn scaled(time: Duration) -> Duration {
             .filter(|speed: &f64| speed.is_finite() && *speed > 0.0)
             .unwrap_or(1.0)
     });
-    time.div_f64(speed.max(0.001))
+    let time = time.div_f64(speed.max(0.001));
+    if cfg!(windows) { owed(time) } else { time }
+}
+
+/// Windows sleeps 16 ms or not at all, so short pauses add up until they are worth one.
+fn owed(time: Duration) -> Duration {
+    static OWED: Mutex<Duration> = Mutex::new(Duration::ZERO);
+    let mut owed = OWED.lock().unwrap_or_else(PoisonError::into_inner);
+    *owed += time;
+    if *owed < Duration::from_millis(16) {
+        return Duration::ZERO;
+    }
+    std::mem::take(&mut *owed)
 }
 
 pub fn play(stage: &mut dyn Stage, prompt: &str) -> Step<End> {

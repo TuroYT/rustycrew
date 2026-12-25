@@ -111,7 +111,12 @@ mod unix {
 mod windows {
     use super::{Child, Command, Console, Path, io};
     use crate::win32::{self, Job, Process};
-    use std::{fs::File, os::windows::io::AsHandle, sync::Arc, time::SystemTime};
+    use std::{
+        fs::File,
+        os::windows::io::{AsHandle, BorrowedHandle},
+        sync::Arc,
+        time::{Duration, SystemTime},
+    };
 
     const CREATE_SUSPENDED: u32 = 0x4;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
@@ -205,9 +210,11 @@ mod windows {
             let is = |one: &Process, name: &str| one.name.eq_ignore_ascii_case(name);
             // A number used again may name the parent of a stranger.
             let is_ours = |one: &&Process| {
-                let process = win32::open_process(one.pid);
                 !is(one, "conhost.exe")
-                    && process.is_ok_and(|it| self.job.holds(it.as_handle()).unwrap_or(false))
+                    && win32::open_process(one.pid).is_ok_and(|process| {
+                        let process = process.as_handle();
+                        self.job.holds(process).unwrap_or(false) && has_settled(process)
+                    })
             };
             let shell = &all.iter().find(|one| one.pid == self.pid)?.name;
             let mut parent = self.pid;
@@ -248,6 +255,12 @@ mod windows {
         pub fn kill_leftovers(&self, _: &Path) {
             self.kill();
         }
+    }
+
+    /// Some shells start programs just to draw their prompt. Nobody waits for those.
+    fn has_settled(process: BorrowedHandle<'_>) -> bool {
+        const SETTLED: Duration = Duration::from_millis(300);
+        win32::started(process).is_ok_and(|began| began.elapsed().is_ok_and(|age| age >= SETTLED))
     }
 
     pub fn spawn_apart(command: &mut Command) -> io::Result<Child> {

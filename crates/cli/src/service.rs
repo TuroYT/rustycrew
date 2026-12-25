@@ -792,6 +792,7 @@ mod tests {
         assert!(plist.contains("<string>/usr/bin:/a&amp;b &lt;c&gt;</string>"));
         assert!(plist.contains("    <string>/x/50% $HOME\\é</string>\n"));
         assert!(plist.contains("  <key>Label</key>\n"));
-        assert!(plist.contains("<string>/x/logs/launchd.log</string>"));
+        let log = log_folder(Path::new("/x")).display().to_string();
+        assert!(plist.contains(&format!("<string>{log}/launchd.log</string>")));
     }
 }

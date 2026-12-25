@@ -196,7 +196,14 @@ async fn a_flood_never_makes_the_client_lag() {
     // The console of Windows draws its screen instead of passing on every byte.
     let size = if cfg!(windows) { 2_000_000 } else { 20_000_000 };
     let command = format!("head -c {size} /dev/zero | tr '\\0' x; echo; echo the-''end; exit 0");
-    let id = fixture.open("here", &command).await.unwrap().id;
+    let call = TerminalOpen {
+        project_id: "here".into(),
+        thread_id: None,
+        cols: 80,
+        rows: 24,
+        command: Some(command),
+    };
+    let id = terminals.open(app, call).await.unwrap().id;
     let replay = terminals.attach(app, client, &id).unwrap();
     let mut end = replay.offset + STANDARD.decode(replay.data).unwrap().len() as u64;
     let mut tail = Vec::new();

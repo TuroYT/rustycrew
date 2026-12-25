@@ -38,3 +38,10 @@ jobs:
       - run: cargo test --no-run ${{ matrix.crates }}
       - run: cargo test --no-fail-fast ${{ matrix.crates }}
         timeout-minutes: 10
+      - if: matrix.crates == '-p rustycrew'
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          rustc --version
+          $program = (cargo build -p rustycrew --message-format=json | ConvertFrom-Json | Where-Object executable | Select-Object -Last 1).executable
+          ./scripts/test-windows-service.ps1 -Program $program

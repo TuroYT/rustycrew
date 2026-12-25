@@ -160,6 +160,10 @@ impl World {
                             world.dir.path().join("fake").to_str().unwrap().into(),
                         ),
                         ("RUSTYCREW_FAKE_SPEED".into(), "20".into()),
+                        (
+                            "RUSTYCREW_FAKE_PIDS".into(),
+                            world.dir.path().join("pids").to_str().unwrap().into(),
+                        ),
                     ]),
                     ..AgentSettings::default()
                 };
@@ -223,6 +227,13 @@ impl World {
     pub async fn thread(&self, mode: PermissionMode, message: Option<&str>) -> Thread {
         let new = self.options(mode, message);
         self.app.engine.create(&self.app, new).await.unwrap()
+    }
+
+    pub fn kill_agents(&self) {
+        for entry in std::fs::read_dir(self.dir.path().join("pids")).unwrap() {
+            let name = entry.unwrap().file_name();
+            rustycrew_platform::testing::kill(name.to_str().unwrap().parse().unwrap());
+        }
     }
 
     /// Waits until the thread is idle again.

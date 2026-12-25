@@ -184,7 +184,7 @@ mod tests {
             mime: "text/plain".into(),
             size: 3,
         }];
-        let file = config().attachment(&"att_1".into());
+        let file = std::path::absolute(config().attachment(&"att_1".into())).unwrap();
         assert_eq!(
             text(&config(), &message, None),
             format!(
