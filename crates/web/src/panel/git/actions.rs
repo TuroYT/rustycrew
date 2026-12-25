@@ -203,9 +203,12 @@ fn icon_of(quick: &Quick) -> Icon {
         Ok(Action::Push | Action::CommitPush) => Icon::CloudUpload,
         Ok(Action::Pull) => Icon::CloudDownload,
         Ok(Action::Request | Action::CommitPushRequest) => Icon::GitPullRequestArrow,
-        Err(_) if quick.label == "Push" => Icon::CloudUpload,
-        Err(_) if quick.label == "Commit" => Icon::GitCommitHorizontal,
-        Err(_) => Icon::Info,
+        Err(_) => match quick.label.as_str() {
+            "Commit" => Icon::GitCommitHorizontal,
+            "Push" | "Commit & push" => Icon::CloudUpload,
+            "Pull" => Icon::CloudDownload,
+            _ => Icon::Info,
+        },
     }
 }
 

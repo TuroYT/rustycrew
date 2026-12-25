@@ -191,9 +191,16 @@ fn Comparison(changes: Changes) -> impl IntoView {
             cursor: None,
             limit: BRANCHES,
         });
+        let start = thread.workspace.base_branch.clone();
+        let any = untrack(|| app.shell.full_access());
         spawn_local(async move {
-            let reply = reply.await;
-            let _ = branches.try_set(Load::from(reply.map(|page| page.branches)));
+            let reply = reply.await.map(|mut page| {
+                // The server refuses the others to a device that may only read.
+                page.branches
+                    .retain(|branch| any || branch.default || start.as_ref() == Some(&branch.name));
+                page.branches
+            });
+            let _ = branches.try_set(Load::from(reply));
         });
     }
     let head = Memo::new(move |_| {

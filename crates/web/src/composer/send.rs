@@ -231,6 +231,7 @@ pub fn SendButton(
     /// It waits for its files.
     held: Signal<bool>,
     can_send: Memo<bool>,
+    read_only: Signal<bool>,
     /// Why it cannot be sent, when that is not obvious.
     why: Memo<Option<String>>,
     on_send: Callback<Which>,
@@ -250,6 +251,7 @@ pub fn SendButton(
     });
     let waits = move || sending.get() || held.get();
     let off = move || match shown.get() {
+        _ if read_only.get() => true,
         Act::Stop => stopper.is_some_and(|stopper| stopper.is_pending()),
         Act::Resume => sending.get(),
         _ => waits() || !can_send.get(),
@@ -259,6 +261,7 @@ pub fn SendButton(
         act => act.label(),
     };
     let tip = move || match shown.get() {
+        act if read_only.get() => format!("{}: this device can only read", act.label()),
         Act::Stop if stopper.is_some_and(|stopper| stopper.is_pending()) => "Stopping…".to_owned(),
         Act::Stop => commands.shortcut("thread.stop").map_or_else(
             || "Interrupt".to_owned(),

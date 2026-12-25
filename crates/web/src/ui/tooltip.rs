@@ -1,6 +1,6 @@
 //! Tooltips for every element with a `data-tip` attribute, with the shortcut found in
 //! `data-tip-keys`. `data-tip-code` shows it as code, `data-tip-side="above"` prefers
-//! that side. One element serves the whole page and moves from one trigger to the next:
+//! that side and "beside" leaves what is below visible. One element serves the whole page and moves from one trigger to the next:
 //!
 //! ```ignore
 //! view! { <a href="/usage" data-tip="Usage">…</a> }
@@ -55,6 +55,7 @@ fn tip_of(element: &web_sys::Element) -> Option<Tip> {
         code: element.has_attribute("data-tip-code"),
         side: match element.get_attribute("data-tip-side").as_deref() {
             Some("above") => Side::Above,
+            Some("beside") => Side::Beside,
             _ => Side::Below,
         },
         anchor: Anchor::of(element),
@@ -157,7 +158,11 @@ pub fn TooltipHost() -> impl IntoView {
         let _ = node.show_popover();
         // Not the bounding box, which is smaller while the tooltip grows into place.
         let size = (node.offset_width().into(), node.offset_height().into());
-        place(tip.anchor, size, viewport(), tip.side, Align::Center).apply(&node);
+        let anchor = match tip.side {
+            Side::Beside => tip.anchor.out_of_menu(),
+            _ => tip.anchor,
+        };
+        place(anchor, size, viewport(), tip.side, Align::Center).apply(&node);
     });
 
     view! {

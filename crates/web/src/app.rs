@@ -102,9 +102,11 @@ impl App {
             let project = Some(project.clone());
             self.router.go(Route::New { project });
         }
+        let project = project.clone();
+        let thread = thread.map(|thread| thread.id);
         let call = TerminalOpen {
             project_id: project.clone(),
-            thread_id: thread.map(|t| t.id),
+            thread_id: thread.clone(),
             // The view sends its real size as soon as it shows the terminal.
             cols: 120,
             rows: 30,
@@ -112,7 +114,7 @@ impl App {
         };
         self.run_then(call, move |terminal| {
             app.ui.terminal.set(Some(terminal.id));
-            app.prefs.update(|prefs| prefs.drawer_open = true);
+            app.panels.set_drawer(thread.as_ref(), &project, true);
         });
     }
 
@@ -126,7 +128,7 @@ impl App {
             .current
             .with_untracked(|panel| panel.as_ref().is_some_and(|panel| panel.open));
         Context {
-            terminal_open: self.prefs.with_untracked(|prefs| prefs.drawer_open),
+            terminal_open: untrack(|| self.panels.drawer()),
             model_picker_open: self.ui.model_picker.get_untracked(),
             right_panel_open: panel_open,
             thread_open: thread.is_some(),
@@ -216,6 +218,10 @@ fn gate(connection: &Connection, greeted: bool) -> Gate {
 fn Main() -> impl IntoView {
     let app = use_app();
     global_commands(app);
+    // Pairing again mounts all of this anew, so the access never changes underneath it.
+    if untrack(|| app.shell.full_access()) {
+        full_access_commands(app);
+    }
     crate::thread_actions::commands(app);
     follow_title(app);
     mark_read(app);
@@ -234,15 +240,6 @@ fn global_commands(app: App) {
     commands.on("palette.open", move || {
         app.ui.show(crate::ui::Overlay::Palette)
     });
-    commands.on("files.go", move || {
-        app.ui.show(crate::ui::Overlay::GoToFile)
-    });
-    commands.on("project.search", move || {
-        app.ui.show(crate::ui::Overlay::ProjectSearch)
-    });
-    commands.on("project.add", move || {
-        app.ui.show(crate::ui::Overlay::AddProject)
-    });
     commands.on("settings.open", move || {
         app.router.go(Route::Settings(Section::General))
     });
@@ -252,13 +249,6 @@ fn global_commands(app: App) {
     });
     commands.on("pull_requests.open", move || {
         app.router.go(Route::PullRequests)
-    });
-    commands.on("thread.new", move || crate::sidebar::new_thread(app));
-    commands.on("thread.new_here", move || {
-        crate::sidebar::new_thread_here(app)
-    });
-    commands.on("thread.new_without_project", move || {
-        crate::new_thread::start_without_project(app, None)
     });
     commands.on("theme.choose", move || {
         app.ui.show(crate::ui::Overlay::Themes)
@@ -278,6 +268,27 @@ fn global_commands(app: App) {
             Theme::Dark => "Dark theme",
         });
         app.ui.toasts.info(name);
+    });
+}
+
+/// What a device that may only read has no use for: the server would refuse it.
+fn full_access_commands(app: App) {
+    let commands = app.commands;
+    commands.on("files.go", move || {
+        app.ui.show(crate::ui::Overlay::GoToFile)
+    });
+    commands.on("project.search", move || {
+        app.ui.show(crate::ui::Overlay::ProjectSearch)
+    });
+    commands.on("project.add", move || {
+        app.ui.show(crate::ui::Overlay::AddProject)
+    });
+    commands.on("thread.new", move || crate::sidebar::new_thread(app));
+    commands.on("thread.new_here", move || {
+        crate::sidebar::new_thread_here(app)
+    });
+    commands.on("thread.new_without_project", move || {
+        crate::new_thread::start_without_project(app, None)
     });
 }
 

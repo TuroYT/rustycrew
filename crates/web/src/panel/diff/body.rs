@@ -197,7 +197,9 @@ impl Lines {
         let text = match hidden {
             Some(1) => "1 unchanged line".to_owned(),
             Some(count) => format!("{count} unchanged lines"),
-            None => "Show the lines below".to_owned(),
+            None if self.look.on_more.is_some() => "Show the lines below".to_owned(),
+            // Only a device that may read files can ask for them.
+            None => "More of the file below".to_owned(),
         };
         let Some(on_more) = self.look.on_more else {
             return view! { <div class="gap-row"><span class="gap-text">{text}</span></div> }

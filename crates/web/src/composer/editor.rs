@@ -198,7 +198,12 @@ fn commands(desk: Desk, in_thread: Option<InThread>, is_thread: bool) {
         );
     }
     if let Some(thread) = in_thread {
-        on("thread.stop", Box::new(move || thread.stopper.ask()));
+        let stop = move || {
+            if app.shell.full_access() {
+                thread.stopper.ask();
+            }
+        };
+        on("thread.stop", Box::new(move || untrack(stop)));
     }
 }
 
@@ -371,6 +376,7 @@ fn Footer(desk: Desk, in_thread: Option<InThread>) -> impl IntoView {
                 now usual=desk.usual both=desk.both_ways sending=desk.sending
                 held=Signal::derive(move || desk.is_held())
                 can_send=Memo::new(move |_| desk.gate.with(|gate| gate.can_send))
+                read_only
                 why=Memo::new(move |_| desk.gate.with(|gate| gate.why.clone()))
                 on_send=Callback::new(move |which| desk.send(which))
                 on_resume=in_thread.map(|thread| thread.on_resume)

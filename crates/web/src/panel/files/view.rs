@@ -265,7 +265,7 @@ fn Bars(file: File, shape: Memo<Shape>) -> impl IntoView {
     };
     let conflict = move || {
         view! {
-            <div class="panel-strip-note" role="status">
+            <div class="panel-strip-note file-conflict" role="status">
                 <span class="grow">
                     {move || if is_gone() {
                         "The file was deleted while you were editing it. Saving creates it again."
@@ -279,10 +279,12 @@ fn Bars(file: File, shape: Memo<Shape>) -> impl IntoView {
                         on:click=move |_| comparing.update(|on| *on = !*on)
                     >{move || if comparing.get() { "Hide differences" } else { "Compare" }}</Button>
                 </Show>
-                <Button size=Size::Xs busy=file.saving on:click=overwrite>"Save"</Button>
+                <Button size=Size::Xs busy=file.saving on:click=overwrite>
+                    {move || if is_gone() { "Save" } else { "Save anyway" }}
+                </Button>
                 <Show when=move || !is_gone()>
                     <Button size=Size::Xs on:click=move |_| file.drop_edits()>
-                        "Load the file and drop my changes"
+                        "Drop my changes"
                     </Button>
                 </Show>
             </div>

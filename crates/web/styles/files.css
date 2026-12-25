@@ -294,6 +294,10 @@
   background: var(--popover);
   box-shadow: var(--shadow-menu);
 }
+/* What happened, then the answers on a line of their own. */
+.panel-strip-note.file-conflict > .grow {
+  flex-basis: 100%;
+}
 .file-differences {
   max-height: 40dvh;
   overflow: auto;

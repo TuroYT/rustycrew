@@ -788,6 +788,7 @@ fn Row(
             // Not `disabled`: a disabled button shows no tooltip to say why.
             aria-disabled=item.disabled.then_some("true")
             data-tip=item.tip
+            data-tip-side="beside"
             on:pointermove=move |_| {
                 if !item.disabled {
                     on_point.run(());

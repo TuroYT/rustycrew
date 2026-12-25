@@ -462,7 +462,8 @@
 /* The column of the conversation, of its composer and of what stands above it: centred, or
    as far to the right as the details card allows. Its padding is the margin, so that what
    scrolls takes the whole width. */
-.lane {
+.lane,
+.hero .dock-row {
   --lane-end: max(
     var(--lane-gutter),
     var(--details-room, 0rem),

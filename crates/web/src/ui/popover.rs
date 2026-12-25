@@ -41,6 +41,9 @@ pub fn Popover(
     let button = NodeRef::<html::Button>::new();
     let open = RwSignal::new(None::<Anchor>);
     let toggle = move || {
+        if disabled.get_untracked() {
+            return;
+        }
         let anchor = button.get_untracked().map(|button| Anchor::of(&button));
         open.update(|open| *open = if open.is_some() { None } else { anchor });
     };

@@ -174,7 +174,6 @@ pub struct PrefsData {
     /// One panel width for every thread, instead of one for each.
     pub shared_panel_width: bool,
     pub drawer_height: f64,
-    pub drawer_open: bool,
 
     // Sidebar
     /// Threads under their project instead of one flat list.
@@ -272,7 +271,6 @@ impl Default for PrefsData {
             panel_width: 540.0,
             shared_panel_width: false,
             drawer_height: 280.0,
-            drawer_open: false,
             folder_mode: false,
             working_shelf: true,
             shelves_open: BTreeSet::new(),
@@ -544,12 +542,12 @@ mod tests {
     #[test]
     fn unreadable_values_fall_back_one_by_one() {
         let data = lenient(
-            r#"{"theme":"sepia","panel_width":"wide","sidebar_width":300,"unknown":1,"drawer_open":true}"#,
+            r#"{"theme":"sepia","panel_width":"wide","sidebar_width":300,"unknown":1,"shared_panel_width":true}"#,
         );
         assert_eq!(data.theme, Theme::System);
         assert_eq!(data.panel_width, 540.0);
         assert_eq!(data.sidebar_width, 300.0);
-        assert!(data.drawer_open);
+        assert!(data.shared_panel_width);
     }
 
     #[test]

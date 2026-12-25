@@ -61,7 +61,7 @@ fn Controls() -> impl IntoView {
     };
     let open = Memo::new(move |_| frame.panel_shown());
     let maximized = Memo::new(move |_| app.panels.read(|panel| panel.maximized));
-    let drawer = app.prefs.memo(|p| p.drawer_open);
+    let drawer = Memo::new(move |_| app.panels.drawer());
     let no_thread = Memo::new(move |_| app.router.thread().is_none());
     let no_project = Memo::new(move |_| app.current_project().is_none());
     view! {

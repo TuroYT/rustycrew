@@ -1,10 +1,10 @@
 //! What the right panel shows, remembered for each thread.
 
 use crate::prefs::storage;
-use crate::router::Router;
+use crate::router::{Route, Router};
 use crate::ui::Icon;
 use leptos::prelude::*;
-use rustycrew_proto::{DiffScope, Millis, TerminalId, ThreadId};
+use rustycrew_proto::{DiffScope, Millis, ProjectId, TerminalId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -101,6 +101,8 @@ pub struct ThreadPanel {
     pub details: Option<bool>,
     /// Width in pixels, once changed.
     pub width: Option<f64>,
+    /// The terminals show under the conversation.
+    pub drawer: bool,
     /// The last ones closed, newest last.
     closed: Vec<Surface>,
     used_at: Millis,
@@ -231,6 +233,10 @@ pub struct Panels {
     router: Router,
     /// The one of the thread on screen. `None` when no thread is.
     pub current: Memo<Option<ThreadPanel>>,
+    /// The project whose terminals show under the form of a new thread.
+    drawer_of: RwSignal<Option<ProjectId>>,
+    /// The user just opened the drawer, which has yet to appear.
+    drawer_called: StoredValue<bool>,
 }
 
 impl Panels {
@@ -246,6 +252,8 @@ impl Panels {
             all,
             router,
             current,
+            drawer_of: RwSignal::new(None),
+            drawer_called: StoredValue::new(false),
         }
     }
 
@@ -281,6 +289,51 @@ impl Panels {
         if let Some(id) = self.router.thread_untracked() {
             self.update(&id, change);
         }
+    }
+
+    /// Whether the terminals of what is on screen show. Tracked.
+    pub fn drawer(&self) -> bool {
+        self.router.workspace.with(|route| match route {
+            Route::Thread(_) => self.read(|panel| panel.drawer),
+            Route::New { project } => {
+                project.is_some() && self.drawer_of.with(|open| open == project)
+            }
+            _ => false,
+        })
+    }
+
+    /// Shows or hides the terminals of a thread, or those of a project without one.
+    pub fn set_drawer(&self, thread: Option<&ThreadId>, project: &ProjectId, open: bool) {
+        match thread {
+            Some(id) => self.update(id, |panel| panel.drawer = open),
+            None => self.drawer_of.set(open.then(|| project.clone())),
+        }
+    }
+
+    pub fn toggle_drawer(&self) {
+        let open = !untrack(|| self.drawer());
+        self.drawer_called.set_value(open);
+        self.show_drawer(open);
+    }
+
+    pub fn hide_drawer(&self) {
+        self.show_drawer(false);
+    }
+
+    fn show_drawer(&self, open: bool) {
+        match self.router.workspace.get_untracked() {
+            Route::Thread(id) => self.update(&id, |panel| panel.drawer = open),
+            Route::New { project } => self.drawer_of.set(project.filter(|_| open)),
+            _ => {}
+        }
+    }
+
+    /// Whether the user opened the drawer that appears now, rather than going to a thread
+    /// where it was open.
+    pub fn take_drawer_call(&self) -> bool {
+        self.drawer_called
+            .try_update_value(std::mem::take)
+            .unwrap_or(false)
     }
 
     /// Whether the details card shows. `by_default` tells for a thread where the user

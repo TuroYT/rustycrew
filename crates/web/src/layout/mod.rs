@@ -230,7 +230,7 @@ fn commands(frame: Frame) {
     if untrack(|| app.shell.full_access()) {
         app.commands.on("drawer.toggle", move || {
             if untrack(|| app.current_project()).is_some() {
-                app.prefs.update(|p| p.drawer_open = !p.drawer_open);
+                app.panels.toggle_drawer();
             }
         });
         app.commands.on("terminal.new", move || {

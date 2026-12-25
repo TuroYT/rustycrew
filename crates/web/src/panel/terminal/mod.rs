@@ -357,7 +357,7 @@ impl Deck {
     fn leave(self) {
         let app = self.app;
         match self.home.get_value() {
-            Home::Drawer => app.prefs.update(|prefs| prefs.drawer_open = false),
+            Home::Drawer => app.panels.hide_drawer(),
             Home::Tab(tab) => {
                 let tab = Surface::Terminal(tab).id();
                 app.panels
@@ -508,7 +508,7 @@ fn Tools(deck: Deck) -> impl IntoView {
         <Tool icon=Icon::Trash2 label="Close Terminal" command="terminal.close" act=move |()| close()/>
         {(deck.home.get_value() == Home::Drawer).then(|| view! {
             <Tool icon=Icon::X label="Hide Terminal" command="drawer.toggle"
-                act=move |()| app.prefs.update(|prefs| prefs.drawer_open = false)/>
+                act=move |()| app.panels.hide_drawer()/>
         })}
     }
 }
@@ -631,7 +631,7 @@ fn Nothing(deck: Deck) -> impl IntoView {
         {(deck.home.get_value() == Home::Drawer).then(|| view! {
             <div class="terminal-toolbar">
                 <Tool icon=Icon::X label="Hide Terminal" command="drawer.toggle"
-                    act=move |()| app.prefs.update(|prefs| prefs.drawer_open = false)/>
+                    act=move |()| app.panels.hide_drawer()/>
             </div>
         })}
         <div class="terminal-none">

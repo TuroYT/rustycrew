@@ -137,6 +137,7 @@ pub fn PermissionsButton(
         <Popover
             label=Signal::derive(move || format!("Permissions: {}", mode.get().label()))
             class side=Side::Above align=Align::End panel="permissions-panel" opener tip
+            disabled=Signal::derive(move || !app.shell.full_access())
             content=move |_| view! { <PermissionsSection agent config on_change/> }.into_any()
         >
             <Glyph icon=Signal::derive(move || icon_of(mode.get()))/>

@@ -13,7 +13,9 @@ trunk serve --cargo-profile dev   # port 4578, forwards /api and /ws to 127.0.0.
 ```
 
 Add `?demo=1` to any address to get a made-up server with projects, threads in every
-state and a turn that streams. It exists in debug builds only.
+state and a turn that streams. It exists in debug builds only. More states to ask for:
+`&fresh=1` is the first visit, `&readonly=1` a device that may only read, and with
+`&edited=1` somebody else changes the first file you save.
 
 ```sh
 cargo test -p rustycrew-web

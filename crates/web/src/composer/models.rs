@@ -325,6 +325,7 @@ pub fn ModelButton(
             label=Signal::derive(move || format!("Model: {}", model.get()))
             class="control control-model" side=Side::Above align=Align::Start
             panel="model-panel" opener tip
+            disabled=Signal::derive(move || !app.shell.full_access())
             on_toggle=move |open: bool| {
                 app.ui.model_picker.set(open);
                 if open {

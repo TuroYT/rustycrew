@@ -12,9 +12,8 @@ const MIN: f64 = 180.0;
 pub fn Drawer() -> impl IntoView {
     let app = use_app();
     let height = app.prefs.memo(|p| p.drawer_height);
-    let open = app.prefs.memo(|p| p.drawer_open);
     let shown = Memo::new(move |_| {
-        open.get() && app.shell.full_access() && app.current_project().is_some()
+        app.panels.drawer() && app.shell.full_access() && app.current_project().is_some()
     });
     // The drawer had the focus and took it along.
     Effect::new(move |before: Option<bool>| {
@@ -28,12 +27,6 @@ pub fn Drawer() -> impl IntoView {
         }
         shown
     });
-    // Open since the page loaded: it leaves the focus to the composer the first time.
-    let was_open = StoredValue::new(open.get_untracked());
-    let by_hand = move || {
-        let was_open = was_open.try_update_value(std::mem::take);
-        was_open == Some(false)
-    };
     // Three quarters of the window; the styles hold it to those of the screen.
     let limit = Signal::derive(|| {
         let window = window().inner_height().ok();
@@ -52,7 +45,7 @@ pub fn Drawer() -> impl IntoView {
                     on_resize=move |size| app.prefs.preview(|p| p.drawer_height = size)
                     on_done=move |()| app.prefs.update(|_| {})
                 />
-                <crate::panel::terminal::TerminalDeck takes_focus=by_hand()/>
+                <crate::panel::terminal::TerminalDeck takes_focus=app.panels.take_drawer_call()/>
             </section>
         </Show>
     }

@@ -130,6 +130,9 @@
   color: var(--muted-foreground);
   font-size: var(--text-2xs);
 }
+.diff-refs > .diff-sha {
+  margin-inline-end: 0.5rem;
+}
 .diff-comparison {
   flex: 0 1 auto;
   display: flex;

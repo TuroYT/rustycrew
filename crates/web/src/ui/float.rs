@@ -32,6 +32,17 @@ impl Anchor {
             height: rect.height(),
         }
     }
+
+    /// For what shows beside an entry of a menu: off the edge of the menu, and level with
+    /// the entry.
+    pub fn out_of_menu(self) -> Self {
+        Self {
+            left: self.left - MENU_EDGE,
+            width: self.width + 2.0 * MENU_EDGE,
+            top: self.top + SUBMENU_RISE,
+            ..self
+        }
+    }
 }
 
 /// Which side of its anchor a layer opens on, when there is room.
@@ -71,6 +82,8 @@ pub enum Edge {
 /// Kept free between the layer, its anchor and the edges of the window.
 const GAP: f64 = 4.0;
 const EDGE: f64 = 5.0;
+/// From an entry of a menu to just outside of it.
+const MENU_EDGE: f64 = 8.0;
 /// Brings the first entry of a submenu to the height of the entry that opened it.
 const SUBMENU_RISE: f64 = 5.0;
 
@@ -333,6 +346,9 @@ mod tests {
         let placed = beside(button(100.0, 50.0), (200.0, 100.0));
         assert_eq!((placed.left, placed.edge), (180.0, Edge::Top(45.0)));
         assert_eq!(beside(button(800.0, 50.0), (200.0, 100.0)).left, 600.0);
+        // A tooltip leaves the menu, and stands level with its entry.
+        let tip = beside(button(100.0, 50.0).out_of_menu(), (50.0, 20.0));
+        assert_eq!((tip.left, tip.edge), (188.0, Edge::Top(50.0)));
         // No room on either side: it covers part of the first menu.
         assert_eq!(beside(button(100.0, 50.0), (900.0, 100.0)).left, 95.0);
         // Near the bottom it moves up instead of being cut.
