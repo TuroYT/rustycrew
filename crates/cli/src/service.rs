@@ -658,10 +658,8 @@ fn utf16(text: &str) -> Vec<u8> {
 }
 
 fn from_utf16(bytes: &[u8]) -> Option<String> {
-    let units = bytes.chunks_exact(2);
-    let units: Vec<u16> = units
-        .map(|two| u16::from_le_bytes([two[0], two[1]]))
-        .collect();
+    let (units, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = units.iter().copied().map(u16::from_le_bytes).collect();
     String::from_utf16(&units).ok()
 }
 

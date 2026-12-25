@@ -2,6 +2,7 @@
 
 use crate::harness::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustycrew_platform::testing;
 use rustycrew_proto::{rpc::*, *};
 
 async fn type_in(client: &Client, id: &TerminalId, text: &str) {
@@ -39,7 +40,7 @@ async fn a_terminal_echoes_resizes_replays_and_ends() {
     let id = &terminal.id;
     client.call(TerminalAttach { id: id.clone() }).await;
     // The quotes tell what the shell printed from what was typed.
-    type_in(&client, id, "echo 'é漢'\"🦀 done\"; stty size\n").await;
+    type_in(&client, id, "echo 'é漢'\"🦀 done\"; stty size\r").await;
     until_shown(&client, id, "é漢🦀 done").await;
     until_shown(&client, id, "24 80").await;
 
@@ -50,7 +51,7 @@ async fn a_terminal_echoes_resizes_replays_and_ends() {
             rows: 33,
         })
         .await;
-    type_in(&client, id, "stty size\n").await;
+    type_in(&client, id, "stty size\r").await;
     until_shown(&client, id, "33 101").await;
     client
         .until("everyone to know the new size", |state| {
@@ -62,12 +63,12 @@ async fn a_terminal_echoes_resizes_replays_and_ends() {
     let phone = server.pair(&world, false).await;
     phone.call(TerminalAttach { id: id.clone() }).await;
     until_shown(&phone, id, "33 101").await;
-    type_in(&phone, id, "echo from 'the phone'\n").await;
+    type_in(&phone, id, "echo from 'the phone'\r").await;
     for client in [&client, &phone] {
         until_shown(client, id, "from the phone").await;
     }
 
-    type_in(&client, id, "exit 3\n").await;
+    type_in(&client, id, "exit 3\r").await;
     for client in [&client, &phone] {
         client
             .until("the shell to end", |state| {
@@ -96,7 +97,7 @@ async fn closing_a_terminal_ends_its_program() {
             thread_id: None,
             cols: 80,
             rows: 24,
-            command: Some("echo $$ > ../shell-pid; sleep 1000".into()),
+            command: Some(testing::sleeper("../shell-pid")),
         })
         .await;
     let shell = world.process_in(&world.path("shell-pid")).await;

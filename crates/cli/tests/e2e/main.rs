@@ -4,8 +4,8 @@
 //! Every test has its own server on its own data folder and a free port. Nothing sleeps
 //! for a fixed time: tests wait for what they need to see, with a generous deadline.
 //!
-//! Only on Linux: agents that outlive a killed server are found through `/proc`.
-#![cfg(target_os = "linux")]
+//! Not on macOS, which does not tell which agents outlived a killed server.
+#![cfg(any(target_os = "linux", windows))]
 
 mod harness;
 

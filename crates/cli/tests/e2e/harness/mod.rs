@@ -8,9 +8,10 @@ mod server;
 pub use agent::{ACP, CLAUDE};
 pub use client::{Client, Refused, assistant_text};
 pub use http::Answer;
+pub use rustycrew_platform::testing::is_alive;
 pub use server::{Server, run};
 
-use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+use rustycrew_platform::testing;
 use rustycrew_proto::{rpc::*, *};
 use std::{
     collections::BTreeMap,
@@ -26,6 +27,7 @@ pub const PATIENCE: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(20);
 
 /// Programs a server and its agents may find. Real agents of this machine are not among them.
+#[cfg(unix)]
 const PROGRAMS: [&str; 10] = [
     "git", "sh", "cat", "echo", "env", "ls", "mkdir", "sleep", "stty", "touch",
 ];
@@ -45,12 +47,11 @@ impl World {
         for folder in ["user", "agent", "bin", "shop"] {
             std::fs::create_dir(world.path(folder)).unwrap();
         }
-        for program in PROGRAMS {
-            world.offer(program);
-        }
+        #[cfg(unix)]
+        PROGRAMS.iter().for_each(|program| world.offer(program));
         std::fs::write(
             world.path("user/.gitconfig"),
-            "[user]\n\tname = Test\n\temail = test@localhost\n[init]\n\tdefaultBranch = main\n",
+            "[user]\n\tname = Test\n\temail = test@localhost\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n",
         )
         .unwrap();
         world.git(&["init", "-q", "-b", "main"]);
@@ -60,6 +61,7 @@ impl World {
         world
     }
 
+    #[cfg(unix)]
     fn offer(&self, program: &str) {
         let paths = std::env::var_os("PATH").unwrap();
         let found = std::env::split_paths(&paths).map(|folder| folder.join(program));
@@ -69,6 +71,7 @@ impl World {
     }
 
     /// As if the user had never installed it.
+    #[cfg(unix)]
     pub fn uninstall(&self, program: &str) {
         std::fs::remove_file(self.path("bin").join(program)).unwrap();
     }
@@ -90,18 +93,27 @@ impl World {
         git(&self.project(), &self.path("user"), args)
     }
 
-    /// The program, with only what this world contains around it.
+    /// The program, with only what this world contains around it. On Windows it also looks
+    /// where programs install themselves, so nothing can be hidden from it there.
     pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rustycrew"));
         command
             .args(args)
+            .current_dir(self.dir.path())
+            .env("RUSTYCREW_HOME", self.home())
+            .env("HOME", self.path("user"));
+        #[cfg(unix)]
+        command
             .env_clear()
             .env("PATH", self.path("bin"))
             .env("HOME", self.path("user"))
             .env("SHELL", self.path("bin/sh"))
             .env("LANG", "C.UTF-8")
-            .env("RUSTYCREW_HOME", self.home())
-            .current_dir(self.dir.path());
+            .env("RUSTYCREW_HOME", self.home());
+        #[cfg(windows)]
+        for folder in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            command.env(folder, self.path("user"));
+        }
         command
     }
 
@@ -116,6 +128,9 @@ impl World {
     pub async fn set_up_agents(&self, client: &Client) {
         let mut settings = client.read(|state| state.hello.settings.clone());
         settings.agents = agent::settings(&self.path("agent"));
+        if cfg!(windows) {
+            settings.shell = testing::SHELL.into();
+        }
         client.call(SettingsSave { settings }).await;
     }
 
@@ -130,19 +145,19 @@ impl World {
     }
 
     /// Agents started so far, ended or not.
-    pub fn agent_processes(&self) -> Vec<Pid> {
+    pub fn agent_processes(&self) -> Vec<u32> {
         let Ok(entries) = std::fs::read_dir(self.path("agent/pids")) else {
             return Vec::new();
         };
         let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
-        names.map(|name| pid(&name)).collect()
+        names.map(|name| name.parse().unwrap()).collect()
     }
 
     /// The process that wrote its number in a file of the project folder.
-    pub async fn process_in(&self, file: &Path) -> Pid {
+    pub async fn process_in(&self, file: &Path) -> u32 {
         eventually("a program to tell its number", || {
             let text = std::fs::read_to_string(file).ok()?;
-            text.ends_with('\n').then(|| pid(text.trim()))
+            text.ends_with('\n').then(|| text.trim().parse().unwrap())
         })
         .await
     }
@@ -152,7 +167,7 @@ impl Drop for World {
     /// A test that failed must not leave agents behind.
     fn drop(&mut self) {
         for process in self.agent_processes() {
-            let _ = kill_process(process, Signal::KILL);
+            testing::kill(process);
         }
     }
 }
@@ -170,15 +185,7 @@ pub fn git(folder: &Path, home: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-fn pid(text: &str) -> Pid {
-    Pid::from_raw(text.parse().unwrap()).unwrap()
-}
-
-pub fn is_alive(process: Pid) -> bool {
-    test_kill_process(process).is_ok()
-}
-
-pub async fn wait_until_gone(processes: &[Pid]) {
+pub async fn wait_until_gone(processes: &[u32]) {
     eventually("every process to be gone", || {
         (!processes.iter().any(|process| is_alive(*process))).then_some(())
     })

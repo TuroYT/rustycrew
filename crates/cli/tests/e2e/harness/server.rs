@@ -1,7 +1,7 @@
 //! A running `rustycrew serve`, and its other commands.
 
 use super::{Answer, Client, PATIENCE, World, client::Refused, eventually, http};
-use rustix::process::{Pid, Signal, kill_process};
+use rustycrew_platform::{stop, testing};
 use rustycrew_proto::{Attachment, PairResponse};
 use serde_json::json;
 use std::{
@@ -76,12 +76,18 @@ impl Server {
         }
     }
 
-    pub fn pid(&self) -> Pid {
-        Pid::from_child(&self.child)
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
-    pub fn signal(&self, signal: Signal) {
-        kill_process(self.pid(), signal).unwrap();
+    /// As a service manager does.
+    pub fn ask_to_stop(&self) {
+        stop::ask(self.pid()).unwrap();
+    }
+
+    /// Ctrl+C.
+    pub fn interrupt(&self) {
+        testing::interrupt(self.pid());
     }
 
     /// Waits for it to end by itself.
@@ -103,8 +109,8 @@ impl Server {
     }
 
     /// As when the machine loses power, for this process alone.
-    pub async fn kill(self) {
-        self.signal(Signal::KILL);
+    pub async fn kill(mut self) {
+        self.child.kill().unwrap();
         self.ended().await;
     }
 

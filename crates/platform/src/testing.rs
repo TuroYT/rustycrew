@@ -143,3 +143,50 @@ pub fn expose(path: &Path) {
     #[cfg(windows)]
     icacls(path, &["/grant", "*S-1-1-0:R"]);
 }
+
+/// Whether a process runs.
+pub fn is_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    return rustix::process::test_kill_process(unix_pid(pid)).is_ok();
+    #[cfg(windows)]
+    crate::win32::processes()
+        .unwrap()
+        .iter()
+        .any(|one| one.pid == pid)
+}
+
+/// Kills a process, if it is still there.
+pub fn kill(pid: u32) {
+    #[cfg(unix)]
+    let _ = rustix::process::kill_process(unix_pid(pid), rustix::process::Signal::KILL);
+    #[cfg(windows)]
+    let _ = std::process::Command::new("taskkill")
+        .args(["/f", "/pid", &pid.to_string()])
+        .output();
+}
+
+/// Presses Ctrl+C for a server. On Windows a test shares no console with it, and asks it to
+/// stop instead.
+pub fn interrupt(pid: u32) {
+    #[cfg(unix)]
+    rustix::process::kill_process(unix_pid(pid), rustix::process::Signal::INT).unwrap();
+    #[cfg(windows)]
+    crate::stop::ask(pid).unwrap();
+}
+
+#[cfg(unix)]
+fn unix_pid(pid: u32) -> rustix::process::Pid {
+    rustix::process::Pid::from_raw(pid.try_into().unwrap()).unwrap()
+}
+
+/// A command for a shell that writes the number of a process in `file`, which then runs for
+/// a long time.
+pub fn sleeper(file: &str) -> String {
+    if cfg!(windows) {
+        // The shell of Git counts in numbers of its own, and the one of Windows changes
+        // when the program begins.
+        format!("sleep 1000 & sleep 1; cat /proc/$!/winpid > {file}; wait")
+    } else {
+        format!("echo $$ > {file}; exec sleep 1000")
+    }
+}
