@@ -26,7 +26,7 @@ pub(super) fn kind(name: &str) -> ToolKind {
         "Read" => ToolKind::Read,
         "Grep" | "Glob" | "LS" | "LSP" | "ToolSearch" => ToolKind::Search,
         "WebFetch" | "WebSearch" => ToolKind::Web,
-        "Agent" | "Task" => ToolKind::Subagent,
+        "Agent" | "Task" | "Workflow" => ToolKind::Subagent,
         "ListMcpResourcesTool" | "ReadMcpResourceTool" | "ReadMcpResourceDirTool" => ToolKind::Mcp,
         _ if name.starts_with("mcp__") => ToolKind::Mcp,
         _ => ToolKind::Other,
@@ -95,6 +95,8 @@ pub(super) fn title(name: &str, input: &Value, root: &Root) -> String {
         "ToolSearch" | "WebSearch" => field("query").map(str::to_owned),
         "WebFetch" => field("url").map(str::to_owned),
         "Agent" | "Task" => field("description").or(field("prompt")).map(str::to_owned),
+        "Workflow" => Some(workflow_name(input)),
+        "StructuredOutput" => Some("Hand in the result".to_owned()),
         "Skill" => field("skill").map(|skill| format!("Skill {skill}")),
         "AskUserQuestion" => input["questions"][0]["question"]
             .as_str()
@@ -345,6 +347,11 @@ pub(super) fn settle(
             }
             if let Some(agent) = &mut call.agent {
                 agent.tokens = result["totalTokens"].as_u64().or(agent.tokens);
+                agent.tool_calls = count(&result["totalToolUseCount"]).or(agent.tool_calls);
+                if let Some(name) = result["workflowName"].as_str() {
+                    agent.title = one_line(name, TITLE_CHARS);
+                    call.title.clone_from(&agent.title);
+                }
             }
         }
         _ => {}
@@ -393,7 +400,54 @@ pub(super) fn report(result: &Value) -> Option<String> {
     (!report.is_empty()).then_some(report)
 }
 
-pub(super) fn subagent(input: &Value) -> SubagentInfo {
+/// The title of a call of which only the name and a few words are known.
+pub(super) fn titled(name: &str, about: &str) -> String {
+    let title = match about.trim() {
+        "" => mcp_title(name).unwrap_or_else(|| match name {
+            "StructuredOutput" => "Hand in the result".to_owned(),
+            _ => name.to_owned(),
+        }),
+        about if kind(name) == ToolKind::Mcp => {
+            let tool = mcp_title(name).unwrap_or_else(|| name.to_owned());
+            format!("{tool} {about}")
+        }
+        about => about.to_owned(),
+    };
+    one_line(&title, TITLE_CHARS)
+}
+
+/// A saved workflow is called by its name. A new one has it at the top of its script.
+fn workflow_name(input: &Value) -> String {
+    let given = input["name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty());
+    let name = given.or_else(|| {
+        let (_, after) = input["script"].as_str()?.split_once("name:")?;
+        let after = after.trim_start();
+        let quote = after
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '\'' | '"' | '`'))?;
+        after[1..]
+            .split(quote)
+            .next()
+            .filter(|name| !name.is_empty())
+    });
+    one_line(name.unwrap_or("Workflow"), TITLE_CHARS)
+}
+
+pub(super) fn count(value: &Value) -> Option<u32> {
+    u32::try_from(value.as_u64()?).ok()
+}
+
+pub(super) fn subagent(name: &str, input: &Value) -> SubagentInfo {
+    if name == "Workflow" {
+        return SubagentInfo {
+            title: workflow_name(input),
+            run: true,
+            ..SubagentInfo::default()
+        };
+    }
     let text = |key: &str| {
         let text = input[key].as_str().map(str::trim);
         text.filter(|text| !text.is_empty()).map(str::to_owned)

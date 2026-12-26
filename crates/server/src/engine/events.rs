@@ -28,6 +28,7 @@ impl Actor {
             AgentEvent::PromptsRead { count } => self.steers_were_read(count).await,
             AgentEvent::Context(context) => self.context(context).await,
             AgentEvent::Limits { limits } => self.limits(limits).await,
+            AgentEvent::Crew(_) => Ok(()),
             AgentEvent::TurnStarted => match self.open {
                 Some(_) => Ok(()),
                 None => self.begin_agent_turn().await,

@@ -40,6 +40,7 @@ pub fn capabilities() -> Capabilities {
         images: true,
         plan: true,
         mcp: true,
+        stop_tasks: false,
         // No native "auto": the agent has no reviewer of its own to trust.
         modes: vec![
             PermissionMode::Supervised,

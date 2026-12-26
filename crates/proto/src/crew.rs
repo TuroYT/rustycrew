@@ -401,16 +401,6 @@ pub fn doing(kind: ToolKind, title: &str) -> String {
     line(&format!("{verb}{title}"), CREW_LINE_CHARS)
 }
 
-/// Adds an action, which ends the one before, and lets the oldest go.
-pub fn remember(actions: &mut Vec<CrewAction>, action: CrewAction) {
-    if let Some(last) = actions.last_mut() {
-        last.ended_at.get_or_insert(action.at);
-    }
-    actions.push(action);
-    let extra = actions.len().saturating_sub(CREW_ACTIONS);
-    actions.drain(..extra);
-}
-
 /// Text on one line, cut between characters.
 pub fn line(text: &str, chars: usize) -> String {
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
