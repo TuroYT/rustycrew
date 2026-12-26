@@ -23,7 +23,7 @@ use crate::{
 };
 
 const PAIR: &str = "Noise_NXpsk0_25519_ChaChaPoly_BLAKE2s";
-const CONNECT: &str = "Noise_NK_25519_ChaChaPoly_BLAKE2s";
+pub(crate) const CONNECT: &str = "Noise_NK_25519_ChaChaPoly_BLAKE2s";
 /// Room for an ephemeral key, a machine key and their two tags.
 const MAX_HANDSHAKE: usize = 128;
 
@@ -218,7 +218,7 @@ impl Responder {
     }
 }
 
-fn builder<'a>(name: &str, prologue: &'a [u8]) -> Result<Builder<'a>, Refused> {
+pub(crate) fn builder<'a>(name: &str, prologue: &'a [u8]) -> Result<Builder<'a>, Refused> {
     Ok(Builder::with_resolver(name.parse()?, Box::new(Wiping)).prologue(prologue)?)
 }
 
@@ -254,14 +254,14 @@ pub(crate) fn wiping_the_stack<T>(run: impl FnOnce() -> T) -> T {
 }
 
 /// The messages of the handshake carry keys and no payload.
-fn write(state: &mut HandshakeState) -> Result<Vec<u8>, Refused> {
+pub(crate) fn write(state: &mut HandshakeState) -> Result<Vec<u8>, Refused> {
     let mut message = vec![0; MAX_HANDSHAKE];
     let length = state.write_message(&[], &mut message)?;
     message.truncate(length);
     Ok(message)
 }
 
-fn read(state: &mut HandshakeState, message: &[u8]) -> Result<(), Refused> {
+pub(crate) fn read(state: &mut HandshakeState, message: &[u8]) -> Result<(), Refused> {
     if message.len() > MAX_HANDSHAKE {
         return Err(Refused);
     }

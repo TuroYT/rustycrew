@@ -95,6 +95,7 @@
 //! who reads the memory of the process after a handshake, before anything else is written there,
 //! can therefore read that session. They get neither the code nor the machine's private key.
 
+mod check;
 mod circuit;
 mod credit;
 mod event;
@@ -108,6 +109,7 @@ mod stream;
 #[cfg(test)]
 mod hostile;
 
+pub use check::KeyCheck;
 pub use circuit::Circuit;
 pub use credit::{Allowance, Breach, Meter, Side};
 pub use event::{Event, Fault, Misuse};

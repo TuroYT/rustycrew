@@ -15,14 +15,17 @@ use crate::{
 use futures_util::{SinkExt, StreamExt};
 use rustycrew_connect_api::{
     address,
-    link::{FromMachine, LINK_MINUTES, MAX_LINK_MESSAGE, MAX_MACHINE_NAME, ToMachine, plain},
+    link::{
+        FromMachine, LINK_MINUTES, MAX_LINK_MESSAGE, MAX_MACHINE_NAME, ToMachine, from_hex,
+        key_check_context, plain, to_hex,
+    },
 };
 use rustycrew_peer::MAX_TARGET;
 use rustycrew_proto::{
     Access, ConnectRequest, ConnectStatus, ConnectStep, ErrorCode, Millis, RpcError,
 };
 use rustycrew_store::ConnectAccount;
-use std::{fmt::Write, time::Duration};
+use std::time::Duration;
 use tokio::{sync::mpsc, time::timeout};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -109,13 +112,15 @@ pub(crate) async fn start(app: &Shared, url: &str) -> Reply<ConnectStatus> {
     let socket = dial::open(&url, "/link/new", &token, MAX_LINK_MESSAGE).await;
     let socket = socket.map_err(|error| {
         external(match error {
-            DialError::NotAllowed => format!("{url} refused this machine."),
+            DialError::NotAllowed | DialError::Disabled => {
+                format!("{url} refused this machine.")
+            }
             DialError::Failed(message) => message,
         })
     })?;
     let mut line = Line(socket);
     line.say(&introduction(app)).await.map_err(external)?;
-    let first = timeout(FIRST_ANSWER, line.hear()).await;
+    let first = timeout(FIRST_ANSWER, first_answer(app, &url, &mut line)).await;
     let code = match first.unwrap_or_else(|_| Err(LOST.into())) {
         Ok(ToMachine::Code { code }) => shown(&code),
         Ok(ToMachine::Refused { message }) => return Err(external(shown(&message))),
@@ -150,6 +155,24 @@ pub(crate) async fn start(app: &Shared, url: &str) -> Reply<ConnectStatus> {
     Ok(app.connect.status())
 }
 
+/// What the server says once this machine has shown that its key is its own.
+async fn first_answer(app: &Shared, url: &str, line: &mut Line) -> Result<ToMachine, String> {
+    loop {
+        match line.hear().await? {
+            ToMachine::Prove { question } => {
+                let answer = from_hex(&question).and_then(|question| {
+                    app.machine.answer_check(&question, &key_check_context(url))
+                });
+                // Without an answer the server says why it refuses, and with which address.
+                let answer = to_hex(&answer.unwrap_or_default());
+                line.say(&FromMachine::Proof { answer }).await?;
+            }
+            ToMachine::Unknown => {}
+            other => return Ok(other),
+        }
+    }
+}
+
 fn introduction(app: &Shared) -> FromMachine {
     let system = match std::env::consts::OS {
         "linux" => "Linux",
@@ -157,16 +180,11 @@ fn introduction(app: &Shared) -> FromMachine {
         "windows" => "Windows",
         other => other,
     };
-    let key = app.machine.public();
-    let key = key.as_bytes().iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    });
     FromMachine::Ask {
         name: first_chars(&app.config.server_name, MAX_MACHINE_NAME).to_owned(),
         system: system.into(),
         version: env!("CARGO_PKG_VERSION").into(),
-        key,
+        key: to_hex(app.machine.public().as_bytes()),
     }
 }
 
@@ -296,7 +314,7 @@ async fn settle(
                 return Err("The server did not wait for your answer.".into());
             }
             ToMachine::Refused { message } => return Err(shown(&message)),
-            ToMachine::Code { .. } | ToMachine::Unknown => {}
+            ToMachine::Prove { .. } | ToMachine::Code { .. } | ToMachine::Unknown => {}
         }
     }
 }

@@ -55,8 +55,9 @@ struct State {
 #[derive(Debug, PartialEq, Eq)]
 struct Link {
     account: ConnectAccount,
-    /// By which the server knows the machine.
-    token: String,
+    /// By which the server knows the machine. `None` when its file is lost: the machine then
+    /// stays away until it is linked again.
+    token: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,12 +92,21 @@ impl Connect {
             return Ok(connect);
         };
         let path = connect_token(&config.home);
+        // Only Connect needs this file: without it, everything else goes on.
         let token = match fs::read_to_string(&path) {
-            Ok(token) => token.trim().to_owned(),
-            // The server refuses an empty token, and the status then says what to do.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Ok(token) => Some(token.trim().to_owned()),
             Err(error) => {
-                return Err(error).with_context(|| format!("cannot read {}", path.display()));
+                tracing::error!(
+                    "not connecting to {}: cannot read {}: {error}",
+                    account.url,
+                    path.display()
+                );
+                let problem = format!(
+                    "{} cannot be read ({error}), and holds what this machine needs to connect. Link the machine again. If the file is there, you can also make it readable and restart RustyCrew.",
+                    path.display()
+                );
+                connect.set_health(ConnectState::Removed, Some(problem));
+                None
             }
         };
         connect
@@ -133,6 +143,11 @@ impl Connect {
         self.state().browsers
     }
 
+    /// Those that are connected keep what they had, for now.
+    pub(crate) fn set_rule(&self, rule: BrowserRule) {
+        self.state().browsers = rule;
+    }
+
     /// The page of this machine on the server at `origin`, if it is linked there.
     pub(crate) fn page_at(&self, origin: &str) -> Option<String> {
         let link = self.link.borrow();
@@ -164,7 +179,10 @@ async fn adopt(app: &Shared, account: ConnectAccount, token: String) -> anyhow::
     app.store.connect_set(Some(account.clone())).await?;
     tracing::info!(url = account.url, account = account.account, "linked");
     app.connect.set_health(ConnectState::Connecting, None);
-    let link = Link { account, token };
+    let link = Link {
+        account,
+        token: Some(token),
+    };
     app.connect.link.send_replace(Some(Arc::new(link)));
     Ok(())
 }
@@ -173,7 +191,7 @@ async fn adopt(app: &Shared, account: ConnectAccount, token: String) -> anyhow::
 pub(crate) async fn set_browsers(app: &Shared, rule: BrowserRule) -> Reply<ConnectStatus> {
     let stored = app.store.connect_browsers_set(rule).await;
     stored.map_err(internal)?;
-    app.connect.state().browsers = rule;
+    app.connect.set_rule(rule);
     Auth::end_connect_browsers(app).await?;
     tracing::info!(?rule, "rule for browsers through Connect changed");
     Ok(app.connect.status())
@@ -205,5 +223,48 @@ pub async fn forget(home: &Path, store: &Store) -> anyhow::Result<()> {
             Err(error).context("cannot remove connect.token from the data folder")
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::harness::World;
+
+    #[tokio::test]
+    async fn a_token_that_cannot_be_read_keeps_only_connect_away() {
+        let world = World::new().await;
+        let account = ConnectAccount {
+            url: "https://connect.example.com".into(),
+            account: "zoe".into(),
+            machine: String::new(),
+        };
+        let store = &world.app.store;
+        store.connect_set(Some(account.clone())).await.unwrap();
+        let config = &world.app.config;
+        let path = connect_token(&config.home);
+        let refused = async || {
+            let connect = Connect::load(config, store).await.unwrap();
+            let link = connect.status().link.unwrap();
+            assert_eq!(link.state, ConnectState::Removed);
+            assert!(link.problem.unwrap().contains(&*path.to_string_lossy()));
+            connect.may_start(&account.url).unwrap();
+        };
+        refused().await;
+        // Not a file, and not text.
+        fs::create_dir(&path).unwrap();
+        refused().await;
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, [0xff]).unwrap();
+        refused().await;
+
+        fs::write(&path, "secret\n").unwrap();
+        let connect = Connect::load(config, store).await.unwrap();
+        let link = connect.link.borrow().clone().unwrap();
+        assert_eq!(link.token.as_deref(), Some("secret"));
+        assert_eq!(
+            connect.status().link.unwrap().state,
+            ConnectState::Connecting
+        );
     }
 }

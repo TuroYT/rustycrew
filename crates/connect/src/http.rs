@@ -334,12 +334,8 @@ impl FromRequestParts<Shared> for Visitor {
 }
 
 impl Visitor {
-    fn household(&self) -> IpAddr {
-        crate::address::household(self.0)
-    }
-
     fn key(&self) -> Key {
-        Key::Address(self.household())
+        Key::Address(crate::address::household(self.0))
     }
 }
 

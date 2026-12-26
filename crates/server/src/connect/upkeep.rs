@@ -10,7 +10,9 @@ use crate::{
     util::random_bytes,
 };
 use futures_util::{SinkExt, StreamExt, future::ready};
-use rustycrew_connect_api::link::{CLOSE_NOT_ALLOWED, CLOSE_REPLACED, CLOSE_UNLINKED};
+use rustycrew_connect_api::link::{
+    CLOSE_DISABLED, CLOSE_NOT_ALLOWED, CLOSE_REPLACED, CLOSE_UNLINKED,
+};
 use rustycrew_proto::ConnectState;
 use std::{
     sync::{
@@ -32,6 +34,8 @@ const SHORTEST: Duration = Duration::from_millis(500);
 const LONGEST: Duration = Duration::from_secs(10);
 /// Between attempts that need somebody to do something first.
 const RARELY: Duration = Duration::from_secs(5 * 60);
+/// Between attempts while the account is disabled. Its owner may be looking at the list.
+const DISABLED: Duration = Duration::from_secs(30);
 /// A socket that lived this long was a good one: the next wait is short again.
 const STEADY: Duration = Duration::from_secs(10);
 const FAREWELL: Duration = Duration::from_secs(1);
@@ -66,7 +70,8 @@ async fn follow(app: &Shared, carrier: &Carrier, mut links: Links) {
 struct Setback {
     state: ConnectState,
     problem: Option<String>,
-    rarely: bool,
+    /// How long to wait, instead of a pause that grows.
+    pause: Option<Duration>,
 }
 
 impl Setback {
@@ -74,7 +79,7 @@ impl Setback {
         Self {
             state: ConnectState::Offline,
             problem: Some(problem.into()),
-            rarely: false,
+            pause: None,
         }
     }
 
@@ -82,7 +87,16 @@ impl Setback {
         Self {
             state,
             problem: Some(problem.into()),
-            rarely: true,
+            pause: Some(RARELY),
+        }
+    }
+
+    fn disabled(url: &str) -> Self {
+        Self {
+            pause: Some(DISABLED),
+            ..Self::soon(format!(
+                "The account of this machine is disabled at {url}. The owner of that server can enable it, and the machine then comes back by itself."
+            ))
         }
     }
 
@@ -98,12 +112,17 @@ impl Setback {
 
 /// Until the link is replaced or removed.
 async fn stay_online(app: &Shared, carrier: &Carrier, link: &Arc<Link>, links: &mut Links) {
+    let Some(token) = &link.token else {
+        // The status says why. Only another link helps.
+        let _ = links.changed().await;
+        return;
+    };
     let mut wait = Backoff::default();
     let url = &link.account.url;
     let mut said = None;
     loop {
         let dialled = tokio::select! {
-            dialled = dial::open(url, "/link/machine", &link.token, MAX_FRAME) => dialled,
+            dialled = dial::open(url, "/link/machine", token, MAX_FRAME) => dialled,
             _ = links.changed() => return,
         };
         let started = Instant::now();
@@ -115,6 +134,7 @@ async fn stay_online(app: &Shared, carrier: &Carrier, link: &Arc<Link>, links: &
                 setback
             }
             Err(DialError::NotAllowed) => Setback::removed(url),
+            Err(DialError::Disabled) => Setback::disabled(url),
             Err(DialError::Failed(message)) => Setback::soon(message),
         };
         if started.elapsed() >= STEADY {
@@ -129,7 +149,7 @@ async fn stay_online(app: &Shared, carrier: &Carrier, link: &Arc<Link>, links: &
             said.clone_from(&setback.problem);
         }
         app.connect.set_health(setback.state, setback.problem);
-        let pause = if setback.rarely { RARELY } else { wait.next() };
+        let pause = setback.pause.unwrap_or_else(|| wait.next());
         tokio::select! {
             () = sleep(pause) => {}
             _ = links.changed() => return,
@@ -194,6 +214,7 @@ fn arrival(message: Result<Message, tungstenite::Error>, said: &AtomicU16) -> Ar
 fn setback(url: &str, end: Ending, said: u16) -> Setback {
     match (end, said) {
         (_, CLOSE_NOT_ALLOWED) => Setback::removed(url),
+        (_, CLOSE_DISABLED) => Setback::disabled(url),
         (_, CLOSE_REPLACED) => Setback::rarely(
             ConnectState::Offline,
             "Another computer uses the identity of this machine, probably a copy of its data folder. Unlink one of them, delete machine.key there, and link it again.",
@@ -259,20 +280,24 @@ mod tests {
         let url = "https://connect.example.com";
         let of = |end, said| setback(url, end, said);
         let removed = of(Ending::Gone, CLOSE_NOT_ALLOWED);
-        assert!(removed.rarely && removed.state == ConnectState::Removed);
+        assert!(removed.pause == Some(RARELY) && removed.state == ConnectState::Removed);
         let copy = of(Ending::Gone, CLOSE_REPLACED);
-        assert!(copy.rarely && copy.state == ConnectState::Offline);
+        assert!(copy.pause == Some(RARELY) && copy.state == ConnectState::Offline);
         let old = of(Ending::Versions { they_are_old: true }, 0);
-        assert!(old.rarely && old.problem.unwrap().contains("Update it"));
+        assert!(old.pause == Some(RARELY) && old.problem.unwrap().contains("Update it"));
         let old = of(
             Ending::Versions {
                 they_are_old: false,
             },
             1002,
         );
-        assert!(old.rarely && old.problem.unwrap().contains("RustyCrew here"));
+        assert!(old.pause == Some(RARELY) && old.problem.unwrap().contains("RustyCrew here"));
         for (end, said) in [(Ending::Gone, 0), (Ending::Gone, 1001), (Ending::Silent, 0)] {
-            assert!(!of(end, said).rarely);
+            assert!(of(end, said).pause.is_none());
         }
+        // Still in the list: nothing to link again.
+        let disabled = of(Ending::Gone, CLOSE_DISABLED);
+        assert!(disabled.pause == Some(DISABLED) && disabled.state == ConnectState::Offline);
+        assert!(disabled.problem.unwrap().contains("by itself"));
     }
 }

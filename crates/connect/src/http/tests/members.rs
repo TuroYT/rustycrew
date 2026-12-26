@@ -2,7 +2,10 @@
 
 use super::link::{client, dial, list, machine};
 use super::*;
-use rustycrew_connect_api::{Members, link::CLOSE_NOT_ALLOWED};
+use rustycrew_connect_api::{
+    Members,
+    link::{CLOSE_DISABLED, CLOSE_NOT_ALLOWED, STATUS_DISABLED},
+};
 
 impl Browser {
     /// The code of a link made by the owner.
@@ -158,6 +161,40 @@ async fn a_member_chooses_a_new_password_with_a_link() {
     assert!(ada.members().await.invitations.is_empty());
 }
 
+/// Someone who knows the old password signs in again and again while Bob replaces it.
+#[tokio::test]
+async fn a_stolen_password_does_not_outlive_its_reset() {
+    let site = Site::new().await;
+    let mut ada = site.owner().await;
+    let mut bob = site.member("bob").await;
+    let bob_id = id_of(&site, "bob").await;
+    let code = ada.invite(Some(&bob_id)).await;
+
+    let (stop, _) = watch::channel(false);
+    let thieves = ["203.0.113.61", "203.0.113.62", "203.0.113.63"].map(|address| {
+        let (mut thief, stop) = (site.browser(address), stop.subscribe());
+        tokio::spawn(async move {
+            let mut taken = Vec::new();
+            while !*stop.borrow() {
+                let answer = thief.sign_in("bob", PASSWORD).await;
+                if answer.status.is_success() {
+                    taken.push(thief.clone());
+                }
+            }
+            taken
+        })
+    });
+    let joined = bob.join(&code, "", "another long password").await;
+    assert_eq!(joined.status, StatusCode::NO_CONTENT);
+    stop.send_replace(true);
+    for thief in thieves {
+        for mut session in thief.await.unwrap() {
+            assert!(session.me().await.is_none());
+        }
+    }
+    assert!(bob.me().await.is_some());
+}
+
 #[tokio::test]
 async fn a_reset_ends_the_sockets_of_the_member() {
     let site = Site::new().await;
@@ -251,7 +288,7 @@ async fn disabling_a_member_cuts_everything_at_once() {
     let path = format!("/api/members/{bob_id}");
     let done = ada.send("PUT", &path, Some(off.clone())).await;
     assert_eq!(done.status, StatusCode::NO_CONTENT);
-    assert_eq!(desk.close_code().await, Some(CLOSE_NOT_ALLOWED));
+    assert_eq!(desk.close_code().await, Some(CLOSE_DISABLED));
     assert_eq!(browser.close_code().await, Some(CLOSE_NOT_ALLOWED));
     assert_eq!(waits.await.unwrap(), StatusCode::UNAUTHORIZED);
     assert!(bob.me().await.is_none() && elsewhere.me().await.is_none());
@@ -265,7 +302,7 @@ async fn disabling_a_member_cuts_everything_at_once() {
     assert!(refused.message().contains("disabled this account"));
     let bearer = format!("Bearer {token}");
     let machine_back = dial(at, "/link/machine", &[("authorization", &bearer)]).await;
-    assert_eq!(machine_back.err(), Some(401));
+    assert_eq!(machine_back.err(), Some(STATUS_DISABLED));
     assert_eq!(client(at, &bob).await.err(), Some(401));
     // The link that gave a new password is gone, and no other can be made.
     let mut stranger = site.browser("203.0.113.9");

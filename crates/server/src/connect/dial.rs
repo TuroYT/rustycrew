@@ -2,6 +2,7 @@
 
 use rustls::{ClientConfig, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
+use rustycrew_connect_api::link::STATUS_DISABLED;
 use std::{fmt, io, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -33,6 +34,8 @@ pub type Socket = WebSocketStream<Box<dyn Bytes>>;
 pub enum DialError {
     /// The server does not know this machine, or not any more.
     NotAllowed,
+    /// The account of this machine is disabled on the server, for now.
+    Disabled,
     /// Anything else, in words for the user.
     Failed(String),
 }
@@ -41,6 +44,7 @@ impl fmt::Display for DialError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotAllowed => f.write_str("The server does not know this machine."),
+            Self::Disabled => f.write_str("The account of this machine is disabled there."),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -179,6 +183,7 @@ fn refused(origin: &str, error: tungstenite::Error) -> DialError {
     match error {
         tungstenite::Error::Http(answer) => match answer.status().as_u16() {
             401 => DialError::NotAllowed,
+            STATUS_DISABLED => DialError::Disabled,
             // What proxies say while the server behind them restarts.
             502..=504 => {
                 DialError::Failed(format!("The Connect server at {origin} is not running."))
@@ -246,6 +251,9 @@ mod tests {
         .await;
         let error = open(&refused, "/link/machine", "", 1024).await.err();
         assert_eq!(error, Some(DialError::NotAllowed));
+        let disabled = server(Some("HTTP/1.1 423 Locked\r\ncontent-length: 0\r\n\r\n")).await;
+        let error = open(&disabled, "/link/machine", "", 1024).await.err();
+        assert_eq!(error, Some(DialError::Disabled));
         let strange = server(Some("SSH-2.0-OpenSSH\r\n")).await;
         assert!(failure(&strange).await.contains("not answer like"));
 

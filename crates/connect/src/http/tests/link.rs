@@ -3,7 +3,7 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use rustycrew_connect_api::link::*;
-use rustycrew_peer::{CloseCode, Frame, Greeting, OpenRequest, Purpose, Versions};
+use rustycrew_peer::{CloseCode, Frame, Greeting, MachineSecret, OpenRequest, Purpose, Versions};
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
@@ -56,7 +56,26 @@ pub(super) async fn dial(
     }
 }
 
+fn secret(key: u8) -> MachineSecret {
+    MachineSecret::from_bytes([key; 32])
+}
+
+fn public(key: u8) -> String {
+    to_hex(secret(key).public().as_bytes())
+}
+
 async fn ask(at: SocketAddr, token: &str, name: &str, key: u8) -> (Socket, String) {
+    let mut socket = introduce(at, token, name, key).await;
+    let question = socket.question().await;
+    socket.prove(key, &question, ORIGIN).await;
+    match socket.hear().await {
+        ToMachine::Code { code } => (socket, code),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A machine that has said which key it has, and not shown it yet.
+async fn introduce(at: SocketAddr, token: &str, name: &str, key: u8) -> Socket {
     let bearer = format!("Bearer {token}");
     let mut socket = dial(at, "/link/new", &[("authorization", &bearer)])
         .await
@@ -66,13 +85,10 @@ async fn ask(at: SocketAddr, token: &str, name: &str, key: u8) -> (Socket, Strin
         name: name.into(),
         system: "Linux".into(),
         version: "0.1.0".into(),
-        key: format!("{key:02x}").repeat(32),
+        key: public(key),
     };
     socket.say(&ask).await;
-    match socket.hear().await {
-        ToMachine::Code { code } => (socket, code),
-        other => panic!("{other:?}"),
-    }
+    socket
 }
 
 pub(super) async fn machine(at: SocketAddr, token: &str, instance: u8) -> Socket {
@@ -124,6 +140,19 @@ impl Socket {
             Some(Message::Text(text)) => serde_json::from_str(&text).unwrap(),
             other => panic!("{other:?}"),
         }
+    }
+
+    async fn question(&mut self) -> Vec<u8> {
+        match self.hear().await {
+            ToMachine::Prove { question } => from_hex(&question).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn prove(&mut self, key: u8, question: &[u8], origin: &str) {
+        let answer = secret(key).answer_check(question, &key_check_context(origin));
+        let answer = to_hex(&answer.unwrap_or_default());
+        self.say(&FromMachine::Proof { answer }).await;
     }
 
     pub(super) async fn send(&mut self, frame: Vec<u8>) {
@@ -199,7 +228,7 @@ async fn a_machine_is_added_comes_online_and_is_removed() {
     let added = added.await.unwrap();
     assert!(!added.machines[0].online && added.machines[0].last_seen_at.is_none());
     let id = added.machines[0].id.clone();
-    assert_eq!((&known, &added.machines[0].key), (&id, &"01".repeat(32)));
+    assert_eq!((&known, &added.machines[0].key), (&id, &public(1)));
     while ada.get(&path).await.json()["step"]["at"] != "linked" {}
 
     let mut desk = machine(at, "secret", 1).await;
@@ -273,6 +302,50 @@ async fn nothing_is_added_without_a_yes() {
     socket.say(&FromMachine::Answer { accept: true }).await;
     assert!(matches!(socket.hear().await, ToMachine::Refused { .. }));
     assert!(list(&mut ada, "").await.machines.is_empty());
+}
+
+#[tokio::test]
+async fn the_key_of_another_machine_adds_nothing() {
+    let site = Site::new().await;
+    let at = site.listen().await;
+    let mut ada = site.owner().await;
+    let token = site.add(at, &mut ada, "desk").await;
+    let mut desk = machine(at, &token, 1).await;
+
+    // It knows the public key of the desk (4: the length of its name), and has another.
+    let mut impostor = introduce(at, "theirs", "impostor", 4).await;
+    let question = impostor.question().await;
+    impostor.prove(5, &question, ORIGIN).await;
+    let refused = |said| match said {
+        ToMachine::Refused { message } => message,
+        other => panic!("{other:?}"),
+    };
+    let message = refused(impostor.hear().await);
+    assert!(message.contains("did not prove"), "{message}");
+    // The desk itself, asked for its proof by another server.
+    let mut passed_on = introduce(at, "theirs", "impostor", 4).await;
+    let question = passed_on.question().await;
+    passed_on
+        .prove(4, &question, "https://evil.example.com")
+        .await;
+    let message = refused(passed_on.hear().await);
+    assert!(message.contains(ORIGIN), "{message}");
+    // Without waiting for the question to be answered.
+    let mut hasty = introduce(at, "theirs", "impostor", 4).await;
+    hasty.question().await;
+    hasty.say(&FromMachine::Answer { accept: true }).await;
+    refused(hasty.hear().await);
+
+    // The desk is as it was, and may be added again under the same id.
+    let before = list(&mut ada, "").await.machines;
+    assert_eq!((before.len(), before[0].name.as_str()), (1, "desk"));
+    assert!(before[0].online);
+    let mut phone = client(at, &ada).await.ok().unwrap();
+    phone.send(open(1, &before[0].id)).await;
+    assert_eq!(desk.frame().await, open(1, ""));
+    site.add(at, &mut ada, "desk").await;
+    let after = list(&mut ada, "").await.machines;
+    assert_eq!((after.len(), &after[0].id), (1, &before[0].id));
 }
 
 #[tokio::test]

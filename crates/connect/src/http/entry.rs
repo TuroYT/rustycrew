@@ -8,7 +8,7 @@ use crate::{
     codes,
     limits::Key,
     relay::Party,
-    store::{Account, BROWSER_IDLE, NewSession, SESSION_IDLE, Visit},
+    store::{Account, BROWSER_IDLE, NewSession, Opened, SESSION_IDLE, Visit},
     util::{digest, now, random_token},
 };
 use axum::{
@@ -153,19 +153,25 @@ pub async fn sign_in(
     let right = check(&app, &keys, form.password, hash).await?;
     let Some(account) = account.filter(|_| right) else {
         tracing::warn!(address = %visitor, "sign-in refused");
-        return Err(Failure::new(
-            StatusCode::UNAUTHORIZED,
-            rustycrew_proto::ErrorCode::Forbidden,
-            "The name or the password is wrong.",
-        ));
+        return Err(wrong_entry());
     };
     if account.disabled {
         return Err(Failure::forbidden(
             "The owner of this server disabled this account.",
         ));
     }
-    tracing::info!(account = account.name, address = %visitor, "signed in");
-    open(&app, account, &form.browser, &headers).await
+    let name = account.name.clone();
+    let opened = open(&app, account, &form.browser, &headers).await?;
+    tracing::info!(account = name, address = %visitor, "signed in");
+    Ok(opened)
+}
+
+fn wrong_entry() -> Failure {
+    Failure::new(
+        StatusCode::UNAUTHORIZED,
+        rustycrew_proto::ErrorCode::Forbidden,
+        "The name or the password is wrong.",
+    )
 }
 
 /// What a try to sign in is counted against.
@@ -200,7 +206,8 @@ async fn check(app: &Shared, keys: &[Key], password: String, hash: Option<String
     result.map(|right| right && short).map_err(busy)
 }
 
-/// Signs the browser in, in place of the session it had.
+/// Signs the browser in, in place of the session it had. `account` has the password that was
+/// checked, or just stored.
 pub(super) async fn open(
     app: &Shared,
     account: Account,
@@ -217,8 +224,13 @@ pub(super) async fn open(
             cookie_digest(headers, BROWSER),
         ],
     };
-    if let Some(replaced) = app.store.add_session(account.id, new, now()).await? {
-        app.relay.end_session(replaced);
+    match app.store.add_session(account, new, now()).await? {
+        Opened::Stale => return Err(wrong_entry()),
+        Opened::Session { replaced } => {
+            if let Some(replaced) = replaced {
+                app.relay.end_session(replaced);
+            }
+        }
     }
     let cookies = [
         set_cookie(SESSION, &session, SESSION_IDLE),
@@ -260,12 +272,15 @@ pub async fn change_password(
         return Err(Failure::forbidden(WRONG_PASSWORD));
     }
     let hash = app.passwords.hash(form.new).await.map_err(busy)??;
-    tracing::info!(account = visit.account.name, "password changed");
     let browser = cookie_digest(&headers, BROWSER);
-    let (account, session) = (visit.account.id.clone(), visit.session);
+    let (account, session) = (visit.account.clone(), visit.session);
     let change = app.store.change_password(visit, hash, browser, now());
-    change.await?;
-    end_clients(&app, &account, Some(session));
+    // Someone was faster with another password, such as the owner's link for a new one.
+    if !change.await? {
+        return Err(Failure::forbidden(WRONG_PASSWORD));
+    }
+    tracing::info!(account = account.name, "password changed");
+    end_clients(&app, &account.id, Some(session));
     Ok(StatusCode::NO_CONTENT)
 }
 

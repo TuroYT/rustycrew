@@ -53,6 +53,8 @@ pub enum Party {
 pub enum Ending {
     /// The session ended, or the machine was removed.
     NotAllowed,
+    /// The account of this machine was disabled. The machine is still in the list.
+    Disabled,
     /// Another process connected with the identity of this machine.
     Replaced,
     /// The same process connected again.
@@ -146,6 +148,20 @@ impl Relay {
 
     /// Ends the sockets of the parties that `chosen` names.
     pub fn end(&self, chosen: impl Fn(&str, &Party) -> bool) {
+        self.end_as(|account, party| chosen(account, party).then_some(Ending::NotAllowed));
+    }
+
+    /// Ends every socket of an account. Its machines may come back once it is enabled again.
+    pub fn disable(&self, account: &str) {
+        self.end_as(|of, party| {
+            (of == account).then_some(match party {
+                Party::Machine { .. } => Ending::Disabled,
+                Party::Client { .. } => Ending::NotAllowed,
+            })
+        });
+    }
+
+    fn end_as(&self, chosen: impl Fn(&str, &Party) -> Option<Ending>) {
         self.state().end_all(chosen);
         // Whoever waits for the list may have lost the right to see it.
         self.list_changed();
