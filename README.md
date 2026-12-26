@@ -55,6 +55,8 @@ to set up, an app for iOS, and support of its own for more agents.
 - A terminal, a file editor, search in project files, commits and GitHub pull requests.
 - Scheduled prompts, and token usage per agent and per model.
 - Past sessions of Claude Code and Codex, imported from your terminal and continued.
+- The subagents and workflows that an agent starts, each with its state and what it does.
+- The projects, agents, settings and shortcuts of T3 Code, imported after a preview.
 - Pairing, to open the same threads from a phone or another computer on your network.
 - Away from home: a relay you host yourself, and an Android app.
 

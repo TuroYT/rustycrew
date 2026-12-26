@@ -39,6 +39,7 @@ This list is made from the program.
 | Time format | System default follows your browser or OS clock preference. |
 | Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
 | Shell for terminals | A path or a command name. Empty uses your login shell, or PowerShell on Windows. |
+| Import from T3 Code | Takes over its projects, agents, settings and keyboard shortcuts. A preview shows every change first. |
 | Notifications on this phone | News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later. |
 | Android blocks these notifications | Allow notifications for RustyCrew in the settings of Android. |
 | Only when a thread needs you | Approvals, questions and failures. Finished turns stay quiet. |
