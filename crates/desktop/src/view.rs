@@ -13,7 +13,10 @@ use crate::{
 };
 use anyhow::Context;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tao::{event_loop::EventLoopProxy, window::Window};
+use tao::{
+    event_loop::EventLoopProxy,
+    window::{Theme, Window},
+};
 use wry::{NewWindowResponse, PermissionKind, PermissionResponse, WebContext, WebView};
 
 /// What a page says about changes that leaving would lose, as if it was being left.
@@ -134,9 +137,12 @@ impl View {
                 false
             });
         }
-        if let Some((red, green, blue)) = remembered.background {
-            builder = builder.with_background_color((red, green, blue, u8::MAX));
-        }
+        // Before the first start nobody told: the colours of `local.css`, not white.
+        let (red, green, blue) = remembered.background.unwrap_or(match window.theme() {
+            Theme::Dark => (0x0a, 0x0a, 0x0a),
+            _ => (0xfc, 0xfc, 0xfc),
+        });
+        builder = builder.with_background_color((red, green, blue, u8::MAX));
         let web = build(builder, window).context("cannot show web pages")?;
         #[cfg(target_os = "linux")]
         linux::prepare(&web, &shown, proxy);
@@ -318,6 +324,10 @@ mod linux {
     /// Before the first page: a page learns what it may do when its process starts.
     pub(super) fn prepare(web: &WebView, shown: &Shared, proxy: &EventLoopProxy<Event>) {
         let web = web.webview();
+        let follows = web
+            .settings()
+            .is_some_and(|all| crate::pace::follow_screen(&all));
+        tracing::info!(follows, "pace of the screen");
         if let Some(context) = web.context() {
             let shown = shown.clone();
             // The web view forgets the permissions it gave, so each start gives them again.

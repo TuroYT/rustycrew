@@ -14,6 +14,8 @@ mod local;
 mod menu;
 mod message;
 #[cfg(target_os = "linux")]
+mod pace;
+#[cfg(target_os = "linux")]
 mod shortcut;
 mod site;
 mod view;
