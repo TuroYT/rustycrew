@@ -43,6 +43,9 @@ pub struct Project {
     pub default_config: Option<RunConfig>,
     pub default_workspace: Option<WorkspaceKind>,
     pub actions: Vec<ProjectAction>,
+    /// Whether agents may use the browser here. `None` follows the settings.
+    #[serde(default)]
+    pub agent_browser: Option<bool>,
     /// Holds the threads that have no project, each in a folder of its own. There is one at
     /// most, and it is not listed among the projects.
     #[serde(default)]

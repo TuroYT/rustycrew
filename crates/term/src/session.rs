@@ -201,6 +201,10 @@ impl Inner {
         self.leader.foreground(master.as_deref()?)
     }
 
+    pub(crate) fn holds(&self, pid: u32) -> bool {
+        self.leader.holds(pid)
+    }
+
     pub(crate) fn is_over(&self) -> bool {
         !self.leader.session_alive()
     }

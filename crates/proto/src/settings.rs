@@ -31,6 +31,8 @@ pub struct Settings {
     pub favorite_models: Vec<FavoriteModel>,
     /// Give agents the RustyCrew tools (list threads, delegate work, schedule).
     pub agent_tools: bool,
+    /// The browser that threads share with their agents.
+    pub browser: BrowserSettings,
     /// Shell for terminals. Empty uses the login shell.
     pub shell: String,
     /// Agents besides the built-in ones, and overrides of the built-in ones.
@@ -65,6 +67,7 @@ impl Default for Settings {
             settle_on_merge: true,
             favorite_models: Vec::new(),
             agent_tools: true,
+            browser: BrowserSettings::default(),
             shell: String::new(),
             agents: BTreeMap::new(),
             keybindings: BTreeMap::new(),

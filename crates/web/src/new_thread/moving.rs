@@ -175,6 +175,7 @@ mod tests {
             default_workspace: None,
             actions: Vec::new(),
             scratch: false,
+            agent_browser: None,
         };
         let thread = |project: &str, kind| {
             let workspace = Workspace {

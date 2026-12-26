@@ -313,6 +313,15 @@ impl Terminals {
         closed
     }
 
+    /// Whether a terminal of this thread started the process. See [`Terminal::holds`].
+    pub fn hold(&self, thread: &ThreadId, pid: u32) -> bool {
+        let entries = self.entries();
+        let mut own = entries
+            .values()
+            .filter(|entry| entry.info.thread_id.as_ref() == Some(thread));
+        own.any(|entry| entry.terminal.holds(pid))
+    }
+
     /// Closes everything and waits for the programs to end.
     pub async fn shutdown(&self) {
         let entries = std::mem::take(&mut *self.entries());

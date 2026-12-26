@@ -79,6 +79,7 @@ pub async fn scratch(app: &Shared) -> Reply<Project> {
         },
         None => Project {
             scratch: true,
+            agent_browser: None,
             ..new_project("No project".into(), path, next_position(&projects))
         },
     };
@@ -209,6 +210,7 @@ fn new_project(name: String, path: String, position: i64) -> Project {
         default_workspace: None,
         actions: Vec::new(),
         scratch: false,
+        agent_browser: None,
     }
 }
 
@@ -235,6 +237,7 @@ pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
     };
     project.name = clean_name(&sent.name)?;
     project.pinned = sent.pinned;
+    project.agent_browser = sent.agent_browser;
     project.actions = clean_actions(sent.actions)?;
     if let Some(config) = &sent.default_config
         && !agent_exists(app, &config.agent).await?

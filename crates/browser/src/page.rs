@@ -420,10 +420,38 @@ impl Page {
         let answer = self
             .call(
                 "Runtime.evaluate",
-                json!({ "expression": script, "contextId": world, "returnByValue": true }),
+                json!({
+                    "expression": script,
+                    "contextId": world,
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                }),
             )
             .await?;
         value_of(&answer).map_err(CdpError::Refused)
+    }
+
+    /// The element a CSS selector finds first.
+    pub async fn select(&self, selector: &str) -> Result<Option<i64>, CdpError> {
+        let world = self.world().await?;
+        let script = format!("document.querySelector({})", Value::from(selector));
+        let answer = self
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "contextId": world }),
+            )
+            .await?;
+        if let Err(mistake) = value_of(&answer) {
+            let first = mistake.lines().next().unwrap_or_default().to_owned();
+            return Err(CdpError::Refused(first));
+        }
+        let Some(object) = answer["result"]["objectId"].as_str() else {
+            return Ok(None);
+        };
+        let node = self
+            .call("DOM.describeNode", json!({ "objectId": object }))
+            .await?;
+        Ok(node["node"]["backendNodeId"].as_i64())
     }
 
     /// Runs a script as one of the page. A mistake in it is an answer too.

@@ -130,6 +130,7 @@ impl World {
             catalog: Catalog::new(),
             engine: Engine::new(),
             terminals: Terminals::new(),
+            browser: crate::browser::Browser::default(),
             auth: Auth::new(),
             connect: crate::connect::Connect::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
@@ -149,6 +150,7 @@ impl World {
             default_workspace: None,
             actions: Vec::new(),
             scratch: false,
+            agent_browser: None,
         };
         app.store.project_save(&project).await.unwrap();
         let world = Self { app, project, dir };

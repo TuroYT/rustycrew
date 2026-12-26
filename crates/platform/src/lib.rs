@@ -6,6 +6,7 @@ pub mod group;
 pub mod path;
 #[cfg(windows)]
 pub mod pipe;
+pub mod ports;
 pub mod private;
 pub mod program;
 pub mod shell;

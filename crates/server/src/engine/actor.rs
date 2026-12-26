@@ -655,6 +655,7 @@ impl Actor {
         self.deleting = true;
         let app = self.app.clone();
         let terminals = app.terminals.close_for(&app, Some(&self.id), None);
+        app.browser.close_for(&app, &self.id);
         let closing = self.closing.clone();
         self.run_job(JobKind::Delete, async move {
             wait(closing).await;

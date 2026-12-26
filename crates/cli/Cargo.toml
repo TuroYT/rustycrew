@@ -26,6 +26,7 @@ tracing-subscriber.workspace = true
 tracing-appender = "0.2"
 
 [dev-dependencies]
+rustycrew-browser.workspace = true
 rustycrew-connect-api.workspace = true
 rustycrew-peer.workspace = true
 rustycrew-platform = { workspace = true, features = ["testing"] }

@@ -62,6 +62,7 @@ pub fn project(id: &str, path: &str) -> Project {
         default_config: Some(config()),
         default_workspace: Some(WorkspaceKind::Worktree),
         scratch: false,
+        agent_browser: None,
         actions: vec![ProjectAction {
             name: "test".into(),
             command: "cargo test".into(),

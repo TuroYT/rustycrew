@@ -200,6 +200,30 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         }
         Call::TerminalClose(call) => done(app.terminals.close(app, &call.id)),
 
+        Call::BrowserHostGet(_) => done(app.browser.host(app).await),
+        Call::DevServersList(call) => done(app.browser.servers(app, &call.thread_id).await),
+        Call::BrowserOpen(call) => done(app.browser.open(app, call).await),
+        Call::BrowserClose(call) => done(app.browser.close(app, &call.id)),
+        Call::BrowserGo(call) => done(app.browser.go(app, call).await),
+        Call::BrowserWatch(call) => done(app.browser.watched(app, client, call).await),
+        Call::BrowserUnwatch(call) => {
+            app.browser.unwatch(client, &call.id);
+            done(Ok(()))
+        }
+        Call::BrowserSeen(call) => {
+            app.browser.seen(app, client, &call.id, call.number);
+            done(Ok(()))
+        }
+        Call::BrowserInput(call) => done(app.browser.input(app, client, call).await),
+        Call::BrowserLookSet(call) => done(app.browser.set_look(app, &call)),
+        Call::BrowserHold(call) => done(app.browser.hold(app, &call)),
+        Call::BrowserDialogAnswer(call) => done(app.browser.answer(app, call)),
+        Call::BrowserMenuPick(call) => done(app.browser.pick(app, call).await),
+        Call::BrowserNoticeDismiss(call) => done(app.browser.dismiss(app, &call.id)),
+        Call::BrowserPicture(call) => done(app.browser.picture(app, call).await),
+        Call::BrowserCopy(call) => done(app.browser.copy(app, call).await),
+        Call::BrowserElementAt(call) => done(app.browser.element(app, call).await),
+
         Call::ScheduleSave(call) => done(crate::scheduler::save(app, call.id, call.spec).await),
         Call::ScheduleDelete(call) => done(crate::scheduler::delete(app, &call.id).await),
         Call::ScheduleRunNow(call) => done(crate::scheduler::run_now(app, &call.id).await),

@@ -34,6 +34,7 @@ pub fn project(id: &str, name: &str, position: i64) -> Project {
         default_workspace: None,
         actions: Vec::new(),
         scratch: false,
+        agent_browser: None,
     }
 }
 
@@ -43,6 +44,7 @@ pub fn scratch() -> Project {
         is_git: false,
         default_branch: None,
         scratch: true,
+        agent_browser: None,
         ..project("scratch", "No project", 0)
     }
 }

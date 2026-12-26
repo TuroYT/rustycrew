@@ -289,6 +289,7 @@ mod tests {
         with_shell(|shell| {
             let scratch = |id| Project {
                 scratch: true,
+                agent_browser: None,
                 ..project(id, 0)
             };
             shell.hello(hello(vec![scratch("none"), project("a", 1)], vec![]));

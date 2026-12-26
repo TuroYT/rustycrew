@@ -112,6 +112,7 @@ impl Desk {
             default_config: None,
             default_workspace: None,
             scratch: false,
+            agent_browser: None,
             actions: Vec::new(),
         };
         self.app.store.project_save(&project).await.unwrap();

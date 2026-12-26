@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod auth;
+pub mod browser;
 pub mod connect;
 pub mod files;
 pub mod git;
@@ -30,6 +31,7 @@ pub mod wire;
 
 pub use agent::*;
 pub use auth::*;
+pub use browser::*;
 pub use connect::*;
 pub use files::*;
 pub use git::*;

@@ -14,6 +14,7 @@ struct DataOut<'a> {
     actions: &'a [ProjectAction],
     pinned: bool,
     scratch: bool,
+    agent_browser: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -25,6 +26,8 @@ struct DataIn {
     pinned: bool,
     #[serde(default)]
     scratch: bool,
+    #[serde(default)]
+    agent_browser: Option<bool>,
 }
 
 /// A project as stored, JSON not yet decoded.
@@ -48,6 +51,7 @@ impl ProjectRow {
             actions: &project.actions,
             pinned: project.pinned,
             scratch: project.scratch,
+            agent_browser: project.agent_browser,
         })?;
         Ok(Self {
             id: project.id.to_string(),
@@ -78,6 +82,7 @@ impl ProjectRow {
             default_workspace: data.default_workspace,
             actions: data.actions,
             scratch: data.scratch,
+            agent_browser: data.agent_browser,
         })
     }
 

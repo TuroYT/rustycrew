@@ -128,6 +128,10 @@ impl Leader {
         !self.reaped.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    pub(crate) fn holds(&self, _: u32) -> bool {
+        false
+    }
+
     fn child(&self) -> std::sync::MutexGuard<'_, Box<dyn Child + Send + Sync>> {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }

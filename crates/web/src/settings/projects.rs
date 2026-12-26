@@ -343,6 +343,7 @@ mod tests {
             default_workspace: None,
             actions: vec![],
             scratch: false,
+            agent_browser: None,
         }
     }
 

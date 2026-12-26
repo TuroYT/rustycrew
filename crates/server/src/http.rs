@@ -11,6 +11,7 @@ use crate::{
     App, Config, Shared, api,
     assets::Assets,
     auth::{self, Auth, PairError},
+    browser::Browser,
     catalog::Catalog,
     config::{self, HomeLock, Running, local_url, machine_secret},
     connect::{self, Connect},
@@ -122,6 +123,7 @@ impl Server {
             catalog: Catalog::new(),
             engine: Engine::new(),
             terminals: Terminals::new(),
+            browser: Browser::default(),
             auth: Auth::new(),
             connect,
             machine,
@@ -197,7 +199,7 @@ impl Server {
         let agents_ended = tokio::time::timeout(ENGINE_SHUTDOWN, app.engine.shutdown(&app))
             .await
             .is_ok();
-        app.terminals.shutdown().await;
+        tokio::join!(app.terminals.shutdown(), app.browser.shutdown());
         if agents_ended {
             Running::remove(&app.config.home);
         } else {

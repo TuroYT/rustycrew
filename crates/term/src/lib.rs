@@ -93,6 +93,12 @@ impl Terminal {
         self.inner.foreground()
     }
 
+    /// Whether this process belongs to the terminal. Always false where the system tells
+    /// more about a process than its terminal does.
+    pub fn holds(&self, pid: u32) -> bool {
+        self.inner.holds(pid)
+    }
+
     pub fn exit_code(&self) -> Option<i32> {
         self.inner.shared.exit_code()
     }

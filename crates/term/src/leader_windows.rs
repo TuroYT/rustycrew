@@ -49,6 +49,10 @@ impl Leader {
         self.group.is_running()
     }
 
+    pub(crate) fn holds(&self, pid: u32) -> bool {
+        self.group.holds(pid)
+    }
+
     pub(crate) fn foreground(&self, _: &dyn MasterPty) -> Option<String> {
         self.group.foreground()
     }
