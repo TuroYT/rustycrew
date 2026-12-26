@@ -484,7 +484,8 @@ fn new_device(name: &str, client: ClientKind) -> Device {
     }
 }
 
-fn local_device() -> Device {
+/// The person at this machine, through the command line.
+pub fn local_device() -> Device {
     let at = now();
     Device {
         id: LOCAL.into(),
@@ -496,6 +497,11 @@ fn local_device() -> Device {
         client: ClientKind::Browser,
         approved_by: None,
     }
+}
+
+/// Whether it is the command line of this machine.
+pub(crate) fn is_command_line(device: &Device) -> bool {
+    device.id.as_str() == LOCAL
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {

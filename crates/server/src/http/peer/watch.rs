@@ -299,7 +299,7 @@ mod tests {
                 kind: ToolKind::Command,
                 title: "ls".into(),
                 reason: None,
-                input: json!({ "command": "ls" }),
+                input: json!({ "command": "ls", "cwd": "/srv" }),
                 changes: Vec::new(),
                 can_allow_session: false,
                 can_allow_project: false,

@@ -89,8 +89,13 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: third-party-licenses
-      - run: cargo build --release --locked -p rustycrew --target ${{ matrix.target }}
-      - name: Archive
+      - name: Libraries of the desktop window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev
+      - run: cargo build --release --locked -p rustycrew ${{ runner.os == 'Linux' && '-p rustycrew-desktop' || '' }} --target ${{ matrix.target }}
+      - name: Archives
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -105,13 +110,29 @@ jobs:
           cp LICENSE NOTICE THIRD_PARTY_LICENSES.txt "$name/"
           cp "target/$TARGET/release/rustycrew" "$name/"
           tar -czf "dist/$name.tar.gz" "$name"
+          # An archive of its own: a server without a screen has no use for the window.
+          names="$name:rustycrew"
+          window="target/$TARGET/release/rustycrew-desktop"
+          if [ -f "$window" ]; then
+              name="rustycrew-desktop-$version-$TARGET"
+              mkdir "$name"
+              cp LICENSE NOTICE THIRD_PARTY_LICENSES.txt "$window" "$name/"
+              tar -czf "dist/$name.tar.gz" "$name"
+              names="$names $name:rustycrew-desktop"
+          elif [ "$RUNNER_OS" = Linux ]; then
+              echo "error: the desktop window was not built." >&2
+              exit 1
+          fi
           # An archive without its licences must not be published.
-          listing=$(tar -tzf "dist/$name.tar.gz")
-          for file in LICENSE NOTICE THIRD_PARTY_LICENSES.txt rustycrew; do
-              if ! printf '%s\n' "$listing" | grep -qx "$name/$file"; then
-                  echo "error: $file is missing from the archive." >&2
-                  exit 1
-              fi
+          for one in $names; do
+              name="${one%:*}"
+              listing=$(tar -tzf "dist/$name.tar.gz")
+              for file in LICENSE NOTICE THIRD_PARTY_LICENSES.txt "${one#*:}"; do
+                  if ! grep -qx "$name/$file" <<< "$listing"; then
+                      echo "error: $file is missing from $name." >&2
+                      exit 1
+                  fi
+              done
           done
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,7 +143,7 @@ jobs:
 
   windows:
     name: Build x86_64-pc-windows-msvc
-    needs: web
+    needs: [web, licenses]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -134,6 +155,9 @@ jobs:
         with:
           name: web-dist
           path: crates/web/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-licenses
       - run: cargo build --release --locked -p rustycrew -p rustycrew-desktop
       - name: Archives and installer
         env:

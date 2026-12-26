@@ -114,6 +114,9 @@ pub fn General() -> impl IntoView {
                 mono=true placeholder=shell
             />
         </Block>
+        <Block title="Import">
+            <crate::t3_import::ImportRow/>
+        </Block>
     }
 }
 

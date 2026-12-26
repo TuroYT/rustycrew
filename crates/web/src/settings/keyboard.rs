@@ -7,9 +7,8 @@ use super::controls::{Block, Row, Words, locked};
 use super::save::{Status, use_saver};
 use super::shortcuts::{self, Line};
 use crate::app::use_app;
-use crate::commands::catalog::CATALOG;
 use crate::commands::rules::{is_reserved, spec};
-use crate::commands::when::NAMES;
+use crate::commands::{CATALOG, NAMES};
 use crate::keys::{Chord, Stroke};
 use crate::ui::{
     Button, Choice, Combobox, Dialog, Glyph, Icon, Kbd, Kind, MenuButton, MenuEntry, Question,
@@ -17,6 +16,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use rustycrew_proto::Keybinding;
+use rustycrew_proto::shortcuts::check_chord;
 
 /// What the dialog changes.
 #[derive(Clone, Debug)]
@@ -377,12 +377,12 @@ fn RuleDialog(
             .get()
             .parse()
             .map_err(|error: crate::keys::ChordError| error.to_string())?;
-        shortcuts::check_chord(&chord, &when.get())?;
+        check_chord(&chord, &when.get())?;
         Ok(chord)
     });
     let condition = Memo::new(move |_| {
         when.get()
-            .parse::<crate::commands::when::When>()
+            .parse::<crate::commands::When>()
             .map(|_| ())
             .map_err(|error| error.to_string())
     });
