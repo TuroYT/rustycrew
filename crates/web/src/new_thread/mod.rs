@@ -14,7 +14,6 @@ use crate::composer::strip::{Setup, SetupStrip, Shared, branch_of, previous_work
 use crate::composer::{After, FromRemote, arrive_focused, remember_place, tune};
 use crate::layout::{Crumb, DetailsToggle, StartDetails, WorkspaceHeader};
 use crate::router::Route;
-use crate::sidebar::icon::ProjectIcon;
 use crate::thread::details::SetupDetails;
 use crate::ui::{Button, Icon, InlineButton, InlineTone, Kind, Overlay, Size, Toast};
 use leptos::prelude::*;
@@ -116,9 +115,9 @@ pub fn NewThread(
     view! {
         <WorkspaceHeader
             crumbs=move || view! {
-                {move || id.get().map(|id| view! {
-                    <li class="crumb-project"><ProjectIcon id/><span class="truncate" dir="auto">{name}</span></li>
-                })}
+                <Show when=move || id.with(Option::is_some)>
+                    <li class="crumb-project"><span class="truncate" dir="auto">{name}</span></li>
+                </Show>
                 <Crumb>"New thread"</Crumb>
             }
             actions=move || view! {
@@ -137,8 +136,8 @@ fn NoProjects() -> impl IntoView {
     let app = use_app();
     let locked = Signal::derive(move || !app.shell.full_access());
     view! {
-        <div class="hero-empty">
-            <h2>"What should we work on?"</h2>
+        <div class="hero-empty lane">
+            <h2 class="cut-xl">"What should we work on?"</h2>
             <p>"Add a project, or start without one."</p>
             <div class="hero-choices">
                 <Button
@@ -291,7 +290,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                     <Show
                         when=move || is_scratch.get()
                         fallback=move || view! {
-                            <h2 class="hero-headline">
+                            <h2 class="hero-headline cut-xl">
                                 "What should we build"
                                 <span class="hero-long">" in "</span><span class="hero-short">"?"</span>
                                 <ProjectPicker project on_pick on_none/>
@@ -299,7 +298,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                             </h2>
                         }
                     >
-                        <h2 class="hero-headline">"What should we work on?"</h2>
+                        <h2 class="hero-headline cut-xl">"What should we work on?"</h2>
                     </Show>
                     <p class="hero-else">
                         <Show
@@ -316,7 +315,6 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                                     >
                                         "or start without a project"
                                     </InlineButton>
-                                    <span aria-hidden="true">" · "</span>
                                     <InlineButton
                                         tone=InlineTone::Muted disabled=read_only
                                         on:click=move |_| app.ui.show(Overlay::PastSessions(Some(here.clone())))

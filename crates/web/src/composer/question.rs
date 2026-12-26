@@ -347,7 +347,7 @@ pub fn QuestionDrawer(
                         }
                         on:click=move |_| folded.update(|folded| *folded = !*folded)
                     >
-                        <span class="question-title" dir="auto">{question.header.clone()}</span>
+                        <span class="question-title cut truncate" dir="auto">{question.header.clone()}</span>
                         {move || folded.get().then(|| view! {
                             <span class="question-folded" dir="auto">{text.clone()}</span>
                         })}

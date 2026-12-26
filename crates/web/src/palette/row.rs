@@ -153,10 +153,9 @@ fn Place(id: ThreadId) -> impl IntoView {
             <span class="palette-below palette-place">
                 <ProjectIcon id=project/>
                 <span class="truncate" dir="auto">{name}</span>
-                {branch.map(|branch| view! { <span>"·"</span> <span class="truncate" dir="auto">{branch}</span> })}
-                <span>"·"</span>
+                {branch.map(|branch| view! { <span class="truncate" dir="auto">{branch}</span> })}
                 <AgentLogo agent/>
-                {is_open.then(|| view! { <span>"·"</span> <span>"Current thread"</span> })}
+                {is_open.then(|| view! { <span>"Current thread"</span> })}
             </span>
         }
     })
@@ -184,7 +183,7 @@ fn State(id: ThreadId) -> impl IntoView {
 /// The colours of a theme in light and dark.
 #[component]
 fn Swatches(colours: Colours) -> impl IntoView {
-    let circle = |dark| {
+    let swatch = |dark| {
         let colours = swatches::of(colours, dark);
         let fill = format!(
             "linear-gradient(135deg, {} 50%, {} 50%)",
@@ -192,7 +191,7 @@ fn Swatches(colours: Colours) -> impl IntoView {
         );
         view! { <span class="palette-swatch" style:background=fill></span> }
     };
-    view! { <span class="palette-swatches" aria-hidden="true">{circle(false)}{circle(true)}</span> }
+    view! { <span class="palette-swatches" aria-hidden="true">{swatch(false)}{swatch(true)}</span> }
 }
 
 #[cfg(test)]

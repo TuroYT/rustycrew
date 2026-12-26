@@ -472,7 +472,7 @@ fn chip(text: &str, kind: ChipKind, label: &str) -> Result<Element, JsValue> {
     let (class, icon) = match kind {
         ChipKind::File => ("prompt-chip", Icon::File),
         ChipKind::Folder => ("prompt-chip", Icon::Folder),
-        ChipKind::Skill => ("prompt-chip prompt-skill", Icon::Blocks),
+        ChipKind::Skill => ("prompt-chip", Icon::Blocks),
     };
     let element = document.create_element("span")?;
     element.set_class_name(class);

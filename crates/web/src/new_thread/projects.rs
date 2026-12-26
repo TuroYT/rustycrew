@@ -73,7 +73,7 @@ pub fn ProjectPicker(
     view! {
         <Popover
             label=Signal::derive(move || format!("Project: {}", name()))
-            class="hero-project" panel="project-picker" side=Side::Below align=Align::Center
+            class="hero-project" panel="project-picker" side=Side::Below align=Align::Start
             tip=Signal::derive(path)
             content=move |close| view! { <ProjectList project on_pick on_none close/> }.into_any()
         >

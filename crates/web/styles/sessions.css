@@ -47,12 +47,12 @@
   align-items: center;
   gap: 0.625rem;
   min-height: 2rem;
-  background: var(--background);
+  background: var(--popover);
 }
 .sessions-head h3 {
   flex: 0 1 auto;
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 700;
 }
 .sessions-head small {
   flex: 0 1 auto;
@@ -83,7 +83,7 @@
 }
 @media (hover: hover) {
   .sessions-row:hover {
-    background: color-mix(in srgb, var(--accent) 50%, transparent);
+    background: var(--accent);
   }
 }
 .sessions-words {
@@ -112,7 +112,6 @@
 .sessions-place {
   flex: 0 1 auto;
   min-width: 0;
-  opacity: 0.8;
 }
 .sessions-row > .badge {
   padding-inline: 0.375rem;
