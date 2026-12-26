@@ -12,12 +12,27 @@ $env:RUSTYCREW_HOME = $data
 
 Add-Type @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public static class Native {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint wait, out IntPtr result);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    delegate bool Visit(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    // Hidden ones too.
+    public static List<IntPtr> WindowsOf(uint wanted) {
+        var all = new List<IntPtr>();
+        EnumWindows((window, data) => {
+            uint process;
+            GetWindowThreadProcessId(window, out process);
+            if (process == wanted) all.Add(window);
+            return true;
+        }, IntPtr.Zero);
+        return all;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
@@ -58,9 +73,7 @@ try {
     foreach ($size in 0, 1) {
         $icon = [Native]::SendMessage($app.MainWindowHandle, 0x7F, [IntPtr]$size, [IntPtr]::Zero)
         Assert "the window has icon $size" ($icon -ne [IntPtr]::Zero)
-        [Drawing.Icon]::FromHandle($icon).ToBitmap().Save((Join-Path $Pictures "icon-window-$size.png"))
     }
-    [Drawing.Icon]::ExtractAssociatedIcon($Program).ToBitmap().Save((Join-Path $Pictures 'icon-program.png'))
     # The screen of the runner is 1024 wide, less than the window wants.
     Write-Host "the window is at $(Get-Place $app)"
     Assert 'a window too large for the screen fills it' ([Native]::IsZoomed($app.MainWindowHandle))
@@ -88,9 +101,13 @@ try {
     Assert 'the window opens where it was' ((Get-Place $app) -eq $place)
     Start-Sleep 5
     Save-Picture 'app-again'
-    # WM_ENDSESSION, as when the user logs off.
-    $result = [IntPtr]::Zero
-    [void][Native]::SendMessageTimeout($app.MainWindowHandle, 0x16, [IntPtr]1, [IntPtr]::Zero, 2, 10000, [ref]$result)
+    # WM_QUERYENDSESSION and WM_ENDSESSION, to every window, as when the user logs off.
+    foreach ($message in 0x11, 0x16) {
+        foreach ($window in [Native]::WindowsOf($app.Id)) {
+            $result = [IntPtr]::Zero
+            [void][Native]::SendMessageTimeout($window, $message, [IntPtr]1, [IntPtr]::Zero, 2, 10000, [ref]$result)
+        }
+    }
     Wait-End $app 'logging off'
 }
 finally {

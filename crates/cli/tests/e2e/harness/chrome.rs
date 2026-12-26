@@ -246,7 +246,7 @@ impl Page {
     /// Presses what is called this, once it is there.
     pub async fn press(&mut self, name: &str) {
         let script = format!(
-            "(() => {{ const e = named({}); e?.click(); return !!e }})()",
+            "(() => {{ const e = named({}); if (!e || e.disabled) return false; e.click(); return true }})()",
             json!(name)
         );
         self.until(&format!("the button {name:?}"), &script).await;
