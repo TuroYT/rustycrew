@@ -253,7 +253,7 @@ impl Desk {
             machine: machine.id(),
             machine_name: machine.name.clone(),
             thread: notice.thread_id.to_string(),
-            title: notice.title.clone(),
+            title: one_line(&notice.title),
             kind,
             text: command.map_or_else(
                 || notice.news.text().to_owned(),
@@ -338,9 +338,9 @@ impl Desk {
     }
 }
 
-/// A command for the notification, with nothing hidden in it.
-fn one_line(command: &str) -> String {
-    let parts = rustycrew_proto::visible(command).into_iter();
+/// A command or a title for the notification, with nothing hidden in it.
+fn one_line(text: &str) -> String {
+    let parts = rustycrew_proto::visible(text).into_iter();
     let text: String = parts.map(|(text, _)| text).collect();
     text.replace(['\n', '\t'], " ")
 }
