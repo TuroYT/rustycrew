@@ -297,6 +297,10 @@ impl Run {
             command.env_remove(key);
         }
         no_prompts(&mut command);
+        if program.is_script() {
+            let (name, value) = program::NOT_FROM_FOLDER;
+            command.env(name, value);
+        }
         // What was installed since this server started is found too.
         #[cfg(windows)]
         command.env("PATH", program::search_path());
