@@ -64,7 +64,7 @@ pub enum Event {
     Answered(bool),
     /// The system asks this program to end.
     Terminated,
-    /// Our server is gone.
+    /// Our server is gone, and everything is written.
     Ended,
 }
 
@@ -119,10 +119,10 @@ pub fn run(folder: Folder, instance: Instance) -> anyhow::Result<ExitCode> {
         match event {
             Happened::NewEvents(StartCause::Init) => desktop.backend.open(),
             Happened::WindowEvent { event, .. } => desktop.on_window(&event),
-            Happened::UserEvent(Event::Ended) => *control = ControlFlow::Exit,
+            Happened::UserEvent(Event::Ended) => exit(control),
             Happened::UserEvent(Event::Terminated) if desktop.leaving == Leaving::Ending => {
                 tracing::warn!("ended before the server did");
-                *control = ControlFlow::Exit;
+                exit(control);
             }
             Happened::UserEvent(event) => desktop.on_event(event),
             #[cfg(target_os = "macos")]
@@ -130,15 +130,22 @@ pub fn run(folder: Folder, instance: Instance) -> anyhow::Result<ExitCode> {
             // Also when the session ends, or an installer replaces our files. Then this is
             // the last thing that the program does.
             #[cfg(windows)]
-            Happened::LoopDestroyed => {
-                desktop.end_at_once();
-                tracing::info!("the window is closed");
-                // The event loop would take everything apart first, and wait for the web view.
-                std::process::exit(0);
-            }
+            Happened::LoopDestroyed => desktop.end_at_once(),
             _ => {}
         }
     })
+}
+
+#[cfg(not(windows))]
+fn exit(control: &mut ControlFlow) {
+    *control = ControlFlow::Exit;
+}
+
+/// While a menu is open or the window is dragged, Windows runs a loop of its own, and the one
+/// of the program would never see that it has to end.
+#[cfg(windows)]
+fn exit(_control: &mut ControlFlow) {
+    std::process::exit(0);
 }
 
 impl Desktop {
@@ -477,9 +484,7 @@ fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Re
 
 #[cfg(windows)]
 fn prepare_windows() {
-    if windows::is_in_start_menu()
-        && let Err(error) = rustycrew_platform::set_app_id(windows::APP_ID)
-    {
+    if let Err(error) = rustycrew_platform::set_app_id(windows::APP_ID) {
         tracing::warn!("Windows does not know the name of this program: {error}");
     }
     // Before anything is started.

@@ -7,7 +7,6 @@ use anyhow::Context;
 use muda::Menu;
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use rustycrew_proto::PRODUCT;
-use std::path::Path;
 use tao::{platform::windows::WindowExtWindows, window::Window};
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
@@ -20,15 +19,7 @@ use wry::{WebView, WebViewExtWindows};
 
 /// Also in the installer, which gives it to the entry of the Start menu.
 pub const APP_ID: &str = "TuroYT.RustyCrew";
-/// Where the installer puts that entry, in the roaming data of the user.
-const ENTRY: &str = r"Microsoft\Windows\Start Menu\Programs\RustyCrew.lnk";
 const GET_WEBVIEW2: &str = "https://developer.microsoft.com/microsoft-edge/webview2/#download";
-
-/// Windows takes the name and the icon of an [`APP_ID`] from the Start menu. For one that is
-/// not there, the taskbar shows an empty window.
-pub fn is_in_start_menu() -> bool {
-    std::env::var_os("APPDATA").is_some_and(|data| Path::new(&data).join(ENTRY).exists())
-}
 
 /// Whether Windows has what shows web pages in a window. If not, says so and where to get
 /// it. Windows 11 always has it, and Windows 10 nearly always.

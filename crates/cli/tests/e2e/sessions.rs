@@ -65,6 +65,16 @@ fn prompts(view: &ThreadView) -> Vec<String> {
 async fn a_session_of_a_terminal_is_found_imported_continued_and_brought_up_to_date() {
     let world = World::new();
     let (server, client) = world.start().await;
+    // Claude Code itself keeps its sessions in the same place, and is preferred until it is
+    // known to be missing.
+    client
+        .until("every agent to be looked for", |state| {
+            let mut agents = state.hello.agents.iter();
+            agents
+                .all(|agent| agent.status != AgentStatus::Checking)
+                .then_some(())
+        })
+        .await;
     assert_eq!(client.call(SessionsList {}).await.folders, []);
 
     let folder = canonicalize(world.project()).unwrap();
