@@ -18,7 +18,7 @@ is about the versions we compared, in December 2026.
 |---|---|
 | Server | One Rust program with the web client inside. It needs no Node. |
 | Web client | Rust compiled to WebAssembly |
-| Data | Its own SQLite database. Projects and conversations of T3 Code are not imported, but **Find my projects** can find the same folders, and past sessions of Claude Code and Codex can be imported. |
+| Data | Its own SQLite database. [Projects, agents and settings of T3 Code](#bring-your-setup-over) can be imported. Its conversations cannot, but past sessions of Claude Code and Codex can. |
 | Desktop window | The web view of the system |
 
 ## Not here
@@ -29,7 +29,8 @@ is about the versions we compared, in December 2026.
   host on a server of your own. [Tailscale or a reverse proxy](pairing.md) work as well.
 - The built-in browser and what depends on it.
 - Voice input.
-- Workflows, and visual replies made by tools.
+- Workflows of its own, and visual replies made by tools. The workflows and subagents that Claude Code
+  starts are shown.
 - Issue trackers such as Jira and Linear, and secret managers.
 - Pull requests on other hosts than GitHub.
 - Guest links to one thread.
@@ -40,6 +41,15 @@ is about the versions we compared, in December 2026.
 
 If you miss one, look in the [issues](https://github.com/TuroYT/rustycrew/issues) and open one if
 nobody has asked for it.
+
+## Bring your setup over
+
+Open **Settings > General > Import from T3 Code** and press **Preview**. Untick what you do not want, then
+press **Import**. It takes projects, agents, settings and keyboard shortcuts. The files of T3 Code are
+never changed. Values marked as secret are not read: type them again in **Settings > Agents**.
+
+In a terminal, `rustycrew import-t3-code` shows the preview and `--yes` imports, except for what belongs
+to the browser. Only the computer that RustyCrew runs on can import.
 
 ## Bugs
 

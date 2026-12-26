@@ -52,6 +52,7 @@ first.
 | Reopen the last closed tab | `Ctrl+Shift+T` (with the right panel open), `Alt+Shift+T` (with the right panel open) |
 | Show or hide changes | `Ctrl+D` |
 | Show or hide files | none |
+| Show or hide the crew | none |
 | Show or hide the thread details | `Ctrl+Shift+B` |
 
 ### Project

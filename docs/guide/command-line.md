@@ -134,6 +134,16 @@ Stop the server and remove the service. Your data stays.
 
 Tell whether the service is installed and running.
 
+### `rustycrew import-t3-code`
+
+Take over the projects, agents and settings of T3 Code.
+
+| Option | What it does |
+|---|---|
+| `--yes` | Import. Without it, only shows what would change. |
+| `--folder <FOLDER>` | Folder of T3 Code. Default: T3CODE_HOME, then ~/.t3. |
+| `--home <FOLDER>` | Data folder. Default: ~/.local/share/rustycrew. Environment: `RUSTYCREW_HOME`. |
+
 ### `rustycrew doctor`
 
 Check everything RustyCrew needs on this machine.
