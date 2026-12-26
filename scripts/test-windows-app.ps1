@@ -8,10 +8,8 @@ New-Item $Pictures -ItemType Directory -Force | Out-Null
 $Pictures = (Resolve-Path $Pictures).Path
 $data = Join-Path $env:TEMP "rustycrew app é $PID"
 $env:RUSTYCREW_HOME = $data
-$debugging = 45773
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$debugging"
+. (Join-Path $PSScriptRoot 'windows-screen.ps1')
 
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -22,6 +20,8 @@ public static class Native {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool draw);
 }
 '@
 
@@ -30,35 +30,15 @@ function Assert([string]$What, [bool]$Holds) {
     Write-Host "ok   $What"
 }
 
-function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Look) {
-    $end = (Get-Date).AddSeconds($Seconds)
-    while ($true) {
-        $found = try { & $Look } catch { $null }
-        if ($found) { return $found }
-        if ((Get-Date) -gt $end) { Save-Picture 'app-failed'; throw "waited too long for $What" }
-        Start-Sleep -Milliseconds 300
-    }
-}
-
-function Save-Picture([string]$Name) {
-    $screen = [Windows.Forms.SystemInformation]::VirtualScreen
-    $picture = New-Object Drawing.Bitmap $screen.Width, $screen.Height
-    $graphics = [Drawing.Graphics]::FromImage($picture)
-    $graphics.CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
-    $picture.Save((Join-Path $Pictures "$Name.png"))
-    $graphics.Dispose()
-    $picture.Dispose()
-}
-
-# The window, once it shows the client of its own server.
 function Open-App {
-    $app = Start-Process $Program -PassThru
-    $script:page = Wait-For 'the page of the server' 60 {
-        $pages = Invoke-RestMethod "http://127.0.0.1:$debugging/json/list"
-        $pages | Where-Object { $_.url -match '^http://127\.0\.0\.1:\d+/' -and $_.title -match 'RustyCrew' }
-    }
-    [void](Wait-For 'the window' 20 { $app.Refresh(); $app.MainWindowHandle -ne 0 })
-    $app
+    [void](Start-Process $Program)
+    Wait-App
+}
+
+function Get-Place($App) {
+    $rect = New-Object Native+Rect
+    [void][Native]::GetWindowRect($App.MainWindowHandle, [ref]$rect)
+    "$($rect.Left),$($rect.Top) to $($rect.Right),$($rect.Bottom)"
 }
 
 function Wait-End($App, [string]$What) {
@@ -71,13 +51,17 @@ function Wait-End($App, [string]$What) {
 $app = $null
 try {
     $app = Open-App
-    Write-Host "the window shows $($page.url), $($page.title)"
     Assert 'the server answers' (Test-Path (Join-Path $data 'server.json'))
     Start-Sleep 3
     Save-Picture 'app'
-    $rect = New-Object Native+Rect
-    [void][Native]::GetWindowRect($app.MainWindowHandle, [ref]$rect)
-    Write-Host "the window is at $($rect.Left),$($rect.Top) to $($rect.Right),$($rect.Bottom)"
+    # The screen of the runner is 1024 wide, less than the window wants.
+    Write-Host "the window is at $(Get-Place $app)"
+    Assert 'a window too large for the screen fills it' ([Native]::IsZoomed($app.MainWindowHandle))
+    [void][Native]::ShowWindow($app.MainWindowHandle, 9)
+    [void][Native]::MoveWindow($app.MainWindowHandle, 60, 40, 800, 600, $true)
+    Start-Sleep 1
+    $place = Get-Place $app
+    Assert "it goes where it is moved: $place" ($place -eq '60,40 to 860,640')
 
     [void][Native]::ShowWindow($app.MainWindowHandle, 6)
     $second = Start-Process $Program -PassThru
@@ -94,9 +78,8 @@ try {
     Wait-End $app 'closing the window'
 
     $app = Open-App
-    $again = New-Object Native+Rect
-    [void][Native]::GetWindowRect($app.MainWindowHandle, [ref]$again)
-    Assert 'the window opens where it was' ("$($again.Left) $($again.Top) $($again.Right)" -eq "$($rect.Left) $($rect.Top) $($rect.Right)")
+    Assert 'the window opens where it was' ((Get-Place $app) -eq $place)
+    Save-Picture 'app-again'
     # WM_ENDSESSION, as when the user logs off.
     $result = [IntPtr]::Zero
     [void][Native]::SendMessageTimeout($app.MainWindowHandle, 0x16, [IntPtr]1, [IntPtr]::Zero, 2, 10000, [ref]$result)

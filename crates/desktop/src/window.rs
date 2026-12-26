@@ -24,6 +24,8 @@ const ZOOMS: [f64; 15] = [
 ];
 /// How much of the title bar must be on a screen to move the window back from there.
 const GRIP: (f64, f64) = (100.0, 30.0);
+/// What a title bar and a taskbar take from the height of a screen.
+const BARS: f64 = 80.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -108,6 +110,14 @@ impl Remembered {
             true => PhysicalPosition::new(x, y).into(),
             false => LogicalPosition::new(x, y).into(),
         })
+    }
+
+    /// Whether a window that was never placed would go past the edges of this screen, or under
+    /// its taskbar.
+    pub fn outgrows(&self, screen: &Screen) -> bool {
+        self.position.is_none()
+            && (self.size.0 * screen.scale > screen.size.0
+                || (self.size.1 + BARS) * screen.scale > screen.size.1)
     }
 
     fn reachable(&self, screens: &[Screen]) -> Option<(f64, f64)> {
@@ -238,6 +248,26 @@ mod tests {
             assert_eq!(place.is_some(), reachable, "{x} {y}");
         }
         assert_eq!(at(0.0, 0.0).place(&[]), None);
+    }
+
+    #[test]
+    fn a_first_window_fills_a_screen_that_is_too_small_for_it() {
+        for (width, height, scale, outgrows) in [
+            (1100.0, 860.0, 1.0, false),
+            (1099.0, 860.0, 1.0, true),
+            (1100.0, 859.0, 1.0, true),
+            (1920.0, 1080.0, 1.25, false),
+            (1920.0, 1080.0, 1.5, true),
+        ] {
+            let screen = Screen {
+                position: (0.0, 0.0),
+                size: (width, height),
+                scale,
+            };
+            let first = Remembered::default().outgrows(&screen);
+            assert_eq!(first, outgrows, "{width} {height} {scale}");
+            assert!(!at(0.0, 0.0).outgrows(&screen), "it was put there");
+        }
     }
 
     #[test]

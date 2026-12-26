@@ -1,6 +1,6 @@
 # Installs what scripts/package-windows.ps1 built, updates it while it runs, and removes it.
 # Run by the "Platforms" workflow; it replaces the RustyCrew of whoever runs it.
-param([Parameter(Mandatory)][string]$Setup, [int]$Port = 45772)
+param([Parameter(Mandatory)][string]$Setup, [int]$Port = 45772, [string]$Pictures = 'pictures')
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -11,6 +11,9 @@ $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'RustyCrew.lnk'
 $log = Join-Path $env:TEMP "rustycrew setup $PID.log"
 $data = Join-Path $env:TEMP "rustycrew setup data $PID"
 $env:RUSTYCREW_HOME = $data
+New-Item $Pictures -ItemType Directory -Force | Out-Null
+$Pictures = (Resolve-Path $Pictures).Path
+. (Join-Path $PSScriptRoot 'windows-screen.ps1')
 
 function Assert([string]$What, [bool]$Holds) {
     if (-not $Holds) {
@@ -44,6 +47,13 @@ try {
     $about = (Get-Item $program).VersionInfo
     Assert 'the program names itself' ($about.ProductName -eq 'RustyCrew' -and $about.FileVersion)
 
+    Invoke-Item $menu
+    $app = Wait-App
+    Start-Sleep 3
+    Save-Picture 'app-installed'
+    Assert 'it installs over an open window' ((Invoke-Quietly $Setup) -eq 0)
+    Assert 'which closed politely' ($app.HasExited -and -not (Test-Path (Join-Path $data 'server.json')))
+
     & $program service install --port $Port
     Assert 'the server runs in the background' ($LASTEXITCODE -eq 0)
     Assert 'it installs over a server that runs' ((Invoke-Quietly $Setup) -eq 0)
@@ -73,6 +83,7 @@ try {
     Assert 'the data is kept' (Test-Path (Join-Path $data 'rustycrew.sqlite'))
 }
 finally {
+    Stop-Process -Name rustycrew-desktop -Force -ErrorAction SilentlyContinue
     if ($server -and -not $server.HasExited) { Stop-Process $server -Force }
     if (Test-Path $program) { & $program service uninstall }
     Remove-Item $data, "$data-2", $log -Recurse -Force -ErrorAction SilentlyContinue

@@ -436,21 +436,33 @@ fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Re
         .available_monitors()
         .map(|monitor| Screen::of(&monitor))
         .collect();
+    // Elsewhere the desktop makes a window fit.
+    let too_large = cfg!(windows)
+        && events
+            .primary_monitor()
+            .is_some_and(|monitor| remembered.outgrows(&Screen::of(&monitor)));
     let mut builder = WindowBuilder::new()
         .with_title(PRODUCT)
         .with_inner_size(LogicalSize::new(remembered.size.0, remembered.size.1))
         .with_min_inner_size(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1))
-        .with_maximized(remembered.maximized)
-        .with_theme(remembered.theme())
-        .with_window_icon(icon());
+        .with_maximized(remembered.maximized || too_large)
+        .with_theme(remembered.theme());
+    #[cfg(not(windows))]
+    {
+        builder = builder.with_window_icon(icon());
+    }
     if let Some(place) = remembered.place(&screens) {
         builder = builder.with_position(place);
     }
     #[cfg(windows)]
     {
         use tao::platform::windows::WindowBuilderExtWindows;
-        // The one above is only for the title bar.
-        builder = builder.with_taskbar_icon(icon());
+        let scale = events
+            .primary_monitor()
+            .map_or(1.0, |monitor| monitor.scale_factor());
+        builder = builder
+            .with_window_icon(icon(16.0 * scale))
+            .with_taskbar_icon(icon(32.0 * scale));
     }
     if let Some((red, green, blue)) = remembered.background {
         builder = builder.with_background_color((red, green, blue, u8::MAX));
@@ -469,7 +481,20 @@ fn prepare_windows() {
     }
 }
 
+/// The icon of the program, whose small sizes are drawn for themselves.
+#[cfg(windows)]
+fn icon(size: f64) -> Option<Icon> {
+    use tao::{dpi::PhysicalSize, platform::windows::IconExtWindows};
+    /// What the build script calls it.
+    const ICON: u16 = 1;
+    let size = size.round() as u32;
+    Icon::from_resource(ICON, Some(PhysicalSize::new(size, size)))
+        .inspect_err(|error| tracing::warn!("no icon: {error}"))
+        .ok()
+}
+
 /// For desktops that do not take it from the `.desktop` file.
+#[cfg(not(windows))]
 fn icon() -> Option<Icon> {
     let picture = image::load_from_memory(include_bytes!("../icons/rustycrew.png"))
         .ok()?

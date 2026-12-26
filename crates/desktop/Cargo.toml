@@ -22,7 +22,6 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender = "0.2"
-image = { version = "0.25", default-features = false, features = ["png"] }
 muda = "0.22"
 open = "5"
 tao = "0.38"
@@ -30,6 +29,10 @@ tao = "0.38"
 ureq = { version = "3", default-features = false, features = ["json"] }
 uuid.workspace = true
 wry = "0.58"
+
+# Windows takes the icon from the program itself.
+[target.'cfg(not(windows))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 base64.workspace = true

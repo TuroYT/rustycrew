@@ -53,7 +53,13 @@ async fn this_browser(client: &Client) -> Device {
 }
 
 /// Opens the panel of a terminal that runs already, and has its shell count.
-async fn count_in_shell(page: &mut Page, client: &Client, terminal: &TerminalInfo, line: &str) {
+async fn count_in_shell(
+    page: &mut Page,
+    client: &Client,
+    terminal: &TerminalInfo,
+    line: &str,
+    picture: &str,
+) {
     let id = terminal.id.clone();
     client.call(TerminalAttach { id }).await;
     page.eval("dispatchEvent(new KeyboardEvent('keydown', {key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true}))")
@@ -66,7 +72,7 @@ async fn count_in_shell(page: &mut Page, client: &Client, terminal: &TerminalInf
             text.contains("42-through").then_some(())
         })
         .await;
-    page.picture("terminal").await;
+    page.picture(picture).await;
 }
 
 fn terminal_in(thread: &Thread) -> TerminalOpen {
@@ -126,7 +132,7 @@ async fn a_link_pairs_a_browser_that_talks_to_an_agent_and_to_a_shell() {
         true => "echo \"$(40 + 2)-through\"",
         false => "echo $((40 + 2))-through",
     };
-    count_in_shell(&mut page, &client, &terminal, count).await;
+    count_in_shell(&mut page, &client, &terminal, count, "direct-terminal").await;
     page.check();
 }
 
@@ -187,7 +193,8 @@ async fn a_machine_opens_through_connect_and_does_everything() {
 
     // A shell.
     let terminal = client.call(terminal_in(&thread)).await;
-    count_in_shell(&mut page, &client, &terminal, "echo $((40 + 2))-through").await;
+    let count = "echo $((40 + 2))-through";
+    count_in_shell(&mut page, &client, &terminal, count, "terminal").await;
 
     // The machine stops. The page says so, and goes on by itself.
     server.kill().await;

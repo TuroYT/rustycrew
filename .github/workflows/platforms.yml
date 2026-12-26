@@ -137,7 +137,7 @@ jobs:
         run: ./scripts/package-windows.ps1 -Version v0.0.0-test -Built target/release -Output dist
       - name: The installer
         if: ${{ !cancelled() }}
-        run: ./scripts/test-windows-setup.ps1 -Setup dist/rustycrew-v0.0.0-test-windows-x86_64-setup.exe
+        run: ./scripts/test-windows-setup.ps1 -Setup dist/rustycrew-v0.0.0-test-windows-x86_64-setup.exe -Pictures pictures
         timeout-minutes: 8
       # The program and the client that was just built, in the Edge of the runner.
       - name: In the browser

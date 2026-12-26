@@ -33,6 +33,8 @@ OutputBaseFilename={#Name}
 ChangesEnvironment=yes
 ; Windows closes the window politely, which also ends its server and its agents.
 CloseApplications=yes
+; The server in the background has no window to close: see StepAside.
+CloseApplicationsFilter=rustycrew-desktop.exe
 RestartApplications=no
 
 [Languages]
