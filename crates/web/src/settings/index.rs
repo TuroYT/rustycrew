@@ -59,8 +59,8 @@ entries! {
         "Allow notifications for RustyCrew in the settings of Android.";
     APP_NOTICES_WAITING = General, "app-notices-waiting", "Only when a thread needs you",
         "Approvals, questions and failures. Finished turns stay quiet.";
-    APP_BATTERY = General, "app-battery", "News while the phone lies still",
-        "Android cuts the network of an app then, unless you exempt it from battery optimization.";
+    APP_BATTERY = General, "app-battery", "Battery optimization",
+        "Many phones stop apps that stay in the background, to save battery. An exemption keeps RustyCrew connected.";
     APP_WATCHED = General, "app-watched", "Machines", "";
     APP_LOCK = General, "app-lock", "App lock",
         "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it.";
