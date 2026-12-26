@@ -86,15 +86,16 @@ const CREW: usize = 3 * CREW_WHOLE / 2;
 /// Makes the crew of a thread small enough to be sent with it. Those who worked long ago lose
 /// their texts first, then they are left out. Their work can be asked for all the same.
 pub(crate) fn crew(crew: &mut Crew) {
-    let mut used = crew.runs.iter().map(encoded_size).sum::<usize>();
+    // One more for the comma.
+    let mut used: usize = crew.runs.iter().map(|run| encoded_size(run) + 1).sum();
     let mut kept = 0;
     for member in crew.members.iter_mut().rev() {
-        let mut size = encoded_size(member);
+        let mut size = encoded_size(member) + 1;
         if used + size > CREW_WHOLE && member.state.is_over() {
             member.prompt = None;
             member.result = None;
             member.actions.clear();
-            size = encoded_size(member);
+            size = encoded_size(member) + 1;
         }
         used += size;
         if used > CREW {

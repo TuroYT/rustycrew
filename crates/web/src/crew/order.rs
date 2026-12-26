@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn nobody_moves_under_the_pointer() {
-        let job = |row: &str, state, ended_at: Option<_>| Job {
+        let job = |row: &str, state, ended_at: Option<Millis>| Job {
             id: job_id(&row.into()),
             is_run: false,
             state,

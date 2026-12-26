@@ -21,7 +21,7 @@ fn mismatch(old: Side) -> String {
 
 /// `None` when all is well.
 fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
-    let reconnecting = |next: String| Some(("The server is reconnecting".to_owned(), Some(next)));
+    let reconnecting = |next: String| Some(("Reconnecting to the server".to_owned(), Some(next)));
     match connection {
         Connection::Live | Connection::Unpaired => None,
         Connection::Connecting => Some(("Connecting to the server".into(), None)),
