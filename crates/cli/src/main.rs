@@ -5,6 +5,7 @@ mod client;
 mod connect;
 mod devices;
 mod doctor;
+mod import;
 mod pair;
 mod serve;
 mod service;
@@ -44,6 +45,9 @@ enum Command {
     /// Keep the server running in the background
     #[command(subcommand)]
     Service(service::ServiceCommand),
+    /// Take over the projects, agents and settings of T3 Code
+    #[command(name = "import-t3-code")]
+    Import(import::ImportArgs),
     /// Check everything RustyCrew needs on this machine
     Doctor(HomeArgs),
 }
@@ -83,6 +87,7 @@ async fn main() -> ExitCode {
         Command::Devices(command) => devices::run(command).await,
         Command::Connect(command) => connect::run(command).await,
         Command::Service(command) => service::run(command).await,
+        Command::Import(args) => import::run(args).await,
         Command::Doctor(args) => doctor::run(args).await,
     };
     result.unwrap_or_else(|error| {
@@ -123,6 +128,13 @@ mod tests {
         parse("rustycrew devices revoke dev_1 --home /x").unwrap();
         parse("rustycrew connect link connect.example.com --home /x").unwrap();
         assert!(parse("rustycrew connect link").is_err());
+        let Some(Command::Import(args)) = parse("rustycrew import-t3-code --folder /x")
+            .unwrap()
+            .command
+        else {
+            panic!("not import")
+        };
+        assert!(!args.yes && args.folder.is_some());
     }
 
     #[test]

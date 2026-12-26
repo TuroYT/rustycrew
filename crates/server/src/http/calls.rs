@@ -151,6 +151,7 @@ fn lane(call: &Call) -> Option<Lane> {
         Call::TerminalResize(call) => Lane::Terminal(call.id.clone()),
         Call::TerminalClose(call) => Lane::Terminal(call.id.clone()),
         Call::SettingsSave(_)
+        | Call::ImportApply(_)
         | Call::ProjectUpdate(_)
         | Call::ProjectReorder(_)
         | Call::ScheduleSave(_) => Lane::Settings,

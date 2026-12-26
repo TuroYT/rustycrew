@@ -220,6 +220,46 @@ impl std::str::FromStr for When {
 }
 
 impl When {
+    /// The same condition where `names` never hold, as short as that makes it. `false` when it
+    /// cannot hold any more.
+    pub fn without(self, names: &[&str]) -> Self {
+        match self {
+            Self::Name(name) if names.contains(&name.as_str()) => never(),
+            Self::Name(name) if name == "true" => Self::Always,
+            Self::Not(inner) => match inner.without(names) {
+                Self::Always => never(),
+                inner if inner == never() => Self::Always,
+                Self::Not(inner) => *inner,
+                inner => Self::Not(Box::new(inner)),
+            },
+            Self::All(parts) => {
+                let mut parts: Vec<_> = parts.into_iter().map(|p| p.without(names)).collect();
+                parts.retain(|part| *part != Self::Always);
+                match parts.len() {
+                    _ if parts.contains(&never()) => never(),
+                    0 => Self::Always,
+                    1 => parts.remove(0),
+                    _ => Self::All(parts),
+                }
+            }
+            Self::Any(parts) => {
+                let mut parts: Vec<_> = parts.into_iter().map(|p| p.without(names)).collect();
+                parts.retain(|part| *part != never());
+                match parts.len() {
+                    _ if parts.contains(&Self::Always) => Self::Always,
+                    0 => never(),
+                    1 => parts.remove(0),
+                    _ => Self::Any(parts),
+                }
+            }
+            other => other,
+        }
+    }
+
+    pub fn is_never(&self) -> bool {
+        *self == never()
+    }
+
     pub fn holds(&self, context: &Context) -> bool {
         match self {
             Self::Always => true,
@@ -227,6 +267,38 @@ impl When {
             Self::Not(inner) => !inner.holds(context),
             Self::All(parts) => parts.iter().all(|part| part.holds(context)),
             Self::Any(parts) => parts.iter().any(|part| part.holds(context)),
+        }
+    }
+}
+
+fn never() -> When {
+    When::Name("false".to_owned())
+}
+
+/// What [`When::from_str`](std::str::FromStr) reads back. Empty for [`When::Always`].
+impl fmt::Display for When {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let join = |f: &mut fmt::Formatter<'_>, parts: &[Self], operator: &str| {
+            for (at, part) in parts.iter().enumerate() {
+                if at > 0 {
+                    write!(f, " {operator} ")?;
+                }
+                match part {
+                    Self::All(_) | Self::Any(_) => write!(f, "({part})")?,
+                    _ => write!(f, "{part}")?,
+                }
+            }
+            Ok(())
+        };
+        match self {
+            Self::Always => Ok(()),
+            Self::Name(name) => f.write_str(name),
+            Self::Not(inner) => match **inner {
+                Self::All(_) | Self::Any(_) => write!(f, "!({inner})"),
+                _ => write!(f, "!{inner}"),
+            },
+            Self::All(parts) => join(f, parts, "&&"),
+            Self::Any(parts) => join(f, parts, "||"),
         }
     }
 }
@@ -282,6 +354,40 @@ mod tests {
         assert_eq!(error("é-🦀"), WhenError::Expected("é-🦀".into()));
         assert_eq!(error(&"(".repeat(5000)), WhenError::TooDeep);
         assert_eq!(error(&"!".repeat(5000)), WhenError::TooDeep);
+    }
+
+    #[test]
+    fn names_that_never_hold_leave_the_condition() {
+        let without = |text: &str| {
+            let when: When = text.parse().expect(text);
+            when.without(&["modalOpen"]).to_string()
+        };
+        for (text, left) in [
+            ("", ""),
+            ("modalOpen", "false"),
+            ("!modalOpen", ""),
+            ("!terminalFocus && !modalOpen", "!terminalFocus"),
+            ("terminalFocus && modalOpen", "false"),
+            ("terminalFocus || modalOpen", "terminalFocus"),
+            ("terminalFocus || !modalOpen", ""),
+            ("!(modalOpen || isMac)", "!isMac"),
+            ("!!isMac", "isMac"),
+            (
+                "isMac && (isWeb || turnRunning)",
+                "isMac && (isWeb || turnRunning)",
+            ),
+            ("!(isMac && isWeb)", "!(isMac && isWeb)"),
+        ] {
+            assert_eq!(without(text), left, "{text}");
+            assert!(left.parse::<When>().is_ok(), "{left}");
+        }
+        assert!(
+            "modalOpen"
+                .parse::<When>()
+                .unwrap()
+                .without(&["modalOpen"])
+                .is_never()
+        );
     }
 
     #[test]

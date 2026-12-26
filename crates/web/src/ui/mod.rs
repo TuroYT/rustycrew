@@ -54,6 +54,8 @@ pub enum Overlay {
     ProjectActions(ProjectId),
     /// Past sessions of the agents to import, those of one project first.
     PastSessions(Option<ProjectId>),
+    /// The setup of T3 Code to import, from the folder when one was given.
+    ImportT3(Option<String>),
     /// The palette where a thread is chosen for what another app shared.
     Share,
     /// Opens a file by its name.
@@ -163,6 +165,9 @@ pub fn Hosts() -> impl IntoView {
             }
             Overlay::PastSessions(project) => {
                 view! { <crate::sessions::PastSessions project/> }.into_any()
+            }
+            Overlay::ImportT3(folder) => {
+                view! { <crate::t3_import::ImportT3 folder/> }.into_any()
             }
             Overlay::GoToFile => view! { <crate::panel::files::finder::FilePicker/> }.into_any(),
             Overlay::ProjectSearch => {
