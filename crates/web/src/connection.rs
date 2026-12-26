@@ -123,7 +123,7 @@ pub fn Standalone(#[prop(into)] title: Signal<String>, children: Children) -> im
         <main class="standalone">
             <section class="standalone-card">
                 <div class="standalone-brand">
-                    <img src="/icon.svg" alt="" width="20" height="20"/>
+                    <img src=crate::router::file("icon.svg") alt="" width="20" height="20"/>
                     <span class="cut">{PRODUCT}</span>
                 </div>
                 <h1 class="cut-lg">{title}</h1>

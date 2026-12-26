@@ -1,0 +1,31 @@
+name: Feature request
+description: Something RustyCrew does not do yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        RustyCrew follows T3 Code, screen by screen. If T3 Code does it and RustyCrew does not,
+        say where. If neither does it, say what you need it for.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The task, not the solution. What are you trying to get done?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like to happen
+  - type: textarea
+    id: other
+    attributes:
+      label: What you do today instead
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed secrets and private data from everything above.
+          required: true

@@ -1,0 +1,160 @@
+---
+title: Settings and data folder
+description: What each setting does, where it is kept, and what is in the data folder.
+group: Set up
+order: 24
+---
+
+# Settings and data folder
+
+`Ctrl+,` opens the settings. The search field at the top finds one by its name.
+
+Some belong to the device you use, and stay in its browser: **General**, **Appearance**, **Chat**
+and **Diffs & pull requests**, except the shell and the RustyCrew tools. The others are kept by
+the server and are the same on every device.
+
+A project can have its own values for the agent, the permissions and the workspace of new threads,
+in **Settings > Projects**.
+
+## Every setting
+
+This list is made from the program.
+
+<!-- generated: settings -->
+
+### General
+
+| Setting | What it does |
+|---|---|
+| Thread notifications | System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the page is hidden. |
+| Only when a thread needs you | Approvals, questions and failures. Finished turns stay quiet. |
+| In-app notifications | Show a toast when another thread finishes, fails, or needs input or approval while you are in another thread. |
+| Project order | Order of projects in the sidebar project picker and command palette. |
+| Working section | Fold working and monitoring threads into a Working section. |
+| Unpin confirmation | Ask before unpinning a thread from the pinned section. |
+| Archive confirmation | Require a second click on the inline archive action before a thread is archived. |
+| Delete confirmation | Ask before deleting a thread and its chat history. |
+| Terminal close confirmation | Ask before closing terminals and stopping their running processes. |
+| Show usage consumed | Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance. |
+| Time format | System default follows your browser or OS clock preference. |
+| Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
+| Shell for terminals | A path or a command name. Empty uses your login shell, or PowerShell on Windows. |
+| Notifications on this phone | News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later. |
+| Android blocks these notifications | Allow notifications for RustyCrew in the settings of Android. |
+| Only when a thread needs you | Approvals, questions and failures. Finished turns stay quiet. |
+| Battery optimization | Many phones stop apps that stay in the background, to save battery. An exemption keeps RustyCrew connected. |
+| Machines |  |
+| App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run. |
+| Version of the app | The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree. |
+
+### Appearance
+
+| Setting | What it does |
+|---|---|
+| Color scheme |  |
+| Themes | Pick a palette for light mode and one for dark mode. |
+| Contrast | Adjust the contrast of colors and borders across the interface. |
+| Shared panel width | Use one right panel width in every thread. When off, each thread keeps its own width. |
+| Chat width | Set how wide messages and the composer can grow on large screens. |
+| Effort display | Show reasoning effort in the composer as its name, such as High, or as bars. |
+| Motion | How much panels, menus and messages move. Reduced only lets them fade. It is off while your system asks for less movement. |
+| Composer context | Keep branch and worktree controls below the composer after a thread starts. |
+| Interface text size | Scales the whole interface. |
+| Message text size | The size of messages and of what you type in the composer. |
+| Code text size | Code blocks, diffs and files. |
+| Terminal text size |  |
+| Interface font | Put before the default fonts. Use the name of a font installed on this device. |
+| Prompt font | For messages and the composer. Empty follows the interface font. |
+| Code font | For code, diffs and files. |
+| Terminal font | Empty follows the code font. |
+| Font smoothing | Render text with crisper edges. Turn it off if text looks thin. |
+| Word wrap | Wrap long lines of code instead of scrolling sideways. |
+
+### Chat
+
+| Setting | What it does |
+|---|---|
+| Send shortcut | Choose when Enter sends a prompt or inserts a new line. |
+| Follow-up behavior | Queue follow-ups while the agent runs or steer the current run. Press Alt+Enter to do the opposite for one message. |
+| Tool calls in chat | Choose which tool calls the conversation shows. |
+| Open threads at your last message | Start at the message you sent last instead of the end of the thread. |
+| Resize image attachments | Shrink large images before they are sent, to spare tokens. |
+| Open file links in | The editor that "Open in" uses. |
+
+### Diffs & pull requests
+
+| Setting | What it does |
+|---|---|
+| Diff layout | Show changes in one column or side by side. |
+| Diff colors | Blue and orange stay readable with red-green color blindness. |
+| Hide whitespace changes | Leave out lines that only differ in spaces and tabs. |
+| Collapse files by default | Open the changes with every file folded. |
+| Open changes panels proactively | Open the changes or the pull request when a turn made some. |
+
+### Threads
+
+| Setting | What it does |
+|---|---|
+| Settle idle threads after | A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off. |
+| Settle when the pull request ends | Settle a thread when its pull request is merged or closed. |
+| Agent, model and permissions | Used when you start a thread. You can change them for each thread. |
+| Where threads work | A worktree gives the thread its own branch and folder, so threads do not step on each other. |
+
+### Source control
+
+| Setting | What it does |
+|---|---|
+| Commit and pull request instructions | Added to what the agent is told when it writes a commit message or a pull request. |
+| Who writes them | An agent names new threads and drafts commit messages and pull requests. Without one, titles come from your first words and messages from the file names. |
+
+### Worktrees
+
+| Setting | What it does |
+|---|---|
+| Branch prefix | Put before the name of the branches that threads create. |
+| Worktree folder | Where worktrees go. Empty uses the RustyCrew data folder. |
+
+### Sharing & access
+
+| Setting | What it does |
+|---|---|
+| Connect server | Lists this machine on your own Connect server, where you sign in from any device. |
+| Browsers through Connect | A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it. |
+
+<!-- end of settings -->
+
+## The data folder
+
+| System | Folder |
+|---|---|
+| Linux, macOS | `~/.local/share/rustycrew`, or `$XDG_DATA_HOME/rustycrew` if that is set |
+| Windows | `%LOCALAPPDATA%\rustycrew` |
+
+`--home` or the variable `RUSTYCREW_HOME` chooses another one. Two servers with two folders and
+two ports can run side by side; one folder has one server. **Settings > About** shows which
+folder is in use.
+
+| In it | What it holds |
+|---|---|
+| `rustycrew.sqlite` | Projects, conversations, settings, paired devices, usage |
+| `attachments/` | Files that were sent with messages |
+| `worktrees/<project>/<branch>/` | The worktrees of threads, unless you chose another place |
+| `scratch/<name>/` | The folders of threads without a project |
+| `logs/` | One file a day, 7 of them |
+| `server.json` | The address and the key of the running server. It is gone when none runs. |
+| `machine.key` | The private key of this machine, for devices that come through Connect. If you delete it, they have to be paired again. |
+| `connect.token` | Only when the machine is linked to a Connect server: the key it signs in with there. |
+
+The database is private to your user but not encrypted. It holds everything agents said and the
+output of their commands, so treat it like your source code.
+
+Your projects stay where they are. In their repositories, RustyCrew adds commits under
+`refs/rustycrew/`, and the branches and worktrees you asked for.
+
+## Logs
+
+The terminal shows warnings only. The files in `logs/` have more, and `RUST_LOG` sets how much:
+
+```sh
+RUST_LOG=debug rustycrew
+```

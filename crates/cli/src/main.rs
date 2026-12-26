@@ -5,6 +5,8 @@ mod client;
 mod connect;
 mod devices;
 mod doctor;
+#[cfg(all(test, not(windows)))]
+mod guide;
 mod import;
 mod pair;
 mod serve;

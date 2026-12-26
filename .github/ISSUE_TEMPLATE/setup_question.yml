@@ -1,0 +1,47 @@
+name: Question about setting up
+description: You cannot build it, start it, pair a device or connect an agent.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Look at the guide in `docs/guide` first. Paste the output of `rustycrew doctor`: it
+        tells most of what is missing on a machine. Remove tokens, API keys, pairing links,
+        passwords and private addresses before you submit.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you are trying to do
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: The commands you ran and what they printed
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `rustycrew doctor`
+      description: If you cannot build it yet, say so here.
+      render: shell
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed secrets and private data from everything above.
+          required: true

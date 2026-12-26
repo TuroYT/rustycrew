@@ -91,7 +91,7 @@ fn thought(text: &str) -> ItemBody {
     }
 }
 
-fn call(name: &str, kind: ToolKind, title: &str) -> ToolCall {
+pub fn call(name: &str, kind: ToolKind, title: &str) -> ToolCall {
     ToolCall {
         status: ToolStatus::Completed,
         input: json!({ "command": title }),
@@ -99,7 +99,7 @@ fn call(name: &str, kind: ToolKind, title: &str) -> ToolCall {
     }
 }
 
-fn command(title: &str, code: i32, output: &str) -> ItemBody {
+pub fn command(title: &str, code: i32, output: &str) -> ItemBody {
     ItemBody::Tool(ToolCall {
         status: match code {
             0 => ToolStatus::Completed,
@@ -111,7 +111,7 @@ fn command(title: &str, code: i32, output: &str) -> ItemBody {
     })
 }
 
-fn edit(path: &str, patch: &str) -> ItemBody {
+pub fn edit(path: &str, patch: &str) -> ItemBody {
     ItemBody::Tool(ToolCall {
         changes: vec![FileChange {
             path: path.into(),
@@ -351,7 +351,13 @@ pub fn view(now: Millis, thread: Thread) -> ThreadView {
             wanted.exit_code = None;
             let ask = user("Delete the migrations nobody needs any more.");
             script.turn(started, vec![ask, ItemBody::Tool(wanted)]);
-            script.ask(now, approval());
+            script.ask(
+                now,
+                approval(
+                    "rm -r migrations/2024",
+                    "The files are no longer referenced.",
+                ),
+            );
         }
         "ask" => {
             script.turn(
@@ -448,13 +454,27 @@ fn long_talk(turn: &TurnId, at: Millis) -> Vec<Item> {
     talk.collect()
 }
 
-fn approval() -> RequestBody {
+/// For an edit: the file, with what would change in it.
+pub fn change_approval(edit: &ToolCall, reason: &str) -> RequestBody {
+    RequestBody::Approval {
+        tool: edit.name.clone(),
+        kind: edit.kind,
+        title: edit.title.clone(),
+        reason: Some(reason.into()),
+        input: edit.input.clone(),
+        changes: edit.changes.clone(),
+        can_allow_session: true,
+        can_allow_project: false,
+    }
+}
+
+pub fn approval(title: &str, reason: &str) -> RequestBody {
     RequestBody::Approval {
         tool: "Bash".into(),
         kind: ToolKind::Command,
-        title: "rm -r migrations/2024".into(),
-        reason: Some("The files are no longer referenced.".into()),
-        input: json!({ "command": "rm -r migrations/2024" }),
+        title: title.into(),
+        reason: Some(reason.into()),
+        input: json!({ "command": title }),
         changes: Vec::new(),
         can_allow_session: true,
         can_allow_project: true,

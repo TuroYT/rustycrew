@@ -7,14 +7,14 @@
      next one. */
   font-weight: 400 900;
   font-display: swap;
-  src: url("/fonts/rc-cut.woff2") format("woff2");
+  src: url("fonts/rc-cut.woff2") format("woff2");
 }
 
 @font-face {
   font-family: "Atkinson Hyperlegible Next";
   font-weight: 200 800;
   font-display: swap;
-  src: url("/fonts/atkinson-next.woff2") format("woff2");
+  src: url("fonts/atkinson-next.woff2") format("woff2");
 }
 
 @font-face {
@@ -22,14 +22,14 @@
   font-style: italic;
   font-weight: 200 800;
   font-display: swap;
-  src: url("/fonts/atkinson-next-italic.woff2") format("woff2");
+  src: url("fonts/atkinson-next-italic.woff2") format("woff2");
 }
 
 @font-face {
   font-family: "Atkinson Hyperlegible Next";
   font-weight: 200 800;
   font-display: swap;
-  src: url("/fonts/atkinson-next-ext.woff2") format("woff2");
+  src: url("fonts/atkinson-next-ext.woff2") format("woff2");
   unicode-range: U+0100-0130, U+0132-0151, U+0154-0237, U+02C7, U+02C9, U+02DD, U+1E80-1E9E, U+1EF2-1EF3, U+2020,
     U+20B9, U+2113;
 }
@@ -38,5 +38,5 @@
   font-family: "Atkinson Hyperlegible Mono";
   font-weight: 200 800;
   font-display: swap;
-  src: url("/fonts/atkinson-mono.woff2") format("woff2");
+  src: url("fonts/atkinson-mono.woff2") format("woff2");
 }

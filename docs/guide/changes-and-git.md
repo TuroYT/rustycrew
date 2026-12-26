@@ -1,0 +1,92 @@
+---
+title: Changes and git
+description: Worktrees, diffs, comments on lines, commits, pushes and pull requests.
+group: Work
+order: 12
+---
+
+# Changes and git
+
+RustyCrew uses the `git` program of the computer, with your configuration, your hooks and your
+credentials. Pull requests use GitHub's `gh`. **Settings > Source control** shows whether both
+were found and whether `gh` is signed in.
+
+## Checkout or worktree
+
+A thread works in one of two places, chosen before its first message:
+
+- **Current checkout**: the folder of the project. The changes are in front of you, and in the
+  way of any other thread that works there.
+- **New worktree**: a second folder of the same repository, on a new branch. Several threads
+  can then change the same project without touching each other's files.
+
+A worktree is made when you send the first message. It starts from the branch you choose under
+the message field; **Start from remote** takes the newest commit of that branch on its remote.
+The branch is named after the thread, with the prefix `crew/` that you can change in
+**Settings > Worktrees**. Worktrees are in the [data folder](settings-and-data.md) unless you
+choose another place there.
+
+A new worktree has only the files that git knows, so no `node_modules` or `.env`. To
+prepare it, give the project an action (**Settings > Projects > Edit actions**) such as
+`npm install` and tick **Also run it when a worktree is created**. The thread shows its output
+while it runs. It is stopped after 20 minutes. An agent that starts a thread by itself does not
+get these commands run unless it has full access.
+
+RustyCrew never deletes a worktree by itself. It goes when you delete its thread and choose
+**Delete with worktree**.
+
+## Read the changes
+
+`Ctrl+D` opens **Diff** in the right panel. The first menu chooses what is compared:
+
+- **Changes**: all the work of the branch against the branch it started from. **vs** changes
+  what it is compared with.
+- **Uncommitted**: what is not in a commit yet.
+- **Latest turn** and **Turn**: what one answer changed.
+- **Commits**: one commit of the branch.
+
+The other buttons show the diff in one or two columns, wrap long lines, show changes of spaces,
+hide test files and show the tree of files.
+
+The menu of a file has **Open file**, **Add to chat** and **Discard changes**. Discarding asks
+first, and there is no way back for a file that was never committed.
+
+Turn diffs come from snapshots that RustyCrew takes before and after each turn. They are
+commits under `refs/rustycrew/` in your repository. They do not touch your branches, your
+index or your stash, and a normal `git push` does not send them.
+
+## Comment on lines
+
+Select lines in a diff or a file and choose **Comment on the selected lines**. The comment waits
+in the message field with its file and line numbers. Add as many as you like, then send them
+together.
+
+## Commit, push, open a pull request
+
+The buttons for this are hidden at first. Right-click the thread details, the card on the right
+of the conversation, and tick **Git actions**. The card then has a row that shows the next step:
+**Commit**, **Commit & push**, **Push**, **Pull** or **Commit, push & PR**. Its arrow has the
+others. This choice is kept for each device.
+
+- The commit window lists the files and lets you leave some out. An empty message is written for
+  you: by the agent chosen in **Settings > Source control > Who writes them**, or from the names
+  of the files if you chose none. **Commit on new branch** makes a branch first.
+- Pushing to the default branch asks for a confirmation.
+- The pull request window has a title and a description, written the same way, and **Open as
+  draft**.
+
+The **Pull request** tab of the right panel then shows its checks, reviews and comments. A
+thread settles when its pull request is merged or closed.
+
+`Pull requests`, at the bottom of the sidebar, lists the open ones of all your projects.
+
+## When it refuses
+
+| What you read | Why |
+|---|---|
+| `Pull requests need a GitHub repository and the gh tool, signed in on the server. Run gh auth login there.` | `gh` is missing or signed out, or the remote is not on GitHub. Other hosts have commits and pushes, but no pull requests. |
+| `Git does not know who you are.` | Set `user.name` and `user.email`, as the message says. |
+| `Branch has diverged from upstream. Rebase/merge first.` | Do it in the terminal, or ask the agent. |
+| `Add an "origin" remote before pushing.` | The repository has no remote yet. |
+| `The agent is working in this folder (“…”). Wait for it to finish, or stop it, then try again.` | Two things would change the same files at once. |
+| `… is not a git repository, so it cannot have worktrees.` | Press **Initialize Git** in the thread details, or work in the checkout. |

@@ -19,7 +19,7 @@ pub fn MachineButton(
             label=Signal::derive(move || format!("Machine: {}", name.get()))
             entries class="brand machine-switcher"
         >
-            <img src="/icon.svg" alt="" width="16" height="16"/>
+            <img src=crate::router::file("icon.svg") alt="" width="16" height="16"/>
             <span class="truncate" dir="auto">{move || name.get()}</span>
             <Glyph icon=Icon::ChevronsUpDown/>
             {move || lost.get().then(|| view! { <span class="machine-lost">"Not connected"</span> })}

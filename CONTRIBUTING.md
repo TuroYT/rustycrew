@@ -1,12 +1,21 @@
 # Contributing
 
+Thank you for looking at RustyCrew. Be kind to others: the [code of conduct](CODE_OF_CONDUCT.md)
+applies in issues and pull requests. For a security problem, read [SECURITY.md](SECURITY.md)
+and do not open an issue. For a question about setting up, use the issue form for it, with the
+output of `rustycrew doctor`.
+
 ## What you need
 
 - Git and a stable Rust toolchain. `rustup` reads `rust-toolchain.toml` and installs the
   components and the WebAssembly target.
 - [Trunk](https://trunkrs.dev) for the web client.
-- The packages of the [desktop app](README.md#desktop-app), if you change `crates/desktop`.
+- The packages of the [desktop app](README.md#build-and-run), if you change `crates/desktop`.
+- On Linux for x86_64, `lld`: `.cargo/config.toml` links with it.
 - ShellCheck, if you change `scripts/`.
+- [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and
+  [cargo-about](https://github.com/EmbarkStudios/cargo-about), if you add or update a
+  dependency.
 - Linux, macOS or Windows. On Windows, Git for Windows and the C++ build tools of Visual
   Studio. What differs between the systems belongs in `crates/platform`.
 
@@ -35,6 +44,14 @@ sh scripts/test-install.sh
 shellcheck -s sh scripts/*.sh
 ```
 
+If you add or update a dependency, check its licence and the advisories. CI runs the same, and
+fails on a licence that `deny.toml` does not allow. `about.toml` must accept the same licences.
+
+```sh
+cargo deny check licenses advisories bans sources
+sh scripts/third-party-licenses.sh /tmp/THIRD_PARTY_LICENSES.txt   # the file of the release archives
+```
+
 The desktop app is checked apart, because it needs the WebKit packages of the system:
 
 ```sh
@@ -59,7 +76,10 @@ The web client is in `crates/web`.
   [Conventional Commits](https://www.conventionalcommits.org): `feat:`, `fix:`, `docs:`,
   `test:`, `chore:`, `refactor:`, `perf:`, `ci:`, with an optional scope such as
   `fix(web):`. Use `feat!:` for a breaking change. Branches look like `fix/short-name`.
-- Release notes and versions come from those prefixes. Do not change a version by hand.
+- Leave the version alone. The maintainer makes a release: a new `version` in the `Cargo.toml` at the
+  top, a section in `CHANGELOG.md`, then a tag such as `v0.2.0`, which must be that version
+  (`scripts/check-tag.sh`). The tag builds the archives and opens a draft release.
+- If people who use RustyCrew will notice your change, add a line under "Unreleased" in `CHANGELOG.md`.
 - English everywhere: code, comments, messages and docs. Comments say why, not what.
 - Pure logic goes in plain functions with tests, including the edges: empty input, one
   item, the limit and one past it, multi-byte characters where text is cut.

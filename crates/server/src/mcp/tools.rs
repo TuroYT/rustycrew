@@ -218,8 +218,41 @@ pub fn all() -> Vec<Value> {
 }
 
 #[cfg(test)]
+#[path = "../../../../docs/generated.rs"]
+mod generated;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_guide_lists_every_tool() {
+        use super::generated::{cell, check};
+        let mut text =
+            String::from("| Tool | What the agent is told | Parameters |\n|---|---|---|\n");
+        for tool in all() {
+            let schema = &tool["inputSchema"];
+            let required = schema["required"].as_array().unwrap();
+            let names = schema["properties"].as_object().unwrap().keys();
+            let names: Vec<String> = names
+                .map(|name| match required.iter().any(|needed| needed == name) {
+                    true => format!("**`{name}`**"),
+                    false => format!("`{name}`"),
+                })
+                .collect();
+            let names = if names.is_empty() {
+                "none".to_owned()
+            } else {
+                names.join(", ")
+            };
+            text += &format!(
+                "| `{}` | {} | {names} |\n",
+                tool["name"].as_str().unwrap(),
+                cell(tool["description"].as_str().unwrap()),
+            );
+        }
+        check("agent-tools.md", "tools", &text);
+    }
 
     #[test]
     fn every_tool_is_described_and_has_an_object_schema() {
