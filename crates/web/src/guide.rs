@@ -3,7 +3,7 @@
 #[path = "../../../docs/generated.rs"]
 mod generated;
 
-use crate::{commands::catalog::CATALOG, keys::Chord, router::Section, settings::index::ALL};
+use crate::{commands::CATALOG, keys::Chord, router::Section, settings::index::ALL};
 use generated::{cell, check};
 use std::fmt::Write;
 

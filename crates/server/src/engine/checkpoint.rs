@@ -219,6 +219,7 @@ impl Actor {
             .await
             .map_err(internal)?;
         gate.publish(ThreadChange::TurnsRemoved { ids: turns });
+        self.crew.forget(&items);
         gate.publish(ThreadChange::ItemsRemoved { ids: items });
         self.save_thread(&gate).await?;
         self.last_turn = first.ordinal - 1;

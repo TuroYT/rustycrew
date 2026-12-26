@@ -140,7 +140,7 @@ impl Actor {
     }
 
     /// Saves and publishes a turn, rows of it, and the thread.
-    async fn save_turn(&self, turn: &Turn, items: Vec<Item>) -> Reply<()> {
+    async fn save_turn(&mut self, turn: &Turn, items: Vec<Item>) -> Reply<()> {
         let store = &self.app.store;
         let mut gate = self.app.hub.gate(&self.id).await;
         store.turn_save(turn).await.map_err(internal)?;
@@ -152,6 +152,7 @@ impl Actor {
         gate.publish(ThreadChange::Turn { turn: turn.clone() });
         saved.map_err(internal)?;
         for item in items {
+            self.crew_saw(&item);
             gate.live_clear(&item.id);
             gate.publish(ThreadChange::Item { item });
         }
@@ -464,7 +465,8 @@ impl Actor {
 
     /// Makes the thread tell what still runs. Returns whether that changed.
     pub(super) fn follow_rows(&mut self) -> bool {
-        let subagents = self.timeline.subagent_count();
+        let in_runs = u32::try_from(self.crew.at_work()).unwrap_or(u32::MAX);
+        let subagents = self.timeline.subagent_count().saturating_add(in_runs);
         let mut changed = self.thread.subagent_count != subagents;
         self.thread.subagent_count = subagents;
         if self.open.is_none() && self.thread.status == ThreadStatus::Idle {

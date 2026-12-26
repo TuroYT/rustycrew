@@ -90,7 +90,8 @@ async fn copy(app: &Shared, from: &ThreadId, fork: &Thread, last: u32) -> Reply<
         turn.checkpoint = Checkpoint::Unavailable;
         store.turn_save(&turn).await.map_err(internal)?;
     }
-    close_rows(app, &fork.id).await
+    close_rows(app, &fork.id).await?;
+    super::crew::stop_left(app, &fork.id).await
 }
 
 /// Background work goes on in the original only.

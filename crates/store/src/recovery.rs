@@ -2,7 +2,7 @@
 
 use crate::db::begin;
 use crate::items::{NewItem, StoredItem, save};
-use crate::{Recovery, Result, queue};
+use crate::{Recovery, Result, crew, queue};
 use rusqlite::{Connection, params};
 use rustycrew_proto::{Millis, QueuedMessage, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,6 +68,7 @@ pub(crate) fn recover(conn: &mut Connection, now: Millis) -> Result<Recovery> {
         at_rest.execute([thread])?;
     }
     drop(at_rest);
+    crew::stop_all(&tx, now)?;
 
     tx.prepare_cached("DELETE FROM requests")?.execute([])?;
     tx.prepare_cached(PAUSE_QUEUES)?.execute([])?;

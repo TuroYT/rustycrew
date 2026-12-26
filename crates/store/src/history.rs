@@ -1,8 +1,8 @@
 //! Cutting a thread's history short and copying it into another thread.
 
-use crate::Result;
 use crate::codec::new_id;
 use crate::db::begin;
+use crate::{Result, crew};
 use rusqlite::{Connection, params};
 use rustycrew_proto::{ItemId, Millis, ThreadId, TurnId};
 use std::collections::HashMap;
@@ -137,6 +137,7 @@ pub(crate) fn copy(
         link.execute(params![seq, tx.last_insert_rowid()])?;
     }
     drop((insert, link, parent_of));
+    crew::copy(&tx, from, to, &item_ids)?;
     tx.commit()?;
     Ok(())
 }

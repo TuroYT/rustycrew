@@ -2,7 +2,7 @@
 //! or a sort. Each test runs `EXPLAIN QUERY PLAN` on the very text the store executes,
 //! against a database with enough rows for the planner to have a choice.
 
-use crate::{items, keys, open, recovery, search, threads, turns, usage};
+use crate::{crew, items, keys, open, recovery, search, threads, turns, usage};
 use rusqlite::{Connection, Params};
 
 const THREADS: i64 = 20;
@@ -74,6 +74,21 @@ fn items_before_walks_the_ordinal_index_backwards() {
             "USING INDEX sqlite_autoindex_items_2 (thread_id=? AND ordinal<?)",
         );
     }
+}
+
+#[test]
+fn the_crew_of_a_thread_is_found_by_index() {
+    let (_dir, conn) = database();
+    let list = plan(&conn, crew::LIST, ["t3"]);
+    assert_indexed(&list, "SEARCH c USING PRIMARY KEY (thread_id=?)");
+    assert_indexed(&list, "SEARCH i USING INDEX sqlite_autoindex_items_1");
+    assert_indexed(&plan(&conn, crew::OPEN, []), "INDEX crew_open");
+    let work = plan(&conn, crew::WORK, ["t3", "i3-1"]);
+    assert!(
+        work.contains("INDEX items_inside (thread_id=? AND parent_id=?)"),
+        "{work}"
+    );
+    assert!(!work.contains("SCAN items"), "{work}");
 }
 
 #[test]
