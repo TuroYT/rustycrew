@@ -256,7 +256,9 @@ pub(super) async fn sign_in(
     name: &str,
 ) -> Result<ConnectAccount, CoreError> {
     let (origin, name) = (hub.origin.clone(), name.to_owned());
-    phone.core.sign_in(origin, name, PASSWORD.into()).await
+    let core = &phone.core;
+    let signed_in = core.sign_in(origin, name, PASSWORD.into(), false).await?;
+    Ok(signed_in.account)
 }
 
 /// How a session is open, once it is.
@@ -286,13 +288,16 @@ async fn a_phone_signs_in_and_pairs_through_connect() {
 
     let wrong = phone
         .core
-        .sign_in(hub.origin.clone(), "ada".into(), "wrong".into())
+        .sign_in(hub.origin.clone(), "ada".into(), "wrong".into(), false)
         .await;
-    let words = "The name or the password is wrong.";
-    assert_eq!(wrong, Err(CoreError::Connect(words.into())));
+    let refused = CoreError::Connect {
+        address: hub.origin.clone(),
+        message: "The name or the password is wrong.".into(),
+    };
+    assert_eq!(wrong, Err(refused));
     let not_there = phone
         .core
-        .sign_in(desk.address.clone(), "ada".into(), PASSWORD.into())
+        .sign_in(desk.address.clone(), "ada".into(), PASSWORD.into(), false)
         .await;
     assert!(not_there.is_err(), "a machine is no Connect server");
     assert_eq!(phone.core.connect_account().await, None);
@@ -558,6 +563,34 @@ async fn another_machine_at_the_known_address_does_not_hide_the_real_one() {
     let problem = waits(&mut screen).await;
     assert!(problem.contains("Another machine answers"), "{problem}");
     assert!(impostor.now.lock().unwrap().devices.is_empty());
+}
+
+#[tokio::test]
+async fn another_server_takes_the_place_of_the_first_only_when_told_to() {
+    let (mut first, second) = (Hub::start().await, Hub::start().await);
+    let phone = Phone::new();
+    sign_in(&phone, &first, "ada").await.unwrap();
+    let refused = sign_in(&phone, &second, "ada").await;
+    assert_eq!(refused, Err(CoreError::OtherConnect(first.origin.clone())));
+    let account = phone.core.connect_account().await.unwrap();
+    assert!(account.signed_in && account.address == first.origin);
+
+    let replace = |hub: &Hub| {
+        let origin = hub.origin.clone();
+        phone
+            .core
+            .sign_in(origin, "ada".into(), PASSWORD.into(), true)
+    };
+    let signed_in = replace(&second).await.unwrap();
+    assert_eq!(signed_in.account.address, second.origin);
+    assert_eq!(signed_in.still_listed_at, None, "the first was told");
+    // After signing out there is nothing to replace.
+    assert_eq!(phone.core.sign_out().await, Ok(true));
+    sign_in(&phone, &first, "ada").await.unwrap();
+    let gone = first.origin.clone();
+    first.stop().await;
+    let signed_in = replace(&second).await.unwrap();
+    assert_eq!(signed_in.still_listed_at, Some(gone));
 }
 
 #[tokio::test]

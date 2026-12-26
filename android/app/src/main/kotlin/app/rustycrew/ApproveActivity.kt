@@ -22,30 +22,54 @@ class ApproveActivity : Screen() {
     private lateinit var column: LinearLayout
     private lateinit var approve: Button
     private var isSending = false
+    private var isInFront = false
+    private val arm = Runnable { approve.isEnabled = !isSending }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val asked = Asked.of(intent) ?: return finish()
-        // Nothing of another app may cover a part of the command.
-        window.setHideOverlayWindows(true)
         column = column()
         column.add(title(getString(R.string.approve_question)))
         column.addPart(R.string.approve_machine, text(asked.machineName))
         column.addPart(R.string.approve_thread, text(asked.title))
+        asked.reason?.let { column.addPart(R.string.approve_reason, saying(it)) }
         column.addPart(R.string.approve_folder, exact(asked.folder))
-        column.addPart(R.string.approve_command, exact(asked.command))
-        asked.reason?.let { column.addPart(R.string.approve_reason, exact(it)) }
-        // Below all of it: whoever reaches the button has passed the end of the command.
+        val command = exact(asked.command).apply {
+            background = outline()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        column.addPart(R.string.approve_command, command)
+        // Right below the command: nothing that the agent writes about it stands between them.
         approve = primaryButton(R.string.approve) { send(asked) }
         approve.isEnabled = false
         column.add(approve, above = 24)
+        scope.launch { app.lock.locked.collect { armLater(hasWindowFocus()) } }
     }
 
     override fun onResume() {
         super.onResume()
+        isInFront = true
+        armLater(hasWindowFocus())
+    }
+
+    override fun onPause() {
+        isInFront = false
+        armLater(hasFocus = false)
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        armLater(hasFocus)
+    }
+
+    /** Counts from the moment the command can be seen, each time anew. */
+    private fun armLater(hasFocus: Boolean) {
         if (!::approve.isInitialized) return
+        approve.removeCallbacks(arm)
         approve.isEnabled = false
-        approve.postDelayed({ approve.isEnabled = !isSending }, ARMED_AFTER_MS)
+        val isSeen = isInFront && hasFocus && !app.lock.locked.value
+        if (isSeen) approve.postDelayed(arm, ARMED_AFTER_MS)
     }
 
     private fun send(asked: Asked) {
@@ -72,9 +96,21 @@ class ApproveActivity : Screen() {
         }
     }
 
-    private fun LinearLayout.addPart(name: Int, value: TextView) {
+    private fun LinearLayout.addPart(name: Int, value: View) {
         add(text(getString(name), 14f, R.color.muted_foreground), above = 16)
         add(value, above = 4)
+    }
+
+    /** Words of the agent, which must not look like a part of this screen. */
+    private fun saying(words: String) = LinearLayout(this).apply {
+        val bar = View(context).apply { setBackgroundColor(getColor(R.color.muted_foreground)) }
+        addView(bar, LinearLayout.LayoutParams(dp(3), LinearLayout.LayoutParams.MATCH_PARENT))
+        val said = exact(words).apply {
+            setTypeface(Typeface.DEFAULT, Typeface.ITALIC)
+            setTextColor(getColor(R.color.muted_foreground))
+            setPadding(dp(12), 0, 0, 0)
+        }
+        addView(said, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     }
 
     /** With the codes of the characters that a screen does not show. */

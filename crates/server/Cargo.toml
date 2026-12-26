@@ -48,6 +48,7 @@ zeroize = "1.9"
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+rusqlite.workspace = true
 rustycrew-platform = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

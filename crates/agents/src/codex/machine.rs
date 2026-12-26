@@ -1427,18 +1427,12 @@ impl Machine {
             }
             (None, _) => ("shell", ToolKind::Command, items::command_title(command)),
         };
-        // Whole, wrapper included: this is what the user agrees to run.
-        let mut input = json!({ "command": command, "cwd": params["cwd"] });
-        if params["kind"] == "writeStdin" {
-            // Not a command to run: nobody may take it for one.
-            input["kind"] = params["kind"].clone();
-        }
         let body = RequestBody::Approval {
             tool: tool.to_owned(),
             kind,
             title,
             reason: reason(params),
-            input,
+            input: asked_command(params),
             changes: Vec::new(),
             can_allow_session: can_allow_session(params),
             can_allow_project: false,
@@ -1561,6 +1555,42 @@ impl Machine {
             self.emit(AgentEvent::RequestCancelled { id: id.to_string() });
         }
     }
+}
+
+/// What a request says beside the command and does not change what runs, or is told elsewhere.
+const TOLD: [&str; 11] = [
+    "threadId",
+    "turnId",
+    "itemId",
+    "approvalId",
+    "startedAtMs",
+    "reason",
+    // Best guesses at what the command does.
+    "commandActions",
+    "availableDecisions",
+    // Rules for later, which a yes does not accept.
+    "proposedExecpolicyAmendment",
+    "proposedNetworkPolicyAmendments",
+    "networkApprovalContext",
+];
+
+/// What the user agrees to: the whole command, wrapper included, its folder, and everything that
+/// this version does not know, such as rights outside the sandbox.
+fn asked_command(params: &Value) -> Value {
+    let mut input = json!({ "command": params["command"].as_str().unwrap_or_default() });
+    for (key, value) in params.as_object().into_iter().flatten() {
+        let is_usual = match key.as_str() {
+            "command" => true,
+            "kind" => value == "command",
+            // This computer.
+            "environmentId" => value == "local",
+            key => TOLD.contains(&key),
+        };
+        if !is_usual && !value.is_null() {
+            input[key] = value.clone();
+        }
+    }
+    input
 }
 
 fn reason(params: &Value) -> Option<String> {

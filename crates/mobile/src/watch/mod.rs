@@ -5,11 +5,11 @@ mod cuts;
 mod line;
 mod runner;
 
-use crate::{machines::Record, remote::Net};
+use crate::{answer::one_line, machines::Record, remote::Net};
 use cuts::Cuts;
 use line::WeakLine;
 use runner::{Asked, Runner};
-use rustycrew_proto::{News, Notice};
+use rustycrew_proto::{News, Notice, in_order};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -44,6 +44,8 @@ pub struct PhoneNotice {
     pub kind: NoticeKind,
     /// What to say about it.
     pub text: String,
+    /// The same without the command, for a phone that somebody else may be looking at.
+    pub brief: String,
     /// What the agent waits for. Each gets a notification of its own.
     pub request: Option<String>,
     /// There when the request can be answered without opening the thread.
@@ -249,6 +251,7 @@ impl Desk {
             News::Unknown => return,
         };
         let command = notice.command.as_ref();
+        let brief = notice.news.text().to_owned();
         self.watcher.tell(PhoneNotice {
             machine: machine.id(),
             machine_name: machine.name.clone(),
@@ -256,14 +259,19 @@ impl Desk {
             title: one_line(&notice.title),
             kind,
             text: command.map_or_else(
-                || notice.news.text().to_owned(),
-                |command| format!("Wants to run {}", one_line(&command.text)),
+                || brief.clone(),
+                |command| format!("Wants to run {}", in_order(&one_line(&command.text))),
             ),
+            brief,
             request: notice.request.as_ref().map(ToString::to_string),
             command: command.map(|command| PhoneCommand {
                 text: command.text.clone(),
                 folder: command.folder.clone(),
-                reason: command.reason.clone(),
+                // The agent writes it, and could draw a second command with its lines.
+                reason: command
+                    .reason
+                    .as_ref()
+                    .map(|r| r.replace(['\n', '\t'], " ")),
             }),
         });
     }
@@ -336,13 +344,6 @@ impl Desk {
             self.watcher.changed(states.clone());
         }
     }
-}
-
-/// A command or a title for the notification, with nothing hidden in it.
-fn one_line(text: &str) -> String {
-    let parts = rustycrew_proto::visible(text).into_iter();
-    let text: String = parts.map(|(text, _)| text).collect();
-    text.replace(['\n', '\t'], " ")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

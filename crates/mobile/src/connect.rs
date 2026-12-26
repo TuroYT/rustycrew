@@ -107,6 +107,13 @@ impl From<&Account> for ConnectAccount {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SignedIn {
+    pub account: ConnectAccount,
+    /// The server that this phone has left and that did not hear of it.
+    pub still_listed_at: Option<String>,
+}
+
 /// A machine in the list of the account.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ConnectMachine {
@@ -205,9 +212,14 @@ impl Net {
         name: &str,
         password: String,
         device_name: &str,
-    ) -> Result<ConnectAccount, CoreError> {
+        replace: bool,
+    ) -> Result<SignedIn, CoreError> {
         let origin = typed_origin(address)?;
         let before = self.machines.account().await;
+        let other = before.as_ref().filter(|account| account.origin != origin);
+        if let Some(other) = other.filter(|account| account.session.is_some() && !replace) {
+            return Err(CoreError::OtherConnect(other.origin.clone()));
+        }
         let here = before.clone().filter(|account| account.origin == origin);
         let mut account = Account {
             origin,
@@ -233,12 +245,16 @@ impl Net {
         })?);
         account.browser = answer.cookie(BROWSER).or(account.browser);
         self.machines.set_account(account.clone()).await?;
-        if let Some(before) = before.filter(|_| here.is_none()) {
-            self.end_session(&before).await;
-        }
+        let still_listed_at = match before.filter(|_| here.is_none()) {
+            Some(before) if !self.end_session(&before).await => Some(before.origin),
+            _ => None,
+        };
         // Without it the first connection asks for the list itself.
         let _ = self.list(&account, "").await;
-        Ok(ConnectAccount::from(&account))
+        Ok(SignedIn {
+            account: ConnectAccount::from(&account),
+            still_listed_at,
+        })
     }
 
     /// Forgets the session here, and there when the server answers. Returns whether it did.
