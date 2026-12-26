@@ -30,6 +30,19 @@ pub(crate) struct Behaviour {
     pub connections: usize,
 }
 
+/// Waits for a port to be free: the connections of other tests take them at random.
+pub(crate) async fn listen(bind: &str) -> TcpListener {
+    for _ in 0..100 {
+        match TcpListener::bind(bind).await {
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            bound => return bound.unwrap(),
+        }
+    }
+    panic!("{bind} stays in use");
+}
+
 pub(crate) struct Machine {
     pub address: String,
     secret: MachineSecret,
@@ -48,7 +61,7 @@ impl Machine {
     }
 
     async fn on(bind: &str, secret: MachineSecret, tls: Option<TlsAcceptor>) -> Self {
-        let listener = TcpListener::bind(bind).await.unwrap();
+        let listener = listen(bind).await;
         let scheme = if tls.is_some() { "https" } else { "http" };
         let address = format!("{scheme}://{}", listener.local_addr().unwrap());
         let now = Arc::new(Mutex::new(Behaviour {

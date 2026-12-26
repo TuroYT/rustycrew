@@ -1,7 +1,7 @@
 //! What is worth telling the user about a thread, for every notification: the page's, and those
 //! of the app, which gets them on the `watch` stream of `docs/CONNECT.md`.
 
-use crate::{Millis, Thread, ThreadId, ThreadStatus};
+use crate::{Millis, Thread, ThreadId, ThreadStatus, TurnOutcome};
 use serde::{Deserialize, Serialize};
 
 /// What an approved device says of itself in the handshake to be told what needs the user, and
@@ -16,18 +16,23 @@ pub enum News {
     Question,
     Failed,
     Finished,
+    /// Before its end, by the user or by a restart of the machine.
+    Stopped,
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
     Unknown,
 }
 
 impl News {
-    fn meant_by(status: ThreadStatus) -> Option<Self> {
-        match status {
+    fn meant_by(thread: &Thread) -> Option<Self> {
+        match thread.status {
             ThreadStatus::NeedsApproval => Some(Self::Approval),
             ThreadStatus::NeedsAnswer => Some(Self::Question),
             ThreadStatus::Failed => Some(Self::Failed),
-            ThreadStatus::Idle => Some(Self::Finished),
+            ThreadStatus::Idle => match thread.last_turn_outcome {
+                Some(TurnOutcome::Interrupted) => Some(Self::Stopped),
+                _ => Some(Self::Finished),
+            },
             ThreadStatus::Starting | ThreadStatus::Running | ThreadStatus::Unknown => None,
         }
     }
@@ -42,7 +47,7 @@ impl News {
         if now == ThreadStatus::Idle && before == Some(ThreadStatus::Starting) {
             return None;
         }
-        Self::meant_by(now)
+        Self::meant_by(thread)
     }
 
     /// What the user has not seen yet of a thread, and since when: for someone who was away.
@@ -50,7 +55,7 @@ impl News {
         if thread.archived_at.is_some() {
             return None;
         }
-        let news = Self::meant_by(thread.status)?;
+        let news = Self::meant_by(thread)?;
         let at = if news.waits() {
             thread.waiting_since
         } else {
@@ -71,6 +76,7 @@ impl News {
             Self::Question => "Asks you a question",
             Self::Failed => "Failed",
             Self::Finished => "Finished",
+            Self::Stopped => "Stopped",
             Self::Unknown => "Has news",
         }
     }
@@ -159,6 +165,12 @@ mod tests {
         assert_eq!(News::unseen(&ended), None, "it never ran");
         ended.last_turn_ended_at = Some(5);
         assert_eq!(News::unseen(&ended), Some((News::Finished, 5)));
+        ended.last_turn_outcome = Some(TurnOutcome::Interrupted);
+        assert_eq!(News::unseen(&ended), Some((News::Stopped, 5)));
+        assert_eq!(
+            News::of(Some(ThreadStatus::Running), &ended),
+            Some(News::Stopped)
+        );
         ended.status = ThreadStatus::Running;
         assert_eq!(News::unseen(&ended), None);
         ended.status = ThreadStatus::Failed;

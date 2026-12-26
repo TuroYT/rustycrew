@@ -12,7 +12,7 @@ use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
 fn toast(news: News, title: &str) -> Toast {
     let toast = match news {
-        News::Approval | News::Question => Toast::warning(title),
+        News::Approval | News::Question | News::Stopped => Toast::warning(title),
         News::Failed => Toast::error(title),
         News::Finished | News::Unknown => Toast::success(title),
     };

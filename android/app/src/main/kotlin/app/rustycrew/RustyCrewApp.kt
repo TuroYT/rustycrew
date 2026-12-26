@@ -11,6 +11,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
 private const val PREFERENCES = "app"
@@ -32,8 +33,16 @@ class RustyCrewApp : Application() {
 
     val lock by lazy { AppLock(this) }
     val updates by lazy { Updates(this, scope) }
+    val watching by lazy { Watching(this) }
     val shares by lazy { Shares(File(cacheDir, "shared")) }
 
     /** The machine that has a page now, on the screen or behind another app. */
     var openMachine: MachineActivity? = null
+
+    /** The machine on the screen now, for the thread that shows notifications. */
+    @Volatile
+    var machineInFront: String? = null
+
+    /** How many screens of the app are shown. */
+    val screens = MutableStateFlow(0)
 }

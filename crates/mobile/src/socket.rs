@@ -1,6 +1,11 @@
-//! A WebSocket to the `/peer` route of a machine, over plain TCP or TLS.
+//! WebSockets over plain TCP or TLS: to the `/peer` route of a machine, or to Connect.
 
-use crate::{address::Address, error::CoreError};
+use crate::{
+    address::Address,
+    connect::Relay,
+    error::CoreError,
+    http::{AGENT, status_error},
+};
 use rustls::{ClientConfig, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
 use rustycrew_peer::{HEADER, MAX_PAYLOAD};
@@ -12,7 +17,13 @@ use tokio::{
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::{
     WebSocketStream, client_async_with_config,
-    tungstenite::{self, protocol::WebSocketConfig},
+    tungstenite::{
+        self,
+        client::IntoClientRequest,
+        handshake::client::Request,
+        http::{HeaderValue, header},
+        protocol::WebSocketConfig,
+    },
 };
 use url::Host;
 
@@ -35,15 +46,57 @@ pub(crate) fn system_tls() -> Result<Arc<ClientConfig>, CoreError> {
     Ok(Arc::new(config))
 }
 
+/// To a machine itself.
 pub(crate) async fn open(address: &Address, tls: &Arc<ClientConfig>) -> Result<Socket, CoreError> {
+    let stream = dial(address, tls).await?;
+    let request = address.peer_url().into_client_request();
+    let request = request.map_err(|error| refused(address, error))?;
+    upgrade(request, stream)
+        .await
+        .map_err(|error| refused(address, error))
+}
+
+/// To Connect, as a client that is signed in.
+pub(crate) async fn open_relay(
+    relay: &Relay,
+    tls: &Arc<ClientConfig>,
+) -> Result<Socket, CoreError> {
+    let origin = &relay.origin;
+    let address = Address::parse(origin)?;
+    let stream = dial(&address, tls)
+        .await
+        .map_err(|error| error.of_connect(origin))?;
+    let failed = |error| refused_by_connect(origin, error);
+    // `https://` becomes `wss://`.
+    let url = format!("{}/link/client", origin.replacen("http", "ws", 1));
+    let mut request = url.into_client_request().map_err(failed)?;
+    let headers = request.headers_mut();
+    for (name, value) in [
+        (header::ORIGIN, origin.as_str()),
+        (header::COOKIE, relay.cookies()),
+        (header::USER_AGENT, AGENT),
+    ] {
+        let value = HeaderValue::try_from(value);
+        headers.insert(name, value.map_err(|error| failed(error.into()))?);
+    }
+    upgrade(request, stream).await.map_err(failed)
+}
+
+pub(crate) async fn dial(
+    address: &Address,
+    tls: &Arc<ClientConfig>,
+) -> Result<Box<dyn Bytes>, CoreError> {
     let tcp = connect(address)
         .await
         .map_err(|error| unreachable(address, &error))?;
-    let stream: Box<dyn Bytes> = if address.tls {
-        encrypt(address, tls, tcp).await?
+    if address.tls {
+        encrypt(address, tls, tcp).await
     } else {
-        Box::new(tcp)
-    };
+        Ok(Box::new(tcp))
+    }
+}
+
+async fn upgrade(request: Request, stream: Box<dyn Bytes>) -> Result<Socket, tungstenite::Error> {
     // Written at once: the link chooses each frame when the socket has room, and a buffer here
     // would keep an urgent one behind others.
     let config = WebSocketConfig::default()
@@ -51,10 +104,8 @@ pub(crate) async fn open(address: &Address, tls: &Arc<ClientConfig>) -> Result<S
         .write_buffer_size(0)
         .max_message_size(Some(HEADER + MAX_PAYLOAD))
         .max_frame_size(Some(HEADER + MAX_PAYLOAD));
-    client_async_with_config(address.peer_url(), stream, Some(config))
-        .await
-        .map(|(socket, _)| socket)
-        .map_err(|error| refused(address, error))
+    let (socket, _) = client_async_with_config(request, stream, Some(config)).await?;
+    Ok(socket)
 }
 
 async fn connect(address: &Address) -> io::Result<TcpStream> {
@@ -135,6 +186,25 @@ fn refused(address: &Address, error: tungstenite::Error) -> CoreError {
         tungstenite::Error::Io(error) => unreachable(address, &error),
         other => CoreError::NotAMachine {
             address: place,
+            reason: other.to_string(),
+        },
+    }
+}
+
+fn refused_by_connect(origin: &str, error: tungstenite::Error) -> CoreError {
+    let address = origin.to_owned();
+    match error {
+        tungstenite::Error::Http(answer) => match answer.status().as_u16() {
+            401 => CoreError::SignedOut(address),
+            429 => CoreError::Busy(address),
+            status => status_error(origin, status),
+        },
+        tungstenite::Error::Io(error) => CoreError::ConnectUnreachable {
+            address,
+            reason: plain(&error.to_string()),
+        },
+        other => CoreError::NotConnect {
+            address,
             reason: other.to_string(),
         },
     }

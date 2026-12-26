@@ -1,5 +1,6 @@
 package app.rustycrew
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipboardManager
@@ -11,10 +12,12 @@ import android.graphics.Insets
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.webkit.ValueCallback
@@ -24,10 +27,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.webkit.JavaScriptReplyProxy
 import app.rustycrew.core.CoreException
-import app.rustycrew.core.Machine
 import app.rustycrew.core.Page
+import app.rustycrew.core.RouteKind
 import app.rustycrew.core.Session
 import app.rustycrew.core.SessionState
+import app.rustycrew.core.isLocalNetwork
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -38,6 +42,7 @@ import java.io.IOException
 
 private const val ID = "id"
 private const val URL = "url"
+private const val THREAD = "thread"
 
 /**
  * A short look at another app does not cost a new connection. Since Android 15 the system cuts
@@ -94,7 +99,7 @@ class MachineActivity : Screen(), PageHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         id = intent.getStringExtra(ID).orEmpty()
-        url = savedInstanceState?.getString(URL) ?: PAGE
+        url = savedInstanceState?.getString(URL) ?: pageOf(intent.getStringExtra(THREAD))
         frame = FrameLayout(this)
         frame.setBackgroundColor(getColor(R.color.background))
         frame.setOnApplyWindowInsetsListener { _, insets -> follow(insets) }
@@ -110,27 +115,42 @@ class MachineActivity : Screen(), PageHost {
         load()
         app.openMachine = this
         scope.launch { app.updates.state.collect { tellApp() } }
+        scope.launch { app.watching.machines.collect { tellApp() } }
         scope.launch {
             for ((from, message) in arrived) if (from === listener) page?.postMessage(message)
         }
     }
 
-    /** Something was shared while this page was open. */
+    /** Something was shared while this page was open, or a notification was tapped. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val next = intent.getStringExtra(ID) ?: return
-        if (next == id) tellShare() else switchTo(next)
+        val thread = intent.getStringExtra(THREAD)
+        if (next != id) return switchTo(next, thread)
+        tellShare()
+        if (thread == null) return
+        if (page != null) return tell(JSONObject().put("type", "open").put("thread", thread))
+        url = pageOf(thread)
+        web?.loadUrl(url)
     }
 
     override fun onStart() {
         super.onStart()
         farewell?.cancel()
+        app.machineInFront = id
         getSystemService(ConnectivityManager::class.java)
             .registerDefaultNetworkCallback(network, Handler(Looper.getMainLooper()))
         if (session != null) session?.wake() else if (page != null) connect()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // The user may come back from a question or from the settings of Android.
+        tellApp()
+    }
+
     override fun onStop() {
+        app.machineInFront = null
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         farewell = scope.launch {
             delay(BACKGROUND_MS)
@@ -212,6 +232,13 @@ class MachineActivity : Screen(), PageHost {
             }
             "check" -> app.updates.check(isAsked = true)
             "update" -> act { app.updates.install(this) }
+            "watch" -> setWatch(message.getBoolean("on"))
+            "watch_only_waiting" -> {
+                app.watching.isOnlyWaiting = message.getBoolean("on")
+                tellApp()
+            }
+            "battery" -> act { askForBattery() }
+            "notice_settings" -> openNoticeSettings()
             "paste" -> tell(JSONObject().put("type", "pasted").put("text", clipboard()))
             "plain" -> web?.typesPlainly = message.getBoolean("on")
             "taken" -> app.shares.taken(message.getString("id"))
@@ -227,7 +254,7 @@ class MachineActivity : Screen(), PageHost {
         page?.postMessage(message.toString())
     }
 
-    private fun tellApp() = tell(appMessage(app.lock, app.updates))
+    private fun tellApp() = tell(appMessage(app.lock, app.updates).put("watch", watchMessage(app.watching)))
 
     private fun tellShare() {
         app.shares.waitingFor(id)?.let { tell(it.message()) }
@@ -242,6 +269,51 @@ class MachineActivity : Screen(), PageHost {
             hideFromRecents()
         }
         tellApp()
+    }
+
+    /** Each permission is asked for once the user has said what it is for. */
+    private fun setWatch(on: Boolean) = act {
+        if (!on) {
+            app.watching.turnOff()
+        } else if (mayNotify()) {
+            val addresses = core().machines().flatMap { it.addresses }.filter(::isLocalNetwork)
+            if (addresses.isNotEmpty()) allowLocalNetwork(addresses)
+            app.watching.turnOn()
+            tellApp()
+            if (!app.watching.isUnlimited) askForBattery()
+        }
+        tellApp()
+    }
+
+    private suspend fun mayNotify(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            allow(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (app.watching.isAllowed) return true
+        // After two refusals Android does not ask any more.
+        val detail = getString(R.string.notices_blocked_detail)
+        if (ask(getString(R.string.notices_blocked), detail, R.string.open_settings)) openNoticeSettings()
+        return false
+    }
+
+    private fun openNoticeSettings() = startActivity(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+    )
+
+    /**
+     * Store rules frown on this question. An app that has to say at once that an agent waits is
+     * what the exemption is for, and there is no push service here that could do it instead.
+     */
+    @SuppressLint("BatteryLife")
+    private suspend fun askForBattery() {
+        val detail = getString(R.string.battery_detail)
+        if (!ask(getString(R.string.battery), detail, R.string.continue_action)) return
+        val app = Uri.fromParts("package", packageName, null)
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
     }
 
     private fun clipboard(): String {
@@ -353,25 +425,33 @@ class MachineActivity : Screen(), PageHost {
         val list = JSONArray()
         for (machine in core().machines()) {
             // The one that is open has just said how it is called now.
-            val name = listener?.name.takeIf { machine.id == id } ?: machine.name
-            val address = machine.addresses.firstOrNull().orEmpty()
+            val now = listener.takeIf { machine.id == id }
+            val name = now?.name ?: machine.name
+            val address = now?.route?.let(::words)
+                ?: machine.addresses.firstOrNull()
+                ?: words(RouteKind.CONNECT)
             list.put(JSONObject().put("id", machine.id).put("name", name).put("address", address))
         }
         tell(JSONObject().put("type", "machines").put("current", id).put("list", list))
     }
 
-    private fun switchTo(next: String) = act {
-        val machine = core().machines().find { it.id == next } ?: return@act tellMachines()
+    private fun switchTo(next: String, thread: String? = null) {
+        act { show(next, thread) }
+    }
+
+    private suspend fun show(next: String, thread: String?) {
+        val machine = core().machines().find { it.id == next } ?: return tellMachines()
         allowLocalNetwork(machine.addresses)
         opening?.cancel()
         disconnect()
         id = next
+        if (app.machineInFront != null) app.machineInFront = next
         intent.putExtra(ID, next)
         page = null
         back.isEnabled = false
         forgetsHistory = true
-        url = PAGE
-        web?.loadUrl(PAGE)
+        url = pageOf(thread)
+        web?.loadUrl(url)
     }
 
     private inner class Listener : Page {
@@ -381,24 +461,36 @@ class MachineActivity : Screen(), PageHost {
         @Volatile
         var name: String? = null
 
+        @Volatile
+        var route: RouteKind? = null
+
         override fun receive(frame: ByteArray) {
             arrived.trySend(this to frame)
         }
 
         override fun state(state: SessionState) {
             ended = state is SessionState.Ended
-            if (state is SessionState.Open) {
-                name = state.name
-                scope.launch { tellMachines() }
+            when (state) {
+                is SessionState.Open -> {
+                    name = state.name
+                    route = state.route
+                }
+                is SessionState.Moved -> route = state.route
+                else -> return
             }
+            scope.launch { tellMachines() }
         }
     }
 
     companion object {
-        fun intent(context: Context, machine: Machine): Intent =
-            Intent(context, MachineActivity::class.java).putExtra(ID, machine.id)
+        fun intent(context: Context, machine: String, thread: String? = null): Intent =
+            Intent(context, MachineActivity::class.java).putExtra(ID, machine).putExtra(THREAD, thread)
     }
 }
+
+/** Where the page shows a thread, or its start. */
+private fun pageOf(thread: String?): String =
+    if (thread == null) PAGE else "$PAGE/t/${Uri.encode(thread)}"
 
 private fun Intent.files(): Array<Uri>? {
     val several = clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }
