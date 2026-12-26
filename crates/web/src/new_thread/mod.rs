@@ -1,6 +1,7 @@
 //! The start screen: a question, the project it is about and the message field, which glides
 //! to the foot of the thread its first message starts. Styles: `styles/composer.css`.
 
+pub mod moving;
 mod projects;
 
 use crate::app::{App, use_app};
@@ -152,6 +153,12 @@ fn NoProjects() -> impl IntoView {
                 >
                     "Start without a project"
                 </Button>
+                <Button
+                    kind=Kind::Outline size=Size::Sm icon=Icon::History disabled=locked
+                    on:click=move |_| app.ui.show(Overlay::PastSessions(None))
+                >
+                    "Import past sessions"
+                </Button>
             </div>
         </div>
     }
@@ -271,6 +278,10 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
     let current = id.clone();
     let without = id.clone();
     let on_pick = Callback::new(move |to: ProjectId| change_project(app, &current, to));
+    let on_none = {
+        let from = id.clone();
+        Callback::new(move |()| start_without_project(app, Some(from.clone())))
+    };
     let project_id = Signal::stored(Some(id));
     view! {
         <div class="hero">
@@ -283,7 +294,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                             <h2 class="hero-headline">
                                 "What should we build"
                                 <span class="hero-long">" in "</span><span class="hero-short">"?"</span>
-                                <ProjectPicker project on_pick/>
+                                <ProjectPicker project on_pick on_none/>
                                 <span class="hero-long">"?"</span>
                             </h2>
                         }
@@ -295,6 +306,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                             when=move || is_scratch.get()
                             fallback=move || {
                                 let from = without.clone();
+                                let here = without.clone();
                                 view! {
                                     <InlineButton
                                         tone=InlineTone::Muted disabled=read_only
@@ -304,10 +316,18 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                                     >
                                         "or start without a project"
                                     </InlineButton>
+                                    <span aria-hidden="true">" · "</span>
+                                    <InlineButton
+                                        tone=InlineTone::Muted disabled=read_only
+                                        on:click=move |_| app.ui.show(Overlay::PastSessions(Some(here.clone())))
+                                        attr:data-tip="Go on with a conversation of Claude Code or Codex"
+                                    >
+                                        "import a past session"
+                                    </InlineButton>
                                 }
                             }
                         >
-                            <ProjectPicker project on_pick/>
+                            <ProjectPicker project on_pick on_none/>
                         </Show>
                     </p>
                 </div>
@@ -462,6 +482,7 @@ mod tests {
             effort: None,
             mode: PermissionMode::default(),
             plan: false,
+            options: Default::default(),
         };
         let pending = Pending {
             key: "k".into(),

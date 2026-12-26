@@ -271,6 +271,9 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
         }
     }
     entries.push(MenuEntry::Separator);
+    entries.push(on_id("Import past sessions…", |app, id| {
+        app.ui.show(Overlay::PastSessions(Some(id)));
+    }));
     entries.push(on_id("Project actions…", |app, id| {
         app.ui.show(Overlay::ProjectActions(id));
     }));

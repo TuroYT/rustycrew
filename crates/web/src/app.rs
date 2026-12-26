@@ -345,6 +345,9 @@ fn full_access_commands(app: App) {
     commands.on("project.add", move || {
         app.ui.show(crate::ui::Overlay::AddProject)
     });
+    commands.on("sessions.import", move || {
+        app.ui.show(crate::ui::Overlay::PastSessions(None))
+    });
     commands.on("thread.new", move || crate::sidebar::new_thread(app));
     commands.on("thread.new_here", move || {
         crate::sidebar::new_thread_here(app)
