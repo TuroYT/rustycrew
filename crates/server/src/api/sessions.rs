@@ -352,13 +352,24 @@ fn arrange(
     folders
 }
 
+/// Lets others count once it is dropped, also when the task that had it was cut short.
+struct Counting;
+
+impl Drop for Counting {
+    fn drop(&mut self) {
+        COUNTING.store(false, Ordering::Release);
+    }
+}
+
 /// Counts messages in the background, unless that is being done already.
 fn count(app: &Shared, mut uncounted: Vec<Known>) {
     if uncounted.is_empty() || COUNTING.swap(true, Ordering::AcqRel) {
         return;
     }
+    let counting = Counting;
     let store = app.store.clone();
     tokio::spawn(async move {
+        let _counting = counting;
         while !uncounted.is_empty() {
             let rest = uncounted.split_off(BATCH.min(uncounted.len()));
             let mut batch = std::mem::replace(&mut uncounted, rest);
@@ -372,7 +383,6 @@ fn count(app: &Shared, mut uncounted: Vec<Known>) {
                 break;
             }
         }
-        COUNTING.store(false, Ordering::Release);
     });
 }
 
