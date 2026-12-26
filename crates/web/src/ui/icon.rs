@@ -208,79 +208,6 @@ pub fn Glyph(#[prop(into)] icon: Signal<Icon>) -> impl IntoView {
     }
 }
 
-/// Solid shapes with their sign cut out, for the state of a thread.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Filled {
-    Check,
-    Alert,
-    Help,
-    Shield,
-    /// Someone has to act.
-    User,
-    Alarm,
-}
-
-const DISC: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0";
-
-impl Filled {
-    pub const ALL: [Self; 6] = [
-        Self::Check,
-        Self::Alert,
-        Self::Help,
-        Self::Shield,
-        Self::User,
-        Self::Alarm,
-    ];
-
-    /// The solid part, the sign cut out of it, and strokes beside it.
-    fn paths(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::Check => (DISC, "M7.5 12l3 3 6-6", ""),
-            Self::Alert => (DISC, "M12 7v5.5M12 16.5h.01", ""),
-            Self::Help => (
-                DISC,
-                "M9.1 9a3 3 0 0 1 5.82 1c0 2-2.91 3-2.91 3M12 17h.01",
-                "",
-            ),
-            Self::Shield => (
-                "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z",
-                "M12 8v4M12 16h.01",
-                "",
-            ),
-            Self::User => (
-                "M6 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M2 21a8 8 0 0 1 12-6.9V21z",
-                "",
-                "M20 13v4.5M20 21h.01",
-            ),
-            Self::Alarm => (
-                "M4 13a8 8 0 1 0 16 0a8 8 0 1 0 -16 0",
-                "M12 9.5V13l2.25 2",
-                "M5 3 2 6M22 6 19 3",
-            ),
-        }
-    }
-}
-
-/// A [`Filled`] icon, in the colour of the text around it. Hidden from screen readers.
-#[component]
-pub fn FilledGlyph(#[prop(into)] icon: Signal<Filled>) -> impl IntoView {
-    let mask = format!("cut-{}", super::unique());
-    let url = format!("url(#{mask})");
-    let part = move |read: fn((&'static str, &'static str, &'static str)) -> &'static str| {
-        move || read(icon.get().paths())
-    };
-    view! {
-        <svg class="icon icon-filled" viewBox="0 0 24 24" aria-hidden="true">
-            <mask id=mask maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
-                <rect width="24" height="24" fill="#fff"/>
-                <path class="icon-cut" d=part(|(_, sign, _)| sign)/>
-            </mask>
-            <path class="icon-solid" mask=url d=part(|(shape, _, _)| shape)/>
-            <path d=part(|(_, _, beside)| beside)/>
-        </svg>
-    }
-}
-
 /// Marks of the products an agent or a server belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Brand {
@@ -398,12 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn filled_icons_and_marks_have_a_shape() {
-        for icon in Filled::ALL {
-            let (shape, sign, beside) = icon.paths();
-            assert!(shape.starts_with('M') && shape.len() > 10, "{icon:?}");
-            assert!(!sign.is_empty() || !beside.is_empty(), "{icon:?}");
-        }
+    fn marks_of_products_have_a_shape() {
         for brand in Brand::ALL {
             let (view_box, path) = brand.drawing();
             assert_eq!(view_box.split(' ').count(), 4, "{brand:?}");

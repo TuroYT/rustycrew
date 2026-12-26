@@ -68,7 +68,7 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
         let rows = |folder: &Folder| folder_rows(app, folder, current.as_ref());
         folder.with(|folder| folder.as_ref().map(rows).unwrap_or_default())
     });
-    // Closed, it speaks for the threads it hides.
+    // Closed, it speaks for the threads it hides, else it counts them.
     let dot = Memo::new(move |_| {
         if open.get() {
             return None;
@@ -136,7 +136,7 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                             <span class=format!("status-label {tone}")><Mark state/>{dot.text()}</span>
                         }
                     })}
-                    <Show when=move || !open.get() && count.get() != 0>
+                    <Show when=move || !open.get() && count.get() != 0 && dot.get().is_none()>
                         <span class="folder-count tabular">{count}</span>
                     </Show>
                     <Glyph icon=Icon::ChevronDown/>

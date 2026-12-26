@@ -13,15 +13,6 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.icon-solid {
-  fill: currentColor;
-  stroke-width: 2;
-}
-.icon-cut {
-  fill: none;
-  stroke: #000;
-  stroke-width: 2.5;
-}
 .icon-brand path {
   fill: currentColor;
   stroke: none;

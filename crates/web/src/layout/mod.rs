@@ -22,6 +22,7 @@ use crate::app::{App, use_app};
 use crate::connection::Banner;
 use crate::panel::Surface;
 use crate::router::Route;
+use crate::ui::{Kind, Size, button_classes};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
 
@@ -325,7 +326,7 @@ fn Screen() -> impl IntoView {
             <div class="empty">
                 <h2>"Nothing lives at this address."</h2>
                 <p>"The thread may have been deleted, or the link is not complete."</p>
-                <a class="button" href=app.router.href(Route::New { project: None })>"Start a new thread"</a>
+                <a class=button_classes(Kind::Primary, Size::Normal) href=app.router.href(Route::New { project: None })>"Start a new thread"</a>
             </div>
         }
         .into_any(),

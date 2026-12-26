@@ -22,7 +22,7 @@ pub use confirm::{Choice, Question};
 pub use dialog::{AlertDialog, Dialog, Sheet};
 pub use field::{Checkbox, Segmented, Switch, TextField};
 pub use float::{Align, Side};
-pub use icon::{AgentLogo, Brand, Filled, FilledGlyph, Glyph, Icon, Logo};
+pub use icon::{AgentLogo, Brand, Glyph, Icon, Logo};
 pub use mark::{Mark, MarkState};
 pub use menu::{MenuButton, MenuEntry, MenuRequest};
 pub use popover::{HoverCard, Popover};

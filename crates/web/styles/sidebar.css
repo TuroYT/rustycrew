@@ -342,9 +342,6 @@
 .thread.selected .thread-box {
   background: var(--sidebar-row-selected);
 }
-.selecting .thread.selected .thread-box {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 45%, transparent);
-}
 
 /* Two lines, 46 pixels: the mark, the title over the project and the state, the agent. Twelve
    fit in a window of 880. */
@@ -362,6 +359,10 @@
 }
 .card-body > :is(.row-title, .rename) {
   grid-column: 2 / 5;
+}
+.card-body > .rename {
+  height: 1.1875rem;
+  margin-block: 0;
 }
 .row-title {
   flex: 1;
