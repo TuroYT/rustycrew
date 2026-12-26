@@ -56,7 +56,12 @@ pub type Gap = (f64, f64, Millis);
 /// The time to draw: it moves on by steps too small to see, and not each second for hours of
 /// work.
 pub fn steady(start: Millis, now: Millis) -> Millis {
-    let step = (now.saturating_sub(start) / 600).max(1000);
+    let small = now.saturating_sub(start) / 600;
+    let steps = [MINUTE, 15_000, 5_000, 1_000];
+    let step = steps
+        .into_iter()
+        .find(|step| *step <= small)
+        .unwrap_or(1_000);
     now.div_euclid(step) * step
 }
 
