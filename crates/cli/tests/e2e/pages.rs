@@ -428,6 +428,27 @@ async fn an_agent_uses_the_page_that_the_person_sees() {
     let script = json!({ "expression": "console.error('late é'); Promise.resolve(scrollY)" });
     let down = tool(&server, &token, "preview_evaluate", script).await;
     assert!(down["value"].as_f64().unwrap() > 100.0, "{down}");
+    // The way to this server is closed to the scripts of a page as well.
+    for script in [
+        format!(
+            "fetch('http://{}/', {{ mode: 'no-cors' }}).then(() => 'in', () => 'out')",
+            server.address
+        ),
+        format!(
+            "new Promise(done => {{ const way = new WebSocket('ws://{}/ws'); \
+             way.onopen = () => done('in'); way.onerror = () => done('out'); }})",
+            server.address
+        ),
+    ] {
+        let told = tool(
+            &server,
+            &token,
+            "preview_evaluate",
+            json!({ "expression": script }),
+        )
+        .await;
+        assert_eq!(told["value"], "out", "{script}");
+    }
     let console = tool(&server, &token, "preview_console", json!({})).await;
     assert!(console.to_string().contains("late é"), "{console}");
     let told = tool(
