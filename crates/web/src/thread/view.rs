@@ -6,6 +6,7 @@ use super::markdown::files;
 use super::timeline::Timeline;
 use crate::app::use_app;
 use crate::panel::workspace_changes;
+use crate::router::Route;
 use crate::state::thread::Phase;
 use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon};
@@ -40,7 +41,8 @@ pub fn ThreadView(
         }
         now
     });
-    let content = move || match phase.get() {
+    let content = move || {
+        match phase.get() {
         Phase::Loading => view! { <Loading/> }.into_any(),
         Phase::Failed(error) => view! {
             <div class="empty" role="alert">
@@ -54,11 +56,12 @@ pub fn ThreadView(
             <div class="empty">
                 <h2>"This thread was deleted"</h2>
                 <p>"Pick another one, or start a new one."</p>
-                <a class="button button-outline" href="/">"New thread"</a>
+                <a class="button button-outline" href=app.router.href(Route::New { project: None })>"New thread"</a>
             </div>
         }
         .into_any(),
         Phase::Ready => view! { <Timeline/> }.into_any(),
+    }
     };
     let dropping = RwSignal::from(crate::composer::dropping());
     view! {

@@ -7,7 +7,7 @@ pub mod clock;
 pub mod commands;
 pub mod composer;
 mod connection;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "demo"))]
 mod demo;
 pub mod fuzzy;
 #[cfg(test)]

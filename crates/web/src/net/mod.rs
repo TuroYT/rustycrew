@@ -62,7 +62,7 @@ enum Transport {
     #[default]
     None,
     Socket(web_sys::WebSocket),
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "demo"))]
     Demo(Rc<dyn Fn(rpc::Call, Waiter)>),
 }
 
@@ -177,7 +177,7 @@ impl Net {
         let socket = match &*inner.transport.borrow() {
             Transport::Socket(socket) => socket.clone(),
             Transport::None => return waiter(Err(not_connected())),
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "demo"))]
             Transport::Demo(answer) => return answer(call, waiter),
         };
         let id = inner.last_id.get() + 1;
@@ -235,7 +235,7 @@ impl Net {
         Ok(())
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "demo"))]
     pub fn start_demo(&self, answer: impl Fn(rpc::Call, Waiter) + 'static) {
         self.inner()
             .transport

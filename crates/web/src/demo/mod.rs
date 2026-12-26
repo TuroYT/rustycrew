@@ -1,6 +1,7 @@
-//! A pretend server, for looking at screens without one. Debug builds only: open the
-//! page with `?demo=1`.
+//! A pretend server, for looking at screens without one. In a debug build, open the page
+//! with `?demo=1`. The feature `demo`, for the site, has it always on.
 
+mod crew;
 mod data;
 mod repo;
 mod talk;
@@ -10,6 +11,7 @@ mod views;
 use crate::app::App;
 use crate::clock::now;
 use crate::net::{greet, receive};
+use crate::prefs::Theme;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::*;
@@ -32,6 +34,15 @@ const WORD: Duration = Duration::from_millis(45);
 type Answer = Result<Value, RpcError>;
 
 pub fn start(app: App) {
+    match query("theme").as_deref() {
+        Some("dark") => app.prefs.update(|prefs| prefs.theme = Theme::Dark),
+        Some("light") => app.prefs.update(|prefs| prefs.theme = Theme::Light),
+        _ => {}
+    }
+    let crew = asks_for("crew");
+    if crew && !asks_for("lead") {
+        return crew::follow(app);
+    }
     let demo = Rc::new(Demo {
         app,
         views: RefCell::default(),
@@ -41,8 +52,12 @@ pub fn start(app: App) {
         saved: RefCell::default(),
         edited_by_others: Cell::new(asks_for("edited")),
         last_id: Cell::new(0),
+        stage: crew::Stage::default(),
     });
-    let mut hello = data::hello(now());
+    let mut hello = match crew {
+        true => crew::hello(now()),
+        false => data::hello(now()),
+    };
     if asks_for("readonly") {
         hello.access = Access::ReadOnly;
     }
@@ -53,6 +68,9 @@ pub fn start(app: App) {
         hello.schedules.clear();
     }
     greet(app, hello);
+    if crew {
+        demo.lead();
+    }
     app.net.start_demo(move |call, reply| {
         let demo = demo.clone();
         let wait = demo.begin(&call);
@@ -63,10 +81,18 @@ pub fn start(app: App) {
 /// States to ask for in the address: `&fresh=1`, `&readonly=1`, and `&edited=1` for a file
 /// that somebody else changes while it is being edited.
 fn asks_for(state: &str) -> bool {
+    query(state).as_deref() == Some("1")
+}
+
+/// A plain value of the address.
+fn query(name: &str) -> Option<String> {
     let query = window().location().search().unwrap_or_default();
-    query
+    let mut pairs = query
         .split(['?', '&'])
-        .any(|pair| pair == format!("{state}=1"))
+        .filter_map(|pair| pair.split_once('='));
+    pairs
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.to_owned())
 }
 
 struct Demo {
@@ -83,6 +109,7 @@ struct Demo {
     /// Somebody else is about to change the next file that is saved.
     edited_by_others: Cell<bool>,
     last_id: Cell<u32>,
+    stage: crew::Stage,
 }
 
 fn ok(value: impl Serialize) -> Answer {
@@ -107,8 +134,14 @@ impl Demo {
         format!("{prefix}-{}", self.last_id.get())
     }
 
+    /// Sends a frame to this client, and to those that follow it.
+    fn publish(&self, frame: ServerFrame) {
+        self.stage.tell(&frame);
+        receive(self.app, frame);
+    }
+
     fn shell(&self, change: ShellChange) {
-        receive(self.app, ServerFrame::Shell { change });
+        self.publish(ServerFrame::Shell { change });
     }
 
     fn thread(&self, id: &ThreadId) -> Result<Thread, RpcError> {
@@ -160,7 +193,7 @@ impl Demo {
             detail: Some("Writing objects:  40% (12/30), 1.20 MiB | 2.31 MiB/s".into()),
             started_at: now(),
         };
-        receive(self.app, ServerFrame::GitProgress { progress });
+        self.publish(ServerFrame::GitProgress { progress });
     }
 
     /// What a long operation leaves behind, unless it was stopped.
@@ -306,8 +339,13 @@ impl Demo {
             Call::QueueResume(call) => self.resume(&call.thread_id),
 
             Call::GitStatusGet(call) => self.edit_git(&call.thread_id, |_| {}),
-            Call::GitDiffGet(_) => ok(repo::diff()),
-            Call::GitTotals(call) => ok(repo::totals(&call.scope, call.base)),
+            Call::GitDiffGet(call) => {
+                ok(self.crew_diff(&call.thread_id).unwrap_or_else(repo::diff))
+            }
+            Call::GitTotals(call) => {
+                let diff = self.crew_diff(&call.thread_id).unwrap_or_else(repo::diff);
+                ok(repo::totals(&diff, &call.scope, call.base))
+            }
             Call::GitFileLines(call) => ok(repo::lines(&call.path, call.from, call.to)),
             Call::GitCommits(_) => ok(repo::commits(now)),
             Call::GitBranches(call) => ok(repo::branches(now, &call.query)),
@@ -652,13 +690,10 @@ impl Demo {
             offset,
             data: STANDARD.encode(bytes),
         };
-        receive(
-            self.app,
-            ServerFrame::Terminal {
-                terminal_id: id.clone(),
-                event,
-            },
-        );
+        self.publish(ServerFrame::Terminal {
+            terminal_id: id.clone(),
+            event,
+        });
     }
 }
 

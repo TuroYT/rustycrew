@@ -110,7 +110,7 @@ fn show(app: App, thread: &Thread, body: &str) {
     options.set_body(body);
     // A newer notification of the same thread replaces the previous one.
     options.set_tag(thread.id.as_str());
-    options.set_icon("/icon.svg");
+    options.set_icon(&crate::router::file("icon.svg"));
     let Ok(notification) = Notification::new_with_options(&thread.title, &options) else {
         return;
     };

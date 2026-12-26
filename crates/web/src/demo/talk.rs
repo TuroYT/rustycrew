@@ -8,7 +8,7 @@ const FORK_WHILE_BUSY: &str =
 
 impl Demo {
     /// Applies a change to the stored conversation and sends it.
-    fn change(&self, id: &ThreadId, change: ThreadChange) {
+    pub(super) fn change(&self, id: &ThreadId, change: ThreadChange) {
         let seq = {
             let mut views = self.views.borrow_mut();
             let Some(view) = views.get_mut(id) else {
@@ -19,14 +19,11 @@ impl Demo {
             view.seq
         };
         let thread_id = id.clone();
-        receive(
-            self.app,
-            ServerFrame::Thread {
-                thread_id,
-                seq,
-                change,
-            },
-        );
+        self.publish(ServerFrame::Thread {
+            thread_id,
+            seq,
+            change,
+        });
     }
 
     fn after(
@@ -157,7 +154,7 @@ impl Demo {
         ok(fork)
     }
 
-    fn running_turn(&self, id: &ThreadId) -> Option<Turn> {
+    pub(super) fn running_turn(&self, id: &ThreadId) -> Option<Turn> {
         let views = self.views.borrow();
         let turns = &views.get(id)?.turns;
         let running = |turn: &&Turn| turn.status == TurnStatus::Running;
@@ -165,7 +162,7 @@ impl Demo {
     }
 
     /// Adds a row at the end of the running turn.
-    fn add_row(&self, id: &ThreadId, turn: &TurnId, body: ItemBody) -> ItemId {
+    pub(super) fn add_row(&self, id: &ThreadId, turn: &TurnId, body: ItemBody) -> ItemId {
         let last = self
             .views
             .borrow()
@@ -190,6 +187,7 @@ impl Demo {
             Some(turn) if delivery == Delivery::Steer => {
                 let body = views::message(&message.text, MessageState::Read);
                 self.add_row(id, &turn.id, body);
+                self.answer_visitor(id, &turn.id);
             }
             Some(_) => {
                 let queued = QueuedMessage {
@@ -243,7 +241,7 @@ impl Demo {
     }
 
     /// Starts a turn with the first message of the queue.
-    fn send_next(self: &Rc<Self>, id: &ThreadId) {
+    pub(super) fn send_next(self: &Rc<Self>, id: &ThreadId) {
         let queue = self.views.borrow().get(id).map(|view| view.queue.clone());
         let Some((next, rest)) = queue.as_deref().and_then(<[_]>::split_first) else {
             return;
@@ -253,16 +251,21 @@ impl Demo {
         self.reply_to(id, views::opening(&next.text, next.fresh));
     }
 
-    /// Starts a turn that writes [`views::PROSE`] word by word.
+    /// Starts a turn that answers.
     fn reply_to(self: &Rc<Self>, id: &ThreadId, said: ItemBody) {
+        let Some(turn) = self.open_turn(id, said) else {
+            return;
+        };
+        if !self.answer_and_end(id, &turn) {
+            self.speak(id, turn);
+        }
+    }
+
+    pub(super) fn open_turn(&self, id: &ThreadId, said: ItemBody) -> Option<TurnId> {
         let now = now();
-        let next = self
-            .views
-            .borrow()
-            .get(id)
-            .map(|view| view.turns.len() as u32 + 1);
-        let Some(ordinal) = next else { return };
-        let turn = views::turn(&self.unique("turn"), id, ordinal, now);
+        let turns = self.views.borrow().get(id).map(|view| view.turns.len());
+        let ordinal = turns? as u32 + 1;
+        let mut turn = views::turn(&self.unique("turn"), id, ordinal, now);
         let turn_id = turn.id.clone();
         // It only fails for a thread deleted meanwhile, and then nobody looks.
         let _ = self.edit_thread(id, |thread| {
@@ -272,12 +275,14 @@ impl Demo {
             thread.last_activity_at = now;
             thread.turn_started_at = Some(now);
             thread.last_user_message_at = Some(now);
+            turn.config = thread.config.clone();
         });
         self.change(id, ThreadChange::Turn { turn });
         self.add_row(id, &turn_id, said);
-        self.speak(id, turn_id);
+        Some(turn_id)
     }
 
+    /// Writes [`views::PROSE`] word by word, and ends the turn.
     fn speak(self: &Rc<Self>, id: &ThreadId, turn: TurnId) {
         let item_id = self.add_row(id, &turn, views::assistant("", true));
         let words: Vec<String> = views::PROSE
@@ -315,7 +320,7 @@ impl Demo {
     }
 
     /// Ends the running turn, and what is still open in the conversation.
-    fn end_turn(&self, id: &ThreadId, status: TurnStatus) {
+    pub(super) fn end_turn(&self, id: &ThreadId, status: TurnStatus) {
         let now = now();
         let open = |item: &&Item| item.body.is_open();
         let left: Vec<Item> = match self.views.borrow().get(id) {
@@ -329,6 +334,13 @@ impl Demo {
         let ended = self.running_turn(id).map(|mut turn| {
             views::finish(&mut turn, now);
             turn.status = status;
+            if let Some((files, additions, deletions)) = self.crew_diff(id).map(|d| d.totals()) {
+                turn.checkpoint = Checkpoint::Ready {
+                    files,
+                    additions,
+                    deletions,
+                };
+            }
             self.change(id, ThreadChange::Turn { turn });
         });
         let _ = self.edit_thread(id, |thread| {
@@ -347,7 +359,7 @@ impl Demo {
         });
     }
 
-    pub(super) fn interrupt(&self, id: &ThreadId) -> Answer {
+    pub(super) fn interrupt(self: &Rc<Self>, id: &ThreadId) -> Answer {
         self.open_view(&self.thread(id)?);
         let (requests, waiting) = {
             let views = self.views.borrow();
@@ -363,6 +375,7 @@ impl Demo {
             thread.queue_paused = waiting;
             thread.see(now());
         })?;
+        self.stopped(id);
         ok(())
     }
 
@@ -381,6 +394,7 @@ impl Demo {
             id: request.clone(),
         };
         self.change(id, closed);
+        let denied = matches!(answer, RequestAnswer::Deny { .. });
         if let RequestBody::Questions { questions } = asked.body {
             let answers = match &answer {
                 RequestAnswer::Answers { answers } => answers.clone(),
@@ -389,14 +403,16 @@ impl Demo {
             let body = ItemBody::Answered { questions, answers };
             self.add_row(id, &asked.turn_id, body);
         } else if let Some(item) = asked.item_id {
-            self.end_tool(id, &item, matches!(answer, RequestAnswer::Deny { .. }));
+            self.end_tool(id, &item, denied);
         }
         self.edit_thread(id, |thread| thread.status = ThreadStatus::Running)?;
-        self.speak(id, asked.turn_id);
+        if !self.go_on(id, denied) {
+            self.speak(id, asked.turn_id);
+        }
         ok(())
     }
 
-    fn end_tool(&self, id: &ThreadId, item: &ItemId, denied: bool) {
+    pub(super) fn end_tool(&self, id: &ThreadId, item: &ItemId, denied: bool) {
         let known = self.views.borrow().get(id).and_then(|view| {
             let known = view.items.iter().find(|known| known.id == *item);
             known.cloned()

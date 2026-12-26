@@ -166,8 +166,8 @@ fn boot() -> App {
     };
     router.intercept_links();
     app.commands.listen(move || app.key_context());
-    #[cfg(debug_assertions)]
-    if router.is_demo() {
+    #[cfg(any(debug_assertions, feature = "demo"))]
+    if crate::router::ONE_PAGE || router.is_demo() {
         crate::demo::start(app);
         return app;
     }

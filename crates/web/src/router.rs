@@ -7,6 +7,18 @@ use leptos::prelude::*;
 use rustycrew_proto::{ProjectId, ThreadId};
 use wasm_bindgen::{JsCast, JsValue};
 
+/// The client of the site is one file in a folder of a static host, which knows no other
+/// address. It keeps the screen in the query, `?at=/t/abc`, so that a reload finds it again.
+pub const ONE_PAGE: bool = cfg!(feature = "demo");
+
+/// Where a file next to the page is.
+pub fn file(name: &str) -> String {
+    match ONE_PAGE {
+        true => name.to_owned(),
+        false => format!("/{name}"),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
     /// `/`, or `/?project={id}` with that project preselected.
@@ -155,6 +167,39 @@ impl Address {
     }
 }
 
+/// An address as [`ONE_PAGE`] writes it.
+fn to_query(href: &str) -> String {
+    match href {
+        "/" => "./".to_owned(),
+        href => format!("?at={}", encode(href).replace("%2F", "/")),
+    }
+}
+
+/// The address in a query of [`ONE_PAGE`], as a path and its own query.
+fn from_query(query: &str) -> (String, String) {
+    let at = parse_query(query).into_iter().find(|(key, _)| key == "at");
+    let at = at.map_or_else(|| "/".to_owned(), |(_, at)| at);
+    let (path, query) = at.split_once('?').unwrap_or((&at, ""));
+    (path.to_owned(), query.to_owned())
+}
+
+/// Reads what [`shown`] wrote.
+fn read(path: &str, query: &str) -> Address {
+    if !ONE_PAGE {
+        return Address::parse(path, query);
+    }
+    let (path, query) = from_query(query);
+    Address::parse(&path, &query)
+}
+
+/// An address as it stands in links and in the address bar.
+fn shown(address: &Address) -> String {
+    match ONE_PAGE {
+        true => to_query(&address.href()),
+        false => address.href(),
+    }
+}
+
 fn parse_query(query: &str) -> Vec<(String, String)> {
     query
         .trim_start_matches('?')
@@ -264,7 +309,7 @@ impl Router {
 
     /// The link to a screen.
     pub fn href(&self, route: Route) -> String {
-        self.address_of(route).href()
+        shown(&self.address_of(route))
     }
 
     fn address_of(&self, route: Route) -> Address {
@@ -313,7 +358,7 @@ impl Router {
 
     /// Follows a link of this app, given as a path with its query.
     pub fn follow(&self, path: &str, query: &str) {
-        let mut address = Address::parse(path, query);
+        let mut address = read(path, query);
         address.demo |= self.is_demo();
         self.push(address);
     }
@@ -332,7 +377,7 @@ impl Router {
         if self.address.with_untracked(|now| *now == address) {
             return;
         }
-        let href = Some(address.href());
+        let href = Some(shown(&address));
         if let Ok(history) = window().history() {
             // Browsers throttle runaway navigation by throwing; the screen still changes.
             let _ = if replace {
@@ -373,7 +418,7 @@ impl Router {
 
 fn current() -> Address {
     let location = location();
-    Address::parse(
+    read(
         &location.pathname().unwrap_or_default(),
         &location.search().unwrap_or_default(),
     )
@@ -383,7 +428,7 @@ fn current() -> Address {
 pub fn take_pairing_code() -> Option<String> {
     let code = pairing_code(&location().hash().ok()?)?;
     if let Ok(history) = window().history() {
-        let clean = current().href();
+        let clean = shown(&current());
         let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&clean));
     }
     Some(code)
@@ -411,6 +456,25 @@ mod tests {
         ] {
             assert_eq!(parse(address).href(), address);
         }
+    }
+
+    #[test]
+    fn one_page_keeps_every_address_in_its_query() {
+        for (address, query) in [
+            ("/", "./"),
+            ("/t/abc", "?at=/t/abc"),
+            ("/?project=p1", "?at=/%3Fproject%3Dp1"),
+            ("/t/a%2Fb%20%C3%A9", "?at=/t/a%252Fb%2520%25C3%25A9"),
+            ("/settings/about", "?at=/settings/about"),
+        ] {
+            assert_eq!(to_query(address), query);
+            let (path, rest) = from_query(query.trim_start_matches("./"));
+            assert_eq!(Address::parse(&path, &rest).href(), address);
+        }
+        // What the page around it adds is left alone.
+        assert_eq!(from_query("?theme=dark&at=/usage").0, "/usage");
+        assert_eq!(from_query("?theme=dark"), ("/".into(), "".into()));
+        assert_eq!(from_query("?at="), ("".into(), "".into()));
     }
 
     #[test]

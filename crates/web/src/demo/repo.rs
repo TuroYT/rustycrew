@@ -346,9 +346,9 @@ pub fn list(folder: &str) -> Vec<DirEntry> {
     entries
 }
 
-pub fn totals(scope: &DiffScope, base: Option<String>) -> DiffTotals {
+pub fn totals(diff: &Diff, scope: &DiffScope, base: Option<String>) -> DiffTotals {
     let base = base.or_else(|| (*scope == DiffScope::Branch).then(|| "main".into()));
-    let (files, additions, deletions) = diff().totals();
+    let (files, additions, deletions) = diff.totals();
     DiffTotals {
         base,
         files,

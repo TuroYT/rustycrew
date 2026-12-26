@@ -86,7 +86,12 @@ fn found(id: &ProjectId) -> ArcRwSignal<Found> {
         let mut all = all.borrow_mut();
         let known = all.entry(id.clone());
         known
-            .or_insert_with(|| ArcRwSignal::new(Found::Unknown))
+            .or_insert_with(|| {
+                ArcRwSignal::new(match crate::router::ONE_PAGE {
+                    true => Found::No,
+                    false => Found::Unknown,
+                })
+            })
             .clone()
     })
 }

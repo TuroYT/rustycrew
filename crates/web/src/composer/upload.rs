@@ -187,6 +187,11 @@ fn launch(draft: &Draft, id: u64) {
             draft.save_soon();
         }
     };
+    if crate::router::ONE_PAGE {
+        return change(draft, id, |entry| {
+            entry.state = FileState::Failed(crate::net::http::alone().message);
+        });
+    }
     match post(&name, &file, on_progress, on_done) {
         Some(xhr) => {
             if let Some(job) = draft.jobs().borrow_mut().get_mut(&id) {

@@ -1,8 +1,17 @@
 //! The few HTTP routes: session, pairing, uploads.
 
+use crate::router::ONE_PAGE;
 use gloo_net::http::{Request, Response};
 use rustycrew_proto::*;
 use serde::de::DeserializeOwned;
+
+/// What the client of the site answers instead of asking the site for an address of the server.
+pub fn alone() -> RpcError {
+    RpcError::new(
+        ErrorCode::Conflict,
+        "This is a demo without a server, so nothing can be sent.",
+    )
+}
 
 /// Where an attachment's bytes are served.
 pub fn attachment_url(id: &AttachmentId) -> String {
@@ -30,6 +39,9 @@ pub async fn session() -> Result<SessionInfo, SessionError> {
 }
 
 pub async fn pair(code: &str) -> Result<PairResponse, RpcError> {
+    if ONE_PAGE {
+        return Err(alone());
+    }
     let request = PairRequest {
         code: code.trim().to_owned(),
         device_name: device_name(),
@@ -39,6 +51,9 @@ pub async fn pair(code: &str) -> Result<PairResponse, RpcError> {
 }
 
 pub async fn logout() -> Result<(), RpcError> {
+    if ONE_PAGE {
+        return Err(alone());
+    }
     let response = Request::post("/api/logout")
         .send()
         .await
@@ -52,6 +67,9 @@ pub async fn logout() -> Result<(), RpcError> {
 
 /// Sends a file and returns what to put in `MessageInput::attachments`.
 pub async fn upload(name: &str, file: &web_sys::Blob) -> Result<Attachment, RpcError> {
+    if ONE_PAGE {
+        return Err(alone());
+    }
     if file.size() > MAX_ATTACHMENT_BYTES as f64 {
         let limit = MAX_ATTACHMENT_BYTES / 1024 / 1024;
         let message = format!("{name} is larger than {limit} MB.");
