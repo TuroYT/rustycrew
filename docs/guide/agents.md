@@ -1,0 +1,98 @@
+---
+title: Agents
+description: Install and sign in to Claude Code, Codex, OpenCode, Gemini CLI or any ACP agent, choose a model, and fix what goes wrong.
+group: Work
+order: 11
+---
+
+# Agents
+
+RustyCrew does not come with an agent and does not sell access to one. It starts the agents
+that are installed on the computer of the server, under your user account, with the sign-in
+and the configuration they already have. What you use is counted by the agent's provider as if
+you had typed in a terminal.
+
+**Settings > Providers** lists them with their state. **Check again** looks for them anew, which
+takes up to 20 seconds and sends nothing to a model.
+
+| Agent | Command RustyCrew starts | How they talk |
+|---|---|---|
+| Claude Code | `claude` | its own JSON protocol |
+| Codex | `codex app-server` | its own JSON-RPC protocol |
+| OpenCode | `opencode acp` | Agent Client Protocol |
+| Gemini CLI | `gemini --acp` | Agent Client Protocol |
+| One you add | the command you give | Agent Client Protocol |
+
+## Claude Code
+
+1. Install it as [its documentation](https://code.claude.com/docs/en/setup) says.
+2. Run `claude auth login` in a terminal on the computer of the server.
+3. Press **Check again**.
+
+On Windows, Claude Code runs its commands in Git Bash, which comes with
+[Git for Windows](https://git-scm.com).
+
+## Codex
+
+1. Install the [Codex CLI](https://developers.openai.com/codex/cli).
+2. Run `codex login` in a terminal on the computer of the server.
+3. Press **Check again**.
+
+Codex has no plan mode and no **Auto-accept edits** in RustyCrew. If your own Codex
+configuration sets other permissions than the ones you chose, the thread says "Codex runs with
+its own permissions".
+
+## OpenCode, Gemini CLI and other ACP agents
+
+Any program that speaks version 1 of the [Agent Client Protocol](https://agentclientprotocol.com)
+over standard input and output can work here. OpenCode and Gemini CLI are listed already. For
+another one, open **Settings > Providers > Add provider** and fill in:
+
+- **Id**: a short name in lowercase letters. It cannot be changed later.
+- **Command**: the program, or its full path.
+- **Arguments**: one per line, for example `--acp`.
+
+What an ACP agent can do depends on the agent. In all of them, messages written during a turn
+wait in the queue, and the mode **Auto** is not available. Sign in with the agent's own
+command; the message of a signed-out agent says which.
+
+## Models and effort
+
+The button next to the send button shows the model. Its menu lists the models each agent
+reports, with a search field and stars for favourites. A model that has reasoning levels shows
+them there too. `Ctrl+Shift+M` opens the menu, `Ctrl+Shift+E` the effort.
+
+A model that exists but is not listed can be added in **Settings > Providers**, under **More
+models**: one id per line, as the agent expects it.
+
+You can change the model in the middle of a thread. If you change to another agent, the new one
+starts with a copy of the conversation, shortened when it is long.
+
+The agent, model and permissions that new threads start with are in **Settings > Threads**, and
+each project can have its own in **Settings > Projects**.
+
+## API keys and options
+
+Each provider has a page with its command, its arguments and its environment variables. A
+variable written there, such as an API key, is given to that agent only. Values are
+write-only: the page shows `••••••` afterwards, to you too. They are stored in the database of
+your data folder, which is readable by your user only but is not encrypted.
+
+## When an agent does not work
+
+`rustycrew doctor` shows the same states in a terminal.
+
+| What you read | What to do |
+|---|---|
+| `claude is not installed or not on PATH. Install it, or give its full path in the agent's settings.` | The server looks for the program on the `PATH` it was started with. If the agent works in your terminal, write the full path (`which claude`) in the field **Command**. |
+| `Claude Code is not signed in. Run claude auth login in a terminal on the machine that runs RustyCrew, then try again.` | Do that as the same user that runs the server. |
+| `Codex is not signed in. Run codex login in a terminal on the machine that runs RustyCrew, then try again.` | The same, for Codex. |
+| `… did not answer within 20 seconds.` | Start the program in a terminal and see what it waits for. |
+| `… did not start within … seconds. Is it an Agent Client Protocol agent?` | The program started but does not speak the protocol. It often needs an argument such as `--acp`. |
+| `… answered with version … of the Agent Client Protocol, and RustyCrew speaks version 1` | Install a version of the agent that speaks version 1. |
+| `The agent … is turned off or not set up. Check it in the settings, or choose another one.` | The thread uses an agent that was removed or turned off. |
+| `Usage limit reached. Retry after ….` | The limit of your subscription. The thread is marked **Limited**, and **Retry** sends the message again. |
+
+After you installed something new, such as a skill or an MCP server, a running agent does not
+know it yet. **Restart the agent**, in the menu of the thread's title, starts it again with the
+same conversation.

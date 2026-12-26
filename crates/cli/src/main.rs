@@ -4,6 +4,8 @@ mod browser;
 mod client;
 mod devices;
 mod doctor;
+#[cfg(all(test, not(windows)))]
+mod guide;
 mod pair;
 mod serve;
 mod service;

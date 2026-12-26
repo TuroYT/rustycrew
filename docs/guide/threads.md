@@ -1,0 +1,164 @@
+---
+title: Threads
+description: Permission modes, approvals, questions, plans, steering, the queue, going back, and keeping the list in order.
+group: Work
+order: 10
+---
+
+# Threads
+
+A thread is one conversation with one agent in one folder. Several can work at the same time.
+
+## Permission modes
+
+The mode says what the agent may do without asking. It is under the message field of a new
+thread, in the model menu of an open one, and `Ctrl+Shift+A` opens it. A change made during a
+turn may only count from the next one.
+
+| Mode | What happens |
+|---|---|
+| **Supervised** | You are asked before commands and file changes. The default. |
+| **Auto-accept edits** | File edits go through, commands ask. With Claude Code, file commands such as `rm` and `mv` inside the folder go through as well. |
+| **Auto** | The agent's own reviewer approves what it finds routine and asks about the rest. |
+| **Full access** | Nothing asks. |
+
+Not every agent has every mode:
+
+| | Claude Code | Codex | ACP agents |
+|---|---|---|---|
+| Supervised | yes | yes | yes |
+| Auto-accept edits | yes | no | yes |
+| Auto | yes | yes | no |
+| Full access | yes | yes | yes |
+
+These modes are the agents' own. RustyCrew passes your choice on and shows what they ask; it
+does not put them in a sandbox. Codex brings one: outside of **Full access** it may write in
+the folder of the thread only. For an ACP agent, RustyCrew answers the permission requests
+that the agent sends, so an agent that does not ask is not held back.
+
+## Approvals
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp">
+  <img src="images/approval-light.webp" alt="A card that asks for approval of the command rm -r migrations/2024, with the buttons Decline and Approve">
+</picture>
+
+The card shows the whole command or the change to a file. **Approve** allows it once. The
+**…** button has more, depending on what the agent offers:
+
+- **Always allow this session** or **Always allow in this project**. The card says what this
+  would cover, in the agent's words.
+- **Accept edits for this thread**, which changes the permission mode.
+- **Cancel**, which stops the turn.
+
+To refuse with a reason, write it in the message field and send it. The agent gets your text
+with the refusal.
+
+Any device with full access can answer. The first answer counts.
+
+## Questions
+
+Some agents ask you to choose. The options are in a card at the end of the conversation: click one,
+press its number (`Alt` and the number while you are in the field), or type an answer of your
+own. With several questions, **Next question** and
+**Previous** go through them, and **Submit answers** sends them all.
+
+## Plans
+
+Turn on **Plan first** in the model menu, press `Alt+P`, or send `/plan`. The agent reads the
+code and proposes a plan without changing anything. On the card you then choose:
+
+- **Start working**, with the permission mode it should work in;
+- **Ask for changes**: write what is wrong with the plan in the message field.
+
+The **…** menu of the plan copies it, downloads it as Markdown or saves it in the workspace.
+
+Codex has no plan mode.
+
+## Write while the agent works
+
+What `Enter` does during a turn depends on **Follow-up behavior** in the
+[settings](settings-and-data.md):
+
+- **Steer**, the default, hands the message to the working agent. It reads it between two
+  steps, after a running command has ended.
+- **Queue** keeps the message above the field until the turn ends, then sends it.
+
+`Alt+Enter` or `Ctrl+Enter` does the other one, for one message. ACP agents cannot be steered,
+so their messages always wait in the queue.
+
+A queued message can be moved, edited, removed or sent now. `Ctrl+Shift+Enter` sends the first
+one at once.
+
+## Stop
+
+The red button stops the turn; so does `Esc` when the message field is empty. The queue is
+then paused, so that nothing starts behind your back: press **Resume** to go on with it. An
+agent that does not stop within 10 seconds is ended, and your next message continues the same
+conversation in a new process.
+
+## Go back
+
+**Edit from here**, next to each of your messages, takes the conversation back to before that
+message. Your text and its files return to the message field. You choose what happens on disk:
+
+- **Revert and keep changes** leaves the files as they are.
+- **Revert files too** puts the folder back as it was before that turn. This also undoes what
+  you changed yourself since then.
+
+The second choice exists only where RustyCrew could take a snapshot, which needs a git
+repository. Files that git ignores are not in the snapshots, and neither are new files over
+50 MB. Files are not restored while another thread works in the same folder.
+
+After going back, the agent starts a new session with the messages that remain.
+
+**Fork from this response**, under an answer, makes a new thread with the conversation up to
+there and leaves the first one alone.
+
+## Type less
+
+In the message field:
+
+| Type | To mention |
+|---|---|
+| `@` | a file or a folder of the project |
+| `$` | a skill of the agent |
+| `/` | a command of the agent or of RustyCrew |
+| `#` | a pull request of the repository |
+
+RustyCrew's own commands:
+
+| Command | What it does |
+|---|---|
+| `/new` | Starts a new thread in this project |
+| `/fork` | Forks from the last response |
+| `/clear` | Starts a fresh session; earlier messages stay visible, but the agent no longer sees them |
+| `/plan` | Plan mode for this message |
+| `/model` | Switches the model, also by name: `/model opus` |
+| `/usage-limits` | Shows what is left of your usage limits |
+
+Files are attached with the paper clip, by dropping them, or by pasting: up to 20 per message,
+20 MB each. A message has at most 120,000 characters. A longer pasted text becomes an attached
+file.
+
+`Ctrl+S` puts an unfinished message aside and takes it back later. Unsent messages also stay in
+this browser for 30 days.
+
+## The list of threads
+
+A thread moves by itself between the parts of the sidebar:
+
+- **Pinned** threads stay on top.
+- **Working** groups those whose agent is busy.
+- **Snoozed** threads come back at the time you chose, or earlier if they need you.
+- **Settled** threads are the ones you are done with. A thread settles after 7 days without
+  activity, when its pull request is merged or closed, or when you press **Settle**. Your next
+  message brings it back.
+
+The labels on a row are **Approval** and **Input** when the thread needs you, **Done** for an
+answer you have not seen, **Limited** when the agent's usage limit is reached, and **Failed**.
+
+Right-click a thread for the rest: rename it, copy its link, archive it, delete it. Archived
+threads are in **Settings > Archive** and can be restored. Deleting is final; for a thread with
+a worktree, **Delete with worktree** removes its folder too, along with changes that were not
+committed. The branch stays.

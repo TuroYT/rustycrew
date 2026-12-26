@@ -10,6 +10,8 @@ mod connection;
 #[cfg(debug_assertions)]
 mod demo;
 pub mod fuzzy;
+#[cfg(test)]
+mod guide;
 pub mod highlight;
 pub mod keys;
 pub mod layout;
