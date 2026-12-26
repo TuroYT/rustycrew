@@ -4,7 +4,8 @@ Status: steps A1, A2 and A3 are built, apart from the release. The app pairs by 
 address and code, on the LAN, on Tailscale and through Connect, takes the best of these routes by itself,
 and shows the whole web client for each machine. It takes what other apps share, can ask for the
 fingerprint, and updates itself. No release workflow signs an APK yet: `android/` builds a debug one.
-Step A4 is being built. Step A5 is designed only.
+With notifications turned on it stays connected and says when a thread needs the user or has ended.
+Step A5 is designed only.
 
 The app carries the web client and a Rust core that holds the keys and the connections. Every
 route uses the session of `crates/peer`, described in [CONNECT.md](CONNECT.md). Code served by
@@ -187,8 +188,14 @@ LAN alone.
   app asks for heartbeats at three quarters of it, and says under the machine "Your proxy closes idle
   connections after 60 s", with the setting to change. It learns this anew when the service restarts.
 - Android shows a permanent notification for the service, "Watching 3 machines", in a silent channel.
-- **Battery, estimated and not measured:** 1 to 3 % a day on Wi-Fi, 2 to 5 % on mobile data. Step A4
-  measures it on a real phone. Above 5 % it does not ship.
+- A page that nobody sees is disconnected after a minute and stays so, whatever it asks for: its own
+  heartbeats, every 20 s, would cost more than the watch.
+- **At rest, measured** on the Android 16 emulator, 30 minutes in deep Doze, two machines reached directly,
+  by `dumpsys batterystats`: 13 wake-ups by Wi-Fi, 67 packets, 3.1 KB, one alarm, 35 ms with a wake lock
+  and 0.8 s of processor for the app and its page. That is about 150 KB and 620 wake-ups by Wi-Fi a day.
+  Behind a proxy that cuts after 60 s, a machine sends 41 signs in that time instead of 8.
+  **The share of the battery is not known:** an emulator has no radio and never sleeps. The estimate stays at 1 to
+  3 % a day on Wi-Fi and 2 to 5 % on mobile data until a real phone has shown it. Above 5 % it does not ship.
 
 | Other way | Verdict |
 |---|---|
@@ -196,11 +203,12 @@ LAN alone.
 | Firebase | Needs Google |
 | Periodic checks | At best every 15 minutes, useless for approvals |
 
-**What is notified:** finished, failed, needs an approval, needs an answer. The rules are
+**What is notified:** finished, stopped by a restart, failed, needs an approval, needs an answer. The rules are
 `News::of` in `crates/proto`, for the machine and the browser alike. There is one notification for each
 thread. Opening the thread on any device removes it, and so does an answer. A switch leaves
 finished turns out. While a machine is on the screen, its notices
-make no sound: the page tells them itself.
+make no sound: the page tells them itself. On a locked phone that hides private content, only "An agent
+needs you" and the like appear. The app lock comes before the thread.
 
 **Approve and decline**
 
@@ -289,7 +297,7 @@ Sizes as in CONNECT.md. New code goes to `crates/mobile` and `android/`.
 | A1 | C2, C3 | Built but for the signed APK: scan or open a link, several machines with a switcher, the whole app on LAN and Tailscale, back, keyboard, safe areas | `web/src/{net/,pairing.rs,layout}`, `web/styles`, `Cargo.toml`, release workflow (none exists yet) | L |
 | A2 | A1, C5 | Built: sign in to Connect, its machines in the list, pairing through it, automatic choice of route | `web/src/phone/{frames,link,mod}.rs` | M |
 | A3 | A1 | Built: sharing, terminal key row, app lock, update check | `web/src/{composer,palette,new_thread,panel/terminal,settings,ui}` | M |
-| A4 | A1, A2 for Connect | Service and notifications with **Open** only, battery measured | `web/src/notify.rs`, `proto/src`, `server/src` (`watch` stream) | L |
+| A4 | A1, A2 for Connect | Built: service and notifications with **Open** only. The battery of a real phone is not measured | `web/src/notify.rs`, `proto/src`, `server/src` (`watch` stream) | L |
 | A5 | A4 | Approve and decline | None planned | S |
 
 A1 starts with a small proof: the core built for Android, one TLS connection, one signature from
@@ -319,9 +327,17 @@ a LAN that falls silent, then back, with the route shown each time; Connect stop
 out. On the host, in `crates/mobile/src/tests/connect.rs`: a message under way when the LAN is lost, 300
 calls during the return to it, an upload that holds the return back, all routes dead, another machine at
 the known address, a machine linked again under a new id.
+Step A4, on Android 16, against real servers with an agent that costs nothing: the permission refused and
+given; each kind of notice, with the app open, behind another one and swiped away; the tap that leads
+to the thread in each case, also through the app lock; a visit on another device, which removes the notice;
+forced deep Doze with and without the exemption; the process killed in Doze; a reboot; an update of the app;
+airplane mode, with what was missed told 4 s after it; a machine that stops and starts; a proxy that cuts
+after 60 s, recognised after three cuts and then held for eight minutes; the switch tapped many times in a row.
+On the host, in `crates/mobile/src/tests/watch.rs`: two phones at once, and one line to Connect that
+carries two machines and ends with the last.
 An emulator that draws without a graphics card shows parts of the page twice. This is its own fault: it
 stops with `--disable-gpu-rasterization` in `/data/local/tmp/webview-command-line`.
 Not verified: an update signed by another key, an update from GitHub itself, a fingerprint or a face
 instead of the PIN, the lock on Android 12 where the whole window is kept out of pictures, a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
-a real Tailscale network, the battery cost, the wake-up by incoming packets in Doze and the binary
-bridge under load.
+a real Tailscale network, the battery cost, the wake-up of a sleeping phone by incoming packets, what phone
+makers do to a service, notifications on Android 17 and on 12 to 15, and the binary bridge under load.
