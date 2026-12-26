@@ -412,6 +412,11 @@
   z-index: var(--z-dialog);
   display: grid;
   place-items: center;
+}
+.route-modal-scrim::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: var(--backdrop);
 }
 .route-modal {

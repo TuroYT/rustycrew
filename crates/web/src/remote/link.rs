@@ -5,7 +5,7 @@ use super::line::{Line, Lost, Socket, Wire, enter};
 use super::vault::{self, Approval};
 use crate::net::http::{self, Purpose};
 use crate::net::link::{Channel, Content, Link, Refusal, Task};
-use crate::net::request::{nothing, part_of};
+use crate::net::request::{self, nothing, part_of};
 use futures_util::future::{Either, poll_fn, select};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use gloo_net::websocket::{Message, futures::WebSocket};
@@ -303,7 +303,8 @@ impl Link for Peer {
         let (peer, line) = (self.clone(), self.line());
         async move {
             let line = line?;
-            let answer = line.request(("POST", "/api/logout"), 0, nothing, |_| {});
+            let head = request::head("POST", "/api/logout")?;
+            let answer = line.request(&head, 0, nothing, |_| {});
             answer.await?.accepted()?;
             let machine = peer.0.remote.machine_untracked();
             if let Some(key) = machine.and_then(|machine| vault::from_hex(&machine.key)) {
@@ -324,7 +325,9 @@ impl Link for Peer {
         async move {
             let size = file.size() as u64;
             let read = async |from, to| part_of(&file, from, to).await;
-            let answer = line?.request(("POST", &path), size, read, sent).await?;
+            let answer = line?
+                .request(&request::upload_head(&path, &file)?, size, read, sent)
+                .await?;
             answer.attachment()
         }
         .boxed_local()
@@ -334,7 +337,8 @@ impl Link for Peer {
         let (line, path) = (self.line(), content.path());
         async move {
             let line = line?;
-            let answer = line.request(("GET", &path), 0, nothing, |_| {});
+            let head = request::head("GET", &path)?;
+            let answer = line.request(&head, 0, nothing, |_| {});
             answer.await?.blob()
         }
         .boxed_local()

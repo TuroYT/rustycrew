@@ -1,6 +1,7 @@
 //! `/peer` over a real port, with a client that speaks the protocol of the app.
 
 use super::*;
+use crate::http::peer::MAX_THROUGH_PROXY;
 use crate::util::{now, sha256_hex};
 use futures_util::FutureExt;
 use p256::ecdsa::{self, SigningKey, signature::Signer};
@@ -241,11 +242,25 @@ async fn dial(
     server: &TestServer,
     origin: Option<&str>,
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, u16> {
+    dial_with(server, origin.map(|origin| ("Origin", origin))).await
+}
+
+/// As a proxy on this machine passes a visitor on.
+async fn dial_for(
+    server: &TestServer,
+    forwarded: &str,
+) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, u16> {
+    dial_with(server, Some(("X-Forwarded-For", forwarded))).await
+}
+
+async fn dial_with(
+    server: &TestServer,
+    header: Option<(&'static str, &str)>,
+) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, u16> {
     let url = format!("ws://{}/peer", server.address);
     let mut request = url.into_client_request().unwrap();
-    if let Some(origin) = origin {
-        let headers = request.headers_mut();
-        headers.insert("Origin", origin.parse().unwrap());
+    if let Some((name, value)) = header {
+        request.headers_mut().insert(name, value.parse().unwrap());
     }
     match connect_async(request).await {
         Ok((socket, _)) => Ok(socket),
@@ -725,6 +740,61 @@ async fn eight_unfinished_handshakes_fill_an_address() {
 }
 
 #[tokio::test]
+async fn visitors_behind_a_proxy_are_counted_apart() {
+    let server = TestServer::start().await;
+    let mut waiting = Vec::new();
+    for _ in 0..MAX_UNFINISHED {
+        // Only the last address is the proxy's word.
+        waiting.push(
+            dial_for(&server, "198.51.100.9, 203.0.113.1")
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(dial_for(&server, "203.0.113.1:4000").await.err(), Some(429));
+    waiting.push(dial_for(&server, "203.0.113.1, 203.0.113.2").await.unwrap());
+    // Without a proxy, the address of the socket counts.
+    waiting.push(dial(&server, None).await.unwrap());
+    let nonsense = dial_for(&server, "unknown").await.unwrap();
+
+    // Invented addresses do not help past the limit of the proxy.
+    for at in MAX_UNFINISHED + 1..MAX_THROUGH_PROXY {
+        let visitor = format!("2001:db8:{at:x}::1");
+        waiting.push(dial_for(&server, &visitor).await.unwrap());
+    }
+    assert_eq!(dial_for(&server, "192.0.2.1").await.err(), Some(429));
+    drop((waiting, nonsense));
+    let start = Instant::now();
+    while dial_for(&server, "192.0.2.1").await.is_err() {
+        assert!(start.elapsed() < SOON);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_changed_access_ends_what_was_let_in_before() {
+    let mut timing = socket::Timing::default();
+    timing.renew = Duration::from_millis(50);
+    let server = TestServer::with(timing, &[]).await;
+    let mut browser = Phone::dial(&server, 1).await;
+    browser.about = "Firefox\nbrowser";
+    let code = server.code(Access::Full).await;
+    let circuit = browser.enter(pairing(&code)).await.unwrap();
+    assert_eq!(granted(&mut browser, circuit).await, Access::Full);
+    // As when the rule changes just before the circuit is registered: nobody cuts it.
+    let store = &server.app.store;
+    store
+        .connect_browsers_set(BrowserRule::Watch)
+        .await
+        .unwrap();
+    server.app.connect.set_rule(BrowserRule::Watch);
+    let done = Some(Event::Closed(CloseCode::Done));
+    assert_eq!(browser.end(circuit).await, done);
+    let circuit = browser.enter(to(&server)).await.unwrap();
+    assert_eq!(granted(&mut browser, circuit).await, Access::ReadOnly);
+}
+
+#[tokio::test]
 async fn a_handshake_that_stops_halfway_is_closed_in_time() {
     let server = with_handshake(Duration::from_millis(300)).await;
     let (mut phone, open) = Phone::paired(&server, 1, Access::Full).await;
@@ -743,8 +813,8 @@ async fn messages_that_never_end_are_limited_for_each_device() {
     let server = TestServer::start().await;
     let (mut first, circuit) = Phone::paired(&server, 1, Access::Full).await;
     let mut phones = Vec::new();
-    // Eight messages without their end stay just under 16 MiB.
-    for _ in 0..8 {
+    // Two messages without their end stay just under 16 MiB.
+    for _ in 0..2 {
         let mut phone = Phone::dial(&server, 1).await;
         let circuit = phone.enter(to(&server)).await.unwrap();
         assert_eq!(phone.send_unfinished(circuit).await, None);
@@ -841,6 +911,113 @@ async fn a_phone_that_lagged_gets_a_new_hello() {
     }
     while phone.frame(circuit).await.1 != ServerFrame::Lagged {}
     while !hello(&phone.frame(circuit).await.1) {}
+}
+
+impl Phone {
+    /// Comes back to be told what needs the user, and nothing else.
+    async fn watching(server: &TestServer, seed: u8) -> (Self, u32) {
+        let mut phone = Self::dial(server, seed).await;
+        phone.about = WATCH;
+        let circuit = phone.enter(to(server)).await.unwrap();
+        (phone, circuit)
+    }
+
+    async fn told(&mut self, circuit: u32) -> WatchFrame {
+        match self.next(circuit).await {
+            Some(Event::Message {
+                lane: Lane::Watch,
+                bytes,
+            }) => serde_json::from_slice(&bytes).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+async fn stored_thread(server: &TestServer) -> Thread {
+    let project = Project {
+        id: "p".into(),
+        name: "Shop".into(),
+        path: "/shop".into(),
+        is_git: false,
+        default_branch: None,
+        missing: false,
+        position: 0,
+        pinned: false,
+        created_at: 0,
+        default_config: None,
+        default_workspace: None,
+        scratch: false,
+        actions: Vec::new(),
+    };
+    server.app.store.project_save(&project).await.unwrap();
+    let workspace = Workspace {
+        kind: WorkspaceKind::Local,
+        path: "/shop".into(),
+        branch: None,
+        base_branch: None,
+        borrowed: false,
+    };
+    let config = Settings::default().default_config;
+    let thread = Thread::new("t".into(), "p".into(), "Été", config, workspace, 0);
+    server.app.store.thread_save(&thread).await.unwrap();
+    thread
+}
+
+#[tokio::test]
+async fn a_phone_that_waits_is_told_what_needs_the_user_and_nothing_else() {
+    let server = TestServer::start().await;
+    drop(Phone::paired(&server, 1, Access::ReadOnly).await);
+    let mut thread = stored_thread(&server).await;
+    let (mut phone, circuit) = Phone::watching(&server, 1).await;
+    let WatchFrame::Now { at, notices } = phone.told(circuit).await else {
+        panic!("another frame first")
+    };
+    assert!((now() - at).abs() < 10_000 && notices.is_empty());
+
+    let tell = async |thread: &Thread| {
+        server.app.store.thread_save(thread).await.unwrap();
+        let thread = thread.clone();
+        server.app.hub.shell(ShellChange::Thread { thread });
+    };
+    thread.status = ThreadStatus::Running;
+    tell(&thread).await;
+    thread.status = ThreadStatus::NeedsApproval;
+    thread.waiting_since = Some(5);
+    tell(&thread).await;
+    let notice = Notice {
+        thread_id: "t".into(),
+        title: thread.title.clone(),
+        news: News::Approval,
+        at: 5,
+    };
+    let told = WatchFrame::Told {
+        notice: notice.clone(),
+    };
+    assert_eq!(phone.told(circuit).await, told);
+
+    // Another connection starts with what is still true.
+    let (mut again, second) = Phone::watching(&server, 1).await;
+    let WatchFrame::Now { notices, .. } = again.told(second).await else {
+        panic!("another frame first")
+    };
+    assert_eq!(notices, [notice]);
+    thread.last_visited_at = Some(6);
+    tell(&thread).await;
+    let seen = WatchFrame::Seen {
+        thread_id: "t".into(),
+    };
+    assert_eq!(phone.told(circuit).await, seen);
+    assert_eq!(again.told(second).await, seen);
+
+    // It has nothing to say itself.
+    again.call(second, 1, Ping {});
+    assert!(matches!(again.end(second).await, Some(Event::Closed(_))));
+    let device = devices(&server).await.remove(0);
+    Auth::revoke(&server.app, &device.id).await.unwrap();
+    assert_eq!(
+        phone.end(circuit).await,
+        Some(Event::Refused(Refusal::NotApproved))
+    );
 }
 
 #[tokio::test]

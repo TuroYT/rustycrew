@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(found.last_active - found.started_at, 6_000);
         let tally = count(&file.path, Tally::default()).unwrap();
         assert_eq!((tally.messages, tally.bytes), (3, file.size));
-        let told = read(&file.path, Path::new("/work/app"), Story::new(&|_| {})).unwrap();
+        let told = read(&file.path, Path::new("/work/app"), Story::new(&|_| {}, 0)).unwrap();
         assert_eq!(told.model.as_deref(), Some("gpt-test"));
         assert_eq!(told.turns.len(), 2);
         assert!(!told.turns[0].interrupted && told.turns[1].interrupted);

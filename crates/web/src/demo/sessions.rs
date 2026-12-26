@@ -67,18 +67,33 @@ const TOLD: &[Told] = &[
     ),
     ("compiler", "Parse nested comments", 52, 28, Some("main")),
     (
+        "clients/northwind/2026/warehouse-inventory-synchronisation-service",
+        "Retry the requests that time out",
+        30,
+        17,
+        Some("feat/retry-the-requests-that-time-out-with-a-longer-delay-each-time"),
+    ),
+    (
         "old-site",
         "Move the blog to a static generator",
         2200,
         90,
         Some("main"),
     ),
+    (
+        "tmp/try-regex",
+        "Test a regular expression for dates",
+        2300,
+        4,
+        None,
+    ),
 ];
 /// Of the first one: a terminal has it open.
 const OPEN: usize = 0;
 /// Went on since it was imported.
 const BEHIND: usize = 2;
-const LOST: &str = "old-site";
+/// Folders that are gone.
+const LOST: [&str; 2] = ["old-site", "tmp/try-regex"];
 
 fn agent_of(at: usize) -> AgentId {
     if at % 4 == 3 { "codex" } else { "claude" }.into()
@@ -101,19 +116,30 @@ impl Demo {
                 last_active,
                 messages: counted.then_some(messages),
                 branch: branch.map(str::to_owned),
-                ran_in: (at == 1).then(|| "/home/ada/code/ledger-worktrees/currencies".into()),
+                ran_in: match folder {
+                    _ if at == 1 => Some("/home/ada/code/ledger-worktrees/currencies".into()),
+                    lost if LOST.contains(&lost) => Some(format!("/home/ada/code/{lost}")),
+                    _ => None,
+                },
                 open_in: (at == OPEN).then_some(SessionHolder::Terminal),
                 behind: at == BEHIND && known.is_none(),
                 thread_id: known.or_else(|| (at == BEHIND).then(|| threads::STREAMING.into())),
                 id,
             };
-            let path = format!("/home/ada/code/{folder}");
+            let missing = LOST.contains(&folder);
+            let (path, name) = match missing {
+                true => (String::new(), "Folders that no longer exist"),
+                false => (
+                    format!("/home/ada/code/{folder}"),
+                    folder.rsplit('/').next().unwrap_or(folder),
+                ),
+            };
             match folders.iter_mut().find(|known| known.path == path) {
                 Some(known) => known.sessions.push(session),
                 None => folders.push(SessionFolder {
-                    name: folder.into(),
+                    name: name.into(),
                     project_id: self.project_at(&path),
-                    missing: folder == LOST,
+                    missing,
                     path,
                     sessions: vec![session],
                 }),
@@ -149,7 +175,8 @@ impl Demo {
         };
         let then = now() - (hours * HOUR).min(400 * DAY);
         let mut thread = threads::thread(then, &format!("past-{at}"), project.as_str(), title);
-        thread.settled_at = Some(then);
+        // As the server does: what is recent stays among the active threads.
+        thread.settled_at = (hours > 72).then_some(then);
         thread.config.agent = call.agent;
         let mut turn = views::turn(&format!("past-turn-{at}"), &thread.id, 1, then);
         views::finish(&mut turn, then + HOUR / 20);

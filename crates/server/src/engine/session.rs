@@ -135,7 +135,9 @@ impl Actor {
             return self.fail_turn(error).await;
         };
         let native = self.app.catalog.native(&config);
+        let shared = !fresh && self.live.is_some() && self.is_open_elsewhere(&start.launch).await?;
         let reusable = !fresh
+            && !shared
             && self.live.as_mut().is_some_and(|live| {
                 live.config.agent == config.agent
                     && live.starts_like(&start)
@@ -187,6 +189,17 @@ impl Actor {
             Done::Launched(live.map(Box::new).map_err(|error| error.to_string()))
         });
         Ok(())
+    }
+
+    /// Whether another program went on with the conversation of the running agent. That one does
+    /// not know what is said there, and both write to the same file.
+    async fn is_open_elsewhere(&self, launch: &Launch) -> Reply<bool> {
+        let own = self.app.store.session(&self.id).await.map_err(internal)?;
+        let Some((own, source)) = own.zip(Source::of(launch)) else {
+            return Ok(false);
+        };
+        let open = tokio::task::spawn_blocking(move || source.open().contains_key(&own.native_id));
+        open.await.map_err(internal)
     }
 
     /// `None` when the agent cannot run with the current settings.

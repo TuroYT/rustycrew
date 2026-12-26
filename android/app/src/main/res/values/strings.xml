@@ -29,13 +29,52 @@
     <string name="local_network_reason">%1$s is on your own network. Android asks whether RustyCrew may reach devices there. Without it, this address looks as if nothing answered.</string>
     <string name="continue_action">Continue</string>
 
-    <string name="answers">Answers at %1$s</string>
+    <string name="looking">Looking for it…</string>
+    <string name="route_local">On your network</string>
+    <string name="route_tailscale">On Tailscale</string>
+    <string name="route_direct">Direct</string>
+    <string name="route_connect">Through Connect</string>
     <string name="silent">Does not answer</string>
+    <string name="offline">Offline, last seen %1$s</string>
+    <string name="offline_now">Offline, last seen a moment ago</string>
+    <string name="never_online">Not online yet</string>
     <string name="forget">Forget</string>
     <string name="forget_question">Forget %1$s?</string>
     <string name="forget_warning">This phone loses its access and the key for it. To use the machine again, pair with a new code.</string>
     <string name="still_listed">The machine did not answer</string>
     <string name="still_listed_detail">The key is gone from this phone, but %1$s still lists it. Remove it there in Settings, Sharing &amp; access.</string>
+
+    <string name="connect">Connect</string>
+    <string name="connect_about">With a Connect server of your own, this phone reaches your machines from anywhere. The server passes the messages on and cannot read them.</string>
+    <string name="connect_sign_in">Sign in to a server</string>
+    <string name="connect_ended">Your session at %1$s has ended. Your machines keep their approvals.</string>
+    <string name="connect_others">These machines have not approved this phone yet:</string>
+    <string name="connect_empty">No machine is linked to this account. On the computer, run rustycrew connect link %1$s.</string>
+    <string name="connect_pair">Pair with %1$s?</string>
+    <string name="connect_code">Run %1$s on that computer and type the code it shows. This phone gets the access that the code carries: normally full control of the agents there, and through them of the computer.</string>
+    <string name="not_paired">Online, not paired with this phone</string>
+    <string name="signed_in_as">Signed in as %1$s at %2$s</string>
+    <string name="account">Account</string>
+    <string name="account_detail">Devices, password and members are on the pages of the server.</string>
+    <string name="open_server">Open the server</string>
+    <string name="server">Address of the server</string>
+    <string name="server_hint" translatable="false">https://connect.example.com</string>
+    <string name="missing_server">Type the address of the server.</string>
+    <string name="account_name">Name</string>
+    <string name="account_name_hint">The name of your account</string>
+    <string name="missing_name">Type the name of your account.</string>
+    <string name="password">Password</string>
+    <string name="missing_password">Type the password.</string>
+    <string name="sign_in">Sign in</string>
+    <string name="signing_in">Signing in…</string>
+    <string name="sign_in_again">Sign in again</string>
+    <string name="forgotten">Forgot the password?</string>
+    <string name="forgotten_detail">Ask the owner of the server for a link to choose a new one.\n\nIf you are the owner, run rustycrew-connect reset-owner on the server. It gives you a code for the page /reset there.</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sign_out_question">Sign out of %1$s?</string>
+    <string name="sign_out_detail">Your machines keep their approvals. Until you sign in again, this phone reaches only those that are on its own network or on Tailscale.</string>
+    <string name="server_not_told">The server did not answer</string>
+    <string name="server_not_told_detail">This phone is signed out, but the server still lists its session. End it there on the page of your account.</string>
 
     <string name="scan">Scan a code</string>
     <string name="scan_hint">Point the camera at the code that rustycrew pair shows.</string>
@@ -84,4 +123,27 @@
     <string name="update_failed">The update was not downloaded: %1$s</string>
     <string name="wrong_hash">the file is not the one that was released</string>
     <string name="install_failed">Android did not install the update: %1$s</string>
+
+    <string name="channel_needs">An agent needs you</string>
+    <string name="channel_ended">Finished and failed</string>
+    <string name="channel_watching">Connection to your machines</string>
+    <string name="notice_needs">An agent needs you</string>
+    <string name="notice_failed">An agent failed</string>
+    <string name="notice_finished">An agent finished</string>
+    <string name="notice_stopped">An agent stopped</string>
+    <plurals name="watching">
+        <item quantity="one">Watching %1$d machine</item>
+        <item quantity="other">Watching %1$d machines</item>
+    </plurals>
+    <plurals name="watching_some">
+        <item quantity="one">Watching %1$d of %2$d machine</item>
+        <item quantity="other">Watching %1$d of %2$d machines</item>
+    </plurals>
+    <string name="watching_none">No machine to watch</string>
+    <string name="not_reached">Not reached: %1$s</string>
+    <string name="notices_blocked">Notifications are blocked</string>
+    <string name="notices_blocked_detail">Android does not let RustyCrew show notifications. Allow them in its settings, then turn this on again.</string>
+    <string name="open_settings">Open settings</string>
+    <string name="battery">Keep RustyCrew connected</string>
+    <string name="battery_detail">Many phones stop apps that stay in the background, to save battery. You would then hear late that an agent needs you, or only when you open the app. An exemption from battery optimization prevents that on most of them.\n\nAndroid asks now whether RustyCrew may always run in the background.</string>
 </resources>

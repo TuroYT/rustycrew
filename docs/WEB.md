@@ -48,7 +48,7 @@ RUSTYCREW_BROWSER_TESTS=1 cargo test -p rustycrew --test e2e browser -- --test-t
 | `ui/` | Buttons, fields, menus, pickers, dialogs, toasts, tooltips, icons |
 | `panel/` | The right panel: tabs, `diff/`, `files/` (tree, editor, file picker, project search), `terminal/`. `git/` holds the git actions of the details card, their dialogs and the pull request tab |
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
-| `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows` |
+| `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows`. `offer` is the line of the sidebar about the past sessions of projects nobody was asked about yet: the answer is `Prefs::sessions_offered` |
 | `welcome/` | The first visit: agents to set up, projects and recent sessions to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
 | `sidebar/` | `list` and `row` (cards and shelves), `folder` (folder mode), `filter`, `search`, `drafts`, `snooze`, `drag`, `undo`, `state` |
 | `thread_actions.rs` | What can be done to threads: changes that show at once, menus, commands |
@@ -352,6 +352,8 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
   changes place goes through `ui/motion.rs`: `Places` notes where things are, the page
   changes, `after_layout` plays the way there. `Slide` is for what comes from an edge,
   `leave` for what fades once it is gone. From Rust, ask `motion::moves()` first.
+  What scrolls by the place of a row measures it with `motion::at_rest`, which leaves out the way
+  it still has to go.
 - Widths that matter are 980, 767 and 639px.
 - What touches an edge of the screen adds `--safe-top`, `-right`, `-bottom` or `-left`: the notch, the
   bars and the buttons of a phone.

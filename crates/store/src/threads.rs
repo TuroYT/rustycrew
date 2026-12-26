@@ -58,6 +58,7 @@ struct Extra {
     turn_started_at: Option<Millis>,
     last_turn_ended_at: Option<Millis>,
     last_turn_outcome: Option<TurnOutcome>,
+    waiting_since: Option<Millis>,
 }
 
 impl Extra {
@@ -78,6 +79,7 @@ impl Extra {
             turn_started_at: thread.turn_started_at,
             last_turn_ended_at: thread.last_turn_ended_at,
             last_turn_outcome: thread.last_turn_outcome,
+            waiting_since: thread.waiting_since,
         }
     }
 }
@@ -149,6 +151,7 @@ impl ThreadRow {
             turn_started_at: extra.turn_started_at,
             last_turn_ended_at: extra.last_turn_ended_at,
             last_turn_outcome: extra.last_turn_outcome,
+            waiting_since: extra.waiting_since,
             queue_paused: self.queue_paused,
             pull_request: data.pull_request,
             context: data.context,
@@ -251,8 +254,14 @@ pub(crate) fn session_set(
     session: Option<&NativeSession>,
 ) -> Result<()> {
     match session {
-        Some(session) => conn
-            .prepare_cached(
+        Some(session) => {
+            // One that was imported did not begin here.
+            conn.prepare_cached(
+                "INSERT OR IGNORE INTO own_sessions (native_id) SELECT ?1
+                 WHERE NOT EXISTS (SELECT 1 FROM imports WHERE native_id = ?1)",
+            )?
+            .execute([&session.native_id])?;
+            conn.prepare_cached(
                 "INSERT INTO sessions (thread_id, agent, native_id) VALUES (?1, ?2, ?3)
                  ON CONFLICT (thread_id) DO UPDATE SET
                     agent = excluded.agent, native_id = excluded.native_id",
@@ -261,7 +270,8 @@ pub(crate) fn session_set(
                 id.as_str(),
                 session.agent.as_str(),
                 session.native_id
-            ])?,
+            ])?
+        }
         None => conn
             .prepare_cached("DELETE FROM sessions WHERE thread_id = ?1")?
             .execute([id.as_str()])?,

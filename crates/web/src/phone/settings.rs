@@ -1,5 +1,6 @@
 //! The settings of the app itself: they live in the phone, and the shell applies them.
 
+use super::notices::{NoticeRows, Watching};
 use super::{Phone, ToShell, get};
 use crate::app::App;
 use crate::router::{Route, Section};
@@ -22,6 +23,9 @@ pub struct AppState {
     pub step: Step,
     /// How the last check or update ended, in words to show.
     pub note: String,
+    /// The notifications of the phone.
+    #[serde(default)]
+    pub watch: Watching,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -51,11 +55,11 @@ impl AppState {
 
 /// A switch that the shell keeps.
 #[derive(Clone, Copy)]
-struct Kept {
-    phone: Phone,
-    initial: bool,
-    field: fn(&mut AppState) -> &mut bool,
-    message: fn(bool) -> ToShell<'static>,
+pub(super) struct Kept {
+    pub phone: Phone,
+    pub initial: bool,
+    pub field: fn(&mut AppState) -> &mut bool,
+    pub message: fn(bool) -> ToShell<'static>,
 }
 
 impl Binding<bool> for Kept {
@@ -108,6 +112,7 @@ pub fn AppRows(phone: Phone) -> impl IntoView {
     let busy = Signal::derive(move || state().step != Step::Idle);
     view! {
         <Block title="This phone">
+            <NoticeRows phone/>
             <SwitchRow entry=&index::APP_LOCK binding=lock/>
             <SwitchRow entry=&index::APP_CHECKS binding=checks/>
             <Row

@@ -105,6 +105,26 @@ pub struct KnownMachine {
     pub name: String,
 }
 
+/// How signing a browser in went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opened {
+    Session {
+        /// The session that this one took the place of.
+        replaced: Option<i64>,
+    },
+    /// The account got another password, or was disabled, after the password was checked.
+    Stale,
+}
+
+/// What a token of a machine stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Seen {
+    Machine(KnownMachine),
+    /// Its account is disabled. The machine is still in the list.
+    Disabled,
+    Unknown,
+}
+
 /// How adding a machine went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Added {
@@ -175,7 +195,7 @@ impl Store {
     }
 
     /// Uses the code of `reset-owner`: a new password, every session ended, every browser
-    /// forgotten, and the account enabled. `None` when the code is not valid any more.
+    /// forgotten. `None` when the code is not valid any more.
     pub async fn reset_owner(
         &self,
         code_hash: String,
@@ -189,9 +209,10 @@ impl Store {
                 }
                 clear(tx, RESET_CODE)?;
                 clear(tx, RESET_EXPIRES)?;
-                let owner: Account =
+                let mut owner: Account =
                     tx.query_row(&account_where("role = 'owner'"), [], account_row)?;
                 set_password(tx, &owner.id, &password_hash)?;
+                owner.password_hash = password_hash;
                 tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&owner.id])?;
                 Ok(Some(owner))
             })
@@ -225,16 +246,22 @@ impl Store {
             .await
     }
 
-    /// Signs a browser in, and forgets sessions and browsers that nobody used for long. Returns
-    /// the session that this one replaces.
+    /// Signs a browser in, and forgets sessions and browsers that nobody used for long.
+    ///
+    /// `account` is as it was when its password was checked. That check takes a while, and a
+    /// reset in the meantime must not leave a session made with the old password.
     pub async fn add_session(
         &self,
-        account: String,
+        account: Account,
         session: NewSession,
         now: Millis,
-    ) -> anyhow::Result<Option<i64>> {
+    ) -> anyhow::Result<Opened> {
         self.db
             .run(move |tx| {
+                if !is_current(tx, &account)? {
+                    return Ok(Opened::Stale);
+                }
+                let account = account.id;
                 tx.execute(
                     "DELETE FROM sessions WHERE last_seen_at <= ?1",
                     [now - SESSION_IDLE],
@@ -258,7 +285,7 @@ impl Store {
                     params![session.token_hash, account, session.name, now],
                 )?;
                 know_browser(tx, &session.browser_hash, &account, now)?;
-                Ok(replaced)
+                Ok(Opened::Session { replaced })
             })
             .await
     }
@@ -338,25 +365,35 @@ impl Store {
     }
 
     /// Changes the password, ends every session but one, and forgets every browser but one.
+    /// Returns false, and changes nothing, when `visit` is not true any more: its session ended,
+    /// or the password that was checked is not the one of the account now.
     pub async fn change_password(
         &self,
         visit: Visit,
         password_hash: String,
         browser_hash: Option<String>,
         now: Millis,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         self.db
             .run(move |tx| {
                 let account = &visit.account.id;
+                let is_open: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND account_id = ?2)",
+                    params![visit.session, account],
+                    |row| row.get(0),
+                )?;
+                if !is_open || !is_current(tx, &visit.account)? {
+                    return Ok(false);
+                }
                 set_password(tx, account, &password_hash)?;
                 tx.execute(
                     "DELETE FROM sessions WHERE account_id = ?1 AND id != ?2",
                     params![account, visit.session],
                 )?;
-                match browser_hash {
-                    Some(browser) => know_browser(tx, &browser, account, now),
-                    None => Ok(()),
+                if let Some(browser) = browser_hash {
+                    know_browser(tx, &browser, account, now)?;
                 }
+                Ok(true)
             })
             .await
     }
@@ -526,11 +563,12 @@ impl Store {
                         let known = tx
                             .query_row(&account_where("id = ?1"), [member], account_row)
                             .optional()?;
-                        let Some(account) = known.filter(|account| !account.disabled) else {
+                        let Some(mut account) = known.filter(|account| !account.disabled) else {
                             tx.execute("DELETE FROM invitations WHERE id = ?1", [link])?;
                             return Ok(Entered::Wrong);
                         };
                         set_password(tx, &account.id, &password_hash)?;
+                        account.password_hash = password_hash;
                         tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&account.id])?;
                         account
                     }
@@ -541,9 +579,9 @@ impl Store {
             .await
     }
 
-    /// Disables a member, or enables one again. Disabling ends the sessions of the member and
-    /// cancels the link that gave a new password. Returns whether there is such a member:
-    /// the owner cannot be disabled.
+    /// Disables a member, or enables one again. Either way no session is left, so an enabled
+    /// member signs in again. Disabling also cancels the link that gave a new password. Returns
+    /// whether there is such a member: the owner cannot be disabled.
     pub async fn set_disabled(
         &self,
         member: String,
@@ -552,13 +590,19 @@ impl Store {
     ) -> anyhow::Result<bool> {
         self.db
             .run(move |tx| {
+                // Enabling a member who is not disabled signs nobody out.
+                tx.execute(
+                    "DELETE FROM sessions WHERE account_id =
+                     (SELECT id FROM accounts WHERE id = ?1 AND role = 'member'
+                      AND (?2 OR disabled_at IS NOT NULL))",
+                    params![member, disabled],
+                )?;
                 let changed = tx.execute(
                     "UPDATE accounts SET disabled_at = CASE WHEN ?2 THEN COALESCE(disabled_at, ?3) END
                      WHERE id = ?1 AND role = 'member'",
                     params![member, disabled, now],
                 )?;
                 if disabled && changed > 0 {
-                    tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&member])?;
                     tx.execute("DELETE FROM invitations WHERE account_id = ?1", [&member])?;
                 }
                 Ok(changed > 0)
@@ -671,29 +715,39 @@ impl Store {
             .await
     }
 
-    /// The machine that holds a token, seen now. `None` also when its account is disabled.
-    pub async fn machine_seen(
-        &self,
-        token_hash: String,
-        now: Millis,
-    ) -> anyhow::Result<Option<KnownMachine>> {
+    /// The machine that holds a token, seen now.
+    pub async fn machine_seen(&self, token_hash: String, now: Millis) -> anyhow::Result<Seen> {
         self.db
             .run(move |tx| {
-                tx.query_row(
-                    "UPDATE machines SET last_seen_at = ?2
-                     WHERE token_hash = ?1 AND (SELECT disabled_at FROM accounts
-                                                WHERE id = machines.account_id) IS NULL
-                     RETURNING id, account_id, name",
-                    params![token_hash, now],
-                    |row| {
-                        Ok(KnownMachine {
-                            id: row.get(0)?,
-                            account: row.get(1)?,
-                            name: row.get(2)?,
-                        })
-                    },
-                )
-                .optional()
+                let machine = tx
+                    .query_row(
+                        "UPDATE machines SET last_seen_at = ?2
+                         WHERE token_hash = ?1 AND (SELECT disabled_at FROM accounts
+                                                    WHERE id = machines.account_id) IS NULL
+                         RETURNING id, account_id, name",
+                        params![token_hash, now],
+                        |row| {
+                            Ok(KnownMachine {
+                                id: row.get(0)?,
+                                account: row.get(1)?,
+                                name: row.get(2)?,
+                            })
+                        },
+                    )
+                    .optional()?;
+                if let Some(machine) = machine {
+                    return Ok(Seen::Machine(machine));
+                }
+                let is_listed = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM machines WHERE token_hash = ?1)",
+                    [token_hash],
+                    |row| row.get(0),
+                )?;
+                Ok(if is_listed {
+                    Seen::Disabled
+                } else {
+                    Seen::Unknown
+                })
             })
             .await
     }
@@ -796,6 +850,16 @@ fn insert_account(
         params![account.id, name, password_hash, role_name(role), now],
     )?;
     Ok(account)
+}
+
+/// Whether an account still has this password, and may sign in.
+fn is_current(tx: &Transaction<'_>, account: &Account) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM accounts
+                        WHERE id = ?1 AND password_hash = ?2 AND disabled_at IS NULL)",
+        [&account.id, &account.password_hash],
+        |row| row.get(0),
+    )
 }
 
 /// A new password makes every browser a stranger: one of them may have been the reason.
@@ -1003,7 +1067,7 @@ mod tests {
         let (_dir, store) = store();
         let ada = owner(&store).await;
         let bob = store.add_member("bob", "old").await;
-        let add = store.add_session(bob.id.clone(), session("t", "b"), 0);
+        let add = store.add_session(bob.clone(), session("t", "b"), 0);
         add.await.unwrap();
         store
             .invite(ada.id, Some(bob.id.clone()), "h".into(), 0)
@@ -1015,6 +1079,7 @@ mod tests {
         };
         assert_eq!(account.id, bob.id);
         assert!(store.visit("t".into(), 2).await.unwrap().is_none());
+        assert_eq!(account.password_hash, "new");
         let known = store.account_by_name("bob".into()).await.unwrap().unwrap();
         assert_eq!(known.password_hash, "new");
         assert!(
@@ -1088,7 +1153,7 @@ mod tests {
         let (_dir, store) = store();
         let ada = store.add_member("ada", "hash").await;
         store
-            .add_session(ada.id.clone(), session("t", "b"), 0)
+            .add_session(ada.clone(), session("t", "b"), 0)
             .await
             .unwrap();
         let visit = async |now| store.visit("t".into(), now).await.unwrap();
@@ -1108,7 +1173,7 @@ mod tests {
     async fn a_disabled_account_has_no_session() {
         let (_dir, store) = store();
         let ada = store.add_member("ada", "hash").await;
-        let add = store.add_session(ada.id.clone(), session("t", "b"), 0);
+        let add = store.add_session(ada.clone(), session("t", "b"), 0);
         add.await.unwrap();
         store.set_disabled(ada.id.clone(), true, 1).await.unwrap();
         assert!(store.visit("t".into(), 1).await.unwrap().is_none());
@@ -1123,16 +1188,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sign_in_that_began_before_a_change_gives_no_session() {
+        let (_dir, store) = store();
+        let ada = owner(&store).await;
+        let bob = store.add_member("bob", "old").await;
+        let sign_in = async |account: &Account, token: &str| {
+            let new = session(token, &format!("b{token}"));
+            store.add_session(account.clone(), new, 1).await.unwrap()
+        };
+        let opened = Opened::Session { replaced: None };
+        assert_eq!(sign_in(&bob, "1").await, opened);
+
+        // Disabled, and enabled again.
+        let disable = async |disabled| {
+            let done = store.set_disabled(bob.id.clone(), disabled, 1).await;
+            assert!(done.unwrap());
+        };
+        disable(true).await;
+        assert_eq!(sign_in(&bob, "2").await, Opened::Stale);
+        disable(false).await;
+        for token in ["1", "2"] {
+            assert!(store.visit(token.into(), 1).await.unwrap().is_none());
+        }
+        assert_eq!(sign_in(&bob, "3").await, opened);
+        disable(false).await;
+        assert!(store.visit("3".into(), 1).await.unwrap().is_some());
+
+        // A new password through a link, whose own session works.
+        let member = Some(bob.id.clone());
+        let invite = store.invite(ada.id.clone(), member, "h".into(), 1);
+        invite.await.unwrap();
+        let join = store.join("h".into(), String::new(), "new".into(), 1);
+        let Entered::Done(fresh) = join.await.unwrap() else {
+            panic!("the link did not work");
+        };
+        assert_eq!(sign_in(&bob, "4").await, Opened::Stale);
+        assert!(
+            store
+                .browser_account("b4".into(), 1)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(sign_in(&fresh, "5").await, opened);
+    }
+
+    #[tokio::test]
     async fn a_new_password_signs_the_others_out() {
         let (_dir, store) = store();
         let ada = store.add_member("ada", "hash").await;
         for (token, browser) in [("t1", "b1"), ("t2", "b2")] {
-            let add = store.add_session(ada.id.clone(), session(token, browser), 0);
+            let add = store.add_session(ada.clone(), session(token, browser), 0);
             add.await.unwrap();
         }
         let visit = store.visit("t1".into(), 1).await.unwrap().unwrap();
-        let change = store.change_password(visit, "new".into(), Some("b1".into()), 1);
-        change.await.unwrap();
+        let stolen = store.visit("t2".into(), 1).await.unwrap().unwrap();
+        let change = |visit: &Visit, new: &str| {
+            store.change_password(visit.clone(), new.into(), Some("b1".into()), 1)
+        };
+        assert!(change(&visit, "new").await.unwrap());
+        // Both were under way with the old password.
+        assert!(!change(&stolen, "theirs").await.unwrap());
+        assert!(!change(&visit, "again").await.unwrap());
+        let known = store.account_by_name("ada".into()).await.unwrap().unwrap();
+        assert_eq!(known.password_hash, "new");
         assert!(store.visit("t1".into(), 1).await.unwrap().is_some());
         assert!(store.visit("t2".into(), 1).await.unwrap().is_none());
         assert!(

@@ -64,3 +64,31 @@ async fn native_conversations_of_all_threads() {
     saved.await.unwrap();
     assert_eq!(fx.store.sessions().await.unwrap(), [(thread, session)]);
 }
+
+#[tokio::test]
+async fn what_began_here_stays_known_and_an_import_did_not() {
+    let fx = with_thread().await;
+    let store = &fx.store;
+    let thread = "t".into();
+    let session = |id: &str| {
+        Some(NativeSession {
+            agent: "claude".into(),
+            native_id: id.into(),
+        })
+    };
+    for next in [session("own"), session("next"), session("own"), None] {
+        store.session_set(&thread, next).await.unwrap();
+    }
+    let import = Import {
+        thread_id: "t".into(),
+        agent: "claude".into(),
+        native_id: "past".into(),
+        last_turn: 1,
+        seen_at: 1,
+    };
+    store.import_save(&import).await.unwrap();
+    store.session_set(&thread, session("past")).await.unwrap();
+    store.thread_delete(&thread).await.unwrap();
+    let known = store.own_sessions().await.unwrap();
+    assert_eq!(known, ["own", "next"].map(String::from).into());
+}

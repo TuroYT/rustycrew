@@ -1,6 +1,7 @@
 //! Addresses of machines and the links that carry a pairing code.
 
 use crate::error::CoreError;
+use rustycrew_connect_api::address as connect_address;
 use std::{
     fmt,
     net::{IpAddr, Ipv6Addr},
@@ -64,8 +65,16 @@ impl Address {
         }
     }
 
+    pub fn is_tailscale(&self) -> bool {
+        match &self.host {
+            Host::Domain(name) => name.ends_with(".ts.net"),
+            Host::Ipv4(ip) => ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64,
+            Host::Ipv6(ip) => ip.segments()[..3] == TAILSCALE,
+        }
+    }
+
     /// Tailscale's addresses are left out: Android does not count a VPN as the local network.
-    fn is_local(&self) -> bool {
+    pub fn is_local(&self) -> bool {
         match &self.host {
             Host::Domain(name) => !name.contains('.') || name.ends_with(".local"),
             Host::Ipv4(ip) => ip.is_private() || ip.is_link_local(),
@@ -74,8 +83,10 @@ impl Address {
     }
 }
 
+/// How the IPv6 addresses of every Tailscale network start.
+const TAILSCALE: [u16; 3] = [0xfd7a, 0x115c, 0xa1e0];
+
 fn is_local_v6(ip: Ipv6Addr) -> bool {
-    const TAILSCALE: [u16; 3] = [0xfd7a, 0x115c, 0xa1e0];
     if let Some(ip) = ip.to_ipv4_mapped() {
         return ip.is_private() || ip.is_link_local();
     }
@@ -99,9 +110,12 @@ pub fn is_local_network(address: &str) -> bool {
 /// What a QR code or a link of `rustycrew pair` says.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PairingLink {
+    /// Of the machine, or of the Connect server that has it.
     pub address: String,
     /// Never sent: the phone proves that it knows it.
     pub code: String,
+    /// By which the Connect server knows the machine. `None` for the machine's own address.
+    pub machine: Option<String>,
 }
 
 impl fmt::Debug for PairingLink {
@@ -111,7 +125,8 @@ impl fmt::Debug for PairingLink {
 }
 
 /// Reads `http://host:port/#pair=CODE`, as printed by `rustycrew pair`, or
-/// `rustycrew://pair#address=…&code=…`, as the button "Open in the app" sends it.
+/// `rustycrew://pair#address=…&code=…`, as the button "Open in the app" sends it. An address of
+/// the form `https://connect.example.com/m/ID` is a machine of a Connect server.
 #[uniffi::export]
 pub fn read_pairing_link(text: &str) -> Result<PairingLink, CoreError> {
     let url = Url::parse(text.trim()).map_err(|_| CoreError::NotALink)?;
@@ -131,10 +146,31 @@ pub fn read_pairing_link(text: &str) -> Result<PairingLink, CoreError> {
         origin.set_fragment(None);
         (origin.to_string(), code)
     };
+    if let Some((origin, machine)) = relayed(&address) {
+        return Ok(PairingLink {
+            address: origin,
+            code,
+            machine: Some(machine),
+        });
+    }
     Ok(PairingLink {
         address: Address::parse(&address)?.to_string(),
         code,
+        machine: None,
     })
+}
+
+/// The server and the machine of `https://connect.example.com/m/ID/`.
+fn relayed(address: &str) -> Option<(String, String)> {
+    let mut url = Url::parse(address).ok()?;
+    let machine = url.path().strip_prefix("/m/")?.trim_end_matches('/');
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    if machine.is_empty() || !machine.bytes().all(plain) {
+        return None;
+    }
+    let machine = machine.to_owned();
+    url.set_path("");
+    Some((connect_address::origin(url.as_str()).ok()?, machine))
 }
 
 /// The addresses that a machine gives for itself, without those that lead nowhere from a phone.
@@ -238,6 +274,7 @@ mod tests {
         let expected = PairingLink {
             address: "http://192.168.1.4:4577".into(),
             code: "7K2M-9QXD-0HTR".into(),
+            machine: None,
         };
         for text in [
             "http://192.168.1.4:4577/#pair=7K2M-9QXD-0HTR",
@@ -247,6 +284,51 @@ mod tests {
             assert_eq!(read_pairing_link(text).unwrap(), expected, "{text}");
         }
         assert!(!format!("{expected:?}").contains("7K2M"));
+    }
+
+    #[test]
+    fn links_to_a_machine_of_connect_name_both() {
+        for text in [
+            "https://c.example.com/m/mac_0a-9/#pair=7K2M-9QXD-0HTR",
+            "https://C.example.com:443/m/mac_0a-9#pair=7K2M-9QXD-0HTR",
+            "rustycrew://pair#address=https%3A%2F%2Fc.example.com%2Fm%2Fmac_0a-9&code=7K2M-9QXD-0HTR",
+        ] {
+            let link = read_pairing_link(text).unwrap();
+            assert_eq!(link.address, "https://c.example.com", "{text}");
+            assert_eq!(link.machine.as_deref(), Some("mac_0a-9"), "{text}");
+        }
+        for text in [
+            "https://c.example.com/m/#pair=7K2M-9QXD-0HTR",
+            "https://c.example.com/m/a/b#pair=7K2M-9QXD-0HTR",
+            "https://c.example.com/m/a%2Fb#pair=7K2M-9QXD-0HTR",
+            // Connect asks for HTTPS, apart from the computer itself.
+            "http://c.example.com/m/a#pair=7K2M-9QXD-0HTR",
+        ] {
+            let read = read_pairing_link(text);
+            assert!(matches!(read, Err(CoreError::BadAddress(_))), "{text}");
+        }
+    }
+
+    #[test]
+    fn addresses_of_tailscale_are_known() {
+        let is = |text: &str| Address::parse(text).unwrap().is_tailscale();
+        for ours in [
+            "100.64.0.0",
+            "100.127.255.255",
+            "[fd7a:115c:a1e0::1]",
+            "desk.example.ts.net",
+        ] {
+            assert!(is(ours), "{ours}");
+        }
+        for other in [
+            "100.63.255.255",
+            "100.128.0.0",
+            "101.64.0.1",
+            "[fd00::1]",
+            "ts.net.example.com",
+        ] {
+            assert!(!is(other), "{other}");
+        }
     }
 
     #[test]

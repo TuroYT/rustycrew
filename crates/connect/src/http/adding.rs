@@ -19,9 +19,10 @@ use axum::{
     response::Response,
 };
 use rustycrew_connect_api::link::{
-    FromMachine, LinkAsk, LinkOffer, MAX_LINK_MESSAGE, MAX_MACHINE_NAME, ToMachine, plain,
+    FromMachine, LinkAsk, LinkOffer, MAX_LINK_MESSAGE, MAX_MACHINE_NAME, ToMachine, from_hex,
+    key_check_context, plain, to_hex,
 };
-use rustycrew_peer::{HANDSHAKE_TIME, PING_EVERY, SILENCE};
+use rustycrew_peer::{HANDSHAKE_TIME, KeyCheck, MachineKey, PING_EVERY, SILENCE};
 use rustycrew_proto::ErrorCode;
 use std::time::Duration;
 use tokio::time::{Instant, sleep, timeout_at};
@@ -96,17 +97,20 @@ async fn add(
     token: String,
     line: &mut Line,
 ) -> Result<(), String> {
-    let first = line.hear(Instant::now() + HANDSHAKE_TIME).await?;
+    let soon = Instant::now() + HANDSHAKE_TIME;
+    let first = line.hear(soon).await?;
     let (machine, key) = introduction(first).ok_or("The machine did not say who it is.")?;
-    let added = app
-        .links
-        .add(machine.clone(), visitor.0, visitor.household(), now());
+    prove(&app.config.origin, &key, line, soon).await?;
+    let added = app.links.add(machine.clone(), visitor.0, now());
     let (code, request, mut asked) =
         added.ok_or("Too many machines wait to be added. Try again in some minutes.")?;
     line.say(&ToMachine::Code { code }).await?;
     let until = Instant::now() + Duration::from_millis(LIFETIME.unsigned_abs());
     let asker = tokio::select! {
-        asker = &mut asked => asker.map_err(|_| GONE)?,
+        // Made room for another request, or was just too late.
+        asker = &mut asked => asker.map_err(|_| {
+            "This request has ended: it was too old, or too many machines wait. Start again."
+        })?,
         // It has nothing to say yet: this ends with the time or the socket.
         early = line.hear(until) => {
             return Err(early.err().unwrap_or_else(|| "The machine answered too early.".into()));
@@ -121,14 +125,41 @@ async fn add(
     let answer = line.hear(until).await;
     let new = NewMachine {
         name: machine.name,
-        public_key: key,
+        public_key: key.as_bytes().to_vec(),
         token_hash: token,
         version: machine.version,
     };
     decide(app, request, asker, new, answer, line).await
 }
 
-fn introduction(message: FromMachine) -> Option<(Machine, Vec<u8>)> {
+/// The key names the machine in the account, and one that is known already takes the place of the
+/// machine that had it. So nobody gets here with the key of another machine.
+async fn prove(
+    origin: &str,
+    key: &MachineKey,
+    line: &mut Line,
+    until: Instant,
+) -> Result<(), String> {
+    const REFUSED: &str = "The machine did not prove that its key is its own";
+    let (check, question) =
+        KeyCheck::ask(key, &key_check_context(origin)).ok_or_else(|| format!("{REFUSED}."))?;
+    let question = to_hex(&question);
+    line.say(&ToMachine::Prove { question }).await?;
+    let answer = match line.hear(until).await? {
+        FromMachine::Proof { answer } => from_hex(&answer),
+        _ => None,
+    };
+    if answer.is_some_and(|answer| check.passes(&answer)) {
+        return Ok(());
+    }
+    tracing::warn!("a machine did not prove its key");
+    // The usual reason: the proof is made for the address that the machine was given.
+    Err(format!(
+        "{REFUSED}. Link it with the address {origin}, and no other."
+    ))
+}
+
+fn introduction(message: FromMachine) -> Option<(Machine, MachineKey)> {
     let FromMachine::Ask {
         name,
         system,
@@ -150,15 +181,9 @@ fn introduction(message: FromMachine) -> Option<(Machine, Vec<u8>)> {
     Some((machine, read_key(&key)?))
 }
 
-/// 32 bytes in hexadecimal digits.
-fn read_key(text: &str) -> Option<Vec<u8>> {
-    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let pairs = (0..text.len()).step_by(2);
-    pairs
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
-        .collect()
+fn read_key(text: &str) -> Option<MachineKey> {
+    let bytes = from_hex(text)?.try_into().ok()?;
+    Some(MachineKey::from_bytes(bytes))
 }
 
 /// The user of the machine answered, or not. Tells both sides what came of it.
@@ -271,7 +296,8 @@ mod tests {
 
     #[test]
     fn keys_are_32_bytes() {
-        assert_eq!(read_key(&"0f".repeat(32)), Some(vec![15; 32]));
+        let key = MachineKey::from_bytes([15; 32]);
+        assert_eq!(read_key(&"0f".repeat(32)), Some(key));
         for wrong in [
             String::new(),
             "0f".repeat(31),
@@ -296,7 +322,10 @@ mod tests {
             (machine.name.as_str(), machine.system.as_str()),
             ("desk", "Linux")
         );
-        assert_eq!((machine.version.len(), key.len()), (MAX_SHORT, 32));
+        assert_eq!(
+            (machine.version.len(), key.as_bytes()),
+            (MAX_SHORT, &[0; 32])
+        );
         assert_eq!(
             introduction(ask("\u{7}")).unwrap().0.name,
             "Unnamed machine"

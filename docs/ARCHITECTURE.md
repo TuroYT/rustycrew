@@ -165,10 +165,13 @@ the words of the program (`Native`): the window is a suffix of the id, fast mode
 thinking are settings, and the service tier of Codex goes with each turn.
 
 - `catalog/fresh` reads the same file from the main branch and the newest version of both
-  programs, once an hour, or five minutes after a failure. A copy older than the one built in is
-  not used. `Settings::agent_updates` turns it off, and so does `RUSTYCREW_OFFLINE=1`.
+  programs, once an hour. Without an answer it tries again after five minutes, then after twice
+  as long each time; an address that answers something else waits for the hour. A copy older than
+  the one built in is not used. `Settings::agent_updates` turns it off, and so does `RUSTYCREW_OFFLINE=1`.
 - To add a model for everybody without a release, edit `models.json` on the main branch and
   raise `updated`.
+- A new thread starts with the default model of `models.json`, whatever default the program
+  itself has. The button in the message field names it before anything is sent.
 - `AgentInfo::update` says what a newer version of the program would bring.
 
 A thread can change its project (`ThreadMove`): it goes on in the folder of that project and
@@ -185,14 +188,24 @@ by project and `engine/import` makes threads of it.
   background (`counting`), from where the last count stopped.
 - Files are read line by line. An import keeps the first message, the newest 4,000 rows and at
   most 48 MB, and says how much was left out. Lines over 32 MB and broken ones are skipped.
-- An imported thread arrives settled and read. Its next message resumes the same session. If
-  the session is open somewhere else at that moment, the agent goes on with a copy, and the
-  thread says so.
+- An imported thread arrives read. The ten newest of the last three days stay among the active
+  threads, the others arrive settled. What was taken back in Claude Code (a branch that no longer
+  leads to the last message) is left out.
+- Before each message, what was said elsewhere since is brought in. Then the message resumes the
+  same session. If the session is open somewhere else at that moment, the agent goes on with a
+  copy, and the thread says so, even when an agent of the thread was still running here.
+- That a session is open is known from `~/.claude/sessions` for Claude Code, and on Linux from the
+  files that running `codex` programs hold. On macOS and Windows an open Codex is not noticed.
+  The agents of this server do not count.
 - `imports` remembers the session of each thread: importing it again gives that thread, with
   what was said elsewhere since then. Agents that share their files count as one.
-- Sessions started here, those of a worktree of the data folder and one-shot prompts of this
-  server are not listed. A folder that is gone needs a project to import into, unless exactly
-  one project has its name.
+- Sessions started here (`own_sessions`, which outlives their threads), those of a worktree of the
+  data folder and one-shot prompts of this server are not listed.
+- A worktree that is gone counts for its repository. Sessions whose folder is gone, and that no
+  project can be found for, are listed together at the end, and are imported into a project of
+  the user's choice or into none.
+- A thread that works in a worktree the user made has `workspace.borrowed`: deleting the thread
+  never removes that worktree.
 
 ## Data folder
 

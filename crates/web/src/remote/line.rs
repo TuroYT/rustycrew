@@ -412,7 +412,7 @@ impl Line {
     /// `sent` is told how many bytes have left. Dropping this gives the request up.
     pub async fn request(
         &self,
-        (method, path): (&str, &str),
+        head: &str,
         size: u64,
         read: impl AsyncFn(u64, u64) -> Result<Vec<u8>, RpcError>,
         sent: impl Fn(u64),
@@ -420,7 +420,6 @@ impl Line {
         if size > MAX_ATTACHMENT_BYTES as u64 {
             return Err(request::too_large());
         }
-        let head = request::head(method, path)?;
         let request = loop {
             match Request::start(self.0.clone(), head.as_bytes()) {
                 Ok(request) => break request,

@@ -76,7 +76,7 @@ pub(super) async fn disable(
     let Disable { disabled } = body(form)?;
     let changed = app.store.set_disabled(id.clone(), disabled, now()).await?;
     if changed && disabled {
-        app.relay.end(|account, _| account == id);
+        app.relay.disable(&id);
     }
     if changed {
         tracing::info!(member = id, disabled, "a member was switched");

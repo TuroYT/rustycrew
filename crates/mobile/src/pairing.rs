@@ -3,8 +3,9 @@
 use crate::{
     address::{self, Address, PairingLink},
     error::CoreError,
-    machines::{Machines, Record, hex},
+    machines::{Record, hex},
     remote::{Net, Opened},
+    routes::Place,
     session::machine_name,
     shell::{create_key, delete_key},
 };
@@ -14,14 +15,17 @@ use rustycrew_proto::rpc::ServerAddresses;
 /// `replace` says that the user agreed to replace an approval this phone already has.
 pub(crate) async fn pair(
     net: &Net,
-    machines: &Machines,
     link: &PairingLink,
     device_name: &str,
     replace: bool,
 ) -> Result<Record, CoreError> {
-    let address = Address::parse(&link.address)?;
     let code = PairingKey::from_code(&link.code).map_err(|_| CoreError::BadCode)?;
-    let reached = net.reach(&address, Goal::Pair(code)).await?;
+    let place = match &link.machine {
+        Some(machine) => net.relay_to(&link.address, machine).await?,
+        None => Place::Direct(Address::parse(&link.address)?),
+    };
+    let machines = &net.machines;
+    let reached = net.reach(&place, Goal::Pair(code)).await?;
     let known = machines.by_key(&reached.machine).await;
     // Nothing was proved yet, so the code is still good for a second try.
     if let Some(known) = &known
@@ -35,8 +39,8 @@ pub(crate) async fn pair(
     let alias = new_alias(&machine)?;
     let keys = net.keys.clone();
     let device = create_key(keys.clone(), alias.clone()).await?;
-    let place = address.to_string();
-    let proving = net.prove(reached, device, alias.clone(), device_name, &place, true);
+    let called = place.machine();
+    let proving = net.prove(reached, device, alias.clone(), device_name, &called, true);
     let mut opened = match proving.await {
         Ok(opened) => opened,
         Err(error) => {
@@ -46,8 +50,12 @@ pub(crate) async fn pair(
         }
     };
 
-    let name = machine_name(&opened.about).unwrap_or_else(|| address.host.to_string());
-    let mut record = Record::new(machine, device, name, alias, &address);
+    let name = machine_name(&opened.about).unwrap_or(called);
+    let mut record = Record::new(machine, device, name, alias, place.direct());
+    // The ways to the machine are the same, also when this pairing went through Connect.
+    if let Some(known) = &known {
+        record.learn(place.direct(), &known.routes());
+    }
     // Saved before anything else, since the machine has spent its code.
     if let Err(error) = machines.put(record.clone()).await {
         let _ = delete_key(keys, record.alias).await;
@@ -56,7 +64,7 @@ pub(crate) async fn pair(
     if let Some(known) = known {
         let _ = delete_key(keys, known.alias).await;
     }
-    if learn(&mut opened, &mut record, &address).await {
+    if learn(&mut opened, &mut record, &place).await {
         machines.put(record.clone()).await?;
     }
     opened.finish().await;
@@ -64,10 +72,10 @@ pub(crate) async fn pair(
 }
 
 /// Whether the machine said where else it can be reached. One that does not is still paired.
-async fn learn(opened: &mut Opened, record: &mut Record, address: &Address) -> bool {
+async fn learn(opened: &mut Opened, record: &mut Record, place: &Place) -> bool {
     match opened.call(ServerAddresses {}).await {
         Ok(Ok(listed)) => {
-            record.learn(address, &address::reachable(&listed));
+            record.learn(place.direct(), &address::reachable(&listed));
             true
         }
         _ => false,

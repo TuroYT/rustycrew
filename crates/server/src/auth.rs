@@ -106,10 +106,11 @@ impl Session {
         self.cut.borrow().is_some()
     }
 
-    /// Looks the device up again, which also keeps an open connection from counting as idle.
-    pub(crate) async fn check(&self) -> Result<(), End> {
+    /// Looks the device up again, with the access it has now. This also keeps an open connection
+    /// from counting as idle.
+    pub(crate) async fn check(&self) -> Result<Device, End> {
         match Auth::identify(&self.app, &self.identity).await {
-            Ok(_) => Ok(()),
+            Ok(device) => Ok(device),
             Err(Stranger::Unknown) => Err(End::Revoked),
             Err(Stranger::Barred) => Err(End::Barred),
             Err(Stranger::Failed(_)) => Err(End::Failed),

@@ -14,16 +14,16 @@ const HEAD: u8 = 2;
 const BODY: u8 = 3;
 const END: u8 = 4;
 
-struct Desk {
-    app: Shared,
-    address: String,
+pub(super) struct Desk {
+    pub app: Shared,
+    pub address: String,
     /// The server stops when this is dropped.
     _stop: oneshot::Sender<()>,
     _home: tempfile::TempDir,
 }
 
 impl Desk {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let home = tempfile::tempdir().unwrap();
         let bind = "127.0.0.1:0".parse().unwrap();
         let mut config = Config::new(home.path().join("data"), bind);
@@ -43,27 +43,27 @@ impl Desk {
         }
     }
 
-    async fn code(&self, access: Access) -> PairingLink {
+    pub async fn code(&self, access: Access) -> PairingLink {
         let pairing = Auth::create_pairing(&self.app, &self.address, access, None)
             .await
             .unwrap();
         read_pairing_link(&pairing.url).unwrap()
     }
 
-    async fn devices(&self) -> Vec<String> {
+    pub async fn devices(&self) -> Vec<String> {
         let devices = self.app.store.devices().await.unwrap();
         devices.into_iter().map(|device| device.name).collect()
     }
 }
 
-async fn hello(screen: &mut Screen) -> Hello {
+pub(super) async fn hello(screen: &mut Screen) -> Hello {
     match serde_json::from_slice(&screen.frame(MESSAGE).await).unwrap() {
         ServerFrame::Hello(hello) => *hello,
         other => panic!("{other:?} came first"),
     }
 }
 
-async fn reply(screen: &mut Screen, id: u64) -> Outcome {
+pub(super) async fn reply(screen: &mut Screen, id: u64) -> Outcome {
     loop {
         match serde_json::from_slice(&screen.frame(MESSAGE).await).unwrap() {
             ServerFrame::Reply { id: of, outcome } if of == id => return outcome,

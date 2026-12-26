@@ -46,6 +46,7 @@ pub(super) struct OpenTurn {
 impl Actor {
     /// Records the message and its turn, then prepares the agent.
     pub(super) async fn begin_turn(&mut self, message: QueuedMessage) -> Reply<()> {
+        self.catch_up_first().await?;
         let parent = self
             .app
             .engine
@@ -146,13 +147,13 @@ impl Actor {
         let store = &self.app.store;
         let mut gate = self.app.hub.gate(&self.id).await;
         store.turn_save(turn).await.map_err(internal)?;
+        let saved = match items.is_empty() {
+            true => Ok(()),
+            false => store.items_save(&self.id, items.clone()).await,
+        };
+        // Together, or a client shows for a moment that work goes on before what was asked.
         gate.publish(ThreadChange::Turn { turn: turn.clone() });
-        if !items.is_empty() {
-            store
-                .items_save(&self.id, items.clone())
-                .await
-                .map_err(internal)?;
-        }
+        saved.map_err(internal)?;
         for item in items {
             gate.live_clear(&item.id);
             gate.publish(ThreadChange::Item { item });
@@ -507,6 +508,9 @@ impl Actor {
             return Ok(());
         }
         self.thread.status = status;
+        if status.needs_user() {
+            self.thread.waiting_since = Some(now());
+        }
         if status != ThreadStatus::Starting {
             self.thread.reason = None;
         }

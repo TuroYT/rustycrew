@@ -8,6 +8,7 @@ mod circuit;
 mod port;
 mod requests;
 mod tally;
+mod watch;
 
 pub(super) use requests::Carried;
 
@@ -33,7 +34,7 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
-use tally::Tally;
+use tally::{Share, Tally};
 use tokio::{
     sync::mpsc,
     task::JoinSet,
@@ -43,6 +44,8 @@ use tokio::{
 pub(crate) const MAX_FRAME: usize = HEADER + MAX_PAYLOAD;
 /// Bytes of messages that one device may have on their way in, over all its connections.
 const MAX_HELD: usize = 16 * 1024 * 1024;
+/// Unfinished handshakes of all who come through one proxy on this machine.
+pub(super) const MAX_THROUGH_PROXY: usize = 64;
 /// How often a link that this machine dialled looks at the clocks, how far they may differ, and
 /// how long the other end may then take to answer.
 const CLOCK_LOOKS: Duration = Duration::from_secs(5);
@@ -71,6 +74,8 @@ pub(super) struct Peers {
     instance: [u8; 16],
     /// Unfinished handshakes of each address.
     unfinished: Tally<IpAddr>,
+    /// The same of the proxies on this machine, whoever is behind them.
+    proxied: Tally<IpAddr>,
     held: Tally<DeviceId>,
 }
 
@@ -79,12 +84,50 @@ impl Default for Peers {
         Self {
             instance: random_bytes(),
             unfinished: Tally::new(MAX_UNFINISHED),
+            proxied: Tally::new(MAX_THROUGH_PROXY),
             held: Tally::new(MAX_HELD),
         }
     }
 }
 
+/// What an unfinished handshake takes until it is done.
+pub(super) struct Place {
+    of_visitor: Share<IpAddr>,
+    of_proxy: Option<Share<IpAddr>>,
+}
+
+impl Place {
+    /// Changes how many handshakes it stands for. False when that is too many.
+    fn set(&mut self, unfinished: usize) -> bool {
+        let fits = self.of_visitor.set(unfinished);
+        self.of_proxy
+            .as_mut()
+            .is_none_or(|share| share.set(unfinished))
+            && fits
+    }
+}
+
 impl Peers {
+    /// Counts a visitor by its address. Behind a proxy or a tunnel on this machine everybody has
+    /// the same one, so the one that the proxy says is taken, and all of its visitors are counted
+    /// together too: a proxy that passes headers on unread lets them invent addresses.
+    fn place(&self, peer: IpAddr, headers: &HeaderMap) -> Option<Place> {
+        let forwarded = peer
+            .to_canonical()
+            .is_loopback()
+            .then(|| forwarded_for(headers))
+            .flatten();
+        let of_proxy = match forwarded {
+            Some(_) => Some(self.proxied.join(network_of(peer), 1)?),
+            None => None,
+        };
+        let visitor = network_of(forwarded.unwrap_or(peer));
+        Some(Place {
+            of_visitor: self.unfinished.join(visitor, 1)?,
+            of_proxy,
+        })
+    }
+
     fn greeting(&self) -> Greeting {
         Greeting {
             versions: Versions::CURRENT,
@@ -92,6 +135,15 @@ impl Peers {
             ping_every: PING_EVERY.as_secs() as u16,
         }
     }
+}
+
+/// Whom the nearest proxy was reached by: each adds an address at the right. Some add a port.
+fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
+    let all = headers.get_all("x-forwarded-for");
+    let last = all.iter().next_back()?.to_str().ok()?;
+    let last = last.rsplit(',').next()?.trim();
+    let socket = || last.parse().map(|socket: SocketAddr| socket.ip());
+    last.parse().or_else(|_| socket()).ok()
 }
 
 pub(super) async fn upgrade(
@@ -110,7 +162,7 @@ pub(super) async fn upgrade(
         ));
     }
     // Before the upgrade: a socket that says nothing counts too.
-    let place = web.peers.unfinished.join(network_of(address.ip()), 1);
+    let place = web.peers.place(address.ip(), &headers);
     let place = place.ok_or_else(|| {
         Failure::new(
             StatusCode::TOO_MANY_REQUESTS,

@@ -2,8 +2,13 @@ package app.rustycrew
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
+import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -14,17 +19,34 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.isNotEmpty
+import app.rustycrew.core.ConnectAccount
+import app.rustycrew.core.ConnectMachine
 import app.rustycrew.core.CoreException
 import app.rustycrew.core.Forgotten
 import app.rustycrew.core.Machine
 import app.rustycrew.core.PairingLink
+import app.rustycrew.core.RouteKind
 import app.rustycrew.core.readPairingLink
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val MACHINE = "machine"
+private const val THREAD = "thread"
 
-/** The approved machines, and the way to add one. */
+/** Between two questions to a Connect server that does not answer. */
+private const val RETRY_MS = 5_000L
+
+/** What is known of the Connect server. `machines` is null until it has answered. */
+private data class Behind(
+    val account: ConnectAccount? = null,
+    val machines: List<ConnectMachine>? = null,
+    val problem: String? = null,
+)
+
+/** The approved machines, those of the Connect server, and the way to add one. */
 class MachinesActivity : Screen() {
     private lateinit var heading: TextView
     private lateinit var list: LinearLayout
@@ -35,8 +57,28 @@ class MachinesActivity : Screen() {
     private lateinit var pair: Button
     private lateinit var scan: Button
 
+    private lateinit var connectList: LinearLayout
+
+    /** The approved machines, each with the line that says where it is. */
+    private var rows = emptyList<Pair<Machine, TextView>>()
+    private var connect = Behind()
+
     /** Looking where the machines answer. */
     private var looking: Job? = null
+
+    /** Listening to the Connect server. */
+    private var following: Job? = null
+    private var signingIn: CompletableDeferred<Boolean>? = null
+    private val signIn = registerForActivityResult(ConnectActivity.Contract) { isDone ->
+        signingIn?.complete(isDone)
+    }
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        // Called once at the start too, for the network that is there.
+        override fun onAvailable(network: Network) {
+            follow()
+            look()
+        }
+    }
     private val scanner = registerForActivityResult(ScanActivity.Contract) { link ->
         if (link != null) act { pairWith(readPairingLink(link)) }
     }
@@ -55,6 +97,8 @@ class MachinesActivity : Screen() {
         column.add(heading)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.add(list)
+        connectList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.add(connectList)
         buildForm(column)
         if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN) openLast()
         takeLink(intent)
@@ -70,24 +114,30 @@ class MachinesActivity : Screen() {
     override fun onStart() {
         super.onStart()
         act { showMachines(core().machines()) }
+        follow()
+        getSystemService(ConnectivityManager::class.java)
+            .registerDefaultNetworkCallback(network, Handler(Looper.getMainLooper()))
     }
 
     override fun onStop() {
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         looking?.cancel()
+        following?.cancel()
         super.onStop()
     }
 
     /** From the launcher, the app goes on where it was. Back shows this list. */
     private fun openLast() = act {
         val last = lastMachine() ?: return@act
-        core().machines().find { it.id == last }?.let { startActivity(MachineActivity.intent(this, it)) }
+        core().machines().find { it.id == last }?.let { startActivity(MachineActivity.intent(this, it.id)) }
     }
 
     /** Another screen of the app wants this machine open over the list. */
     private fun takeMachine(intent: Intent) {
         val id = intent.getStringExtra(MACHINE) ?: return
+        val thread = intent.getStringExtra(THREAD)
         setIntent(Intent(this, javaClass))
-        act { core().machines().find { it.id == id }?.let(::open) }
+        act { core().machines().find { it.id == id }?.let { open(it, thread) } }
     }
 
     private fun showUpdate(state: UpdateState) {
@@ -112,19 +162,24 @@ class MachinesActivity : Screen() {
         address = field(R.string.address_hint, InputType.TYPE_TEXT_VARIATION_URI)
         address.imeOptions = EditorInfo.IME_ACTION_NEXT
         column.addField(R.string.address, address)
-        val capitals = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        code = field(R.string.code_hint, capitals)
-        code.imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        // The code works once and for a few minutes: it is not kept with the screen.
-        code.isSaveEnabled = false
+        code = codeField()
         code.setOnEditorActionListener { _, action, _ ->
             (action == EditorInfo.IME_ACTION_GO).also { if (it) submit() }
         }
         column.addField(R.string.code, code)
         pair = outlineButton(R.string.pair, ::submit)
         column.add(pair, above = 16)
+    }
+
+    private fun codeField(): EditText {
+        val capitals = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        return field(R.string.code_hint, capitals).apply {
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            // The code works once and for a few minutes: it is not kept with the screen.
+            isSaveEnabled = false
+        }
     }
 
     private fun command() = text(getString(R.string.pair_command), 14f).apply {
@@ -134,45 +189,139 @@ class MachinesActivity : Screen() {
         setPadding(dp(12), dp(10), dp(12), dp(10))
     }
 
-    private fun field(hint: Int, kind: Int) = EditText(this).apply {
-        id = View.generateViewId()
-        setHint(hint)
-        inputType = InputType.TYPE_CLASS_TEXT or kind
-        isSingleLine = true
-        textSize = 16f
-        minHeight = dp(48)
-        setTextColor(getColor(R.color.foreground))
-        setHintTextColor(getColor(R.color.muted_foreground))
-        background = outline()
-        setPadding(dp(12), 0, dp(12), 0)
-    }
-
-    private fun LinearLayout.addField(label: Int, field: EditText) {
-        val name = text(getString(label), 14f).apply { labelFor = field.id }
-        add(name, above = 16)
-        add(field, above = 6)
-    }
-
     private fun showMachines(machines: List<Machine>) {
         heading.visibility = if (machines.isEmpty()) View.GONE else View.VISIBLE
         list.removeAllViews()
+        rows = machines.map { machine ->
+            val place = text(getString(R.string.looking), 14f, R.color.muted_foreground)
+            list.add(row(machine, place), above = 8)
+            machine to place
+        }
+        look()
+    }
+
+    /** Says where each machine answers now, or that it does not. */
+    private fun look() {
         looking?.cancel()
         looking = scope.launch {
-            for (machine in machines) {
-                val place = text(machine.addresses.first(), 14f, R.color.muted_foreground)
-                list.add(row(machine, place), above = 8)
-                if (!needsLocalNetwork(machine.addresses)) launch { look(machine, place) }
+            for ((machine, place) in rows) launch { place.text = whereabouts(machine) }
+        }
+    }
+
+    private suspend fun whereabouts(machine: Machine): String {
+        val behind = connect.machines?.find { it.approved == machine.id }
+        // Without the permission its own addresses look as if nothing answered.
+        if (behind == null && needsLocalNetwork(machine.addresses)) return machine.addresses.first()
+        return try {
+            val route = core().route(machine.id)
+            val address = route.address.takeIf { route.kind != RouteKind.CONNECT }
+            listOfNotNull(words(route.kind), address).joinToString(", ")
+        } catch (error: CoreException) {
+            when (error) {
+                is CoreException.Unreachable,
+                is CoreException.Offline,
+                is CoreException.ConnectUnreachable,
+                is CoreException.SignedOut,
+                -> if (behind == null || behind.online) getString(R.string.silent) else offline(behind)
+                // Said once, below, and not for every machine.
+                is CoreException.NotConnect ->
+                    if (connect.problem == null) error.message.orEmpty() else getString(R.string.silent)
+                else -> error.message.orEmpty()
             }
         }
     }
 
-    /** Says where a machine answers now, or that it does not. */
-    private suspend fun look(machine: Machine, place: TextView) {
-        place.text = try {
-            getString(R.string.answers, core().route(machine.id))
-        } catch (error: CoreException) {
-            if (error is CoreException.Unreachable) getString(R.string.silent) else error.message
+    private fun offline(machine: ConnectMachine): String {
+        val seen = machine.lastSeenAt ?: return getString(R.string.never_online)
+        // Also when the clock of the phone is behind the one of the server.
+        val isRecent = System.currentTimeMillis() - seen < DateUtils.MINUTE_IN_MILLIS
+        if (isRecent) return getString(R.string.offline_now)
+        return getString(R.string.offline, DateUtils.getRelativeTimeSpanString(seen))
+    }
+
+    // The Connect server
+
+    /** Shows the machines there and what changes, until the screen goes. */
+    private fun follow() {
+        following?.cancel()
+        following = scope.launch {
+            var tag = ""
+            while (true) {
+                val account = core().connectAccount()
+                if (account?.signedIn != true) return@launch showConnect(Behind(account))
+                if (connect.account != account) showConnect(Behind(account))
+                try {
+                    val next = core().connectMachines(tag)
+                    tag = next.tag
+                    showConnect(Behind(account, next.machines))
+                } catch (error: CoreException) {
+                    // The next round says that the session has ended.
+                    if (error is CoreException.SignedOut) continue
+                    tag = ""
+                    showConnect(connect.copy(problem = error.message))
+                    delay(RETRY_MS)
+                }
+            }
         }
+    }
+
+    private fun showConnect(next: Behind) {
+        if (next == connect && connectList.isNotEmpty()) return
+        val changed = next.machines != connect.machines || (next.problem == null) != (connect.problem == null)
+        connect = next
+        connectList.removeAllViews()
+        connectList.add(title(getString(R.string.connect)), above = 16)
+        val account = next.account
+        when {
+            account?.signedIn == true -> showAccount(account, next)
+            account?.ended == true -> {
+                connectList.add(note(getString(R.string.connect_ended, account.address)))
+                val button = primaryButton(R.string.sign_in_again) { signIn.launch(account.address) }
+                connectList.add(button, above = 12)
+            }
+            else -> {
+                connectList.add(note(getString(R.string.connect_about)))
+                val button = outlineButton(R.string.connect_sign_in) { signIn.launch(account?.address.orEmpty()) }
+                connectList.add(button, above = 12)
+            }
+        }
+        if (changed) look()
+    }
+
+    private fun showAccount(account: ConnectAccount, behind: Behind) {
+        val who = getString(R.string.signed_in_as, account.name, account.address)
+        val open = quietButton(R.string.account) { signIn.launch(account.address) }
+        connectList.add(note(who))
+        behind.problem?.let { connectList.add(note(it), above = 8) }
+        val others = behind.machines?.filter { it.approved == null }.orEmpty()
+        if (others.isNotEmpty()) connectList.add(note(getString(R.string.connect_others)), above = 12)
+        for (machine in others) connectList.add(stranger(machine), above = 8)
+        if (behind.machines?.isEmpty() == true) {
+            connectList.add(note(getString(R.string.connect_empty, account.address)), above = 12)
+        }
+        connectList.add(open, above = 12)
+    }
+
+    private fun note(words: String) = text(words, 14f, R.color.muted_foreground)
+
+    /** A machine of the account that has not approved this phone. */
+    private fun stranger(machine: ConnectMachine) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = pressable(outline())
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        addView(text(machine.title))
+        addView(note(if (machine.online) getString(R.string.not_paired) else offline(machine)))
+        setOnClickListener { act { pairBehind(machine) } }
+        accessibilityDelegate = asButton
+    }
+
+    private suspend fun pairBehind(machine: ConnectMachine) {
+        val server = connect.account?.address ?: return
+        val code = codeField()
+        val detail = getString(R.string.connect_code, getString(R.string.pair_command))
+        if (!ask(getString(R.string.connect_pair, machine.title), detail, R.string.pair, code)) return
+        if (code.text.isBlank()) return say(getString(R.string.failed), getString(R.string.missing_code))
+        pairWith(PairingLink(server, code.text.toString(), machine.id), isAsked = true)
     }
 
     private fun row(machine: Machine, place: TextView): View = LinearLayout(this).apply {
@@ -193,9 +342,9 @@ class MachinesActivity : Screen() {
         addView(forget, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
     }
 
-    private fun open(machine: Machine) = act {
+    private fun open(machine: Machine, thread: String? = null) = act {
         allowLocalNetwork(machine.addresses)
-        startActivity(MachineActivity.intent(this, machine))
+        startActivity(MachineActivity.intent(this, machine.id, thread))
     }
 
     private fun askToForget(machine: Machine) = act {
@@ -203,6 +352,7 @@ class MachinesActivity : Screen() {
         if (!ask(title, getString(R.string.forget_warning), R.string.forget)) return@act
         val forgotten = core().forget(machine.id)
         showMachines(core().machines())
+        follow()
         if (forgotten == Forgotten.ONLY_HERE) {
             val detail = getString(R.string.still_listed_detail, machine.name)
             say(getString(R.string.still_listed), detail)
@@ -231,30 +381,41 @@ class MachinesActivity : Screen() {
         }
         act {
             core()
-            pairWith(PairingLink(address.text.toString().trim(), code.text.toString()))
+            pairWith(PairingLink(address.text.toString().trim(), code.text.toString(), machine = null))
         }
     }
 
-    private suspend fun pairWith(link: PairingLink) {
+    private suspend fun pairWith(link: PairingLink, isAsked: Boolean = false) {
         if (!pair.isEnabled) return
         pair.isEnabled = false
         scan.isEnabled = false
         pair.setText(R.string.pairing)
         try {
             val warning = getString(R.string.pair_warning, link.address)
-            if (!ask(getString(R.string.pair_question), warning, R.string.pair)) return
+            if (!isAsked && !ask(getString(R.string.pair_question), warning, R.string.pair)) return
             allowLocalNetwork(listOf(link.address))
-            val machine = pairOrReplace(link) ?: return
+            val machine = pairSignedIn(link) ?: return
             address.text.clear()
             code.text.clear()
             val paired = getString(R.string.paired, machine.name)
             Toast.makeText(this, paired, Toast.LENGTH_LONG).show()
-            startActivity(MachineActivity.intent(this, machine))
+            startActivity(MachineActivity.intent(this, machine.id))
         } finally {
             pair.isEnabled = true
             scan.isEnabled = true
             pair.setText(R.string.pair)
         }
+    }
+
+    /** A machine behind a Connect server needs a session there first. */
+    private suspend fun pairSignedIn(link: PairingLink): Machine? = try {
+        pairOrReplace(link)
+    } catch (error: CoreException) {
+        val isSession = error is CoreException.NeedsConnect || error is CoreException.SignedOut
+        if (!isSession) throw error
+        val isDone = CompletableDeferred<Boolean>().also { signingIn = it }
+        signIn.launch(link.address)
+        if (isDone.await()) pairOrReplace(link) else null
     }
 
     private suspend fun pairOrReplace(link: PairingLink): Machine? = try {
@@ -269,10 +430,11 @@ class MachinesActivity : Screen() {
     }
 
     companion object {
-        /** The list, with `machine` open over it when there is one. */
-        fun intent(context: Context, machine: Machine? = null): Intent =
+        /** The list, with `machine` open over it when there is one, at `thread` if it is given. */
+        fun intent(context: Context, machine: String? = null, thread: String? = null): Intent =
             Intent(context, MachinesActivity::class.java)
-                .putExtra(MACHINE, machine?.id)
+                .putExtra(MACHINE, machine)
+                .putExtra(THREAD, thread)
                 .addFlags(TO_THE_APP)
     }
 }

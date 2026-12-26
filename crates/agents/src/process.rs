@@ -14,7 +14,10 @@ use std::{
     io,
     path::Path,
     process::{ExitStatus, Stdio},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -74,11 +77,41 @@ impl Exit {
     }
 }
 
+/// The groups of the agents that run now.
+static RUNNING: Mutex<Vec<(u64, Group)>> = Mutex::new(Vec::new());
+
+/// Whether a process belongs to an agent that this program started.
+pub(crate) fn is_ours(pid: u32) -> bool {
+    let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    running.iter().any(|(_, group)| group.holds(pid))
+}
+
+/// Has a group counted among those of this program until it is dropped.
+struct Counted(u64);
+
+impl Counted {
+    fn new(group: &Group) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        running.push((id, group.clone()));
+        Self(id)
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        running.retain(|(id, _)| *id != self.0);
+    }
+}
+
 /// A running agent. Dropping it kills the process and its descendants.
 pub(crate) struct Process {
     program: String,
     child: Child,
     group: Group,
+    _counted: Counted,
     lines: mpsc::Receiver<Result<String, String>>,
     outbox: Outbox,
     close_stdin: Option<oneshot::Sender<()>>,
@@ -139,6 +172,7 @@ impl Process {
 
         Ok(Self {
             program: program_name(&launch.command),
+            _counted: Counted::new(&group),
             group,
             child,
             lines,

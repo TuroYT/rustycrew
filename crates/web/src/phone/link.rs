@@ -72,7 +72,8 @@ impl Native {
     pub fn receive(&self, frame: &[u8]) -> Option<State> {
         match FromCore::read(frame)? {
             FromCore::Message(bytes) => self.message(bytes),
-            // A call was too large to leave. Which one is not said, so all of them fail.
+            // A call was too large to leave, which `Net` should have seen. Which one is not said,
+            // so all of them fail.
             FromCore::About(0, _) => self.0.end(Core::Idle),
             FromCore::About(id, part) => {
                 let requests = self.0.requests.borrow();
@@ -116,6 +117,8 @@ impl Native {
                     let _ = held.send(());
                 }
             }
+            // Calls and requests go on: `Hello` alone brings the screen up to date.
+            State::Moved { .. } => {}
             State::Waiting {
                 retry_in_ms,
                 problem,
@@ -228,16 +231,15 @@ impl Drop for Request {
 }
 
 impl Request {
-    fn start(inner: Rc<Inner>, method: &str, path: &str) -> Result<Self, RpcError> {
+    fn start(inner: Rc<Inner>, head: &str) -> Result<Self, RpcError> {
         if inner.core.get() != Core::Open {
             return Err(http::unreachable());
         }
-        let head = request::head(method, path)?;
         let id = inner.last_id.get().wrapping_add(1).max(1);
         inner.last_id.set(id);
         let (sender, parts) = mpsc::unbounded();
         inner.requests.borrow_mut().insert(id, sender);
-        (inner.post)(frames::head(id, &head));
+        (inner.post)(frames::head(id, head));
         Ok(Self {
             inner,
             id,
@@ -337,7 +339,8 @@ impl Link for Native {
     }
 
     fn log_out(&self) -> Task<Result<(), RpcError>> {
-        let request = Request::start(self.0.clone(), "POST", "/api/logout");
+        let request = request::head("POST", "/api/logout")
+            .and_then(|head| Request::start(self.0.clone(), &head));
         async move {
             let answer = request?.run(0, nothing, |_| {}).await?;
             answer.accepted().map(|_| ())
@@ -356,7 +359,7 @@ impl Link for Native {
             let size = file.size() as u64;
             let read = async |from, to| part_of(&file, from, to).await;
             inner.opened().await?;
-            let request = Request::start(inner, "POST", &path)?;
+            let request = Request::start(inner, &request::upload_head(&path, &file)?)?;
             request.run(size, read, sent).await?.attachment()
         }
         .boxed_local()
@@ -366,7 +369,7 @@ impl Link for Native {
         let (inner, path) = (self.0.clone(), content.path());
         async move {
             inner.opened().await?;
-            let request = Request::start(inner, "GET", &path)?;
+            let request = Request::start(inner, &request::head("GET", &path)?)?;
             request.run(0, nothing, |_| {}).await?.blob()
         }
         .boxed_local()
@@ -499,7 +502,10 @@ mod tests {
 
     async fn upload(link: &Native, size: u64) -> Result<Answer, RpcError> {
         let read = async |from: u64, to: u64| Ok(vec![0; (to - from) as usize]);
-        let request = Request::start(link.0.clone(), "POST", "/api/attachments?name=a")?;
+        let request = Request::start(
+            link.0.clone(),
+            &request::head("POST", "/api/attachments?name=a")?,
+        )?;
         request.run(size, read, |_| {}).await
     }
 

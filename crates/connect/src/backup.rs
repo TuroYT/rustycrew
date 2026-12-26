@@ -130,7 +130,8 @@ mod tests {
         let store = Store::open(&config::database(data)).unwrap();
         store.offer_setup("code".into()).await.unwrap();
         let owner = store.create_owner("code".into(), "ada".into(), "hash".into(), 1);
-        let id = owner.await.unwrap().unwrap().id;
+        let owner = owner.await.unwrap().unwrap();
+        let id = owner.id.clone();
         let session = NewSession {
             token_hash: "t".into(),
             browser_hash: "b".into(),
@@ -138,7 +139,7 @@ mod tests {
             replaces: [None, None],
         };
         let now = util::now();
-        store.add_session(id.clone(), session, now).await.unwrap();
+        store.add_session(owner, session, now).await.unwrap();
         let added = store.add_machine(id, machine("desk", 1), now).await;
         assert!(matches!(added.unwrap(), Added::Machine(_)));
         store

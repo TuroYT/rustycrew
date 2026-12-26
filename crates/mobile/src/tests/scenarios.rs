@@ -331,7 +331,9 @@ async fn too_much_is_refused_without_harm_to_the_rest() {
         .send(frame(BODY, 1, &vec![0; 256 * 1024 + 1]));
     assert_eq!(screen.frame(RESET).await, too_large(1));
     // A message over the limit of a client.
-    screen.session.send(vec![MESSAGE; 2 * 1024 * 1024 + 2]);
+    screen
+        .session
+        .send(vec![MESSAGE; rustycrew_peer::MAX_CLIENT_MESSAGE + 2]);
     assert_eq!(screen.frame(RESET).await, too_large(0));
     // A head over the limit.
     screen
@@ -423,10 +425,9 @@ async fn the_list_learns_where_a_machine_answers_without_opening_it() {
     let phone = Phone::new();
     let paired = phone.pair(&machine.address, CODE).await.unwrap();
     let id = paired.id.clone();
-    assert_eq!(
-        phone.core.route(id.clone()).await,
-        Ok(machine.address.clone())
-    );
+    let route = phone.core.route(id.clone()).await.unwrap();
+    assert_eq!(route.address, machine.address);
+    assert_eq!(route.kind, RouteKind::Direct);
     let _impostor = machine.stop().await.replaced().await;
     let error = phone.core.route(id).await.unwrap_err();
     assert!(matches!(error, CoreError::WrongMachine(_)), "{error}");

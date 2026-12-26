@@ -4,6 +4,7 @@ use super::drag::Drag;
 use super::undo::Undo;
 use crate::app::App;
 use crate::prefs::Prefs;
+use crate::sessions::Offer;
 use crate::state::shell::Shell;
 use crate::state::sidebar::{self as rows, Folder, Listed, Opened, SETTLED_FIRST};
 use leptos::prelude::*;
@@ -34,6 +35,8 @@ pub struct SidebarState {
     /// The rows numbered while Ctrl or Cmd is held, in the order they had then.
     pub jumps: RwSignal<Option<Vec<ThreadId>>>,
     pub undo: Undo,
+    /// Past sessions of projects that were just added.
+    pub offers: RwSignal<Vec<Offer>>,
     /// The row being moved.
     pub drag: RwSignal<Option<Drag>>,
 }
@@ -75,6 +78,7 @@ impl SidebarState {
             retitling: RwSignal::new(BTreeSet::new()),
             jumps: RwSignal::new(None),
             undo: Undo::new(),
+            offers: RwSignal::new(Vec::new()),
             drag: RwSignal::new(None),
         }
     }

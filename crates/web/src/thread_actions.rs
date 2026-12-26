@@ -368,12 +368,18 @@ pub fn archive(app: App, ids: &[ThreadId]) {
     }
 }
 
+/// Whether the worktree of a thread was made for it. The user made those that past sessions
+/// ran in.
+fn owns_worktree(thread: &Thread) -> bool {
+    thread.workspace.kind == WorkspaceKind::Worktree && !thread.workspace.borrowed
+}
+
 fn delete(app: App, gone: Vec<Thread>, delete_worktree: bool) {
     let cards = cards(app);
     let calls = gone.into_iter().map(|thread| {
         let call = ThreadDelete {
             id: thread.id.clone(),
-            delete_worktree: delete_worktree && thread.workspace.kind == WorkspaceKind::Worktree,
+            delete_worktree: delete_worktree && owns_worktree(&thread),
         };
         let reply = app.net.call(call);
         async move { (thread, reply.await) }
@@ -418,9 +424,7 @@ pub fn ask_delete(app: App, ids: &[ThreadId]) {
     } else {
         "This permanently clears the conversation history of these threads."
     });
-    let worktree = gone
-        .iter()
-        .find(|thread| thread.workspace.kind == WorkspaceKind::Worktree);
+    let worktree = gone.iter().find(|thread| owns_worktree(thread));
     let title = question("Delete", &gone);
     let run = |with_worktree| {
         let gone = gone.clone();
@@ -1019,6 +1023,16 @@ mod tests {
         assert_eq!(shorten("é🦀éé", 3), "é🦀…");
         assert_eq!(shorten("", 0), "");
         assert_eq!(shorten("ab", 0), "…");
+    }
+
+    #[test]
+    fn only_a_worktree_made_for_the_thread_can_go_with_it() {
+        let mut own = thread("a", "p");
+        assert!(!owns_worktree(&own));
+        own.workspace.kind = WorkspaceKind::Worktree;
+        assert!(owns_worktree(&own));
+        own.workspace.borrowed = true;
+        assert!(!owns_worktree(&own));
     }
 
     #[test]

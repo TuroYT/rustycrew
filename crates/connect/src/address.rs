@@ -78,6 +78,16 @@ pub fn household(address: IpAddr) -> IpAddr {
     }
 }
 
+/// The part of an address that one network cannot change: whoever rents a server or a line often
+/// gets a /48 of IPv6, which has 65,536 households.
+pub fn network(address: IpAddr) -> IpAddr {
+    const REST: u32 = 128 - 48;
+    match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(ip) => Ipv6Addr::from_bits(ip.to_bits() >> REST << REST).into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +147,9 @@ mod tests {
     fn a_home_counts_once() {
         let of = |text: &str| household(text.parse().unwrap()).to_string();
         assert_eq!(of("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::");
+        assert_eq!(of("203.0.113.7"), "203.0.113.7");
+        let of = |text: &str| network(text.parse().unwrap()).to_string();
+        assert_eq!(of("2001:db8:1:2:3:4:5:6"), "2001:db8:1::");
         assert_eq!(of("203.0.113.7"), "203.0.113.7");
     }
 }

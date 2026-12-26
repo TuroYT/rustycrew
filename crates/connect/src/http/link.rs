@@ -3,6 +3,7 @@
 use super::{Failure, Reply, SESSION, Shared, Visitor, cookie_digest, from_our_page, now};
 use crate::{
     relay::{Ending, Joined, Party},
+    store::Seen,
     util::digest,
 };
 use axum::{
@@ -14,7 +15,9 @@ use axum::{
     response::Response,
 };
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
-use rustycrew_connect_api::link::{CLOSE_NOT_ALLOWED, CLOSE_REPLACED, CLOSE_UNLINKED, plain};
+use rustycrew_connect_api::link::{
+    CLOSE_DISABLED, CLOSE_NOT_ALLOWED, CLOSE_REPLACED, CLOSE_UNLINKED, STATUS_DISABLED, plain,
+};
 use rustycrew_peer::{CloseCode, HEADER, MAX_PAYLOAD, SILENCE};
 use rustycrew_proto::ErrorCode;
 use std::time::Duration;
@@ -60,8 +63,9 @@ pub(super) async fn machine(
     upgrade: WebSocketUpgrade,
 ) -> Reply<Response> {
     let token = bearer(&headers)?;
-    let Some(machine) = app.store.machine_seen(token.clone(), now()).await? else {
-        return Err(not_in_list());
+    let machine = match app.store.machine_seen(token.clone(), now()).await? {
+        Seen::Machine(machine) => machine,
+        gone => return Err(kept_out(&gone)),
     };
     if let Some(version) = version(&headers) {
         let note = app.store.machine_version(machine.id.clone(), version);
@@ -75,13 +79,9 @@ pub(super) async fn machine(
         .join(&machine.account, party)
         .ok_or_else(crowded)?;
     // The account may have been disabled since the token was looked up.
-    if app
-        .store
-        .machine_seen(token.clone(), now())
-        .await?
-        .is_none()
-    {
-        return Err(not_in_list());
+    let seen = app.store.machine_seen(token.clone(), now()).await?;
+    if !matches!(seen, Seen::Machine(_)) {
+        return Err(kept_out(&seen));
     }
     tracing::info!(machine = machine.id, address = %visitor, "machine connected");
     Ok(open(app, joined, Pass::Machine(token), upgrade))
@@ -119,7 +119,15 @@ pub(super) async fn client(
     Ok(open(app, joined, Pass::Session(token), upgrade))
 }
 
-fn not_in_list() -> Failure {
+/// A machine that may come back later is told apart from one that has to be linked again.
+fn kept_out(seen: &Seen) -> Failure {
+    if *seen == Seen::Disabled {
+        return Failure::new(
+            StatusCode::from_u16(STATUS_DISABLED).unwrap_or(StatusCode::LOCKED),
+            ErrorCode::Forbidden,
+            "The owner of this server disabled the account of this machine.",
+        );
+    }
     Failure::new(
         StatusCode::UNAUTHORIZED,
         ErrorCode::Forbidden,
@@ -150,12 +158,10 @@ fn open(app: Shared, joined: Joined, pass: Pass, upgrade: WebSocketUpgrade) -> R
 
 /// Notes when a machine was last here, or forgets it if its user asked for that.
 async fn depart(app: &Shared, token: &str, end: End) {
-    let known = match app.store.machine_seen(token.to_owned(), now()).await {
-        Ok(known) => known,
+    let machine = match app.store.machine_seen(token.to_owned(), now()).await {
+        Ok(Seen::Machine(machine)) if end == End::Unlinked => machine,
+        Ok(_) => return,
         Err(error) => return tracing::error!("cannot note that a machine left: {error:#}"),
-    };
-    let Some(machine) = known.filter(|_| end == End::Unlinked) else {
-        return;
     };
     match app
         .store
@@ -188,6 +194,7 @@ impl End {
             Self::Broken => (1002, "This is not the protocol of this server."),
             Self::Silent => (4408, "No sign of life."),
             Self::Ended(Ending::NotAllowed) => (CLOSE_NOT_ALLOWED, "Not allowed any more."),
+            Self::Ended(Ending::Disabled) => (CLOSE_DISABLED, "This account is disabled."),
             Self::Ended(Ending::Replaced) => (CLOSE_REPLACED, "Another copy has connected."),
             Self::Ended(Ending::Renewed) => (4408, "Replaced by a newer connection."),
         };
@@ -312,23 +319,27 @@ async fn keep_time(app: &Shared, joined: &Joined, pass: &Pass) -> End {
                 ping = next(&pace);
             }
             Ok(()) = pace.changed() => ping = next(&pace),
-            _ = looks.tick() => match is_allowed(app, pass).await {
-                Ok(true) => {}
-                Ok(false) => return End::Ended(Ending::NotAllowed),
+            _ = looks.tick() => match barred(app, pass).await {
+                Ok(None) => {}
+                Ok(Some(why)) => return End::Ended(why),
                 Err(error) => tracing::error!("cannot look a session up: {error:#}"),
             },
         }
     }
 }
 
-async fn is_allowed(app: &Shared, pass: &Pass) -> anyhow::Result<bool> {
+/// Why the other end may not be here any more, if so.
+async fn barred(app: &Shared, pass: &Pass) -> anyhow::Result<Option<Ending>> {
     Ok(match pass {
-        Pass::Machine(token) => app
-            .store
-            .machine_seen(token.clone(), now())
-            .await?
-            .is_some(),
-        Pass::Session(token) => app.store.visit(token.clone(), now()).await?.is_some(),
+        Pass::Machine(token) => match app.store.machine_seen(token.clone(), now()).await? {
+            Seen::Machine(_) => None,
+            Seen::Disabled => Some(Ending::Disabled),
+            Seen::Unknown => Some(Ending::NotAllowed),
+        },
+        Pass::Session(token) => match app.store.visit(token.clone(), now()).await? {
+            Some(_) => None,
+            None => Some(Ending::NotAllowed),
+        },
     })
 }
 

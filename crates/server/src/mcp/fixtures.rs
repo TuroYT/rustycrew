@@ -21,6 +21,7 @@ pub fn thread(
         path: "/x".into(),
         branch: None,
         base_branch: None,
+        borrowed: false,
     };
     Thread {
         status,

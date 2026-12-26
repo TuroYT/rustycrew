@@ -292,7 +292,7 @@ fn describe(link: &ConnectLink) -> String {
         ConnectState::Online => "This machine is online there.",
         ConnectState::Connecting => "This machine is connecting.",
         ConnectState::Offline => "This machine is offline there, and tries again by itself.",
-        ConnectState::Removed => "This machine is not in its list any more.",
+        ConnectState::Removed => "This machine is not linked there any more.",
         ConnectState::Unknown => "This program is older than the server that runs.",
     };
     match &link.problem {

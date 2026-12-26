@@ -7,6 +7,7 @@ use super::{
     },
     port::{Asked, LANE_ROOM, Port, Queued},
     requests::Requests,
+    watch::Watch,
 };
 use crate::{
     auth::{Auth, Identity, Session, Stranger},
@@ -15,7 +16,7 @@ use crate::{
 use rustycrew_peer::{
     CloseCode, DeviceKey, Event, Lane, MAX_ABOUT, MAX_MESSAGE, OpenRequest, Refusal,
 };
-use rustycrew_proto::{Device, RpcError, ServerFrame};
+use rustycrew_proto::{Device, RpcError, ServerFrame, WATCH};
 use std::{collections::VecDeque, future::pending, sync::Arc};
 use tokio::{sync::mpsc, time::timeout};
 
@@ -108,6 +109,8 @@ impl From<Stranger> for Turned {
 
 /// An approved device whose streams are open.
 struct Member {
+    /// It only wants to be told what needs the user.
+    watches: bool,
     device: Device,
     session: Session,
     registration: Registration,
@@ -137,8 +140,9 @@ async fn shake_hands(
                 about,
                 code,
             }) => {
+                let watches = code.is_none() && about == WATCH.as_bytes();
                 let known = recognise(web, &device, &about, code).await?;
-                return enter(web, seated, device, known).await;
+                return enter(web, seated, device, known, watches).await;
             }
             Some(Event::Failed(fault)) => {
                 tracing::debug!("encrypted handshake refused: {fault}");
@@ -172,12 +176,13 @@ async fn enter(
     seated: &Seated,
     key: DeviceKey,
     device: Device,
+    watches: bool,
 ) -> Result<Member, Turned> {
     let (registration, frames) = Registration::new(&web.app);
     let client = registration.client;
     let session = Auth::socket_opened(&web.app, &device.id, client, Identity::Key(key));
-    // It may have been revoked just before it was registered.
-    session.check().await.map_err(|end| match end {
+    // It may have been revoked, or got another access, just before it was registered.
+    let device = session.check().await.map_err(|end| match end {
         End::Revoked => Turned::Away(Refusal::NotApproved),
         End::Barred => Turned::Away(Refusal::NotAllowed),
         _ => Turned::Closed(CloseCode::Busy),
@@ -190,6 +195,7 @@ async fn enter(
         return Err(Turned::Closed(CloseCode::Done));
     }
     Ok(Member {
+        watches,
         device,
         session,
         registration,
@@ -205,11 +211,28 @@ async fn talk(
     queued: Queued,
 ) -> End {
     let Member {
+        watches,
         device,
         session,
         registration,
         frames,
     } = member;
+    let mut stopping = web.stopping.clone();
+    if watches {
+        let watch = Watch {
+            app: &web.app,
+            session: &session,
+            port: &seated.port,
+            number: seated.number,
+            renew: web.timing.renew,
+        };
+        return tokio::select! {
+            biased;
+            end = session.cut() => end,
+            _ = stopping.wait_for(|stopping| *stopping) => End::Stopping,
+            end = watch.run(frames, events) => end,
+        };
+    }
     let requests = Requests::new(web, &seated.port, seated.number, &device);
     let (calls, replies) = Calls::new(web, registration.client, device, session);
     let (messages, waiting) = mpsc::unbounded_channel();
@@ -221,7 +244,6 @@ async fn talk(
             pending: VecDeque::new(),
         },
     };
-    let mut stopping = web.stopping.clone();
     tokio::select! {
         // Revocation first: nothing that waits may delay it.
         biased;

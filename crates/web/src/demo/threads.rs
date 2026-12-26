@@ -32,6 +32,7 @@ pub fn thread(now: Millis, id: &str, project: &str, title: &str) -> Thread {
         path: format!("/home/ada/code/{project}"),
         branch: Some("main".into()),
         base_branch: None,
+        borrowed: false,
     };
     let mut thread = Thread::new(id.into(), project.into(), title, config(), workspace, now);
     thread.last_visited_at = Some(now);
@@ -63,6 +64,7 @@ fn in_worktree(thread: &mut Thread) {
         path: format!("/home/ada/.local/share/rustycrew/worktrees/{branch}"),
         branch: Some(branch),
         base_branch: Some("main".into()),
+        borrowed: false,
     };
 }
 
