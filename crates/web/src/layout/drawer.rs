@@ -1,12 +1,16 @@
 //! The terminals under the conversation, or under the form of a new thread.
 
-use super::titlebar::focus_is_lost;
+use super::titlebar::{focus_is_lost, has_focus};
 use crate::app::use_app;
 use crate::prefs::PrefsData;
+use crate::router::Route;
+use crate::ui::motion::{Edge, Slide};
 use crate::ui::{Axis, Splitter};
 use leptos::prelude::*;
 
 const MIN: f64 = 180.0;
+/// What gives way to it.
+const OVER: &str = ".conversation-foot, .timeline-column, .main .hero";
 
 #[component]
 pub fn Drawer() -> impl IntoView {
@@ -15,17 +19,24 @@ pub fn Drawer() -> impl IntoView {
     let shown = Memo::new(move |_| {
         app.panels.drawer() && app.shell.full_access() && app.current_project().is_some()
     });
-    // The drawer had the focus and took it along.
-    Effect::new(move |before: Option<bool>| {
-        let shown = shown.get();
-        if before == Some(true) && !shown {
-            request_animation_frame(move || {
-                if focus_is_lost() {
-                    app.commands.run("composer.focus");
-                }
-            });
+    let slide = Slide::new(shown.get_untracked(), ".main > .drawer", Edge::Bottom);
+    Effect::new(move |before: Option<(bool, Route)>| {
+        let now = (shown.get(), app.router.workspace.get());
+        if let Some((was_shown, screen)) = before
+            && was_shown != now.0
+        {
+            // Going to another thread shows it as it was left.
+            slide.set(now.0, screen == now.1, OVER);
+            // The drawer had the focus and took it along.
+            if was_shown {
+                request_animation_frame(move || {
+                    if focus_is_lost() || has_focus(".drawer") {
+                        app.commands.run("composer.focus");
+                    }
+                });
+            }
         }
-        shown
+        now
     });
     // Three quarters of the window; the styles hold it to those of the screen.
     let limit = Signal::derive(|| {
@@ -34,9 +45,10 @@ pub fn Drawer() -> impl IntoView {
         (window * 0.75).max(MIN).round()
     });
     view! {
-        <Show when=move || shown.get()>
+        <Show when=move || slide.drawn.get()>
             <section
-                class="drawer" aria-label="Terminal drawer" data-area="Terminal" tabindex="-1"
+                class="drawer" class:leaving=slide.leaving inert=slide.leaving
+                aria-label="Terminal drawer" data-area="Terminal" tabindex="-1"
                 style:--drawer-height=move || format!("{}px", height.get())
             >
                 <Splitter

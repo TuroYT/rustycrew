@@ -209,10 +209,8 @@
     display: none;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .refreshing .icon {
-    animation: spin 1s linear infinite;
-  }
+.refreshing .icon {
+  animation: spin 1s linear infinite;
 }
 
 /* Files */

@@ -11,26 +11,51 @@
 
 /* Sidebar */
 
+/* These follow the pointer. A property that is not inherited changes the style of a single
+   element; otherwise each step of a drag would work out the style of all that is inside. */
+@property --sidebar-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 256px;
+}
+@property --sidebar-drag {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --panel-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 540px;
+}
+@property --drawer-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 280px;
+}
+
+.sidebar-frame,
+.sidebar-content {
+  width: clamp(13rem, var(--sidebar-width), max(13rem, 100vw - 640px));
+}
 .sidebar-frame {
   position: relative;
   flex: none;
-  --sidebar-inner: clamp(13rem, var(--sidebar-width), max(13rem, 100vw - 640px));
-  width: var(--sidebar-inner);
-  transition: width var(--panel-duration) ease-out;
 }
 .sidebar-content {
   position: absolute;
   inset: 0 0 0 auto;
   display: flex;
   flex-direction: column;
-  width: var(--sidebar-inner);
   border-inline-end: 1px solid var(--border);
   background: var(--sidebar) var(--grain);
 }
+/* It gives its place at once, and its content slides out over the rest. */
 .sidebar-frame.closed {
+  z-index: var(--z-sheet);
   width: 0;
   visibility: hidden;
-  transition: width var(--panel-duration) ease-out, visibility 0s var(--panel-duration);
+  transition: visibility 0s var(--spring-time);
 }
 /* Kept free for the button that opens and closes the sidebar. */
 .sidebar-top {
@@ -136,6 +161,8 @@
   flex-direction: column;
   min-width: 0;
   background: var(--background);
+  /* What slides out of it does not cover what is beside. */
+  overflow: clip;
 }
 .main:focus,
 .panel:focus,
@@ -275,13 +302,14 @@
   width: auto;
   border: 0;
 }
-.panel-opening {
-  animation: panel-in var(--panel-duration) ease-out;
+/* It is where it goes, past the edge, and src/ui/motion.rs slides it from where it was. */
+.panel.leaving {
+  position: absolute;
+  inset: 0 auto 0 100%;
+  z-index: var(--z-sheet);
 }
-@keyframes panel-in {
-  from {
-    margin-inline-end: calc(-1 * var(--panel-width));
-  }
+.panel.maximized.leaving {
+  width: 100%;
 }
 .panel > .splitter {
   position: absolute;
@@ -305,7 +333,9 @@
   min-width: 320px;
   background: var(--popover);
   box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.05);
-  animation: sheet-in var(--panel-duration) ease-in-out;
+}
+.panel.sheet-panel.leaving {
+  inset: 0 auto 0 100%;
 }
 @media (max-width: 760px) {
   .panel.sheet-panel {
@@ -320,7 +350,10 @@
   background: var(--backdrop);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
-  animation: fade-in 200ms;
+}
+.scrim.leaving {
+  animation: fade-out var(--leave) forwards;
+  pointer-events: none;
 }
 .panel-tabs {
   flex: none;
@@ -353,6 +386,10 @@
   border-top: 1px solid color-mix(in srgb, var(--foreground) 17%, transparent);
   background: var(--background);
 }
+.drawer.leaving {
+  position: absolute;
+  inset: 100% 0 auto;
+}
 /* A phone on its side: the conversation keeps room for its field. */
 @media (max-height: 30rem) {
   .drawer {
@@ -380,7 +417,6 @@
   background: var(--backdrop);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
-  animation: fade-in 150ms ease-out;
 }
 .route-modal {
   position: relative;
@@ -391,7 +427,6 @@
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   background: var(--background);
   overflow: hidden;
-  animation: route-modal-in 150ms ease-out;
 }
 /* Under the page, where it hides neither its bar nor its first heading. */
 .route-modal > .banner {
@@ -402,12 +437,6 @@
 }
 .route-modal:focus {
   outline: none;
-}
-@keyframes route-modal-in {
-  from {
-    opacity: 0;
-    scale: 0.985;
-  }
 }
 @media (min-width: 640px) {
   .route-modal-scrim {
@@ -473,6 +502,10 @@
   width: var(--details-width);
   max-width: calc(100% - 2 * var(--floating-inset));
   pointer-events: none;
+}
+.details-slot.leaving {
+  right: auto;
+  left: 100%;
 }
 .details-slot > * {
   max-height: 100%;
@@ -637,20 +670,15 @@
     z-index: var(--z-dialog);
     width: calc(100vw - 12px);
     visibility: visible;
-    translate: var(--sidebar-drag, 0) 0;
-    transition: translate 200ms var(--ease-drawer);
+    translate: var(--sidebar-drag) 0;
   }
   .sidebar-content {
     width: 100%;
     padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
   }
-  .sidebar-frame.dragging {
-    transition: none;
-  }
   .sidebar-frame.closed {
-    translate: -100% 0;
+    left: calc(12px - 100vw);
     visibility: hidden;
-    transition: translate 200ms var(--ease-drawer), visibility 0s 200ms;
   }
   .sidebar-rail,
   .sidebar-restore {

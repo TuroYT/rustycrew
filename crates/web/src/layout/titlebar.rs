@@ -21,6 +21,12 @@ pub fn focus_is_lost() -> bool {
     active.is_none_or(|element| element.tag_name() == "BODY")
 }
 
+/// Whether the focus is inside what the selector finds.
+pub fn has_focus(within: &str) -> bool {
+    let active = document().active_element();
+    active.is_some_and(|element| matches!(element.closest(within), Ok(Some(_))))
+}
+
 #[component]
 pub fn Titlebar() -> impl IntoView {
     let frame = expect_context::<Frame>();

@@ -13,7 +13,6 @@
   --contrast-line-boost: 0%;
   --contrast-target: light-dark(#000, #fff);
   --glass-opacity: 80%;
-  --panel-duration: 0ms;
 
   /* What the system draws over the page. The Android app sets them from src/phone/. */
   --safe-top: env(safe-area-inset-top, 0px);
@@ -203,12 +202,16 @@
   --shadow-dialog: 0 24px 64px -24px rgb(0 0 0 / 0.65);
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 0.05);
   --shadow-toast: 0 20px 25px -5px rgb(0 0 0 / 0.25), 0 8px 10px -6px rgb(0 0 0 / 0.25);
-  --grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  /* A picture and not an SVG filter: WebKit computes a filter again at each repaint, on every
+     core, and opening a menu took 400 ms. */
+  --grain: url("/grain.png");
 
-  /* Motion */
+  /* Motion: see DESIGN.md. The spring is that of src/ui/motion.rs, and a test compares them. */
   --fast: 150ms ease-out;
   --slow: 200ms ease-in-out;
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --leave: 120ms;
+  --spring-time: 350ms;
+  --spring: linear(0, 0.14, 0.377, 0.585, 0.737, 0.839, 0.905, 0.945, 0.969, 0.984, 0.992, 0.997, 1);
 }
 
 :root[data-theme="dark"] {

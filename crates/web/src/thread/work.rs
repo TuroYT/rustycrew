@@ -366,10 +366,12 @@ fn Call(row: Arc<Row>, live: Signal<bool>) -> impl IntoView {
             <LineIcon icon=glyph failed/>
             <span class="line-label" dir="auto">
                 <span class:shine=shining data-text=label>{label}</span>
-                {move || {
-                    let (added, removed) = changes.get();
-                    (added + removed > 0).then(|| view! { <Counts added removed/> })
-                }}
+                <Show when=move || changes.with(|(added, removed)| added + removed > 0)>
+                    <Counts
+                        added=Signal::derive(move || changes.get().0)
+                        removed=Signal::derive(move || changes.get().1)
+                    />
+                </Show>
             </span>
             <LineEnd at fold/>
         </button>

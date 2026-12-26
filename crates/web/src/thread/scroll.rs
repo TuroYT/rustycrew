@@ -6,6 +6,7 @@
 
 use crate::panel::lazy::{Lazy, MARGIN};
 use crate::state::open::{Memory, Place};
+use crate::ui::motion::{Along, Places, after_layout, matching, moves, unfold};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -19,6 +20,9 @@ const NEAR_TOP: f64 = MARGIN + 1500.0;
 pub const UNDER_TOP: f64 = 24.0;
 /// The part of the way left that following covers in a frame.
 const GLIDE: f64 = 0.22;
+/// What gives way when something opens, and what opens.
+const MOVING: &str = "[data-part], .line, .line-details";
+const FOLDING: &str = "[data-part], .line-details, .work-group";
 
 /// What stays in place when the conversation changes size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +104,7 @@ impl Scroller {
     /// there is room for older rows.
     pub fn watch(self, on_top: Callback<()>) {
         let observer = StoredValue::new_local(None::<web_sys::ResizeObserver>);
-        let height = StoredValue::new(0);
+        let size = StoredValue::new((0, 0));
         Effect::new(move || {
             let (Some(view), Some(column)) = (self.view.get(), self.column.get()) else {
                 return;
@@ -121,8 +125,9 @@ impl Scroller {
                 // A window that changes size and what is drawn above move everything at once,
                 // new text glides.
                 let drew = self.drawing.try_update_value(std::mem::take) == Some(true);
-                let same = height.get_value() == view.client_height() && !drew;
-                height.set_value(view.client_height());
+                let now = (view.client_width(), view.client_height());
+                let same = size.get_value() == now && !drew;
+                size.set_value(now);
                 self.settle(same);
                 self.ask_for_more(on_top);
                 self.moved.notify();
@@ -178,7 +183,20 @@ impl Scroller {
     }
 
     /// Called when the reader opens or closes something: what they pressed must not move.
+    /// What is under it slides to its new place, and what was added unfolds.
     pub fn hold(self) {
+        let places = Places::of(self.near(MOVING), Along::Y);
+        // All of it: what was out of sight and comes closer is not new.
+        let known = self.column.get_untracked();
+        let known = known.map_or_else(Vec::new, |column| matching(&column, FOLDING));
+        after_layout(move || {
+            places.play();
+            if moves() {
+                let mut added = self.near(FOLDING);
+                added.retain(|now| !known.contains(now));
+                unfold(&added);
+            }
+        });
         self.set_hold(Hold::Line);
         let pressed = crate::ui::focused().and_then(|element| self.part_of(&element));
         match pressed {
@@ -204,11 +222,41 @@ impl Scroller {
         self.lazy.catch_up();
     }
 
-    /// Puts the last row the user wrote under the top, with room for the answer.
+    /// Puts the last row the user wrote under the top, with room for the answer. It leaves
+    /// the message field for there, and what was on screen goes up with it.
     pub fn to_sent(self, part: &str) {
-        if self.go(part) {
-            self.set_hold(Hold::Sent);
+        let mut places = Places::of(self.near("[data-part]"), Along::Y);
+        if !self.go(part) {
+            return;
         }
+        self.set_hold(Hold::Sent);
+        if let (Some(row), Some(field)) = (self.part(part), self.field()) {
+            places.start(&row, field);
+        }
+        after_layout(move || places.play());
+    }
+
+    /// The top of the message field on the screen.
+    fn field(self) -> Option<f64> {
+        let foot = self.view.get_untracked()?.parent_element()?;
+        let card = foot.query_selector(".composer-card").ok()??;
+        Some(card.get_bounding_client_rect().top())
+    }
+
+    /// What matches in the view or in the screen after it.
+    fn near(self, selector: &str) -> Vec<web_sys::HtmlElement> {
+        let Some((view, column)) = self.view.get_untracked().zip(self.column.get_untracked())
+        else {
+            return Vec::new();
+        };
+        let view = view.get_bounding_client_rect();
+        let end = view.bottom() + view.height();
+        let mut found = matching(&column, selector);
+        found.retain(|element| {
+            let rect = element.get_bounding_client_rect();
+            rect.bottom() > view.top() && rect.top() < end
+        });
+        found
     }
 
     /// Shows a part of the conversation near the top. Returns whether it is on screen.
@@ -367,7 +415,7 @@ impl Scroller {
         let end = (self.content() - f64::from(view.client_height())).max(0.0);
         let top = f64::from(view.scroll_top());
         let near = end > top && end - top < f64::from(view.client_height());
-        if !(smooth && near) || crate::ui::reduced_motion() {
+        if !(smooth && near) || !moves() {
             self.move_to(view, end);
         } else if !self.gliding.get_value() {
             self.gliding.set_value(true);

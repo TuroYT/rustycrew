@@ -22,7 +22,7 @@ pub fn restore(data: &PrefsData) -> PrefsData {
         code_font: d.code_font,
         terminal_font: d.terminal_font,
         font_smoothing: d.font_smoothing,
-        panel_animation_ms: d.panel_animation_ms,
+        motion: d.motion,
         chat_width: d.chat_width,
         time_format: d.time_format,
         shared_panel_width: d.shared_panel_width,

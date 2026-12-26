@@ -3,6 +3,7 @@
 
 use super::button::IconButton;
 use super::icon::Icon;
+use super::motion::{grow_from_press, leave_on_cleanup};
 use super::{focused, refocus, unique};
 use leptos::html;
 use leptos::prelude::*;
@@ -134,8 +135,10 @@ pub fn Modal(
     Effect::new(move || {
         if let Some(dialog) = node.get().filter(|dialog| !dialog.open()) {
             let _ = dialog.show_modal();
+            grow_from_press(&dialog);
         }
     });
+    leave_on_cleanup(node);
     on_cleanup(move || {
         if let Some(Some(before)) = before.try_get_value() {
             // Once the dialog is gone, otherwise the page is still inert.

@@ -5,7 +5,9 @@ use super::controls::{Block, ChoiceRow, Pref, SliderRow, SwitchRow, TextRow, cho
 use super::index;
 use super::swatches::{self, Swatch};
 use crate::app::use_app;
-use crate::prefs::{ChatWidth, DiffColors, DiffLayout, EffortDisplay, Palette, PrefsData, Theme};
+use crate::prefs::{
+    ChatWidth, DiffColors, DiffLayout, EffortDisplay, Motion, Palette, PrefsData, Theme,
+};
 use crate::ui::{Button, Glyph, Icon, Kind, Size, unique};
 use leptos::prelude::*;
 
@@ -40,9 +42,9 @@ pub fn Appearance() -> impl IntoView {
                 entry=&index::EFFORT_DISPLAY binding=Pref::new(|p| p.effort_display, |p, v| p.effort_display = v)
                 options=choices(EffortDisplay::ALL, EffortDisplay::label)
             />
-            <SliderRow
-                entry=&index::PANEL_ANIMATION binding=Pref::new(|p| p.panel_animation_ms, |p, v| p.panel_animation_ms = v)
-                min=0 max=400 step=10 unit=" ms"
+            <ChoiceRow
+                entry=&index::MOTION binding=Pref::new(|p| p.motion, |p, v| p.motion = v)
+                options=choices(Motion::ALL, Motion::label)
             />
             <SwitchRow entry=&index::COMPOSER_CONTEXT binding=Pref::new(|p| p.composer_context, |p, v| p.composer_context = v)/>
         </Block>

@@ -49,6 +49,16 @@ pub struct Memory {
     pub stopped_at: ArcRwSignal<Option<Millis>>,
 }
 
+/// Shows the text that came, a little in each frame until none is left. Those who asked for
+/// less movement get it as it comes.
+fn show_text(state: ThreadState) {
+    request_animation_frame(move || {
+        if state.flush(crate::ui::motion::moves()) {
+            show_text(state);
+        }
+    });
+}
+
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -234,7 +244,7 @@ impl OpenThreads {
         match state.apply(seq, change) {
             Applied::Done | Applied::Ignored => {}
             // Not called while the page is hidden; the text waits.
-            Applied::Flush => request_animation_frame(move || state.flush()),
+            Applied::Flush => show_text(state),
             Applied::Resync => self.retry(&state),
         }
     }

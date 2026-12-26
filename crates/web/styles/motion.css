@@ -1,0 +1,150 @@
+/* Movement: how things come and go. What changes place is moved by src/ui/motion.rs, along
+   the same spring. DESIGN.md says what may move. */
+
+:root {
+  /* Where things start from. */
+  --from-scale: 0.94;
+  --from-shift: 1;
+  /* What opened a layer, in its own box. */
+  --origin: 50% 50%;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes grow {
+  from {
+    scale: var(--from-scale);
+  }
+}
+@keyframes rise {
+  from {
+    translate: 0 calc(var(--from-shift) * 0.75rem);
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+}
+
+/* Menus and dialogs grow from what opened them. They can be used from the first frame. */
+
+.layer:popover-open,
+.dialog[open],
+.sheet[open] {
+  transform-origin: var(--origin);
+  animation:
+    grow var(--spring-time) var(--spring),
+    fade-in var(--leave) ease-out;
+}
+.route-modal {
+  transform-origin: var(--origin);
+  animation: grow var(--spring-time) var(--spring);
+}
+.sheet[open] {
+  --from-scale: 1;
+  animation-name: sheet-in, fade-in;
+}
+@keyframes sheet-in {
+  from {
+    translate: calc(var(--from-shift) * 4rem) 0;
+  }
+}
+@media (max-width: 639px) {
+  .dialog[open]:not(.palette) {
+    animation-name: rise, fade-in;
+  }
+}
+.dialog::backdrop,
+.sheet::backdrop,
+.scrim {
+  animation: fade-in 200ms ease-out;
+}
+/* What is in it fades with it. */
+.route-modal-scrim {
+  animation: fade-in var(--leave) ease-out;
+}
+.card-arriving {
+  transform-origin: 50% 100%;
+  animation:
+    rise var(--spring-time) var(--spring),
+    fade-in 200ms ease-out;
+}
+
+/* The picture of something that is no longer there: see `leave` in src/ui/motion.rs. */
+
+.ghost {
+  position: fixed;
+  inset: auto;
+  z-index: var(--z-toast);
+  margin: 0;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  animation: fade-out var(--leave) ease-out forwards;
+}
+.ghost:is(.menu, .picker, .dialog, .sheet) {
+  display: flex;
+  flex-direction: column;
+}
+.ghost-backdrop {
+  inset: 0;
+  background: var(--backdrop);
+}
+.ghost :is(*, *::before, *::after) {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* What is pressed says so in the same frame, and springs back when let go. */
+
+.button,
+.send {
+  transition:
+    background-color 150ms,
+    box-shadow 150ms,
+    opacity 150ms,
+    scale var(--spring-time) var(--spring);
+}
+:is(.button, .send):active {
+  transition-duration: 0s;
+}
+.send:active:not([aria-disabled="true"]) {
+  scale: 0.92;
+}
+
+/* A tick that is made while one looks: it is 23 long. Never on what was already there. */
+
+:is(.copied, .drawn) > .icon path {
+  stroke-dasharray: 24;
+  animation: draw 260ms ease-out;
+}
+.rolling {
+  display: inline-block;
+}
+
+/* Less movement: things fade and stay where they are. */
+
+:root[data-motion="reduced"] {
+  --from-scale: 1;
+  --from-shift: 0;
+}
+:root[data-motion="reduced"] :is(*, *::before, *::after) {
+  transition-property: opacity, color, background-color, border-color, box-shadow, visibility !important;
+}
+:root[data-motion="off"] :is(*, *::before, *::after, *::backdrop) {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}

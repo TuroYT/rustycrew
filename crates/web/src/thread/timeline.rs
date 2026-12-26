@@ -27,28 +27,39 @@ use std::collections::HashSet;
 #[derive(Clone, Copy)]
 pub struct Window {
     pub all: RwSignal<Vec<Block>>,
-    /// Drawn from this ordinal on.
-    floor: RwSignal<Option<i64>>,
+    /// The first ordinal of each page shown, oldest first. Each time older blocks are shown they
+    /// are a page of their own: `<For>` takes out and puts back all that is under several new
+    /// elements, but not under a single one.
+    pages: RwSignal<Vec<i64>>,
 }
 
 impl Window {
     fn new() -> Self {
         Self {
             all: RwSignal::new(Vec::new()),
-            floor: RwSignal::new(None),
+            pages: RwSignal::new(Vec::new()),
         }
     }
 
-    /// The blocks to draw. Tracked.
-    pub fn shown(self) -> Vec<Block> {
-        let floor = self.floor.get().unwrap_or(i64::MIN);
-        self.all.with(|all| {
-            let from = all.partition_point(|block| block.ordinal < floor);
-            all[from..].to_vec()
-        })
+    /// Subscribes to the blocks shown.
+    pub fn track(self) {
+        self.pages.track();
+        self.all.track();
     }
 
-    /// Draws the conversation from this block on, if it is not already. Returns whether
+    fn floor(self) -> Option<i64> {
+        self.pages.with(|pages| pages.first().copied())
+    }
+
+    /// Shows the blocks from this ordinal on too.
+    fn lower_to(self, floor: Option<i64>) {
+        let now = untrack(|| self.floor());
+        if let Some(floor) = floor.filter(|floor| now.is_none_or(|now| *floor < now)) {
+            self.pages.update(|pages| pages.insert(0, floor));
+        }
+    }
+
+    /// Shows the conversation from this block on, if it is not already. Returns whether
     /// there is such a block.
     pub fn reveal(self, key: &str) -> bool {
         let ordinal = self
@@ -57,18 +68,27 @@ impl Window {
         let Some(ordinal) = ordinal else {
             return false;
         };
-        if self
-            .floor
-            .get_untracked()
-            .is_some_and(|floor| ordinal < floor)
-        {
-            self.floor.set(
+        if untrack(|| self.floor()).is_some_and(|floor| ordinal < floor) {
+            self.lower_to(
                 self.all
                     .with_untracked(|all| lower(&ordinals(all), Some(ordinal.saturating_add(1)))),
             );
         }
         true
     }
+}
+
+/// The pages from their first ordinals: where each starts, and where the next one does.
+fn bounds(pages: &[i64]) -> Vec<(i64, i64)> {
+    let next = pages.iter().skip(1).copied().chain([i64::MAX]);
+    pages.iter().copied().zip(next).collect()
+}
+
+/// The blocks of a page.
+fn page(all: &[Block], (from, until): (i64, i64)) -> Vec<Block> {
+    let from = all.partition_point(|block| block.ordinal < from);
+    let until = all.partition_point(|block| block.ordinal < until);
+    all[from..until].to_vec()
 }
 
 /// Every row, oldest first. Only the newest are drawn at first; older ones follow as the
@@ -88,14 +108,15 @@ pub fn Timeline() -> impl IntoView {
     });
     lay_out(chat, window, turns);
 
-    let Window { all, floor } = window;
+    let Window { all, pages } = window;
     let hidden = Memo::new(move |_| {
-        let floor = floor.get().unwrap_or(i64::MIN);
+        let floor = window.floor().unwrap_or(i64::MIN);
         all.with(|all| all.first().is_some_and(|first| first.ordinal < floor))
     });
     let show_older = Callback::new(move |()| {
         if hidden.get_untracked() {
-            floor.set(all.with_untracked(|all| lower(&ordinals(all), floor.get_untracked())));
+            let floor = untrack(|| window.floor());
+            window.lower_to(all.with_untracked(|all| lower(&ordinals(all), floor)));
         } else {
             chat.app.open.load_older(&chat.state());
         }
@@ -143,8 +164,13 @@ pub fn Timeline() -> impl IntoView {
                     <Older show_older/>
                 </Show>
                 <Show when=move || empty.get()><Empty/></Show>
-                <For each=move || window.shown() key=|block| block.key.clone() let:block>
-                    <Part block draw=block_view/>
+                <For each=move || pages.with(|pages| bounds(pages)) key=|page| page.0 let:bounds>
+                    <For
+                        each=move || all.with(|all| page(all, bounds))
+                        key=|block| block.key.clone() let:block
+                    >
+                        <Part block draw=block_view/>
+                    </For>
                 </For>
                 <Requests/>
                 <ThreadNow/>
@@ -170,7 +196,7 @@ fn lay_out(chat: Chat, window: Window, turns: Memo<Vec<Stretch>>) {
     let memory = chat.memory();
     let folds = RwSignal::from(memory.turns.clone());
     let display = chat.app.prefs.memo(|prefs| prefs.tool_calls);
-    let Window { all, floor } = window;
+    let all = window.all;
     let run = move || {
         let next = rows.with(|rows| {
             let layout = turns.with(|turns| {
@@ -189,8 +215,8 @@ fn lay_out(chat: Chat, window: Window, turns: Memo<Vec<Stretch>>) {
             untrack(|| chat.set_children(layout.children, rows));
             all.with_untracked(|before| blocks(layout.parts, rows, before))
         });
-        if floor.with_untracked(Option::is_none) {
-            floor.set(first_floor(&next, memory.place()));
+        if untrack(|| window.floor()).is_none() {
+            window.lower_to(first_floor(&next, memory.place()));
         }
         if !all.with_untracked(|before| same_blocks(before, &next)) {
             all.set(next);
@@ -442,6 +468,20 @@ mod tests {
         assert_eq!(summary(1, 0).as_deref(), Some("Waiting for you"));
         assert_eq!(summary(0, 2).as_deref(), Some("2 queued"));
         assert_eq!(summary(2, 1).as_deref(), Some("Waiting for you · 1 queued"));
+    }
+
+    #[test]
+    fn pages_share_out_the_blocks() {
+        assert_eq!(bounds(&[]), []);
+        assert_eq!(bounds(&[4]), [(4, i64::MAX)]);
+        assert_eq!(bounds(&[1, 4, 9]), [(1, 4), (4, 9), (9, i64::MAX)]);
+        let rows = rows(10);
+        let all = blocks((0..10).map(Part::Row).collect(), &rows, &[]);
+        let ordinals = |bounds| ordinals(&page(&all, bounds));
+        assert_eq!(ordinals((1, 4)), [1, 2, 3]);
+        assert_eq!(ordinals((9, i64::MAX)), [9, 10]);
+        assert_eq!(ordinals((11, i64::MAX)), [0; 0]);
+        assert_eq!(super::page(&[], (1, 4)).len(), 0);
     }
 
     #[test]

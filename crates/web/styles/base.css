@@ -158,17 +158,6 @@ input[type="search"]::-webkit-search-cancel-button {
   transition: none !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0s !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0s !important;
-    scroll-behavior: auto !important;
-  }
-}
-
 @keyframes spin {
   to {
     transform: rotate(1turn);
@@ -229,17 +218,15 @@ input[type="search"]::-webkit-search-cancel-button {
 .shine {
   position: relative;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .shine::after {
-    content: attr(data-text);
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    color: var(--foreground);
-    mask: linear-gradient(90deg, transparent, #000 50%, transparent) no-repeat 0 0 / 72px 100%;
-    animation: shine 2.2s steps(30) infinite;
-  }
+:root:not([data-motion="off"]) .shine::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--foreground);
+  mask: linear-gradient(90deg, transparent, #000 50%, transparent) no-repeat 0 0 / 72px 100%;
+  animation: shine 2.2s steps(30) infinite;
 }
 
 /* Materials */

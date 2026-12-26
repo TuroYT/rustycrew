@@ -2,18 +2,16 @@
 
 use super::drag::elements;
 use crate::layout::titlebar::focus_is_lost;
-use crate::ui::{reduced_motion, refocus};
-use js_sys::{Array, Function, Object, Reflect};
+use crate::ui::motion::{Spring, animate, bring, moves};
+use crate::ui::refocus;
 use leptos::prelude::*;
 use rustycrew_proto::ThreadId;
 use std::collections::HashMap;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsCast;
 use web_sys::HtmlElement;
 
-const DURATION: f64 = 150.0;
-/// Rows that go further, or lists longer than this, fade instead.
-const FAR: i32 = 40;
-const MANY: usize = 40;
+/// How long a row takes to appear.
+const APPEAR: f64 = 200.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Motion {
@@ -23,13 +21,14 @@ enum Motion {
     Fade,
 }
 
-fn motion(before: Option<i32>, now: i32, rows: usize) -> Motion {
+/// `seen` is the part of the list on screen, from top to bottom.
+fn motion(before: Option<i32>, now: i32, seen: (i32, i32)) -> Motion {
+    let is_seen = |at: i32| (seen.0..seen.1).contains(&at);
     match before {
         Some(before) if before == now => Motion::Still,
-        Some(before) if (before - now).abs() > FAR || rows > MANY => Motion::Fade,
-        Some(before) => Motion::Slide(before - now),
-        // A row that was not there has nowhere to come from.
-        None => Motion::Still,
+        Some(before) if is_seen(before) || is_seen(now) => Motion::Slide(before - now),
+        None if is_seen(now) => Motion::Fade,
+        _ => Motion::Still,
     }
 }
 
@@ -44,17 +43,11 @@ fn rows() -> Vec<(ThreadId, i32, HtmlElement)> {
         .collect()
 }
 
-/// `element.animate(…)`, without adding a part of `web-sys` for this alone.
-fn animate(element: &HtmlElement, property: &str, from: &str, to: &str) -> Result<(), JsValue> {
-    let frames = Object::new();
-    let values = Array::of2(&from.into(), &to.into());
-    Reflect::set(&frames, &property.into(), &values)?;
-    let timing = Object::new();
-    Reflect::set(&timing, &"duration".into(), &DURATION.into())?;
-    Reflect::set(&timing, &"easing".into(), &"ease-out".into())?;
-    let animate: Function = Reflect::get(element, &"animate".into())?.dyn_into()?;
-    animate.call2(element, &frames, &timing)?;
-    Ok(())
+/// The part of the list on screen, in the measures of its rows, with a row more at the top.
+fn seen(row: &HtmlElement) -> Option<(i32, i32)> {
+    let view = row.closest(".scroll-fade").ok()??;
+    let top = view.scroll_top();
+    Some((top - row.offset_height(), top + view.client_height()))
 }
 
 /// Who had the focus, when the list takes it away by moving or removing its row.
@@ -98,15 +91,25 @@ impl Rows {
             return;
         };
         let rows = rows();
-        let still = reduced_motion();
-        for (id, top, row) in &rows {
-            // Purely for the eye: a browser without it shows the list as it is.
-            let _ = match motion(before.get(id).copied(), *top, rows.len()) {
-                _ if still => Ok(()),
-                Motion::Still => Ok(()),
-                Motion::Slide(by) => animate(row, "translate", &format!("0 {by}px"), "0 0"),
-                Motion::Fade => animate(row, "opacity", "0", "1"),
-            };
+        // A list that just came has nothing to tell.
+        let seen = rows
+            .first()
+            .filter(|_| moves() && !before.is_empty())
+            .and_then(|(_, _, row)| seen(row));
+        if let Some(seen) = seen {
+            for (id, top, row) in &rows {
+                match motion(before.get(id).copied(), *top, seen) {
+                    Motion::Still => {}
+                    Motion::Slide(by) => {
+                        bring(row, (0.0, by.into()), (0.0, 0.0), Spring::MOVE, || ());
+                    }
+                    Motion::Fade => {
+                        let steps = ["0".to_owned(), "1".to_owned()];
+                        // Purely for the eye: a browser without it shows the row at once.
+                        let _ = animate(row, "opacity", &steps, APPEAR);
+                    }
+                }
+            }
         }
         let places: HashMap<ThreadId, i32> =
             rows.iter().map(|(id, top, _)| (id.clone(), *top)).collect();
@@ -152,13 +155,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn short_ways_slide_and_long_ones_fade() {
-        assert_eq!(motion(None, 10, 5), Motion::Still);
-        assert_eq!(motion(Some(10), 10, 500), Motion::Still);
-        assert_eq!(motion(Some(50), 10, 40), Motion::Slide(40));
-        assert_eq!(motion(Some(51), 10, 5), Motion::Fade);
-        assert_eq!(motion(Some(0), 40, 5), Motion::Slide(-40));
-        assert_eq!(motion(Some(11), 10, 41), Motion::Fade);
+    fn only_what_is_seen_moves() {
+        let seen = (100, 700);
+        assert_eq!(motion(None, 200, seen), Motion::Fade);
+        assert_eq!(motion(None, 700, seen), Motion::Still);
+        assert_eq!(motion(Some(200), 200, seen), Motion::Still);
+        assert_eq!(motion(Some(500), 100, seen), Motion::Slide(400));
+        // It comes from under the edge, or goes there.
+        assert_eq!(motion(Some(3000), 100, seen), Motion::Slide(2900));
+        assert_eq!(motion(Some(699), 5000, seen), Motion::Slide(-4301));
+        assert_eq!(motion(Some(99), 700, seen), Motion::Still);
     }
 
     #[test]
