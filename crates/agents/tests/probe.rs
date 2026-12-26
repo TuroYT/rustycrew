@@ -323,13 +323,49 @@ read line
 read line
 echo '{"id":2,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":false}}'
 read line
-echo '{"id":3,"result":{"data":[{"model":"m","displayName":"M"}],"nextCursor":null}}'
+echo '{"id":3,"result":{"data":[{"model":"m","displayName":"M","isDefault":true}],"nextCursor":null}}'
+read line
+echo '{"id":4,"error":{"code":-32601,"message":"Method not found"}}'
 sleep 5"#,
     );
     let found = probe(&launch).await;
     assert_eq!(found.status, AgentStatus::Ready, "{:?}", found.status);
     assert_eq!(found.version.as_deref(), Some("1.2.3"));
     assert_eq!(found.models.len(), 1);
+    assert_eq!(found.default_model.as_deref(), Some("m"));
+}
+
+#[tokio::test]
+async fn the_default_is_the_one_the_user_set_in_the_program() {
+    let world = World::new();
+    for (driver, own, expected) in [
+        (Driver::Claude, "house-x", "house-x"),
+        (Driver::Claude, "small", "claude-fake-small"),
+        (Driver::Codex, "house-x", "house-x"),
+        (Driver::Codex, "fake-small", "fake-small"),
+    ] {
+        let env = [("RUSTYCREW_FAKE_MODEL", own)];
+        let found = probe(&launch(&world, driver, &[], &env)).await;
+        assert_eq!(found.status, AgentStatus::Ready, "{driver:?}");
+        assert_eq!(found.default_model.as_deref(), Some(expected));
+    }
+}
+
+#[tokio::test]
+async fn an_older_claude_that_does_not_tell_its_settings_is_ready() {
+    let world = World::new();
+    let launch = scripted(
+        &world,
+        Driver::Claude,
+        r#"read line
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"probe","response":{"models":[{"value":"default","resolvedModel":"claude-opus-5-6"},{"value":"opus","resolvedModel":"claude-opus-5-6"}]}}}'
+read line
+echo '{"type":"control_response","response":{"subtype":"error","request_id":"settings","error":"Unsupported"}}'
+sleep 5"#,
+    );
+    let found = probe(&launch).await;
+    assert_eq!(found.status, AgentStatus::Ready);
+    assert_eq!(found.default_model.as_deref(), Some("claude-opus-5-6"));
 }
 
 #[tokio::test]

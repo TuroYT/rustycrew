@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -390,6 +390,96 @@ CREATE TABLE own_sessions (native_id TEXT PRIMARY KEY) WITHOUT ROWID;
 INSERT OR IGNORE INTO own_sessions SELECT native_id FROM sessions
     WHERE native_id NOT IN (SELECT native_id FROM imports);
 "#;
+
+/// Where a table keeps the configuration of a turn: its name, the column and the path.
+macro_rules! name_the_window {
+    ($table:literal, $data:literal, $config:literal) => {
+        concat!(
+            "UPDATE ",
+            $table,
+            " SET ",
+            $data,
+            " = json_remove(json_set(",
+            $data,
+            ", '",
+            $config,
+            ".model', CASE
+                WHEN lower(",
+            $data,
+            " ->> '",
+            $config,
+            ".model') IN (SELECT name FROM opus)
+                    AND coalesce(",
+            $data,
+            " ->> '",
+            $config,
+            ".options.context', '') <> '200k'
+                    THEN 'claude-opus-4-6[1m]'
+                WHEN lower(",
+            $data,
+            " ->> '",
+            $config,
+            ".model') IN (SELECT name FROM sonnet)
+                    AND ",
+            $data,
+            " ->> '",
+            $config,
+            ".options.context' = '1m'
+                    THEN 'claude-sonnet-4-6[1m]'
+                ELSE ",
+            $data,
+            " ->> '",
+            $config,
+            ".model'
+            END), '",
+            $config,
+            ".options.context')
+            WHERE ",
+            $data,
+            " ->> '",
+            $config,
+            ".agent' IN (SELECT id FROM claude)
+                AND (",
+            $data,
+            " ->> '",
+            $config,
+            ".options.context' IS NOT NULL
+                    OR lower(",
+            $data,
+            " ->> '",
+            $config,
+            ".model') IN (SELECT name FROM opus));
+            "
+        )
+    };
+}
+
+/// The size of the context window was an option, with 1M as the default of Opus 4.6. Now it is
+/// part of the model, as Claude Code writes it.
+const V10: &str = concat!(
+    "
+CREATE TEMP TABLE claude AS
+    SELECT 'claude' AS id UNION
+    SELECT own.key FROM kv, json_each(kv.value, '$.agents') AS own
+        WHERE kv.key = 'settings' AND own.value ->> '$.driver' = 'claude'
+            AND own.key NOT IN ('codex', 'opencode', 'gemini');
+CREATE TEMP TABLE opus (name);
+INSERT INTO opus VALUES ('claude-opus-4-6'), ('claude-opus-4.6'), ('opus-4.6'),
+    ('claude-opus-4-6-20251117');
+CREATE TEMP TABLE sonnet (name);
+INSERT INTO sonnet VALUES ('claude-sonnet-4-6'), ('claude-sonnet-4.6'), ('sonnet-4.6'),
+    ('claude-sonnet-4-6-20251117');
+",
+    name_the_window!("threads", "data", "$.config"),
+    name_the_window!("projects", "data", "$.default_config"),
+    name_the_window!("schedules", "data", "$.spec.target.config"),
+    name_the_window!("kv", "value", "$.default_config"),
+    "
+DROP TABLE temp.claude;
+DROP TABLE temp.opus;
+DROP TABLE temp.sonnet;
+"
+);
 
 /// Brings the database to the last version of `steps`.
 ///

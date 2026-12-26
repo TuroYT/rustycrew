@@ -219,7 +219,6 @@ impl Settings {
                     (None, true) => Vec::new(),
                     (_, false) => self.efforts.clone(),
                 },
-                context_window: None,
                 aliases: Vec::new(),
                 legacy: false,
                 options: Vec::new(),

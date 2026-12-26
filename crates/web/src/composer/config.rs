@@ -295,6 +295,21 @@ mod tests {
     }
 
     #[test]
+    fn an_effort_stays_when_nobody_knows_the_default_model() {
+        let listed = vec![model("s", "S", &["low", "high"])];
+        let mut a = agent("a", AgentStatus::Ready, listed);
+        let chosen = |effort: &str| RunConfig {
+            effort: Some(effort.into()),
+            ..config("a")
+        };
+        for default in [None, Some("house-big[1m]".to_owned())] {
+            a.default_model = default;
+            assert_eq!(settle(chosen("high"), &a), chosen("high"));
+            assert_eq!(settle(chosen("gone"), &a).effort, None);
+        }
+    }
+
+    #[test]
     fn a_mode_the_agent_lacks_falls_back_to_supervised() {
         let mut a = agent("a", AgentStatus::Ready, vec![]);
         a.capabilities.modes = vec![PermissionMode::Supervised, PermissionMode::AcceptEdits];

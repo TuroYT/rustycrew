@@ -208,15 +208,7 @@ pub fn Context(id: StoredValue<ThreadId>) -> impl IntoView {
     let usage = Memo::new(move |_| {
         let thread = id.with_value(|id| app.shell.thread(id))?;
         let usage = thread.context.filter(|usage| usage.used > 0)?;
-        let model = || {
-            let agent = app.shell.agent(&thread.config.agent)?;
-            let model = thread.config.model.as_ref();
-            agent
-                .model(model.or(agent.default_model.as_ref())?)?
-                .context_window
-        };
-        let window = usage.window.or_else(model);
-        Some((usage, window))
+        Some((usage, usage.window))
     });
     move || {
         usage.get().map(|(usage, window)| {
