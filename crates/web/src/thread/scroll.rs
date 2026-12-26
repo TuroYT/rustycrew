@@ -47,6 +47,12 @@ fn hold_after(hold: Hold, before: f64, now: f64, left: f64) -> Hold {
     }
 }
 
+/// Whether the browser moved the view from `before` to `now` because something got shorter: it
+/// can go down to `most`, and is there. A reader who goes up leaves the end.
+fn was_cut(before: f64, now: f64, most: f64) -> bool {
+    now < before && now >= most - 1.0
+}
+
 /// Free space needed under `content` for the view to start at `top`.
 fn room_for(top: f64, view: f64, content: f64) -> f64 {
     (top + view - content).max(0.0)
@@ -158,8 +164,11 @@ impl Scroller {
         };
         let top = f64::from(view.scroll_top());
         let before = self.last_top.get_value();
-        // Our own doing.
-        if (top - before).abs() >= 1.0 {
+        let most = f64::from(view.scroll_height() - view.client_height());
+        if self.hold.get_value() == Hold::Sent && was_cut(before, top, most) {
+            self.settle(false);
+        } else if (top - before).abs() >= 1.0 {
+            // Not our own doing.
             let left = self.content() - top - f64::from(view.client_height());
             self.set_hold(hold_after(self.hold.get_value(), before, top, left));
             self.see_end(left);
@@ -265,12 +274,13 @@ impl Scroller {
         let Some(row) = self.part(part) else {
             return false;
         };
-        self.line.set_value(Some((row.clone(), UNDER_TOP)));
+        self.line.set_value(Some((row, UNDER_TOP)));
         self.set_hold(Hold::Line);
         self.settle(false);
+        // The rows above may get their real height now. This one stays the one that is held,
+        // where it should be and not where they have pushed it meanwhile.
         self.lazy.catch_up();
-        // This row and not the one above it, which may still change its height.
-        self.keep(row);
+        self.save();
         true
     }
 
@@ -617,6 +627,18 @@ mod tests {
     fn scrolling_over_the_free_space_holds_the_line() {
         assert_eq!(hold_after(Hold::Sent, 500.0, 450.0, -300.0), Hold::Line);
         assert_eq!(hold_after(Hold::End, 500.0, 520.0, -41.0), Hold::Line);
+    }
+
+    #[test]
+    fn a_view_that_the_browser_moved_is_at_the_very_end() {
+        assert!(was_cut(204.0, 201.0, 201.0));
+        assert!(was_cut(204.0, 201.0, 201.9));
+        // The reader went up, by a little or by a lot.
+        assert!(!was_cut(204.0, 201.0, 204.0));
+        assert!(!was_cut(204.0, 0.0, 204.0));
+        // Down, or nowhere.
+        assert!(!was_cut(201.0, 204.0, 204.0));
+        assert!(!was_cut(204.0, 204.0, 204.0));
     }
 
     #[test]

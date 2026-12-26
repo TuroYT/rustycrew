@@ -14,10 +14,7 @@ use super::{
     workspace::{self, Created},
     writer,
 };
-use crate::{
-    hub::Gate,
-    util::{internal, new_id, now},
-};
+use crate::util::{internal, new_id, now};
 use rustycrew_agents::{AgentCommand, Failure, capabilities};
 use rustycrew_platform::shell::Shell;
 use rustycrew_proto::*;
@@ -482,13 +479,16 @@ impl Actor {
     /// Makes the thread's status follow what happens in the open turn.
     async fn sync_status(&mut self) -> Reply<()> {
         let gate = self.app.hub.gate(&self.id).await;
-        self.follow_requests(&gate).await
+        if self.follow_requests() {
+            self.save_thread(&gate).await?;
+        }
+        Ok(())
     }
 
-    /// The same for a caller that publishes a request: clients see both change at once.
-    pub(super) async fn follow_requests(&mut self, gate: &Gate) -> Reply<()> {
+    /// Returns whether that changed something.
+    pub(super) fn follow_requests(&mut self) -> bool {
         let Some(open) = &self.open else {
-            return Ok(());
+            return false;
         };
         let asked = |questions: bool| {
             self.requests
@@ -505,16 +505,13 @@ impl Actor {
             ThreadStatus::Starting
         };
         if status == self.thread.status {
-            return Ok(());
+            return false;
         }
         self.thread.status = status;
-        if status.needs_user() {
-            self.thread.waiting_since = Some(now());
-        }
         if status != ThreadStatus::Starting {
             self.thread.reason = None;
         }
-        self.save_thread(gate).await
+        true
     }
 }
 

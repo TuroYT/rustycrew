@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import app.rustycrew.core.PhoneNotice
 
 /** Leads from a notification to its thread, in the page that is open or in a new one. */
 class NoticeActivity : Activity() {
@@ -23,10 +22,10 @@ class NoticeActivity : Activity() {
     }
 
     companion object {
-        /** The address tells the intents of two notifications apart. */
-        fun intent(context: Context, notice: PhoneNotice): Intent {
+        /** The address tells the intents of two threads apart. */
+        fun intent(context: Context, machine: String, thread: String): Intent {
             val address = Uri.Builder().scheme("rustycrew").authority("thread")
-                .appendPath(notice.machine).appendPath(notice.thread).build()
+                .appendPath(machine).appendPath(thread).build()
             return Intent(context, NoticeActivity::class.java).setData(address)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

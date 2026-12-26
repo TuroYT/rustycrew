@@ -1427,13 +1427,18 @@ impl Machine {
             }
             (None, _) => ("shell", ToolKind::Command, items::command_title(command)),
         };
+        // Whole, wrapper included: this is what the user agrees to run.
+        let mut input = json!({ "command": command, "cwd": params["cwd"] });
+        if params["kind"] == "writeStdin" {
+            // Not a command to run: nobody may take it for one.
+            input["kind"] = params["kind"].clone();
+        }
         let body = RequestBody::Approval {
             tool: tool.to_owned(),
             kind,
             title,
             reason: reason(params),
-            // Whole, wrapper included: this is what the user agrees to run.
-            input: json!({ "command": command, "cwd": params["cwd"] }),
+            input,
             changes: Vec::new(),
             can_allow_session: can_allow_session(params),
             can_allow_project: false,
