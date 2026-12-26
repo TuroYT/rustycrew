@@ -33,7 +33,6 @@ pub(super) struct Places {
 
 impl Places {
     pub fn new(projects: &[Project], own: &Path) -> Self {
-        let resolved = |path: &Path| canonicalize(path).unwrap_or_else(|_| path.to_owned());
         Self {
             projects: projects
                 .iter()
@@ -70,8 +69,8 @@ impl Places {
     }
 
     fn look_up(&self, folder: &Path) -> Option<Place> {
-        let real = canonicalize(folder).ok().filter(|real| real.is_dir());
-        let place = real.as_deref().unwrap_or(folder);
+        let place = resolved(folder);
+        let real = Some(&place).filter(|place| place.is_dir()).cloned();
         if place.starts_with(&self.own) {
             return None;
         }
@@ -131,6 +130,18 @@ impl Places {
             worktree: None,
         }
     }
+}
+
+/// The path in the form of the disk, as far as it still exists: agents write down the links and,
+/// on Windows, the capitals that they were given.
+fn resolved(path: &Path) -> PathBuf {
+    let found = path.ancestors().find_map(|folder| {
+        let real = canonicalize(folder).ok()?;
+        let gone = path.strip_prefix(folder).ok()?;
+        // Joining nothing would add a slash.
+        Some(real.components().chain(gone.components()).collect())
+    });
+    found.unwrap_or_else(|| path.to_owned())
 }
 
 /// The one whose folder has this name, if there is a single one.
@@ -251,6 +262,29 @@ mod tests {
         );
         assert_eq!(world.find("data"), None);
         assert_eq!(world.find("data/worktrees/gone"), None);
+    }
+
+    #[test]
+    fn the_same_folder_can_be_written_in_other_ways() {
+        let mut world = World::new();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(world.root.join("code"), world.root.join("other")).unwrap();
+        let other = if cfg!(windows) { "CODE" } else { "other" };
+        assert_eq!(world.find(&format!("{other}/app/src")), app());
+        assert_eq!(world.find(&format!("{other}/app/deleted/x")), app());
+        let tool = Some(("code/tool".into(), None, false));
+        assert_eq!(world.find(&format!("{other}/tool/deleted")), tool);
+        #[cfg(windows)]
+        {
+            assert_eq!(world.find("DATA/worktrees/gone"), None);
+            let text = world.root.to_str().unwrap();
+            let long = PathBuf::from(format!(r"\\?\{text}\code\app\deleted"));
+            let place = world.places.find(&long).unwrap();
+            assert_eq!(place.project, Some("app".into()));
+            let small = format!("{}{}", text[..1].to_lowercase(), &text[1..]);
+            let place = world.places.find(&Path::new(&small).join("data/gone"));
+            assert_eq!(place, None);
+        }
     }
 
     #[test]
