@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 use crate::drop::{self, Dropped};
+#[cfg(windows)]
+use crate::message::Choice;
 use crate::{
     app::Event,
     folder::Folder,
@@ -78,14 +80,14 @@ impl View {
             })
             .with_navigation_handler({
                 let shown = shown.clone();
-                #[cfg(target_os = "linux")]
+                #[cfg(not(target_os = "macos"))]
                 let proxy = proxy.clone();
                 move |url| {
                     let place = links::place(&url, shown.site().as_deref());
                     match place {
                         Place::Outside => links::open(&url),
-                        // Elsewhere the web view downloads such a link by itself.
-                        #[cfg(target_os = "linux")]
+                        // On macOS the web view downloads such a link by itself.
+                        #[cfg(not(target_os = "macos"))]
                         Place::Download => {
                             let _ = proxy.send_event(Event::Download(url));
                         }
@@ -95,10 +97,14 @@ impl View {
                 }
             })
             .with_new_window_req_handler({
-                let shown = shown.clone();
+                let (shown, proxy) = (shown.clone(), proxy.clone());
                 move |url, _| {
-                    if links::place(&url, shown.site().as_deref()) == Place::Outside {
-                        links::open(&url);
+                    match links::place(&url, shown.site().as_deref()) {
+                        Place::Outside => links::open(&url),
+                        Place::Download => {
+                            let _ = proxy.send_event(Event::Download(url));
+                        }
+                        Place::Here | Place::Nowhere => {}
                     }
                     NewWindowResponse::Deny
                 }
@@ -134,12 +140,25 @@ impl View {
                 false
             });
         }
+        #[cfg(windows)]
+        {
+            use wry::WebViewBuilderExtWindows;
+            // Those of `page.js` are the only ones, as on the other systems.
+            builder = builder.with_browser_accelerator_keys(false);
+        }
         if let Some((red, green, blue)) = remembered.background {
             builder = builder.with_background_color((red, green, blue, u8::MAX));
         }
         let web = build(builder, window).context("cannot show web pages")?;
         #[cfg(target_os = "linux")]
         linux::prepare(&web, &shown, proxy);
+        #[cfg(windows)]
+        crate::windows::watch(&web, {
+            let proxy = proxy.clone();
+            move |stopped| {
+                let _ = proxy.send_event(Event::PageStopped(stopped));
+            }
+        })?;
         let view = Self {
             web,
             _context: context,
@@ -216,6 +235,15 @@ impl View {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub fn download(&self, url: &str) {
+        // Goes on in the handlers above, under the name that the server gives.
+        self.run(&format!(
+            r#"Object.assign(document.createElement("a"), {{ href: {}, download: "" }}).click();"#,
+            serde_json::json!(url)
+        ));
+    }
+
     #[cfg(target_os = "linux")]
     pub fn download(&self, url: &str) {
         use webkit2gtk::WebViewExt;
@@ -237,7 +265,8 @@ impl View {
     pub fn notify(&self, title: &str, body: &str) {
         let (title, body) = (serde_json::json!(title), serde_json::json!(body));
         self.run(&format!(
-            "if (window.Notification) new Notification({title}, {{ body: {body} }});"
+            "window.Notification?.requestPermission().then(\
+             () => new Notification({title}, {{ body: {body} }}));"
         ));
     }
 
@@ -252,6 +281,32 @@ impl View {
         if let Err(error) = self.web.set_background_color(colour) {
             tracing::warn!("could not colour the window: {error}");
         }
+    }
+
+    /// For the menus and the scroll bars that the web view draws itself.
+    #[cfg(windows)]
+    pub fn set_theme(&self, choice: Choice) {
+        use wry::{Theme, WebViewExtWindows};
+        let theme = match choice {
+            Choice::System => Theme::Auto,
+            Choice::Light => Theme::Light,
+            Choice::Dark => Theme::Dark,
+        };
+        if let Err(error) = self.web.set_theme(theme) {
+            tracing::warn!("could not change the look of the web view: {error}");
+        }
+    }
+
+    /// Takes the place of a web view that is of no use any more.
+    #[cfg(windows)]
+    pub fn replace(&mut self, new: Self, window: &Window) -> anyhow::Result<()> {
+        use tao::platform::windows::WindowExtWindows;
+        use wry::WebViewExtWindows;
+        let _ = self.web.set_visible(false);
+        *self = new;
+        // The old one has just stopped following the size of the window, which counts for
+        // both. This makes the new one follow it.
+        Ok(self.web.reparent(window.hwnd())?)
     }
 
     pub fn zoom(&self, factor: f64) {
@@ -304,7 +359,7 @@ fn build(builder: wry::WebViewBuilder, window: &Window) -> anyhow::Result<WebVie
     Ok(builder.build_gtk(container)?)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn build(builder: wry::WebViewBuilder, window: &Window) -> anyhow::Result<WebView> {
     Ok(builder.build(window)?)
 }

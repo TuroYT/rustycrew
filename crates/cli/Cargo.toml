@@ -36,6 +36,9 @@ rusqlite.workspace = true
 tempfile.workspace = true
 tokio-tungstenite = "0.29"
 
+[build-dependencies]
+winresource = "0.1.34"
+
 [[bin]]
 name = "rustycrew"
 path = "src/main.rs"

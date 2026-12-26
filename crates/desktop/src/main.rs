@@ -1,10 +1,13 @@
 //! RustyCrew in a window of its own: the same web client as in a browser, with a server
 //! that starts and stops with it, or with the one already running.
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod app;
 mod backend;
 #[cfg(target_os = "linux")]
 mod drop;
+#[cfg(unix)]
 mod environment;
 mod folder;
 mod instance;
@@ -18,6 +21,8 @@ mod shortcut;
 mod site;
 mod view;
 mod window;
+#[cfg(windows)]
+mod windows;
 
 use anyhow::Context;
 use clap::Parser;
@@ -35,13 +40,17 @@ const PROGRAM: &str = "rustycrew-desktop";
 #[cfg(target_os = "linux")]
 const APP_ID: &str = "io.github.turoyt.RustyCrew";
 const LOG_DAYS: usize = 7;
+const HOME_HELP: &str = if cfg!(windows) {
+    r"Data folder [default: %LOCALAPPDATA%\rustycrew]"
+} else {
+    "Data folder [default: ~/.local/share/rustycrew]"
+};
 
 /// RustyCrew in a window of its own.
 #[derive(Debug, Parser)]
 #[command(name = PROGRAM, version)]
 struct Args {
-    /// Data folder [default: ~/.local/share/rustycrew]
-    #[arg(long, env = "RUSTYCREW_HOME", value_name = "FOLDER")]
+    #[arg(long, env = "RUSTYCREW_HOME", value_name = "FOLDER", help = HOME_HELP)]
     home: Option<PathBuf>,
     /// Add RustyCrew to the applications menu of your desktop, then exit
     #[cfg(target_os = "linux")]
@@ -52,6 +61,7 @@ struct Args {
     #[arg(long, conflicts_with = "add_to_menu")]
     remove_from_menu: bool,
     /// Set by the program itself once it has the environment of a terminal.
+    #[cfg(unix)]
     #[arg(long, hide = true)]
     environment_ready: bool,
 }
@@ -69,13 +79,41 @@ impl Args {
 }
 
 fn main() -> ExitCode {
-    match run(&Args::parse()) {
+    let args = match Args::try_parse() {
+        Ok(args) => args,
+        Err(answer) => return explain(&answer),
+    };
+    match run(&args) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("error: {error:#}");
+            report(&format!("error: {error:#}"));
             ExitCode::FAILURE
         }
     }
+}
+
+/// Help, the version, or what is wrong with the command line.
+fn explain(answer: &clap::Error) -> ExitCode {
+    #[cfg(windows)]
+    if !rustycrew_platform::console::has_output() {
+        report(&answer.to_string());
+        return ExitCode::from(u8::try_from(answer.exit_code()).unwrap_or(1));
+    }
+    answer.exit()
+}
+
+/// Where the user can read it: in the terminal, or else in a dialog.
+fn report(text: &str) {
+    #[cfg(windows)]
+    if !rustycrew_platform::console::tell(text) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title(rustycrew_proto::PRODUCT)
+            .set_description(text)
+            .show();
+    }
+    #[cfg(unix)]
+    eprintln!("{text}");
 }
 
 fn run(args: &Args) -> anyhow::Result<ExitCode> {
@@ -89,6 +127,7 @@ fn run(args: &Args) -> anyhow::Result<ExitCode> {
         // The window that was already open is in front now.
         return Ok(ExitCode::SUCCESS);
     };
+    #[cfg(unix)]
     let instance = if args.environment_ready {
         instance
     } else {

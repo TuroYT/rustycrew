@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 use crate::drop::{self, Drag, Dropped};
+#[cfg(windows)]
+use crate::windows::{self, Stopped};
 use crate::{
     backend::{Backend, News},
     folder::Folder,
@@ -17,7 +19,7 @@ use anyhow::Context;
 use rustycrew_proto::PRODUCT;
 use std::{process::ExitCode, time::Duration};
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::LogicalSize,
     event::{Event as Happened, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
     window::{Fullscreen, Icon, Window, WindowBuilder},
@@ -26,6 +28,9 @@ use tokio::runtime::Runtime;
 
 /// How long a page may take to say whether it has unsaved changes.
 const PAGE_ANSWER: Duration = Duration::from_secs(1);
+/// Windows ends a program that takes five seconds to answer when the session ends.
+#[cfg(windows)]
+const SESSION_END: Duration = Duration::from_secs(4);
 
 /// What reaches the main thread from everywhere else.
 pub enum Event {
@@ -34,7 +39,7 @@ pub enum Event {
     Menu(Command),
     /// Another start of the program, with what lets this one take the focus.
     Raise(Option<String>),
-    #[cfg(target_os = "linux")]
+    /// The address of a file to download.
     Download(String),
     Downloaded {
         name: Option<String>,
@@ -42,6 +47,8 @@ pub enum Event {
     },
     #[cfg(target_os = "linux")]
     PageStopped,
+    #[cfg(windows)]
+    PageStopped(Stopped),
     #[cfg(target_os = "linux")]
     Dragged(Drag),
     /// The files of a drop, read.
@@ -98,6 +105,13 @@ pub fn run(folder: Folder, instance: Instance) -> anyhow::Result<ExitCode> {
         // Else the next line panics.
         gtk::init().context("cannot open a window, is there a screen?")?;
     }
+    #[cfg(windows)]
+    {
+        if !windows::has_web_view() {
+            return Ok(ExitCode::FAILURE);
+        }
+        prepare_windows();
+    }
     let events: EventLoop<Event> = EventLoopBuilder::with_user_event().build();
     let mut desktop = Desktop::new(folder, instance, &events)?;
     events.run(move |event, _, control| {
@@ -113,6 +127,10 @@ pub fn run(folder: Folder, instance: Instance) -> anyhow::Result<ExitCode> {
             Happened::UserEvent(event) => desktop.on_event(event),
             #[cfg(target_os = "macos")]
             Happened::Reopen { .. } => desktop.raise(None),
+            // Also when the session ends, or an installer replaces our files. Then this is
+            // the last thing that the program does.
+            #[cfg(windows)]
+            Happened::LoopDestroyed => desktop.end_at_once(),
             _ => {}
         }
     })
@@ -153,6 +171,9 @@ impl Desktop {
     fn on_window(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.ask_to_leave(),
+            // The window is as large as before: the page is smaller.
+            #[cfg(windows)]
+            WindowEvent::Resized(_) if self.menu.is_shown(&self.window) => {}
             WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                 self.remembered.follow(&self.window);
             }
@@ -168,11 +189,12 @@ impl Desktop {
             Event::Page(message) => self.on_message(message),
             Event::Menu(command) => self.on_command(command),
             Event::Raise(activation) => self.raise(activation),
-            #[cfg(target_os = "linux")]
             Event::Download(url) => self.view.download(&url),
             Event::Downloaded { name, done } => self.on_download(name, done),
             #[cfg(target_os = "linux")]
             Event::PageStopped => self.backend.open(),
+            #[cfg(windows)]
+            Event::PageStopped(stopped) => self.on_page_stopped(stopped),
             #[cfg(target_os = "linux")]
             Event::Dragged(drag) => self.on_drag(drag),
             #[cfg(target_os = "linux")]
@@ -211,6 +233,8 @@ impl Desktop {
             Message::Look { choice, background } => {
                 self.remembered.look(choice, &background);
                 self.window.set_theme(self.remembered.theme());
+                #[cfg(windows)]
+                self.view.set_theme(choice);
                 if let Some((red, green, blue)) = self.remembered.background {
                     let colour = (red, green, blue, u8::MAX);
                     self.window.set_background_color(Some(colour));
@@ -228,7 +252,7 @@ impl Desktop {
             }
             Message::Fullscreen => self.toggle_fullscreen(),
             Message::Menu => {
-                #[cfg(target_os = "linux")]
+                #[cfg(not(target_os = "macos"))]
                 self.menu.toggle(&self.window);
             }
             Message::Raise => self.raise(None),
@@ -238,7 +262,7 @@ impl Desktop {
     }
 
     fn on_command(&mut self, command: Command) {
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         self.menu.hide(&self.window);
         match command {
             Command::Settings => self.view.open_settings(),
@@ -316,7 +340,7 @@ impl Desktop {
             }
             self.window.gtk_window().present();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "linux"))]
         {
             let _ = activation;
             self.window.set_focus();
@@ -370,6 +394,31 @@ impl Desktop {
     }
 }
 
+/// What Windows does to a program.
+#[cfg(windows)]
+impl Desktop {
+    fn on_page_stopped(&mut self, stopped: Stopped) {
+        if stopped == Stopped::Browser {
+            let new = View::new(&self.window, &self.folder, &self.remembered, &self.proxy);
+            let replaced = new.and_then(|new| self.view.replace(new, &self.window));
+            if let Err(error) = replaced {
+                tracing::error!("could not show the page again: {error:#}");
+            }
+        }
+        self.backend.open();
+    }
+
+    fn end_at_once(&mut self) {
+        self.remembered.write(&self.folder);
+        self.instance.close_door();
+        let close = self.backend.close();
+        let ended = async { tokio::time::timeout(SESSION_END, close).await };
+        if self.runtime.block_on(ended).is_err() {
+            tracing::warn!("ended before the server did");
+        }
+    }
+}
+
 /// Turns what another thread has to say into an event of the main one.
 fn sender<T>(
     proxy: &EventLoopProxy<Event>,
@@ -385,15 +434,7 @@ fn sender<T>(
 fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Result<Window> {
     let screens: Vec<Screen> = events
         .available_monitors()
-        .map(|monitor| {
-            let scale = monitor.scale_factor();
-            let position: LogicalPosition<f64> = monitor.position().to_logical(scale);
-            let size: LogicalSize<f64> = monitor.size().to_logical(scale);
-            Screen {
-                position: (position.x, position.y),
-                size: (size.width, size.height),
-            }
-        })
+        .map(|monitor| Screen::of(&monitor))
         .collect();
     let mut builder = WindowBuilder::new()
         .with_title(PRODUCT)
@@ -402,13 +443,30 @@ fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Re
         .with_maximized(remembered.maximized)
         .with_theme(remembered.theme())
         .with_window_icon(icon());
-    if let Some((x, y)) = remembered.place(&screens) {
-        builder = builder.with_position(LogicalPosition::new(x, y));
+    if let Some(place) = remembered.place(&screens) {
+        builder = builder.with_position(place);
+    }
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        // The one above is only for the title bar.
+        builder = builder.with_taskbar_icon(icon());
     }
     if let Some((red, green, blue)) = remembered.background {
         builder = builder.with_background_color((red, green, blue, u8::MAX));
     }
     builder.build(events).context("cannot open a window")
+}
+
+#[cfg(windows)]
+fn prepare_windows() {
+    if let Err(error) = rustycrew_platform::set_app_id(windows::APP_ID) {
+        tracing::warn!("Windows does not know the name of this program: {error}");
+    }
+    // Before anything is started.
+    if let Err(error) = rustycrew_platform::console::share_hidden() {
+        tracing::warn!("agents will be ended without being asked to stop first: {error}");
+    }
 }
 
 /// For desktops that do not take it from the `.desktop` file.
@@ -420,7 +478,23 @@ fn icon() -> Option<Icon> {
     Icon::from_rgba(picture.into_raw(), width, height).ok()
 }
 
+/// Another program that asks this one to end.
+#[cfg(windows)]
+async fn watch_signals(proxy: EventLoopProxy<Event>) {
+    let mut asks = match rustycrew_platform::stop::Asks::new() {
+        Ok(asks) => asks,
+        Err(error) => return tracing::warn!("nobody can ask this program to end: {error}"),
+    };
+    loop {
+        asks.next().await;
+        if proxy.send_event(Event::Terminated).is_err() {
+            return;
+        }
+    }
+}
+
 /// Ctrl+C in a terminal, `kill`, or the end of the session.
+#[cfg(unix)]
 async fn watch_signals(proxy: EventLoopProxy<Event>) {
     loop {
         if !signal().await || proxy.send_event(Event::Terminated).is_err() {
@@ -430,6 +504,7 @@ async fn watch_signals(proxy: EventLoopProxy<Event>) {
 }
 
 /// False when this program cannot know.
+#[cfg(unix)]
 async fn signal() -> bool {
     use tokio::signal::unix::{SignalKind, signal};
     let kinds = [SignalKind::terminate(), SignalKind::hangup()].map(signal);

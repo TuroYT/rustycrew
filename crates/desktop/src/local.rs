@@ -5,8 +5,19 @@ use std::{borrow::Cow, path::Path};
 use wry::http::{Response, header};
 
 pub const SCHEME: &str = "rustycrew";
+/// WebView2 has no schemes of our own. wry answers this address itself instead, and nothing
+/// is ever sent to it.
+#[cfg(windows)]
+const ORIGIN: &str = "http://rustycrew.localhost";
+#[cfg(windows)]
+pub const STARTING: &str = "http://rustycrew.localhost/starting";
+#[cfg(windows)]
+pub const FAILED: &str = "http://rustycrew.localhost/failed";
+#[cfg(not(windows))]
 const ORIGIN: &str = "rustycrew://localhost";
+#[cfg(not(windows))]
 pub const STARTING: &str = "rustycrew://localhost/starting";
+#[cfg(not(windows))]
 pub const FAILED: &str = "rustycrew://localhost/failed";
 
 pub fn is_ours(url: &str) -> bool {
@@ -132,7 +143,8 @@ mod tests {
     #[test]
     fn our_pages_are_told_from_others() {
         assert!(is_ours(STARTING) && is_ours(FAILED));
-        assert!(!is_ours("rustycrew://localhost.example/"));
+        assert!(!is_ours(&format!("{ORIGIN}.example/")));
+        assert!(!is_ours("http://localhost/starting"));
         assert!(!is_ours("http://127.0.0.1:4577/"));
     }
 }

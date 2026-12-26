@@ -1,10 +1,10 @@
 //! What the window itself remembers, in `desktop/` of the data folder.
 
 use anyhow::Context;
-use rustycrew_server::config::create_private_dir;
+use rustycrew_platform::{files, private};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -19,7 +19,7 @@ impl Folder {
     /// Readable by its owner only: it holds the session of the window.
     pub fn create(home: &Path) -> anyhow::Result<Self> {
         let own = home.join("desktop");
-        create_private_dir(&own).with_context(|| format!("cannot create {}", own.display()))?;
+        private::create_dir(&own).with_context(|| format!("cannot create {}", own.display()))?;
         Ok(Self {
             home: home.to_owned(),
             own,
@@ -51,13 +51,8 @@ impl Folder {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options
-            .open(&partial)?
-            .write_all(&serde_json::to_vec(value)?)?;
-        fs::rename(partial, self.path(name))
+        private::create_new(&partial)?.write_all(&serde_json::to_vec(value)?)?;
+        files::replace(&partial, &self.path(name))
     }
 
     pub fn remove(&self, name: &str) {
@@ -87,12 +82,11 @@ mod tests {
 
     #[test]
     fn only_the_owner_reads_it() {
-        use std::os::unix::fs::PermissionsExt;
+        use rustycrew_platform::testing::assert_private;
         let home = tempfile::tempdir().unwrap();
         let folder = Folder::create(home.path()).unwrap();
         folder.write("session.json", &"token").unwrap();
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&folder.own), 0o700);
-        assert_eq!(mode(&folder.path("session.json")), 0o600);
+        assert_private(&folder.own);
+        assert_private(&folder.path("session.json"));
     }
 }

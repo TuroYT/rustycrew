@@ -28,7 +28,11 @@ use windows_sys::{
             PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
         System::{
-            Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler},
+            Console::{
+                ATTACH_PARENT_PROCESS, AttachConsole, CTRL_BREAK_EVENT, FreeConsole,
+                GenerateConsoleCtrlEvent, GetStdHandle, STD_ERROR_HANDLE, SetConsoleCtrlHandler,
+                SetStdHandle,
+            },
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
                 TH32CS_SNAPPROCESS,
@@ -46,6 +50,10 @@ use windows_sys::{
                 PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE, SetEvent,
                 WaitForSingleObject,
             },
+        },
+        UI::{
+            Shell::SetCurrentProcessExplicitAppUserModelID,
+            WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
         },
     },
     core::PWSTR,
@@ -224,6 +232,55 @@ pub fn accept_ctrl_c() {
     if let Err(error) = changed {
         tracing::debug!("cannot turn Ctrl+C on: {error}");
     }
+}
+
+/// Joins the console of the process `pid`, or of the one that started this program.
+pub fn attach_console(pid: Option<u32>) -> io::Result<()> {
+    // SAFETY: takes a number only.
+    check(unsafe { AttachConsole(pid.unwrap_or(ATTACH_PARENT_PROCESS)) })
+}
+
+pub fn leave_console() {
+    // SAFETY: takes nothing. It fails when there is no console, which is what is wanted.
+    unsafe { FreeConsole() };
+}
+
+/// Whether what this program writes to its error output goes anywhere.
+pub fn has_error_output() -> bool {
+    // SAFETY: takes a number only, and the handle it returns is not kept.
+    let handle = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    !handle.is_null() && handle != INVALID_HANDLE_VALUE
+}
+
+/// Runs `write` while the error output is `file`.
+pub fn with_error_output(file: &File, write: impl FnOnce()) -> io::Result<()> {
+    // SAFETY: the file stays open until the output is taken away from it below.
+    check(unsafe { SetStdHandle(STD_ERROR_HANDLE, file.as_raw_handle()) })?;
+    write();
+    take_error_output();
+    Ok(())
+}
+
+/// Leaves this program without error output.
+pub fn take_error_output() {
+    // SAFETY: the handle may be null, and nothing keeps the one it had.
+    unsafe { SetStdHandle(STD_ERROR_HANDLE, null_mut()) };
+}
+
+/// The name under which Windows groups the windows of this program and its notifications,
+/// the same as in its entry of the Start menu.
+pub fn set_app_id(id: &str) -> io::Result<()> {
+    let id = wide(id);
+    // SAFETY: the text ends with a zero and outlives the call.
+    match unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) } {
+        0.. => Ok(()),
+        status => Err(io::Error::from_raw_os_error(status)),
+    }
+}
+
+pub fn give_focus_away() {
+    // SAFETY: takes a number only. Without that right there is nothing to give.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 pub struct Process {

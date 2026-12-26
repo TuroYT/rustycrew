@@ -1,4 +1,5 @@
-//! The menu bar. On Linux it stays hidden until Alt is pressed, to look like the web client.
+//! The menu bar. On Linux and Windows it stays hidden until Alt is pressed, to look like the
+//! web client.
 //!
 //! No item takes a key for itself: a menu gets its keys before the page, and would steal
 //! the shortcuts of the web client and the terminal. `page.js` handles them instead.
@@ -21,36 +22,22 @@ pub enum Command {
     OpenLogs,
 }
 
-/// Every item of our own, with the keys to show next to it on Linux.
+/// Every item of our own, with the keys to show next to it. Not on macOS, which would take
+/// them from the page.
 const ITEMS: &[(&str, Command, &str, &str)] = &[
-    (
-        "settings",
-        Command::Settings,
-        "Settings...",
-        "<Control>comma",
-    ),
-    ("close", Command::Close, "Quit", "<Control>q"),
-    ("reload", Command::Reload, "Reload", "<Control>r"),
+    ("settings", Command::Settings, "Settings...", "Ctrl+,"),
+    ("close", Command::Close, "Quit", "Ctrl+Q"),
+    ("reload", Command::Reload, "Reload", "Ctrl+R"),
     #[cfg(debug_assertions)]
     ("inspect", Command::Inspect, "Developer Tools", ""),
     (
         "zoom_reset",
         Command::Zoom(Zoom::Reset),
         "Actual Size",
-        "<Control>0",
+        "Ctrl+0",
     ),
-    (
-        "zoom_in",
-        Command::Zoom(Zoom::In),
-        "Zoom In",
-        "<Control>equal",
-    ),
-    (
-        "zoom_out",
-        Command::Zoom(Zoom::Out),
-        "Zoom Out",
-        "<Control>minus",
-    ),
+    ("zoom_in", Command::Zoom(Zoom::In), "Zoom In", "Ctrl+="),
+    ("zoom_out", Command::Zoom(Zoom::Out), "Zoom Out", "Ctrl+-"),
     (
         "fullscreen",
         Command::Fullscreen,
@@ -120,6 +107,29 @@ impl MenuBar {
         use tao::platform::unix::WindowExtUnix;
         let _ = self.menu.hide_for_gtk_window(window.gtk_window());
     }
+
+    #[cfg(windows)]
+    fn attach(&self, window: &Window) {
+        if let Err(error) = crate::windows::attach_menu(&self.menu, window) {
+            tracing::warn!("no menu bar: {error}");
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn toggle(&self, window: &Window) {
+        crate::windows::show_menu(&self.menu, window, !self.is_shown(window));
+    }
+
+    #[cfg(windows)]
+    pub fn hide(&self, window: &Window) {
+        crate::windows::show_menu(&self.menu, window, false);
+    }
+
+    /// It takes its height from the page.
+    #[cfg(windows)]
+    pub fn is_shown(&self, window: &Window) -> bool {
+        crate::windows::is_menu_shown(&self.menu, window)
+    }
 }
 
 fn build() -> muda::Result<Menu> {
@@ -128,7 +138,7 @@ fn build() -> muda::Result<Menu> {
             .iter()
             .find(|(known, ..)| *known == id)
             .map_or(id, |(_, _, label, _)| label);
-        MenuItem::with_id(id, label, true, None)
+        MenuItem::with_id(id, label, true, keys_to_show(id))
     };
     let line = PredefinedMenuItem::separator;
     let edit = Submenu::with_items(
@@ -174,7 +184,7 @@ fn build() -> muda::Result<Menu> {
             &own("close"),
         ],
     )?)?;
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     menu.append(&Submenu::with_items(
         "File",
         true,
@@ -182,6 +192,19 @@ fn build() -> muda::Result<Menu> {
     )?)?;
     menu.append_items(&[&edit, &view, &window, &help])?;
     Ok(menu)
+}
+
+/// Windows writes them next to the item, and only gives them to the menu when asked to for
+/// each message, which nobody does here.
+#[cfg(windows)]
+fn keys_to_show(id: &str) -> Option<muda::accelerator::Accelerator> {
+    let (.., keys) = ITEMS.iter().find(|(known, ..)| *known == id)?;
+    keys.parse().ok()
+}
+
+#[cfg(not(windows))]
+fn keys_to_show(_: &str) -> Option<muda::accelerator::Accelerator> {
+    None
 }
 
 /// Writes the keys next to our own items, without giving them to the menu.
@@ -200,10 +223,24 @@ fn show_keys(bar: &gtk::MenuBar) {
             .find(|(_, _, known, _)| *known == text.as_str())
             .map(|(_, _, _, keys)| *keys);
         if let Some(keys) = keys.filter(|keys| !keys.is_empty()) {
-            let (key, modifiers) = gtk::accelerator_parse(keys);
+            let (key, modifiers) = gtk::accelerator_parse(&gtk_keys(keys));
             label.set_accel(key, modifiers);
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn gtk_keys(keys: &str) -> String {
+    let Some(key) = keys.strip_prefix("Ctrl+") else {
+        return keys.to_owned();
+    };
+    let key = match key {
+        "," => "comma",
+        "=" => "equal",
+        "-" => "minus",
+        letter => letter,
+    };
+    format!("<Control>{key}")
 }
 
 #[cfg(target_os = "linux")]
@@ -214,4 +251,17 @@ fn find_label(widget: &gtk::Widget) -> Option<gtk::AccelLabel> {
     }
     let container = widget.downcast_ref::<gtk::Container>()?;
     container.children().iter().find_map(find_label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_item_has_keys_that_can_be_shown() {
+        for (id, .., keys) in ITEMS {
+            let shown = keys.parse::<muda::accelerator::Accelerator>();
+            assert_eq!(shown.is_ok(), !keys.is_empty(), "{id}");
+        }
+    }
 }
