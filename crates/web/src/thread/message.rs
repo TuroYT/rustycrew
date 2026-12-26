@@ -19,9 +19,13 @@ use rustycrew_proto::{
     Attachment, ItemBody, MessageState, OriginKind, ReviewComment, TurnId, TurnStatus,
 };
 use std::sync::Arc;
+use wasm_bindgen::JsCast;
 
-/// A message this tall is folded.
+/// A message this tall is folded, to that height: see `.said-body.folded`.
 const TALL: i32 = 352;
+pub const FOLDED: i32 = 176;
+/// Characters and lines of a message that is the heading of its turn from end to end.
+const HEADING: (usize, usize) = (240, 4);
 /// Files shown before asking, when there are more than one over it.
 const FILES: usize = 3;
 /// Lines of a file shown with a comment.
@@ -66,15 +70,18 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
             })
             .collect();
         let has_text = !text.trim().is_empty();
-        let has_bubble = has_text || !comments.is_empty();
-        let copied = StoredValue::new(text.clone());
+        let has_words = has_text || !comments.is_empty();
+        let (heading, rest) = heading(&text);
+        let (heading, rest) = (heading.to_owned(), rest.to_owned());
+        let copied = StoredValue::new(text);
+        let touched = RwSignal::new(false);
         let source = if state.is_steer() {
             None
         } else {
             source(chat, turn)
         };
         Some(view! {
-            <article class="said" aria-label="You">
+            <article class="said" class:touched=touched aria-label="You">
                 {steer(state)}
                 {source.is_some().then(|| view! { <p class="said-by">"Sent by RustyCrew"</p> })}
                 {fresh.then(|| view! {
@@ -82,10 +89,15 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
                 })}
                 {(!pictures.is_empty()).then(|| view! { <Pictures pictures/> })}
                 {(!files.is_empty()).then(|| view! { <Files files/> })}
-                {has_bubble.then(|| view! {
-                    <div class="bubble">
+                {has_words.then(|| view! {
+                    <div class="said-words" on:click=move |event| if is_plain_touch(&event) {
+                        touched.update(|touched| *touched = !*touched);
+                    }>
                         <Folded key=key.get_value() source>
-                            <Lite text/>
+                            {(!heading.is_empty()).then(|| view! {
+                                <h2 class="said-heading"><Lite text=heading/></h2>
+                            })}
+                            {(!rest.is_empty()).then(|| view! { <Lite text=rest/> })}
                             <Comments comments/>
                         </Folded>
                     </div>
@@ -101,6 +113,41 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
                 </footer>
             </article>
         })
+    }
+}
+
+/// Not on something in the message that has its own answer, nor the end of a selection.
+fn is_plain_touch(event: &web_sys::MouseEvent) -> bool {
+    let target = event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+    let answers = target.is_none_or(|target| matches!(target.closest("a, button"), Ok(Some(_))));
+    let selected = window()
+        .get_selection()
+        .ok()
+        .flatten()
+        .is_some_and(|selection| !selection.is_collapsed());
+    !answers && !selected
+}
+
+/// The first paragraph of a message when it is short enough to head the turn, then the rest.
+/// A quote or a block of code is no heading.
+fn heading(text: &str) -> (&str, &str) {
+    let text = text.trim_start_matches(['\n', '\r']);
+    let end = [text.find("\n\n"), text.find("\n```")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(text.len());
+    let (first, rest) = text.split_at(end);
+    let is_heading = !first.starts_with("```")
+        && !first.starts_with('>')
+        && first.chars().count() <= HEADING.0
+        && first.lines().count() <= HEADING.1;
+    if is_heading {
+        (first, rest.trim_start_matches('\n').trim_end())
+    } else {
+        ("", text.trim_end())
     }
 }
 
@@ -169,7 +216,7 @@ fn EditFromHere(turn: TurnId) -> impl IntoView {
     }
 }
 
-/// The content of a bubble: cut when it is tall, or behind one line when a program wrote it.
+/// The content of a message: cut when it is tall, or behind one line when a program wrote it.
 #[component]
 fn Folded(key: String, source: Option<Source>, children: Children) -> impl IntoView {
     let chat = Chat::expect();
@@ -203,7 +250,7 @@ fn Folded(key: String, source: Option<Source>, children: Children) -> impl IntoV
     });
     view! {
         {head}
-        <div class="said-body" class:cut=cut hidden=move || !shown.open.get()>
+        <div class="said-body" class:folded=cut hidden=move || !shown.open.get()>
             <div node_ref=content>{children()}</div>
         </div>
         <Show when=move || tall.get() && shown.open.get()>
@@ -424,6 +471,26 @@ mod tests {
         assert_eq!(lines_of(&comment), "src/é.rs:3");
         comment.end_line = 9;
         assert_eq!(lines_of(&comment), "src/é.rs:3-9");
+    }
+
+    #[test]
+    fn the_first_words_head_the_turn() {
+        assert_eq!(heading(""), ("", ""));
+        assert_eq!(heading("\nFix é.\n"), ("Fix é.\n", ""));
+        assert_eq!(heading("Fix:\n- a\n- b"), ("Fix:\n- a\n- b", ""));
+        assert_eq!(heading("Fix\n\n\nWhy\n\nso\n"), ("Fix", "Why\n\nso"));
+        assert_eq!(
+            heading("Fix\n```\na\n\nb\n```"),
+            ("Fix", "```\na\n\nb\n```")
+        );
+        for body in ["```\na\n```", "> a\n\nb", "a\nb\nc\nd\ne"] {
+            assert_eq!(heading(body), ("", body));
+        }
+        assert_eq!(heading("a\nb\nc\nd"), ("a\nb\nc\nd", ""));
+        let longest = "é".repeat(HEADING.0);
+        assert_eq!(heading(&longest), (longest.as_str(), ""));
+        let longer = "é".repeat(HEADING.0 + 1);
+        assert_eq!(heading(&longer), ("", longer.as_str()));
     }
 
     #[test]

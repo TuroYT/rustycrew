@@ -3,7 +3,9 @@
 //! What can be chosen comes from `Capabilities` and `ModelInfo`, never from an agent's name.
 
 use crate::fuzzy;
-use rustycrew_proto::{AgentInfo, AgentStatus, ModelInfo, PermissionMode, RunConfig, Settings};
+use rustycrew_proto::{
+    AgentInfo, AgentStatus, ModelInfo, ModelOption, PermissionMode, RunConfig, Settings,
+};
 
 pub fn status_note(status: &AgentStatus) -> &'static str {
     match status {
@@ -27,8 +29,7 @@ pub fn model_group(id: &str) -> &str {
 
 /// The model a turn will use: the one chosen, else the agent's own.
 pub fn effective_model<'a>(agent: &'a AgentInfo, chosen: Option<&str>) -> Option<&'a ModelInfo> {
-    let id = chosen.or(agent.default_model.as_deref())?;
-    agent.models.iter().find(|model| model.id == id)
+    agent.model(chosen.or(agent.default_model.as_deref())?)
 }
 
 /// The mode a turn will run in: the one chosen when the agent has it, else the safest one
@@ -44,27 +45,23 @@ pub fn effective_mode(config: &RunConfig, agent: &AgentInfo) -> PermissionMode {
     }
 }
 
-/// Puts a config in line with what an agent can do: a model, effort, mode or plan it does
-/// not have is replaced by the default one.
+/// Puts a config in line with what an agent can do: an effort, option, mode or plan it does
+/// not have is replaced by the default one, and another name of a model by its own. A model
+/// that is not listed stays, since the agent may still run it.
 pub fn settle(mut config: RunConfig, agent: &AgentInfo) -> RunConfig {
-    if !agent.models.is_empty()
-        && config
-            .model
-            .as_ref()
-            .is_some_and(|id| agent.models.iter().all(|model| model.id != *id))
-    {
-        config.model = None;
+    if let Some(known) = config.model.as_deref().and_then(|id| agent.model(id)) {
+        config.model = Some(known.id.clone());
     }
-    let efforts = effective_model(agent, config.model.as_deref())
-        .map(|model| model.efforts.clone())
-        .unwrap_or_default();
-    if config
+    let model = effective_model(agent, config.model.as_deref());
+    let efforts = agent.efforts(config.model.as_deref());
+    config
         .effort
-        .as_ref()
-        .is_some_and(|chosen| efforts.iter().all(|e| e.id != *chosen))
-    {
-        config.effort = None;
-    }
+        .take_if(|chosen| efforts.iter().all(|effort| effort.id != *chosen));
+    let options = model.map_or(&[][..], |model| &model.options);
+    config.options.retain(|id, value| {
+        let option = options.iter().find(|option| option.id == *id);
+        option.is_some_and(|option| option.accepts(value))
+    });
     config.mode = effective_mode(&config, agent);
     config.plan &= agent.capabilities.plan;
     config
@@ -77,10 +74,22 @@ pub fn with_agent(config: &RunConfig, agent: &AgentInfo) -> RunConfig {
             agent: agent.id.clone(),
             model: None,
             effort: None,
+            options: Default::default(),
             ..config.clone()
         },
         agent,
     )
+}
+
+/// The same with another value for an option of the model.
+pub fn with_option(config: &RunConfig, option: &ModelOption, value: String) -> RunConfig {
+    let mut config = config.clone();
+    if value == option.default {
+        config.options.remove(&option.id);
+    } else {
+        config.options.insert(option.id.clone(), value);
+    }
+    config
 }
 
 pub fn with_model(config: &RunConfig, agent: &AgentInfo, model: Option<String>) -> RunConfig {
@@ -128,9 +137,10 @@ pub fn initial_config(
 /// The model `/model name` means: an exact id or name, else the best fuzzy match.
 pub fn find_model<'a>(agent: &'a AgentInfo, query: &str) -> Option<&'a ModelInfo> {
     let query = query.trim();
-    let exact = agent.models.iter().find(|model| {
-        model.id.eq_ignore_ascii_case(query) || model.name.eq_ignore_ascii_case(query)
-    });
+    let named = |model: &&ModelInfo| model.name.eq_ignore_ascii_case(query);
+    let exact = agent
+        .model(query)
+        .or_else(|| agent.models.iter().find(named));
     exact.or_else(|| {
         fuzzy::rank(query, agent.models.iter(), |model| {
             format!("{} {}", model.name, model.id)
@@ -148,11 +158,9 @@ mod tests {
 
     fn model(id: &str, name: &str, efforts: &[&str]) -> ModelInfo {
         ModelInfo {
-            id: id.into(),
             name: name.into(),
-            description: None,
             efforts: efforts.iter().copied().map(EffortInfo::new).collect(),
-            context_window: None,
+            ..ModelInfo::new(id)
         }
     }
 
@@ -181,6 +189,7 @@ mod tests {
             effort: None,
             mode: PermissionMode::Supervised,
             plan: false,
+            options: Default::default(),
         }
     }
 
@@ -209,6 +218,31 @@ mod tests {
     }
 
     #[test]
+    fn only_options_of_the_model_are_kept() {
+        let switch = ModelOption {
+            id: "fast".into(),
+            label: "Fast".into(),
+            description: None,
+            choices: Vec::new(),
+            default: ModelOption::OFF.into(),
+        };
+        let mut quick = model("quick", "Quick", &[]);
+        quick.options.push(switch.clone());
+        quick.aliases.push("q".into());
+        let a = agent("a", AgentStatus::Ready, vec![quick, model("s", "S", &[])]);
+        let on = with_option(&config("a"), &switch, ModelOption::ON.into());
+        let kept = with_model(&on, &a, Some("q".into()));
+        assert_eq!(kept.model.as_deref(), Some("quick"), "by its own id");
+        assert_eq!(kept.options, on.options);
+        assert!(with_model(&on, &a, Some("s".into())).options.is_empty());
+        let wrong = with_option(&config("a"), &switch, "maybe".into());
+        let settled = with_model(&wrong, &a, Some("quick".into()));
+        assert!(settled.options.is_empty());
+        // The default needs no word.
+        assert_eq!(with_option(&on, &switch, "off".into()), config("a"));
+    }
+
+    #[test]
     fn a_model_without_the_effort_drops_it() {
         let a = agent(
             "a",
@@ -225,9 +259,16 @@ mod tests {
             Some("high")
         );
         assert_eq!(with_model(&chosen, &a, Some("h".into())).effort, None);
-        // An unknown model is dropped when the agent lists its models.
-        assert_eq!(with_model(&chosen, &a, Some("ghost".into())).model, None);
-        // When it lists none, the id is trusted.
+        // An unknown model stays, with a level that the others have.
+        let ghost = with_model(&chosen, &a, Some("ghost".into()));
+        assert_eq!(ghost.model.as_deref(), Some("ghost"));
+        assert_eq!(ghost.effort.as_deref(), Some("high"));
+        let gone = RunConfig {
+            effort: Some("ultrathink".into()),
+            ..chosen
+        };
+        assert_eq!(with_model(&gone, &a, Some("ghost".into())).effort, None);
+        assert_eq!(with_model(&gone, &a, Some("s".into())).effort, None);
         let bare = agent("b", AgentStatus::Ready, vec![]);
         assert_eq!(
             with_model(&config("b"), &bare, Some("x".into()))

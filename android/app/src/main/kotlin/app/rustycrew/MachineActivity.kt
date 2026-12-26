@@ -226,12 +226,7 @@ class MachineActivity : Screen(), PageHost {
             "look" -> look(message.getBoolean("dark"))
             "machines" -> finish()
             "lock" -> setLock(message.getBoolean("on"))
-            "checks" -> {
-                app.updates.isOn = message.getBoolean("on")
-                app.updates.opened()
-                tellApp()
-            }
-            "check" -> app.updates.check(isAsked = true)
+            "check" -> app.updates.check()
             "update" -> act { app.updates.install(this) }
             "watch" -> setWatch(message.getBoolean("on"))
             "watch_only_waiting" -> {

@@ -94,4 +94,4 @@ On Linux, `rustycrew-desktop --add-to-menu` puts it in your applications menu an
 ## License
 
 [MIT](LICENSE). [NOTICE](NOTICE) has the licences of T3 Code, the Lucide icons and the
-Inter font.
+fonts.

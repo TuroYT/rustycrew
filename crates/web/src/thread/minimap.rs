@@ -327,7 +327,7 @@ fn Preview(stops: Memo<Vec<Stop>>, at: usize) -> impl IntoView {
     });
     view! {
         <div
-            class="minimap-preview surface-glass" aria-hidden="true"
+            class="minimap-preview floating" aria-hidden="true"
             style=format!("top: {}%", percent(at, count))
         >
             <strong class="truncate" dir="auto">{asked}</strong>

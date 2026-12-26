@@ -19,7 +19,7 @@ pub enum Console {
 #[cfg(unix)]
 pub use unix::Group;
 #[cfg(windows)]
-pub use windows::{Group, runs_since_before};
+pub use windows::{Group, is_running_since_before, runs_since_before};
 
 /// Starts `command` as the head of a group. The child is killed when the group cannot be
 /// made, so that nothing runs which could not be stopped.
@@ -47,7 +47,7 @@ pub fn spawn_apart(command: &mut Command) -> io::Result<Child> {
 #[cfg(unix)]
 mod unix {
     use super::{Child, Command, Console, Path, io};
-    use rustix::process::{Pid, Signal, kill_process_group};
+    use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 
     #[derive(Clone, Debug)]
     pub struct Group(Pid);
@@ -73,6 +73,12 @@ mod unix {
         pub fn kill(&self) {
             // An error means that the group is already gone.
             let _ = kill_process_group(self.0, Signal::KILL);
+        }
+
+        /// Whether this process runs in the group.
+        pub fn holds(&self, pid: u32) -> bool {
+            let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
+            pid.is_some_and(|pid| getpgid(Some(pid)) == Ok(self.0))
         }
 
         /// The number of the process that leads the group.
@@ -203,6 +209,13 @@ mod windows {
             self.job.running().is_ok_and(|count| count > 0)
         }
 
+        /// Whether this process runs in the group.
+        pub fn holds(&self, pid: u32) -> bool {
+            win32::open_process(pid)
+                .and_then(|process| self.job.holds(process.as_handle()))
+                .unwrap_or(false)
+        }
+
         /// The program that the first one of the group started last and waits for, looked
         /// for below the scripts that only start others. The name comes without `.exe`.
         pub fn foreground(&self) -> Option<String> {
@@ -285,6 +298,12 @@ mod windows {
             let mut named = all.iter().filter(|one| one.name.eq_ignore_ascii_case(name));
             named.any(|one| is_older(one.pid))
         })
+    }
+
+    /// Whether this is a process that began before `when`, whoever started it.
+    pub fn is_running_since_before(pid: u32, when: SystemTime) -> bool {
+        let began = win32::open_process(pid).and_then(|it| win32::started(it.as_handle()));
+        began.is_ok_and(|began| began <= when)
     }
 
     /// Its output can only be opened by a program that has one.

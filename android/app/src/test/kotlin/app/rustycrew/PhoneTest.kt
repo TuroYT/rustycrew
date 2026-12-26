@@ -39,16 +39,6 @@ class PhoneTest {
     }
 
     @Test
-    fun `a check is due once a day, and when the clock went back`() {
-        val day = 24 * 60 * 60 * 1000L
-        assertTrue(isDue(day * 20_000, 0))
-        assertFalse(isDue(5, 5))
-        assertFalse(isDue(day + 4, 5))
-        assertTrue(isDue(day + 5, 5))
-        assertTrue(isDue(4, 5))
-    }
-
-    @Test
     fun `a title is written once`() {
         assertEquals("a\nhttp://x", sharedText("a", "http://x"))
         assertEquals("a b", sharedText("a", "a b"))

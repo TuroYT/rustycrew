@@ -43,6 +43,7 @@ pub(super) struct OpenTurn {
 impl Actor {
     /// Records the message and its turn, then prepares the agent.
     pub(super) async fn begin_turn(&mut self, message: QueuedMessage) -> Reply<()> {
+        self.catch_up_first().await?;
         let parent = self
             .app
             .engine
@@ -143,13 +144,13 @@ impl Actor {
         let store = &self.app.store;
         let mut gate = self.app.hub.gate(&self.id).await;
         store.turn_save(turn).await.map_err(internal)?;
+        let saved = match items.is_empty() {
+            true => Ok(()),
+            false => store.items_save(&self.id, items.clone()).await,
+        };
+        // Together, or a client shows for a moment that work goes on before what was asked.
         gate.publish(ThreadChange::Turn { turn: turn.clone() });
-        if !items.is_empty() {
-            store
-                .items_save(&self.id, items.clone())
-                .await
-                .map_err(internal)?;
-        }
+        saved.map_err(internal)?;
         for item in items {
             gate.live_clear(&item.id);
             gate.publish(ThreadChange::Item { item });
@@ -287,8 +288,19 @@ impl Actor {
 
     pub(super) async fn launched(&mut self, live: Result<Box<Live>, String>) -> Reply<()> {
         match live {
-            Ok(live) => {
+            Ok(mut live) => {
+                let copied_from = live.copied_from.take();
                 self.live = Some(live);
+                if let Some(holder) = copied_from {
+                    let place = match holder {
+                        SessionHolder::Terminal => "in a terminal",
+                        SessionHolder::Program => "in another program",
+                    };
+                    let text = format!(
+                        "This conversation is still open {place}. This thread goes on with a copy, so what is said there no longer appears here."
+                    );
+                    self.notice(NoticeLevel::Info, text).await?;
+                }
                 self.prompt().await
             }
             Err(error) => self.fail_turn(error).await,

@@ -64,25 +64,22 @@ entries! {
     APP_WATCHED = General, "app-watched", "Machines", "";
     APP_LOCK = General, "app-lock", "App lock",
         "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it.";
-    APP_CHECKS = General, "app-checks", "Look for new versions of the app",
-        "Asks GitHub once a day, when the app opens. Nothing is installed before you agree.";
-    APP_VERSION = General, "app-version", "Version of the app", "";
+    APP_VERSION = General, "app-version", "Version of the app",
+        "The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree.";
 
     MODE = Appearance, "mode", "Color scheme", "";
     THEMES = Appearance, "themes", "Themes",
         "Pick a palette for light mode and one for dark mode.";
     CONTRAST = Appearance, "contrast", "Contrast",
         "Adjust the contrast of colors and borders across the interface.";
-    GLASS = Appearance, "glass", "Glass opacity",
-        "Higher values make menus, dialogs, and the composer more solid.";
     SHARED_PANEL = Appearance, "shared-panel", "Shared panel width",
         "Use one right panel width in every thread. When off, each thread keeps its own width.";
     CHAT_WIDTH = Appearance, "chat-width", "Chat width",
         "Set how wide messages and the composer can grow on large screens.";
     EFFORT_DISPLAY = Appearance, "effort-display", "Effort display",
         "Show reasoning effort in the composer as its name, such as High, or as bars.";
-    PANEL_ANIMATION = Appearance, "panel-animation", "Panel animations",
-        "Set how fast panels open and close. 0 opens and closes them at once.";
+    MOTION = Appearance, "motion", "Motion",
+        "How much panels, menus and messages move. Reduced only lets them fade. It is off while your system asks for less movement.";
     COMPOSER_CONTEXT = Appearance, "composer-context", "Composer context",
         "Keep branch and worktree controls below the composer after a thread starts.";
     INTERFACE_SIZE = Appearance, "interface-size", "Interface text size",
@@ -150,7 +147,7 @@ entries! {
 }
 
 /// Rows that only the Android app has.
-const OF_APP: [&Entry; 4] = [&APP_NOTICES, &APP_LOCK, &APP_CHECKS, &APP_VERSION];
+const OF_APP: [&Entry; 3] = [&APP_NOTICES, &APP_LOCK, &APP_VERSION];
 /// Rows that the app has only after a choice in another one.
 const HIDDEN_ROWS: [&Entry; 4] = [
     &APP_NOTICES_BLOCKED,

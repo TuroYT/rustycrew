@@ -236,18 +236,17 @@ pub fn Agents() -> impl IntoView {
         <section class="sblock">
         <header class="sblock-head">
             <div class="sblock-actions">
-                <h2>"Providers"</h2>
+                <Button
+                    kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=refreshing disabled=locked
+                    on:click=refresh
+                >
+                    "Check again"
+                </Button>
                 <IconButton
                     icon=Icon::Plus label="Add provider" size=Size::Xs disabled=locked
                     on:click=move |_| adding.set(true)
                 />
             </div>
-            <Button
-                kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=refreshing disabled=locked
-                on:click=refresh
-            >
-                "Check again"
-            </Button>
         </header>
         <Show
             when=move || !ids.with(Vec::is_empty)
@@ -485,7 +484,7 @@ fn AgentAdvice(text: String, command: Option<String>) -> impl IntoView {
             .shell
             .projects
             .with_untracked(|p| p.first().map(|p| p.id.clone()))?;
-        app.shell.full_access().then_some((project, command))
+        untrack(|| app.shell.full_access()).then_some((project, command))
     });
     view! {
         <div class="agent-advice">

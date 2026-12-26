@@ -126,6 +126,7 @@ impl World {
             cwd: self.project.path().to_owned(),
             model: None,
             effort: None,
+            tuning: Default::default(),
             mode: PermissionMode::Supervised,
             plan: false,
             resume: None,

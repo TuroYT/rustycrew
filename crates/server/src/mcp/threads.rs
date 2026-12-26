@@ -452,6 +452,11 @@ pub fn child_config(own: &RunConfig, args: &Args) -> Result<RunConfig, ToolError
             .or_else(|| same_agent.then(|| own.effort.clone()).flatten()),
         mode: rules::mode_for(own.mode, wanted)?,
         plan: args.flag("plan")?.unwrap_or(false),
+        options: if same_agent {
+            own.options.clone()
+        } else {
+            Default::default()
+        },
     })
 }
 

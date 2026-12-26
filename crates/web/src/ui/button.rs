@@ -8,9 +8,9 @@ use leptos::prelude::*;
 /// What a button looks like. One [`Kind::Primary`] per view at most.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
-    /// The main action, in the colour of the palette.
+    /// The main action, in the colour of "your turn".
     Primary,
-    /// Text with a line around it.
+    /// A quiet fill.
     #[default]
     Outline,
     Secondary,
@@ -24,8 +24,8 @@ pub enum Kind {
     GhostDestructive,
     GhostWarning,
     WarningOutline,
-    /// A pill floating over content.
-    Glass,
+    /// Floats over content.
+    Floating,
     Link,
 }
 
@@ -51,10 +51,6 @@ pub enum Size {
     Tiny,
     /// 44, 28
     SmTouch,
-    /// 32, 28, round ends
-    SmPill,
-    /// 24, 20, round ends
-    XsPill,
 }
 
 /// The classes of a button, for the elements that look like one: links, menu triggers.
@@ -70,7 +66,7 @@ pub const fn button_class(kind: Kind, size: Size) -> [&'static str; 3] {
         Kind::GhostDestructive => "button-ghost-destructive",
         Kind::GhostWarning => "button-ghost-warning",
         Kind::WarningOutline => "button-warning-outline",
-        Kind::Glass => "button-glass",
+        Kind::Floating => "button-floating",
         Kind::Link => "button-link",
     };
     let size = match size {
@@ -83,8 +79,6 @@ pub const fn button_class(kind: Kind, size: Size) -> [&'static str; 3] {
         Size::Micro => "button-micro",
         Size::Tiny => "button-tiny",
         Size::SmTouch => "button-sm-touch",
-        Size::SmPill => "button-sm-pill",
-        Size::XsPill => "button-xs-pill",
     };
     ["button", kind, size]
 }

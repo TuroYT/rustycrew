@@ -2,13 +2,22 @@
 
 use crate::Shared;
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
-use rustycrew_agents::{Launch, capabilities, probe::Probe};
+use rustycrew_agents::{
+    Launch, capabilities,
+    models::{self, Native},
+    probe::Probe,
+};
 use rustycrew_proto::*;
 use rustycrew_store::{KnownAgent, Store};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
+use tokio::{sync::Notify, time::timeout};
+
+/// A little longer than a probe of settings that were just saved, after one that still runs.
+const ANSWER_LIMIT: Duration = Duration::from_secs(45);
 
 struct BuiltIn {
     id: &'static str,
@@ -54,6 +63,8 @@ pub struct Catalog {
     agents: Mutex<Vec<Agent>>,
     /// Refreshes run one after the other, so the last settings always win.
     refreshing: tokio::sync::Mutex<()>,
+    /// An agent was probed.
+    answered: Notify,
 }
 
 /// An agent as the settings describe it.
@@ -95,13 +106,10 @@ impl Default for Catalog {
 
 impl Catalog {
     pub fn new() -> Self {
-        let agents = definitions(&Settings::default())
-            .into_iter()
-            .map(Agent::new)
-            .collect();
         Self {
-            agents: Mutex::new(agents),
+            agents: Mutex::new(agents(definitions(&Settings::default()))),
             refreshing: tokio::sync::Mutex::default(),
+            answered: Notify::new(),
         }
     }
 
@@ -111,13 +119,59 @@ impl Catalog {
 
     /// Last known state. Never waits for a probe.
     pub fn list(&self) -> Vec<AgentInfo> {
-        self.agents().iter().map(Agent::info).collect()
+        infos(&self.agents())
+    }
+
+    /// The agents of these settings that can be started, also those saved a moment ago, which
+    /// the list only shows once they are looked at.
+    pub fn startable(&self, settings: &Settings) -> Vec<(AgentId, Launch, AgentStatus)> {
+        let agents = self.agents();
+        let one = |definition: Definition| {
+            let status = status(&agents, &definition);
+            Some((definition.id.clone(), definition.launch()?, status))
+        };
+        definitions(settings).into_iter().filter_map(one).collect()
+    }
+
+    /// Waits until these agents were looked at with these settings, but not for ever.
+    pub async fn answers(&self, settings: &Settings, ids: &[AgentId]) {
+        let mut wanted = definitions(settings);
+        wanted.retain(|definition| ids.contains(&definition.id) && definition.launch().is_some());
+        let all = async {
+            loop {
+                let answered = self.answered.notified();
+                tokio::pin!(answered);
+                // Before looking, or an answer in between would be missed.
+                answered.as_mut().enable();
+                if self.have_answered(&wanted) {
+                    return;
+                }
+                answered.await;
+            }
+        };
+        let _ = timeout(ANSWER_LIMIT, all).await;
+    }
+
+    fn have_answered(&self, wanted: &[Definition]) -> bool {
+        let agents = self.agents();
+        let is_open = |one: &Definition| status(&agents, one) == AgentStatus::Checking;
+        !wanted.iter().any(is_open)
     }
 
     pub fn get(&self, id: &AgentId) -> Option<AgentInfo> {
-        let agents = self.agents();
-        let agent = agents.iter().find(|agent| agent.definition.id == *id)?;
-        Some(agent.info())
+        Some(find(&self.agents(), id)?.info())
+    }
+
+    /// What to ask the agent of `config` for.
+    pub fn native(&self, config: &RunConfig) -> Native {
+        match find(&self.agents(), &config.agent) {
+            Some(agent) => agent.native(config),
+            None => Native {
+                model: config.model.clone(),
+                effort: config.effort.clone(),
+                ..Native::default()
+            },
+        }
     }
 
     /// Takes up what the agents offered the last time, so that a chosen model has its name
@@ -159,6 +213,7 @@ impl Catalog {
         let mut probes = probe_all(&definitions);
         while let Some((id, probe)) = probes.next().await {
             self.change(app, |agents| record(agents, &id, probe));
+            self.answered.notify_waiters();
         }
         let known = self.agents().iter().filter_map(Agent::to_keep).collect();
         if let Err(error) = app.store.known_agents_save(known).await {
@@ -176,7 +231,7 @@ impl Catalog {
         commands: Option<Vec<SlashCommand>>,
     ) {
         self.change(app, |agents| {
-            if let Some(agent) = agents.iter_mut().find(|a| a.definition.id == *id) {
+            if let Some(agent) = agents.iter_mut().find(|agent| agent.definition.id == *id) {
                 agent.learned.update(models, commands);
             }
         });
@@ -186,13 +241,32 @@ impl Catalog {
     /// then, so clients receive the changes in the order they were made.
     fn change(&self, app: &Shared, edit: impl FnOnce(&mut Vec<Agent>)) {
         let mut agents = self.agents();
-        let before: Vec<_> = agents.iter().map(Agent::info).collect();
+        let before = infos(&agents);
         edit(&mut agents);
-        let after: Vec<_> = agents.iter().map(Agent::info).collect();
+        let after = infos(&agents);
         if before != after {
             app.hub.shell(ShellChange::Agents { agents: after });
         }
     }
+}
+
+fn agents(definitions: Vec<Definition>) -> Vec<Agent> {
+    definitions.into_iter().map(Agent::new).collect()
+}
+
+fn find<'a>(agents: &'a [Agent], id: &AgentId) -> Option<&'a Agent> {
+    agents.iter().find(|agent| agent.definition.id == *id)
+}
+
+/// What is known of an agent that starts exactly like this.
+fn status(agents: &[Agent], definition: &Definition) -> AgentStatus {
+    find(agents, &definition.id)
+        .filter(|agent| agent.definition.starts_like(definition))
+        .map_or(AgentStatus::Checking, Agent::status)
+}
+
+fn infos(agents: &[Agent]) -> Vec<AgentInfo> {
+    agents.iter().map(Agent::info).collect()
 }
 
 impl Learned {
@@ -210,12 +284,12 @@ impl Learned {
 /// The state of every agent, found out without a server.
 pub async fn check(settings: &Settings) -> Vec<AgentInfo> {
     let definitions = definitions(settings);
-    let mut agents: Vec<_> = definitions.iter().cloned().map(Agent::new).collect();
+    let mut agents = agents(definitions.clone());
     let mut probes = probe_all(&definitions);
     while let Some((id, probe)) = probes.next().await {
         record(&mut agents, &id, probe);
     }
-    agents.iter().map(Agent::info).collect()
+    infos(&agents)
 }
 
 fn probe_all(definitions: &[Definition]) -> impl Stream<Item = (AgentId, Probe)> + Unpin {
@@ -385,24 +459,48 @@ impl Agent {
             .or(known)
     }
 
+    /// The models to choose from: those of the agent, then those the user added.
+    fn models(&self) -> Vec<ModelInfo> {
+        let own = self.offered().map_or(&[][..], Vec::as_slice);
+        let mut all = own.to_vec();
+        for id in &self.definition.extra_models {
+            if let Some(id) = non_empty(id)
+                && !all.iter().any(|model| model.is(id))
+            {
+                all.push(models::typed(self.definition.driver, own, id));
+            }
+        }
+        all
+    }
+
+    fn native(&self, config: &RunConfig) -> Native {
+        let own = self.offered().map_or(&[][..], Vec::as_slice);
+        let default = self.default_model();
+        models::native(self.definition.driver, own, default.as_deref(), config)
+    }
+
+    fn status(&self) -> AgentStatus {
+        if !self.definition.enabled {
+            return AgentStatus::Disabled;
+        }
+        if let Some(problem) = self.definition.problem {
+            return AgentStatus::Error {
+                message: problem.into(),
+            };
+        }
+        let probe = self.probe.as_ref();
+        probe.map_or(AgentStatus::Checking, |probe| probe.status.clone())
+    }
+
     fn info(&self) -> AgentInfo {
         let definition = &self.definition;
         let probe = self.probe.as_ref();
-        let status = if !definition.enabled {
-            AgentStatus::Disabled
-        } else if let Some(problem) = definition.problem {
-            AgentStatus::Error {
-                message: problem.into(),
-            }
-        } else {
-            probe.map_or(AgentStatus::Checking, |probe| probe.status.clone())
-        };
         let commands = &self.learned.commands;
         AgentInfo {
             id: definition.id.clone(),
             name: definition.name.clone(),
             driver: definition.driver,
-            status,
+            status: self.status(),
             version: probe.and_then(|probe| probe.version.clone()),
             models: self.models(),
             default_model: self.default_model(),
@@ -414,24 +512,6 @@ impl Agent {
             capabilities: capabilities(definition.driver),
         }
     }
-
-    fn models(&self) -> Vec<ModelInfo> {
-        let mut models = self.offered().cloned().unwrap_or_default();
-        for id in &self.definition.extra_models {
-            if let Some(id) = non_empty(id)
-                && models.iter().all(|model| model.id != id)
-            {
-                models.push(ModelInfo {
-                    id: id.into(),
-                    name: id.into(),
-                    description: None,
-                    efforts: Vec::new(),
-                    context_window: None,
-                });
-            }
-        }
-        models
-    }
 }
 
 #[cfg(test)]
@@ -440,11 +520,8 @@ mod tests {
 
     fn model(id: &str) -> ModelInfo {
         ModelInfo {
-            id: id.into(),
             name: id.to_uppercase(),
-            description: None,
-            efforts: Vec::new(),
-            context_window: None,
+            ..ModelInfo::new(id)
         }
     }
 
@@ -463,6 +540,11 @@ mod tests {
             agents: agents.into_iter().map(|(id, a)| (id.into(), a)).collect(),
             ..Settings::default()
         }
+    }
+
+    /// One that says itself which models it has.
+    fn opencode(user: AgentSettings) -> Agent {
+        Agent::new(definitions(&settings(vec![("opencode", user)])).remove(2))
     }
 
     fn launch(id: &str, settings: &Settings) -> Option<Launch> {
@@ -584,7 +666,7 @@ mod tests {
 
     #[test]
     fn a_model_keeps_its_name_until_the_agent_answers_again() {
-        let mut before = Agent::new(definitions(&Settings::default()).remove(0));
+        let mut before = opencode(AgentSettings::default());
         assert_eq!(before.to_keep(), None, "nothing is known yet");
         before.probe = Some(Probe {
             default_model: Some("haiku".into()),
@@ -595,10 +677,10 @@ mod tests {
         let mut after = Agent::new(before.definition.clone());
         assert!(after.definition.is_known_as(&kept));
         after.known = Some(kept.clone());
-        let info = after.info();
-        assert_eq!(info.status, AgentStatus::Checking);
-        assert_eq!(info.models[0].name, "HAIKU");
-        assert_eq!(info.default_model.as_deref(), Some("haiku"));
+        let shown = after.info();
+        assert_eq!(shown.status, AgentStatus::Checking);
+        assert_eq!(shown.models[0].name, "HAIKU");
+        assert_eq!(shown.default_model.as_deref(), Some("haiku"));
 
         // Signed out: the name stays, and is still there at the next start.
         after.probe = Some(Probe {
@@ -625,7 +707,7 @@ mod tests {
             extra_models: vec!["mine".into(), "live".into(), " ".into()],
             ..AgentSettings::default()
         };
-        let mut agent = Agent::new(definitions(&settings(vec![("claude", extra)])).remove(0));
+        let mut agent = opencode(extra);
         let ids = |agent: &Agent| -> Vec<String> {
             agent.info().models.into_iter().map(|m| m.id).collect()
         };
@@ -637,5 +719,49 @@ mod tests {
         agent.learned.update(Some(Vec::new()), Some(Vec::new()));
         agent.probe = Some(ready(&["probed again"]));
         assert_eq!(ids(&agent), ["live", "mine"]);
+    }
+
+    #[test]
+    fn claude_runs_what_is_shown_and_a_typed_model_has_its_levels() {
+        let user = AgentSettings {
+            extra_models: vec!["claude-next".into(), "opus".into()],
+            ..AgentSettings::default()
+        };
+        let mut agent = Agent::new(definitions(&settings(vec![("claude", user)])).remove(0));
+        let config = Settings::default().default_config;
+        assert_eq!(agent.native(&config).model, None, "not asked yet");
+        assert_eq!(agent.info().default_model, None);
+
+        let opus = ModelInfo {
+            aliases: vec!["opus".into()],
+            efforts: vec![EffortInfo::new("low"), EffortInfo::new("max")],
+            ..model("claude-opus-5-6")
+        };
+        agent.probe = Some(Probe {
+            models: vec![opus],
+            default_model: Some("claude-opus-5-6".into()),
+            ..ready(&[])
+        });
+        let shown = agent.info();
+        let ids: Vec<_> = shown.models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["claude-opus-5-6", "claude-next"]);
+        assert_eq!(shown.default_model, agent.native(&config).model);
+        assert_eq!(shown.models[1].efforts.len(), 2);
+
+        let ask = |model: &str, effort: &str| {
+            let native = agent.native(&RunConfig {
+                model: Some(model.into()),
+                effort: Some(effort.into()),
+                ..config.clone()
+            });
+            (native.model.unwrap(), native.effort)
+        };
+        let max = Some("max".to_owned());
+        assert_eq!(
+            ask("claude-next", "max"),
+            ("claude-next".into(), max.clone())
+        );
+        assert_eq!(ask("claude-gone", "max"), ("claude-gone".into(), max));
+        assert_eq!(ask("opus", "ultrathink"), ("claude-opus-5-6".into(), None));
     }
 }

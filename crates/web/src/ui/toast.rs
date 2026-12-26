@@ -356,11 +356,11 @@ fn Card(
     let moved = RwSignal::new((0.0, 0.0));
     let tone = toast.tone;
     let class = match tone {
-        Tone::Info => "toast surface-glass toast-info",
-        Tone::Success => "toast surface-glass toast-success",
-        Tone::Warning => "toast surface-glass toast-warning",
-        Tone::Error => "toast surface-glass toast-error",
-        Tone::Loading => "toast surface-glass toast-loading",
+        Tone::Info => "toast floating toast-info",
+        Tone::Success => "toast floating toast-success",
+        Tone::Warning => "toast floating toast-warning",
+        Tone::Error => "toast floating toast-error",
+        Tone::Loading => "toast floating toast-loading",
     };
     let icon = match tone {
         Tone::Info => Some(Icon::Info),
@@ -499,7 +499,7 @@ fn AnchoredToast(shown: RwSignal<Option<Anchored>>) -> impl IntoView {
     });
     view! {
         <Show when=move || shown.with(Option::is_some)>
-            <div class="anchored-toast dropdown-glass" popover="manual" role="status" node_ref=node>
+            <div class="anchored-toast floating" popover="manual" role="status" node_ref=node>
                 {move || shown.get().map(|toast| toast.text)}
             </div>
         </Show>

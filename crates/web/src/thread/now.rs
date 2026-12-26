@@ -90,7 +90,7 @@ fn Attention() -> impl IntoView {
             };
             let open = move |_| app.router.go(Route::Thread(id.clone()));
             view! {
-                <Line icon title=format!("{title} needs you") class="now-info" alert=true>
+                <Line icon title=format!("{title} needs you") class="now-turn" alert=true>
                     <InlineButton on:click=open>{action}</InlineButton>
                 </Line>
             }

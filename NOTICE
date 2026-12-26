@@ -78,9 +78,19 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Inter
-https://rsms.me/inter/
+Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono
+https://github.com/googlefonts/atkinson-hyperlegible-next
+https://github.com/googlefonts/atkinson-hyperlegible-next-mono
 
-The font files in crates/web/public/fonts. Their licence, the SIL Open Font License
-1.1, is in crates/web/public/fonts/inter-OFL.txt.
+The files atkinson-*.woff2 in crates/web/public/fonts, reduced to Latin letters. Their
+licences, the SIL Open Font License 1.1, are atkinson-next-OFL.txt and
+atkinson-mono-OFL.txt in the same folder.
+
+================================================================================
+Black Han Sans
+https://github.com/zesstype/Black-Han-Sans
+
+The Latin letters of crates/web/public/fonts/rc-cut.woff2, a modified version under the
+name "RC Cut". Its licence, the SIL Open Font License 1.1, is rc-cut-OFL.txt in the same
+folder.
 ================================================================================

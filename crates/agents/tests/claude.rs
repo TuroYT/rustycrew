@@ -23,6 +23,7 @@ fn configure(model: Option<&str>, effort: Option<&str>, mode: PermissionMode) ->
     AgentCommand::Configure {
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
+        tuning: Default::default(),
         mode,
         plan: false,
     }
@@ -46,7 +47,7 @@ async fn greets_and_answers() {
             _ => None,
         })
         .await;
-    assert_eq!(current, (2, Some("large".to_owned())));
+    assert_eq!(current, (2, Some("claude-fake-large".to_owned())));
 
     assert_eq!(client.say("héllo 🦀").await, "You said: héllo 🦀");
     assert!(!native_id(&client).is_empty());
@@ -659,6 +660,7 @@ async fn real_claude_code() {
         .send(AgentCommand::Configure {
             model: Some("haiku".into()),
             effort: Some("low".into()),
+            tuning: Default::default(),
             mode: PermissionMode::Supervised,
             plan: true,
         })

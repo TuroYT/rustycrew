@@ -107,11 +107,23 @@ impl Engine {
             )));
         };
         app.config.mark(&mut launch);
+        // Without a model, the agent takes the one it finds best.
+        let model = writer.model.as_ref().and_then(|model| {
+            let config = RunConfig {
+                agent: writer.agent.clone(),
+                model: Some(model.clone()),
+                effort: None,
+                options: Default::default(),
+                ..settings.default_config.clone()
+            };
+            app.catalog.native(&config).model
+        });
         let spec = SessionSpec {
             launch,
             cwd: cwd.to_owned(),
-            model: writer.model.clone(),
+            model,
             effort: None,
+            tuning: Default::default(),
             mode: PermissionMode::Supervised,
             plan: false,
             resume: None,

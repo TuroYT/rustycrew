@@ -6,6 +6,7 @@
 
 use crate::{
     AgentError, Launch, acp, efforts,
+    models::{SERVICE_TIER, claude_default, claude_models},
     process::{Output, Process, program_name},
     rpc::{CallError, Incoming, Peer, RpcError},
 };
@@ -18,6 +19,8 @@ use tokio::time::timeout;
 const LIMIT: Duration = Duration::from_secs(20);
 /// Most pages of models read from Codex.
 const MAX_PAGES: usize = 20;
+/// How Codex calls the ordinary speed.
+const STANDARD_TIER: &str = "default";
 const CLAUDE_REQUEST: &str = "probe";
 
 #[derive(Clone, Debug)]
@@ -238,34 +241,7 @@ async fn claude(launch: &Launch, folder: &Path, found: &mut Probe) {
     };
 }
 
-fn claude_models(list: &Value) -> Vec<ModelInfo> {
-    let models = list.as_array().into_iter().flatten();
-    models
-        .filter(|model| model["value"] != "default")
-        .filter_map(|model| {
-            let id = text(&model["value"])?;
-            Some(ModelInfo {
-                name: text(&model["displayName"]).unwrap_or_else(|| id.clone()),
-                description: text(&model["description"]),
-                efforts: efforts::read(&model["supportedEffortLevels"], &Value::Null),
-                context_window: None,
-                id,
-            })
-        })
-        .collect()
-}
-
-/// The listed model that Claude Code's `default` stands for.
-fn claude_default(list: &Value) -> Option<String> {
-    let list = list.as_array()?;
-    let default = list.iter().find(|model| model["value"] == "default")?;
-    let same = |model: &&Value| {
-        model["value"] != "default" && model["resolvedModel"] == default["resolvedModel"]
-    };
-    text(&list.iter().find(same)?["value"])
-}
-
-fn claude_commands(list: &Value) -> Vec<SlashCommand> {
+pub(crate) fn claude_commands(list: &Value) -> Vec<SlashCommand> {
     let commands = list.as_array().into_iter().flatten();
     commands
         .filter_map(|command| {
@@ -348,7 +324,7 @@ async fn codex_models(talk: &mut Talk, found: &mut Probe) -> Result<(), Failed> 
     Ok(())
 }
 
-fn codex_model(model: &Value) -> Option<ModelInfo> {
+pub(crate) fn codex_model(model: &Value) -> Option<ModelInfo> {
     if model["hidden"] == true {
         return None;
     }
@@ -360,8 +336,43 @@ fn codex_model(model: &Value) -> Option<ModelInfo> {
             &model["supportedReasoningEfforts"],
             &model["defaultReasoningEffort"],
         ),
-        context_window: None,
-        id,
+        options: service_tiers(model).into_iter().collect(),
+        // Codex names the one to use instead.
+        legacy: text(&model["upgrade"]).is_some(),
+        ..ModelInfo::new(id)
+    })
+}
+
+/// The speeds a model runs at, for a price. Older versions only name them.
+fn service_tiers(model: &Value) -> Option<ModelOption> {
+    let list = |key: &str| model[key].as_array().filter(|list| !list.is_empty());
+    let mut choices = vec![EffortInfo {
+        label: "Standard".to_owned(),
+        ..EffortInfo::new(STANDARD_TIER)
+    }];
+    for tier in list("serviceTiers").or_else(|| list("additionalSpeedTiers"))? {
+        let Some(id) = text(&tier["id"]).or_else(|| text(tier)) else {
+            continue;
+        };
+        let known = EffortInfo::new(id);
+        choices.push(EffortInfo {
+            label: text(&tier["name"]).unwrap_or_else(|| known.label.clone()),
+            description: text(&tier["description"]),
+            ..known
+        });
+    }
+    let own = text(&model["defaultServiceTier"]);
+    let own = own.filter(|own| choices.iter().any(|tier| tier.id == *own));
+    let default = own.unwrap_or_else(|| STANDARD_TIER.to_owned());
+    for tier in &mut choices {
+        tier.default = tier.id == default;
+    }
+    Some(ModelOption {
+        id: SERVICE_TIER.to_owned(),
+        label: "Service Tier".to_owned(),
+        description: None,
+        choices,
+        default,
     })
 }
 
@@ -372,7 +383,7 @@ fn codex_version(user_agent: &Value) -> Option<String> {
     Some(version.to_owned()).filter(|version| !version.is_empty())
 }
 
-fn text(value: &Value) -> Option<String> {
+pub(crate) fn text(value: &Value) -> Option<String> {
     value
         .as_str()
         .filter(|text| !text.is_empty())
@@ -382,26 +393,6 @@ fn text(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn claude_models_hide_the_default_entry_and_name_what_it_stands_for() {
-        let list = json!([
-            { "value": "default", "resolvedModel": "big-1", "displayName": "Default" },
-            { "value": "small", "resolvedModel": "small-1", "supportedEffortLevels": ["low"] },
-            { "value": "big", "resolvedModel": "big-1", "displayName": "Big", "description": "Large",
-              "supportedEffortLevels": ["low", "high", 3] },
-            { "displayName": "No value" },
-        ]);
-        let models = claude_models(&list);
-        let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
-        assert_eq!(ids, ["small", "big"]);
-        assert_eq!(models[0].name, "small");
-        assert_eq!(efforts::ids(&models[1].efforts), ["low", "high"]);
-        assert_eq!(claude_default(&list).as_deref(), Some("big"));
-        assert_eq!(claude_default(&json!([])), None);
-        assert_eq!(claude_default(&json!([{ "value": "default" }])), None);
-        assert_eq!(claude_default(&Value::Null), None);
-    }
 
     #[test]
     fn claude_commands_lose_the_internal_ones_and_the_slash() {
@@ -449,11 +440,38 @@ mod tests {
             efforts::ids(&info.efforts),
             ["low", "medium", "xhigh", "weird"]
         );
+        assert!(!info.legacy);
+        let old = |upgrade: Value| {
+            let model = json!({ "model": "m", "upgrade": upgrade });
+            codex_model(&model).unwrap().legacy
+        };
+        assert!(old(json!("n")) && !old(Value::Null) && !old(json!("")));
         assert!(codex_model(&json!({ "model": "m", "hidden": true })).is_none());
         assert!(codex_model(&json!({ "displayName": "no id" })).is_none());
         assert_eq!(
             codex_model(&json!({ "id": "only-id" })).unwrap().name,
             "only-id"
+        );
+    }
+
+    #[test]
+    fn codex_speeds_are_an_option_with_the_ordinary_one_first() {
+        let option = |model: Value| codex_model(&model).unwrap().options.pop();
+        assert_eq!(option(json!({ "id": "m", "serviceTiers": [] })), None);
+        let named = option(json!({
+            "id": "m", "defaultServiceTier": "fast",
+            "serviceTiers": [{ "id": "fast", "name": "Fast", "description": "Costs more" }, { "name": "no id" }],
+        }))
+        .unwrap();
+        assert_eq!(efforts::ids(&named.choices), ["default", "fast"]);
+        assert_eq!(named.default, "fast");
+        assert!(named.choices[1].default && !named.choices[0].default);
+        let old =
+            json!({ "id": "m", "additionalSpeedTiers": ["fast"], "defaultServiceTier": "gone" });
+        let old = option(old).unwrap();
+        assert_eq!(
+            (old.default.as_str(), old.choices[1].label.as_str()),
+            ("default", "Fast")
         );
     }
 

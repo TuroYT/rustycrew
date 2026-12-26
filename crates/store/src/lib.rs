@@ -16,6 +16,7 @@ mod history;
 mod items;
 mod keys;
 mod open;
+mod past;
 #[cfg(test)]
 mod plans;
 mod projects;
@@ -31,11 +32,13 @@ mod usage;
 
 use db::Db;
 use rustycrew_proto::*;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
 pub use access::{Credential, Paired, PairingCode};
 pub use connect::ConnectAccount;
+pub use past::{Import, KnownFile};
 pub use settings::{KnownAgent, ScheduleMaker};
 
 #[derive(Debug, thiserror::Error)]
@@ -166,6 +169,41 @@ impl Store {
         self.db
             .run(move |c| threads::session_set(c, &id, session.as_ref()))
             .await
+    }
+
+    // Sessions that agents keep on disk
+    pub async fn session_files(&self) -> Result<Vec<KnownFile>> {
+        self.db.run(|c| past::files(c)).await
+    }
+    pub async fn session_files_save(
+        &self,
+        changed: Vec<KnownFile>,
+        gone: Vec<String>,
+    ) -> Result<()> {
+        self.db
+            .run(move |c| past::files_save(c, &changed, &gone))
+            .await
+    }
+    pub async fn imports(&self) -> Result<Vec<Import>> {
+        self.db.run(|c| past::imports(c)).await
+    }
+    pub async fn import(&self, thread: &ThreadId) -> Result<Option<Import>> {
+        let thread = thread.clone();
+        self.db.run(move |c| past::import(c, &thread)).await
+    }
+    /// Fails when another thread was made of the same session.
+    pub async fn import_save(&self, import: &Import) -> Result<()> {
+        let import = import.clone();
+        self.db.run(move |c| past::import_save(c, &import)).await
+    }
+    /// The native conversations that began here, whatever became of their threads. An import
+    /// has to be saved before its conversation is set, or it counts as one of them.
+    pub async fn own_sessions(&self) -> Result<HashSet<String>> {
+        self.db.run(|c| past::own_sessions(c)).await
+    }
+    /// The native conversation of every thread that has one.
+    pub async fn sessions(&self) -> Result<Vec<(ThreadId, NativeSession)>> {
+        self.db.run(|c| past::sessions(c)).await
     }
 
     // Timeline

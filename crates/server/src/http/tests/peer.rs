@@ -955,6 +955,7 @@ async fn stored_thread(server: &TestServer) -> Thread {
         path: "/shop".into(),
         branch: None,
         base_branch: None,
+        borrowed: false,
     };
     let config = Settings::default().default_config;
     let thread = Thread::new("t".into(), "p".into(), "Été", config, workspace, 0);
@@ -1093,11 +1094,14 @@ async fn a_silent_phone_is_dropped_but_answering_pings_is_enough() {
 }
 
 /// Moves the paused clock by one second, and gives what the server sends meanwhile. It never
-/// sleeps: the clock would run ahead of the socket.
+/// sleeps on that clock, which would run ahead of the socket, but gives a busy machine real time.
 async fn one_second_later(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Vec<Message> {
     tokio::time::advance(Duration::from_secs(1)).await;
     let mut messages = Vec::new();
-    for _ in 0..50 {
+    for turn in 0..50 {
+        if turn % 10 == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         tokio::task::yield_now().await;
         while let Some(Some(Ok(message))) = socket.next().now_or_never() {
             messages.push(message);

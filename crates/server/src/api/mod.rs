@@ -10,9 +10,10 @@ mod gitwork;
 mod grep;
 pub mod operations;
 pub mod paths;
-mod projects;
+pub(crate) mod projects;
 mod scan;
 mod search;
+mod sessions;
 mod settings;
 mod skills;
 mod threads;
@@ -77,6 +78,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ProjectAdd(call) => done(projects::add(app, call).await),
         Call::ProjectCreate(call) => done(projects::create(app, call).await),
         Call::ProjectClone(call) => done(projects::clone(app, call).await),
+        Call::ProjectFromThread(call) => done(projects::from_thread(app, &call.thread_id).await),
         Call::ProjectScratch(_) => done(projects::scratch(app).await),
         Call::ProjectUpdate(call) => done(projects::update(app, call).await),
         Call::ProjectRemove(call) => done(projects::remove(app, call).await),
@@ -92,6 +94,11 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ThreadVisit(call) => done(app.engine.visit(app, &call.id).await),
         Call::ThreadReorder(call) => done(app.engine.reorder(app, call).await),
         Call::ThreadRetitle(call) => done(app.engine.retitle(app, &call.id).await),
+        Call::ThreadMove(call) => done(
+            app.engine
+                .move_thread(app, &call.id, &call.project_id)
+                .await,
+        ),
         Call::ThreadDelete(call) => done(threads::delete(app, call).await),
         Call::ThreadFork(call) => done(app.engine.fork(app, &call.id, &call.turn_id).await),
         Call::ThreadsArchived(_) => done(threads::archived(app).await),
@@ -178,6 +185,8 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::SkillsList(call) => done(skills::list(app, call).await),
         Call::SourceToolsGet(_) => done(Ok(rustycrew_git::tools().await)),
         Call::ProjectsScan(_) => done(scan::scan(app).await),
+        Call::SessionsList(_) => done(sessions::list(app).await),
+        Call::SessionImport(call) => done(sessions::import(app, call).await),
 
         Call::TerminalOpen(call) => done(app.terminals.open(app, call).await),
         Call::TerminalAttach(call) => done(app.terminals.attach(app, client, &call.id)),

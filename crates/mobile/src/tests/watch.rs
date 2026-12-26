@@ -120,6 +120,7 @@ impl Desk {
             path: "/shop".into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         };
         let config = Settings::default().default_config;
         let mut thread = Thread::new(id.into(), "p".into(), "Été\u{202e}", config, workspace, 0);

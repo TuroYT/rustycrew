@@ -1,6 +1,7 @@
 //! The start screen: a question, the project it is about and the message field, which glides
 //! to the foot of the thread its first message starts. Styles: `styles/composer.css`.
 
+pub mod moving;
 mod projects;
 
 use crate::app::{App, use_app};
@@ -13,7 +14,6 @@ use crate::composer::strip::{Setup, SetupStrip, Shared, branch_of, previous_work
 use crate::composer::{After, FromRemote, arrive_focused, remember_place, tune};
 use crate::layout::{Crumb, DetailsToggle, StartDetails, WorkspaceHeader};
 use crate::router::Route;
-use crate::sidebar::icon::ProjectIcon;
 use crate::thread::details::SetupDetails;
 use crate::ui::{Button, Icon, InlineButton, InlineTone, Kind, Overlay, Size, Toast};
 use leptos::prelude::*;
@@ -115,9 +115,9 @@ pub fn NewThread(
     view! {
         <WorkspaceHeader
             crumbs=move || view! {
-                {move || id.get().map(|id| view! {
-                    <li class="crumb-project"><ProjectIcon id/><span class="truncate" dir="auto">{name}</span></li>
-                })}
+                <Show when=move || id.with(Option::is_some)>
+                    <li class="crumb-project"><span class="truncate" dir="auto">{name}</span></li>
+                </Show>
                 <Crumb>"New thread"</Crumb>
             }
             actions=move || view! {
@@ -136,8 +136,8 @@ fn NoProjects() -> impl IntoView {
     let app = use_app();
     let locked = Signal::derive(move || !app.shell.full_access());
     view! {
-        <div class="hero-empty">
-            <h2>"What should we work on?"</h2>
+        <div class="hero-empty lane">
+            <h2 class="cut-xl">"What should we work on?"</h2>
             <p>"Add a project, or start without one."</p>
             <div class="hero-choices">
                 <Button
@@ -152,8 +152,29 @@ fn NoProjects() -> impl IntoView {
                 >
                     "Start without a project"
                 </Button>
+                <Button
+                    kind=Kind::Outline size=Size::Sm icon=Icon::History disabled=locked
+                    on:click=move |_| app.ui.show(Overlay::PastSessions(None))
+                >
+                    "Import past sessions"
+                </Button>
             </div>
         </div>
+    }
+}
+
+/// Lists the past sessions of a project, or all of them.
+#[component]
+fn ImportLink(project: Option<ProjectId>, disabled: Signal<bool>) -> impl IntoView {
+    let app = use_app();
+    view! {
+        <InlineButton
+            tone=InlineTone::Muted disabled
+            on:click=move |_| app.ui.show(Overlay::PastSessions(project.clone()))
+            attr:data-tip="Go on with a conversation of Claude Code or Codex"
+        >
+            "import a past session"
+        </InlineButton>
     }
 }
 
@@ -271,30 +292,38 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
     let current = id.clone();
     let without = id.clone();
     let on_pick = Callback::new(move |to: ProjectId| change_project(app, &current, to));
+    let on_none = {
+        let from = id.clone();
+        Callback::new(move |()| start_without_project(app, Some(from.clone())))
+    };
     let project_id = Signal::stored(Some(id));
+    let has_long_name = Memo::new(move |_| {
+        project.with(|project| project.as_ref().is_some_and(|p| is_long(&p.name)))
+    });
     view! {
         <div class="hero">
-            <div class="hero-space"></div>
             <div class="hero-stack">
                 <div class="hero-heading lane">
                     <Show
                         when=move || is_scratch.get()
                         fallback=move || view! {
-                            <h2 class="hero-headline">
-                                "What should we build"
-                                <span class="hero-long">" in "</span><span class="hero-short">"?"</span>
-                                <ProjectPicker project on_pick/>
-                                <span class="hero-long">"?"</span>
+                            <h2
+                                class="hero-headline"
+                                class:cut-xl=move || !has_long_name.get() class:cut-lg=has_long_name
+                            >
+                                "What should we build in "
+                                <ProjectPicker project on_pick on_none after="?"/>
                             </h2>
                         }
                     >
-                        <h2 class="hero-headline">"What should we work on?"</h2>
+                        <h2 class="hero-headline cut-xl">"What should we work on?"</h2>
                     </Show>
                     <p class="hero-else">
                         <Show
                             when=move || is_scratch.get()
                             fallback=move || {
                                 let from = without.clone();
+                                let here = without.clone();
                                 view! {
                                     <InlineButton
                                         tone=InlineTone::Muted disabled=read_only
@@ -304,10 +333,13 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                                     >
                                         "or start without a project"
                                     </InlineButton>
+                                    <ImportLink project=Some(here) disabled=read_only/>
                                 }
                             }
                         >
-                            <ProjectPicker project on_pick/>
+                            <ProjectPicker project on_pick on_none/>
+                            <span aria-hidden="true">" · "</span>
+                            <ImportLink project=None disabled=read_only/>
                         </Show>
                     </p>
                 </div>
@@ -322,6 +354,13 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
         </div>
         <StartDetails><SetupDetails setup/></StartDetails>
     }
+}
+
+/// Characters of a project name that the question still holds in its largest type.
+const LONG_NAME: usize = 16;
+
+fn is_long(name: &str) -> bool {
+    name.chars().count() > LONG_NAME
 }
 
 /// What the first turn uses: the choice of the user, else what the project, the last thread
@@ -415,6 +454,13 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_long_from_seventeen_characters() {
+        assert!(!is_long(""));
+        assert!(!is_long(&"é".repeat(16)));
+        assert!(is_long(&"é".repeat(17)));
+    }
     use rustycrew_proto::{MessageInput, PermissionMode, rpc::Delivery};
 
     fn project(id: &str) -> Project {
@@ -462,6 +508,7 @@ mod tests {
             effort: None,
             mode: PermissionMode::default(),
             plan: false,
+            options: Default::default(),
         };
         let pending = Pending {
             key: "k".into(),

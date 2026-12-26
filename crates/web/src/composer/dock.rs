@@ -2,6 +2,7 @@
 //! its first message starts.
 
 use crate::app::App;
+use crate::ui::motion::{Spring, after_layout, bring};
 use leptos::prelude::*;
 use std::cell::Cell;
 use wasm_bindgen::JsCast;
@@ -30,27 +31,15 @@ pub(super) fn arrive() {
     let Some((from, at)) = PLACE.take() else {
         return;
     };
-    if crate::clock::now() - at > FRESH_MS || crate::ui::reduced_motion() {
+    if crate::clock::now() - at > FRESH_MS {
         return;
     }
-    request_animation_frame(move || {
+    after_layout(move || {
         let Some(form) = form() else {
             return;
         };
         let distance = from - form.get_bounding_client_rect().bottom();
-        let style = form.style();
-        let _ = style.set_property("transform", &format!("translateY({distance}px)"));
-        // Reading a size makes the browser take the start of the movement into account.
-        let _ = form.offset_height();
-        let _ = form.class_list().add_1("composer-docking");
-        let _ = style.remove_property("transform");
-        let settled = form.clone();
-        set_timeout(
-            move || {
-                let _ = settled.class_list().remove_1("composer-docking");
-            },
-            std::time::Duration::from_millis(400),
-        );
+        bring(&form, (0.0, distance), (0.0, 0.0), Spring::MOVE, || ());
     });
 }
 

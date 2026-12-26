@@ -153,7 +153,7 @@ pub fn Editor(
                         />
                     </Show>
                 </div>
-                <div class="composer-card surface-glass" class:composer-dropping=move || dropping.get()>
+                <div class="composer-card" class:composer-dropping=move || dropping.get()>
                     <Body desk menu in_thread history label/>
                     <Footer desk in_thread/>
                 </div>

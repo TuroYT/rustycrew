@@ -6,6 +6,7 @@
 
 use crate::panel::lazy::{Lazy, MARGIN};
 use crate::state::open::{Memory, Place};
+use crate::ui::motion::{Along, FLIGHT, Places, after_layout, at_rest, matching, moves, unfold};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -19,6 +20,9 @@ const NEAR_TOP: f64 = MARGIN + 1500.0;
 pub const UNDER_TOP: f64 = 24.0;
 /// The part of the way left that following covers in a frame.
 const GLIDE: f64 = 0.22;
+/// What gives way when something opens, and what opens.
+const MOVING: &str = "[data-part], .line, .line-details";
+const FOLDING: &str = "[data-part], .line-details, .work-group";
 
 /// What stays in place when the conversation changes size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +45,12 @@ fn hold_after(hold: Hold, before: f64, now: f64, left: f64) -> Hold {
     } else {
         Hold::Line
     }
+}
+
+/// Whether the browser moved the view from `before` to `now` because something got shorter: it
+/// can go down to `most`, and is there. A reader who goes up leaves the end.
+fn was_cut(before: f64, now: f64, most: f64) -> bool {
+    now < before && now >= most - 1.0
 }
 
 /// Free space needed under `content` for the view to start at `top`.
@@ -100,7 +110,7 @@ impl Scroller {
     /// there is room for older rows.
     pub fn watch(self, on_top: Callback<()>) {
         let observer = StoredValue::new_local(None::<web_sys::ResizeObserver>);
-        let height = StoredValue::new(0);
+        let size = StoredValue::new((0, 0));
         Effect::new(move || {
             let (Some(view), Some(column)) = (self.view.get(), self.column.get()) else {
                 return;
@@ -121,8 +131,9 @@ impl Scroller {
                 // A window that changes size and what is drawn above move everything at once,
                 // new text glides.
                 let drew = self.drawing.try_update_value(std::mem::take) == Some(true);
-                let same = height.get_value() == view.client_height() && !drew;
-                height.set_value(view.client_height());
+                let now = (view.client_width(), view.client_height());
+                let same = size.get_value() == now && !drew;
+                size.set_value(now);
                 self.settle(same);
                 self.ask_for_more(on_top);
                 self.moved.notify();
@@ -153,8 +164,11 @@ impl Scroller {
         };
         let top = f64::from(view.scroll_top());
         let before = self.last_top.get_value();
-        // Our own doing.
-        if (top - before).abs() >= 1.0 {
+        let most = f64::from(view.scroll_height() - view.client_height());
+        if self.hold.get_value() == Hold::Sent && was_cut(before, top, most) {
+            self.settle(false);
+        } else if (top - before).abs() >= 1.0 {
+            // Not our own doing.
             let left = self.content() - top - f64::from(view.client_height());
             self.set_hold(hold_after(self.hold.get_value(), before, top, left));
             self.see_end(left);
@@ -178,7 +192,20 @@ impl Scroller {
     }
 
     /// Called when the reader opens or closes something: what they pressed must not move.
+    /// What is under it slides to its new place, and what was added unfolds.
     pub fn hold(self) {
+        let places = Places::of(self.near(MOVING), Along::Y);
+        // All of it: what was out of sight and comes closer is not new.
+        let known = self.column.get_untracked();
+        let known = known.map_or_else(Vec::new, |column| matching(&column, FOLDING));
+        after_layout(move || {
+            places.play();
+            if moves() {
+                let mut added = self.near(FOLDING);
+                added.retain(|now| !known.contains(now));
+                unfold(&added);
+            }
+        });
         self.set_hold(Hold::Line);
         let pressed = crate::ui::focused().and_then(|element| self.part_of(&element));
         match pressed {
@@ -192,7 +219,7 @@ impl Scroller {
         let is_above = self
             .view
             .get_untracked()
-            .is_some_and(|view| part.get_bounding_client_rect().top() < top_of(&view));
+            .is_some_and(|view| at_rest(part).0 < top_of(&view));
         if is_above {
             self.drawing.set_value(true);
         }
@@ -204,11 +231,42 @@ impl Scroller {
         self.lazy.catch_up();
     }
 
-    /// Puts the last row the user wrote under the top, with room for the answer.
+    /// Puts the last row the user wrote under the top, with room for the answer. It leaves
+    /// the message field for there, and what was on screen goes up with it.
     pub fn to_sent(self, part: &str) {
-        if self.go(part) {
-            self.set_hold(Hold::Sent);
+        let mut places = Places::of(self.near("[data-part]"), Along::Y);
+        if !self.go(part) {
+            return;
         }
+        self.set_hold(Hold::Sent);
+        if let (Some(row), Some(field)) = (self.part(part), self.field()) {
+            places.start(&row, field);
+            land(row);
+        }
+        after_layout(move || places.play());
+    }
+
+    /// The top of the message field on the screen.
+    fn field(self) -> Option<f64> {
+        let foot = self.view.get_untracked()?.parent_element()?;
+        let card = foot.query_selector(".composer-card").ok()??;
+        Some(card.get_bounding_client_rect().top())
+    }
+
+    /// What matches in the view or in the screen after it.
+    fn near(self, selector: &str) -> Vec<web_sys::HtmlElement> {
+        let Some((view, column)) = self.view.get_untracked().zip(self.column.get_untracked())
+        else {
+            return Vec::new();
+        };
+        let view = view.get_bounding_client_rect();
+        let end = view.bottom() + view.height();
+        let mut found = matching(&column, selector);
+        found.retain(|element| {
+            let rect = element.get_bounding_client_rect();
+            rect.bottom() > view.top() && rect.top() < end
+        });
+        found
     }
 
     /// Shows a part of the conversation near the top. Returns whether it is on screen.
@@ -219,8 +277,10 @@ impl Scroller {
         self.line.set_value(Some((row, UNDER_TOP)));
         self.set_hold(Hold::Line);
         self.settle(false);
+        // The rows above may get their real height now. This one stays the one that is held,
+        // where it should be and not where they have pushed it meanwhile.
         self.lazy.catch_up();
-        self.remember();
+        self.save();
         true
     }
 
@@ -231,7 +291,7 @@ impl Scroller {
             return;
         };
         let open = f64::from(view.client_height() - self.covered());
-        let from_top = part.get_bounding_client_rect().top() - top_of(&view) + within;
+        let from_top = at_rest(&part).0 - top_of(&view) + within;
         if (UNDER_TOP * 2.0..open - UNDER_TOP * 2.0).contains(&from_top) {
             return;
         }
@@ -330,7 +390,7 @@ impl Scroller {
         if !element.is_connected() {
             return None;
         }
-        let from_top = element.get_bounding_client_rect().top() - top_of(view);
+        let from_top = at_rest(&element).0 - top_of(view);
         Some(f64::from(view.scroll_top()) + from_top - offset)
     }
 
@@ -367,7 +427,7 @@ impl Scroller {
         let end = (self.content() - f64::from(view.client_height())).max(0.0);
         let top = f64::from(view.scroll_top());
         let near = end > top && end - top < f64::from(view.client_height());
-        if !(smooth && near) || crate::ui::reduced_motion() {
+        if !(smooth && near) || !moves() {
             self.move_to(view, end);
         } else if !self.gliding.get_value() {
             self.gliding.set_value(true);
@@ -417,7 +477,7 @@ impl Scroller {
         let bottom = view.get_bounding_client_rect().bottom() - f64::from(self.covered());
         let mut last = first.clone();
         while let Some(next) = last.next_element_sibling() {
-            if next.get_bounding_client_rect().top() >= bottom {
+            if at_rest(&next).0 >= bottom {
                 break;
             }
             last = next;
@@ -461,7 +521,7 @@ impl Scroller {
 
     fn keep(self, row: web_sys::Element) {
         if let Some(view) = self.view.get_untracked() {
-            let offset = row.get_bounding_client_rect().top() - top_of(&view);
+            let offset = at_rest(&row).0 - top_of(&view);
             self.line.set_value(Some((row, offset)));
             self.save();
         }
@@ -483,9 +543,7 @@ impl Scroller {
         let (mut low, mut high) = (0, rows.length());
         while low < high {
             let middle = low + (high - low) / 2;
-            let above = rows
-                .item(middle)
-                .is_some_and(|row| row.get_bounding_client_rect().bottom() <= top);
+            let above = rows.item(middle).is_some_and(|row| at_rest(&row).1 <= top);
             if above {
                 low = middle + 1;
             } else {
@@ -511,6 +569,19 @@ impl Scroller {
         if let Some(place) = place {
             self.memory.with_value(|memory| memory.set_place(place));
         }
+    }
+}
+
+/// What comes under a message on its way up shows once it has made room: `[data-landing]` in
+/// `styles/motion.css`.
+fn land(row: web_sys::Element) {
+    if moves() && row.set_attribute("data-landing", "").is_ok() {
+        set_timeout(
+            move || {
+                let _ = row.remove_attribute("data-landing");
+            },
+            FLIGHT,
+        );
     }
 }
 
@@ -556,6 +627,18 @@ mod tests {
     fn scrolling_over_the_free_space_holds_the_line() {
         assert_eq!(hold_after(Hold::Sent, 500.0, 450.0, -300.0), Hold::Line);
         assert_eq!(hold_after(Hold::End, 500.0, 520.0, -41.0), Hold::Line);
+    }
+
+    #[test]
+    fn a_view_that_the_browser_moved_is_at_the_very_end() {
+        assert!(was_cut(204.0, 201.0, 201.0));
+        assert!(was_cut(204.0, 201.0, 201.9));
+        // The reader went up, by a little or by a lot.
+        assert!(!was_cut(204.0, 201.0, 204.0));
+        assert!(!was_cut(204.0, 0.0, 204.0));
+        // Down, or nowhere.
+        assert!(!was_cut(201.0, 204.0, 204.0));
+        assert!(!was_cut(204.0, 204.0, 204.0));
     }
 
     #[test]

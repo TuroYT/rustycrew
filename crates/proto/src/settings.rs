@@ -54,6 +54,7 @@ impl Default for Settings {
                 effort: None,
                 mode: PermissionMode::Supervised,
                 plan: false,
+                options: BTreeMap::new(),
             },
             default_workspace: WorkspaceKind::Local,
             branch_prefix: "crew/".into(),
@@ -245,6 +246,14 @@ mod tests {
         let mut saved = sent.keep_hidden(&stored);
         saved.migrate_keybindings();
         assert!(saved.shortcuts().is_empty());
+    }
+
+    #[test]
+    fn a_setting_that_no_longer_exists_does_no_harm() {
+        let mut stored = serde_json::to_value(with_env("x")).unwrap();
+        stored["agent_updates"] = false.into();
+        let read: Settings = serde_json::from_value(stored).unwrap();
+        assert_eq!(read, with_env("x"));
     }
 
     #[test]

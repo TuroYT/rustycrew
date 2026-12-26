@@ -370,19 +370,27 @@ impl ThreadState {
         if first { Applied::Flush } else { Applied::Done }
     }
 
-    /// Shows the text received since the last call.
-    pub fn flush(&self) {
-        let ready: Vec<(Arc<Row>, String)> = {
-            let mut book = self.book();
-            let unflushed = std::mem::take(&mut book.unflushed);
-            unflushed
-                .into_iter()
-                .filter_map(|(id, text)| Some((book.index.get(&id)?.clone(), text)))
-                .collect()
-        };
+    /// Shows text received since the last call: all of it, or at an even pace the share that
+    /// is due in a frame. Returns whether some is left for the next one.
+    pub fn flush(&self, evenly: bool) -> bool {
+        let mut book = self.book();
+        let mut unflushed = std::mem::take(&mut book.unflushed);
+        let mut ready: Vec<(Arc<Row>, String)> = Vec::new();
+        unflushed.retain(|id, text| {
+            let Some(row) = book.index.get(id) else {
+                return false;
+            };
+            let rest = text.split_off(if evenly { due(text) } else { text.len() });
+            ready.push((row.clone(), std::mem::replace(text, rest)));
+            !text.is_empty()
+        });
+        let is_left = !unflushed.is_empty();
+        book.unflushed = unflushed;
+        drop(book);
         for (row, text) in ready {
             row.append(&text);
         }
+        is_left
     }
 
     fn remove_rows(&self, ids: &[ItemId]) {
@@ -438,9 +446,46 @@ impl ThreadState {
     }
 }
 
+/// Bytes of text to show in the next frame: a part of what waits, so that the pieces an
+/// agent sends run together, and never so little that it falls behind.
+fn due(text: &str) -> usize {
+    const SHARE: usize = 8;
+    const LEAST: usize = 12;
+    /// What waited while the page was hidden shows at once.
+    const MOST: usize = 2_000;
+    if text.len() > MOST {
+        return text.len();
+    }
+    let bytes = (text.len() / SHARE).max(LEAST);
+    text.ceil_char_boundary(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_shows_at_an_even_pace_and_whole() {
+        assert_eq!(due(""), 0);
+        assert_eq!(due("short"), 5);
+        assert_eq!(due(&"a".repeat(12)), 12);
+        assert_eq!(due(&"a".repeat(13)), 12);
+        assert_eq!(due(&"a".repeat(800)), 100);
+        assert_eq!(due(&"a".repeat(2_000)), 250);
+        assert_eq!(due(&"a".repeat(2_001)), 2_001);
+        // Never in the middle of a character.
+        assert_eq!(due(&format!("{}🦀🦀", "a".repeat(11))), 15);
+        let text = "🦀é".repeat(60);
+        let state = open(vec![said("a", 1, "")]);
+        assert_eq!(state.apply(11, append("a", &text)), Applied::Flush);
+        assert!(state.flush(true));
+        // More comes meanwhile: the frames that follow show it too.
+        assert_eq!(state.apply(12, append("a", "!")), Applied::Done);
+        let frames = (0..100).take_while(|_| state.flush(true)).count();
+        assert!((5..40).contains(&frames), "{frames}");
+        assert_eq!(shown(&state), pairs(&[("a", &format!("{text}!"))]));
+        assert!(!state.flush(true));
+    }
 
     #[test]
     fn a_tool_that_ends_counts_once_as_work() {
@@ -557,7 +602,7 @@ mod tests {
         assert_eq!(state.apply(10, append("a", "no")), Applied::Ignored);
         assert_eq!(state.apply(11, append("a", "yes")), Applied::Flush);
         assert_eq!(state.apply(13, append("a", "no")), Applied::Resync);
-        state.flush();
+        state.flush(false);
         assert_eq!(shown(&state), pairs(&[("a", "yes")]));
     }
 
@@ -572,7 +617,7 @@ mod tests {
         // The snapshot already holds change 4.
         state.snapshot(view(4, vec![said("a", 1, "xy")], false));
         assert_eq!(state.apply(5, append("a", "z")), Applied::Flush);
-        state.flush();
+        state.flush(false);
         assert_eq!(shown(&state), pairs(&[("a", "xyz")]));
     }
 
@@ -583,9 +628,9 @@ mod tests {
         assert_eq!(state.apply(12, append("a", "!")), Applied::Done);
         assert_eq!(state.apply(13, append("b", "b")), Applied::Done);
         assert_eq!(shown(&state), pairs(&[("a", "é"), ("b", "")]));
-        state.flush();
+        state.flush(false);
         assert_eq!(shown(&state), pairs(&[("a", "é🦀!"), ("b", "b")]));
-        state.flush();
+        state.flush(false);
         assert_eq!(shown(&state), pairs(&[("a", "é🦀!"), ("b", "b")]));
         assert_eq!(state.apply(14, append("a", "?")), Applied::Flush);
     }
@@ -603,7 +648,7 @@ mod tests {
             state.apply(12, ThreadChange::Item { item: done }),
             Applied::Done
         );
-        state.flush();
+        state.flush(false);
         assert_eq!(shown(&state), pairs(&[("a", "one two three")]));
         let body = state.row(&"a".into()).unwrap().body.get_untracked();
         assert_eq!(
@@ -656,7 +701,7 @@ mod tests {
                 ids: vec!["u1".into()],
             },
         );
-        state.flush();
+        state.flush(false);
         assert_eq!(shown(&state), pairs(&[("a", "a")]));
         assert!(state.turns.get_untracked().is_empty());
     }

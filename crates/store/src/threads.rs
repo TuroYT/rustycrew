@@ -254,8 +254,14 @@ pub(crate) fn session_set(
     session: Option<&NativeSession>,
 ) -> Result<()> {
     match session {
-        Some(session) => conn
-            .prepare_cached(
+        Some(session) => {
+            // One that was imported did not begin here.
+            conn.prepare_cached(
+                "INSERT OR IGNORE INTO own_sessions (native_id) SELECT ?1
+                 WHERE NOT EXISTS (SELECT 1 FROM imports WHERE native_id = ?1)",
+            )?
+            .execute([&session.native_id])?;
+            conn.prepare_cached(
                 "INSERT INTO sessions (thread_id, agent, native_id) VALUES (?1, ?2, ?3)
                  ON CONFLICT (thread_id) DO UPDATE SET
                     agent = excluded.agent, native_id = excluded.native_id",
@@ -264,7 +270,8 @@ pub(crate) fn session_set(
                 id.as_str(),
                 session.agent.as_str(),
                 session.native_id
-            ])?,
+            ])?
+        }
         None => conn
             .prepare_cached("DELETE FROM sessions WHERE thread_id = ?1")?
             .execute([id.as_str()])?,
