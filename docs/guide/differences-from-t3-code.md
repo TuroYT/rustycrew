@@ -9,8 +9,8 @@ order: 41
 
 RustyCrew carries [T3 Code](https://github.com/pingdotgg/t3code) over to Rust: the server and the
 web client are written anew. The features, their places and the shortcuts follow the original; the look,
-the name and the icon are our own. It is made without T3 Tools. T3 Code goes on changing, so this page is about the versions we compared, in
-December 2026.
+the name and the icon are our own. It is made without T3 Tools. T3 Code goes on changing, so this page
+is about the versions we compared, in December 2026.
 
 ## The same idea, built differently
 
@@ -43,5 +43,5 @@ nobody has asked for it.
 
 ## Bugs
 
-A bug in RustyCrew is ours. Please do not report it to T3 Code, even if the same
-screen exists there.
+A bug in RustyCrew is ours. Please do not report it to T3 Code, even if the same screen
+exists there.

@@ -22,7 +22,8 @@ GitHub's Windows machines only, not yet by someone who works with it all day. Pl
 - `Ctrl+C` stops the server and everything it started. If the server crashes, Windows ends its
   agents and terminals too.
 - Snapshots of a turn leave junctions out. If a revert finds one in its way, it stops and says so.
-- There is no desktop window for Windows.
+- The [desktop window](desktop-window.md) works on Windows too. The installer needs no administrator, and
+  removing RustyCrew keeps your data in `%LOCALAPPDATA%\rustycrew`. There is no release to install yet.
 
 A project inside WSL works best with a server that runs inside WSL too, built as on Linux.
 

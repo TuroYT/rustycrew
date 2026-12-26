@@ -268,6 +268,8 @@ by hand are in its `win32.rs`.
 - `stop` asks a server to end: SIGTERM on Unix, a named event on Windows.
 - Programs are looked for on `PATH`, on the one in the registry, and where installers put them. For
   a script that npm wrote (`claude.cmd`), the program behind it is started.
+- Agents start with `NoDefaultCurrentDirectoryInExePath`, so a program in the project is not taken for a
+  command. A path on another drive or network share is outside the workspace, and is not looked up.
 - Paths are shown as `C:\folder`, never `\\?\C:\folder`. The file API refuses device names,
   `file:stream`, `C:relative` and names with a final dot, compares without capitals, and sees through
   short names such as `GIT~1`.

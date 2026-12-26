@@ -44,7 +44,7 @@ This list is made from the program.
 | Only when a thread needs you | Approvals, questions and failures. Finished turns stay quiet. |
 | Battery optimization | Many phones stop apps that stay in the background, to save battery. An exemption keeps RustyCrew connected. |
 | Machines |  |
-| App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. |
+| App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run. |
 | Version of the app | The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree. |
 
 ### Appearance

@@ -64,7 +64,7 @@ to set up, an app for iOS, and support of its own for more agents.
 |---|---|---|---|
 | Linux | Developed and used here | Tried by hand | |
 | macOS | Tested on GitHub's machines only | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
-| Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's Windows machines only | Not built | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
+| Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's machines only | Tested on GitHub's machines only | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
 | Android app | | | Built from source, tried on emulators and not on a real phone: [android/README.md](android/README.md) |
 | RustyCrew Connect | A container for Linux, built from source | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
 
@@ -102,7 +102,7 @@ needs an administrator (`--dry-run` shows what it would do).
 
 The desktop window is a program of its own. Build it after the web client, with
 `cargo run --release -p rustycrew-desktop`. On Linux it needs the development files of GTK 3,
-WebKitGTK 4.1 and D-Bus (macOS needs nothing more):
+WebKitGTK 4.1 and D-Bus (macOS and Windows need nothing more):
 
 - Debian and Ubuntu: `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev`
 - Fedora: `sudo dnf install gtk3-devel webkit2gtk4.1-devel dbus-devel`
@@ -111,9 +111,11 @@ WebKitGTK 4.1 and D-Bus (macOS needs nothing more):
 On Linux, `target/release/rustycrew-desktop --add-to-menu` adds it to your applications menu. The
 other options are in the [guide](docs/guide/desktop-window.md).
 
-The project is set up to publish archives for Linux and macOS, and the Android app once it has a
-signing key, with checksums and build attestations, when a version is tagged. Until the first release exists, `scripts/install.sh`
-stops with "there is no release yet".
+When a version is tagged, the project publishes archives for Linux, macOS and Windows, an installer for
+Windows, and the Android app once it has a signing key, all with checksums and build attestations. The
+Windows programs are not signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
+Until the first release exists, `scripts/install.sh` and, on Windows, `scripts/install.ps1` stop with
+"there is no release yet".
 
 ## Security in short
 

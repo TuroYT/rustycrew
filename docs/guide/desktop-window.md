@@ -11,11 +11,13 @@ order: 22
 shortcuts, such as `Ctrl+N` or `Ctrl+1`, then belong to RustyCrew.
 
 It was tried by hand on Linux. On macOS it is compiled by the tests but nobody has run it yet.
-There is none for Windows.
+On Windows it is tested on GitHub's machines only. It needs Microsoft Edge WebView2, which Windows 11
+has; if it is missing, the program says where to get it. `Alt` shows the menu.
 
 ## Build it
 
-On Linux it needs development files of GTK 3, WebKitGTK 4.1 and D-Bus:
+On Linux it needs development files of GTK 3, WebKitGTK 4.1 and D-Bus (macOS and Windows need nothing
+more):
 
 | System | Command |
 |---|---|
@@ -29,6 +31,8 @@ Then, in the source folder, after the [web client](getting-started.md):
 cargo build --release -p rustycrew-desktop
 target/release/rustycrew-desktop
 ```
+
+On Windows the program is `target\release\rustycrew-desktop.exe`.
 
 On Linux, `rustycrew-desktop --add-to-menu` puts it in the applications menu, and
 `--remove-from-menu` takes it out. Copy the program to its final place first, because the menu
