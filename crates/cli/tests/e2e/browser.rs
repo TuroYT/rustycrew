@@ -308,6 +308,82 @@ async fn the_switcher_leads_from_one_machine_to_the_other() {
     page.check();
 }
 
+/// The agent answers as slowly as a real one: some words each fifth of a second.
+async fn take_time(client: &Client) {
+    let seen = client.read(|state| state.hello.settings.clone());
+    let mut settings = seen.clone();
+    for agent in settings.agents.values_mut() {
+        let speed = agent.env.get_mut("RUSTYCREW_FAKE_SPEED").unwrap();
+        *speed = "1".into();
+    }
+    let changes = SettingsPatch::between(&seen, &settings).unwrap();
+    client.call(SettingsSave { changes }).await;
+}
+
+/// How far the last message of the user is under the top of the conversation, for each frame
+/// of the next three seconds: `[milliseconds, pixels]`.
+const WATCH_SENT: &str = "new Promise((done) => {
+  const start = performance.now(), seen = [];
+  const look = () => {
+    const at = performance.now() - start;
+    const said = [...document.querySelectorAll('.timeline-column > [data-part]')]
+      .filter((row) => row.innerText.includes('long story')).at(-1);
+    if (said) {
+      const top = document.querySelector('.timeline').getBoundingClientRect().top;
+      seen.push([Math.round(at), Math.round(said.getBoundingClientRect().top - top)]);
+    }
+    at < 3000 ? requestAnimationFrame(look) : done(seen);
+  };
+  look();
+})";
+
+#[tokio::test]
+async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    take_time(&client).await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("rows 60")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{}", thread.id)).await;
+    page.sees("Row 60").await;
+
+    page.type_in(MESSAGE, "a long story").await;
+    page.enter().await;
+    let seen = page.eval(WATCH_SENT).await;
+    page.picture("sent").await;
+    let seen: Vec<(i64, i64)> = serde_json::from_value(seen).unwrap();
+    let first = seen.first().expect("the message shows").0;
+    let landed = seen.iter().filter(|(at, _)| *at > first + 500);
+    let places: Vec<_> = landed.collect();
+    assert!(places.len() > 20, "{seen:?}");
+    assert!(
+        places.iter().all(|(_, top)| (top - 24).abs() <= 1),
+        "{seen:?}"
+    );
+    let left = page.eval("!!named('Scroll to end')").await;
+    assert_eq!(left, false, "the reader follows the answer");
+    client
+        .call(TurnInterrupt {
+            thread_id: thread.id,
+        })
+        .await;
+    page.check();
+}
+
 /// A picture of 800 x 600 that no compression makes small: more than a circuit may have in
 /// flight.
 async fn noise(page: &mut Page) -> Vec<u8> {

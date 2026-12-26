@@ -16,6 +16,8 @@ use web_sys::{Element, HtmlElement};
 
 /// How long a spring plays, in milliseconds. `--spring-time` in `styles/tokens.css`.
 const TIME: f64 = 350.0;
+/// How long what moves is on its way.
+pub const FLIGHT: Duration = Duration::from_millis(TIME as u64);
 /// The steps of a spring. The browser draws straight lines between them.
 const STEPS: u32 = 24;
 /// How long something that goes away is still seen. `--leave` in `styles/tokens.css`.
@@ -224,6 +226,36 @@ fn halt(element: &Element) -> (f64, f64) {
         speed(run.from.0, run.speed.0),
         speed(run.from.1, run.speed.1),
     )
+}
+
+/// How far under its place an element is drawn while it is on its way there.
+fn shift_of(element: &Element) -> f64 {
+    let moves = RUNS.with_borrow(|runs| {
+        let mut all = runs.iter();
+        all.any(|run| run.element.is_same_node(Some(element)))
+    });
+    if !moves {
+        return 0.0;
+    }
+    let style = window().get_computed_style(element).ok().flatten();
+    style
+        .and_then(|style| style.get_property_value("translate").ok())
+        .map_or(0.0, |translate| down_of(&translate))
+}
+
+/// The second length of a `translate`: `none`, `4px`, `4px 12.5px`.
+fn down_of(translate: &str) -> f64 {
+    let down = translate.split_whitespace().nth(1);
+    down.and_then(|down| down.strip_suffix("px")?.parse().ok())
+        .unwrap_or(0.0)
+}
+
+/// The top and bottom of the place of an element on the screen, where it may still be going.
+/// The layout knows nothing of what moves: what is measured to scroll must not either.
+pub fn at_rest(element: &Element) -> (f64, f64) {
+    let rect = element.get_bounding_client_rect();
+    let shift = shift_of(element);
+    (rect.top() - shift, rect.bottom() - shift)
 }
 
 /// Brings an element to its place from `from` pixels away, where it is going at `speed`, then
@@ -645,6 +677,17 @@ mod tests {
                 assert!(way[STEPS as usize].abs() < 1e-9, "{way:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_translate_says_how_far_down_it_goes() {
+        assert_eq!(down_of("none"), 0.0);
+        assert_eq!(down_of("4px"), 0.0);
+        assert_eq!(down_of("0px 611.25px"), 611.25);
+        assert_eq!(down_of("-3px -8px"), -8.0);
+        assert_eq!(down_of("0px 1e-05px 0px"), 1e-5);
+        assert_eq!(down_of("0px 50%"), 0.0);
+        assert_eq!(down_of(""), 0.0);
     }
 
     #[test]

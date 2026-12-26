@@ -1,22 +1,25 @@
 //! The conversations that Claude Code and Codex keep on the machine: a dialog lists them by
 //! project and makes threads of those that are chosen. Styles: `styles/sessions.css`.
 //!
-//! [`pick`] holds what is listed and ticked, [`bring`] imports, [`rows`] draws.
+//! [`pick`] holds what is listed and ticked, [`bring`] imports, [`rows`] draws, and [`offer`]
+//! is the line of the sidebar about projects that were just added.
 
 mod bring;
+mod offer;
 mod pick;
 mod rows;
 
 pub use bring::bring_in_recent;
+pub use offer::{Offer, Offers, follow, listed};
 
 use crate::app::{App, use_app};
 use crate::ui::{Button, Dialog, Glyph, Icon, Kind, Select, SelectOption, Size, Spinner};
 use bring::Wanted;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use pick::{Key, Scope, import_words, is_wanted, key, needs_project, shown};
+use pick::{Key, Scope, import_words, is_gone, is_wanted, key, shown};
 use rows::Folder;
-use rustycrew_proto::rpc::{SessionImport, SessionsList};
+use rustycrew_proto::rpc::SessionsList;
 use rustycrew_proto::{PastSession, ProjectId, SessionFolder, SessionList};
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
@@ -40,8 +43,8 @@ struct Finder {
     query: RwSignal<String>,
     scope: RwSignal<Scope>,
     picked: RwSignal<BTreeSet<Key>>,
-    /// The projects chosen for sessions whose folder is gone, by that folder.
-    into: RwSignal<HashMap<String, ProjectId>>,
+    /// Where the sessions go whose folder is gone. `None` for no project.
+    into: RwSignal<Option<ProjectId>>,
     /// The session being imported and opened.
     opening: RwSignal<Option<Key>>,
     failed: RwSignal<Option<String>>,
@@ -96,35 +99,35 @@ impl Finder {
         });
     }
 
-    /// The call that imports `session`, unless a project has to be chosen first.
-    fn wanted(&self, folder: &SessionFolder, session: &PastSession) -> Option<Wanted> {
-        let into = self.into.with(|into| into.get(&folder.path).cloned());
-        if needs_project(folder) && into.is_none() {
-            return None;
+    /// What to import for `session`, and where to.
+    fn wanted(&self, folder: &SessionFolder, session: &PastSession) -> Wanted {
+        // One that is here already stays where it is.
+        let goes_on = session.thread_id.is_some();
+        let into = self
+            .into
+            .get_untracked()
+            .filter(|_| is_gone(folder) && !goes_on);
+        Wanted {
+            no_project: is_gone(folder) && !goes_on && into.is_none(),
+            ..Wanted::new(session, into)
         }
-        Some(Wanted {
-            call: SessionImport {
-                agent: session.agent.clone(),
-                id: session.id.clone(),
-                project_id: into,
-            },
-            title: session.title.clone(),
-        })
     }
 
-    /// What is ticked, in the order of the list.
+    /// What is ticked, newest first: the server leaves the first few among the active threads.
     fn chosen(&self) -> Vec<Wanted> {
-        self.picked.with_untracked(|picked| {
+        let mut chosen: Vec<Wanted> = self.picked.with_untracked(|picked| {
             self.list.with_untracked(|list| {
                 let all = list.folders.iter().flat_map(|folder| {
                     let sessions = folder.sessions.iter().filter(|session| is_wanted(session));
                     sessions.map(move |session| (folder, session))
                 });
                 all.filter(|(_, session)| picked.contains(&key(session)))
-                    .filter_map(|(folder, session)| untrack(|| self.wanted(folder, session)))
+                    .map(|(folder, session)| self.wanted(folder, session))
                     .collect()
             })
-        })
+        });
+        chosen.sort_by_key(|wanted| std::cmp::Reverse(wanted.last_active));
+        chosen
     }
 
     /// How many ticked sessions are new, and how many went on since they were imported.
@@ -139,6 +142,14 @@ impl Finder {
                     false => (new + 1, behind),
                 })
             })
+        })
+    }
+
+    /// A path of the machine, short enough to read.
+    fn short(&self, path: &str) -> String {
+        self.app.shell.server.with_untracked(|server| {
+            let home = server.as_ref().map_or("", |server| server.home.as_str());
+            pick::short_path(path, home)
         })
     }
 
@@ -168,7 +179,7 @@ impl Finder {
         let mut options = vec![SelectOption::new("", "All folders")];
         self.list.with(|list| {
             options.extend(list.folders.iter().map(|folder| SelectOption {
-                hint: folder.path.clone(),
+                hint: self.short(&folder.path),
                 detail: folder.sessions.len().to_string(),
                 ..SelectOption::new(Scope::of(folder).to_value(), folder.name.clone())
             }));

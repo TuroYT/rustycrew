@@ -164,6 +164,21 @@ fn NoProjects() -> impl IntoView {
     }
 }
 
+/// Lists the past sessions of a project, or all of them.
+#[component]
+fn ImportLink(project: Option<ProjectId>, disabled: Signal<bool>) -> impl IntoView {
+    let app = use_app();
+    view! {
+        <InlineButton
+            tone=InlineTone::Muted disabled
+            on:click=move |_| app.ui.show(Overlay::PastSessions(project.clone()))
+            attr:data-tip="Go on with a conversation of Claude Code or Codex"
+        >
+            "import a past session"
+        </InlineButton>
+    }
+}
+
 /// Moves what was begun to another project, and goes there.
 fn change_project(app: App, from: &ProjectId, to: ProjectId) {
     if *from == to {
@@ -317,17 +332,13 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                                         "or start without a project"
                                     </InlineButton>
                                     <span aria-hidden="true">" · "</span>
-                                    <InlineButton
-                                        tone=InlineTone::Muted disabled=read_only
-                                        on:click=move |_| app.ui.show(Overlay::PastSessions(Some(here.clone())))
-                                        attr:data-tip="Go on with a conversation of Claude Code or Codex"
-                                    >
-                                        "import a past session"
-                                    </InlineButton>
+                                    <ImportLink project=Some(here) disabled=read_only/>
                                 }
                             }
                         >
                             <ProjectPicker project on_pick on_none/>
+                            <span aria-hidden="true">" · "</span>
+                            <ImportLink project=None disabled=read_only/>
                         </Show>
                     </p>
                 </div>

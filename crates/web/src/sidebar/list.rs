@@ -7,6 +7,7 @@ use super::motion::Rows;
 use super::row::ThreadRow;
 use crate::app::use_app;
 use crate::prefs::Shelf;
+use crate::sessions::{Offer, Offers};
 use crate::state::sidebar::{Place, SETTLED_MORE, filter_name, first, on_shelf};
 use crate::ui::float::on_resize;
 use crate::ui::{CollapsibleSectionHeader, Glyph, Icon, Overlay, ScrollFade};
@@ -38,6 +39,7 @@ pub fn List() -> impl IntoView {
     drag::cancel_on_escape(app);
     let dragging = Memo::new(move |_| state.drag.with(Option::is_some));
     let folders = Memo::new(move |_| state.folders.with(Option::is_some));
+    let offers = crate::sessions::listed(app);
     let connected = Memo::new(move |_| app.shell.server.with(Option::is_some));
     view! {
         <ScrollFade class="sidebar-list">
@@ -47,6 +49,7 @@ pub fn List() -> impl IntoView {
                 on:focusout=move |event| rows.focus_out(&event)
             >
                 <div node_ref=inner>
+                    <Offers offers/>
                     <Drafts/>
                     <Zone place=Place::Pinned dragging/>
                     {move || if folders.get() {
@@ -54,7 +57,7 @@ pub fn List() -> impl IntoView {
                     } else {
                         view! { <Zone place=Place::Active dragging/> }.into_any()
                     }}
-                    <Show when=move || connected.get()><Empty/></Show>
+                    <Show when=move || connected.get()><Empty offers/></Show>
                 </div>
                 <div class="shelves">
                     <ShelfOf place=Place::Working shelf=Shelf::Working dragging/>
@@ -233,7 +236,7 @@ impl Nothing {
 }
 
 #[component]
-fn Empty() -> impl IntoView {
+fn Empty(offers: Memo<Vec<Offer>>) -> impl IntoView {
     let app = use_app();
     let drafts = crate::composer::draft::unsent(app);
     let has_drafts = Memo::new(move |_| {
@@ -258,7 +261,8 @@ fn Empty() -> impl IntoView {
         let filter = app.sidebar.filter.get();
         if filter.is_empty() {
             // With shelves alone, the free space says enough.
-            return (!all).then_some(Nothing::NoThread);
+            let offered = offers.with(|offers| !offers.is_empty());
+            return (!all && !offered).then_some(Nothing::NoThread);
         }
         let names: Vec<String> = app.shell.projects.with(|projects| {
             let chosen = projects
@@ -277,6 +281,16 @@ fn Empty() -> impl IntoView {
             <button type="button" class="empty-button" on:click=move |_| app.ui.show(Overlay::AddProject)>
                 <Glyph icon=Icon::Plus/>
                 "Add project"
+            </button>
+        }
+        .into_any(),
+        Nothing::NoThread if app.shell.full_access() => view! {
+            <button
+                type="button" class="empty-button"
+                on:click=move |_| app.ui.show(Overlay::PastSessions(None))
+            >
+                <Glyph icon=Icon::History/>
+                "Import past sessions"
             </button>
         }
         .into_any(),

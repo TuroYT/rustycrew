@@ -281,6 +281,7 @@ fn Main() -> impl IntoView {
     // Pairing again mounts all of this anew, so the access never changes underneath it.
     if untrack(|| app.shell.full_access()) {
         full_access_commands(app);
+        crate::sessions::follow(app);
     }
     crate::thread_actions::commands(app);
     follow_title(app);

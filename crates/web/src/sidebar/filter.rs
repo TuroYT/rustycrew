@@ -111,6 +111,8 @@ pub fn ScopeChip() -> impl IntoView {
 #[derive(Clone, Debug, PartialEq)]
 enum Entry {
     Add,
+    /// Past sessions of any project.
+    Import,
     All,
     /// With the letters that matched, and its folder when another has the same name.
     Project(Box<Project>, Vec<usize>, Option<String>),
@@ -119,7 +121,12 @@ enum Entry {
 fn entries(projects: &[Project], query: &str, can_add: bool) -> Vec<Entry> {
     let mut entries = Vec::new();
     if query.trim().is_empty() {
-        entries.extend(can_add.then_some(Entry::Add));
+        entries.extend(
+            can_add
+                .then_some([Entry::Add, Entry::Import])
+                .into_iter()
+                .flatten(),
+        );
         entries.extend((!projects.is_empty()).then_some(Entry::All));
     }
     let twins = |name: &str| {
@@ -159,6 +166,10 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
             close.run(());
             app.ui.show(Overlay::AddProject);
         }
+        Some(Entry::Import) => {
+            close.run(());
+            app.ui.show(Overlay::PastSessions(None));
+        }
         Some(Entry::All) => {
             show_all(app);
             close.run(());
@@ -177,7 +188,7 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
         let rows = shown.get().into_iter().enumerate();
         rows.map(|(at, entry)| {
             let checked = match &entry {
-                Entry::Add => None,
+                Entry::Add | Entry::Import => None,
                 Entry::All => Some(app.sidebar.filter.with(BTreeSet::is_empty)),
                 Entry::Project(project, ..) => Some(
                     app.sidebar
@@ -189,6 +200,10 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
                 Entry::Add => {
                     view! { <Glyph icon=Icon::FolderPlus/><span>"Add project"</span> }.into_any()
                 }
+                Entry::Import => view! {
+                    <Glyph icon=Icon::History/><span>"Import past sessions…"</span>
+                }
+                .into_any(),
                 Entry::All => view! {
                     <span class="filter-icon" class:chosen=checked == Some(true)>
                         <Glyph icon=Icon::Folder/><Tick/>
@@ -270,6 +285,7 @@ fn ProjectEntry(
         "Pin project"
     };
     let id = project.id.clone();
+    let of = StoredValue::new(id.clone());
     let settings = move || {
         close.run(());
         open_project_settings(app);
@@ -302,6 +318,19 @@ fn ProjectEntry(
                     }
                 >
                     <Glyph icon=if pinned { Icon::PinOff } else { Icon::Pin }/>
+                </button>
+            </Show>
+            <Show when=move || app.shell.full_access()>
+                <button
+                    type="button" class="corner-button" tabindex="-1"
+                    aria-label="Import past sessions" data-tip="Import past sessions"
+                    on:click=move |event| {
+                        event.stop_propagation();
+                        close.run(());
+                        app.ui.show(Overlay::PastSessions(Some(of.get_value())));
+                    }
+                >
+                    <Glyph icon=Icon::History/>
                 </button>
             </Show>
             <button
@@ -339,7 +368,7 @@ mod tests {
         all[1].name = "Shop".into();
         all[2].name = "Site".into();
         let shown = entries(&all, "", true);
-        assert_eq!(shown[..2], [Entry::Add, Entry::All]);
+        assert_eq!(shown[..3], [Entry::Add, Entry::Import, Entry::All]);
         let paths = |entries: &[Entry]| -> Vec<bool> {
             let projects = entries.iter().filter_map(|entry| match entry {
                 Entry::Project(_, _, path) => Some(path.is_some()),
