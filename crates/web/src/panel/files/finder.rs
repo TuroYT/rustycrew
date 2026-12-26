@@ -73,7 +73,7 @@ fn Finder(
         event.stop_propagation();
     };
     view! {
-        <Modal label class="dialog dialog-glass palette finder" on_close=move |()| close()>
+        <Modal label class="dialog floating palette finder" on_close=move |()| close()>
             <div class="palette-field">
                 <span class="palette-lens"><Glyph icon=Icon::Search/></span>
                 <input

@@ -177,7 +177,7 @@ pub fn Add() -> impl IntoView {
         <section class="connect-empty">
             {move || match shown.get() {
                 View::Typing => view! {
-                    <h1>"Add a machine"</h1>
+                    <h1 class="cut-lg">"Add a machine"</h1>
                     <p class="muted">
                         "Run "<code class="mono">"rustycrew connect link"</code>
                         " on the machine to add. It prints a link and a code."
@@ -196,7 +196,7 @@ pub fn Add() -> impl IntoView {
                     </form>
                 }.into_any(),
                 View::Approving { name } => view! {
-                    <h1 dir="auto">{format!("{name} was added")}</h1>
+                    <h1 class="cut-lg" dir="auto">{format!("{name} was added")}</h1>
                     <p class="connect-wait" role="status">
                         <Spinner/>
                         <span>"Approving this browser on "<bdi>{name}</bdi></span>
@@ -234,7 +234,7 @@ fn Offer(
     } = offer;
     let title = format!("Add {name}?");
     view! {
-        <h1 dir="auto">{title}</h1>
+        <h1 class="cut-lg" dir="auto">{title}</h1>
         <dl class="connect-facts">
             <dt>"System"</dt><dd>{system}</dd>
             <dt>"Address"</dt><dd class="mono">{address}</dd>

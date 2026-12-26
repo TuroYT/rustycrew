@@ -32,7 +32,7 @@ fn about(repo: &RepoCandidate, now: Millis) -> String {
     };
     let when = repo.last_active.map(|at| crate::clock::ago_long(now, at));
     let parts = [sessions, when, repo.git_remote.clone()];
-    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -283,6 +283,6 @@ mod tests {
         assert_eq!(about(&repo("/a", 1, None), NOW), "1 session");
         let mut known = repo("/a", 2, None);
         known.git_remote = Some("github.com/ada/a".into());
-        assert_eq!(about(&known, NOW), "2 sessions · github.com/ada/a");
+        assert_eq!(about(&known, NOW), "2 sessions, github.com/ada/a");
     }
 }

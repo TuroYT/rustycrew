@@ -96,11 +96,8 @@ pub fn Welcome(on_done: Callback<()>) -> impl IntoView {
         <main class="welcome" aria-label="Welcome">
             <crate::connection::Banner/>
             <div class="welcome-page">
-                <h1>
-                    {move || headline(ready.get()).0}
-                    " "
-                    <span>{move || headline(ready.get()).1}</span>
-                </h1>
+                <h1 class="cut-xl">{move || headline(ready.get()).0}</h1>
+                <p class="welcome-about-agents">{move || headline(ready.get()).1}</p>
                 <div class="welcome-parts">
                     <Part title="Agents"><Agents/></Part>
                     <Show when=move || has_agent.get()>
@@ -109,7 +106,7 @@ pub fn Welcome(on_done: Callback<()>) -> impl IntoView {
                 </div>
                 <div class="welcome-foot">
                     <span class="welcome-later">
-                        {move || (!has_agent.get()).then_some("Projects · after your first agent is ready")}
+                        {move || (!has_agent.get()).then_some("Your projects come after your first agent is ready.")}
                     </span>
                     <Show when=move || !has_agent.get()>
                         <InlineButton tone=InlineTone::Muted on:click=move |_| finish.run(())>

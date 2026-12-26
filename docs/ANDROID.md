@@ -84,9 +84,9 @@ Service: notifications, answers ---------------------------^                   |
   right now), `back` with `closes`, `look` with `dark`, `machines` to show the list, `switch` with `id`.
   To the page: `insets` in CSS pixels, `machines` with `current` and the `list`, `back`. The page's side
   is `crates/web/src/phone/`.
-- Settings of the app live in the shell. `app` tells the page `version`, `lock`, `checks`, `update`,
-  `news`, `step` and `note`. The page asks with `lock` and `checks` (`on`), `check` and `update`. The
-  shell asks for the fingerprint itself, so a page cannot turn the lock off.
+- Settings of the app live in the shell. `app` tells the page `version`, `lock`, `update`, `step`
+  and `note`. The page asks with `lock` (`on`), `check` and `update`. The shell asks for the
+  fingerprint itself, so a page cannot turn the lock off.
 - `paste` asks for the clipboard, answered by `pasted` with `text`: a web view may not read it. `plain`
   with `on` says that a terminal has the focus.
 - **Shared content.** The shell copies it to its cache at once, since the permission to read it ends with
@@ -280,11 +280,11 @@ needs you" and the like appear. The app lock comes before the thread.
   On macOS it is `base64 -i rustycrew-release.p12`. Then keep the file and the password in two safe places
   that are not GitHub, which never gives a secret back, and delete the file here. **Losing the key means
   that every user has to uninstall the app and pair again.** Whoever has it can make an update that phones accept.
-- **Update check:** at most once a day when the app opens, against the GitHub releases API. It can be
-  turned off. The app compares the versions, downloads the file, checks its size and the SHA-256 that
-  GitHub computed for it, and opens Android's installer. Drafts and prereleases are not seen. Settings >
-  General > This phone has the switch and the button, and the list of machines shows a found version too,
-  for an app too old to open any. To try it without a release: `./gradlew assembleDebug
+- **Update check:** only when the user presses the button, against the GitHub releases API. The app
+  never asks by itself. It compares the versions, downloads the file, checks its size and the SHA-256
+  that GitHub computed for it, and opens Android's installer. Drafts and prereleases are not seen.
+  Settings > General > This phone has the button, and so does the list of machines, for an app too old
+  to open any. To try it without a release: `./gradlew assembleDebug
   -Preleases=http://10.0.2.2:PORT/latest`, with a server that answers as the GitHub API does. Only debug
   builds may use plain HTTP for this.
 - **Developer verification.** Google requires apps on certified phones to be registered by a verified

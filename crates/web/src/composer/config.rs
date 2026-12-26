@@ -45,15 +45,15 @@ pub fn effective_mode(config: &RunConfig, agent: &AgentInfo) -> PermissionMode {
     }
 }
 
-/// Puts a config in line with what an agent can do: a model, effort, option, mode or plan it
-/// does not have is replaced by the default one, and another name of a model by its own.
+/// Puts a config in line with what an agent can do: an effort, option, mode or plan it does
+/// not have is replaced by the default one, and another name of a model by its own. A model
+/// that is not listed stays, since the agent may still run it.
 pub fn settle(mut config: RunConfig, agent: &AgentInfo) -> RunConfig {
-    if !agent.models.is_empty() {
-        let known = config.model.as_deref().and_then(|id| agent.model(id));
-        config.model = known.map(|model| model.id.clone());
+    if let Some(known) = config.model.as_deref().and_then(|id| agent.model(id)) {
+        config.model = Some(known.id.clone());
     }
     let model = effective_model(agent, config.model.as_deref());
-    let efforts = model.map_or(&[][..], |model| &model.efforts);
+    let efforts = agent.efforts(config.model.as_deref());
     config
         .effort
         .take_if(|chosen| efforts.iter().all(|effort| effort.id != *chosen));
@@ -174,7 +174,6 @@ mod tests {
             models,
             default_model: None,
             commands: Vec::new(),
-            update: None,
             capabilities: Capabilities {
                 plan: true,
                 modes: PermissionMode::ALL.to_vec(),
@@ -260,9 +259,16 @@ mod tests {
             Some("high")
         );
         assert_eq!(with_model(&chosen, &a, Some("h".into())).effort, None);
-        // An unknown model is dropped when the agent lists its models.
-        assert_eq!(with_model(&chosen, &a, Some("ghost".into())).model, None);
-        // When it lists none, the id is trusted.
+        // An unknown model stays, with a level that the others have.
+        let ghost = with_model(&chosen, &a, Some("ghost".into()));
+        assert_eq!(ghost.model.as_deref(), Some("ghost"));
+        assert_eq!(ghost.effort.as_deref(), Some("high"));
+        let gone = RunConfig {
+            effort: Some("ultrathink".into()),
+            ..chosen
+        };
+        assert_eq!(with_model(&gone, &a, Some("ghost".into())).effort, None);
+        assert_eq!(with_model(&gone, &a, Some("s".into())).effort, None);
         let bare = agent("b", AgentStatus::Ready, vec![]);
         assert_eq!(
             with_model(&config("b"), &bare, Some("x".into()))

@@ -47,10 +47,6 @@ impl Look {
                 contrast.then(|| format!("{}%", f64::from(over) / 4.0)),
             ),
             (
-                "--glass-opacity",
-                (prefs.glass != default.glass).then(|| format!("{}%", prefs.glass)),
-            ),
-            (
                 "--text-prompt",
                 size(prefs.prompt_size, default.prompt_size),
             ),

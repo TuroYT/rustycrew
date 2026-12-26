@@ -15,6 +15,7 @@ rustycrew-platform.workspace = true
 rustycrew-proto.workspace = true
 rustycrew-server.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -35,7 +36,6 @@ wry = "0.58"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-base64.workspace = true
 gtk = "0.19"
 libc = "0.2"
 webkit2gtk = "3"

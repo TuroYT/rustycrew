@@ -30,9 +30,9 @@ pub fn Dialog(
 ) -> impl IntoView {
     let id = format!("dialog-{}", unique());
     let class = match size {
-        "small" => "dialog dialog-glass dialog-small",
-        "large" => "dialog dialog-glass dialog-large",
-        _ => "dialog dialog-glass",
+        "small" => "dialog floating dialog-small",
+        "large" => "dialog floating dialog-large",
+        _ => "dialog floating",
     };
     view! {
         <Modal labelled_by=id.clone() on_close class>
@@ -60,7 +60,7 @@ pub fn AlertDialog(
     view! {
         <Modal
             labelled_by=id.clone() described_by=body.clone() alert=true on_close
-            class="dialog dialog-glass dialog-small dialog-alert"
+            class="dialog floating dialog-small dialog-alert"
         >
             <Head id title/>
             <div class="dialog-body" id=body>{children()}</div>
@@ -80,7 +80,7 @@ pub fn Sheet(
 ) -> impl IntoView {
     let id = format!("dialog-{}", unique());
     view! {
-        <Modal labelled_by=id.clone() on_close class="sheet dialog-glass">
+        <Modal labelled_by=id.clone() on_close class="sheet floating">
             <Head id title description/>
             <CloseButton on_close/>
             <div class="dialog-body">{children()}</div>

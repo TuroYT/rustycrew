@@ -93,12 +93,7 @@ pub fn switch_agent(config: &RunConfig, agent: &AgentInfo) -> RunConfig {
 
 /// Reasoning levels of the chosen model.
 pub fn efforts_of(agent: Option<&AgentInfo>, model: Option<&str>) -> Vec<EffortInfo> {
-    let Some(agent) = agent else {
-        return Vec::new();
-    };
-    let wanted = model.or(agent.default_model.as_deref());
-    let model = wanted.and_then(|wanted| agent.model(wanted));
-    model.map(|model| model.efforts.clone()).unwrap_or_default()
+    agent.map(|agent| agent.efforts(model)).unwrap_or_default()
 }
 
 fn mode_choices(modes: &[PermissionMode]) -> Vec<(PermissionMode, &'static str)> {
@@ -157,7 +152,7 @@ pub fn ConfigPicker(
     };
     view! {
         <div class="config-picker">
-            <div class="field">
+            <div class="config-row">
                 <span class="setting-label">"Agent"</span>
                 <Select
                     options=agents label="Agent" disabled
@@ -165,7 +160,7 @@ pub fn ConfigPicker(
                     on_change=pick_agent
                 />
             </div>
-            <div class="field">
+            <div class="config-row">
                 <span class="setting-label">"Model"</span>
                 <Select
                     options=models label="Model" disabled
@@ -174,7 +169,7 @@ pub fn ConfigPicker(
                 />
             </div>
             <Show when=move || !efforts.with(Vec::is_empty)>
-                <div class="field">
+                <div class="config-row">
                     <span class="setting-label">"Reasoning effort"</span>
                     <Select
                         label="Reasoning effort" disabled
@@ -188,13 +183,14 @@ pub fn ConfigPicker(
                     />
                 </div>
             </Show>
-            <div class="field">
-                <span class="setting-label">"Permissions"</span>
+            <div class="config-row">
+                <div>
+                    <span class="setting-label">"Permissions"</span>
+                    <p class="note">{move || value.with(|c| c.mode).hint()}</p>
+                </div>
                 // Rebuilt when the agent changes, since each agent offers its own modes.
                 {move || {
                     let modes = agent.with(|agent| modes_for(agent.as_ref()));
-                    let shown = value.with(|c| c.mode);
-                    let hint = shown.hint();
                     view! {
                         <Segmented
                             label="Permissions" options=mode_choices(&modes) disabled
@@ -205,7 +201,6 @@ pub fn ConfigPicker(
                                 on_change.run(next);
                             }
                         />
-                        <p class="note">{hint}</p>
                     }
                 }}
             </div>
@@ -248,7 +243,6 @@ mod tests {
             }],
             default_model: Some("m1".into()),
             commands: vec![],
-            update: None,
             capabilities: Capabilities {
                 modes,
                 plan,
@@ -362,7 +356,7 @@ mod tests {
         };
         assert_eq!(ids(None), ["low", "high"]);
         assert_eq!(ids(Some("m1")), ["low", "high"]);
-        assert!(efforts_of(Some(&info), Some("other")).is_empty());
+        assert_eq!(ids(Some("other")), ["low", "high"], "it may have them");
         assert!(efforts_of(None, None).is_empty());
     }
 }

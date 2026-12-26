@@ -497,7 +497,6 @@ mod tests {
                 })
                 .collect(),
             capabilities: Capabilities::default(),
-            update: None,
         }
     }
 

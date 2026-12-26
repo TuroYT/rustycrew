@@ -52,11 +52,7 @@ enum ToShell<'a> {
     Lock {
         on: bool,
     },
-    /// Look for a new version of the app once a day.
-    Checks {
-        on: bool,
-    },
-    /// Look for a new version now.
+    /// Look for a new version of the app.
     Check,
     /// Install the version that was found.
     Update,

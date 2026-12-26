@@ -376,7 +376,8 @@ impl Label {
             {
                 Self::Limited
             }
-            _ if thread.has_failed() => Self::Failed,
+            // Seen or not, until it works again or is put away.
+            ThreadStatus::Failed if thread.settled_at.is_none() => Self::Failed,
             _ if thread.has_woken() => Self::Woke,
             _ if thread.is_done() => Self::Done,
             _ => return None,
@@ -412,8 +413,8 @@ impl Label {
 pub fn recedes(thread: &Thread) -> bool {
     match Label::of(thread) {
         Some(Label::SettingUp | Label::Working | Label::Waiting) => true,
-        // Read once, an approval is known about.
-        Some(Label::Approval) => !thread.is_unread(),
+        // Read once, those are known about.
+        Some(Label::Approval | Label::Failed) => !thread.is_unread(),
         Some(_) => false,
         None => true,
     }
@@ -424,6 +425,7 @@ pub fn recedes(thread: &Thread) -> bool {
 pub enum Dot {
     NeedsYou,
     Failed,
+    Limited,
     Done,
     Working,
 }
@@ -432,7 +434,8 @@ impl Dot {
     pub fn of(thread: &Thread) -> Option<Self> {
         Some(match Label::of(thread)? {
             Label::Approval | Label::Input => Self::NeedsYou,
-            Label::Failed | Label::Limited => Self::Failed,
+            Label::Failed => Self::Failed,
+            Label::Limited => Self::Limited,
             Label::Done | Label::Woke => Self::Done,
             Label::SettingUp | Label::Working | Label::Waiting => Self::Working,
         })
@@ -442,6 +445,7 @@ impl Dot {
         match self {
             Self::NeedsYou => "needs you",
             Self::Failed => "failed",
+            Self::Limited => "limited",
             Self::Done => "done",
             Self::Working => "working",
         }
@@ -798,6 +802,20 @@ pub(crate) mod tests {
             (Some(Label::Failed), false)
         );
         assert_eq!(
+            labelled(|t| {
+                t.status = ThreadStatus::Failed;
+                t.last_visited_at = Some(5);
+            }),
+            (Some(Label::Failed), true)
+        );
+        assert_eq!(
+            labelled(|t| {
+                t.status = ThreadStatus::Failed;
+                t.settled_at = Some(6);
+            }),
+            (None, true)
+        );
+        assert_eq!(
             labelled(|t| t.woke_at = Some(6)),
             (Some(Label::Woke), false)
         );
@@ -855,6 +873,13 @@ pub(crate) mod tests {
         let dots = [working("w"), asks, thread("i", "p")];
         assert_eq!(dots.iter().filter_map(Dot::of).min(), Some(Dot::NeedsYou));
         assert_eq!(Dot::of(&dots[2]), None);
+        let mut limited = thread("l", "p");
+        limited.status = ThreadStatus::Failed;
+        limited.reason = Some(StatusReason::UsageLimited { resets_at: None });
+        assert_eq!(Dot::of(&limited), Some(Dot::Limited));
+        let mut failed = thread("f", "p");
+        failed.status = ThreadStatus::Failed;
+        assert_eq!(Dot::of(&failed).min(Dot::of(&limited)), Some(Dot::Failed));
     }
 
     #[test]

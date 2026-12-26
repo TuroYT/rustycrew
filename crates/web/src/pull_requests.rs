@@ -2,7 +2,6 @@
 
 use crate::app::use_app;
 use crate::clock::Ago;
-use crate::layout::{Crumb, WorkspaceHeader};
 use crate::net::Connection;
 use crate::ui::{Button, Glyph, Icon, PrMark, Size, Skeleton};
 use leptos::prelude::*;
@@ -70,9 +69,14 @@ pub fn PullRequests() -> impl IntoView {
         .into_any()
     };
     view! {
-        <WorkspaceHeader crumbs=|| view! { <Crumb>"Pull requests"</Crumb> }/>
-        <div class="page-scroll topbar-fade">
-            <div class="page">{list}</div>
+        <header class="topbar"></header>
+        <div class="page-frame">
+            <div class="page-scroll topbar-fade">
+                <div class="page-lane lane">
+                    <h1 class="cut-lg">"Pull requests"</h1>
+                    {list}
+                </div>
+            </div>
         </div>
     }
 }

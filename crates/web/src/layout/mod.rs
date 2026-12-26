@@ -22,6 +22,7 @@ use crate::app::{App, use_app};
 use crate::connection::Banner;
 use crate::panel::Surface;
 use crate::router::Route;
+use crate::ui::{Kind, Size, button_classes};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
 
@@ -88,6 +89,16 @@ impl Frame {
 
     fn panel_shown(&self) -> bool {
         self.app.panels.is_open()
+    }
+
+    /// The text makes room for the details card. A screen without one does as the start screen,
+    /// so that its text starts where that of the others does.
+    fn makes_room(&self) -> bool {
+        if self.app.router.workspace.with(has_buttons) {
+            self.details.get() == Some(details::Details::Beside)
+        } else {
+            self.details_fit.get() && self.start_details.get()
+        }
     }
 
     /// The panel floats over the conversation instead of standing beside it.
@@ -200,7 +211,7 @@ pub fn Layout() -> impl IntoView {
             >
                 <main
                     class="main" class:covered=move || maximized.get()
-                    class:details-beside=move || frame.details.get() == Some(details::Details::Beside)
+                    class:details-beside=move || frame.makes_room()
                     data-area="Conversation" tabindex="-1"
                     inert=move || frame.panel_shown() && frame.panel_is_sheet()
                 >
@@ -322,10 +333,10 @@ fn Screen() -> impl IntoView {
         // Those two open over a screen: `Router::workspace` never names them.
         Route::Settings(_) | Route::Usage | Route::NotFound => view! {
             <WorkspaceHeader crumbs=|| view! { <Crumb>"Page not found"</Crumb> }/>
-            <div class="empty">
+            <div class="empty-page lane">
                 <h2>"Nothing lives at this address."</h2>
                 <p>"The thread may have been deleted, or the link is not complete."</p>
-                <a class="button" href=app.router.href(Route::New { project: None })>"Start a new thread"</a>
+                <a class=button_classes(Kind::Primary, Size::Normal) href=app.router.href(Route::New { project: None })>"Start a new thread"</a>
             </div>
         }
         .into_any(),

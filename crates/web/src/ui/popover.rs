@@ -120,7 +120,7 @@ fn Panel(
     });
     view! {
         <div
-            class=format!("layer popover dropdown-glass {class}")
+            class=format!("layer popover floating {class}")
             popover="manual"
             role="dialog"
             tabindex="-1"
@@ -227,6 +227,6 @@ fn Card(
     let layer = NodeRef::<html::Div>::new();
     float(layer, anchor, place, None, on_dismiss);
     view! {
-        <div class="layer popover dropdown-glass" popover="manual" node_ref=layer>{children()}</div>
+        <div class="layer popover floating" popover="manual" node_ref=layer>{children()}</div>
     }
 }

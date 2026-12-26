@@ -314,7 +314,6 @@ fn Options(repo: Repo) -> impl IntoView {
         untrack(|| repo.read(|status| entries(repo, status))).unwrap_or_default()
     };
     view! {
-        <span class="git-separator" aria-hidden="true"></span>
         <MenuButton
             label="Git action options" class="git-options" align=Align::End entries=list
             disabled=Signal::derive(move || repo.read(|_| ()).is_none())

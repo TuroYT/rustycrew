@@ -667,7 +667,7 @@ fn Menu(
 
     view! {
         <div
-            class="layer menu dropdown-glass"
+            class="layer menu floating"
             popover="manual"
             data-layer="menu"
             node_ref=layer

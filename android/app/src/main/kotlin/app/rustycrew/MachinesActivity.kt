@@ -52,6 +52,8 @@ class MachinesActivity : Screen() {
     private lateinit var list: LinearLayout
     private lateinit var update: Button
     private lateinit var updateNote: TextView
+    private lateinit var check: Button
+    private lateinit var checkNote: TextView
     private lateinit var address: EditText
     private lateinit var code: EditText
     private lateinit var pair: Button
@@ -87,12 +89,9 @@ class MachinesActivity : Screen() {
         super.onCreate(savedInstanceState)
         val column = column()
         update = primaryButton(R.string.update) { act { app.updates.install(this) } }
-        updateNote = text("", 14f, R.color.muted_foreground)
-        updateNote.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        updateNote = updateNote()
         column.add(update)
         column.add(updateNote)
-        showUpdate(app.updates.state.value)
-        scope.launch { app.updates.state.collect(::showUpdate) }
         heading = title(getString(R.string.machines))
         column.add(heading)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -100,6 +99,12 @@ class MachinesActivity : Screen() {
         connectList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.add(connectList)
         buildForm(column)
+        check = quietButton(R.string.check) { app.updates.check() }
+        checkNote = updateNote()
+        column.add(check, above = 24)
+        column.add(checkNote)
+        showUpdate(app.updates.state.value)
+        scope.launch { app.updates.state.collect(::showUpdate) }
         if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN) openLast()
         takeLink(intent)
         takeMachine(intent)
@@ -149,8 +154,19 @@ class MachinesActivity : Screen() {
             Step.Installing -> getString(R.string.update_installing)
             Step.Idle, Step.Checking -> getString(R.string.update, version)
         }
-        updateNote.text = state.note
-        updateNote.visibility = if (state.note.isEmpty()) View.GONE else View.VISIBLE
+        updateNote.show(state.note.takeIf { version != null })
+        check.visibility = if (version == null) View.VISIBLE else View.GONE
+        check.isEnabled = state.step == Step.Idle
+        checkNote.show(state.note.takeIf { version == null })
+    }
+
+    private fun updateNote() = text("", 14f, R.color.muted_foreground).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+
+    private fun TextView.show(note: String?) {
+        text = note
+        visibility = if (note.isNullOrEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun buildForm(column: LinearLayout) {

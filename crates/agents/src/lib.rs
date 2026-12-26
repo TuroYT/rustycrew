@@ -61,10 +61,7 @@ pub struct SessionSpec {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tuning {
     pub fast: Option<bool>,
-    pub ultracode: Option<bool>,
     pub thinking: Option<bool>,
-    /// Asks for the deepest thinking in the message itself.
-    pub ultrathink: bool,
     pub service_tier: Option<String>,
 }
 

@@ -53,7 +53,8 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
             None => view! { <Waiting/> }.into_any(),
             Some(true) => view! { <NoMachine/> }.into_any(),
             Some(false) => view! {
-                <Block title="Machines">
+                <h1 class="cut-lg">"Machines"</h1>
+                <Block>
                     <For
                         each=move || machines.get().unwrap_or_default()
                         key=|named| named.machine.id.clone()
@@ -75,7 +76,8 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
 #[component]
 fn Waiting() -> impl IntoView {
     view! {
-        <Block title="Machines">
+        <h1 class="cut-lg">"Machines"</h1>
+        <Block>
             <div class="connect-machine" role="status" aria-label="Loading machines">
                 <Skeleton width="1rem"/>
                 <div class="connect-machine-text">
@@ -156,7 +158,7 @@ fn Presence(online: bool, last_seen_at: Option<Millis>) -> impl IntoView {
 fn NoMachine() -> impl IntoView {
     view! {
         <section class="connect-empty">
-            <h1>"No machine yet"</h1>
+            <h1 class="cut-lg">"No machine yet"</h1>
             <p class="muted">"Your agents run on your own computers. Add one to reach it from here."</p>
             <p>"Run on your computer:"</p>
             <LinkCommand/>

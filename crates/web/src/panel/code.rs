@@ -102,7 +102,7 @@ pub fn code(colours: Runs, text: &str, marks: &[Mark]) -> impl IntoView + use<> 
     let hidden = cut(text, MAX_SHOWN).1;
     let runs = spans(colours, marks);
     let more = (hidden > 0).then(|| {
-        view! { <span class="cut">{format!(" … {hidden} more characters")}</span> }
+        view! { <span class="left-out">{format!(" … {hidden} more characters")}</span> }
     });
     view! { <code>{runs}{more}</code> }
 }

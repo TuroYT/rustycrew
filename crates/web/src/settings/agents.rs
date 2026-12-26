@@ -1,7 +1,6 @@
 //! Settings: agents.
 
-use super::controls::{Block, Dynamic, Server, SwitchRow, TextRow, Words, locked};
-use super::index;
+use super::controls::{Block, Dynamic, TextRow, Words, locked};
 use super::save::{Note, Status, use_saver};
 use crate::app::{App, use_app};
 use crate::ui::{
@@ -11,7 +10,7 @@ use crate::ui::{
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::AgentsRefresh;
-use rustycrew_proto::{AgentId, AgentSettings, AgentStatus, AgentUpdate, Driver, HIDDEN, Settings};
+use rustycrew_proto::{AgentId, AgentSettings, AgentStatus, Driver, HIDDEN, Settings};
 use std::collections::BTreeMap;
 
 /// Ids of agents that ship with RustyCrew. Everything else was added by the user.
@@ -159,15 +158,6 @@ fn advice(status: &AgentStatus) -> Option<&str> {
     }
 }
 
-/// What a newer version of the program is good for.
-fn update_text(name: &str, update: &AgentUpdate) -> Option<String> {
-    let latest = update.latest.as_ref();
-    let latest = latest.map(|version| format!("{name} {version} is available."));
-    let parts = [latest, update.notice(name, "")];
-    let parts: Vec<String> = parts.into_iter().flatten().collect();
-    (!parts.is_empty()).then(|| parts.join(" "))
-}
-
 fn set_name(agent: &mut AgentSettings, text: &str) -> Result<(), String> {
     agent.name = text.trim().to_owned();
     Ok(())
@@ -246,18 +236,17 @@ pub fn Agents() -> impl IntoView {
         <section class="sblock">
         <header class="sblock-head">
             <div class="sblock-actions">
-                <h2>"Providers"</h2>
+                <Button
+                    kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=refreshing disabled=locked
+                    on:click=refresh
+                >
+                    "Check again"
+                </Button>
                 <IconButton
                     icon=Icon::Plus label="Add provider" size=Size::Xs disabled=locked
                     on:click=move |_| adding.set(true)
                 />
             </div>
-            <Button
-                kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=refreshing disabled=locked
-                on:click=refresh
-            >
-                "Check again"
-            </Button>
         </header>
         <Show
             when=move || !ids.with(Vec::is_empty)
@@ -288,12 +277,6 @@ pub fn Agents() -> impl IntoView {
             </div>
         </Show>
         </section>
-        <Block title="Updates">
-            <SwitchRow
-                entry=&index::AGENT_UPDATES
-                binding=Server::new(|s| s.agent_updates, |s, v| s.agent_updates = v)
-            />
-        </Block>
         <Show when=move || adding.get()>
             <AddAgent on_close=move || adding.set(false)/>
         </Show>
@@ -448,11 +431,6 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
             {move || info.get().and_then(|info| advice(&info.status).map(str::to_owned)).map(|text| {
                 let command = command_in(&text);
                 view! { <AgentAdvice text command/> }
-            })}
-            {move || info.get().and_then(|info| {
-                let update = info.update?;
-                let text = update_text(&info.name, &update)?;
-                Some(view! { <AgentAdvice text command=update.command/> })
             })}
             <Block title="Setup">
                 <TextRow
@@ -613,22 +591,6 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_update_says_what_it_brings() {
-        let mut update = AgentUpdate::default();
-        assert_eq!(update_text("Claude Code", &update), None);
-        update.latest = Some("2.1.352".into());
-        let text = update_text("Claude Code", &update);
-        assert_eq!(text.as_deref(), Some("Claude Code 2.1.352 is available."));
-        update.waiting.push(rustycrew_proto::WaitingModel {
-            id: "claude-x".into(),
-            name: "Claude X".into(),
-            min_version: "2.1.321".into(),
-        });
-        let text = update_text("Claude Code", &update).unwrap();
-        assert!(text.ends_with("Update Claude Code to v2.1.321 or newer to use Claude X."));
-    }
 
     fn stored(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs

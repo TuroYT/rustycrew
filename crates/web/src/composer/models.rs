@@ -11,8 +11,7 @@ use crate::router::{Route, Section};
 use crate::settings::save::change_settings;
 use crate::ui::float::{Align, Side};
 use crate::ui::{
-    AgentLogo, Button, Glyph, Icon, InlineButton, InlineTone, Kind, MenuButton, MenuEntry, Popover,
-    Segmented, Size, Switch,
+    AgentLogo, Button, Glyph, Icon, Kind, MenuButton, MenuEntry, Popover, Segmented, Size, Switch,
 };
 use leptos::html;
 use leptos::prelude::*;
@@ -198,8 +197,10 @@ fn grouped(rows: Vec<Row>, closed: &HashSet<String>) -> Vec<Line> {
 }
 
 /// Whether this row is what the next turn uses.
-fn is_chosen(row: &Row, config: &RunConfig, default: Option<&str>) -> bool {
-    row.agent == config.agent && row.model.as_deref() == config.model.as_deref().or(default)
+fn is_chosen(row: &Row, config: &RunConfig, agent: Option<&AgentInfo>) -> bool {
+    let chosen = config.model.as_deref();
+    let known = agent.and_then(|agent| effective_model(agent, chosen));
+    row.agent == config.agent && row.model.as_deref() == known.map(|model| &*model.id).or(chosen)
 }
 
 fn toggle_favorite(app: App, row: &Row) {
@@ -270,11 +271,8 @@ impl Picker {
     fn efforts(self) -> Vec<EffortInfo> {
         let model = self.config.with(|config| config.model.clone());
         self.agent.with(|agent| {
-            agent
-                .as_ref()
-                .and_then(|agent| effective_model(agent, model.as_deref()))
-                .map(|model| model.efforts.clone())
-                .unwrap_or_default()
+            let efforts = agent.as_ref().map(|agent| agent.efforts(model.as_deref()));
+            efforts.unwrap_or_default()
         })
     }
 
@@ -325,7 +323,7 @@ impl Picker {
 
     fn choose_effort(self, effort: String) {
         self.on_change.run(RunConfig {
-            effort: Some(effort),
+            effort: Some(effort).filter(|effort| !effort.is_empty()),
             ..self.config.get_untracked()
         });
     }
@@ -680,15 +678,9 @@ fn Models(
         lines.extend(shown.with(|agent| query.with(|query| typed(agent.as_ref()?, query))));
         lines
     });
-    let default = Memo::new(move |_| {
-        picker
-            .agent
-            .with(|agent| agent.as_ref().and_then(|agent| agent.default_model.clone()))
-    });
     let chosen = move |row: &Row| {
-        picker
-            .config
-            .with(|config| default.with(|default| is_chosen(row, config, default.as_deref())))
+        let (config, agent) = (picker.config, picker.agent);
+        config.with(|config| agent.with(|agent| is_chosen(row, config, agent.as_ref())))
     };
     let at = RwSignal::new(0usize);
     // A new list starts on the model in use, a search on its best result.
@@ -770,12 +762,6 @@ fn Models(
             let agent = agents.iter().find(|agent| agent.id == id)?;
             (agent.status != AgentStatus::Ready).then(|| agent.clone())
         })
-    };
-    // What an update of the program would bring, about the models looked for.
-    let notice = move || {
-        let agent = shown.get()?;
-        let update = agent.update.as_ref()?;
-        query.with(|query| update.notice(&agent.name, query))
     };
     let nothing = move || {
         if query.with(|query| !query.trim().is_empty()) {
@@ -871,15 +857,6 @@ fn Models(
                     <p class="picker-empty" role="status">{nothing}</p>
                 </Show>
             </div>
-            {move || notice().map(|notice| view! {
-                <p class="model-notice">
-                    {notice}" "
-                    <InlineButton
-                        tone=InlineTone::Muted
-                        on:click=move |_| app.router.go(Route::Settings(Section::Providers))
-                    >"Agent settings"</InlineButton>
-                </p>
-            })}
             {move || setup().map(|agent| {
                 let hint = match &agent.status {
                     AgentStatus::Missing { hint } | AgentStatus::SignedOut { hint } => hint.clone(),
@@ -1029,12 +1006,12 @@ fn Efforts(
         options.retain(|option| option.id != FAST);
         options
     };
-    let levels = Memo::new(move |_| picker.efforts());
+    let levels = Memo::new(move |_| effort::choices(picker.efforts()));
     let name = move || {
         let model = picker.config.with(|config| config.model.clone());
         picker.agent.with(|agent| {
-            let agent = agent.as_ref()?;
-            effective_model(agent, model.as_deref()).map(|model| model.name.clone())
+            let known = effective_model(agent.as_ref()?, model.as_deref());
+            known.map(|model| model.name.clone()).or(model)
         })
     };
     let chosen = Memo::new(move |_| {
@@ -1089,7 +1066,7 @@ fn Efforts(
                             on:click=move |_| picker.choose_effort(id.clone())
                         >
                             <span class="model-name">{level.label.clone()}</span>
-                            {level.default.then(|| view! { <small>"Default"</small> })}
+                            {(level.default && !level.id.is_empty()).then(|| view! { <small>"Default"</small> })}
                             <Show when=move || is_on.get()>
                                 <span class="model-check"><Glyph icon=Icon::Check/></span>
                             </Show>
@@ -1147,7 +1124,6 @@ mod tests {
             default_model: default.map(Into::into),
             commands: Vec::new(),
             capabilities: Capabilities::default(),
-            update: None,
         }
     }
 
@@ -1271,7 +1247,8 @@ mod tests {
 
     #[test]
     fn the_model_in_use_is_marked_even_when_it_is_the_default() {
-        let agents = [agent("a", &["x", "y"], Some("y"))];
+        let mut agents = [agent("a", &["x", "y"], Some("y"))];
+        agents[0].models[0].aliases.push("other".into());
         let found = rows(&agents, &Tab::Agent("a".into()), "", &[]);
         let mut config = RunConfig {
             agent: "a".into(),
@@ -1281,12 +1258,21 @@ mod tests {
             plan: false,
             options: Default::default(),
         };
-        assert!(!is_chosen(&found[0], &config, Some("y")));
-        assert!(is_chosen(&found[1], &config, Some("y")));
-        config.model = Some("x".into());
-        assert!(is_chosen(&found[0], &config, Some("y")));
+        assert!(!is_chosen(&found[0], &config, agents.first()));
+        assert!(is_chosen(&found[1], &config, agents.first()));
+        for name in ["x", "other"] {
+            config.model = Some(name.into());
+            assert!(is_chosen(&found[0], &config, agents.first()), "{name}");
+        }
+        config.model = Some("gone".into());
+        assert!(
+            !found
+                .iter()
+                .any(|row| is_chosen(row, &config, agents.first()))
+        );
         config.agent = "b".into();
-        assert!(!is_chosen(&found[0], &config, Some("y")));
+        config.model = Some("x".into());
+        assert!(!is_chosen(&found[0], &config, None));
     }
 
     #[test]

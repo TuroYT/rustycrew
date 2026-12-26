@@ -350,6 +350,7 @@ impl Claude {
     fn model(&self) -> String {
         match self.options.model.as_deref() {
             None => "claude-fake-large".to_owned(),
+            Some(model) if model.starts_with("claude-") => model.to_owned(),
             Some(model) => format!("claude-fake-{model}"),
         }
     }
@@ -411,7 +412,11 @@ impl Claude {
                 "current_permission_mode": self.options.mode,
             })),
             "set_model" => match text("model") {
-                Some(model) if !models().iter().any(|known| known["value"] == model.as_str()) => {
+                Some(model)
+                    if !models().iter().any(|known| {
+                        known["value"] == model.as_str() || known["resolvedModel"] == model.as_str()
+                    }) =>
+                {
                     Err(format!("Model '{model}' not found"))
                 }
                 model => {

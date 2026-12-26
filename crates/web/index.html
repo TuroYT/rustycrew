@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>RustyCrew</title>
-    <meta name="theme-color" content="#fcfcfc" />
+    <meta name="theme-color" content="#ffffff" />
     <script>
       // The only script of the page: the look must be known before the first paint.
       // Same key, names and values as src/prefs/, which takes over once loaded.
@@ -31,11 +31,13 @@
           root.style.setProperty("--contrast-boost", over + "%");
           root.style.setProperty("--contrast-line-boost", over / 4 + "%");
         }
-        if (dark) document.querySelector("meta[name=theme-color]").content = "#000000";
+        if (dark) document.querySelector("meta[name=theme-color]").content = "#181b1f";
       }
     </script>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link data-trunk rel="rust" data-bin="rustycrew-web" data-wasm-opt="s" />
+    <link rel="preload" href="/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/rc-cut.woff2" as="font" type="font/woff2" crossorigin />
     <link data-trunk rel="css" href="styles/fonts.css" />
     <link data-trunk rel="css" href="styles/tokens.css" />
     <link data-trunk rel="css" href="styles/palettes.css" />
@@ -61,7 +63,6 @@
     <link data-trunk rel="css" href="styles/motion.css" />
     <link data-trunk rel="copy-dir" href="public/fonts" />
     <link data-trunk rel="copy-file" href="public/icon.svg" />
-    <link data-trunk rel="copy-file" href="public/grain.png" />
   </head>
   <body></body>
 </html>

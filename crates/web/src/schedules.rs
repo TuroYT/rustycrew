@@ -87,7 +87,6 @@ pub fn Schedules() -> impl IntoView {
             fallback=move || view! { <Empty editing locked/> }
         >
             <Block
-                title="Scheduled tasks"
                 description="Each task sends its prompt to an agent on its own, and shows up in the sidebar as a thread when it runs."
                 actions=move || view! {
                     <Button
@@ -133,8 +132,7 @@ fn Empty(editing: RwSignal<Option<Draft>>, locked: Signal<bool>) -> impl IntoVie
         .collect_view();
     view! {
         <div class="schedule-empty">
-            <span class="schedule-empty-icon"><Glyph icon=Icon::CalendarClock/></span>
-            <h2>"No scheduled tasks yet"</h2>
+            <h2 class="cut">"No scheduled tasks yet"</h2>
             <p>
                 "A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs."
             </p>
@@ -188,7 +186,7 @@ fn target_text(app: App, target: &ScheduleTarget) -> String {
 fn badge_kind(status: RunStatus) -> BadgeKind {
     match status {
         RunStatus::Never | RunStatus::Queued | RunStatus::Unknown => BadgeKind::Outline,
-        RunStatus::Running => BadgeKind::Info,
+        RunStatus::Running => BadgeKind::Secondary,
         RunStatus::Succeeded => BadgeKind::Success,
         RunStatus::Failed => BadgeKind::Error,
     }

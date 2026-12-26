@@ -214,11 +214,6 @@ impl Thread {
             && self.unseen(self.last_turn_ended_at)
     }
 
-    /// Failed, and the user has not looked yet.
-    pub fn has_failed(&self) -> bool {
-        self.status == ThreadStatus::Failed && self.unseen(self.last_turn_ended_at)
-    }
-
     /// Back from a snooze, and the user has not looked yet.
     pub fn has_woken(&self) -> bool {
         !self.is_snoozed() && self.unseen(self.woke_at)
@@ -399,7 +394,7 @@ mod tests {
         thread.status = ThreadStatus::Failed;
         thread.last_turn_ended_at = Some(20);
         thread.last_turn_outcome = Some(TurnOutcome::Failed);
-        assert!(thread.has_failed() && !thread.is_done());
+        assert!(thread.is_unread() && !thread.is_done());
     }
 
     #[test]

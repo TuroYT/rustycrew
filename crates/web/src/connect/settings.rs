@@ -17,6 +17,7 @@ pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
     let version = Memo::new(move |_| me.get().map(|me| me.version).unwrap_or_default());
     let renewed = RwSignal::new(0u32);
     view! {
+        <h1 class="cut-lg">"Settings"</h1>
         <Account me on_password=move |()| renewed.update(|count| *count += 1)/>
         {move || {
             // A new password ended the other sessions.

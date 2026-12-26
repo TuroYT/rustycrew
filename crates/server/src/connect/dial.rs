@@ -117,10 +117,6 @@ async fn open_with(
 
 /// A connection to the server of `url`, encrypted when the address says so. `origin` is how to
 /// call it in an error.
-pub(crate) async fn stream(origin: &str, url: &Url) -> Result<Box<dyn Bytes>, DialError> {
-    reach(origin, url, tls_of_this_machine).await
-}
-
 async fn reach(
     origin: &str,
     url: &Url,
