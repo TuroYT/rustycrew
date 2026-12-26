@@ -96,7 +96,8 @@ impl View {
                         }
                         _ => {}
                     }
-                    place == Place::Here
+                    // The web view makes a download of a link to a file by itself.
+                    matches!(place, Place::Here | Place::Made)
                 }
             })
             .with_new_window_req_handler({
@@ -107,7 +108,7 @@ impl View {
                         Place::Download => {
                             let _ = proxy.send_event(Event::Download(url));
                         }
-                        Place::Here | Place::Nowhere => {}
+                        Place::Here | Place::Made | Place::Nowhere => {}
                     }
                     NewWindowResponse::Deny
                 }
@@ -116,7 +117,8 @@ impl View {
             .with_download_started_handler({
                 let shown = shown.clone();
                 move |url, path| {
-                    let ours = links::place(&url, shown.site().as_deref()) == Place::Download;
+                    let place = links::place(&url, shown.site().as_deref());
+                    let ours = matches!(place, Place::Download | Place::Made);
                     if let Some(folder) = path.parent().filter(|_| ours) {
                         let _ = std::fs::create_dir_all(folder);
                     }
@@ -351,8 +353,12 @@ fn accept(from: &str, body: &str, site: &Option<String>) -> Option<Message> {
 
 fn permission(kind: PermissionKind) -> PermissionResponse {
     match kind {
-        // Reading the clipboard, for the terminal, has no kind of its own.
-        PermissionKind::Notifications | PermissionKind::Other => PermissionResponse::Allow,
+        // Reading the clipboard is for the terminal. Only Windows has a kind for it, and one
+        // for the second file that is saved in a row.
+        PermissionKind::Notifications
+        | PermissionKind::ClipboardRead
+        | PermissionKind::AutomaticDownloads
+        | PermissionKind::Other => PermissionResponse::Allow,
         _ => PermissionResponse::Deny,
     }
 }

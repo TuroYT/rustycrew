@@ -1,12 +1,12 @@
 //! Takes text out of the page: a button that copies and shows that it did, and a file.
 
 use crate::app::use_app;
+use crate::net::content;
 use crate::ui::{Icon, IconButton, Kind, Size, write_clipboard};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::time::Duration;
-use wasm_bindgen::JsCast;
 
 /// `text` is read when the button is pressed.
 #[component]
@@ -48,48 +48,22 @@ pub fn CopyButton(
 
 /// Saves text as a file on this device. Returns whether the browser let it.
 pub fn download(name: &str, text: &str) -> bool {
-    match crate::phone::get() {
-        Some(phone) => {
-            phone.save(name, text.as_bytes());
-            true
-        }
-        None => save(name, text).is_some(),
-    }
+    save(name, text.as_bytes())
 }
 
 /// Saves what a `data:` address holds, such as an image.
 pub fn download_url(name: &str, url: &str) -> bool {
-    let Some(phone) = crate::phone::get() else {
-        return follow(name, url).is_some();
-    };
-    let bytes = url
-        .split_once(";base64,")
-        .and_then(|(_, data)| STANDARD.decode(data).ok());
-    if let Some(bytes) = &bytes {
+    url.split_once(";base64,")
+        .and_then(|(_, data)| STANDARD.decode(data).ok())
+        .is_some_and(|bytes| save(name, &bytes))
+}
+
+fn save(name: &str, bytes: &[u8]) -> bool {
+    if let Some(phone) = crate::phone::get() {
         phone.save(name, bytes);
+        return true;
     }
-    bytes.is_some()
-}
-
-fn follow(name: &str, url: &str) -> Option<()> {
-    let link: web_sys::HtmlAnchorElement = document().create_element("a").ok()?.dyn_into().ok()?;
-    link.set_href(url);
-    link.set_download(name);
-    link.click();
-    Some(())
-}
-
-fn save(name: &str, text: &str) -> Option<()> {
-    let parts = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(text));
-    let blob = web_sys::Blob::new_with_str_sequence(&parts).ok()?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob).ok()?;
-    follow(name, &url)?;
-    // The browser reads it after the click.
-    set_timeout(
-        move || {
-            let _ = web_sys::Url::revoke_object_url(&url);
-        },
-        Duration::from_secs(10),
-    );
-    Some(())
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    web_sys::Blob::new_with_u8_array_sequence(&parts)
+        .is_ok_and(|blob| content::offer(&blob, name).is_ok())
 }
