@@ -11,7 +11,8 @@ crates/server   http, auth, hub, engine, mcp, scheduler
    |-- crates/store    SQLite, one writer thread
    |-- crates/agents   Claude Code, Codex and ACP drivers
    |-- crates/git      worktrees, checkpoints, diffs, commits, pull requests
-   `-- crates/term     pseudo-terminals with replay
+   |-- crates/term     pseudo-terminals with replay
+   `-- crates/browser  a Chromium browser of the machine, steered over a pipe
 crates/cli      the `rustycrew` command
 crates/peer     encrypted channel between a machine and its clients (docs/CONNECT.md)
 crates/connect  the `rustycrew-connect` server, to reach machines from anywhere (docs/CONNECT.md)
@@ -20,7 +21,7 @@ crates/fake-agent  scripted agent speaking all three protocols, for tests
 crates/platform  what differs between Unix and Windows, used by all of the above but proto
 ```
 
-`proto` is the contract. Libraries (`store`, `agents`, `git`, `term`) never
+`proto` is the contract. Libraries (`store`, `agents`, `git`, `term`, `browser`) never
 depend on each other or on `server`.
 
 ## Rules
@@ -105,6 +106,31 @@ files git would list, so `.gitignore` is respected.
 - Terminals name themselves after the program in front of the shell (`busy` is set),
   else `Terminal 1`, `Terminal 2`, … in opening order for the thread.
 
+## Browser
+
+A thread and its agent share the pages of one browser. It is the Chrome, Chromium, Edge or
+Brave of the machine, or the program of the settings; nothing is downloaded. It runs without a
+window, with a profile of its own in `browser/` of the data folder, and speaks the DevTools
+protocol over two pipes (`--remote-debugging-pipe`), so no port is opened. When the pipes close
+the browser ends, whatever ended the server.
+
+- `crates/browser` finds and starts the program and holds the few messages of the protocol that
+  are used, written by hand. `crates/server/src/browser` holds the tabs. A tab is a record of the
+  server: it outlives the browser, which stops after 5 minutes without anybody and opens the page
+  again when somebody looks. Tabs are not stored: a restart of the server closes them.
+- `BrowserWatch` starts the pictures (`Page.startScreencast`) for one client. The server sends a
+  `Browser` frame and waits for `BrowserSeen` before the next one, so a slow client gets fewer
+  pictures and piles up none. At most 30 a second; quality and size go down while the pictures
+  take long to arrive, and a page that has come to rest is sent once more, sharp. The browser
+  draws nothing when nobody watches.
+- Several clients may watch one page. It takes the size of the panel that was used last.
+- Lists of choices, questions (`alert`, `confirm`) and refused downloads are not in the picture.
+  They are fields of the tab, and the client draws them.
+- The tools `preview_*` of `/mcp` see the tabs of their own thread only. Whether a person is asked
+  before one is used is up to the agent and the permission mode of the thread, as for every other
+  tool. The server itself refuses them when the settings or the project say so, refuses what acts
+  on a page while the thread plans, and refuses it while a person has control (`BrowserHold`).
+
 ## Windows
 
 It runs natively on Windows 10 (1809) and 11. `crates/platform` holds what differs, one
@@ -149,6 +175,13 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 - `/api/proof/{challenge}` is open too. It shows that the server knows the key in
   `server.json` without telling it. The desktop app asks before it sends its session:
   another program may have the port of a server that crashed.
+- Pages of the browser are strangers. The browser has no session of RustyCrew, and a rule of its
+  resolver keeps every page from the port of the server, on top of the `Origin` check. Only
+  `http` and `https` addresses open. An agent may open this machine and the internet, not the
+  local network, unless the person opened that host in the same tab; the address that the
+  page really came from is checked again before each use. Texts of a page reach the agent marked
+  as not to be trusted. Nothing of a page or an agent gets into the arguments of the browser.
+  Read-only devices do not know that there are pages.
 - Agent environment variables are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`
@@ -218,6 +251,6 @@ by project and `engine/import` makes threads of it.
 (on Windows `%LOCALAPPDATA%\rustycrew` instead of the last two):
 `rustycrew.sqlite`, `machine.key` (the identity of the machine for phones: back it up with the
 database), `attachments/`, `worktrees/<project>/<branch>/`, `scratch/<name>/`,
-`logs/`. Threads without a project belong to one hidden project whose folder is `scratch/`,
+`logs/`, `browser/` (the profile of the browser). Threads without a project belong to one hidden project whose folder is `scratch/`,
 and each works in a folder of its own there. It is no git repository, unless the data folder
 is inside one: then it is its own, so that the thread leaves the one around it alone.

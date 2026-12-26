@@ -39,14 +39,14 @@ RUSTYCREW_BROWSER_TESTS=1 cargo test -p rustycrew --test e2e browser -- --test-t
 |---|---|
 | `app.rs` | `App`, everything a component can reach, and the root component |
 | `net/` | The WebSocket, calls, reconnection. `net/http.rs`: session, pairing, uploads |
-| `state/` | `shell` (projects, threads, agents, settings…), `thread` and `open` (conversations), `terminals`, `git` (running operations), `sidebar` (sections, order, status labels, page title), `review` |
+| `state/` | `shell` (projects, threads, agents, settings…), `thread` and `open` (conversations), `terminals`, `pages` (pictures of the browser), `git` (running operations), `sidebar` (sections, order, status labels, page title), `review` |
 | `prefs/` | Preferences of this device. `look.rs` puts them on the page, `storage.rs` is the browser's storage |
 | `router.rs` | Addresses, history, links |
 | `commands/` | `catalog` of commands with their default shortcuts, `rules` in force, `when` conditions |
 | `keys.rs` | Reading and writing a chord such as `mod+shift+k` |
 | `layout/` | The frame: sidebar, `WorkspaceHeader`, right panel, drawer, `RouteModal`, F6 areas |
 | `ui/` | Buttons, fields, menus, pickers, dialogs, toasts, tooltips, icons |
-| `panel/` | The right panel: tabs, `diff/`, `files/` (tree, editor, file picker, project search), `terminal/`. `git/` holds the git actions of the details card, their dialogs and the pull request tab |
+| `panel/` | The right panel: tabs, `diff/`, `files/` (tree, editor, file picker, project search), `terminal/`, `browser/` (`screen` the picture, `input` mouse and keys, `bar`, `ask` what pages ask, `pick` elements for the message). `git/` holds the git actions of the details card, their dialogs and the pull request tab |
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
 | `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows`. `offer` is the line of the sidebar about the past sessions of projects nobody was asked about yet: the answer is `Prefs::sessions_offered` |
 | `welcome/` | The first visit: agents to set up, projects and recent sessions to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
@@ -68,7 +68,7 @@ Each area is reached through one function, so that none has to know the inside o
 
 | Call | What it does |
 |---|---|
-| `panel::open(app, surface)` | Shows a `Surface` in the right panel of the open thread: `Diff { scope, path }`, `Files`, `File { path, line }`, `Terminal(id)`, `PullRequest(number)`. `panel::toggle` closes it when it shows |
+| `panel::open(app, surface)` | Shows a `Surface` in the right panel of the open thread: `Diff { scope, path }`, `Files`, `File { path, line }`, `Terminal(id)`, `PullRequest(number)`, `Browser(id)`. `panel::toggle` closes it when it shows |
 | `composer::insert(app, text)` | Puts text at the end of the draft on screen, and the focus in it |
 | `composer::edit_queued(app, &thread, &message)` | Puts a queued message in the field to change it. `composer::queued_edit(&thread)` says which one is there, `composer::cancel_queued_edit(&thread)` gives up |
 | `composer::restore(app, &thread, text, attachments, comments)` | Puts a whole message back in the field, after what is written there |
@@ -79,6 +79,7 @@ Each area is reached through one function, so that none has to know the inside o
 | `composer::start_fresh(&thread)` | What `/clear` does: the next message of the thread starts a new session of its agent |
 | `settings::open(app, Section::…)` | Opens a page of the settings |
 | `app.open_terminal(&project, command)` | Starts a terminal and shows it |
+| `panel::browser::open_link(app, url)` | Opens a link where the person wants it: an address of the machine in the panel, any other in the browser around the page. Links with an `href` need nothing: `follow_links` takes them |
 | `app.git.of(&target)` | The push, pull, clone or pull request that runs for a thread, if any |
 | `app.panels.update_current(\|panel\| …)` | Changes the right panel of the open thread. Tabs, width and size are remembered for each thread |
 
@@ -210,6 +211,17 @@ on_cleanup(move || app.terminals.detach(key));
 
 `attach` replays the scrollback first, then follows. `Ui::terminal` is the terminal to
 show, set by `App::open_terminal`.
+
+### Pages of the browser
+
+```rust
+let key = app.pages.watch(&id, room, move |sight| { /* Sight: it begins, a picture, a failure */ });
+on_cleanup(move || app.pages.unwatch(&key));
+```
+
+`app.pages.seen(&id, number)` once a picture is on the screen brings the next one. The tabs are
+`app.shell.browser_tabs`; `panel::browser::follow` keeps the tabs of the panel in step with them.
+Places are sent in pixels of the page, whatever the size of the picture (`panel/browser/place.rs`).
 
 ## Dialogs, menus, messages
 
