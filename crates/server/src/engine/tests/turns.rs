@@ -458,3 +458,27 @@ async fn twenty_threads_at_once() {
         assert!(world.file(&format!("file{n}.md")).is_some());
     }
 }
+
+#[tokio::test]
+async fn an_answer_that_the_agent_has_is_no_failure_when_the_disk_is_full() {
+    let world = World::new().await;
+    let id = world.start_in(Supervised, "edit").await;
+    let request = world.request(&id).await;
+    let database = rusqlite::Connection::open(world.dir.path().join("data/rustycrew.sqlite"));
+    let database = database.unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER full_items BEFORE INSERT ON items
+             BEGIN SELECT RAISE(ABORT, 'full'); END;
+             CREATE TRIGGER full_requests BEFORE DELETE ON requests
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    let deny = || RequestAnswer::Deny { feedback: None };
+    assert_eq!(world.respond(&request, deny()).await, Ok(()));
+    let again = world.respond(&request, deny()).await.unwrap_err();
+    assert!(
+        matches!(again.code, ErrorCode::Conflict | ErrorCode::NotFound),
+        "{again:?}"
+    );
+}

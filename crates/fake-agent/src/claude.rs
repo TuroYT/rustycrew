@@ -2,6 +2,7 @@
 //!
 //! Frames have the shape recorded from Claude Code 2.1. `RUSTYCREW_FAKE_OLD=1` acts
 //! like a version that takes the effort only at start and reports only running totals.
+//! `RUSTYCREW_FAKE_MODEL` is the model that the user set in the program.
 
 use crate::{
     scenario::{
@@ -98,6 +99,8 @@ struct Claude {
     options: Options,
     session: Session,
     cwd: PathBuf,
+    /// Whom to tell the folder of a command before it runs.
+    folder_hook: Option<String>,
     old: bool,
     input: mpsc::Receiver<String>,
     closed: bool,
@@ -133,6 +136,7 @@ impl Claude {
             options,
             session,
             cwd,
+            folder_hook: None,
             old: std::env::var_os("RUSTYCREW_FAKE_OLD").is_some(),
             input,
             closed: false,
@@ -349,7 +353,8 @@ impl Claude {
 
     fn model(&self) -> String {
         match self.options.model.as_deref() {
-            None => "claude-fake-large".to_owned(),
+            None => std::env::var("RUSTYCREW_FAKE_MODEL")
+                .unwrap_or_else(|_| "claude-fake-large".to_owned()),
             Some(model) if model.starts_with("claude-") => model.to_owned(),
             Some(model) => format!("claude-fake-{model}"),
         }
@@ -406,11 +411,15 @@ impl Claude {
         let text = |key: &str| request[key].as_str().map(str::to_owned);
         let subtype = request["subtype"].as_str().unwrap_or_default();
         let answer = match subtype {
-            "initialize" => Ok(json!({
+            "initialize" => {
+                let hook = &request["hooks"]["PreToolUse"][0];
+                self.folder_hook = hook["hookCallbackIds"][0].as_str().map(str::to_owned);
+                Ok(json!({
                 "commands": commands(), "models": models(), "agents": [], "output_style": "default",
                 "claude_code_version": env!("CARGO_PKG_VERSION"), "session_state": "idle",
                 "current_permission_mode": self.options.mode,
-            })),
+                }))
+            }
             "set_model" => match text("model") {
                 Some(model)
                     if !models().iter().any(|known| {
@@ -437,6 +446,9 @@ impl Claude {
                 let effort = &request["settings"]["effortLevel"];
                 self.options.effort = effort.as_str().map(str::to_owned);
                 Ok(Value::Null)
+            }
+            "get_settings" => {
+                Ok(json!({ "effective": {}, "applied": { "model": self.model() } }))
             }
             "get_context_usage" => {
                 let used = 20_000 + self.session.output_tokens;
@@ -473,17 +485,31 @@ impl Claude {
 
     /// Sends a permission request and waits for its answer.
     fn request(&mut self, tool: &str, id: &str, input: &Value, hint: Value) -> Step<Value> {
-        let request_id = new_id();
+        if let Some(hook) = self.folder_hook.clone().filter(|_| tool == "Bash") {
+            self.ask_client(&json!({
+                "subtype": "hook_callback", "callback_id": hook, "tool_use_id": id,
+                "input": {
+                    "hook_event_name": "PreToolUse", "cwd": self.cwd, "tool_name": tool,
+                    "tool_input": input, "tool_use_id": id,
+                },
+            }))?;
+        }
         let mut request = json!({
             "subtype": "can_use_tool", "tool_name": tool, "display_name": tool,
             "input": input, "tool_use_id": id,
         });
         merge(&mut request, hint);
+        let answer = self.ask_client(&request)?;
+        self.apply_permissions(&answer["updatedPermissions"]);
+        Ok(answer)
+    }
+
+    fn ask_client(&mut self, request: &Value) -> Step<Value> {
+        let request_id = new_id();
         send(&json!({ "type": "control_request", "request_id": request_id, "request": request }));
         loop {
             self.listen(Duration::from_secs(3600));
             if let Some((_, answer)) = self.answer.take().filter(|(id, _)| *id == request_id) {
-                self.apply_permissions(&answer["updatedPermissions"]);
                 return Ok(answer);
             }
             if let Err(stop) = self.stopped() {

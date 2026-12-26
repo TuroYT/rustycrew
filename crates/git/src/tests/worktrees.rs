@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 #[tokio::test]
 async fn adds_and_removes_but_keeps_the_branch() {
@@ -262,4 +263,36 @@ async fn several_at_once() {
     added.1.unwrap();
     added.2.unwrap();
     assert_eq!(sandbox.git(["worktree", "list"]).lines().count(), 4);
+}
+
+#[tokio::test]
+async fn all_worktrees_of_a_repository_wait_for_each_other() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo().await;
+    let tree = repo.worktree_add(&sandbox.outside("a"), "a", "main").await;
+    let tree = tree.unwrap();
+    let (b, c) = (sandbox.outside("b"), sandbox.outside("c"));
+    repo.worktree_add(&c, "c", "main").await.unwrap();
+    let lock = repo.worktrees_lock().await;
+    assert!(Arc::ptr_eq(&lock, &tree.worktrees_lock().await));
+    let other = Sandbox::new();
+    let other = other.repo().await.worktrees_lock().await;
+    assert!(!Arc::ptr_eq(&lock, &other));
+
+    let alone = lock.write().await;
+    let work = async {
+        tokio::join!(
+            tree.worktree_add(&b, "b", "main"),
+            repo.worktree_remove(&c, false)
+        )
+    };
+    tokio::pin!(work);
+    let wait = std::time::Duration::from_millis(300);
+    assert!(tokio::time::timeout(wait, &mut work).await.is_err());
+    assert!(!b.exists() && c.exists());
+    drop(alone);
+    let (added, removed) = work.await;
+    added.unwrap();
+    removed.unwrap();
+    assert!(b.exists() && !c.exists());
 }

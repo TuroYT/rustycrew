@@ -120,8 +120,8 @@ impl Actor {
     /// Does nothing when it was answered already.
     pub(super) async fn close_request(&mut self, native: &str) -> Reply<()> {
         if let Some(request) = self.requests.remove(native) {
-            let gate = self.drop_request(request.id).await?;
             self.follow_requests();
+            let gate = self.drop_request(request.id).await?;
             self.save_thread(&gate).await?;
         }
         Ok(())
@@ -137,9 +137,10 @@ impl Actor {
     /// Returns the gate, for what changes along with it.
     pub(super) async fn drop_request(&self, id: RequestId) -> Reply<Gate> {
         let mut gate = self.app.hub.gate(&self.id).await;
-        self.app.store.request_delete(&id).await.map_err(internal)?;
+        let deleted = self.app.store.request_delete(&id).await.map_err(internal);
+        // It is closed for the agent, whatever the store says.
         gate.publish(ThreadChange::RequestClosed { id });
-        Ok(gate)
+        deleted.map(|()| gate)
     }
 
     async fn context(&mut self, context: ContextUsage) -> Reply<()> {

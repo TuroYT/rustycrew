@@ -131,7 +131,7 @@ async fn shutdown_ends_everything_and_the_conversation_survives() {
         ..Timing::default()
     };
     let mut world = World::with(timing).await;
-    let id = world.start("long").await;
+    let id = world.start("endless").await;
     world.until(&id, is_streaming).await;
     world.send(&id, "later").await;
     let approving = world.start_in(PermissionMode::Supervised, "edit").await;
@@ -147,7 +147,7 @@ async fn shutdown_ends_everything_and_the_conversation_survives() {
     let view = world.settled(&id).await;
     assert_eq!(statuses(&view), [TurnStatus::Interrupted]);
     assert!(
-        said(&view)[0].contains("Line 1 of"),
+        said(&view)[0].contains("Line 1 "),
         "streamed text was saved"
     );
     assert!(view.thread.queue_paused);
@@ -158,7 +158,10 @@ async fn shutdown_ends_everything_and_the_conversation_survives() {
     assert_eq!(statuses(&other), [TurnStatus::Interrupted]);
 
     let view = world.turn(&id, "history").await;
-    assert!(said(&view).last().unwrap().contains("1. long"), "resumed");
+    assert!(
+        said(&view).last().unwrap().contains("1. endless"),
+        "resumed"
+    );
     assert_eq!(view.queue.len(), 1, "still held");
 }
 

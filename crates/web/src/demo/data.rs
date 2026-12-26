@@ -51,7 +51,6 @@ fn agents() -> Vec<AgentInfo> {
     let model = |id: &str, name: &str, efforts: &[&str]| ModelInfo {
         name: name.into(),
         efforts: efforts.iter().copied().map(EffortInfo::new).collect(),
-        context_window: Some(200_000),
         ..ModelInfo::new(id)
     };
     let all = ["low", "medium", "high", "xhigh", "max"];

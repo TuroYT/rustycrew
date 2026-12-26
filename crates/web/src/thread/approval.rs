@@ -18,6 +18,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{RequestRespond, ThreadPatch, ThreadUpdate, TurnInterrupt};
 use rustycrew_proto::*;
+use serde_json::Value;
 use std::collections::HashSet;
 use std::time::Duration;
 use wasm_bindgen::JsCast;
@@ -206,11 +207,46 @@ fn title_of(kind: ToolKind) -> &'static str {
 
 /// What will run if the user approves. Never the shortened command that the rows of the
 /// conversation show: the folder and the variables it leaves out change what a command does.
-fn asked(kind: ToolKind, input: &serde_json::Value, title: String) -> String {
+fn asked(kind: ToolKind, input: &Value, title: String) -> String {
     match input.get("command").and_then(|command| command.as_str()) {
         Some(typed) if kind == ToolKind::Command => typed.to_owned(),
         _ => title,
     }
+}
+
+/// What is asked beside the text above, with nothing hidden in it: the folder of a command, rights
+/// outside the sandbox, and whatever this version does not know.
+fn others(kind: ToolKind, input: Value, reason: Option<&str>) -> Value {
+    let Value::Object(fields) = input else {
+        return input;
+    };
+    let is_told = |key: &str, value: &Value| {
+        let text = value.as_str();
+        let is_above = match key {
+            "command" => text.is_some(),
+            "description" => text.is_some() && text.map(str::trim) == reason,
+            _ => false,
+        };
+        value.is_null() || (kind == ToolKind::Command && is_above)
+    };
+    let shown = |text: &str| -> String {
+        let parts = visible(text).into_iter();
+        parts
+            .map(|(text, unseen)| if unseen { text } else { in_order(&text) })
+            .collect()
+    };
+    fields
+        .into_iter()
+        .filter(|(key, value)| !is_told(key, value))
+        .map(|(key, value)| {
+            let text = match &value {
+                Value::String(text) => shown(text),
+                other => shown(&other.to_string()),
+            };
+            (shown(&key), Value::String(text))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 /// What the agent asks to do, then the answers.
@@ -251,6 +287,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
     let command = kind == ToolKind::Command;
     let text = asked(kind, &input, title);
     let named = matches!(kind, ToolKind::Mcp | ToolKind::Other | ToolKind::Subagent);
+    let fields = (named || command).then(|| others(kind, input, reason.as_deref()));
     let more = move || {
         let mut entries = Vec::new();
         if can_allow_session {
@@ -301,7 +338,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
             {reason.map(|reason| view! { <p class="approval-reason" dir="auto">{reason}</p> })}
             <div class="approval-asked">
                 <Asked text code=command/>
-                {named.then(|| view! { <Fields input/> })}
+                {fields.map(|input| view! { <Fields input/> })}
                 {(!changes.is_empty()).then(|| view! { <Proposed changes/> })}
             </div>
             <Show
@@ -456,14 +493,14 @@ fn Part(
             if unseen {
                 view! { <mark>{text}</mark> }.into_any()
             } else {
-                text.into_any()
+                in_order(&text).into_any()
             }
         })
         .collect_view();
     view! {
         <div
             class="approval-text" class:mono=code tabindex="0" role="group"
-            aria-label="What is asked" node_ref=node
+            aria-label="What is asked" dir="ltr" node_ref=node
         >
             {parts}
         </div>
@@ -512,6 +549,30 @@ mod tests {
         assert_eq!(asked(ToolKind::Command, &json!({}), title()), title());
         let input = json!({ "command": "ls" });
         assert_eq!(asked(ToolKind::Mcp, &input, title()), title());
+    }
+
+    #[test]
+    fn what_changes_a_command_is_shown_beside_it() {
+        let input = json!({
+            "command": "ls", "description": " List ", "cwd": "/shop/\u{202e}db", "timeout": null,
+            "additionalPermissions": { "network": true },
+        });
+        let shown = others(ToolKind::Command, input.clone(), Some("List"));
+        let expected = json!({
+            "cwd": "/shop/U+202Edb", "additionalPermissions": "{\"network\":true}",
+        });
+        assert_eq!(shown, expected);
+        let shown = others(ToolKind::Command, input.clone(), None);
+        assert_eq!(shown["description"], " List ");
+        assert_eq!(others(ToolKind::Mcp, input, Some("List"))["command"], "ls");
+        let odd = json!({ "command": ["rm", "x"] });
+        assert_eq!(
+            others(ToolKind::Command, odd, None)["command"],
+            r#"["rm","x"]"#
+        );
+        assert_eq!(others(ToolKind::Command, Value::Null, None), Value::Null);
+        let only = json!({ "command": "ls" });
+        assert_eq!(others(ToolKind::Command, only, None), json!({}));
     }
 
     #[test]

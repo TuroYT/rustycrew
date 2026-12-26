@@ -141,8 +141,6 @@ pub struct ModelInfo {
     /// Reasoning levels, weakest first. Empty when the model has none.
     #[serde(default)]
     pub efforts: Vec<EffortInfo>,
-    #[serde(default)]
-    pub context_window: Option<u64>,
     /// Other ids that mean this model, such as `opus`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
@@ -167,7 +165,6 @@ impl ModelInfo {
             id,
             description: None,
             efforts: Vec::new(),
-            context_window: None,
             aliases: Vec::new(),
             legacy: false,
             options: Vec::new(),
@@ -298,7 +295,8 @@ pub struct AgentInfo {
     pub status: AgentStatus,
     pub version: Option<String>,
     pub models: Vec<ModelInfo>,
-    /// `None` lets the agent pick.
+    /// What the agent runs when no model is chosen. It may be one that `models` does not have,
+    /// and `None` when the agent does not say.
     pub default_model: Option<String>,
     pub commands: Vec<SlashCommand>,
     pub capabilities: Capabilities,
@@ -311,12 +309,11 @@ impl AgentInfo {
     }
 
     /// The levels to choose from with this model, or with the agent's own. One it does not list
-    /// may take any of those the others have.
+    /// or does not name may take any of those the others have.
     pub fn efforts(&self, chosen: Option<&str>) -> Vec<EffortInfo> {
-        let Some(id) = chosen.or(self.default_model.as_deref()) else {
-            return Vec::new();
-        };
-        let known = self.model(id).map(|model| model.efforts.clone());
+        let id = chosen.or(self.default_model.as_deref());
+        let known = id.and_then(|id| self.model(id));
+        let known = known.map(|model| model.efforts.clone());
         known.unwrap_or_else(|| every_effort(&self.models))
     }
 }

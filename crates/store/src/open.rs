@@ -217,6 +217,105 @@ mod tests {
         assert_eq!(paired, None, "the reference still deletes the codes");
     }
 
+    /// The model and the options of a saved configuration after the update.
+    fn updated(place: &str, agent: &str, model: &str, options: &str) -> (Option<String>, String) {
+        let mut conn = Connection::open_in_memory().expect("open");
+        schema::migrate(&mut conn, &schema::MIGRATIONS[..9]).expect("v9 schema");
+        let config =
+            format!(r#"{{"agent":"{agent}","model":{model},"effort":"max","options":{options}}}"#);
+        let own = if place == "kv" { &config } else { "null" };
+        let settings = format!(
+            r#"{{"default_config":{own},"agents":{{"work":{{"driver":"claude"}},"codex":{{"driver":"claude"}},"other":{{"driver":"acp"}}}}}}"#
+        );
+        conn.execute_batch(&format!(
+            "INSERT INTO kv VALUES ('settings', '{settings}'), ('known_agents', '[]');
+             INSERT INTO projects VALUES ('p', 'P', '/p', 1, 'main', 0, 0, 1, '{{\"default_config\":{config}}}');
+             INSERT INTO threads (id, project_id, title, status, pinned, created_at, last_activity_at, queue_paused, data)
+               VALUES ('t', 'p', 'T', 'idle', 0, 1, 1, 0, '{{\"config\":{config}}}');
+             INSERT INTO schedules (id, data) VALUES ('s', '{{\"spec\":{{\"target\":{{\"type\":\"new_thread\",\"config\":{config}}}}}}}'),
+               ('other', '{{\"spec\":{{\"target\":{{\"type\":\"thread\",\"thread_id\":\"t\"}}}}}}');"
+        ))
+        .expect("rows");
+        schema::migrate(&mut conn, schema::MIGRATIONS).expect("update");
+        let read = match place {
+            "kv" => "SELECT value -> '$.default_config' FROM kv WHERE key = 'settings'",
+            "projects" => "SELECT data -> '$.default_config' FROM projects",
+            "threads" => "SELECT data -> '$.config' FROM threads",
+            _ => "SELECT data -> '$.spec.target.config' FROM schedules WHERE id = 's'",
+        };
+        let read = format!(
+            "SELECT c ->> '$.model', c -> '$.options', c ->> '$.effort' FROM (SELECT ({read}) AS c)"
+        );
+        conn.query_row(&read, [], |row| {
+            assert_eq!(row.get::<_, String>(2)?, "max", "the rest stays");
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("configuration")
+    }
+
+    #[test]
+    fn a_saved_choice_keeps_its_window() {
+        let one = |model: &str| Some(model.to_owned());
+        for place in ["threads", "projects", "schedules", "kv"] {
+            for (model, options, expected, left) in [
+                ("claude-opus-4-6", "{}", "claude-opus-4-6[1m]", "{}"),
+                (
+                    "claude-opus-4-6",
+                    r#"{"context":"1m"}"#,
+                    "claude-opus-4-6[1m]",
+                    "{}",
+                ),
+                (
+                    "claude-opus-4-6",
+                    r#"{"context":"200k"}"#,
+                    "claude-opus-4-6",
+                    "{}",
+                ),
+                (
+                    "Opus-4.6",
+                    r#"{"fast":"on"}"#,
+                    "claude-opus-4-6[1m]",
+                    r#"{"fast":"on"}"#,
+                ),
+                (
+                    "claude-sonnet-4-6",
+                    r#"{"context":"1m"}"#,
+                    "claude-sonnet-4-6[1m]",
+                    "{}",
+                ),
+                (
+                    "claude-sonnet-4-6",
+                    r#"{"context":"200k"}"#,
+                    "claude-sonnet-4-6",
+                    "{}",
+                ),
+                ("claude-sonnet-4-6", "{}", "claude-sonnet-4-6", "{}"),
+                (
+                    "claude-opus-5-6",
+                    r#"{"context":"1m"}"#,
+                    "claude-opus-5-6",
+                    "{}",
+                ),
+            ] {
+                let quoted = format!("\"{model}\"");
+                let found = updated(place, "claude", &quoted, options);
+                assert_eq!(
+                    found,
+                    (one(expected), left.to_owned()),
+                    "{place} {model} {options}"
+                );
+            }
+        }
+        let opus = r#""claude-opus-4-6""#;
+        let found = |agent: &str, model: &str| updated("threads", agent, model, "{}").0;
+        assert_eq!(found("work", opus), one("claude-opus-4-6[1m]"));
+        // Not Claude Code: a built-in agent keeps its protocol whatever the settings say.
+        for agent in ["other", "codex", "gone"] {
+            assert_eq!(found(agent, opus), one("claude-opus-4-6"), "{agent}");
+        }
+        assert_eq!(found("claude", "null"), None);
+    }
+
     #[test]
     fn the_connection_is_tuned() {
         let dir = tempfile::tempdir().expect("temp dir");

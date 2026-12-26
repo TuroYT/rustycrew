@@ -1,11 +1,13 @@
 package app.rustycrew
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -25,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Finds connections that died without a word, also while the phone lies still. */
@@ -35,6 +38,9 @@ private const val CHECK_MS = 35_000L
 
 /** Longer than one try to reach a machine takes. */
 private const val CONNECT_MS = 15_000L
+
+/** Android may take a moment to say that the phone was unlocked. */
+private const val UNLOCKING_MS = 2_000L
 
 /** Stays connected to every machine while no screen is open, for the notifications. */
 class WatchService : Service(), Watcher {
@@ -52,6 +58,11 @@ class WatchService : Service(), Watcher {
         override fun onAvailable(network: Network) = check()
     }
 
+    /** Whoever picks up the phone next may not be its owner. */
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = notices.hideCommands()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -60,6 +71,7 @@ class WatchService : Service(), Watcher {
         notices.prepare()
         showInFront()
         setAlarm()
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         scope.launch {
             try {
                 watch = app.core.await().watch(this@WatchService)
@@ -83,12 +95,27 @@ class WatchService : Service(), Watcher {
         if (!app.watching.isOn) stopSelf()
         // Android does not give an intent again after a crash, so no answer is sent later.
         intent?.takeIf { it.action == DECLINE }?.let(Asked::of)?.let { asked ->
-            scope.launch { app.answers.give(asked, allow = false) }
+            scope.launch { if (isUnlocked()) app.answers.give(asked, allow = false) }
         }
         return START_STICKY
     }
 
+    /**
+     * The button asks for the unlock, but an app that may read the notifications can press it without.
+     * The notice then stays as it is.
+     */
+    private suspend fun isUnlocked(): Boolean {
+        val guard = getSystemService(KeyguardManager::class.java)
+        val until = SystemClock.elapsedRealtime() + UNLOCKING_MS
+        while (guard.isDeviceLocked) {
+            if (SystemClock.elapsedRealtime() >= until) return false
+            delay(100)
+        }
+        return true
+    }
+
     override fun onDestroy() {
+        unregisterReceiver(screenOff)
         getSystemService(AlarmManager::class.java).cancel(alarm(this))
         if (watch != null) {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)

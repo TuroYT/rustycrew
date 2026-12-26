@@ -42,6 +42,10 @@ impl Root {
         if cfg!(windows) && wanted.components().any(is_odd) {
             return false;
         }
+        // Only asking whether `\\server\share` is there tells that server who the user is.
+        if wanted.is_absolute() && !path::is_same_disk(wanted, &self.real) {
+            return false;
+        }
         let full = if wanted.is_absolute() {
             wanted.to_owned()
         } else {
@@ -108,6 +112,8 @@ mod tests {
             r"\x",
             "a. ",
             r"D:\a",
+            r"\\localhost\C$\a",
+            r"\\?\UNC\localhost\C$\a",
         ] {
             assert!(!root.contains(odd), "{odd}");
         }

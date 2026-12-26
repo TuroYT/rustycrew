@@ -49,7 +49,7 @@ pub use session::*;
 pub use settings::*;
 pub use settings_patch::SettingsPatch;
 pub use thread::*;
-pub use unseen::visible;
+pub use unseen::{in_order, visible};
 pub use usage::*;
 pub use version::{OLDEST_CLIENT, OLDEST_SERVER, PROTOCOL_VERSION, Side};
 pub use wire::*;

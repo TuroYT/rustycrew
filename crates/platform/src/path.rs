@@ -110,6 +110,25 @@ fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
     cfg!(windows) && lower(a) == lower(b)
 }
 
+/// Whether both begin on the same drive or network folder. Always true on Unix. Nothing is
+/// looked up, so another machine never hears of it.
+pub fn is_same_disk(a: &Path, b: &Path) -> bool {
+    let disk = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
+                Some(char::from(drive.to_ascii_uppercase()).to_string())
+            }
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                let [server, share] = [server, share].map(|name| name.to_string_lossy());
+                Some(format!("{server}\\{share}").to_lowercase())
+            }
+            _ => Some(prefix.as_os_str().to_string_lossy().into_owned()),
+        },
+        _ => None,
+    };
+    disk(a) == disk(b)
+}
+
 /// How to show a path of an agent: relative inside one of `roots`, which are forms of the
 /// same folder, untouched outside.
 pub fn shorten<'a>(path: &str, roots: impl IntoIterator<Item = &'a PathBuf>) -> String {
@@ -193,6 +212,23 @@ mod tests {
         assert!(!is_same(Path::new("/work/a"), Path::new("/work")));
         let other_case = is_same(Path::new("/Work"), Path::new("/work"));
         assert_eq!(other_case, cfg!(windows));
+    }
+
+    #[test]
+    fn disks_are_told_apart_without_a_look() {
+        assert!(is_same_disk(Path::new("/a"), Path::new("/b/c")));
+        #[cfg(windows)]
+        for (a, b, same) in [
+            (r"C:\a", r"c:\b", true),
+            (r"\\?\C:\a", r"C:\", true),
+            (r"C:\a", r"D:\a", false),
+            (r"\\s\x\a", r"C:\a", false),
+            (r"\\s\x\a", r"\\?\UNC\S\X\b", true),
+            (r"\\s\x\a", r"\\s\y\a", false),
+            (r"\\.\pipe\a", r"C:\a", false),
+        ] {
+            assert_eq!(is_same_disk(Path::new(a), Path::new(b)), same, "{a} {b}");
+        }
     }
 
     #[test]

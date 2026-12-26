@@ -31,6 +31,15 @@ fn browser() -> String {
 /// What RustyCrew is, and where it comes from. The one place of the product that names T3 Code.
 const ORIGIN: &str = "RustyCrew is an unofficial Rust transcription of T3 Code, which is published under the MIT licence. It is not affiliated with the authors of T3 Code.";
 
+/// Where everything is on a server of either system.
+fn data_folder(windows: bool) -> &'static str {
+    if windows {
+        r"Conversations, attachments and worktrees are kept in %RUSTYCREW_HOME%, or else in %LOCALAPPDATA%\rustycrew on the server."
+    } else {
+        "Conversations, attachments and worktrees are kept in $RUSTYCREW_HOME, or else in $XDG_DATA_HOME/rustycrew, or else in ~/.local/share/rustycrew on the server."
+    }
+}
+
 /// One line of facts: a name and its value, in the look of a settings row.
 #[component]
 fn Fact(
@@ -75,7 +84,7 @@ pub fn About() -> impl IntoView {
             <Fact label="Server user's home" value=text(|s| s.home.clone()) mono=true/>
         </Block>
         <p class="note">
-            "Conversations, attachments and worktrees are kept in $RUSTYCREW_HOME, or else in $XDG_DATA_HOME/rustycrew, or else in ~/.local/share/rustycrew on the server."
+            {move || data_folder(app.shell.is_on_windows())}
         </p>
         <div>
             <Button

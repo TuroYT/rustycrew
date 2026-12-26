@@ -108,6 +108,8 @@ pub(super) enum Tag {
     Initialize,
     Account,
     Models(u32),
+    /// The configuration of the user.
+    Usual,
     Limits,
     Thread,
     StartTurn,
@@ -162,6 +164,8 @@ struct Base {
 struct Entry {
     info: ModelInfo,
     default_effort: Option<String>,
+    /// What Codex runs when its configuration names no model.
+    is_default: bool,
 }
 
 #[derive(Debug)]
@@ -234,6 +238,8 @@ pub(super) struct Machine {
     start: Start,
     thread: Option<String>,
     base: Base,
+    /// The model that the user's configuration names, once Codex told it: `Some(None)` if none.
+    usual: Option<Option<String>>,
     applied: Applied,
     catalog: Vec<Entry>,
     models: Catalog,
@@ -245,6 +251,8 @@ pub(super) struct Machine {
     given_back: BTreeSet<u64>,
     /// The mode the conversation was asked to start with.
     asked_mode: PermissionMode,
+    /// The conversation was not opened with the usual model, as far as is known.
+    may_differ: bool,
     /// Keyed by `turn id/item id`.
     rows: BTreeMap<String, Row>,
     /// Agents that Codex started, by their conversation.
@@ -263,10 +271,12 @@ impl Machine {
             root: Root::new(cwd),
             cwd: cwd.to_string_lossy().into_owned(),
             asked_mode: config.mode,
+            may_differ: false,
             config,
             start,
             thread: None,
             base: Base::default(),
+            usual: None,
             applied: Applied::default(),
             catalog: Vec::new(),
             models: Catalog::Loading,
@@ -478,6 +488,7 @@ impl Machine {
             .config
             .model
             .clone()
+            .or_else(|| self.usual_model())
             .or_else(|| self.base.model.clone());
         if let Some(model) = &model
             && self.applied.model.as_ref() != Some(model)
@@ -498,6 +509,19 @@ impl Machine {
             self.applied.service_tier = Some(tier.clone());
         }
         over
+    }
+
+    /// What Codex runs without a choice, where the conversation itself may have another one:
+    /// it was resumed, or began with a choice that was taken back.
+    fn usual_model(&self) -> Option<String> {
+        if !self.may_differ {
+            return None;
+        }
+        let own = self.usual.as_ref()?.clone();
+        own.or_else(|| {
+            let default = self.catalog.iter().find(|entry| entry.is_default)?;
+            Some(default.info.id.clone())
+        })
     }
 
     /// The chosen effort when the model has it, otherwise what the model starts with.
@@ -653,6 +677,13 @@ impl Machine {
             Tag::Initialize => self.initialized(answer),
             Tag::Account => self.account(answer),
             Tag::Models(page) => self.model_page(page, answer),
+            Tag::Usual => {
+                if let Ok(answer) = answer {
+                    let own = answer["config"]["model"].as_str();
+                    let own = own.filter(|own| !own.is_empty());
+                    self.usual = Some(own.map(str::to_owned));
+                }
+            }
             Tag::Limits => {
                 if let Ok(result) = answer {
                     self.limits(&result["rateLimits"]);
@@ -699,6 +730,11 @@ impl Machine {
             "model/list",
             json!({ "limit": 100, "includeHidden": false }),
         );
+        self.call(
+            Tag::Usual,
+            "config/read",
+            json!({ "cwd": self.cwd, "includeLayers": false }),
+        );
         self.call(Tag::Limits, "account/rateLimits/read", Value::Null);
         let (method, params) = self.thread_request();
         self.call(Tag::Thread, method, params);
@@ -706,6 +742,7 @@ impl Machine {
 
     fn thread_request(&mut self) -> (&'static str, Value) {
         self.asked_mode = self.config.mode;
+        self.may_differ = self.config.model.is_some() || self.start.resume.is_some();
         let policy = policy(self.config.mode);
         let mut params = json!({
             "cwd": self.cwd,
@@ -940,6 +977,7 @@ fn entry(model: &Value) -> Option<Entry> {
         default_effort: effort
             .filter(|effort| !effort.is_empty())
             .map(str::to_owned),
+        is_default: model["isDefault"] == true,
     })
 }
 
@@ -1441,18 +1479,12 @@ impl Machine {
             }
             (None, _) => ("shell", ToolKind::Command, items::command_title(command)),
         };
-        // Whole, wrapper included: this is what the user agrees to run.
-        let mut input = json!({ "command": command, "cwd": params["cwd"] });
-        if params["kind"] == "writeStdin" {
-            // Not a command to run: nobody may take it for one.
-            input["kind"] = params["kind"].clone();
-        }
         let body = RequestBody::Approval {
             tool: tool.to_owned(),
             kind,
             title,
             reason: reason(params),
-            input,
+            input: asked_command(params),
             changes: Vec::new(),
             can_allow_session: can_allow_session(params),
             can_allow_project: false,
@@ -1575,6 +1607,42 @@ impl Machine {
             self.emit(AgentEvent::RequestCancelled { id: id.to_string() });
         }
     }
+}
+
+/// What a request says beside the command and does not change what runs, or is told elsewhere.
+const TOLD: [&str; 11] = [
+    "threadId",
+    "turnId",
+    "itemId",
+    "approvalId",
+    "startedAtMs",
+    "reason",
+    // Best guesses at what the command does.
+    "commandActions",
+    "availableDecisions",
+    // Rules for later, which a yes does not accept.
+    "proposedExecpolicyAmendment",
+    "proposedNetworkPolicyAmendments",
+    "networkApprovalContext",
+];
+
+/// What the user agrees to: the whole command, wrapper included, its folder, and everything that
+/// this version does not know, such as rights outside the sandbox.
+fn asked_command(params: &Value) -> Value {
+    let mut input = json!({ "command": params["command"].as_str().unwrap_or_default() });
+    for (key, value) in params.as_object().into_iter().flatten() {
+        let is_usual = match key.as_str() {
+            "command" => true,
+            "kind" => value == "command",
+            // This computer.
+            "environmentId" => value == "local",
+            key => TOLD.contains(&key),
+        };
+        if !is_usual && !value.is_null() {
+            input[key] = value.clone();
+        }
+    }
+    input
 }
 
 fn reason(params: &Value) -> Option<String> {

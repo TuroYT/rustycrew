@@ -1,6 +1,7 @@
 //! What every screen shares: projects, threads, agents, settings, terminals.
 
 use super::put;
+use crate::paths::is_windows;
 use leptos::prelude::*;
 use rustycrew_proto::*;
 use std::collections::BTreeMap;
@@ -75,6 +76,12 @@ fn by_age(terminal: &TerminalInfo) -> (Millis, String) {
 }
 
 impl Shell {
+    /// Whether the server runs on Windows, whatever this browser runs on. Tracked.
+    pub fn is_on_windows(&self) -> bool {
+        self.server
+            .with(|server| server.as_ref().is_some_and(|s| is_windows(&s.home)))
+    }
+
     /// Replaces everything. Threads we already had keep their signals.
     pub fn hello(&self, hello: Hello) {
         let (scratch, mut projects): (Vec<_>, Vec<_>) =

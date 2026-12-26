@@ -119,7 +119,7 @@ async fn keep(phone: Phone, blob: &Blob, name: &str) -> Result<(), RpcError> {
 }
 
 /// Hands bytes to the browser's downloads.
-fn offer(blob: &Blob, name: &str) -> Result<(), RpcError> {
+pub fn offer(blob: &Blob, name: &str) -> Result<(), RpcError> {
     let refused = || {
         RpcError::new(
             ErrorCode::Internal,
