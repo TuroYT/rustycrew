@@ -4,7 +4,11 @@ use crate::exec::{SLOW, finish};
 use crate::files::{lossy, path_of};
 use crate::{GitError, Repo, Result, invalid};
 use rustycrew_platform::path::canonicalize;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::sync::RwLock;
 
 /// One block of `git worktree list --porcelain`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -37,6 +41,8 @@ impl Repo {
             );
         }
         let start = self.base_commit(base).await?;
+        let lock = self.worktrees_lock().await;
+        let _alone = lock.write().await;
         let added = self
             .git()
             .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
@@ -60,6 +66,18 @@ impl Repo {
         let mut repo = Self::open(&root).await?;
         repo.gh.clone_from(&self.gh);
         Ok(repo)
+    }
+
+    /// Whoever adds or removes a worktree works alone in the repository: git reads the files of
+    /// all the others meanwhile, and fails when one of them is only half there.
+    pub(crate) async fn worktrees_lock(&self) -> Arc<RwLock<()>> {
+        // Only a linked worktree has this file. Its path is relative to the folder it is in.
+        let common = tokio::fs::read_to_string(self.git_dir.join("commondir")).await;
+        let shared = match common {
+            Ok(common) => self.git_dir.join(common.trim_end_matches(['\r', '\n'])),
+            Err(_) => self.git_dir.clone(),
+        };
+        crate::checkpoint::tree_lock(&resolve(&shared))
     }
 
     /// Resolves a branch name, local first, or any other revision.
@@ -126,6 +144,8 @@ impl Repo {
             refuse_changes(&worktree.path).await?;
         }
         self.refuse_lost_commits(&worktree).await?;
+        let lock = self.worktrees_lock().await;
+        let _alone_in_all = lock.write().await;
         #[cfg(windows)]
         refuse_open(worktree.path.clone()).await?;
         // Not from our own folder: it may be the one that goes away.
