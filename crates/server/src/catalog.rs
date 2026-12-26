@@ -191,10 +191,7 @@ impl Catalog {
     /// How to start this agent with the current settings. `None` when it is unknown,
     /// disabled or incomplete.
     pub fn launch(&self, id: &AgentId, settings: &Settings) -> Option<Launch> {
-        definitions(settings)
-            .into_iter()
-            .find(|definition| definition.id == *id)?
-            .launch()
+        launch(id, settings)
     }
 
     /// Probes every enabled agent concurrently and publishes changes as they arrive.
@@ -324,6 +321,20 @@ fn apply(agents: &mut Vec<Agent>, definitions: Vec<Definition>) {
             }
         })
         .collect();
+}
+
+pub fn is_built_in(id: &str) -> bool {
+    BUILT_IN.iter().any(|agent| agent.id == id)
+}
+
+/// Whether these settings are enough to start the agent.
+pub fn can_start(id: &AgentId, settings: &Settings) -> bool {
+    launch(id, settings).is_some()
+}
+
+fn launch(id: &AgentId, settings: &Settings) -> Option<Launch> {
+    let mut all = definitions(settings).into_iter();
+    all.find(|definition| definition.id == *id)?.launch()
 }
 
 fn definitions(settings: &Settings) -> Vec<Definition> {

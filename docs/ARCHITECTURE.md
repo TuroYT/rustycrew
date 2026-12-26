@@ -212,6 +212,19 @@ by project and `engine/import` makes threads of it.
 - A thread that works in a worktree the user made has `workspace.borrowed`: deleting the thread
   never removes that worktree.
 
+## Import from T3 Code
+
+`server/src/t3` reads what T3 Code keeps in `T3CODE_HOME`, or `~/.t3`: `settings.json`,
+`client-settings.json`, `keybindings.json` and the projects in its database, which
+`store::foreign` opens read-only without creating a file next to it. What is read is compared with
+what RustyCrew has by plain functions, one table for each kind (`agents`, `rows`, `prefs`,
+`shortcuts`, `projects`). The same pass makes the preview and the import. The client only sends the
+ids of the chosen lines: the files are read again, so that nothing can be slipped in between. Values
+marked as secret are not read, those of other environment variables are never sent or logged.
+Preferences belong to the browser, which compares and writes them itself. Only the machine itself,
+with full access, may preview or import: a page on this computer, or `rustycrew import-t3-code`.
+Conversations are left to [past sessions](#past-sessions).
+
 ## Data folder
 
 `$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`

@@ -10,6 +10,7 @@ pub mod http;
 pub mod hub;
 pub mod mcp;
 pub mod scheduler;
+pub mod t3;
 pub mod terminals;
 mod util;
 
@@ -36,3 +37,23 @@ pub struct App {
 }
 
 pub type Shared = Arc<App>;
+
+impl App {
+    /// The data folder without a server on it: calls work, and nothing runs by itself. For the
+    /// command line while the server is stopped. The caller holds the [`config::HomeLock`].
+    pub fn offline(config: Config, store: Store) -> anyhow::Result<Shared> {
+        Ok(Arc::new(Self {
+            boot_id: String::new(),
+            store,
+            hub: hub::Hub::new(),
+            catalog: catalog::Catalog::new(),
+            engine: engine::Engine::new(),
+            terminals: terminals::Terminals::new(),
+            auth: auth::Auth::new(),
+            connect: connect::Connect::default(),
+            // Of nobody: no device connects to it.
+            machine: rustycrew_peer::MachineSecret::generate()?,
+            config,
+        }))
+    }
+}

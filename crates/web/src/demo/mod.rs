@@ -2,6 +2,7 @@
 //! page with `?demo=1`.
 
 mod data;
+mod import;
 mod repo;
 mod sessions;
 mod talk;
@@ -63,8 +64,9 @@ pub fn start(app: App) {
     });
 }
 
-/// States to ask for in the address: `&fresh=1`, `&readonly=1`, and `&edited=1` for a file
-/// that somebody else changes while it is being edited.
+/// States to ask for in the address: `&fresh=1`, `&readonly=1`, `&edited=1` for a file that
+/// somebody else changes while it is being edited, `&no-t3=1` without T3 Code on the machine
+/// and `&t3-away=1` for a browser on another one.
 fn asks_for(state: &str) -> bool {
     let query = window().location().search().unwrap_or_default();
     query
@@ -459,6 +461,9 @@ impl Demo {
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),
             Call::ServerAddresses(_) => ok(["http://127.0.0.1:4577", "http://192.168.1.4:4577"]),
             Call::DeviceRevoke(_) => Err(conflict("The demo keeps its devices.")),
+            Call::ImportFind(_) => ok(import::source()),
+            Call::ImportPreview(call) => import::preview(call.folder.as_deref()),
+            Call::ImportApply(call) => ok(self.import_setup(call.lines)),
         }
     }
 

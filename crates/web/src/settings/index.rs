@@ -52,6 +52,8 @@ entries! {
         "Lets an agent list threads, hand work to another thread and schedule prompts.";
     SHELL = General, "shell", "Shell for terminals",
         "A path or a command name. Empty uses your login shell, or PowerShell on Windows.";
+    IMPORT_T3 = General, "import-t3", "Import from T3 Code",
+        "Takes over its projects, agents, settings and keyboard shortcuts. A preview shows every change first.";
 
     APP_NOTICES = General, "app-notices", "Notifications on this phone",
         "News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later.";
@@ -207,7 +209,8 @@ mod tests {
 
     #[test]
     fn no_text_names_the_upstream_product() {
-        for entry in ALL {
+        // But for the row that imports from it.
+        for entry in ALL.iter().filter(|entry| entry.id != IMPORT_T3.id) {
             for text in [entry.title, entry.hint] {
                 assert!(!text.contains("T3"), "{text}");
             }

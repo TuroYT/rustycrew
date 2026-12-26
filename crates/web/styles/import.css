@@ -1,0 +1,97 @@
+/* src/t3_import: the preview of what T3 Code was set up with. Its frame and its groups are
+   those of the past sessions. */
+
+.import-note,
+.import-about {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.import-note {
+  padding-bottom: 0.75rem;
+}
+.import-note code,
+.import-about code {
+  overflow-wrap: anywhere;
+}
+.import-result {
+  padding-bottom: 0.75rem;
+  font-weight: 600;
+}
+.import-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  margin-inline: -0.5rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--radius-md);
+}
+/* On the first line of the words. */
+.import-line > .check {
+  flex: none;
+  min-height: 1.25rem;
+}
+.import-words {
+  flex: 1;
+  display: grid;
+  gap: 0.125rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.import-line.off .import-words > span {
+  color: var(--muted-foreground);
+}
+.import-change,
+.import-why {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.import-change ins {
+  color: var(--foreground);
+  text-decoration: none;
+}
+.import-change ins,
+.import-change del {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+.import-change del {
+  text-decoration: none;
+}
+.import-state {
+  flex: none;
+  padding-top: 0.125rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.import-fold {
+  min-height: 2rem;
+  margin-inline-start: 1.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.import-about {
+  padding-top: 1.25rem;
+}
+.import-about h3 {
+  padding-bottom: 0.25rem;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.import-about ul {
+  display: grid;
+  gap: 0.25rem;
+}
+.import-folder {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+@container (max-width: 31.99rem) {
+  .import-folder {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

@@ -4543,6 +4543,7 @@ dependencies = [
  "p256",
  "qrcodegen",
  "rcgen",
+ "rusqlite",
  "rustls",
  "rustls-platform-verifier",
  "rustycrew-agents",

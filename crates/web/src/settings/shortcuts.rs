@@ -6,10 +6,8 @@
 //! always save the whole list.
 
 use crate::commands::rules::{self, spec};
-use crate::commands::when::{When, WhenError};
-use crate::keys::{Chord, ChordError};
+use rustycrew_proto::shortcuts::{Chord, ChordError, When, WhenError, overlap};
 use rustycrew_proto::{Keybinding, Settings, keys};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// A rule in force, with what reading it gave.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,59 +67,6 @@ pub fn lines(settings: &Settings) -> Vec<Line> {
             Line::of(source, own)
         })
         .collect()
-}
-
-fn collect(when: &When, names: &mut BTreeSet<String>) {
-    match when {
-        When::Always => {}
-        When::Name(name) if matches!(name.as_str(), "true" | "false") => {}
-        When::Name(name) if name == "isWeb" => {
-            names.insert("isDesktop".to_owned());
-        }
-        When::Name(name) => {
-            names.insert(name.clone());
-        }
-        When::Not(inner) => collect(inner, names),
-        When::All(parts) | When::Any(parts) => parts.iter().for_each(|part| collect(part, names)),
-    }
-}
-
-fn holds_in(when: &When, env: &BTreeMap<&str, bool>) -> bool {
-    match when {
-        When::Always => true,
-        When::Name(name) => match name.as_str() {
-            "true" => true,
-            "false" => false,
-            "isWeb" => !env.get("isDesktop").copied().unwrap_or(false),
-            name => env.get(name).copied().unwrap_or(false),
-        },
-        When::Not(inner) => !holds_in(inner, env),
-        When::All(parts) => parts.iter().all(|part| holds_in(part, env)),
-        When::Any(parts) => parts.iter().any(|part| holds_in(part, env)),
-    }
-}
-
-/// Most names that are tried in every combination.
-const MOST_NAMES: usize = 12;
-
-/// Whether some situation makes both conditions hold. Unrelated names are treated as
-/// independent, so this can say yes where no real situation exists, never the reverse.
-pub fn overlap(a: &When, b: &When) -> bool {
-    let mut names = BTreeSet::new();
-    collect(a, &mut names);
-    collect(b, &mut names);
-    if names.len() > MOST_NAMES {
-        return true;
-    }
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    (0..1u32 << names.len()).any(|mask| {
-        let env: BTreeMap<&str, bool> = names
-            .iter()
-            .enumerate()
-            .map(|(at, name)| (*name, mask >> at & 1 == 1))
-            .collect();
-        holds_in(a, &env) && holds_in(b, &env)
-    })
 }
 
 /// The commands that answer the same keys as line `at`, in a situation they share.
@@ -229,24 +174,10 @@ fn tidy(list: &mut Vec<Keybinding>) {
     }
 }
 
-/// A single printable key would fire while typing, unless the condition keeps it away from
-/// text fields.
-pub fn check_chord(chord: &Chord, when: &str) -> Result<(), String> {
-    let modified = chord.primary || chord.ctrl || chord.meta || chord.alt;
-    let printable = chord.key.chars().count() == 1 || chord.key == "space";
-    let guarded = when.contains("!editableFocus") || when.contains("usagePageOpen");
-    if printable && !modified && !guarded {
-        return Err(
-            "Add Ctrl, Alt or Cmd to this key, or typing it would trigger the command.".into(),
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::catalog::CATALOG;
+    use rustycrew_proto::shortcuts::{CATALOG, check_chord};
 
     fn rule(key: &str, command: &str, when: &str) -> Keybinding {
         Keybinding {

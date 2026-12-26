@@ -28,7 +28,8 @@ fn browser() -> String {
     window().navigator().user_agent().unwrap_or_default()
 }
 
-/// What RustyCrew is, and where it comes from. The one place of the product that names T3 Code.
+/// What RustyCrew is, and where it comes from. The one place of the product that names T3 Code, with
+/// the import from it.
 const ORIGIN: &str = "RustyCrew is an unofficial Rust transcription of T3 Code, which is published under the MIT licence. It is not affiliated with the authors of T3 Code.";
 
 /// One line of facts: a name and its value, in the look of a settings row.

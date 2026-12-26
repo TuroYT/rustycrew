@@ -58,7 +58,7 @@ fn headline(ready: usize) -> (&'static str, String) {
 
 /// One part of the page, its name on the left.
 #[component]
-fn Part(title: &'static str, children: Children) -> impl IntoView {
+pub(crate) fn Part(title: &'static str, children: Children) -> impl IntoView {
     view! {
         <section class="welcome-part">
             <h2>{title}</h2>
@@ -99,6 +99,7 @@ pub fn Welcome(on_done: Callback<()>) -> impl IntoView {
                 <h1 class="cut-xl">{move || headline(ready.get()).0}</h1>
                 <p class="welcome-about-agents">{move || headline(ready.get()).1}</p>
                 <div class="welcome-parts">
+                    <crate::t3_import::WelcomeOffer/>
                     <Part title="Agents"><Agents/></Part>
                     <Show when=move || has_agent.get()>
                         <Part title="Projects"><Projects import/></Part>

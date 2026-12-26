@@ -11,6 +11,7 @@ mod rows;
 
 pub use bring::bring_in_recent;
 pub use offer::{Offer, Offers, follow, listed};
+pub use pick::{count_of, short_path};
 
 use crate::app::{App, use_app};
 use crate::ui::{Button, Dialog, Glyph, Icon, Kind, Select, SelectOption, Size, Spinner};
