@@ -1,0 +1,234 @@
+//! The engine with the browser of this machine. Skipped where there is none, unless
+//! `RUSTYCREW_BROWSER_TESTS` asks for it.
+
+use rustycrew_browser::{
+    Event, Launch, Page, Running, find, keys,
+    launch::{self, SANDBOX_VARIABLE},
+    page::{Button, Cast, Metrics, explain},
+    tree,
+};
+use std::{net::SocketAddr, path::Path, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::mpsc,
+};
+
+const SITE: &str = "<!doctype html><meta charset=utf-8><title>Shop</title><h1>Shop</h1>\
+    <label>Name <input id=i></label><input type=password aria-label=Secret value=hunter2>\
+    <button onclick=\"document.querySelector('p').textContent=i.value\">Greet</button><p>-</p>\
+    <button onclick=\"alert('Hello')\">Alert</button>\
+    <iframe srcdoc=\"<button onclick=&quot;parent.document.title='in'&quot;>Inside</button>\"></iframe>\
+    <div style='height:3000px'></div><button onclick=\"document.title='far'\">Far</button>";
+
+/// Answers everything with one page, and counts who came.
+async fn site() -> (SocketAddr, mpsc::UnboundedReceiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (seen, visits) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut request = vec![0; 8192];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let _ = seen.send(String::from_utf8_lossy(&request[..read]).into_owned());
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close";
+                let answer = format!("{head}\r\ncontent-length: {}\r\n\r\n{SITE}", SITE.len());
+                let _ = stream.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    (address, visits)
+}
+
+type Started = (Running, mpsc::UnboundedReceiver<Event>);
+
+async fn start(profile: &Path, closed_port: u16) -> Option<Started> {
+    let forced = std::env::var_os("RUSTYCREW_BROWSER_TESTS").is_some();
+    let found = match find::find(None) {
+        Ok(found) => found,
+        Err(missing) if forced => panic!("{missing}"),
+        Err(_) => return None,
+    };
+    let launch = Launch {
+        program: found.path,
+        profile: profile.to_owned(),
+        closed_port,
+        sandbox: std::env::var(SANDBOX_VARIABLE).as_deref() != Ok("0"),
+    };
+    match launch::start(&launch).await {
+        Ok(started) => Some(started),
+        Err(error) if forced => panic!("{error}"),
+        Err(error) => {
+            eprintln!("skipped: {error}");
+            None
+        }
+    }
+}
+
+async fn wait_for(events: &mut mpsc::UnboundedReceiver<Event>, method: &str) -> Event {
+    let found = async {
+        loop {
+            let event = events.recv().await.expect("the browser ended");
+            if event.method == method {
+                return event;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), found)
+        .await
+        .unwrap_or_else(|_| panic!("no {method}"))
+}
+
+fn reference(tree: &tree::Tree, start: &str) -> i64 {
+    let line = tree.text.lines().find(|line| line.contains(start));
+    let line = line.unwrap_or_else(|| panic!("no {start} in\n{}", tree.text));
+    let (_, rest) = line.split_once("[ref=e").unwrap();
+    tree.refs[&rest.split(']').next().unwrap().parse().unwrap()]
+}
+
+#[tokio::test]
+async fn a_page_is_read_used_and_seen() {
+    let data = tempfile::tempdir().unwrap();
+    let (site, _visits) = site().await;
+    let Some((running, mut events)) = start(data.path(), 9).await else {
+        return;
+    };
+    let page = Page::open(&running.cdp, &running.user_agent).await.unwrap();
+    page.set_metrics(Metrics {
+        width: 800,
+        height: 600,
+        scale: 1.0,
+        is_mobile: false,
+    });
+    assert_eq!(page.go(&format!("http://{site}/")).await.unwrap(), None);
+    wait_for(&mut events, "Page.loadEventFired").await;
+
+    let read = tree::describe(&page.documents().await.unwrap(), 0);
+    assert!(!read.text.contains("hunter2"), "{}", read.text);
+    let none = keys::Modifiers::default();
+    let name = page
+        .find(reference(&read, "textbox \"Name\""))
+        .await
+        .unwrap();
+    page.click(name, Button::Left, 1, none).await.unwrap();
+    page.text("Éléonore 日本 👋");
+    let greet = page
+        .find(reference(&read, "button \"Greet\""))
+        .await
+        .unwrap();
+    page.click(greet, Button::Left, 1, none).await.unwrap();
+    let said = page.script("document.querySelector('p').textContent").await;
+    assert_eq!(said.unwrap(), "Éléonore 日本 👋");
+
+    for (button, title) in [("Inside", "in"), ("Far", "far")] {
+        let place = page.find(reference(&read, button)).await.unwrap();
+        page.click(place, Button::Left, 1, none).await.unwrap();
+        assert_eq!(page.script("document.title").await.unwrap(), title);
+    }
+
+    // The page waits for the answer, and so does the click.
+    let alert = page.find(reference(&read, "Alert")).await.unwrap();
+    let clicking = {
+        let page = page.clone();
+        tokio::spawn(async move { page.click(alert, Button::Left, 1, none).await })
+    };
+    let dialog = wait_for(&mut events, "Page.javascriptDialogOpening").await;
+    assert_eq!(dialog.params["message"], "Hello");
+    page.tell(
+        "Page.handleJavaScriptDialog",
+        serde_json::json!({ "accept": true }),
+    );
+    clicking.await.unwrap().unwrap();
+
+    page.start_cast(Cast {
+        quality: 60,
+        max_width: 800,
+        max_height: 600,
+    });
+    page.evaluate(
+        "document.body.style.background = 'red'",
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let frame = wait_for(&mut events, "Page.screencastFrame").await;
+    assert!(
+        frame.params["data"]
+            .as_str()
+            .is_some_and(|data| data.len() > 100)
+    );
+    page.stop_cast();
+    page.paint(false);
+    page.paint(true);
+    assert!(page.picture(None, None).await.unwrap().starts_with("iVBOR"));
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn pages_reach_neither_the_closed_port_nor_the_protocol() {
+    let data = tempfile::tempdir().unwrap();
+    let (open, _) = site().await;
+    let (closed, mut visits) = site().await;
+    let port = closed.port();
+    let Some((running, mut events)) = start(data.path(), port).await else {
+        return;
+    };
+    let page = Page::open(&running.cdp, &running.user_agent).await.unwrap();
+    for host in ["127.0.0.1", "localhost", "127.1", "[::ffff:127.0.0.1]"] {
+        let url = format!("http://{host}:{port}/");
+        let error = page.go(&url).await.unwrap().unwrap_or_default();
+        assert!(explain(&error, &url).contains("ERR_"), "{url} opened");
+    }
+    page.go(&format!("http://{open}/")).await.unwrap();
+    wait_for(&mut events, "Page.loadEventFired").await;
+    let script = format!(
+        "Promise.all([fetch('http://127.0.0.1:{port}/', {{ mode: 'no-cors' }}).then(() => 1, () => 0),\
+         new Promise(done => {{ const socket = new WebSocket('ws://localhost:{port}/ws');\
+         socket.onopen = () => done(1); socket.onerror = () => done(0) }})])"
+    );
+    let reached = page.evaluate(&script, Duration::from_secs(10)).await;
+    assert_eq!(reached.unwrap().unwrap(), serde_json::json!([0, 0]));
+    assert!(
+        visits.try_recv().is_err(),
+        "somebody came to the closed port"
+    );
+    let bridge = page
+        .script("typeof chrome === 'undefined' || !chrome.debugger")
+        .await;
+    assert_eq!(bridge.unwrap(), true);
+    running.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn it_ends_when_it_is_dropped_and_starts_again_on_the_same_profile() {
+    let data = tempfile::tempdir().unwrap();
+    for _ in 0..2 {
+        let Some((running, mut events)) = start(data.path(), 9).await else {
+            return;
+        };
+        let folder = data.path().to_string_lossy().into_owned();
+        assert!(processes_with(&folder) > 0);
+        drop(running);
+        while events.recv().await.is_some() {}
+        for _ in 0..50 {
+            if processes_with(&folder) == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(processes_with(&folder), 0, "something is left behind");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn processes_with(argument: &str) -> usize {
+    let processes = std::fs::read_dir("/proc").unwrap().flatten();
+    processes
+        .filter_map(|process| std::fs::read(process.path().join("cmdline")).ok())
+        .filter(|line| String::from_utf8_lossy(line).contains(argument))
+        .count()
+}
