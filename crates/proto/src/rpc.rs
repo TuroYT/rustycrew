@@ -149,7 +149,15 @@ rpcs! {
         delivery: Delivery,
     } -> ();
     write TurnInterrupt { thread_id: ThreadId } -> ();
-    write RequestRespond { thread_id: ThreadId, request_id: RequestId, answer: RequestAnswer } -> ();
+    write RequestRespond {
+        thread_id: ThreadId,
+        request_id: RequestId,
+        answer: RequestAnswer,
+        /// Refused later than this after the connection was opened, so that an answer that was held up
+        /// on its way cannot arrive once its sender has given up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within_ms: Option<u64>,
+    } -> ();
     write QueueEdit { thread_id: ThreadId, id: QueuedId, message: MessageInput } -> ();
     /// Puts the message right before another one, or last.
     write QueueMove { thread_id: ThreadId, id: QueuedId, before: Option<QueuedId> } -> ();

@@ -981,13 +981,33 @@ async fn a_phone_that_waits_is_told_what_needs_the_user_and_nothing_else() {
     thread.status = ThreadStatus::Running;
     tell(&thread).await;
     thread.status = ThreadStatus::NeedsApproval;
-    thread.waiting_since = Some(5);
+    let request = rustycrew_proto::Request {
+        id: "r".into(),
+        thread_id: "t".into(),
+        turn_id: "u".into(),
+        item_id: None,
+        created_at: 5,
+        body: RequestBody::Approval {
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            title: "ls".into(),
+            reason: None,
+            input: json!({ "command": "ls" }),
+            changes: Vec::new(),
+            can_allow_session: false,
+            can_allow_project: false,
+        },
+    };
+    server.app.store.request_save(&request).await.unwrap();
     tell(&thread).await;
     let notice = Notice {
         thread_id: "t".into(),
         title: thread.title.clone(),
         news: News::Approval,
         at: 5,
+        request: Some("r".into()),
+        // It may only watch.
+        command: None,
     };
     let told = WatchFrame::Told {
         notice: notice.clone(),
@@ -1004,6 +1024,7 @@ async fn a_phone_that_waits_is_told_what_needs_the_user_and_nothing_else() {
     tell(&thread).await;
     let seen = WatchFrame::Seen {
         thread_id: "t".into(),
+        request: Some("r".into()),
     };
     assert_eq!(phone.told(circuit).await, seen);
     assert_eq!(again.told(second).await, seen);
@@ -1017,6 +1038,30 @@ async fn a_phone_that_waits_is_told_what_needs_the_user_and_nothing_else() {
         phone.end(circuit).await,
         Some(Event::Refused(Refusal::NotApproved))
     );
+}
+
+#[tokio::test]
+async fn an_answer_that_was_held_up_on_its_way_is_refused() {
+    let server = TestServer::start().await;
+    let (mut phone, circuit) = Phone::paired(&server, 1, Access::Full).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    for (within_ms, is_late) in [(Some(10), true), (Some(60_000), false), (None, false)] {
+        let answer = RequestAnswer::Deny { feedback: None };
+        phone.call(
+            circuit,
+            1,
+            RequestRespond {
+                thread_id: "t".into(),
+                request_id: "r".into(),
+                answer,
+                within_ms,
+            },
+        );
+        let (_, _, outcome) = phone.reply(circuit).await;
+        let was_late =
+            matches!(&outcome, Outcome::Err(error) if error.message.contains("came too late"));
+        assert_eq!(was_late, is_late, "{within_ms:?}: {outcome:?}");
+    }
 }
 
 #[tokio::test]

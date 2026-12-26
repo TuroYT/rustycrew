@@ -1,7 +1,7 @@
 //! What is worth telling the user about a thread, for every notification: the page's, and those
 //! of the app, which gets them on the `watch` stream of `docs/CONNECT.md`.
 
-use crate::{Millis, Thread, ThreadId, ThreadStatus, TurnOutcome};
+use crate::{Millis, Request, RequestBody, RequestId, Thread, ThreadId, ThreadStatus, TurnOutcome};
 use serde::{Deserialize, Serialize};
 
 /// What an approved device says of itself in the handshake to be told what needs the user, and
@@ -89,6 +89,56 @@ pub struct Notice {
     pub news: News,
     /// When it began to wait or ended, by the clock of the machine.
     pub at: Millis,
+    /// What the agent waits for. Nothing for a turn that ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<RequestId>,
+    /// Only for a device that may answer, and only when this is all that it has to know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<AskedCommand>,
+}
+
+/// A command that is short enough to be approved without opening the thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedCommand {
+    /// Whole, as it will run.
+    pub text: String,
+    pub folder: String,
+    /// Why the agent asks, when it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Notice {
+    /// What the user has not seen yet of a thread: each of its open requests, or how it ended.
+    pub fn of(thread: &Thread, requests: &[Request]) -> Vec<Self> {
+        let notice = |news, at, request| Self {
+            thread_id: thread.id.clone(),
+            title: thread.title.clone(),
+            news,
+            at,
+            request,
+            command: None,
+        };
+        if !thread.status.needs_user() {
+            let ended = News::unseen(thread).map(|(news, at)| notice(news, at, None));
+            return ended.into_iter().collect();
+        }
+        if thread.archived_at.is_some() {
+            return Vec::new();
+        }
+        let visited = thread.last_visited_at;
+        requests
+            .iter()
+            .filter(|request| visited.is_none_or(|visited| request.created_at > visited))
+            .map(|request| {
+                let news = match request.body {
+                    RequestBody::Questions { .. } => News::Question,
+                    _ => News::Approval,
+                };
+                notice(news, request.created_at, Some(request.id.clone()))
+            })
+            .collect()
+    }
 }
 
 /// Sent by the machine as JSON on the `watch` stream.
@@ -98,10 +148,14 @@ pub enum WatchFrame {
     /// Always the first, and again when the machine lost count: everything that nobody has seen
     /// yet, what waits first. Whatever is not in it was seen.
     Now { at: Millis, notices: Vec<Notice> },
-    /// Something new. It replaces what was said of the thread before.
+    /// Something new. It replaces what was said of the same request, or of the end of the thread.
     Told { notice: Notice },
-    /// Somebody opened the thread or answered, or it is gone.
-    Seen { thread_id: ThreadId },
+    /// Somebody opened the thread or answered, or it is gone. For one notice, named as it was told.
+    Seen {
+        thread_id: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<RequestId>,
+    },
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -177,6 +231,44 @@ mod tests {
         assert_eq!(News::unseen(&ended), Some((News::Failed, 5)));
         ended.archived_at = Some(6);
         assert_eq!(News::unseen(&ended), None);
+    }
+
+    #[test]
+    fn each_request_that_nobody_has_seen_is_told() {
+        let request = |id: &str, created_at, body| Request {
+            id: id.into(),
+            thread_id: "t".into(),
+            turn_id: "u".into(),
+            item_id: None,
+            created_at,
+            body,
+        };
+        let plan = RequestBody::Plan {
+            markdown: String::new(),
+        };
+        let asked = RequestBody::Questions {
+            questions: Vec::new(),
+        };
+        let requests = [request("a", 5, plan), request("b", 7, asked)];
+        let mut waits = thread(ThreadStatus::NeedsApproval);
+        let told = |thread: &Thread| -> Vec<_> {
+            let notices = Notice::of(thread, &requests).into_iter();
+            notices
+                .map(|notice| (notice.news, notice.at, notice.request))
+                .collect()
+        };
+        let second = (News::Question, 7, Some("b".into()));
+        assert_eq!(
+            told(&waits),
+            [(News::Approval, 5, Some("a".into())), second.clone()]
+        );
+        waits.last_visited_at = Some(5);
+        assert_eq!(told(&waits), [second]);
+        waits.archived_at = Some(6);
+        assert_eq!(told(&waits), []);
+        let mut ended = thread(ThreadStatus::Failed);
+        ended.last_turn_ended_at = Some(9);
+        assert_eq!(told(&ended), [(News::Failed, 9, None)]);
     }
 
     #[test]

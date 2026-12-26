@@ -8,7 +8,8 @@ use super::{
 };
 use crate::*;
 use rustycrew_proto::{
-    Access, Project, Settings, ShellChange, Thread, ThreadStatus, Workspace, WorkspaceKind,
+    Access, Project, Request, RequestBody, Settings, ShellChange, Thread, ThreadStatus, ToolKind,
+    Workspace, WorkspaceKind,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -21,8 +22,8 @@ const SOON: Duration = Duration::from_secs(15);
 #[derive(Debug, PartialEq)]
 enum Said {
     Tell(PhoneNotice),
-    Seen(String),
-    Keep(Vec<String>),
+    Seen(NoticeId),
+    Keep(Vec<NoticeId>),
     Changed(Vec<Watched>),
 }
 
@@ -32,11 +33,11 @@ impl Watcher for Recorder {
     fn tell(&self, notice: PhoneNotice) {
         let _ = self.0.send(Said::Tell(notice));
     }
-    fn seen(&self, _: String, thread: String) {
-        let _ = self.0.send(Said::Seen(thread));
+    fn seen(&self, _: String, notice: NoticeId) {
+        let _ = self.0.send(Said::Seen(notice));
     }
-    fn keep(&self, _: String, threads: Vec<String>) {
-        let _ = self.0.send(Said::Keep(threads));
+    fn keep(&self, _: String, notices: Vec<NoticeId>) {
+        let _ = self.0.send(Said::Keep(notices));
     }
     fn changed(&self, machines: Vec<Watched>) {
         let _ = self.0.send(Said::Changed(machines));
@@ -82,12 +83,22 @@ impl Notices {
     }
 }
 
-fn threads(ids: &[&str]) -> Said {
-    Said::Keep(ids.iter().map(|&id| id.to_owned()).collect())
+fn end(thread: &str) -> NoticeId {
+    NoticeId {
+        thread: thread.into(),
+        request: None,
+    }
+}
+
+fn of(thread: &str, request: &str) -> NoticeId {
+    NoticeId {
+        thread: thread.into(),
+        request: Some(request.into()),
+    }
 }
 
 impl Desk {
-    async fn thread(&self, id: &str) -> Thread {
+    pub(super) async fn thread(&self, id: &str) -> Thread {
         let project = Project {
             id: "p".into(),
             name: "Shop".into(),
@@ -117,6 +128,30 @@ impl Desk {
         thread
     }
 
+    /// The agent wants to run a command.
+    pub(super) async fn asks(&self, thread: &mut Thread, id: &str, at: i64) {
+        let request = Request {
+            id: id.into(),
+            thread_id: thread.id.clone(),
+            turn_id: "u".into(),
+            item_id: None,
+            created_at: at,
+            body: RequestBody::Approval {
+                tool: "Bash".into(),
+                kind: ToolKind::Command,
+                title: "Remove".into(),
+                reason: Some("It is old".into()),
+                input: serde_json::json!({ "command": "rm\nété\u{202e}" }),
+                changes: Vec::new(),
+                can_allow_session: false,
+                can_allow_project: false,
+            },
+        };
+        self.app.store.request_save(&request).await.unwrap();
+        thread.status = ThreadStatus::NeedsApproval;
+        self.save(thread).await;
+    }
+
     async fn save(&self, thread: &Thread) {
         self.app.store.thread_save(thread).await.unwrap();
         let thread = thread.clone();
@@ -124,23 +159,19 @@ impl Desk {
     }
 }
 
-fn wants(thread: &mut Thread, at: i64) {
-    thread.status = ThreadStatus::NeedsApproval;
-    thread.waiting_since = Some(at);
-}
-
 fn ends(thread: &mut Thread, at: i64) {
     thread.status = ThreadStatus::Idle;
     thread.last_turn_ended_at = Some(at);
 }
 
-fn is_told(said: Said, thread: &str, kind: NoticeKind) {
+fn is_told(said: Said, thread: &str, kind: NoticeKind) -> PhoneNotice {
     let Said::Tell(notice) = said else {
         panic!("{said:?}")
     };
     assert_eq!((notice.thread.as_str(), notice.kind), (thread, kind));
     assert_eq!(notice.title, "Été");
     assert_eq!(notice.machine_name, "bureau été");
+    notice
 }
 
 #[tokio::test]
@@ -152,7 +183,8 @@ async fn what_happens_reaches_two_phones_and_is_taken_back_on_both() {
     let mut thread = desk.thread("t").await;
     let mut phones = Vec::new();
     // One of them may only watch.
-    for access in [Access::Full, Access::ReadOnly] {
+    let both = [Access::Full, Access::ReadOnly];
+    for access in both {
         let phone = Phone::new();
         phone
             .core
@@ -163,18 +195,37 @@ async fn what_happens_reaches_two_phones_and_is_taken_back_on_both() {
         let machines = notices.all(|m| m.state == WatchState::Watching).await;
         assert_eq!(machines.len(), 1);
         // What ended long before this was turned on is no news.
-        assert_eq!(notices.next().await, threads(&["old"]));
+        assert_eq!(notices.next().await, Said::Keep(vec![end("old")]));
         phones.push((phone, notices));
     }
-    wants(&mut thread, 5);
+    for request in ["a", "b"] {
+        desk.asks(&mut thread, request, 5).await;
+        for ((_, notices), access) in phones.iter_mut().zip(both) {
+            let told = is_told(notices.next().await, "t", NoticeKind::Approval);
+            assert_eq!(told.request.as_deref(), Some(request));
+            let (text, command) = match access {
+                Access::Full => (
+                    "Wants to run rm étéU+202E",
+                    Some(PhoneCommand {
+                        text: "rm\nété\u{202e}".into(),
+                        folder: "/shop".into(),
+                        reason: Some("It is old".into()),
+                    }),
+                ),
+                Access::ReadOnly => ("Wants your approval", None),
+            };
+            assert_eq!((&*told.text, told.command), (text, command));
+        }
+    }
+    desk.app.store.request_delete(&"a".into()).await.unwrap();
     desk.save(&thread).await;
     for (_, notices) in &mut phones {
-        is_told(notices.next().await, "t", NoticeKind::Approval);
+        assert_eq!(notices.next().await, Said::Seen(of("t", "a")));
     }
     thread.last_visited_at = Some(6);
     desk.save(&thread).await;
     for (_, notices) in &mut phones {
-        assert_eq!(notices.next().await, Said::Seen("t".into()));
+        assert_eq!(notices.next().await, Said::Seen(of("t", "b")));
     }
 }
 
@@ -186,7 +237,7 @@ async fn a_phone_that_was_away_hears_what_it_missed_once() {
     let link = desk.code(Access::Full).await;
     phone.core.pair(link, false).await.unwrap();
     let mut notices = Notices::of(&phone).await;
-    assert_eq!(notices.next().await, threads(&[]));
+    assert_eq!(notices.next().await, Said::Keep(Vec::new()));
     let known = async || phone.core.machines_told_until().await;
     super::machine::until("the phone notes the time", async || known().await > 0).await;
     let start = known().await;
@@ -194,10 +245,12 @@ async fn a_phone_that_was_away_hears_what_it_missed_once() {
 
     ends(&mut done, start + 10);
     desk.save(&done).await;
-    wants(&mut waits, start + 5);
-    desk.save(&waits).await;
+    desk.asks(&mut waits, "a", start + 5).await;
     let mut notices = Notices::of(&phone).await;
-    assert_eq!(notices.next().await, threads(&["waits", "done"]));
+    assert_eq!(
+        notices.next().await,
+        Said::Keep(vec![of("waits", "a"), end("done")])
+    );
     is_told(notices.next().await, "done", NoticeKind::Finished);
     is_told(notices.next().await, "waits", NoticeKind::Approval);
     super::machine::until("the end is confirmed", async || known().await == start + 10).await;
@@ -205,11 +258,14 @@ async fn a_phone_that_was_away_hears_what_it_missed_once() {
 
     // As after a restart of the phone: what waits is said again, what ended is not.
     let mut notices = Notices::of(&phone).await;
-    assert_eq!(notices.next().await, threads(&["waits", "done"]));
+    assert_eq!(
+        notices.next().await,
+        Said::Keep(vec![of("waits", "a"), end("done")])
+    );
     is_told(notices.next().await, "waits", NoticeKind::Approval);
     done.last_visited_at = Some(start + 11);
     desk.save(&done).await;
-    assert_eq!(notices.next().await, Said::Seen("done".into()));
+    assert_eq!(notices.next().await, Said::Seen(end("done")));
 }
 
 #[tokio::test]
@@ -290,15 +346,21 @@ async fn one_line_to_connect_carries_every_machine_and_ends_with_the_last() {
     assert_eq!(notices.watch.sharing().await, 2);
     for (desk, name) in desks.iter().zip(["a", "b"]) {
         let mut thread = desk.thread(name).await;
-        wants(&mut thread, 5);
-        desk.save(&thread).await;
+        desk.asks(&mut thread, "a", 5).await;
         let said = loop {
             match notices.next().await {
-                Said::Keep(_) => {}
+                // The machine closes what was asked by an agent that is gone.
+                Said::Keep(_) | Said::Seen(_) => {}
                 said => break said,
             }
         };
-        is_told(said, name, NoticeKind::Approval);
+        let told = is_told(said, name, NoticeKind::Approval);
+        assert!(told.command.is_some());
+        // The answer goes the same way. No agent runs behind this request.
+        let answer = phone
+            .core
+            .answer(told.machine, told.thread, "a".into(), true);
+        assert_eq!(answer.await, Ok(Answered::NoLonger));
     }
 
     hub.stop().await;

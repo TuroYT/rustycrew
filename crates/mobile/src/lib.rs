@@ -13,6 +13,7 @@
 mod address;
 #[cfg(target_os = "android")]
 mod android;
+mod answer;
 mod bridge;
 mod connect;
 mod core;
@@ -33,6 +34,7 @@ mod wire;
 mod tests;
 
 pub use address::{PairingLink, is_local_network, read_pairing_link};
+pub use answer::{Answered, TextPart, visible_text};
 pub use connect::{ConnectAccount, ConnectMachine, ConnectMachines};
 pub use core::{Core, Forgotten};
 pub use error::CoreError;
@@ -41,6 +43,8 @@ pub use routes::{Route, RouteKind};
 pub use session::{Session, SessionState};
 pub use shell::{Keystore, Page, ShareLimits, ShellError, Vault, share_limits};
 pub use update::{Update, newer_release};
-pub use watch::{NoticeKind, PhoneNotice, Watch, WatchState, Watched, Watcher};
+pub use watch::{
+    NoticeId, NoticeKind, PhoneCommand, PhoneNotice, Watch, WatchState, Watched, Watcher,
+};
 
 uniffi::setup_scaffolding!();
