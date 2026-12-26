@@ -130,7 +130,7 @@ async fn settling_clears_the_pin_and_is_refused_while_something_waits() {
     world.respond(&request, deny).await.unwrap();
     world.settled(&id).await;
 
-    world.send(&id, "long").await;
+    world.send(&id, "endless").await;
     let said = world.refusal(&id, settle(true)).await;
     assert_eq!(
         said,

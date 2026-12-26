@@ -33,13 +33,15 @@ function Wait-App {
         Get-NetTCPConnection -State Established -RemotePort $port |
             Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'msedgewebview2' }
     })
+    # Connected is not loaded: a program that Windows sees for the first time can be slow.
+    [void](Wait-For 'the page to run' 60 { Test-PageRan })
     # Holds the process open, or its end could not be waited for.
     [void]$app.Handle
     Start-Sleep 3
     $app
 }
 
-# Whether the web client ran: only it tells the window its colour.
+# Whether the page of the web client was loaded: only it tells the window its colour.
 function Test-PageRan {
     [bool](Get-Content (Join-Path $data 'desktop/window.json') -Raw | ConvertFrom-Json).background
 }

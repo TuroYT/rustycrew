@@ -252,6 +252,8 @@ impl Desktop {
                     self.window.set_background_color(Some(colour));
                     self.view.paint_behind(colour);
                 }
+                // A change of the look is rare. The next start begins with it, after a crash too.
+                self.remembered.write(&self.folder);
             }
             Message::Zoom { to } => {
                 let factor = self.remembered.zoom(to);
