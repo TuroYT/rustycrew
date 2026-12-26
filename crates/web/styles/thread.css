@@ -303,7 +303,7 @@
   padding: 0.75rem;
   border-radius: var(--radius-2xl);
   background: var(--message-surface);
-  color: var(--message-foreground);
+  color: var(--foreground);
   font-size: var(--text-sm);
   line-height: 1.625;
 }
