@@ -137,8 +137,12 @@ jobs:
         run: ./scripts/package-windows.ps1 -Version v0.0.0-test -Built target/release -Output dist
       - name: The installer
         if: ${{ !cancelled() }}
-        run: ./scripts/test-windows-setup.ps1 -Setup dist/rustycrew-v0.0.0-test-windows-x86_64-setup.exe -Pictures pictures
-        timeout-minutes: 8
+        run: |
+          $setup = 'dist/rustycrew-v0.0.0-test-windows-x86_64-setup.exe'
+          ./scripts/test-windows-setup.ps1 -Setup $setup -Pictures pictures
+          # The folder of a user with a space and an accent in the name.
+          ./scripts/test-windows-setup.ps1 -Setup $setup -Pictures pictures/accents -Folder "$env:LOCALAPPDATA\Programs\Élodie Dupré"
+        timeout-minutes: 12
       # The program and the client that was just built, in the Edge of the runner.
       - name: In the browser
         if: ${{ !cancelled() }}

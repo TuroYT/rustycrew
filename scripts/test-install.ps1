@@ -136,8 +136,14 @@ try {
 
     New-Release
     $env:RUSTYCREW_INSTALL_DIR = Join-Path $root 'my place'
+    New-Item $env:RUSTYCREW_INSTALL_DIR -ItemType Directory | Out-Null
+    $foreign = Join-Path $env:RUSTYCREW_INSTALL_DIR 'notes.old'
+    Set-Content $foreign 'kept'
     Test-Install 'a folder of ones own' 0 'my place'
     Assert 'it is there' (Test-Path (Join-Path $root 'my place\rustycrew.exe'))
+    Test-Install 'and again' 0 'Installed RustyCrew' @('-Force')
+    Assert 'files of others are left alone' (Test-Path $foreign)
+    Assert 'its own old one is not' (@(Get-ChildItem $env:RUSTYCREW_INSTALL_DIR -Filter '*.old').Count -eq 1)
     Copy-Item $script (Join-Path $site 'install.ps1')
     $said = & $shell -NoProfile -Command "`$env:PROCESSOR_ARCHITECTURE = 'x86'; irm $base/install.ps1 | iex" | Out-String
     Assert 'a processor without a release' ($said.Contains("unsupported processor 'x86'"))

@@ -98,6 +98,12 @@ function Install-RustyCrew([string]$Version, [bool]$Force) {
         }
     }
 
+    # Programs that an update put aside. The folder may hold files of others.
+    function Get-Replaced {
+        Get-ChildItem -LiteralPath $folder -File |
+            Where-Object { $_.Name -match '^rustycrew(-desktop)?\.exe\.[0-9a-f]+\.old$' }
+    }
+
     # Windows does not replace a program that runs, but renames it: it goes on with its file.
     function Set-Program([string]$New, [string]$Place) {
         $aside = "$Place.$([Guid]::NewGuid().ToString('N')).old"
@@ -175,7 +181,7 @@ function Install-RustyCrew([string]$Version, [bool]$Force) {
         }
         New-Item $folder -ItemType Directory -Force | Out-Null
         # Of an earlier update. One that still runs stays.
-        Get-ChildItem -LiteralPath $folder -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+        Get-Replaced | Remove-Item -Force -ErrorAction SilentlyContinue
         foreach ($name in $names) {
             Set-Program (Join-Path $work "$name-$tag-$target\$name.exe") (Join-Path $folder "$name.exe")
         }
@@ -186,8 +192,8 @@ function Install-RustyCrew([string]$Version, [bool]$Force) {
 
     Write-Host "Installed RustyCrew $tag in $program"
     # What runs is still the renamed file, under the name it was started with.
-    Get-ChildItem -LiteralPath $folder -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
-    if (Get-ChildItem -LiteralPath $folder -Filter '*.old') {
+    Get-Replaced | Remove-Item -Force -ErrorAction SilentlyContinue
+    if (Get-Replaced) {
         Write-Host 'RustyCrew is running, and goes on with the old version. Close it and start it again to use the new one.'
     }
     if (Add-ToPath $folder) {

@@ -1,11 +1,13 @@
 # Installs what scripts/package-windows.ps1 built, updates it while it runs, and removes it.
-# Run by the "Platforms" workflow; it replaces the RustyCrew of whoever runs it.
-param([Parameter(Mandatory)][string]$Setup, [int]$Port = 45772, [string]$Pictures = 'pictures')
+# Run by the "Platforms" workflow; it replaces the RustyCrew of whoever runs it. $Folder is a
+# place other than the usual one.
+param([Parameter(Mandatory)][string]$Setup, [int]$Port = 45772, [string]$Pictures = 'pictures', [string]$Folder = '')
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $Setup = (Resolve-Path $Setup).Path
-$folder = Join-Path $env:LOCALAPPDATA 'Programs\RustyCrew'
+$place = @(if ($Folder) { "/DIR=`"$Folder`"" })
+if (-not $Folder) { $Folder = Join-Path $env:LOCALAPPDATA 'Programs\RustyCrew' }
 $program = Join-Path $folder 'rustycrew.exe'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'RustyCrew.lnk'
 $log = Join-Path $env:TEMP "rustycrew setup $PID.log"
@@ -24,7 +26,8 @@ function Assert([string]$What, [bool]$Holds) {
 }
 
 function Invoke-Quietly([string]$File) {
-    $run = Start-Process $File '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/LOG=`"$log`"" -PassThru
+    $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/LOG=`"$log`"") + $place
+    $run = Start-Process $File $options -PassThru
     if (-not $run.WaitForExit(120000)) { Stop-Process $run -Force; throw "$File hangs" }
     $run.ExitCode
 }

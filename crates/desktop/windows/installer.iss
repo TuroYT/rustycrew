@@ -58,7 +58,8 @@ Source: "{#Programs}\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; What an update could not replace while it ran.
-Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\rustycrew.exe.*.old"
+Type: files; Name: "{app}\rustycrew-desktop.exe.*.old"
 
 [Icons]
 ; The name of the app is the one that the program gives itself: its notifications need it.
@@ -69,7 +70,8 @@ Name: "{autodesktop}\{#Product}"; Filename: "{app}\rustycrew-desktop.exe"; AppUs
 Filename: "{app}\rustycrew-desktop.exe"; Description: "{cm:LaunchProgram,{#Product}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\rustycrew.exe.*.old"
+Type: files; Name: "{app}\rustycrew-desktop.exe.*.old"
 
 [Code]
 const
