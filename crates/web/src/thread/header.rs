@@ -8,7 +8,6 @@ use crate::app::use_app;
 use crate::layout::{DetailsToggle, WorkspaceHeader};
 use crate::prefs::ToolCalls;
 use crate::router::Route;
-use crate::sidebar::icon::ProjectIcon;
 use crate::thread_actions;
 use crate::ui::{Choice, Glyph, Icon, MenuButton, MenuEntry, Question};
 use leptos::html;
@@ -59,13 +58,11 @@ fn Project() -> impl IntoView {
             } else {
                 format!("New thread in {name}")
             };
-            let href = app.router.href(Route::New {
-                project: Some(id.clone()),
-            });
+            let href = app.router.href(Route::New { project: Some(id) });
             view! {
                 <li class="crumb-project">
                     <a href=href data-tip=tip>
-                        <ProjectIcon id/><span class="truncate" dir="auto">{name}</span>
+                        <span class="truncate" dir="auto">{name}</span>
                     </a>
                 </li>
             }

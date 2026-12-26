@@ -7,8 +7,8 @@ use super::copy::download;
 use super::markdown::Markdown;
 use crate::ui::float::Align;
 use crate::ui::{
-    Badge, BadgeKind, Button, Dialog, Glyph, Icon, Kind, MenuButton, MenuEntry, Select,
-    SelectOption, Size, TextField, button_classes, copy,
+    Button, Dialog, Glyph, Icon, Kind, MenuButton, MenuEntry, Select, SelectOption, Size,
+    TextField, button_classes, copy,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -91,6 +91,7 @@ pub fn PlanCard(
         }
     });
     let whole = StoredValue::new(markdown);
+    let asked = move || reply.with(Option::is_some);
     let saving = RwSignal::new(false);
     let actions = move || {
         let mut actions = vec![
@@ -116,18 +117,16 @@ pub fn PlanCard(
     view! {
         <section class="plan" aria-label="Proposed plan">
             <header>
-                <Badge kind=BadgeKind::Secondary>"Plan"</Badge>
-                <strong class="truncate" dir="auto">
-                    {title.unwrap_or_else(|| "Proposed plan".to_owned())}
-                </strong>
+                <span class="plan-word" class:cut=asked>"Plan"</span>
+                <strong dir="auto">{title.unwrap_or_else(|| "Proposed plan".to_owned())}</strong>
                 <MenuButton
                     label="Plan actions" entries=actions align=Align::End
-                    class=format!("{} button-icon", button_classes(Kind::Outline, Size::Xs))
+                    class=format!("{} button-icon", button_classes(Kind::GhostMuted, Size::Sm))
                 >
                     <Glyph icon=Icon::Ellipsis/>
                 </MenuButton>
             </header>
-            <div class="plan-body" class:cut=move || !fold.open.get()>
+            <div class="plan-body" class:folded=move || !fold.open.get()>
                 <Markdown text=shown streaming=false/>
             </div>
             {long.then(|| view! {
@@ -189,24 +188,24 @@ fn Decide(reply: Reply) -> impl IntoView {
     let busy = reply.busy;
     view! {
         <footer>
-            <Select
-                label="Permissions while it works" options on_change=choose
-                value=Signal::derive(move || mode.get().label().to_owned())
-                icon=Icon::Shield quiet=true size=Size::Sm disabled=busy
-            />
             <Button
-                kind=Kind::Outline size=Size::Sm disabled=busy
+                kind=Kind::Primary busy
+                on:click=move |_| reply.send(RequestAnswer::ApprovePlan { mode: mode.get_untracked() })
+            >
+                "Start working"
+            </Button>
+            <Button
+                kind=Kind::Ghost disabled=busy
                 attr:data-tip="Write what should change in the message field"
                 on:click=move |_| { app.commands.run("composer.focus"); }
             >
                 "Ask for changes"
             </Button>
-            <Button
-                kind=Kind::Primary size=Size::Sm busy
-                on:click=move |_| reply.send(RequestAnswer::ApprovePlan { mode: mode.get_untracked() })
-            >
-                "Start working"
-            </Button>
+            <Select
+                label="Permissions while it works" options on_change=choose
+                value=Signal::derive(move || mode.get().label().to_owned())
+                icon=Icon::Shield quiet=true disabled=busy
+            />
         </footer>
     }
 }

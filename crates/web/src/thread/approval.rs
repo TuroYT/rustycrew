@@ -294,39 +294,38 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
     view! {
         <section class="approval" aria-label=label>
             <header>
-                <Glyph icon=Icon::Shield/>
-                <strong>{label}</strong>
+                <strong class="cut">{label}</strong>
                 {named.then(|| view! { <span class="muted truncate">{tool}</span> })}
             </header>
+            {reason.map(|reason| view! { <p class="approval-reason" dir="auto">{reason}</p> })}
             <div class="approval-asked">
                 <Asked text code=command/>
                 {named.then(|| view! { <Fields input/> })}
                 {(!changes.is_empty()).then(|| view! { <Proposed changes/> })}
             </div>
-            {reason.map(|reason| view! { <p class="muted" dir="auto">{reason}</p> })}
             <Show
                 when=move || chat.can_act()
                 fallback=|| view! {
-                    <p class="muted">"This device is read-only. Answer from a device with full access."</p>
+                    <p class="approval-refused">"This device is read-only. Answer from a device with full access."</p>
                 }
             >
                 <footer>
                     <Button
-                        kind=Kind::Outline size=Size::Sm disabled=busy attr:data-tip-keys="3"
-                        attr:aria-keyshortcuts="3" on:click=move |_| decline()
-                    >
-                        "Decline"
-                    </Button>
-                    <Button
-                        kind=Kind::Primary size=Size::Sm busy attr:data-tip-keys="1"
+                        kind=Kind::Primary busy class:tooth-answer=true attr:data-tip-keys="1"
                         attr:aria-keyshortcuts="1" on:click=move |_| allow(AllowScope::Once)
                     >
                         "Approve"
                     </Button>
+                    <Button
+                        kind=Kind::Ghost disabled=busy attr:data-tip-keys="3"
+                        attr:aria-keyshortcuts="3" on:click=move |_| decline()
+                    >
+                        "Decline"
+                    </Button>
                     <MenuButton
                         label="More approval options" entries=more disabled=busy
-                        class=format!("{} button-icon", button_classes(Kind::Outline, Size::Sm))
-                        side=Side::Above align=Align::End
+                        class=format!("{} button-icon", button_classes(Kind::Ghost, Size::Normal))
+                        side=Side::Above align=Align::Start
                     >
                         <Glyph icon=Icon::Ellipsis/>
                     </MenuButton>

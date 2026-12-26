@@ -414,8 +414,7 @@ fn Origin() -> impl IntoView {
 fn Empty() -> impl IntoView {
     view! {
         <div class="timeline-empty">
-            <span class="stacked-tile" aria-hidden="true"><Glyph icon=Icon::MessageSquare/></span>
-            <h2>"No messages yet"</h2>
+            <h2 class="cut-lg">"No messages yet"</h2>
             <p>"Send a message to start the conversation."</p>
         </div>
     }

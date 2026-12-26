@@ -14,7 +14,7 @@ use rustycrew_proto::{Attachment, QueuedId, QueuedMessage};
 /// Beyond this many, the last ones are behind a button.
 const SHOWN: usize = 3;
 
-/// `2 files, 1 comment`: what comes along that the bubble does not show.
+/// `2 files, 1 comment`: what comes along that its text does not show.
 fn enclosed(message: &QueuedMessage) -> Option<String> {
     let count = |n: usize, one: &str| match n {
         0 => None,
@@ -164,7 +164,7 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
     });
     view! {
         <li class="queued" class:edited=editing>
-            <div class="bubble">
+            <div class="said-words">
                 {(!pictures.is_empty()).then(|| view! { <Pictures pictures/> })}
                 {(!text.trim().is_empty()).then(|| view! { <Lite text/> })}
                 {extra.map(|extra| view! {
@@ -175,21 +175,7 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
                 when=move || editing.get()
                 fallback=move || view! {
                     <div class="queued-actions">
-                        <span class="quiet">
-                            <Timestamp at/>
-                            <Show when=move || chat.can_act() && !alone.get()>
-                                <IconButton
-                                    icon=Icon::ChevronUp label="Move earlier" kind=Kind::GhostMuted size=Size::Xs
-                                    disabled=Signal::derive(move || place(false).is_none())
-                                    on:click=move |_| go(false)
-                                />
-                                <IconButton
-                                    icon=Icon::ChevronDown label="Move later" kind=Kind::GhostMuted size=Size::Xs
-                                    disabled=Signal::derive(move || place(true).is_none())
-                                    on:click=move |_| go(true)
-                                />
-                            </Show>
-                        </span>
+                        <span class="queued-word">"Queued"</span>
                         <Show when=move || chat.can_act()>
                             <IconButton
                                 icon=Icon::ArrowUp label=send_label kind=Kind::GhostMuted size=Size::Xs
@@ -205,6 +191,21 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
                                 on:click=remove
                             />
                         </Show>
+                        <span class="quiet">
+                            <Show when=move || chat.can_act() && !alone.get()>
+                                <IconButton
+                                    icon=Icon::ChevronUp label="Move earlier" kind=Kind::GhostMuted size=Size::Xs
+                                    disabled=Signal::derive(move || place(false).is_none())
+                                    on:click=move |_| go(false)
+                                />
+                                <IconButton
+                                    icon=Icon::ChevronDown label="Move later" kind=Kind::GhostMuted size=Size::Xs
+                                    disabled=Signal::derive(move || place(true).is_none())
+                                    on:click=move |_| go(true)
+                                />
+                            </Show>
+                            <Timestamp at/>
+                        </span>
                     </div>
                 }
             >
@@ -239,7 +240,7 @@ mod tests {
             mime: mime.into(),
             size: 1,
         };
-        // Images show in the bubble.
+        // Images show with it.
         message.attachments = vec![file("image/png")];
         assert_eq!(enclosed(&message), None);
         message.attachments = vec![file("text/plain"), file("text/plain")];

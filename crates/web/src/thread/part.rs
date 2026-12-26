@@ -5,12 +5,15 @@
 use super::chat::{Block, Chat, Shown};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_proto::ItemBody;
 
 /// Letters on a line of an answer, about.
-const LINE: usize = 90;
+const LINE: usize = 100;
 /// Height of a line of text, and of a part that has only one with the space around.
-const LINE_HEIGHT: f64 = 23.0;
+const LINE_HEIGHT: f64 = 24.0;
 const SMALL: f64 = 32.0;
+/// Around what the user said, and one line of it, which is written larger.
+const SAID: f64 = 70.0;
 
 /// Height of a text that was never drawn, in pixels.
 fn text_height(text: &str) -> f64 {
@@ -19,11 +22,19 @@ fn text_height(text: &str) -> f64 {
 }
 
 fn guess(shown: &Shown) -> f64 {
-    let text = match shown {
-        Shown::Row(row) => row.text.with_untracked(|text| text_height(text)),
-        _ => 0.0,
+    let Shown::Row(row) = shown else {
+        return SMALL;
     };
-    SMALL + text
+    row.body.with_untracked(|body| match body {
+        ItemBody::User { text, .. } => said_height(text),
+        _ => SMALL + row.text.with_untracked(|text| text_height(text)),
+    })
+}
+
+/// A tall message is folded.
+fn said_height(text: &str) -> f64 {
+    let more = (text_height(text) - LINE_HEIGHT).clamp(0.0, f64::from(super::message::FOLDED));
+    SAID + more
 }
 
 /// The reader is doing something in it, or selected some of it.
@@ -103,5 +114,14 @@ mod tests {
         assert_eq!(text_height(&"a".repeat(LINE - 1)), LINE_HEIGHT);
         assert_eq!(text_height(&"a".repeat(LINE)), 2.0 * LINE_HEIGHT);
         assert_eq!(text_height("a\n\nb"), 3.0 * LINE_HEIGHT);
+    }
+
+    #[test]
+    fn a_message_is_at_most_as_tall_as_a_folded_one() {
+        assert_eq!(said_height(""), SAID);
+        assert_eq!(said_height("é"), SAID);
+        assert_eq!(said_height("a\nb"), SAID + LINE_HEIGHT);
+        let folded = SAID + f64::from(super::super::message::FOLDED);
+        assert_eq!(said_height(&"a\n".repeat(500)), folded);
     }
 }

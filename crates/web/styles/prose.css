@@ -1,13 +1,14 @@
 /* Markdown and blocks of code. See src/thread/markdown.rs and src/thread/code.rs. */
 
 .prose {
-  color: color-mix(in srgb, var(--foreground) 90%, transparent);
-  font-size: var(--text-sm);
-  line-height: 1.625;
+  color: var(--foreground);
+  font-size: var(--text-read);
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .thought .prose {
   color: inherit;
+  font-size: var(--text-sm);
 }
 .prose :is(p, ul, ol, blockquote, .table, .code-block, .html) {
   margin-block: 0.65rem;
@@ -15,18 +16,16 @@
 .prose :is(h2, h3, h4, h5, h6) {
   margin-block: 1.25rem 0.5rem;
   color: var(--foreground);
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-size: 1em;
+  font-weight: 700;
   line-height: 1.3;
 }
+/* Under what the user asked, which heads the turn. */
 .prose h2 {
-  font-size: var(--text-xl);
+  font-size: 1.15em;
 }
 .prose h3 {
-  font-size: var(--text-lg);
-}
-.prose h4 {
-  font-size: 1rem;
+  font-size: 1.07em;
 }
 .prose h6 {
   color: var(--muted-foreground);
@@ -86,8 +85,8 @@
   flex: none;
   width: 0.875rem;
   height: 0.875rem;
-  margin: 0.25rem 0 0;
-  accent-color: var(--primary);
+  margin: 0.3125rem 0 0;
+  accent-color: var(--foreground);
 }
 .prose .task > div {
   flex: 1;
@@ -112,17 +111,18 @@
 .prose :not(pre) > code {
   padding: 0.1em 0.35em;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--foreground) 10%, transparent);
-  font-size: 0.85em;
+  background: var(--part);
+  font-size: 0.87em;
 }
 .prose a,
 .file-link {
-  color: var(--info-foreground);
-  text-decoration: none;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
 }
 :is(.prose a, .file-link):is(:hover, :focus-visible) {
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
+  text-decoration-color: currentColor;
 }
 .prose a > .icon,
 .file-link > :is(.icon, .file-icon) {
@@ -142,9 +142,6 @@
 .prose sup {
   font-size: 0.75em;
   line-height: 0;
-}
-.prose .note-ref {
-  color: var(--info-foreground);
 }
 .footnote {
   display: flex;
@@ -171,7 +168,7 @@
   --tone: var(--success-foreground);
 }
 .alert-important {
-  --tone: light-dark(#8200db, #c27aff);
+  --tone: var(--pr-merged);
 }
 .alert-warning {
   --tone: var(--warning-foreground);
@@ -186,21 +183,20 @@
   gap: 0.375rem;
   margin-block: 0 0.25rem;
   color: var(--tone);
-  font-weight: 500;
+  font-weight: 600;
 }
 .prose .alert-label + p {
   margin-top: 0;
 }
 .prose details {
   margin-block: 0.5rem;
-  border-block: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 .prose summary {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding-block: 0.5rem;
-  font-weight: 500;
+  padding-block: 0.25rem;
+  font-weight: 600;
   cursor: pointer;
 }
 .prose summary::-webkit-details-marker {
@@ -232,8 +228,8 @@
 }
 .table :is(th, td) {
   max-width: 24rem;
-  padding: 0.45rem 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
   text-align: start;
   vertical-align: top;
   overflow-wrap: break-word;
@@ -242,9 +238,8 @@
   padding-inline-start: 0;
 }
 .table th {
-  padding-block: 0.55rem;
   color: var(--foreground);
-  font-weight: 600;
+  font-weight: 700;
 }
 .table tbody > tr:last-child > td {
   border-bottom: 0;
@@ -264,9 +259,8 @@
 
 .code-block {
   overflow: hidden;
-  border: 1px solid light-dark(color-mix(in srgb, var(--border) 70%, transparent), transparent);
   border-radius: var(--radius-lg);
-  background: light-dark(var(--secondary), color-mix(in srgb, var(--input) 32%, transparent));
+  background: var(--code-background);
 }
 .code-head {
   --icon: 0.875rem;
@@ -275,8 +269,8 @@
   gap: 0.5rem;
   min-width: 0;
   padding: 0.375rem 0.375rem 0 0.75rem;
-  color: color-mix(in srgb, var(--foreground) 72%, transparent);
-  font: var(--text-2xs) / 1.375 var(--font-mono);
+  color: var(--muted-foreground);
+  font: var(--text-xs) / 1.375 var(--font-mono);
 }
 .code-actions {
   flex: none;
@@ -288,9 +282,9 @@
   --icon: 0.75rem;
 }
 .code {
-  padding: 0.8rem 0.9rem;
+  padding: 0.75rem 0.875rem;
   overflow-x: auto;
-  font: var(--text-xs) / 1.375 var(--font-mono);
+  font: var(--text-code) / 1.4 var(--font-mono);
   scrollbar-width: thin;
 }
 .code.wrap {
@@ -306,6 +300,6 @@
   color: var(--diff-deletion-foreground);
 }
 .code-rendered {
-  padding: 0.5rem 0.9rem 0.8rem;
+  padding: 0.5rem 0.875rem 0.75rem;
   font-family: var(--font-sans);
 }
