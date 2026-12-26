@@ -298,6 +298,13 @@ pub struct Crew {
 }
 
 impl Crew {
+    /// Puts them in order.
+    pub fn new(mut runs: Vec<CrewRun>, mut members: Vec<CrewMember>) -> Self {
+        runs.sort_by(|a, b| run_key(a).cmp(&run_key(b)));
+        members.sort_by(|a, b| member_key(a).cmp(&member_key(b)));
+        Self { runs, members }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.runs.is_empty() && self.members.is_empty()
     }

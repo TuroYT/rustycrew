@@ -57,6 +57,8 @@ impl Actor {
         tracing::error!(thread = %self.id, "the task of this thread was lost");
         let rows = closed_rows(&self.app, &self.id).await?;
         self.save_rows(rows).await?;
+        self.crew.clear();
+        super::crew::stop_left(&self.app, &self.id).await?;
         self.requeue_unread(&unfinished).await?;
         self.thread.subagent_count = 0;
         self.thread.reason = None;

@@ -28,7 +28,10 @@ impl Actor {
             AgentEvent::PromptsRead { count } => self.steers_were_read(count).await,
             AgentEvent::Context(context) => self.context(context).await,
             AgentEvent::Limits { limits } => self.limits(limits).await,
-            AgentEvent::Crew(_) => Ok(()),
+            AgentEvent::Crew(changes) => {
+                self.crew_reported(changes);
+                Ok(())
+            }
             AgentEvent::TurnStarted => match self.open {
                 Some(_) => Ok(()),
                 None => self.begin_agent_turn().await,
@@ -108,7 +111,9 @@ impl Actor {
             request: request.clone(),
         });
         self.thread.waiting_since = Some(request.created_at);
-        self.requests.insert(native, request);
+        let item = request.item_id.clone();
+        self.requests.insert(native.clone(), request);
+        self.crew_waits(item.as_ref().map(|item| (item, native.as_str())));
         if self.thread.is_snoozed() {
             self.wake_up();
         }
@@ -121,6 +126,7 @@ impl Actor {
     pub(super) async fn close_request(&mut self, native: &str) -> Reply<()> {
         if let Some(request) = self.requests.remove(native) {
             self.follow_requests();
+            self.crew_waits(None);
             let gate = self.drop_request(request.id).await?;
             self.save_thread(&gate).await?;
         }
@@ -131,6 +137,7 @@ impl Actor {
         for (_, request) in std::mem::take(&mut self.requests) {
             self.drop_request(request.id).await?;
         }
+        self.crew_waits(None);
         Ok(())
     }
 

@@ -79,6 +79,33 @@ pub(crate) fn page(items: &mut Vec<Item>) -> bool {
     gone > 0
 }
 
+/// Most bytes of the crew of a thread, as JSON: of those with everything, and of all.
+const CREW_WHOLE: usize = 1024 * 1024;
+const CREW: usize = 3 * CREW_WHOLE / 2;
+
+/// Makes the crew of a thread small enough to be sent with it. Those who worked long ago lose
+/// their texts first, then they are left out. Their work can be asked for all the same.
+pub(crate) fn crew(crew: &mut Crew) {
+    let mut used = crew.runs.iter().map(encoded_size).sum::<usize>();
+    let mut kept = 0;
+    for member in crew.members.iter_mut().rev() {
+        let mut size = encoded_size(member);
+        if used + size > CREW_WHOLE && member.state.is_over() {
+            member.prompt = None;
+            member.result = None;
+            member.actions.clear();
+            size = encoded_size(member);
+        }
+        used += size;
+        if used > CREW {
+            break;
+        }
+        kept += 1;
+    }
+    let gone = crew.members.len() - kept;
+    crew.members.drain(..gone);
+}
+
 /// How long the JSON of a value is, without making it.
 fn encoded_size(value: &impl Serialize) -> usize {
     struct Count(usize);
@@ -172,6 +199,39 @@ mod tests {
         };
         let kept: Vec<bool> = call.changes.iter().map(|c| c.patch.is_some()).collect();
         assert_eq!(kept, [true, false, true, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_large_crew_loses_its_oldest_texts_first() {
+        let members = |count: u32| {
+            let member = |index| {
+                let id = CrewId {
+                    row: "row".into(),
+                    index: Some(index),
+                };
+                CrewMember {
+                    prompt: Some("é".repeat(CREW_PREVIEW_CHARS)),
+                    state: CrewState::Done,
+                    ..CrewMember::new(id, "Someone", 1)
+                }
+            };
+            Crew::new(Vec::new(), (0..count).map(member).collect())
+        };
+        let mut few = members(170);
+        crew(&mut few);
+        assert_eq!(few, members(170));
+
+        let mut many = members(1_500);
+        crew(&mut many);
+        assert_eq!(many.members.len(), 1_500);
+        assert!(many.members[0].prompt.is_none());
+        assert!(many.members[1_499].prompt.is_some());
+
+        let mut crowd = members(20_000);
+        crew(&mut crowd);
+        assert!(crowd.members.len() < 20_000 && encoded_size(&crowd) <= CREW + 1024);
+        assert_eq!(crowd.members.last().unwrap().id.index, Some(19_999));
+        crew(&mut Crew::default());
     }
 
     #[test]
