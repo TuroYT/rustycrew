@@ -148,7 +148,11 @@ fn Place(id: ThreadId) -> impl IntoView {
     thread.map(|thread| {
         let project = thread.project_id.clone();
         let name = untrack(|| app.shell.project(&project)).map(|project| project.name);
-        let branch = thread.workspace.branch.as_deref().map(|branch| shorten_middle(branch, BRANCH));
+        let branch = thread
+            .workspace
+            .branch
+            .as_deref()
+            .map(|branch| shorten_middle(branch, BRANCH));
         view! {
             <span class="palette-below palette-place">
                 <ProjectIcon id=project/>

@@ -291,10 +291,9 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                         when=move || is_scratch.get()
                         fallback=move || view! {
                             <h2 class="hero-headline cut-xl">
-                                "What should we build"
-                                <span class="hero-long">" in "</span><span class="hero-short">"?"</span>
+                                "What should we build in "
                                 <ProjectPicker project on_pick on_none/>
-                                <span class="hero-long">"?"</span>
+                                "?"
                             </h2>
                         }
                     >

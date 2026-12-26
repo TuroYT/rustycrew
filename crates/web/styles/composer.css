@@ -1483,9 +1483,6 @@
   background-size: 100% 2px;
   font-weight: 600;
 }
-.hero-short {
-  display: none;
-}
 /* Notices go under the card here, where there is room: the headline stands on it. */
 .hero .dock-row {
   position: absolute;
@@ -1498,7 +1495,7 @@
     flex-basis: max(9.5rem, 100% - 12rem);
   }
 }
-/* No room for one line of large text over the card. */
+/* No room for large text over the card. */
 @media (max-height: 448px) {
   .hero-heading {
     position: static;
@@ -1506,12 +1503,6 @@
   .hero-headline {
     font-size: var(--text-cut);
     line-height: 1.75rem;
-  }
-  .hero-long {
-    display: none;
-  }
-  .hero-short {
-    display: inline;
   }
   .hero-space {
     flex-basis: 0;
