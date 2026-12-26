@@ -2,13 +2,17 @@
 
 use super::Net;
 use super::content::ObjectUrl;
+use super::http;
 use super::link::{Content, Running};
 use super::shelf::Shelf;
+use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use rustycrew_proto::AttachmentId;
 
 /// Pictures scrolled away, which come back without a request.
 const KEPT_BYTES: u64 = 64 * 1024 * 1024;
+/// Before a picture is asked for again.
+const AGAIN_MS: u32 = 2_000;
 /// An address that holds no picture: the browser shows its own mark and the text instead.
 const BROKEN: &str = "data:,";
 
@@ -55,9 +59,20 @@ impl Net {
     }
 }
 
-/// A failure is not kept: the picture is asked for again the next time it is shown.
+/// A failure is not kept: the picture is asked for again the next time it is shown, and as soon
+/// as the machine is back when it was the connection that failed.
 async fn load(net: Net, id: AttachmentId, address: ArcRwSignal<Option<String>>) {
-    let fetched = net.link().fetch(&Content::Attachment(id.clone())).await;
+    let content = Content::Attachment(id.clone());
+    let fetched = loop {
+        match net.link().fetch(&content).await {
+            Err(error) if error == http::unreachable() => {
+                // The connection may be lost and nobody have noticed yet.
+                TimeoutFuture::new(AGAIN_MS).await;
+                net.once_live().await;
+            }
+            fetched => break fetched,
+        }
+    };
     let picture = fetched
         .ok()
         .and_then(|blob| Some((ObjectUrl::picture(&blob)?, blob.size() as u64)));

@@ -192,6 +192,16 @@ impl Calls {
         (Arc::new(calls), waiting_replies)
     }
 
+    /// Whether the device is still approved, for what it was let in for.
+    async fn look_again(&self) -> Result<(), End> {
+        let device = self.session.check().await?;
+        if device.access == self.device.access {
+            Ok(())
+        } else {
+            Err(End::Changed)
+        }
+    }
+
     /// Waits until the client may make one more call.
     pub async fn slot(&self) -> Result<OwnedSemaphorePermit, End> {
         let slot = self.slots.clone().acquire_owned().await;
@@ -385,7 +395,7 @@ impl<O: Outlet> Writer<'_, O> {
                 // The outlet first: a constant stream of frames must not starve its pings.
                 biased;
                 () = self.outlet.due() => self.outlet.attend().await?,
-                _ = renew.tick() => self.calls.session.check().await?,
+                _ = renew.tick() => self.calls.look_again().await?,
                 Some(reply) = replies.recv() => {
                     let released = self.calls.release(&reply);
                     let is_terminal = matches!(reply.started, Some(Source::Terminal(_)));
@@ -455,15 +465,32 @@ fn encode_within(frame: &ServerFrame, limit: usize) -> Result<String, End> {
         "a frame is too large for this connection"
     );
     match frame {
-        ServerFrame::Reply { id, .. } => encode(&ServerFrame::Reply {
+        ServerFrame::Reply { id, outcome } => encode(&ServerFrame::Reply {
             id: *id,
-            outcome: Outcome::Err(RpcError::new(
-                ErrorCode::Internal,
-                "This answer is too large to be sent over an encrypted connection.",
-            )),
+            outcome: without_picture(outcome).unwrap_or_else(|| {
+                Outcome::Err(RpcError::new(
+                    ErrorCode::Internal,
+                    "This answer is too large to be sent over an encrypted connection.",
+                ))
+            }),
         }),
         _ => Err(End::Failed),
     }
+}
+
+/// The answer to `FileRead` for a picture that is too large to show on this connection.
+fn without_picture(outcome: &Outcome) -> Option<Outcome> {
+    let Outcome::Ok(value) = outcome else {
+        return None;
+    };
+    let Ok(FileContent::Image { data, .. }) = FileContent::deserialize(value) else {
+        return None;
+    };
+    // Four letters of base64 for each three bytes.
+    let size = data.trim_end_matches('=').len() as u64 * 3 / 4;
+    serde_json::to_value(FileContent::Binary { size })
+        .ok()
+        .map(Outcome::Ok)
 }
 
 fn encode(frame: &ServerFrame) -> Result<String, End> {
@@ -535,6 +562,7 @@ fn hide_commands(project: &mut Project) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use rustycrew_proto::rpc::*;
 
     #[test]
@@ -548,6 +576,36 @@ mod tests {
         for noise in ["", "{}", "[]", "null", r#"{"id":-1}"#, "{\"id\":1"] {
             assert_eq!(parse(noise.as_bytes()), Err(None), "{noise}");
         }
+    }
+
+    #[test]
+    fn a_picture_too_large_for_the_connection_is_only_named() {
+        let answer = |bytes: usize| ServerFrame::Reply {
+            id: 7,
+            outcome: Outcome::Ok(
+                serde_json::to_value(FileContent::Image {
+                    mime: "image/png".into(),
+                    data: STANDARD.encode(vec![0; bytes]),
+                })
+                .unwrap(),
+            ),
+        };
+        for size in [998, 999, 1000] {
+            let sent = encode_within(&answer(size), 1000).unwrap();
+            let ServerFrame::Reply { id: 7, outcome } = serde_json::from_str(&sent).unwrap() else {
+                panic!("another answer")
+            };
+            let left = FileContent::Binary { size: size as u64 };
+            assert_eq!(outcome, Outcome::Ok(serde_json::to_value(left).unwrap()));
+        }
+        let small = answer(10);
+        assert_eq!(encode_within(&small, 1000), encode(&small));
+        let other = ServerFrame::Reply {
+            id: 7,
+            outcome: Outcome::Ok("x".repeat(1000).into()),
+        };
+        let sent = encode_within(&other, 1000).unwrap();
+        assert!(sent.contains("too large"));
     }
 
     #[test]

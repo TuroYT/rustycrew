@@ -227,12 +227,12 @@ impl State {
         self.online.contains_key(machine)
     }
 
-    pub fn end_all(&mut self, chosen: impl Fn(&str, &Party) -> bool) {
-        let ids = self.ends.iter();
-        let ids = ids.filter(|(_, end)| chosen(&end.account, &end.party));
-        let ids: Vec<u64> = ids.map(|(id, _)| *id).collect();
-        for id in ids {
-            self.end(id, Ending::NotAllowed);
+    /// Ends each socket for which `chosen` gives a reason.
+    pub fn end_all(&mut self, chosen: impl Fn(&str, &Party) -> Option<Ending>) {
+        let ends = self.ends.iter();
+        let ended = ends.filter_map(|(id, end)| Some((*id, chosen(&end.account, &end.party)?)));
+        for (id, why) in ended.collect::<Vec<_>>() {
+            self.end(id, why);
         }
     }
 

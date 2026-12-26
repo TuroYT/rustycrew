@@ -1,7 +1,7 @@
 //! `localStorage`, which may be missing, full or blocked. The value is then
 //! simply not remembered.
 //!
-//! The pages of a Connect server show several machines on one origin. Drafts and layouts belong
+//! The pages of a Connect server, and those of the Android app, show several machines on one origin. Drafts and layouts belong
 //! to the machine on screen, so their keys then carry its name: see [`use_scope`].
 
 use leptos::prelude::window;
@@ -76,9 +76,23 @@ pub fn keys(prefix: &str) -> Vec<String> {
 
 /// Forgets what was kept for each machine.
 pub fn forget_machines() {
-    let kept: Vec<String> = raw_keys().filter(|key| key.starts_with(MACHINE)).collect();
+    remove_raw(|key| key.starts_with(MACHINE));
+}
+
+/// Forgets what was kept for machines that are no longer here, and what belongs to none.
+pub fn keep_machines<'a>(machines: impl Iterator<Item = &'a str>) {
+    let kept: Vec<String> = machines.map(prefix_of).collect();
+    remove_raw(|key| !belongs(key, &kept));
+}
+
+fn belongs(key: &str, scopes: &[String]) -> bool {
+    SHARED.contains(&key) || scopes.iter().any(|scope| key.starts_with(scope))
+}
+
+fn remove_raw(is_gone: impl Fn(&str) -> bool) {
+    let gone: Vec<String> = raw_keys().filter(|key| is_gone(key)).collect();
     if let Some(store) = store() {
-        for key in kept {
+        for key in gone {
             let _ = store.remove_item(&key);
         }
     }
@@ -106,5 +120,17 @@ mod tests {
             assert_eq!(scoped(&desk, key), key);
         }
         assert_eq!(scoped("", "x"), "x");
+    }
+
+    #[test]
+    fn a_forgotten_machine_leaves_nothing() {
+        let kept = [prefix_of("ab"), prefix_of("cd")];
+        assert!(belongs("machine/ab/rustycrew.draft.t1", &kept));
+        assert!(belongs("machine/cd/x", &kept));
+        assert!(SHARED.iter().all(|key| belongs(key, &kept)));
+        for gone in ["machine/abc/x", "machine/ef/x", "rustycrew.draft.t1", ""] {
+            assert!(!belongs(gone, &kept), "{gone}");
+        }
+        assert!(!belongs("machine/ab/x", &[]));
     }
 }

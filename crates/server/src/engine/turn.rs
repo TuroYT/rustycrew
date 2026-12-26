@@ -507,6 +507,9 @@ impl Actor {
             return Ok(());
         }
         self.thread.status = status;
+        if status.needs_user() {
+            self.thread.waiting_since = Some(now());
+        }
         if status != ThreadStatus::Starting {
             self.thread.reason = None;
         }

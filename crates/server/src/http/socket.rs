@@ -115,7 +115,7 @@ async fn serve(web: Web, device: Device, headers: HeaderMap, local: bool, socket
     let end = match session.check().await {
         // Revoked between the check of the upgrade and its registration
         Err(end) => end,
-        Ok(()) => {
+        Ok(device) => {
             let calls = Calls::new(&web, client, device, session);
             talk(calls, frames, &mut sink, stream).await
         }

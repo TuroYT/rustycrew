@@ -1,9 +1,9 @@
-//! Reaching a machine: the race between its addresses, the proof of the phone, one call.
+//! Reaching a machine at one place: the proof of the phone, one call.
 
 use crate::{
-    address::Address,
     error::CoreError,
-    machines::Record,
+    machines::{Machines, Record},
+    routes::Place,
     shell::{self, Keystore},
     socket,
     wire::{Step, Wire},
@@ -16,10 +16,7 @@ use rustycrew_peer::{
 use rustycrew_proto::{ClientFrame, ErrorCode, Outcome, RpcError, ServerFrame, rpc::Rpc};
 use serde::Deserialize;
 use std::sync::Arc;
-use tokio::{
-    task::JoinSet,
-    time::{Instant, timeout, timeout_at},
-};
+use tokio::time::{Instant, timeout, timeout_at};
 
 /// Head of the request that ends this phone's approval. See the `http` stream in
 /// `docs/CONNECT.md`.
@@ -36,6 +33,7 @@ struct AnswerHead {
 pub(crate) struct Net {
     pub tls: Arc<ClientConfig>,
     pub keys: Arc<dyn Keystore>,
+    pub machines: Arc<Machines>,
     /// Random, one per start of the app.
     pub instance: [u8; 16],
 }
@@ -46,77 +44,63 @@ pub(crate) struct Reached {
     pub circuit: u32,
     pub challenge: Challenge,
     pub machine: MachineKey,
-    pub address: Address,
+    pub place: Place,
 }
 
 /// A circuit whose streams are open.
 pub(crate) struct Opened {
     pub wire: Wire,
     pub circuit: u32,
-    pub address: Address,
+    pub place: Place,
     /// What the machine says of itself: its name.
     pub about: Vec<u8>,
 }
 
 impl Net {
-    pub async fn reach(&self, address: &Address, goal: Goal) -> Result<Reached, CoreError> {
+    pub async fn reach(&self, place: &Place, goal: Goal) -> Result<Reached, CoreError> {
         let reaching = async {
-            let socket = socket::open(address, &self.tls).await?;
-            self.greet(Wire::new(socket, self.instance), address, goal)
+            let socket = match place {
+                Place::Direct(address) => socket::open(address, &self.tls).await?,
+                Place::Connect(relay) => socket::open_relay(relay, &self.tls).await?,
+            };
+            self.greet(Wire::new(socket, self.instance), place, goal)
                 .await
         };
-        timeout(HANDSHAKE_TIME, reaching)
+        let reached = timeout(HANDSHAKE_TIME, reaching)
             .await
-            .unwrap_or_else(|_| Err(too_long(address)))
+            .unwrap_or_else(|_| Err(too_long(place)));
+        if let Err(error) = &reached {
+            self.heed(place, error).await;
+        }
+        reached
     }
 
     /// Opens a circuit on a socket that may already have carried others.
     pub async fn greet(
         &self,
         mut wire: Wire,
-        address: &Address,
+        place: &Place,
         goal: Goal,
     ) -> Result<Reached, CoreError> {
-        let place = address.to_string();
+        let (at, name) = (place.to_string(), place.machine());
         let pairing = matches!(goal, Goal::Pair(_));
         let circuit = wire
-            .open(goal)
-            .map_err(|error| CoreError::ended(error, &place))?;
+            .open(goal, place.target())
+            .map_err(|error| CoreError::ended(error, &at))?;
         loop {
-            match next(&mut wire, circuit, &place).await? {
+            match next(&mut wire, circuit, &at).await? {
                 Event::Sign { challenge, machine } => {
                     return Ok(Reached {
                         wire,
                         circuit,
                         challenge,
                         machine,
-                        address: address.clone(),
+                        place: place.clone(),
                     });
                 }
-                event => check(&event, &place, &place, pairing)?,
+                event => check(&event, &at, &name, pairing)?,
             }
         }
-    }
-
-    /// Tries every address at once and keeps the first at which the machine proves its key.
-    pub async fn race(&self, machine: &Record) -> Result<Reached, CoreError> {
-        let mut attempts = JoinSet::new();
-        for address in machine.routes() {
-            let (net, key) = (self.clone(), machine.key);
-            attempts.spawn(async move { net.reach(&address, Goal::Connect(key)).await });
-        }
-        let mut worst = CoreError::Unreachable {
-            address: machine.name.clone(),
-            reason: "no address is known".into(),
-        };
-        while let Some(attempt) = attempts.join_next().await {
-            match attempt {
-                Ok(Ok(reached)) => return Ok(reached),
-                Ok(Err(error)) if error.weight() >= worst.weight() => worst = error,
-                Ok(Err(_)) | Err(_) => {}
-            }
-        }
-        Err(worst)
     }
 
     /// Has the phone's key sign, and waits for the machine to accept it. `name` is the
@@ -134,10 +118,10 @@ impl Net {
             mut wire,
             circuit,
             challenge,
-            address,
+            place: reached_at,
             ..
         } = reached;
-        let place = address.to_string();
+        let place = reached_at.to_string();
         // The machine counts its own 10 s, and the key store may be slow the first time.
         let deadline = Instant::now() + HANDSHAKE_TIME;
         let signing = shell::sign(self.keys.clone(), alias, challenge);
@@ -162,18 +146,13 @@ impl Net {
         };
         let about = timeout_at(deadline, accepting)
             .await
-            .unwrap_or_else(|_| Err(too_long(&address)))?;
+            .unwrap_or_else(|_| Err(too_long(&reached_at)))?;
         Ok(Opened {
             wire,
             circuit,
-            address,
+            place: reached_at,
             about,
         })
-    }
-
-    pub async fn connect(&self, machine: &Record) -> Result<Opened, CoreError> {
-        let reached = self.race(machine).await?;
-        self.enter(reached, machine).await
     }
 
     /// [`Self::prove`] for a machine that knows this phone.
@@ -192,7 +171,7 @@ pub(crate) async fn next(wire: &mut Wire, circuit: u32, place: &str) -> Result<E
                 circuit: number,
                 event,
             }) if number == circuit => return Ok(event),
-            Step::Event(_) | Step::Room => {}
+            Step::Event(_) | Step::Room | Step::Alive => {}
         }
     }
 }
@@ -215,6 +194,8 @@ pub(crate) fn check(
         Event::Refused(Refusal::CodeGone) => CoreError::CodeRefused,
         Event::Refused(_) => CoreError::NotApproved(name.to_owned()),
         Event::Closed(CloseCode::Handshake) | Event::Failed(Fault::Handshake) => does_not_fit(),
+        Event::Closed(CloseCode::Offline) => CoreError::Offline(name.to_owned()),
+        Event::Closed(CloseCode::NotFound) => CoreError::NotListed(name.to_owned()),
         Event::Closed(CloseCode::Busy) => CoreError::Busy(place.to_owned()),
         Event::Failed(Fault::Versions { ours, theirs }) => {
             CoreError::versions(*ours, *theirs, place)
@@ -228,10 +209,14 @@ fn dropped(place: &str) -> CoreError {
     CoreError::Dropped(place.to_owned())
 }
 
-fn too_long(address: &Address) -> CoreError {
-    CoreError::Unreachable {
-        address: address.to_string(),
+fn too_long(place: &Place) -> CoreError {
+    let error = CoreError::Unreachable {
+        address: place.to_string(),
         reason: "no answer within 10 seconds".into(),
+    };
+    match place {
+        Place::Direct(_) => error,
+        Place::Connect(relay) => error.of_connect(&relay.origin),
     }
 }
 
@@ -244,12 +229,12 @@ impl Opened {
     ) -> Result<Result<R::Output, RpcError>, CoreError> {
         timeout(HANDSHAKE_TIME, self.ask(call))
             .await
-            .unwrap_or_else(|_| Err(too_long(&self.address)))
+            .unwrap_or_else(|_| Err(too_long(&self.place)))
     }
 
     async fn ask<R: Rpc>(&mut self, call: R) -> Result<Result<R::Output, RpcError>, CoreError> {
         const ID: u64 = 1;
-        let place = self.address.to_string();
+        let place = self.place.to_string();
         let frame = ClientFrame {
             id: ID,
             call: call.into_call(),
@@ -281,11 +266,11 @@ impl Opened {
     pub async fn log_out(&mut self) -> Result<(), CoreError> {
         timeout(HANDSHAKE_TIME, self.ask_to_log_out())
             .await
-            .unwrap_or_else(|_| Err(too_long(&self.address)))
+            .unwrap_or_else(|_| Err(too_long(&self.place)))
     }
 
     async fn ask_to_log_out(&mut self) -> Result<(), CoreError> {
-        let place = self.address.to_string();
+        let place = self.place.to_string();
         let ended = |error| CoreError::ended(error, &place);
         let circuit = self.wire.circuit(self.circuit).map_err(ended)?;
         let stream = circuit.request(LOG_OUT).map_err(ended)?;

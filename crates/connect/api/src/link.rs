@@ -1,7 +1,7 @@
 //! How a machine is added, and how its socket ends.
 //!
 //! The machine opens a WebSocket at `/link/new` with a bearer token that it made itself, and says
-//! [`FromMachine::Ask`]. It gets a code, which a person types or opens in a browser that is signed
+//! [`FromMachine::Ask`]. It proves that the key it names is its own, then gets a code, which a person types or opens in a browser that is signed
 //! in. The machine then asks its own user, and only its answer adds it to the account. From then
 //! on the same token opens `/link/machine`.
 
@@ -19,6 +19,11 @@ pub const MAX_MACHINE_NAME: usize = 64;
 /// WebSocket close codes on `/link/*`. From Connect: this session or machine has no right to be
 /// here any more. The same credentials will not work again.
 pub const CLOSE_NOT_ALLOWED: u16 = 4401;
+/// From Connect: the account of this machine was disabled. The same token works again once it is
+/// enabled, so the machine asks from time to time.
+pub const CLOSE_DISABLED: u16 = 4403;
+/// The same, as the HTTP status of `/link/machine`. One that proxies do not give by themselves.
+pub const STATUS_DISABLED: u16 = 423;
 /// From Connect: another process connected with the identity of this machine.
 pub const CLOSE_REPLACED: u16 = 4409;
 /// From a machine: its user unlinked it, so Connect forgets it.
@@ -37,6 +42,8 @@ pub enum FromMachine {
         /// Its public key, 64 hexadecimal digits.
         key: String,
     },
+    /// The answer to [`ToMachine::Prove`], in hexadecimal digits.
+    Proof { answer: String },
     /// The user answered [`ToMachine::Asked`].
     Answer { accept: bool },
     #[serde(other, skip_serializing)]
@@ -47,6 +54,11 @@ pub enum FromMachine {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToMachine {
+    /// A question that only the private key of the machine answers, in hexadecimal digits. It is
+    /// made for the address of this server: see [`key_check_context`].
+    Prove {
+        question: String,
+    },
     Code {
         code: String,
     },
@@ -111,6 +123,29 @@ pub struct MachineList {
 /// In seconds. Under the 60 s after which many proxies give up.
 pub const LIST_PATIENCE: u64 = 25;
 
+/// What a proof of a key is bound to, so that another server which the machine asks to be added
+/// to cannot pass the question of this one on. `origin` is what [`crate::address::origin`] gives.
+pub fn key_check_context(origin: &str) -> Vec<u8> {
+    format!("link\0{origin}").into_bytes()
+}
+
+pub fn to_hex(bytes: &[u8]) -> String {
+    let digits = bytes.iter().flat_map(|byte| [byte >> 4, byte & 15]);
+    digits
+        .filter_map(|digit| char::from_digit(digit.into(), 16))
+        .collect()
+}
+
+pub fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let pairs = (0..text.len()).step_by(2);
+    pairs
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
+}
+
 /// Text of another party, for a terminal or a page: one line, without anything that moves the
 /// cursor or turns the direction of the text around.
 pub fn plain(text: &str, most_chars: usize) -> String {
@@ -132,6 +167,16 @@ mod tests {
         assert_eq!(plain("éééé", 3), "ééé");
         assert_eq!(plain("\u{7}\t", 9), "");
         assert_eq!(plain("a", 0), "");
+    }
+
+    #[test]
+    fn bytes_are_two_digits_each() {
+        assert_eq!(to_hex(&[0, 15, 255]), "000fff");
+        assert_eq!(from_hex("000fFF"), Some(vec![0, 15, 255]));
+        assert_eq!((from_hex(""), to_hex(&[])), (Some(vec![]), String::new()));
+        for wrong in ["0", "+f", "é", "0g", " 0"] {
+            assert_eq!(from_hex(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

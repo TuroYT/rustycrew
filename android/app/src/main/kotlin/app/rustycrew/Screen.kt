@@ -11,6 +11,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -21,6 +22,8 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,6 +35,7 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.core.content.edit
 import app.rustycrew.core.Core
 import app.rustycrew.core.CoreException
+import app.rustycrew.core.RouteKind
 import app.rustycrew.core.isLocalNetwork
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -70,6 +74,8 @@ abstract class Screen : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.lock.screenShown()
+        app.screens.value++
+        app.watching.start()
         app.updates.opened()
         hideFromRecents()
         showLock()
@@ -85,6 +91,7 @@ abstract class Screen : ComponentActivity() {
 
     override fun onStop() {
         app.lock.screenHidden()
+        app.screens.value--
         super.onStop()
     }
 
@@ -252,6 +259,25 @@ abstract class Screen : ComponentActivity() {
             setOnClickListener { onClick() }
         }
 
+    protected fun field(hint: Int, kind: Int) = EditText(this).apply {
+        id = View.generateViewId()
+        setHint(hint)
+        inputType = InputType.TYPE_CLASS_TEXT or kind
+        isSingleLine = true
+        textSize = 16f
+        minHeight = dp(48)
+        setTextColor(getColor(R.color.foreground))
+        setHintTextColor(getColor(R.color.muted_foreground))
+        background = outline()
+        setPadding(dp(12), 0, dp(12), 0)
+    }
+
+    protected fun LinearLayout.addField(label: Int, field: EditText) {
+        val name = text(getString(label), 14f).apply { labelFor = field.id }
+        add(name, above = 16)
+        add(field, above = 6)
+    }
+
     /** For a group that acts as a button: screen readers say so. */
     protected val asButton = object : View.AccessibilityDelegate() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
@@ -285,14 +311,21 @@ abstract class Screen : ComponentActivity() {
             resources.displayMetrics,
         ).toInt()
 
-    /** Asks and waits. Closing the dialog in any other way is a no. */
-    protected suspend fun ask(title: String, message: String, yes: Int): Boolean {
+    /** Asks and waits, with a field to fill in if one is given. Any other way out is a no. */
+    protected suspend fun ask(title: String, message: String, yes: Int, field: EditText? = null): Boolean {
         unlocked()
         val answer = CompletableDeferred<Boolean>()
+        val framed = field?.let {
+            FrameLayout(this).apply {
+                setPadding(dp(24), dp(12), dp(24), 0)
+                addView(it, MATCH_PARENT, WRAP_CONTENT)
+            }
+        }
         show(
             AlertDialog.Builder(this)
                 .setTitle(title)
                 .setMessage(message)
+                .setView(framed)
                 .setPositiveButton(yes) { _, _ -> answer.complete(true) }
                 .setNegativeButton(R.string.cancel, null)
                 .setOnDismissListener { answer.complete(false) },
@@ -346,6 +379,15 @@ abstract class Screen : ComponentActivity() {
             allow(Manifest.permission.ACCESS_LOCAL_NETWORK)
         }
     }
+
+    protected fun words(route: RouteKind): String = getString(
+        when (route) {
+            RouteKind.LOCAL_NETWORK -> R.string.route_local
+            RouteKind.TAILSCALE -> R.string.route_tailscale
+            RouteKind.DIRECT -> R.string.route_direct
+            RouteKind.CONNECT -> R.string.route_connect
+        },
+    )
 
     /** The machine to open first the next time. */
     protected fun remember(machine: String) =

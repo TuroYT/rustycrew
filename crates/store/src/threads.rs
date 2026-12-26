@@ -58,6 +58,7 @@ struct Extra {
     turn_started_at: Option<Millis>,
     last_turn_ended_at: Option<Millis>,
     last_turn_outcome: Option<TurnOutcome>,
+    waiting_since: Option<Millis>,
 }
 
 impl Extra {
@@ -78,6 +79,7 @@ impl Extra {
             turn_started_at: thread.turn_started_at,
             last_turn_ended_at: thread.last_turn_ended_at,
             last_turn_outcome: thread.last_turn_outcome,
+            waiting_since: thread.waiting_since,
         }
     }
 }
@@ -149,6 +151,7 @@ impl ThreadRow {
             turn_started_at: extra.turn_started_at,
             last_turn_ended_at: extra.last_turn_ended_at,
             last_turn_outcome: extra.last_turn_outcome,
+            waiting_since: extra.waiting_since,
             queue_paused: self.queue_paused,
             pull_request: data.pull_request,
             context: data.context,
