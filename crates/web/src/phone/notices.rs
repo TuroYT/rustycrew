@@ -89,9 +89,9 @@ pub fn NoticeRows(phone: Phone) -> impl IntoView {
                 note=move || {
                     let unlimited = now.with(|now| now.unlimited);
                     let text = if unlimited {
-                        "Android does not limit RustyCrew."
+                        "Exempt."
                     } else {
-                        "Android limits RustyCrew now: while the phone lies still, news may come many minutes late."
+                        "Not exempt. On some phones, news may come late or only when you open the app."
                     };
                     view! { <span role="status">{text}</span> }
                 }

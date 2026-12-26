@@ -55,7 +55,7 @@ class WatchService : Service(), Watcher {
 
     override fun onCreate() {
         super.onCreate()
-        app.watching.service = this
+        app.watching.started(this)
         notices.prepare()
         showInFront()
         setAlarm()
@@ -78,6 +78,8 @@ class WatchService : Service(), Watcher {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Android wants it after each start in the foreground.
         showInFront()
+        // Turned off again before it came to this.
+        if (!app.watching.isOn) stopSelf()
         return START_STICKY
     }
 
@@ -92,8 +94,9 @@ class WatchService : Service(), Watcher {
             close()
         }
         listOf(connecting, checking).filter { it.isHeld }.forEach { it.release() }
-        app.watching.machines.value = emptyList()
-        app.watching.service = null
+        app.watching.ended(this)
+        // Something may have been told since the switch was turned off.
+        if (!app.watching.isOn) notices.removeAll()
         super.onDestroy()
     }
 
@@ -128,16 +131,21 @@ class WatchService : Service(), Watcher {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RustyCrew:$name")
             .apply { setReferenceCounted(false) }
 
-    // What the core says, from its own threads
+    // What the core says, from its own threads. In order, and nothing once the service has ended.
 
-    override fun tell(notice: PhoneNotice) {
-        if (app.watching.isOnlyWaiting && notice.kind == NoticeKind.FINISHED) return
-        notices.show(notice, isQuiet = app.machineInFront == notice.machine)
+    private fun later(act: () -> Unit) {
+        scope.launch { act() }
     }
 
-    override fun seen(machine: String, thread: String) = notices.remove(machine, thread)
+    override fun tell(notice: PhoneNotice) = later {
+        if (!app.watching.isOnlyWaiting || notice.kind != NoticeKind.FINISHED) {
+            notices.show(notice, isQuiet = app.machineInFront == notice.machine)
+        }
+    }
 
-    override fun keep(machine: String, threads: List<String>) = notices.keep(machine, threads)
+    override fun seen(machine: String, thread: String) = later { notices.remove(machine, thread) }
+
+    override fun keep(machine: String, threads: List<String>) = later { notices.keep(machine, threads) }
 
     override fun changed(machines: List<Watched>) {
         if (machines.any { it.state == WatchState.Connecting }) {
@@ -145,9 +153,11 @@ class WatchService : Service(), Watcher {
         } else if (connecting.isHeld) {
             connecting.release()
         }
-        app.watching.machines.value = machines
-        notices.keepMachines(machines.map { it.machine })
-        if (app.watching.service === this) notices.showWatching(machines)
+        later {
+            app.watching.machines.value = machines
+            notices.keepMachines(machines.map { it.machine })
+            notices.showWatching(machines)
+        }
     }
 
     companion object {
