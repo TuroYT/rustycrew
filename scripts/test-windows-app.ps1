@@ -68,7 +68,6 @@ $app = $null
 try {
     $app = Open-App
     Assert 'the server answers' (Test-Path (Join-Path $data 'server.json'))
-    Start-Sleep 3
     Save-Picture 'app'
     foreach ($size in 0, 1) {
         $icon = [Native]::SendMessage($app.MainWindowHandle, 0x7F, [IntPtr]$size, [IntPtr]::Zero)
@@ -96,10 +95,10 @@ try {
 
     Assert 'it takes the request to close' $app.CloseMainWindow()
     Wait-End $app 'closing the window'
+    Assert 'the page ran' (Test-PageRan)
 
     $app = Open-App
     Assert 'the window opens where it was' ((Get-Place $app) -eq $place)
-    Start-Sleep 5
     Save-Picture 'app-again'
     # WM_QUERYENDSESSION and WM_ENDSESSION, to every window, as when the user logs off.
     foreach ($message in 0x11, 0x16) {

@@ -1,7 +1,7 @@
-# What the tests of the window and of the installer share: waiting, looking at the window
-# and taking pictures of the screen. The caller sets $Pictures.
+# What the tests of the window and of the installer share: waiting for the window and
+# taking pictures of the screen. The caller sets $Pictures and $data.
 
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 
 function Save-Picture([string]$Name) {
     $screen = [Windows.Forms.SystemInformation]::VirtualScreen
@@ -23,20 +23,23 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Look) {
     }
 }
 
-# What a screen reader finds in the window, page included.
-function Find-InWindow([IntPtr]$Window, [string]$Text) {
-    $named = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $Text
-    $top = [Windows.Automation.AutomationElement]::FromHandle($Window)
-    $top.FindFirst([Windows.Automation.TreeScope]::Descendants, $named)
-}
-
-# The program, once its window shows the first page of its own server.
+# The program, once the page in its window talks to the server that it started in $data.
 function Wait-App {
     $app = Wait-For 'the window' 60 {
         Get-Process rustycrew-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
     }
-    [void](Wait-For 'the first page' 60 { Find-InWindow $app.MainWindowHandle 'Start without an agent' })
+    [void](Wait-For 'the page to connect' 60 {
+        $port = Get-Content (Join-Path $data 'desktop/port.json')
+        Get-NetTCPConnection -State Established -RemotePort $port |
+            Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'msedgewebview2' }
+    })
     # Holds the process open, or its end could not be waited for.
     [void]$app.Handle
+    Start-Sleep 3
     $app
+}
+
+# Whether the web client ran: only it tells the window its colour.
+function Test-PageRan {
+    [bool](Get-Content (Join-Path $data 'desktop/window.json') -Raw | ConvertFrom-Json).background
 }

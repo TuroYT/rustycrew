@@ -49,10 +49,12 @@ try {
 
     Invoke-Item $menu
     $app = Wait-App
-    Start-Sleep 3
     Save-Picture 'app-installed'
     Assert 'it installs over an open window' ((Invoke-Quietly $Setup) -eq 0)
-    Assert 'which closed politely' ($app.HasExited -and -not (Test-Path (Join-Path $data 'server.json')))
+    # Windows asks it to close, but does not wait for its server.
+    Assert 'which closes' $app.WaitForExit(10000)
+    Assert 'with its server' (-not (Test-Path (Join-Path $data 'server.json')))
+    Assert 'the page ran' (Test-PageRan)
 
     & $program service install --port $Port
     Assert 'the server runs in the background' ($LASTEXITCODE -eq 0)
