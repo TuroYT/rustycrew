@@ -9,11 +9,15 @@ pub mod content;
 mod direct;
 pub mod http;
 pub mod link;
+#[cfg(feature = "demo")]
+mod nowhere;
 mod pictures;
 pub mod request;
 mod shelf;
 
 pub use direct::Direct;
+#[cfg(feature = "demo")]
+pub use nowhere::Nowhere;
 
 use crate::app::App;
 use crate::clock::{document_visible, now};
@@ -74,7 +78,7 @@ enum Transport {
     #[default]
     None,
     Open(Rc<dyn Outbox>),
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "demo"))]
     Demo(Rc<dyn Fn(rpc::Call, Waiter)>),
 }
 
@@ -232,7 +236,7 @@ impl Net {
         let outbox = match &*inner.transport.borrow() {
             Transport::Open(outbox) => outbox.clone(),
             Transport::None => return waiter(Err(not_connected())),
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "demo"))]
             Transport::Demo(answer) => return answer(call, waiter),
         };
         let id = inner.last_id.get() + 1;
@@ -294,7 +298,7 @@ impl Net {
         Ok(())
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "demo"))]
     pub fn start_demo(&self, answer: impl Fn(rpc::Call, Waiter) + 'static) {
         self.inner()
             .transport

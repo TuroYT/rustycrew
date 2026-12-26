@@ -49,6 +49,7 @@ pub fn List() -> impl IntoView {
                 on:focusout=move |event| rows.focus_out(&event)
             >
                 <div node_ref=inner>
+                    <crate::t3_import::SidebarOffer/>
                     <Offers offers/>
                     <Drafts/>
                     <Zone place=Place::Pinned dragging/>

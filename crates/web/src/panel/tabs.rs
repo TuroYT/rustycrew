@@ -22,15 +22,17 @@ enum Offer {
     Browser,
     Files,
     Diff,
+    Crew,
     PullRequest,
 }
 
 impl Offer {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Terminal,
         Self::Browser,
         Self::Files,
         Self::Diff,
+        Self::Crew,
         Self::PullRequest,
     ];
 
@@ -40,6 +42,7 @@ impl Offer {
             Self::Browser => "Browser",
             Self::Files => "Files",
             Self::Diff => "Diff",
+            Self::Crew => "Crew",
             Self::PullRequest => "Pull request",
         }
     }
@@ -49,6 +52,7 @@ impl Offer {
             Self::Browser => 'B',
             Self::Files => 'F',
             Self::Diff => 'D',
+            Self::Crew => 'C',
             Self::PullRequest => 'P',
         }
     }
@@ -58,6 +62,7 @@ impl Offer {
             Self::Browser => Icon::Globe,
             Self::Files => Icon::Files,
             Self::Diff => Icon::FileDiff,
+            Self::Crew => Icon::Bot,
             Self::PullRequest => Icon::GitPullRequestArrow,
         }
     }
@@ -94,6 +99,7 @@ impl Offer {
         match self {
             Self::Files => super::open(app, Surface::Files),
             Self::Diff => super::open(app, Surface::DIFF),
+            Self::Crew => super::open(app, Surface::Crew),
             Self::PullRequest => {
                 if let Some(request) = thread.pull_request {
                     super::open(app, Surface::PullRequest(request.number));
@@ -605,6 +611,9 @@ fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
     let id = StoredValue::new(tab.id());
     let surface = tab.surface.clone();
     let preview = tab.preview;
+    let is_crew = tab.surface == Surface::Crew;
+    // The strip stays from one thread to the next.
+    let crew_of = Memo::new(move |_| app.router.thread().filter(|_| is_crew));
     let tab = StoredValue::new(tab);
     let title = Memo::new(move |_| tab.with_value(|tab| title(app, &tab.surface)));
     let chosen = move || {
@@ -678,6 +687,7 @@ fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
                 on:click=move |event| id.with_value(|id| strip.click(id, event.shift_key()))
             >
                 {title}
+                {move || crew_of.get().map(|thread| view! { <crate::crew::AtWork thread/> })}
             </button>
         </div>
     }
@@ -713,6 +723,7 @@ pub fn PanelBody(thread_id: ThreadId) -> impl IntoView {
             }
             Some(Surface::Terminal(id)) => view! { <TerminalSurface id/> }.into_any(),
             Some(Surface::Browser(id)) => view! { <super::browser::BrowserPanel id/> }.into_any(),
+            Some(Surface::Crew) => view! { <crate::crew::CrewPanel thread_id/> }.into_any(),
             Some(Surface::PullRequest(number)) => {
                 view! { <super::git::PullRequestPanel thread_id number/> }.into_any()
             }

@@ -236,7 +236,6 @@ mod tests {
                 name: "M1".into(),
                 description: None,
                 efforts: vec![EffortInfo::new("low"), EffortInfo::new("high")],
-                context_window: None,
                 aliases: Vec::new(),
                 legacy: false,
                 options: Vec::new(),

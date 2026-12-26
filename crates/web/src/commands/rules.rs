@@ -1,8 +1,8 @@
 //! Which command a stroke runs: the defaults of the catalog, then what the user changed.
 
-use super::catalog::{CATALOG, Spec};
-use super::when::{Context, When};
 use crate::keys::{Chord, Stroke};
+use rustycrew_proto::shortcuts::{Context, When};
+pub use rustycrew_proto::shortcuts::{changes, defaults, spec};
 use rustycrew_proto::{Keybinding, Settings, keys};
 
 /// A shortcut in force. The last one that applies wins.
@@ -15,41 +15,6 @@ pub struct Rule {
     pub source: Keybinding,
     /// Whether the user added it.
     pub own: bool,
-}
-
-pub fn spec(id: &str) -> Option<&'static Spec> {
-    CATALOG.iter().find(|spec| spec.id == id)
-}
-
-fn binding(command: &str, key: &str, when: &str) -> Keybinding {
-    Keybinding {
-        key: key.to_owned(),
-        command: command.to_owned(),
-        when: (!when.is_empty()).then(|| when.to_owned()),
-    }
-}
-
-pub fn defaults() -> Vec<Keybinding> {
-    let all = CATALOG.iter().flat_map(|spec| {
-        let keys = spec.keys.iter();
-        keys.map(|(key, when)| binding(spec.id, key, when))
-    });
-    all.collect()
-}
-
-/// What the user changed, as rules. The older one-key-per-command map replaced the default,
-/// so each of its entries first removes it, and keeps where the default applied.
-pub fn changes(settings: &Settings) -> Vec<Keybinding> {
-    let mut rules = Vec::new();
-    for (command, key) in &settings.keybindings {
-        rules.push(binding(&format!("-{command}"), "", ""));
-        if !key.trim().is_empty() {
-            let when = spec(command).and_then(|spec| spec.keys.first());
-            rules.push(binding(command, key, when.map_or("", |(_, when)| when)));
-        }
-    }
-    rules.extend(settings.keybinding_rules.iter().cloned());
-    rules
 }
 
 /// Every rule in force, in order. One that cannot be read is left out: the settings show
@@ -81,7 +46,7 @@ pub fn find<'a>(
     handled: impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
     let answers = |rule: &&Rule| {
-        rule.chord.matches(stroke, context.is_mac)
+        stroke.matches(&rule.chord, context.is_mac)
             && rule.when.holds(context)
             && handled(&rule.command)
     };
@@ -114,6 +79,7 @@ pub fn shown<'a>(rules: &'a [Rule], id: &str, mac: bool, desktop: bool) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_proto::shortcuts::{CATALOG, binding};
     use std::collections::{BTreeMap, HashSet};
 
     fn press(keys: &str) -> Stroke {

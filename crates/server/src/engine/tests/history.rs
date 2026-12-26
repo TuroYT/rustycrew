@@ -158,7 +158,7 @@ async fn a_running_turn_cannot_be_forked_but_earlier_ones_can() {
     let world = World::new().await;
     let id = world.start("first").await;
     world.settled(&id).await;
-    world.send(&id, "long").await;
+    world.send(&id, "endless").await;
     let view = world.until(&id, |view| said(view).len() == 2).await;
     let running = world.fork(&id, &view.turns[1]).await;
     assert!(is_refused(running, ErrorCode::Conflict));

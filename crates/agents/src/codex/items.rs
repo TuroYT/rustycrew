@@ -45,7 +45,7 @@ pub(super) fn shape(item: &Value, root: &Root, done: bool, now: Millis) -> Shape
         "fileChange" => file_change(item, root, done),
         "mcpToolCall" => mcp(item, done),
         "dynamicToolCall" => dynamic(item, done),
-        "collabAgentToolCall" => subagent(item, done),
+        "collabAgentToolCall" => collab(item, done),
         "webSearch" => web_search(item, done),
         "imageView" => image_view(item, root, done),
         _ => return Shape::Ignore,
@@ -183,18 +183,47 @@ fn dynamic(item: &Value, done: bool) -> ToolCall {
     row
 }
 
-fn subagent(item: &Value, done: bool) -> ToolCall {
+/// Starts an agent, or deals with those that are there already.
+fn collab(item: &Value, done: bool) -> ToolCall {
     let tool = item["tool"].as_str().unwrap_or("agent");
     let prompt = item["prompt"].as_str().unwrap_or_default();
-    let title = if prompt.trim().is_empty() {
-        tool.to_owned()
-    } else {
-        one_line(prompt, TITLE_CHARS)
+    let status = status_of(item, done);
+    if tool == "spawnAgent" {
+        let mut row = agent("Agent", prompt, item["model"].as_str());
+        row.status = status;
+        return row;
+    }
+    let title = match tool {
+        "wait" => "Wait for the agents",
+        "sendInput" | "sendMessage" | "followupTask" => "Send an agent a message",
+        "resumeAgent" => "Wake an agent up",
+        "closeAgent" => "Close an agent",
+        "interruptAgent" => "Interrupt an agent",
+        "listAgents" => "List the agents",
+        other => other,
     };
-    let mut row = call(tool, ToolKind::Subagent, title, status_of(item, done));
+    let title = match prompt.trim() {
+        "" => title.to_owned(),
+        prompt => format!("{title}: {prompt}"),
+    };
+    let title = one_line(&title, TITLE_CHARS);
+    let mut row = call(tool, ToolKind::Other, title, status);
+    row.input = json!({ "prompt": prompt });
+    row
+}
+
+/// The row of an agent that works.
+pub(super) fn agent(name: &str, prompt: &str, model: Option<&str>) -> ToolCall {
+    let title = match prompt.trim() {
+        "" => name,
+        prompt => prompt,
+    };
+    let title = one_line(title, TITLE_CHARS);
+    let kind = ToolKind::Subagent;
+    let mut row = call("spawnAgent", kind, title, ToolStatus::Running);
     row.agent = Some(SubagentInfo {
         title: row.title.clone(),
-        model: item["model"].as_str().map(str::to_owned),
+        model: model.map(str::to_owned),
         ..SubagentInfo::default()
     });
     row.input = json!({ "prompt": prompt });
@@ -413,7 +442,11 @@ mod tests {
             (ToolKind::Subagent, "Review the diff")
         );
         let quiet = json!({"type": "collabAgentToolCall", "tool": "wait", "status": "failed"});
-        assert_eq!(tool(&quiet, true).title, "wait");
+        let row = tool(&quiet, true);
+        assert_eq!(
+            (row.title.as_str(), row.kind, row.agent),
+            ("Wait for the agents", ToolKind::Other, None)
+        );
         let view = json!({"type": "imageView", "path": "/work/shot.png"});
         let row = tool(&view, true);
         assert_eq!((row.title.as_str(), row.kind), ("shot.png", ToolKind::Read));

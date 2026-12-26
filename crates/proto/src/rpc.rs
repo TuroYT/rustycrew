@@ -174,6 +174,12 @@ rpcs! {
     /// Stops the agent process. The next message starts a fresh one that resumes the conversation.
     write SessionRestart { thread_id: ThreadId } -> ();
 
+    // Subagents and workflows
+    /// What one member wrote and did, from the row with this ordinal on. 0 asks for everything.
+    read CrewWorkGet { thread_id: ThreadId, id: CrewId, from: i64 } -> CrewWork;
+    /// Asks the agent to stop a run or a member with [`CrewMember::can_stop`]. The others go on.
+    write CrewStop { thread_id: ThreadId, id: CrewId } -> ();
+
     // Git
     read GitStatusGet { thread_id: ThreadId } -> GitStatus;
     read GitDiffGet {
@@ -329,6 +335,14 @@ rpcs! {
     /// Changes only what the patch names.
     write SettingsSave { changes: SettingsPatch } -> Settings;
     write AgentsRefresh {} -> Vec<AgentInfo>;
+    /// Looks for the data of T3 Code on this machine.
+    private ImportFind {} -> ImportSource;
+    /// What T3 Code was set up with, next to what is set here. Changes nothing. Without a
+    /// folder it takes the one of [`ImportFind`].
+    private ImportPreview { folder: Option<String> } -> ImportPlan;
+    /// Takes over the lines of the preview that are named, read again. Those with a
+    /// [`ImportPref`] are for the client to write.
+    write ImportApply { folder: Option<String>, lines: Vec<String> } -> ImportResult;
     /// `utc_offset_minutes` is east-positive and sets where days begin.
     read UsageGet {
         since: Millis,

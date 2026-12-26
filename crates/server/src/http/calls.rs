@@ -39,7 +39,7 @@ const MAX_CALLS: usize = 256;
 /// Changes held back for one snapshot. Beyond, the client sees a gap and subscribes again.
 const MAX_HELD: usize = 1024;
 
-const TOO_LATE: &str = "This answer came too late and was not used.";
+const TOO_LATE: &str = "It took too long to reach the machine, so the answer was not used.";
 
 /// Why the server ends a connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +161,7 @@ fn lane(call: &Call) -> Option<Lane> {
         Call::BrowserWatch(call) => Lane::View(call.id.clone()),
         Call::BrowserUnwatch(call) => Lane::View(call.id.clone()),
         Call::SettingsSave(_)
+        | Call::ImportApply(_)
         | Call::ProjectUpdate(_)
         | Call::ProjectReorder(_)
         | Call::ScheduleSave(_) => Lane::Settings,
@@ -314,7 +315,7 @@ impl Calls {
             lock(&self.held).insert(source.clone(), Vec::new());
         }
         let outcome = if self.opened.is_too_long_ago(&call) {
-            Outcome::Err(RpcError::new(ErrorCode::Conflict, TOO_LATE))
+            Outcome::Err(RpcError::new(ErrorCode::TooLate, TOO_LATE))
         } else {
             execute(&self.web, self.client, &self.device, call).await
         };

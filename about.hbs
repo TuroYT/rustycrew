@@ -1,0 +1,26 @@
+Licences of the third-party Rust crates in this program
+=======================================================
+
+RustyCrew itself is under the MIT licence (LICENSE). The crates below are compiled
+into it, each under the licence shown. Other works, such as the Inter font and the Lucide
+icons, are credited in NOTICE.
+
+Overview
+--------
+{{#each overview}}
+{{count}} x {{{name}}}
+{{/each}}
+
+{{#each licenses}}
+================================================================================
+{{{name}}}
+================================================================================
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}{{#if crate.repository}} ({{crate.repository}}){{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

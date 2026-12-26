@@ -1,0 +1,23 @@
+# Proposed labels. GitHub does not read this file: create them in the repository settings
+# (or with a label-sync tool) if you want them. The issue forms use bug, enhancement
+# and question, which GitHub creates by default.
+- { name: bug, color: d73a4a, description: Something does not work }
+- { name: enhancement, color: a2eeef, description: A new feature or a change to one }
+- { name: question, color: d876e3, description: A question about using or setting up }
+- { name: needs-info, color: fbca04, description: Waiting for details from the reporter }
+- { name: needs-repro, color: fbca04, description: Cannot be reproduced yet }
+- { name: security, color: b60205, description: Touches pairing, access or what an agent may do }
+- { name: good first issue, color: 7057ff, description: Small and clear, a fair place to start }
+- { name: help wanted, color: 008672, description: The maintainer would like a hand }
+- { name: docs, color: 0075ca, description: Documentation only }
+- { name: area:web, color: c5def5, description: The web client }
+- { name: area:server, color: c5def5, description: The server and the engine }
+- { name: area:agents, color: c5def5, description: Claude Code, Codex and ACP agents }
+- { name: area:desktop, color: c5def5, description: The desktop window }
+- { name: os:linux, color: ededed, description: Linux only }
+- { name: os:macos, color: ededed, description: macOS only }
+- { name: os:windows, color: ededed, description: Windows only }
+- { name: parity, color: bfd4f2, description: Differs from T3 Code in look or behaviour }
+- { name: dependencies, color: 0366d6, description: Updates of crates and actions }
+- { name: duplicate, color: cfd3d7, description: Already reported }
+- { name: wontfix, color: ffffff, description: Will not be done }

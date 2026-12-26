@@ -18,6 +18,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{RequestRespond, ThreadPatch, ThreadUpdate, TurnInterrupt};
 use rustycrew_proto::*;
+use serde_json::Value;
 use std::collections::HashSet;
 use std::time::Duration;
 use wasm_bindgen::JsCast;
@@ -206,16 +207,75 @@ fn title_of(kind: ToolKind) -> &'static str {
 
 /// What will run if the user approves. Never the shortened command that the rows of the
 /// conversation show: the folder and the variables it leaves out change what a command does.
-fn asked(kind: ToolKind, input: &serde_json::Value, title: String) -> String {
+fn asked(kind: ToolKind, input: &Value, title: String) -> String {
     match input.get("command").and_then(|command| command.as_str()) {
         Some(typed) if kind == ToolKind::Command => typed.to_owned(),
         _ => title,
     }
 }
 
+/// What is asked beside the text above, with nothing hidden in it: the folder of a command, rights
+/// outside the sandbox, and whatever this version does not know.
+fn others(kind: ToolKind, input: Value, reason: Option<&str>) -> Value {
+    let Value::Object(fields) = input else {
+        return input;
+    };
+    let is_told = |key: &str, value: &Value| {
+        let text = value.as_str();
+        let is_above = match key {
+            "command" => text.is_some(),
+            "description" => text.is_some() && text.map(str::trim) == reason,
+            _ => false,
+        };
+        value.is_null() || (kind == ToolKind::Command && is_above)
+    };
+    let shown = |text: &str| -> String {
+        let parts = visible(text).into_iter();
+        parts
+            .map(|(text, unseen)| if unseen { text } else { in_order(&text) })
+            .collect()
+    };
+    fields
+        .into_iter()
+        .filter(|(key, value)| !is_told(key, value))
+        .map(|(key, value)| {
+            let text = match &value {
+                Value::String(text) => shown(text),
+                other => shown(&other.to_string()),
+            };
+            (shown(&key), Value::String(text))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// `run`, `change a file`: what somebody asks to do, before the thing itself.
+fn deed_of(kind: ToolKind, tool: &str) -> String {
+    match kind {
+        ToolKind::Command => "run".to_owned(),
+        ToolKind::Edit => "change a file".to_owned(),
+        ToolKind::Read | ToolKind::Search => "read".to_owned(),
+        ToolKind::Web => "look up".to_owned(),
+        ToolKind::Mcp | ToolKind::Subagent | ToolKind::Other => format!("use {tool}"),
+    }
+}
+
+/// The approval that `who` waits for, away from the conversation. Digits answer the card there,
+/// and not this one.
+#[component]
+pub fn Asking(request: Request, who: String) -> impl IntoView {
+    view! { <Approval id=request.id body=request.body who/> }
+}
+
 /// What the agent asks to do, then the answers.
 #[component]
-fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
+fn Approval(
+    id: RequestId,
+    body: RequestBody,
+    /// Who asks, where it is not the agent of the conversation around.
+    #[prop(optional)]
+    who: Option<String>,
+) -> impl IntoView {
     let RequestBody::Approval {
         tool,
         kind,
@@ -241,16 +301,21 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
             Some(kind == ToolKind::Edit && can_accept_edits(&thread.config, agent.as_ref()))
         }) == Some(true)
     });
-    on_digits(chat, first, move |digit| match digit {
-        1 => allow(AllowScope::Once),
-        2 if can_allow_session => allow(AllowScope::Session),
-        2 if accepts_edits.get_untracked() => reply.accept_edits(),
-        3 => decline(),
-        _ => {}
-    });
+    let takes_digits = who.is_none();
+    if takes_digits {
+        on_digits(chat, first, move |digit| match digit {
+            1 => allow(AllowScope::Once),
+            2 if can_allow_session => allow(AllowScope::Session),
+            2 if accepts_edits.get_untracked() => reply.accept_edits(),
+            3 => decline(),
+            _ => {}
+        });
+    }
+    let digit = move |digit: &'static str| takes_digits.then_some(digit);
     let command = kind == ToolKind::Command;
     let text = asked(kind, &input, title);
     let named = matches!(kind, ToolKind::Mcp | ToolKind::Other | ToolKind::Subagent);
+    let fields = (named || command).then(|| others(kind, input, reason.as_deref()));
     let more = move || {
         let mut entries = Vec::new();
         if can_allow_session {
@@ -258,7 +323,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
                 MenuEntry::item("Always allow this session", move || {
                     allow(AllowScope::Session);
                 })
-                .shortcut(Some("2".to_owned()))
+                .shortcut(digit("2").map(str::to_owned))
                 .into(),
             );
         }
@@ -270,7 +335,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
                         PermissionMode::AcceptEdits.label(),
                         PermissionMode::AcceptEdits.hint(),
                     ))
-                    .shortcut((!can_allow_session).then(|| "2".to_owned()))
+                    .shortcut(digit("2").filter(|_| !can_allow_session).map(str::to_owned))
                     .into(),
             );
         }
@@ -292,16 +357,28 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
     };
     let busy = reply.busy;
     let label = title_of(kind);
-    view! {
-        <section class="approval" aria-label=label>
+    let head = match who {
+        Some(who) => view! {
+            <p class="crew-asks">
+                <strong dir="auto">{who}</strong>{format!(" asks to {}", deed_of(kind, &tool))}
+            </p>
+        }
+        .into_any(),
+        None => view! {
             <header>
                 <h2 class="cut">{label}</h2>
                 {named.then(|| view! { <span class="muted truncate">{tool}</span> })}
             </header>
+        }
+        .into_any(),
+    };
+    view! {
+        <section class="approval" aria-label=label>
+            {head}
             {reason.map(|reason| view! { <p class="approval-reason" dir="auto">{reason}</p> })}
             <div class="approval-asked">
                 <Asked text code=command/>
-                {named.then(|| view! { <Fields input/> })}
+                {fields.map(|input| view! { <Fields input/> })}
                 {(!changes.is_empty()).then(|| view! { <Proposed changes/> })}
             </div>
             <Show
@@ -312,14 +389,14 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
             >
                 <footer>
                     <Button
-                        kind=Kind::Primary busy class:tooth-answer=true attr:data-tip-keys="1"
-                        attr:aria-keyshortcuts="1" on:click=move |_| allow(AllowScope::Once)
+                        kind=Kind::Primary busy class:tooth-answer=takes_digits attr:data-tip-keys=digit("1")
+                        attr:aria-keyshortcuts=digit("1") on:click=move |_| allow(AllowScope::Once)
                     >
                         "Approve"
                     </Button>
                     <Button
-                        kind=Kind::Ghost disabled=busy attr:data-tip-keys="3"
-                        attr:aria-keyshortcuts="3" on:click=move |_| decline()
+                        kind=Kind::Ghost disabled=busy attr:data-tip-keys=digit("3")
+                        attr:aria-keyshortcuts=digit("3") on:click=move |_| decline()
                     >
                         "Decline"
                     </Button>
@@ -456,14 +533,14 @@ fn Part(
             if unseen {
                 view! { <mark>{text}</mark> }.into_any()
             } else {
-                text.into_any()
+                in_order(&text).into_any()
             }
         })
         .collect_view();
     view! {
         <div
             class="approval-text" class:mono=code tabindex="0" role="group"
-            aria-label="What is asked" node_ref=node
+            aria-label="What is asked" dir="ltr" node_ref=node
         >
             {parts}
         </div>
@@ -512,6 +589,36 @@ mod tests {
         assert_eq!(asked(ToolKind::Command, &json!({}), title()), title());
         let input = json!({ "command": "ls" });
         assert_eq!(asked(ToolKind::Mcp, &input, title()), title());
+    }
+
+    #[test]
+    fn a_member_asks_in_a_sentence() {
+        assert_eq!(deed_of(ToolKind::Command, "Bash"), "run");
+        assert_eq!(deed_of(ToolKind::Mcp, "browser"), "use browser");
+    }
+
+    #[test]
+    fn what_changes_a_command_is_shown_beside_it() {
+        let input = json!({
+            "command": "ls", "description": " List ", "cwd": "/shop/\u{202e}db", "timeout": null,
+            "additionalPermissions": { "network": true },
+        });
+        let shown = others(ToolKind::Command, input.clone(), Some("List"));
+        let expected = json!({
+            "cwd": "/shop/U+202Edb", "additionalPermissions": "{\"network\":true}",
+        });
+        assert_eq!(shown, expected);
+        let shown = others(ToolKind::Command, input.clone(), None);
+        assert_eq!(shown["description"], " List ");
+        assert_eq!(others(ToolKind::Mcp, input, Some("List"))["command"], "ls");
+        let odd = json!({ "command": ["rm", "x"] });
+        assert_eq!(
+            others(ToolKind::Command, odd, None)["command"],
+            r#"["rm","x"]"#
+        );
+        assert_eq!(others(ToolKind::Command, Value::Null, None), Value::Null);
+        let only = json!({ "command": "ls" });
+        assert_eq!(others(ToolKind::Command, only, None), json!({}));
     }
 
     #[test]

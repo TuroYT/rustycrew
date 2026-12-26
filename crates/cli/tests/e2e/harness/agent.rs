@@ -56,7 +56,12 @@ pub fn built(package: &str, crates: &[&str]) -> PathBuf {
         let target = ours.parent().and_then(Path::parent).unwrap();
         let mut build = Command::new(env!("CARGO"));
         build.args(["build", "-p", package, "--target-dir"]);
-        assert!(build.arg(target).status().unwrap().success());
+        build.arg(target);
+        // The same kind of build as this one, whose folder it goes to.
+        if !cfg!(debug_assertions) {
+            build.arg("--release");
+        }
+        assert!(build.status().unwrap().success());
     }
     program
 }

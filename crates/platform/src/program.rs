@@ -29,6 +29,11 @@ impl Program {
     }
 }
 
+/// A variable for programs that Windows starts in the folder of a project. Without it `cmd.exe`,
+/// Node.js and others look for a command there first, and run the `git.exe` or `node.cmd` that
+/// a project brought along.
+pub const NOT_FROM_FOLDER: (&str, &str) = ("NoDefaultCurrentDirectoryInExePath", "1");
+
 /// The folders where commands are found. On Windows, those of the system's settings and the
 /// usual ones of agents follow the ones this server was started with: a program installed
 /// since then is found without starting the server again.

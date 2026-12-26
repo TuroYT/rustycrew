@@ -8,9 +8,12 @@ pub mod commands;
 pub mod composer;
 mod connect;
 mod connection;
-#[cfg(debug_assertions)]
+pub mod crew;
+#[cfg(any(debug_assertions, feature = "demo"))]
 mod demo;
 pub mod fuzzy;
+#[cfg(test)]
+mod guide;
 pub mod highlight;
 pub mod keys;
 pub mod layout;
@@ -31,6 +34,7 @@ mod sessions;
 pub mod settings;
 mod sidebar;
 pub mod state;
+mod t3_import;
 pub mod thread;
 pub mod thread_actions;
 pub mod ui;

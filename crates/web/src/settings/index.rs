@@ -60,6 +60,8 @@ entries! {
         "The path of a Chrome, Chromium, Edge or Brave on the machine, which gets a profile of its own. Empty takes the first one found.";
     SHELL = General, "shell", "Shell for terminals",
         "A path or a command name. Empty uses your login shell, or PowerShell on Windows.";
+    IMPORT_T3 = General, "import-t3", "Import from T3 Code",
+        "Takes over its projects, agents, settings and keyboard shortcuts. A preview shows every change first.";
 
     APP_NOTICES = General, "app-notices", "Notifications on this phone",
         "News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later.";
@@ -71,7 +73,7 @@ entries! {
         "Many phones stop apps that stay in the background, to save battery. An exemption keeps RustyCrew connected.";
     APP_WATCHED = General, "app-watched", "Machines", "";
     APP_LOCK = General, "app-lock", "App lock",
-        "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it.";
+        "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run.";
     APP_VERSION = General, "app-version", "Version of the app",
         "The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree.";
 
@@ -215,7 +217,8 @@ mod tests {
 
     #[test]
     fn no_text_names_the_upstream_product() {
-        for entry in ALL {
+        // But for the row that imports from it.
+        for entry in ALL.iter().filter(|entry| entry.id != IMPORT_T3.id) {
             for text in [entry.title, entry.hint] {
                 assert!(!text.contains("T3"), "{text}");
             }

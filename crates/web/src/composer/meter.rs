@@ -53,15 +53,10 @@ pub fn describe(used: u64, window: Option<u64>) -> String {
 /// A small ring that fills with the share used. Absent until the agent has reported
 /// something.
 #[component]
-pub fn Meter(
-    #[prop(into)] usage: Signal<Option<ContextUsage>>,
-    /// Window of the model, when the usage does not say.
-    #[prop(into)]
-    fallback_window: Signal<Option<u64>>,
-) -> impl IntoView {
+pub fn Meter(#[prop(into)] usage: Signal<Option<ContextUsage>>) -> impl IntoView {
     move || {
         let usage = usage.get().filter(|usage| usage.used > 0)?;
-        let window = usage.window.or(fallback_window.get());
+        let window = usage.window;
         let share = percent(usage.used, window)?;
         let text = describe(usage.used, window);
         let fill = f64::from(share) / 100.0;

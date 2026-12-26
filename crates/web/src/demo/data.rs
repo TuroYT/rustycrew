@@ -53,7 +53,6 @@ fn agents() -> Vec<AgentInfo> {
     let model = |id: &str, name: &str, efforts: &[&str]| ModelInfo {
         name: name.into(),
         efforts: efforts.iter().copied().map(EffortInfo::new).collect(),
-        context_window: Some(200_000),
         ..ModelInfo::new(id)
     };
     let all = ["low", "medium", "high", "xhigh", "max"];
@@ -84,6 +83,7 @@ fn agents() -> Vec<AgentInfo> {
         mcp: true,
         modes: PermissionMode::ALL.to_vec(),
         disabled_modes: Vec::new(),
+        stop_tasks: true,
     };
     let command = |name: &str, description: &str| SlashCommand {
         name: name.into(),
@@ -374,15 +374,42 @@ pub fn devices(now: Millis) -> Vec<Device> {
     ]
 }
 
-/// Looks like a QR code without being one: there is nothing behind it.
+/// The code of `http://192.168.1.4:4577/#pair=7KQF-M2XD`, an address of a private network.
+const QR: [&str; 29] = [
+    "#######...#####.#.##..#######",
+    "#.....#.###...##.#....#.....#",
+    "#.###.#..##..##.####..#.###.#",
+    "#.###.#....####..###..#.###.#",
+    "#.###.#.#.#...#.#.#...#.###.#",
+    "#.....#..#.#.#.....#..#.....#",
+    "#######.#.#.#.#.#.#.#.#######",
+    ".........#######....#........",
+    "#.#.#.#..#.#..#....#....#..#.",
+    "..##.#.####...#..###.##..#..#",
+    "########.#...#.####.##.##.###",
+    "###..#..#.###..##..#.###.#.#.",
+    ".##.#.#.###.....##.###.##..##",
+    ".#.......##..#..##.###.###..#",
+    "#..#..#.####..#.#..######.###",
+    ".#...#.###.#.##..#.##.##.###.",
+    "...######.##..##.#.###.#...##",
+    ".###.#.##...#.##..#....##...#",
+    "#.######.##..#.####.#..#.#.##",
+    ".#.##..####......#.#....#.##.",
+    "#.#####....#...#.#.######....",
+    "........#.####.##..##...#..##",
+    "#######..##...#.##.##.#.##.##",
+    "#.....#..#..#####...#...#.##.",
+    "#.###.#.##..#.###.########.##",
+    "#.###.#..##...##.###.##..#.#.",
+    "#.###.#.###.######..##.##...#",
+    "#.....#..#.#.##....#..####.#.",
+    "#######.###..##.###.#..##.###",
+];
+
 fn qr() -> Vec<Vec<bool>> {
-    (0..25_u32)
-        .map(|y| {
-            (0..25_u32)
-                .map(|x| (x * 7 + y * 13 + x * y) % 3 == 0)
-                .collect()
-        })
-        .collect()
+    let row = |row: &&str| row.bytes().map(|module| module == b'#').collect();
+    QR.iter().map(row).collect()
 }
 
 pub fn connect_request(now: Millis, url: &str) -> ConnectStatus {

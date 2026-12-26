@@ -1,10 +1,9 @@
 //! The conversation.
 
-mod agents;
 mod ansi;
-mod approval;
+pub mod approval;
 mod arrange;
-mod chat;
+pub mod chat;
 pub mod code;
 pub mod copy;
 pub mod details;
@@ -25,11 +24,11 @@ mod queue;
 mod rows;
 mod scroll;
 mod selection;
-mod timeline;
+pub mod timeline;
 mod tool;
 mod turn;
 pub mod view;
 mod words;
-mod work;
+pub mod work;
 
 pub use now::stop;

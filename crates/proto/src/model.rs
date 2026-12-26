@@ -252,6 +252,10 @@ pub struct SubagentInfo {
     pub tokens: Option<u64>,
     /// What it does right now, in one line.
     pub progress: Option<String>,
+    /// Tools it used so far, where the agent counts them.
+    pub tool_calls: Option<u32>,
+    /// A workflow, which is a run of many agents: see [`CrewRun`].
+    pub run: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -582,6 +586,9 @@ pub struct ThreadView {
     pub has_older: bool,
     pub requests: Vec<Request>,
     pub queue: Vec<QueuedMessage>,
+    /// Every subagent and workflow of the thread, also those of turns that are not in `items`.
+    #[serde(default)]
+    pub crew: Crew,
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 use crate::{
     address::PairingLink,
     answer::Answered,
-    connect::{ConnectAccount, ConnectMachines},
+    connect::{ConnectAccount, ConnectMachines, SignedIn},
     error::CoreError,
     machines::{Machine, Machines},
     pairing,
@@ -152,16 +152,21 @@ impl Core {
         account.as_ref().map(ConnectAccount::from)
     }
 
-    /// Signs in to a Connect server, in place of the one before.
+    /// Signs in to a Connect server. With `replace`, in place of the one before. Otherwise nothing
+    /// is sent when there is another one, and it fails with [`CoreError::OtherConnect`].
     pub async fn sign_in(
         &self,
         address: String,
         name: String,
         password: String,
-    ) -> Result<ConnectAccount, CoreError> {
+        replace: bool,
+    ) -> Result<SignedIn, CoreError> {
         let (net, device) = (self.net.clone(), self.device_name.clone());
-        self.run(async move { net.sign_in(&address, &name, password, &device).await })
-            .await
+        self.run(async move {
+            net.sign_in(&address, &name, password, &device, replace)
+                .await
+        })
+        .await
     }
 
     /// Returns whether the server was told. When it was not, it still lists this phone among

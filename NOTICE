@@ -93,4 +93,23 @@ https://github.com/zesstype/Black-Han-Sans
 The Latin letters of crates/web/public/fonts/rc-cut.woff2, a modified version under the
 name "RC Cut". Its licence, the SIL Open Font License 1.1, is rc-cut-OFL.txt in the same
 folder.
+
+The site uses the same fonts, with their licences, in site/fonts.
+
 ================================================================================
+Names and marks of agents and services
+================================================================================
+
+The web client draws the marks of Claude, OpenAI, Cursor, OpenRouter, Ollama and GitHub
+(crates/web/src/ui/icon.rs), only to name the agent or service that a row belongs to.
+These names and marks belong to their owners. RustyCrew is not affiliated with them
+and they do not endorse it. The MIT licence of this project does not cover them.
+
+================================================================================
+Rust crates
+================================================================================
+
+The programs are linked with third-party Rust crates. Their licences, with the
+copyright notices of their authors, are in THIRD_PARTY_LICENSES.txt, which is part of
+every release archive. To rebuild it: sh scripts/third-party-licenses.sh FILE (needs
+cargo-about; see CONTRIBUTING.md).

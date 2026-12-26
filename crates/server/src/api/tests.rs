@@ -1032,7 +1032,9 @@ async fn the_diff_of_a_turn_needs_a_measured_turn() {
 async fn nothing_changes_through_git_while_an_agent_works_in_the_folder() {
     let world = World::new().await;
     let id = world.thread(PermissionMode::FullAccess, None).await.id;
-    let busy = world.thread(PermissionMode::FullAccess, Some("long")).await;
+    let busy = world
+        .thread(PermissionMode::FullAccess, Some("endless"))
+        .await;
     world
         .eventually("the turn runs", || async {
             world.stored(&busy.id).await.status.is_busy()

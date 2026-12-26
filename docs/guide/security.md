@@ -1,0 +1,101 @@
+---
+title: Security
+description: With whose rights agents run, who can reach the server, and what leaves the computer.
+group: Reference
+order: 34
+---
+
+# Security
+
+## What runs, and as whom
+
+The server, the agents, the terminals and git run as you. They can read, change and delete what
+you can, also outside of the project.
+
+RustyCrew adds no sandbox. The [permission modes](threads.md#permission-modes) are those of the
+agents, and what holds an agent back is its own code. If you want a wall between an agent and
+your files, run the whole server under another user account, in a container or in a virtual
+machine.
+
+**Full access** means that the agent asks nothing. A repository, a web page or an issue that the
+agent reads can contain instructions meant for it, so think of this before you give full access
+to one that works on the code of strangers.
+
+## Who can reach it
+
+- The server listens on `127.0.0.1` unless you pass `--host`.
+- Every page of data and every command needs a paired device. What is open to anybody who
+  reaches the address is the empty web client, a health check, the pairing form and a proof that
+  this is the right server.
+- A pairing code works once and for 15 minutes. After too many wrong codes, an address has to
+  wait.
+- Only fingerprints of codes and session keys are stored, not the codes and keys themselves.
+- A web page open in another tab cannot use your session: the server checks where each request
+  comes from and which name it was sent to.
+- A device with **full access** can do what you can do at the keyboard. A **read-only** one reads
+  the conversations, which can contain secrets that an agent printed.
+
+On plain `http://`, anybody on the way can read the traffic, and the session key with it. Use it
+on a network you trust, through Tailscale, or put HTTPS in front:
+[Pair a phone or another computer](pairing.md).
+
+## What leaves the computer
+
+RustyCrew has no telemetry, and the project has no server of its own that it could talk to.
+
+By itself the server calls no address on the internet. It does not look for new versions of itself or
+of the agents, and it downloads no list of models: the menu shows those that your agent reports. If
+you link the server to a Connect server, it connects to that one and to nothing else: see below. The
+Android app asks GitHub for a newer version only when you press the button for it.
+
+Other programs do use the network:
+
+- **The agents** send your messages and what they read to the company that runs their model,
+  under the terms you have with it. Commands that an agent starts can use the network too. RustyCrew
+  also starts an agent without a message, to ask for its models and its state. What the agent's own
+  program sends then, or at any other time, is up to that program.
+- **git** talks to your remotes when you fetch, push or clone, and when a thread starts in a new worktree
+  from a branch of the remote, to have its newest commits.
+- **`gh`** talks to GitHub about pull requests. While pages are open, their state is read again
+  from time to time.
+- **The built-in browser** loads the pages that you and the agents open in it, and nothing before that.
+- **Links and images** in a conversation: a link opens when you click it. Images from other
+  sites are not loaded.
+
+## Pages of the built-in browser
+
+The [built-in browser](browser.md) shows sites as any browser does, on the computer of the server.
+
+- It has a profile of its own and no session of RustyCrew. Its pages cannot reach the port of the server.
+- It opens no port for other programs.
+- An agent that reads a page can be misled by what is written there, as with any file or issue. With
+  **Full access** nobody is asked before it acts on that.
+
+## If you link it to a Connect server
+
+RustyCrew Connect is a relay that somebody hosts, you for instance, to reach your machine from
+outside. The project hosts none. It is off until you run `rustycrew connect link` or link the machine
+in **Settings > Sharing & access**. From then on:
+
+- Your machine keeps a connection open to that server.
+- You have an account there, with a name and a password.
+- That server sees the names of accounts and machines, network addresses, times and the size of
+  what passes. What you and the agents write is encrypted between the device and the machine.
+- In a browser, the page itself comes from that server. Whoever controls the server could change
+  the page, and then do on your machine what that browser may do. **Browsers through Connect** in the
+  same settings limits browsers to watching, or blocks them.
+
+[The design of Connect](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md) has the whole list.
+
+## What is stored
+
+The [data folder](settings-and-data.md) holds the conversations, the output of commands, the
+files you attached, and the environment variables you gave to agents. It is not encrypted. Only
+your user can read it, which also means that every program you run can, agents included.
+
+The page never shows the value of a stored variable again, not even to a device with full access.
+
+## Report a problem
+
+Please do not open a public issue for a vulnerability. How to report one, and what counts as
+one, is in [SECURITY.md](https://github.com/TuroYT/rustycrew/blob/main/SECURITY.md).

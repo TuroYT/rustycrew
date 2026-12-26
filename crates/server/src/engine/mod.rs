@@ -3,6 +3,7 @@
 mod actor;
 mod alarm;
 mod checkpoint;
+mod crew;
 mod events;
 mod fork;
 mod housekeeping;
@@ -527,6 +528,8 @@ impl Engine {
         has_older |= limits::page(&mut items);
         let requests = store.requests(id).await.map_err(internal)?;
         let queue = store.queue(id).await.map_err(internal)?;
+        let mut crew = store.crew(id).await.map_err(internal)?;
+        limits::crew(&mut crew);
         if let Some(client) = subscriber {
             gate.subscribe(client);
         }
@@ -538,6 +541,7 @@ impl Engine {
             has_older,
             requests,
             queue,
+            crew,
         })
     }
 

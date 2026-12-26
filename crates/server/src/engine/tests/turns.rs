@@ -25,11 +25,15 @@ fn follow(view: &mut ThreadView, seq: u64, change: ThreadChange) {
                 other => panic!("text for {other:?}"),
             }
         }
-        ThreadChange::ItemsRemoved { ids } => view.items.retain(|item| !ids.contains(&item.id)),
+        ThreadChange::ItemsRemoved { ids } => {
+            view.items.retain(|item| !ids.contains(&item.id));
+            view.crew.forget(&ids);
+        }
         ThreadChange::TurnsRemoved { ids } => view.turns.retain(|turn| !ids.contains(&turn.id)),
         ThreadChange::Request { request } => view.requests.push(request),
         ThreadChange::RequestClosed { id } => view.requests.retain(|request| request.id != id),
         ThreadChange::Queue { queue } => view.queue = queue,
+        ThreadChange::Crew { crew } => view.crew.apply(crew),
         ThreadChange::Unknown => panic!("a change this version does not know"),
     }
 }
@@ -453,4 +457,28 @@ async fn twenty_threads_at_once() {
         assert_eq!(answer, own, "threads do not mix");
         assert!(world.file(&format!("file{n}.md")).is_some());
     }
+}
+
+#[tokio::test]
+async fn an_answer_that_the_agent_has_is_no_failure_when_the_disk_is_full() {
+    let world = World::new().await;
+    let id = world.start_in(Supervised, "edit").await;
+    let request = world.request(&id).await;
+    let database = rusqlite::Connection::open(world.dir.path().join("data/rustycrew.sqlite"));
+    let database = database.unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER full_items BEFORE INSERT ON items
+             BEGIN SELECT RAISE(ABORT, 'full'); END;
+             CREATE TRIGGER full_requests BEFORE DELETE ON requests
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    let deny = || RequestAnswer::Deny { feedback: None };
+    assert_eq!(world.respond(&request, deny()).await, Ok(()));
+    let again = world.respond(&request, deny()).await.unwrap_err();
+    assert!(
+        matches!(again.code, ErrorCode::Conflict | ErrorCode::NotFound),
+        "{again:?}"
+    );
 }

@@ -44,6 +44,15 @@ const INSTALLED: &[(&str, &str)] = &[
     ("ProgramFiles", ""),
 ];
 
+/// What the system calls it.
+const FILE_MANAGER: &str = if cfg!(windows) {
+    "File Explorer"
+} else if cfg!(target_os = "macos") {
+    "Finder"
+} else {
+    "File manager"
+};
+
 const KNOWN: &[Known] = &[
     Known {
         id: "vscode",
@@ -117,7 +126,7 @@ const KNOWN: &[Known] = &[
     },
     Known {
         id: "file-manager",
-        name: "File manager",
+        name: FILE_MANAGER,
         programs: if cfg!(windows) {
             &["explorer"]
         } else {
@@ -283,9 +292,9 @@ fn arguments(style: Style, folder: &Path, file: Option<&Path>, line: Option<u32>
         },
         // A comma ends the name for the Explorer.
         (Style::Folder, Some(file)) if cfg!(windows) && !has_comma(file) => {
-            let mut select = OsString::from("/select,");
-            select.push(file);
-            vec![select]
+            // Two arguments: a space in the path has it quoted, and with the option inside the
+            // quotes the Explorer opens another folder.
+            vec!["/select,".into(), file.as_os_str().to_owned()]
         }
         (Style::Folder, Some(file)) => vec![file.parent().unwrap_or(file).as_os_str().to_owned()],
         (_, None) => vec![folder],
@@ -448,12 +457,11 @@ mod tests {
             args(Style::Jetbrains, Some(file), None),
             ["/work/src/a b.rs"]
         );
-        let shown = if cfg!(windows) {
-            "/select,/work/src/a b.rs"
-        } else {
-            "/work/src"
+        let shown: &[&str] = match cfg!(windows) {
+            true => &["/select,", "/work/src/a b.rs"],
+            false => &["/work/src"],
         };
-        assert_eq!(args(Style::Folder, Some(file), Some(3)), [shown]);
+        assert_eq!(args(Style::Folder, Some(file), Some(3)), shown);
         let comma = Path::new("/work/a,b/c.rs");
         assert_eq!(args(Style::Folder, Some(comma), None), ["/work/a,b"]);
         for style in [Style::Goto, Style::Suffix, Style::Jetbrains, Style::Folder] {

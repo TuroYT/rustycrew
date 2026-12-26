@@ -234,6 +234,8 @@ impl Machine {
             }
             AgentCommand::Interrupt => self.interrupt(),
             AgentCommand::Respond { request_id, answer } => self.respond(&request_id, &answer),
+            // The protocol has no such request: see `Capabilities::stop_tasks`.
+            AgentCommand::StopTask { .. } => {}
             AgentCommand::Configure {
                 model,
                 effort,

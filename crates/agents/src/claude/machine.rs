@@ -3,12 +3,15 @@
 //! Commands and frames go in, events and frames come out of [`Machine::take`]. The
 //! process around it can be replaced: see [`Machine::wants_restart`].
 
+mod crew;
+
 use crate::{
     claude::{
         tasks::{self, Tasks},
         text::plain,
         tools::{self, Root},
         usage::{self, Spending},
+        workflow::Workflows,
     },
     models::{claude_default, claude_models},
     probe::claude_commands,
@@ -21,6 +24,8 @@ use std::{collections::HashMap, path::Path};
 
 /// Model name of messages Claude Code writes itself.
 const SYNTHETIC: &str = "<synthetic>";
+/// The tools that run a command in the folder where the last one left the shell.
+const SHELLS: &str = "Bash|PowerShell|Monitor";
 /// What to do about a model that is refused.
 const UPDATE_HINT: &str =
     "Update Claude Code with `claude update` in a terminal, or choose another model.";
@@ -100,6 +105,8 @@ enum Control {
     Model,
     Settings,
     Context,
+    /// Of the work of this row.
+    StopTask(String),
     /// The answer changes nothing.
     Other,
 }
@@ -109,6 +116,8 @@ enum Control {
 struct Ask {
     tool: String,
     tool_use_id: String,
+    /// The member of a workflow that asks.
+    agent: Option<String>,
     input: Value,
     /// What allowing it for longer than once would add, all of it told to the user.
     suggestions: Vec<Value>,
@@ -195,10 +204,16 @@ pub(super) struct Machine {
     rows: HashMap<String, ToolRow>,
     /// Calls that have no row of their own, by id, until their result.
     quiet: HashMap<String, (String, Value)>,
+    /// Where the shell stands for calls that have not run yet. It keeps its folder from one
+    /// command to the next, and a request for permission does not name it.
+    folders: HashMap<String, String>,
     asks: HashMap<String, Ask>,
     /// Calls the user refused.
     denied: Vec<String>,
     tasks: Tasks,
+    workflows: Workflows,
+    /// The task behind a row, for subagents.
+    task_ids: HashMap<String, String>,
     /// The last plan file written: a request to leave plan mode may not repeat it.
     plan: Option<String>,
     spending: Spending,
@@ -226,9 +241,12 @@ impl Machine {
             streams: HashMap::new(),
             rows: HashMap::new(),
             quiet: HashMap::new(),
+            folders: HashMap::new(),
             asks: HashMap::new(),
             denied: Vec::new(),
             tasks: Tasks::default(),
+            workflows: Workflows::default(),
+            task_ids: HashMap::new(),
             plan: None,
             spending: Spending::new(resumed),
             commands: Vec::new(),
@@ -249,6 +267,7 @@ impl Machine {
 
     /// What to send and publish since the last call.
     pub fn take(&mut self) -> Effects {
+        self.publish_crew();
         std::mem::take(&mut self.effects)
     }
 
@@ -285,11 +304,16 @@ impl Machine {
         self.controls.clear();
         self.streams.clear();
         self.quiet.clear();
+        self.folders.clear();
         self.forget_asks();
         self.stop_background();
         self.control(
             Control::Initialize,
-            json!({ "subtype": "initialize", "hooks": null, "forwardSubagentText": true }),
+            json!({
+                "subtype": "initialize",
+                "hooks": { "PreToolUse": [{ "matcher": SHELLS, "hookCallbackIds": ["folder"] }] },
+                "forwardSubagentText": true,
+            }),
         );
         if self.config.tuning.thinking != Some(false) {
             // Otherwise thinking blocks arrive empty.
@@ -311,6 +335,7 @@ impl Machine {
             AgentCommand::Prompt(prompt) => self.prompt(prompt),
             AgentCommand::Interrupt => self.interrupt(),
             AgentCommand::Respond { request_id, answer } => self.respond(&request_id, answer),
+            AgentCommand::StopTask { key } => self.stop_task(&key),
             AgentCommand::Configure {
                 model,
                 effort,
@@ -342,6 +367,7 @@ impl Machine {
             self.finish_turn(status, error.map(Failure::from));
         }
         self.stop_background();
+        self.publish_crew();
         self.emit(AgentEvent::Exited { error });
     }
 
@@ -351,6 +377,8 @@ impl Machine {
         for id in open {
             self.stop_row(&id);
         }
+        self.workflows.stop_all(usage::now());
+        self.task_ids.clear();
     }
 
     fn emit(&mut self, event: AgentEvent) {
@@ -460,9 +488,15 @@ impl Machine {
 
     fn configure(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
-        if old.model != self.config.model {
-            let request = json!({ "subtype": "set_model", "model": self.config.model });
-            self.control(Control::Model, request);
+        if let Some(model) = self.config.model.clone() {
+            if old.model.as_ref() != Some(&model) {
+                let request = json!({ "subtype": "set_model", "model": model });
+                self.control(Control::Model, request);
+            }
+        } else if old.model.is_some() {
+            // `set_model` without a model means the default of the account, not the one that
+            // the user set for this program. Only a new process takes that one.
+            self.restart = true;
         }
         if old.native_mode() != self.config.native_mode() {
             self.set_mode();
@@ -473,7 +507,8 @@ impl Machine {
             self.control(Control::Settings, request);
         }
         // Read when the process starts, and never again.
-        self.restart |= old.tuning.thinking != self.config.tuning.thinking;
+        let is_off = |config: &Config| config.tuning.thinking == Some(false);
+        self.restart |= is_off(&old) != is_off(&self.config);
     }
 
     fn set_mode(&mut self) {
@@ -487,6 +522,7 @@ impl Machine {
         let Some(ask) = self.asks.remove(request_id) else {
             return;
         };
+        self.workflows.answered(request_id);
         let allow = |input: Value, permissions: Vec<Value>| {
             let mut response = json!({ "behavior": "allow", "updatedInput": input });
             if !permissions.is_empty() {
@@ -538,6 +574,7 @@ impl Machine {
             .collect();
         for id in ids {
             self.asks.remove(&id);
+            self.workflows.answered(&id);
             let message = refusal("The user stopped the work before answering", None);
             self.answer(&id, json!({ "behavior": "deny", "message": message }));
             self.emit(AgentEvent::RequestCancelled { id });
@@ -547,6 +584,7 @@ impl Machine {
     /// The process that asked is gone.
     fn forget_asks(&mut self) {
         for (id, _) in std::mem::take(&mut self.asks) {
+            self.workflows.answered(&id);
             self.emit(AgentEvent::RequestCancelled { id });
         }
     }
@@ -585,6 +623,8 @@ impl Machine {
             "commands_changed" => self.set_commands(&frame["commands"]),
             "compact_boundary" => self.compacted(frame),
             "status" => self.status(frame),
+            "task_started" => self.task_started(frame),
+            "task_progress" if self.workflow_progress(frame) => {}
             "task_progress" => self.progress(frame),
             "api_retry" => self.api_retry(frame),
             "informational" if text("level") == "warning" => {
@@ -886,7 +926,7 @@ impl Machine {
         let kind = tools::kind(name);
         let call = ToolCall {
             changes: tools::proposed(name, &input, &self.root),
-            agent: (kind == ToolKind::Subagent).then(|| tools::subagent(&input)),
+            agent: (kind == ToolKind::Subagent).then(|| tools::subagent(name, &input)),
             ..ToolCall::new(name, kind, tools::title(name, &input, &self.root))
         };
         let call = ToolCall { input, ..call };
@@ -931,6 +971,7 @@ impl Machine {
     fn tool_result(&mut self, id: &str, block: &Value, result: &Value) {
         let failed = block["is_error"].as_bool().unwrap_or(false);
         let denied = self.take_denied(id);
+        self.folders.remove(id);
         if let Some((name, input)) = self.quiet.remove(id) {
             if !failed && self.tasks.apply(&name, &input, result) {
                 let steps = self.tasks.steps();
@@ -944,6 +985,7 @@ impl Machine {
         };
         let stopped = denied || interrupting;
         tools::settle(&mut row.call, block, result, &self.root, stopped);
+        self.launched(id, result);
         self.settle_row(id);
     }
 
@@ -961,6 +1003,7 @@ impl Machine {
         let (parent, call) = (row.parent.clone(), row.call.clone());
         if !call.background {
             self.rows.remove(id);
+            self.task_ids.remove(id);
             self.streams.remove(&Some(id.to_owned()));
         }
         self.item(id, parent, ItemBody::Tool(call));
@@ -984,7 +1027,9 @@ impl Machine {
         {
             agent.progress = Some(text.to_owned());
         }
-        agent.tokens = frame["usage"]["total_tokens"].as_u64().or(agent.tokens);
+        let used = &frame["usage"];
+        agent.tokens = used["total_tokens"].as_u64().or(agent.tokens);
+        agent.tool_calls = tools::count(&used["tool_uses"]).or(agent.tool_calls);
         if *agent != before {
             let (parent, call) = (row.parent.clone(), row.call.clone());
             self.item(id, parent, ItemBody::Tool(call));
@@ -1069,26 +1114,30 @@ impl Machine {
             row.call.background = false;
             row.call.status = ToolStatus::Cancelled;
         }
+        self.workflows.stop(id, usage::now());
         self.settle_row(id);
     }
 
     fn background_done(&mut self, frame: &Value) {
-        let Some(id) = frame["tool_use_id"].as_str() else {
+        let Some(id) = self.task_row(frame) else {
             return;
         };
-        let Some(row) = self.rows.get_mut(id).filter(|row| row.call.background) else {
+        self.workflows.ended(&id, frame, usage::now());
+        let stopped = self.workflows.is_stopped(&id);
+        let Some(row) = self.rows.get_mut(&id).filter(|row| row.call.background) else {
             return;
         };
         row.call.background = false;
         row.call.status = match frame["status"].as_str() {
+            _ if stopped => ToolStatus::Cancelled,
             Some("failed") => ToolStatus::Failed,
-            Some("stopped") => ToolStatus::Cancelled,
+            Some("stopped" | "killed") => ToolStatus::Cancelled,
             _ => ToolStatus::Completed,
         };
         if let Some(summary) = frame["summary"].as_str().filter(|text| !text.is_empty()) {
             row.call.output = summary.to_owned();
         }
-        self.settle_row(id);
+        self.settle_row(&id);
     }
 
     fn take_denied(&mut self, id: &str) -> bool {
@@ -1140,7 +1189,11 @@ impl Machine {
         let Some(turn) = self.turn.take() else {
             return;
         };
-        self.refuse_asks(|machine, ask| !machine.is_background(Some(&ask.tool_use_id)));
+        self.refuse_asks(|machine, ask| {
+            let member = ask.agent.as_deref();
+            !member.is_some_and(|agent| machine.workflows.has_member(agent))
+                && !machine.is_background(Some(&ask.tool_use_id))
+        });
         let parents: Vec<Option<String>> = self.streams.keys().cloned().collect();
         for parent in parents {
             if !self.is_background(parent.as_deref()) {
@@ -1158,6 +1211,7 @@ impl Machine {
         }
         self.stop_compaction();
         self.quiet.clear();
+        self.folders.clear();
         self.denied.clear();
         self.emit(AgentEvent::TurnEnded {
             status,
@@ -1205,6 +1259,11 @@ impl Machine {
         let request = &frame["request"];
         match request["subtype"].as_str().unwrap_or_default() {
             "can_use_tool" => self.ask(id, request),
+            "hook_callback" => {
+                self.note_folder(&request["input"]);
+                // Says nothing about the call: the permissions decide as without it.
+                self.answer(id, json!({}));
+            }
             "elicitation" => self.answer(id, json!({ "action": "cancel" })),
             other => self.effects.frames.push(json!({
                 "type": "control_response",
@@ -1217,10 +1276,17 @@ impl Machine {
         }
     }
 
+    fn note_folder(&mut self, call: &Value) {
+        if let (Some(id), Some(folder)) = (call["tool_use_id"].as_str(), call["cwd"].as_str()) {
+            self.folders.insert(id.to_owned(), folder.to_owned());
+        }
+    }
+
     fn ask(&mut self, id: &str, request: &Value) {
         let text = |key: &str| request[key].as_str().unwrap_or_default().to_owned();
         let (tool, tool_use_id) = (text("tool_name"), text("tool_use_id"));
         let input = request["input"].clone();
+        let folder = self.folders.remove(&tool_use_id);
         let suggestions = match request["suppress_always_allow_rule"] == true {
             true => Vec::new(),
             false => lasting(&request["permission_suggestions"]),
@@ -1229,6 +1295,13 @@ impl Machine {
             .rows
             .contains_key(&tool_use_id)
             .then(|| tool_use_id.clone());
+        let agent = request["agent_id"].as_str();
+        let agent = agent.filter(|agent| self.workflows.has_member(agent));
+        if let Some(agent) = agent {
+            let run = self.workflows.row_with(agent).map(str::to_owned);
+            item_key = item_key.or(run);
+            self.workflows.asked(agent, id);
+        }
         let body = match tool.as_str() {
             "AskUserQuestion" => RequestBody::Questions {
                 questions: tools::questions(&input),
@@ -1259,13 +1332,14 @@ impl Machine {
                     can_allow_project: lasting,
                     title,
                     tool: tool.clone(),
-                    input: input.clone(),
+                    input: in_folder(input.clone(), folder),
                 }
             }
         };
         let ask = Ask {
             tool,
             tool_use_id,
+            agent: agent.map(str::to_owned),
             input,
             suggestions: suggestions.into_iter().map(|(_, rule)| rule).collect(),
             item_key: item_key.clone(),
@@ -1282,6 +1356,7 @@ impl Machine {
     fn control_cancelled(&mut self, frame: &Value) {
         let id = frame["request_id"].as_str().unwrap_or_default();
         if self.asks.remove(id).is_some() {
+            self.workflows.answered(id);
             self.emit(AgentEvent::RequestCancelled { id: id.to_owned() });
         }
     }
@@ -1307,6 +1382,7 @@ impl Machine {
             (Control::Initialize, Some(error)) => {
                 self.fatal = Some(format!("Claude Code refused to start: {error}"));
             }
+            (Control::StopTask(row), error) => self.stop_answered(&row, error),
             (Control::Mode(wanted), error) => self.mode_answered(wanted, answer, error),
             (Control::Model, Some(error)) => {
                 let model = self.config.model.as_deref().unwrap_or("the usual one");
@@ -1350,6 +1426,15 @@ impl Machine {
             self.notice(NoticeLevel::Warning, text);
         }
     }
+}
+
+/// The input to show, with the folder under the name that other agents use too. Claude Code gets
+/// its own input back.
+fn in_folder(mut input: Value, folder: Option<String>) -> Value {
+    if let (Some(fields), Some(folder)) = (input.as_object_mut(), folder) {
+        fields.insert("cwd".to_owned(), folder.into());
+    }
+    input
 }
 
 /// Tools whose calls appear as something else than a tool row.

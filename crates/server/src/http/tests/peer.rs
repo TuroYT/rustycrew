@@ -994,7 +994,7 @@ async fn a_phone_that_waits_is_told_what_needs_the_user_and_nothing_else() {
             kind: ToolKind::Command,
             title: "ls".into(),
             reason: None,
-            input: json!({ "command": "ls" }),
+            input: json!({ "command": "ls", "cwd": "/shop" }),
             changes: Vec::new(),
             can_allow_session: false,
             can_allow_project: false,
@@ -1060,8 +1060,7 @@ async fn an_answer_that_was_held_up_on_its_way_is_refused() {
             },
         );
         let (_, _, outcome) = phone.reply(circuit).await;
-        let was_late =
-            matches!(&outcome, Outcome::Err(error) if error.message.contains("came too late"));
+        let was_late = matches!(&outcome, Outcome::Err(error) if error.code == ErrorCode::TooLate);
         assert_eq!(was_late, is_late, "{within_ms:?}: {outcome:?}");
     }
 }

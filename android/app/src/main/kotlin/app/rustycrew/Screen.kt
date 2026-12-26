@@ -65,6 +65,8 @@ abstract class Screen : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Nothing of another app may cover a part of what is approved, asked or typed here.
+        window.setHideOverlayWindows(true)
         // No veil over the page behind the buttons of the system.
         window.isNavigationBarContrastEnforced = false
         // The screen that asked may not be the one in front when the answer comes.
@@ -346,7 +348,11 @@ abstract class Screen : ComponentActivity() {
     }
 
     private fun show(builder: AlertDialog.Builder) {
-        dialog = builder.show()
+        dialog = builder.create().apply {
+            // A window of its own, which does not take this from the screen.
+            window?.setHideOverlayWindows(true)
+            show()
+        }
     }
 
     protected fun allows(permission: String) =

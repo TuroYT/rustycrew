@@ -7,7 +7,9 @@
 use super::{
     Op, Reply,
     checkpoint::{Ready, Revert},
-    conflict, invalid,
+    conflict,
+    crew::Book,
+    invalid,
     session::{Closing, Live, wait},
     setup::Progress,
     timeline::Timeline,
@@ -95,6 +97,7 @@ pub(super) struct Actor {
     /// Requests by the agent's id.
     pub requests: HashMap<String, Request>,
     pub timeline: Timeline,
+    pub crew: Book,
     /// Ordinal of the newest turn.
     pub last_turn: u32,
     pub open: Option<OpenTurn>,
@@ -169,6 +172,7 @@ impl Actor {
         let mut actor = Self {
             queue: store.queue(id).await.map_err(internal)?,
             timeline: Timeline::after(store.last_ordinal(id).await.map_err(internal)?),
+            crew: Book::default(),
             last_turn: turns.last().map_or(0, |turn| turn.ordinal),
             app: app.clone(),
             id: id.clone(),
@@ -199,6 +203,8 @@ impl Actor {
             return Wake::Event(Some(event));
         }
         let kill_at = self.open.as_ref().and_then(|open| open.kill_at);
+        let flush_at = [self.timeline.flush_at, self.crew.flush_at];
+        let flush_at = flush_at.into_iter().flatten().min();
         tokio::select! {
             biased;
             op = mailbox.recv() => Wake::Op(op),
@@ -207,7 +213,7 @@ impl Actor {
                 self.job = None;
                 Wake::Done(done)
             }
-            () = at(self.timeline.flush_at) => Wake::Flush,
+            () = at(flush_at) => Wake::Flush,
             () = at(kill_at) => Wake::Kill,
             event = next(&mut self.live), if listening => Wake::Event(event),
             () = sleep_until(idle_at), if idle => Wake::Idle,
@@ -524,9 +530,12 @@ impl Actor {
         if !sent {
             return conflict("The agent is no longer waiting for this answer.");
         }
+        // From here on the agent has it: a full disk must not make it look refused.
         if let Some(answered) = answered(&request, &answer) {
             let item = self.timeline.new_item(Some(&request.turn_id), answered);
-            self.save_rows(vec![item]).await?;
+            if let Err(error) = self.save_rows(vec![item]).await {
+                tracing::warn!(thread = %self.id, "an answer is not in the conversation: {error}");
+            }
         }
         if let RequestAnswer::ApprovePlan { mode } = answer {
             // The agent changes its own mode when it gets this answer.
@@ -541,7 +550,10 @@ impl Actor {
                 config.plan = false;
             }
         }
-        self.close_request(&native).await
+        if let Err(error) = self.close_request(&native).await {
+            tracing::warn!(thread = %self.id, "an answered request is still stored: {error}");
+        }
+        Ok(())
     }
 
     /// Stops the agent and holds the queue.

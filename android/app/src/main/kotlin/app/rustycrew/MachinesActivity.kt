@@ -27,6 +27,7 @@ import app.rustycrew.core.Forgotten
 import app.rustycrew.core.Machine
 import app.rustycrew.core.PairingLink
 import app.rustycrew.core.RouteKind
+import app.rustycrew.core.isThisPhone
 import app.rustycrew.core.readPairingLink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -82,7 +83,7 @@ class MachinesActivity : Screen() {
         }
     }
     private val scanner = registerForActivityResult(ScanActivity.Contract) { link ->
-        if (link != null) act { pairWith(readPairingLink(link)) }
+        if (link != null) act { pairWithLink(link) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -292,12 +293,14 @@ class MachinesActivity : Screen() {
             account?.signedIn == true -> showAccount(account, next)
             account?.ended == true -> {
                 connectList.add(note(getString(R.string.connect_ended, account.address)))
-                val button = primaryButton(R.string.sign_in_again) { signIn.launch(account.address) }
+                val button = primaryButton(R.string.sign_in_again) { signIn.launch(SignIn(account.address)) }
                 connectList.add(button, above = 12)
             }
             else -> {
                 connectList.add(note(getString(R.string.connect_about)))
-                val button = outlineButton(R.string.connect_sign_in) { signIn.launch(account?.address.orEmpty()) }
+                val button = outlineButton(R.string.connect_sign_in) {
+                    signIn.launch(SignIn(account?.address.orEmpty()))
+                }
                 connectList.add(button, above = 12)
             }
         }
@@ -306,7 +309,7 @@ class MachinesActivity : Screen() {
 
     private fun showAccount(account: ConnectAccount, behind: Behind) {
         val who = getString(R.string.signed_in_as, account.name, account.address)
-        val open = quietButton(R.string.account) { signIn.launch(account.address) }
+        val open = quietButton(R.string.account) { signIn.launch(SignIn(account.address)) }
         connectList.add(note(who))
         behind.problem?.let { connectList.add(note(it), above = 8) }
         val others = behind.machines?.filter { it.approved == null }.orEmpty()
@@ -380,10 +383,17 @@ class MachinesActivity : Screen() {
         val data = intent.data ?: return
         // Not again after a rotation, and not kept among the recent apps.
         setIntent(Intent(this, javaClass))
-        act {
-            core()
-            pairWith(readPairingLink(data.toString()))
+        act { pairWithLink(data.toString()) }
+    }
+
+    private suspend fun pairWithLink(text: String) {
+        core()
+        val link = readPairingLink(text)
+        // No machine runs here, but another app can listen here for a password.
+        if (!BuildConfig.DEBUG && isThisPhone(link.address)) {
+            return say(getString(R.string.failed), getString(R.string.link_to_phone, link.address))
         }
+        pairWith(link)
     }
 
     private fun submit() {
@@ -430,7 +440,7 @@ class MachinesActivity : Screen() {
         val isSession = error is CoreException.NeedsConnect || error is CoreException.SignedOut
         if (!isSession) throw error
         val isDone = CompletableDeferred<Boolean>().also { signingIn = it }
-        signIn.launch(link.address)
+        signIn.launch(SignIn(link.address, isNamed = true))
         if (isDone.await()) pairOrReplace(link) else null
     }
 

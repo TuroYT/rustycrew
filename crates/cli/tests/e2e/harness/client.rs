@@ -481,13 +481,17 @@ fn change_view(view: &mut ThreadView, change: ThreadChange) -> Result<(), String
             let known = item.body.text_mut();
             known.ok_or("text for a row without any")?.push_str(&text);
         }
-        ThreadChange::ItemsRemoved { ids } => view.items.retain(|item| !ids.contains(&item.id)),
+        ThreadChange::ItemsRemoved { ids } => {
+            view.items.retain(|item| !ids.contains(&item.id));
+            view.crew.forget(&ids);
+        }
         ThreadChange::TurnsRemoved { ids } => view.turns.retain(|turn| !ids.contains(&turn.id)),
         ThreadChange::Request { request } => {
             put(&mut view.requests, request, |request| &request.id);
         }
         ThreadChange::RequestClosed { id } => view.requests.retain(|request| request.id != id),
         ThreadChange::Queue { queue } => view.queue = queue,
+        ThreadChange::Crew { crew } => view.crew.apply(crew),
         ThreadChange::Unknown => return Err("a change this version does not know".into()),
     }
     Ok(())

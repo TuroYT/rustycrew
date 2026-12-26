@@ -72,6 +72,10 @@ fn permission_now() -> Permission {
 /// Notifications, the sidebar, confirmations, display, and what agents and terminals use.
 #[component]
 pub fn General() -> impl IntoView {
+    let shell = match untrack(|| use_app().shell.is_on_windows()) {
+        true => "pwsh",
+        false => "/bin/zsh",
+    };
     view! {
         {crate::phone::get().map(|phone| view! { <crate::phone::settings::AppRows phone/> })}
         <Block title="Notifications">
@@ -123,8 +127,11 @@ pub fn General() -> impl IntoView {
             <TextRow
                 words=&index::SHELL
                 binding=Server::new(|s| s.shell.clone(), |s, v| s.shell = v)
-                mono=true placeholder="/bin/zsh"
+                mono=true placeholder=shell
             />
+        </Block>
+        <Block title="Import">
+            <crate::t3_import::ImportRow/>
         </Block>
     }
 }

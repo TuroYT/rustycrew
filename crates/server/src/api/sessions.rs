@@ -621,18 +621,15 @@ async fn branch_of(folder: &Path) -> Option<String> {
     repo.current_branch().await.ok()?
 }
 
-/// The settings of a thread. The model is the one used last, when the agent still has it.
+/// The settings of a thread. The model is the one used last, also when the agent does not list it.
 fn config(app: &Shared, agent: &AgentId, model: Option<&str>, default: RunConfig) -> RunConfig {
-    let models = app.catalog.get(agent).map(|agent| agent.models);
-    let known = models.unwrap_or_default().into_iter().find(|known| {
-        let is = |id: &str| model == Some(id);
-        is(&known.id) || known.aliases.iter().any(|alias| is(alias))
+    let info = app.catalog.get(agent);
+    let model = model.map(|model| {
+        let known = info.as_ref().and_then(|agent| agent.model(model));
+        known.map_or(model, |known| &known.id).to_owned()
     });
     let same_agent = default.agent == *agent;
-    let same_model = same_agent
-        && known
-            .as_ref()
-            .is_none_or(|known| default.model.as_ref() == Some(&known.id));
+    let same_model = same_agent && (model.is_none() || default.model == model);
     if same_model {
         return RunConfig {
             plan: false,
@@ -641,7 +638,7 @@ fn config(app: &Shared, agent: &AgentId, model: Option<&str>, default: RunConfig
     }
     RunConfig {
         agent: agent.clone(),
-        model: known.map(|known| known.id),
+        model,
         effort: None,
         mode: default.mode,
         plan: false,

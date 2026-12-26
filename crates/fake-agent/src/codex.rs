@@ -18,7 +18,8 @@
 //! Environment: `RUSTYCREW_FAKE_SIGNED_OUT` (not signed in), `RUSTYCREW_FAKE_MANAGED`
 //! (permissions the user did not choose), `RUSTYCREW_FAKE_STARTED_FIRST` (`turn/started`
 //! before the answer to `turn/start`), `RUSTYCREW_FAKE_PAGE` (models per page),
-//! `RUSTYCREW_FAKE_NO_STEER` (a turn that cannot take messages).
+//! `RUSTYCREW_FAKE_NO_STEER` (a turn that cannot take messages), `RUSTYCREW_FAKE_MODEL` (the
+//! model that the user's configuration names).
 
 mod data;
 
@@ -597,6 +598,10 @@ impl Codex {
                 params["includeHidden"] == true,
                 self.page,
             )),
+            "config/read" => {
+                let model = std::env::var("RUSTYCREW_FAKE_MODEL").ok();
+                Ok(json!({ "config": { "model": model }, "origins": {} }))
+            }
             "account/rateLimits/read" => Ok(json!({ "rateLimits": rate_limits() })),
             "thread/start" | "thread/resume" | "thread/fork" => self.open_thread(method, params),
             "turn/start" => self.start_turn(params),

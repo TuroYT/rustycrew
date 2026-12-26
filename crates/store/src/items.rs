@@ -1,8 +1,8 @@
-use crate::Result;
 use crate::codec::{from_json, to_json};
 use crate::db::begin;
+use crate::{Result, crew};
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use rustycrew_proto::{Item, ItemBody, ThreadId};
+use rustycrew_proto::{Item, ItemBody, ItemId, ThreadId};
 
 /// The newest page: a descending index scan that stops after `limit + 1` rows.
 pub(crate) const BEFORE: &str = "SELECT id, turn_id, parent_id, ordinal, created_at, ended_at, body \
@@ -47,6 +47,8 @@ pub(crate) struct NewItem {
     search_text: Option<String>,
     body: String,
     attachments: Vec<String>,
+    /// It is the row of a subagent, or with `true` of a workflow.
+    agent: Option<bool>,
 }
 
 impl NewItem {
@@ -63,6 +65,10 @@ impl NewItem {
             search_text: search_text(&item.body),
             body: to_json(&item.body)?,
             attachments: attachments(&item.body),
+            agent: match &item.body {
+                ItemBody::Tool(call) => call.agent.as_ref().map(|agent| agent.run),
+                _ => None,
+            },
         })
     }
 }
@@ -201,6 +207,9 @@ pub(crate) fn save(conn: &Connection, thread: &str, item: &NewItem) -> Result<i6
     if item.kind == "user" {
         link_attachments(conn, seq, &item.attachments)?;
     }
+    if let Some(run) = item.agent {
+        crew::note_row(conn, thread, &item.id, run)?;
+    }
     Ok(seq)
 }
 
@@ -240,6 +249,15 @@ pub(crate) fn before(
     rows.truncate(wanted);
     rows.reverse();
     Ok((rows, has_older))
+}
+
+pub(crate) fn one(conn: &Connection, thread: &ThreadId, id: &ItemId) -> Result<Option<StoredItem>> {
+    let sql = "SELECT id, turn_id, parent_id, ordinal, created_at, ended_at, body FROM items \
+        WHERE thread_id = ?1 AND id = ?2";
+    Ok(conn
+        .prepare_cached(sql)?
+        .query_row([thread.as_str(), id.as_str()], StoredItem::read)
+        .optional()?)
 }
 
 pub(crate) fn messages(conn: &Connection, thread: &ThreadId) -> Result<Vec<StoredItem>> {

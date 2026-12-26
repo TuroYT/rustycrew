@@ -18,6 +18,8 @@ pub enum ErrorCode {
     Forbidden,
     /// The state changed or does not allow this now.
     Conflict,
+    /// The time that the client gave for it had passed, so nothing was done.
+    TooLate,
     /// An external program (agent, git, gh) failed.
     External,
     /// Also what a newer peer says that this version does not know.
@@ -197,6 +199,11 @@ pub enum ThreadChange {
     },
     Queue {
         queue: Vec<QueuedMessage>,
+    },
+    /// Subagents and workflows that began, moved on or ended, and only those. See
+    /// [`Crew::apply`]. Those of removed items go with them.
+    Crew {
+        crew: Crew,
     },
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]

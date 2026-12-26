@@ -291,6 +291,15 @@ impl World {
         view
     }
 
+    /// Ends an `endless` answer, and waits until everything after it is done too.
+    async fn enough(&self, id: &ThreadId) -> ThreadView {
+        let sign = self.dir.path().join("fake/enough");
+        std::fs::write(&sign, "").unwrap();
+        let view = self.settled(id).await;
+        std::fs::remove_file(sign).unwrap();
+        view
+    }
+
     async fn request(&self, id: &ThreadId) -> Request {
         let view = self.until(id, |view| !view.requests.is_empty()).await;
         assert!(view.thread.status.needs_user());

@@ -240,6 +240,34 @@ impl<'a> Story<'a> {
         turns.into_iter().map(|(_, turn)| turn).collect()
     }
 
+    /// The first message, and the numbered rows after it that are kept, as they are now. The
+    /// message has number 0.
+    pub fn rows(mut self) -> (Option<String>, Vec<(i64, PastRow)>) {
+        let before = self.before;
+        let mut rows: Vec<(i64, PastRow)> = self
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, row)| ((before + at) as i64, row.row))
+            .collect();
+        let is_first = |row: &PastRow| matches!(row.body, ItemBody::User { .. });
+        let first = match self.first.take() {
+            Some(first) => Some(first.row),
+            None if rows
+                .first()
+                .is_some_and(|(at, row)| *at == 0 && is_first(row)) =>
+            {
+                Some(rows.remove(0).1)
+            }
+            None => None,
+        };
+        let prompt = first.and_then(|row| match row.body {
+            ItemBody::User { text, .. } => Some(text),
+            _ => None,
+        });
+        (prompt, rows)
+    }
+
     /// The row that stands for those left out.
     fn explain(&self) -> Row {
         let what = match self.unsaid {

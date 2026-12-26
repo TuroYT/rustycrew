@@ -15,6 +15,7 @@ mod tasks;
 mod text;
 mod tools;
 mod usage;
+mod workflow;
 
 use crate::{
     process::{Output, Process},
@@ -40,6 +41,7 @@ pub fn capabilities() -> Capabilities {
         images: true,
         plan: true,
         mcp: true,
+        stop_tasks: true,
         modes: PermissionMode::ALL.to_vec(),
         disabled_modes: Vec::new(),
     }

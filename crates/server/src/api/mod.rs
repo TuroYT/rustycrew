@@ -8,13 +8,14 @@ pub mod files;
 mod git;
 mod gitwork;
 mod grep;
+mod import;
 pub mod operations;
 pub mod paths;
 pub(crate) mod projects;
 mod scan;
 mod search;
 mod sessions;
-mod settings;
+pub(crate) mod settings;
 mod skills;
 mod threads;
 mod watch;
@@ -155,6 +156,9 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         ),
         Call::SessionRestart(call) => done(app.engine.restart_session(app, &call.thread_id).await),
 
+        Call::CrewWorkGet(call) => done(app.engine.crew_work(app, call).await),
+        Call::CrewStop(call) => done(app.engine.crew_stop(app, &call.thread_id, call.id).await),
+
         Call::GitStatusGet(call) => done(git::status(app, call).await),
         Call::GitDiffGet(call) => done(git::diff(app, device.access, call).await),
         Call::GitTotals(call) => done(git::totals(app, device.access, call).await),
@@ -229,6 +233,9 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ScheduleRunNow(call) => done(crate::scheduler::run_now(app, &call.id).await),
 
         Call::SettingsSave(call) => done(settings::save(app, device, &call.changes).await),
+        Call::ImportFind(_) => done(Ok(import::find(app, client, device))),
+        Call::ImportPreview(call) => done(import::preview(app, client, device, call).await),
+        Call::ImportApply(call) => done(import::apply(app, client, device, call).await),
         Call::AgentsRefresh(_) => done(Ok(app.catalog.refresh(app).await)),
         Call::UsageGet(call) => done(settings::usage(app, call).await),
         Call::DevicesList(_) => done(settings::devices(app, device).await),

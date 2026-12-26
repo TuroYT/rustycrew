@@ -31,6 +31,8 @@ pub enum Surface {
     PullRequest(u64),
     /// A page of the browser.
     Browser(BrowserTabId),
+    /// The subagents and workflows of the thread.
+    Crew,
 }
 
 impl Surface {
@@ -48,6 +50,7 @@ impl Surface {
             Self::Terminal(id) => format!("terminal:{id}"),
             Self::PullRequest(number) => format!("pull-request:{number}"),
             Self::Browser(id) => format!("browser:{id}"),
+            Self::Crew => "crew".into(),
         }
     }
 
@@ -60,6 +63,7 @@ impl Surface {
             Self::Terminal(_) => "Terminal".into(),
             Self::PullRequest(number) => format!("#{number}"),
             Self::Browser(_) => "Browser".into(),
+            Self::Crew => "Crew".into(),
         }
     }
 
@@ -71,6 +75,7 @@ impl Surface {
             Self::Terminal(_) => Icon::SquareTerminal,
             Self::PullRequest(_) => Icon::GitPullRequestArrow,
             Self::Browser(_) => Icon::Globe,
+            Self::Crew => Icon::Bot,
         }
     }
 }
