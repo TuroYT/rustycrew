@@ -424,7 +424,28 @@ impl Demo {
             self.end_tool(id, &item, matches!(answer, RequestAnswer::Deny { .. }));
         }
         self.edit_thread(id, |thread| thread.status = ThreadStatus::Running)?;
-        self.speak(id, asked.turn_id);
+        let went_on = {
+            let views = self.views.borrow();
+            views
+                .get(id)
+                .and_then(|view| super::crew::answered(view, request))
+        };
+        match went_on {
+            Some(crew) => self.change(id, ThreadChange::Crew { crew }),
+            None => self.speak(id, asked.turn_id),
+        }
+        ok(())
+    }
+
+    pub(super) fn stop_crew(&self, id: &ThreadId, who: &CrewId) -> Answer {
+        let stopped = {
+            let views = self.views.borrow();
+            views
+                .get(id)
+                .and_then(|view| super::crew::stopped(view, who, now()))
+        };
+        let crew = stopped.ok_or_else(|| missing("agent"))?;
+        self.change(id, ThreadChange::Crew { crew });
         ok(())
     }
 

@@ -345,6 +345,11 @@ pub fn view(now: Millis, thread: Thread) -> ThreadView {
                 vec![user("Draw contour lines every ten metres."), setup()],
             );
         }
+        super::crew::THREAD => {
+            let ask = user("Bring every amount of the yearly report into euros, and check it.");
+            script.turn(started, vec![ask]);
+            super::crew::fill(&mut script.view, now);
+        }
         "approve" => {
             let ItemBody::Tool(mut wanted) = command("rm -r migrations/2024", 0, "") else {
                 return script.view;

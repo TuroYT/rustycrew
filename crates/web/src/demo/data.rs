@@ -81,6 +81,7 @@ fn agents() -> Vec<AgentInfo> {
         mcp: true,
         modes: PermissionMode::ALL.to_vec(),
         disabled_modes: Vec::new(),
+        stop_tasks: true,
     };
     let command = |name: &str, description: &str| SlashCommand {
         name: name.into(),

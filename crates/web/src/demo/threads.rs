@@ -114,6 +114,16 @@ pub fn list(now: Millis) -> Vec<Thread> {
             t.reason = Some(StatusReason::SettingUp);
         }),
         make(
+            super::crew::THREAD,
+            "ledger",
+            "Bring the yearly report into one currency",
+            28 * MINUTE,
+            &|t| {
+                busy(t, ThreadStatus::NeedsApproval);
+                t.subagent_count = 5;
+            },
+        ),
+        make(
             "approve",
             "ledger",
             "Remove the unused migrations",

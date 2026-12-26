@@ -282,6 +282,7 @@ fn ThreadCommands() -> impl IntoView {
         });
     });
     on("panel.diff", |app| crate::panel::toggle(app, Surface::DIFF));
+    on("panel.crew", |app| crate::panel::toggle(app, Surface::Crew));
     if untrack(|| app.shell.full_access()) {
         on("panel.files", |app| {
             crate::panel::toggle(app, Surface::Files)

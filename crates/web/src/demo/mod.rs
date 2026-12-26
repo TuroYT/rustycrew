@@ -1,6 +1,7 @@
 //! A pretend server, for looking at screens without one. Debug builds only: open the
 //! page with `?demo=1`.
 
+mod crew;
 mod data;
 mod repo;
 mod sessions;
@@ -66,10 +67,14 @@ pub fn start(app: App) {
 /// States to ask for in the address: `&fresh=1`, `&readonly=1`, and `&edited=1` for a file
 /// that somebody else changes while it is being edited.
 fn asks_for(state: &str) -> bool {
+    asks_for_value(state, "1")
+}
+
+fn asks_for_value(state: &str, value: &str) -> bool {
     let query = window().location().search().unwrap_or_default();
     query
         .split(['?', '&'])
-        .any(|pair| pair == format!("{state}=1"))
+        .any(|pair| pair == format!("{state}={value}"))
 }
 
 struct Demo {
@@ -458,8 +463,14 @@ impl Demo {
             Call::DevicesStatus(_) => ok(data::device_status(&data::devices(now))),
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),
             Call::ServerAddresses(_) => ok(["http://127.0.0.1:4577", "http://192.168.1.4:4577"]),
-            Call::CrewWorkGet(_) => ok(CrewWork::default()),
-            Call::CrewStop(_) => Err(conflict("The demo has no agent to stop.")),
+            Call::CrewWorkGet(call) => {
+                let views = self.views.borrow();
+                let view = views
+                    .get(&call.thread_id)
+                    .ok_or_else(|| missing("thread"))?;
+                ok(crew::work(view, &call.id, call.from).ok_or_else(|| missing("agent"))?)
+            }
+            Call::CrewStop(call) => self.stop_crew(&call.thread_id, &call.id),
             Call::DeviceRevoke(_) => Err(conflict("The demo keeps its devices.")),
         }
     }

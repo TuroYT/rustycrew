@@ -3,6 +3,7 @@
 use super::arrange::{Head, Part};
 use super::scroll::Scroller;
 use crate::app::{App, use_app};
+use crate::crew::Roster;
 use crate::panel::Surface;
 use crate::panel::lazy::Lazy;
 use crate::state::open::Memory;
@@ -195,7 +196,8 @@ pub struct Chat {
     pub lazy: Lazy,
     /// Notified when parts were drawn.
     pub drawn: Trigger,
-    children: StoredValue<HashMap<ItemId, ArcRwSignal<Vec<Block>>>>,
+    /// The subagents and workflows of the thread.
+    pub crew: Roster,
     /// Going back to before a message: nothing else may start meanwhile.
     pub rewinding: RwSignal<bool>,
 }
@@ -203,9 +205,15 @@ pub struct Chat {
 impl Chat {
     /// Makes the conversation available to the components below the calling one.
     pub fn provide(state: ThreadState) -> Self {
+        let memory = use_app().open.memory(&state.id);
+        Self::with(state, memory)
+    }
+
+    /// Like [`Chat::provide`], for a part of the thread that is read by itself.
+    pub fn with(state: ThreadState, memory: Memory) -> Self {
         let app = use_app();
         let id = state.id.clone();
-        let memory = app.open.memory(&id);
+        let crew = Roster::new(state.crew.clone());
         let scroller = Scroller::new(memory.clone());
         let chat = Self {
             app,
@@ -216,7 +224,7 @@ impl Chat {
             lazy: scroller.lazy,
             drawn: Trigger::new(),
             memory: StoredValue::new(memory),
-            children: StoredValue::default(),
+            crew,
             rewinding: RwSignal::new(false),
         };
         provide_context(chat);
@@ -288,31 +296,6 @@ impl Chat {
                 turns.insert(key.to_owned(), open);
             });
         });
-    }
-
-    /// The rows of a subagent, by the call that started it.
-    pub fn children(&self, call: &ItemId) -> ArcRwSignal<Vec<Block>> {
-        self.children
-            .try_update_value(|children| children.entry(call.clone()).or_default().clone())
-            .unwrap_or_default()
-    }
-
-    /// Lays out the rows of the subagents. Those that lost all theirs become empty.
-    pub fn set_children(&self, mut layout: HashMap<ItemId, Vec<Part>>, rows: &[Arc<Row>]) {
-        let known: Vec<ItemId> = self
-            .children
-            .with_value(|children| children.keys().cloned().collect());
-        for id in known {
-            layout.entry(id).or_default();
-        }
-        for (id, parts) in layout {
-            let shown = self.children(&id);
-            let next = shown.with_untracked(|before| blocks(parts, rows, before));
-            let same = shown.with_untracked(|before| same_blocks(before, &next));
-            if !same {
-                shown.set(next);
-            }
-        }
     }
 
     /// Opens a file of the workspace in the panel.
