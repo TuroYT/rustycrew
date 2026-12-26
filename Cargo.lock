@@ -4507,7 +4507,7 @@ dependencies = [
  "tracing",
  "windows-link 0.2.1",
  "windows-registry",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
