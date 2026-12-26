@@ -830,6 +830,21 @@ mod permissions {
     }
 
     #[test]
+    fn a_request_shows_what_this_version_does_not_know() {
+        let mut rig = Rig::default();
+        rig.prompt("go");
+        rig.events();
+        let mut call = execute("t1");
+        call["rawInput"]["additionalPermissions"] = json!({ "network": true });
+        rig.ask(5, call, options());
+        let asked = requests(&rig.events());
+        let RequestBody::Approval { input, .. } = &asked[0].2 else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(input["additionalPermissions"], json!({ "network": true }));
+    }
+
+    #[test]
     fn a_request_names_its_call_and_waits_for_the_user() {
         let mut rig = Rig::default();
         rig.prompt("go");

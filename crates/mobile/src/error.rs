@@ -52,9 +52,11 @@ pub enum CoreError {
         "{address} does not answer like a Connect server ({reason}). Check the address, and that its proxy lets WebSockets through."
     )]
     NotConnect { address: String, reason: String },
-    /// The words of the server.
-    #[error("{0}")]
-    Connect(String),
+    /// What the server says about a refusal, which is not the app's own word.
+    #[error("{address} says: {message}")]
+    Connect { address: String, message: String },
+    #[error("This phone is signed in at {0}.")]
+    OtherConnect(String),
     #[error(
         "Your session at {0} has ended. Sign in again in the list of machines to reach them from anywhere."
     )]

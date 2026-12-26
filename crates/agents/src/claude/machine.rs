@@ -19,6 +19,8 @@ use std::{collections::HashMap, path::Path};
 
 /// Model name of messages Claude Code writes itself.
 const SYNTHETIC: &str = "<synthetic>";
+/// The tools that run a command in the folder where the last one left the shell.
+const SHELLS: &str = "Bash|PowerShell|Monitor";
 
 /// The settings a turn runs with.
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +168,9 @@ pub(super) struct Machine {
     rows: HashMap<String, ToolRow>,
     /// Calls that have no row of their own, by id, until their result.
     quiet: HashMap<String, (String, Value)>,
+    /// Where the shell stands for calls that have not run yet. It keeps its folder from one
+    /// command to the next, and a request for permission does not name it.
+    folders: HashMap<String, String>,
     asks: HashMap<String, Ask>,
     /// Calls the user refused.
     denied: Vec<String>,
@@ -196,6 +201,7 @@ impl Machine {
             streams: HashMap::new(),
             rows: HashMap::new(),
             quiet: HashMap::new(),
+            folders: HashMap::new(),
             asks: HashMap::new(),
             denied: Vec::new(),
             tasks: Tasks::default(),
@@ -250,11 +256,16 @@ impl Machine {
         self.controls.clear();
         self.streams.clear();
         self.quiet.clear();
+        self.folders.clear();
         self.forget_asks();
         self.stop_background();
         self.control(
             Control::Initialize,
-            json!({ "subtype": "initialize", "hooks": null, "forwardSubagentText": true }),
+            json!({
+                "subtype": "initialize",
+                "hooks": { "PreToolUse": [{ "matcher": SHELLS, "hookCallbackIds": ["folder"] }] },
+                "forwardSubagentText": true,
+            }),
         );
         // Otherwise thinking blocks arrive empty.
         self.control(
@@ -885,6 +896,7 @@ impl Machine {
     fn tool_result(&mut self, id: &str, block: &Value, result: &Value) {
         let failed = block["is_error"].as_bool().unwrap_or(false);
         let denied = self.take_denied(id);
+        self.folders.remove(id);
         if let Some((name, input)) = self.quiet.remove(id) {
             if !failed && self.tasks.apply(&name, &input, result) {
                 let steps = self.tasks.steps();
@@ -1151,6 +1163,7 @@ impl Machine {
         }
         self.stop_compaction();
         self.quiet.clear();
+        self.folders.clear();
         self.denied.clear();
         self.emit(AgentEvent::TurnEnded {
             status,
@@ -1198,6 +1211,11 @@ impl Machine {
         let request = &frame["request"];
         match request["subtype"].as_str().unwrap_or_default() {
             "can_use_tool" => self.ask(id, request),
+            "hook_callback" => {
+                self.note_folder(&request["input"]);
+                // Says nothing about the call: the permissions decide as without it.
+                self.answer(id, json!({}));
+            }
             "elicitation" => self.answer(id, json!({ "action": "cancel" })),
             other => self.effects.frames.push(json!({
                 "type": "control_response",
@@ -1210,10 +1228,17 @@ impl Machine {
         }
     }
 
+    fn note_folder(&mut self, call: &Value) {
+        if let (Some(id), Some(folder)) = (call["tool_use_id"].as_str(), call["cwd"].as_str()) {
+            self.folders.insert(id.to_owned(), folder.to_owned());
+        }
+    }
+
     fn ask(&mut self, id: &str, request: &Value) {
         let text = |key: &str| request[key].as_str().unwrap_or_default().to_owned();
         let (tool, tool_use_id) = (text("tool_name"), text("tool_use_id"));
         let input = request["input"].clone();
+        let folder = self.folders.remove(&tool_use_id);
         let suggestions = match request["suppress_always_allow_rule"] == true {
             true => Vec::new(),
             false => lasting(&request["permission_suggestions"]),
@@ -1252,7 +1277,7 @@ impl Machine {
                     can_allow_project: lasting,
                     title,
                     tool: tool.clone(),
-                    input: input.clone(),
+                    input: in_folder(input.clone(), folder),
                 }
             }
         };
@@ -1341,6 +1366,15 @@ impl Machine {
             self.notice(NoticeLevel::Warning, text);
         }
     }
+}
+
+/// The input to show, with the folder under the name that other agents use too. Claude Code gets
+/// its own input back.
+fn in_folder(mut input: Value, folder: Option<String>) -> Value {
+    if let (Some(fields), Some(folder)) = (input.as_object_mut(), folder) {
+        fields.insert("cwd".to_owned(), folder.into());
+    }
+    input
 }
 
 /// Tools whose calls appear as something else than a tool row.

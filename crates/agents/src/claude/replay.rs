@@ -272,7 +272,7 @@ fn unknown_and_broken_frames_are_ignored() {
 fn unsupported_requests_are_answered() {
     let mut machine = connected();
     let request = |subtype: &str| json!({"type": "control_request", "request_id": "r", "request": {"subtype": subtype}});
-    machine.frame(&request("hook_callback").to_string());
+    machine.frame(&request("tomorrow").to_string());
     let frames = machine.take().frames;
     assert_eq!(frames[0]["response"]["subtype"], "error");
     machine.frame(&request("elicitation").to_string());
@@ -512,6 +512,63 @@ fn rule(destination: &str) -> Value {
 
 fn allow(scope: AllowScope) -> RequestAnswer {
     RequestAnswer::Allow { scope }
+}
+
+#[test]
+fn a_command_is_shown_with_the_folder_where_the_shell_stands() {
+    let mut machine = connected();
+    let stands = |machine: &mut Machine, id: &str, input: Value| {
+        let call = json!({"subtype": "hook_callback", "callback_id": "folder", "input": input});
+        machine.frame(
+            &json!({"type": "control_request", "request_id": id, "request": call}).to_string(),
+        );
+        // Without an answer Claude Code would wait, and an error may refuse the call.
+        let frames = machine.take().frames;
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["response"]["subtype"], "success");
+        assert_eq!(frames[0]["response"]["request_id"], id);
+        assert_eq!(frames[0]["response"]["response"], json!({}));
+    };
+    let shown = |events: Vec<AgentEvent>| match &events[..] {
+        [
+            AgentEvent::Request {
+                body: RequestBody::Approval { input, .. },
+                ..
+            },
+        ] => input.clone(),
+        other => panic!("{other:?}"),
+    };
+    let input = json!({"command": "rm -rf *"});
+    stands(
+        &mut machine,
+        "h",
+        json!({"tool_use_id": "t", "cwd": "/shop/db"}),
+    );
+    let asked = shown(ask(&mut machine, "Bash", input.clone(), json!({})));
+    assert_eq!(asked, json!({"command": "rm -rf *", "cwd": "/shop/db"}));
+    let answer = respond(&mut machine, allow(AllowScope::Once));
+    assert_eq!(answer["updatedInput"], input, "it gets back what it sent");
+
+    // The folder of one call is not the one of the next, and an old version says none.
+    let asked = shown(ask(&mut machine, "Bash", input.clone(), json!({})));
+    assert_eq!(asked, input);
+    respond(&mut machine, allow(AllowScope::Once));
+    for strange in [
+        Value::Null,
+        json!({"cwd": "/a"}),
+        json!({"tool_use_id": "t"}),
+    ] {
+        stands(&mut machine, "h", strange);
+        assert_eq!(
+            shown(ask(&mut machine, "Bash", input.clone(), json!({}))),
+            input
+        );
+        respond(&mut machine, allow(AllowScope::Once));
+    }
+    machine.connect();
+    let hooks = &machine.take().frames[0]["request"]["hooks"]["PreToolUse"][0];
+    assert_eq!(hooks["hookCallbackIds"], json!(["folder"]));
+    assert!(hooks["matcher"].as_str().unwrap().contains("Bash"));
 }
 
 #[test]

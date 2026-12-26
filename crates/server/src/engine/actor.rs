@@ -523,9 +523,12 @@ impl Actor {
         if !sent {
             return conflict("The agent is no longer waiting for this answer.");
         }
+        // From here on the agent has it: a full disk must not make it look refused.
         if let Some(answered) = answered(&request, &answer) {
             let item = self.timeline.new_item(Some(&request.turn_id), answered);
-            self.save_rows(vec![item]).await?;
+            if let Err(error) = self.save_rows(vec![item]).await {
+                tracing::warn!(thread = %self.id, "an answer is not in the conversation: {error}");
+            }
         }
         if let RequestAnswer::ApprovePlan { mode } = answer {
             // The agent changes its own mode when it gets this answer.
@@ -540,7 +543,10 @@ impl Actor {
                 config.plan = false;
             }
         }
-        self.close_request(&native).await
+        if let Err(error) = self.close_request(&native).await {
+            tracing::warn!(thread = %self.id, "an answered request is still stored: {error}");
+        }
+        Ok(())
     }
 
     /// Stops the agent and holds the queue.

@@ -140,8 +140,8 @@ impl Desk {
                 tool: "Bash".into(),
                 kind: ToolKind::Command,
                 title: "Remove".into(),
-                reason: Some("It is old".into()),
-                input: serde_json::json!({ "command": "rm\nété\u{202e}" }),
+                reason: Some("It\n\nis old".into()),
+                input: serde_json::json!({ "command": "rm\nété\u{202e}", "cwd": "/shop" }),
                 changes: Vec::new(),
                 can_allow_session: false,
                 can_allow_project: false,
@@ -209,12 +209,13 @@ async fn what_happens_reaches_two_phones_and_is_taken_back_on_both() {
                     Some(PhoneCommand {
                         text: "rm\nété\u{202e}".into(),
                         folder: "/shop".into(),
-                        reason: Some("It is old".into()),
+                        reason: Some("It  is old".into()),
                     }),
                 ),
                 Access::ReadOnly => ("Wants your approval", None),
             };
             assert_eq!((&*told.text, told.command), (text, command));
+            assert_eq!(told.brief, "Wants your approval");
         }
     }
     desk.app.store.request_delete(&"a".into()).await.unwrap();

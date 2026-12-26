@@ -6,7 +6,9 @@ use crate::{
     remote::{Net, Opened},
     routes::Ways,
 };
-use rustycrew_proto::{AllowScope, ErrorCode, RequestAnswer, RpcError, rpc::RequestRespond};
+use rustycrew_proto::{
+    AllowScope, ErrorCode, RequestAnswer, RpcError, in_order, rpc::RequestRespond, visible,
+};
 use std::time::{Duration, SystemTime};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -38,10 +40,19 @@ pub struct TextPart {
 /// The text with nothing hidden in it.
 #[uniffi::export]
 pub fn visible_text(text: String) -> Vec<TextPart> {
-    let parts = rustycrew_proto::visible(&text).into_iter();
+    let parts = visible(&text).into_iter();
     parts
-        .map(|(text, is_code)| TextPart { text, is_code })
+        .map(|(text, is_code)| TextPart {
+            text: in_order(&text),
+            is_code,
+        })
         .collect()
+}
+
+/// A text of somebody else for one line of the phone's own screens, with nothing hidden in it.
+pub(crate) fn one_line(text: &str) -> String {
+    let text: String = visible(text).into_iter().map(|(text, _)| text).collect();
+    text.replace(['\n', '\t'], " ")
 }
 
 /// The clock of the runtime stops while the phone sleeps, and the other one can be set: the
@@ -157,15 +168,18 @@ fn may_pass(error: &CoreError) -> bool {
     )
 }
 
+/// Only a refusal is certain. After an error of another kind the agent may have the answer.
 fn read(outcome: Result<(), RpcError>) -> Answered {
-    match outcome {
-        Ok(()) => Answered::Given,
-        Err(error) if matches!(error.code, ErrorCode::Conflict | ErrorCode::NotFound) => {
-            Answered::NoLonger
+    let Err(error) = outcome else {
+        return Answered::Given;
+    };
+    let problem = error.message;
+    match error.code {
+        ErrorCode::Conflict | ErrorCode::NotFound => Answered::NoLonger,
+        ErrorCode::Invalid | ErrorCode::Forbidden | ErrorCode::TooLate => {
+            Answered::NotSent { problem }
         }
-        Err(error) => Answered::NotSent {
-            problem: error.message,
-        },
+        ErrorCode::External | ErrorCode::Internal => Answered::Unsure { problem },
     }
 }
 
@@ -191,6 +205,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_refusal_means_that_the_command_does_not_run() {
+        let read = |code| read(Err(RpcError::new(code, "Why")));
+        let problem = || "Why".to_owned();
+        for code in [ErrorCode::Conflict, ErrorCode::NotFound] {
+            assert_eq!(read(code), Answered::NoLonger);
+        }
+        for code in [ErrorCode::Invalid, ErrorCode::Forbidden, ErrorCode::TooLate] {
+            assert_eq!(read(code), Answered::NotSent { problem: problem() });
+        }
+        for code in [ErrorCode::External, ErrorCode::Internal] {
+            assert_eq!(read(code), Answered::Unsure { problem: problem() });
+        }
+        // An older app, or a newer machine.
+        let unknown: ErrorCode = serde_json::from_str("\"tomorrow\"").unwrap();
+        assert_eq!(unknown, ErrorCode::Internal);
+    }
+
+    #[test]
     fn a_text_shows_what_is_hidden_in_it() {
         let parts = visible_text("ls\u{202e}é".into());
         let shown: Vec<_> = parts
@@ -199,5 +231,8 @@ mod tests {
             .collect();
         assert_eq!(shown, [("ls", false), ("U+202E", true), ("é", false)]);
         assert_eq!(visible_text(String::new()), []);
+        let turned = visible_text("cp א\u{2069} ב".into());
+        let shown: String = turned.into_iter().map(|part| part.text).collect();
+        assert_eq!(shown, "cp \u{2067}א\u{2069}U+2069 \u{2067}ב\u{2069}");
     }
 }

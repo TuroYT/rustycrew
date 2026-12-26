@@ -263,3 +263,34 @@ fn why_something_was_refused_is_told_before_the_refusal() {
         "{out:?}"
     );
 }
+
+#[test]
+fn a_command_is_shown_with_everything_that_changes_it() {
+    // As Codex 0.120 sends it, from the source of its protocol.
+    let usual = json!({
+        "kind": "command", "threadId": "t", "turnId": "1", "itemId": "i", "startedAtMs": 5,
+        "approvalId": null, "environmentId": "local", "reason": "Why", "command": "ls",
+        "cwd": "/shop", "commandActions": [{ "type": "unknown", "command": "ls" }],
+        "additionalPermissions": null, "proposedExecpolicyAmendment": ["ls"],
+        "proposedNetworkPolicyAmendments": null, "availableDecisions": ["accept", "cancel"],
+    });
+    let shown = json!({ "command": "ls", "cwd": "/shop" });
+    assert_eq!(asked_command(&usual), shown);
+    let more = [
+        (
+            "additionalPermissions",
+            json!({ "network": { "enabled": true } }),
+        ),
+        ("environmentId", json!("devbox")),
+        ("kind", json!("writeStdin")),
+        ("somethingNew", json!(false)),
+    ];
+    for (key, value) in more {
+        let mut params = usual.clone();
+        params[key] = value.clone();
+        let mut shown = shown.clone();
+        shown[key] = value;
+        assert_eq!(asked_command(&params), shown, "{key}");
+    }
+    assert_eq!(asked_command(&Value::Null), json!({ "command": "" }));
+}

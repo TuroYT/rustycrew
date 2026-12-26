@@ -107,6 +107,24 @@ pub fn is_local_network(address: &str) -> bool {
     Address::parse(address).is_ok_and(|address| address.is_local())
 }
 
+/// Whether the address is the phone itself, where another app may answer. `false` for what is no
+/// address.
+#[uniffi::export]
+pub fn is_this_phone(address: &str) -> bool {
+    match Url::parse(address).as_ref().map(Url::host) {
+        Ok(Some(Host::Domain(name))) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Ok(Some(Host::Ipv4(ip))) => ip.is_loopback() || ip.is_unspecified(),
+        Ok(Some(Host::Ipv6(ip))) => {
+            let mapped = ip.to_ipv4_mapped();
+            ip.is_loopback() || ip.is_unspecified() || mapped.is_some_and(|ip| ip.is_loopback())
+        }
+        _ => false,
+    }
+}
+
 /// What a QR code or a link of `rustycrew pair` says.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PairingLink {
@@ -266,6 +284,26 @@ mod tests {
             "",
         ] {
             assert!(!is_local_network(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_phone_itself_is_recognised() {
+        for here in [
+            "http://localhost:8080",
+            "http://LOCALHOST.",
+            "http://a.localhost",
+            "http://127.0.0.1",
+            "http://127.1:80",
+            "http://0.0.0.0:1",
+            "https://[::1]",
+            "http://[::]",
+            "http://[::ffff:127.0.0.1]",
+        ] {
+            assert!(is_this_phone(here), "{here}");
+        }
+        for other in ["", "https://localhost.example.com", "http://192.168.1.4"] {
+            assert!(!is_this_phone(other), "{other}");
         }
     }
 
