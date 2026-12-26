@@ -29,7 +29,7 @@ fn family(item: DetailsItem) -> Option<u8> {
     }
 }
 
-/// The blocks between two lines of the card.
+/// The blocks that stand together.
 fn units(items: &[DetailsItem]) -> Vec<Vec<DetailsItem>> {
     items
         .chunk_by(|a, b| family(*a).is_some() && family(*a) == family(*b))
@@ -117,7 +117,7 @@ pub fn ThreadDetails(
     let block = move |item: DetailsItem| view! { <Block item id drag card/> };
     view! {
         <section
-            class="details-card floating" aria-label="Thread details" node_ref=card
+            class="details-card" aria-label="Thread details" node_ref=card
             on:contextmenu=move |event| app.ui.context_menu(&event, choices(app))
         >
             <ScrollFade>

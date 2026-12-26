@@ -756,7 +756,7 @@ fn Launcher() -> impl IntoView {
     view! {
         <div class="launcher" role="group" aria-label="Open a surface" on:keydown=on_key>
             <div>
-                <h3>"Open a surface"</h3>
+                <h3 class="cut">"Open a surface"</h3>
                 {rows.into_iter().collect_view()}
             </div>
         </div>

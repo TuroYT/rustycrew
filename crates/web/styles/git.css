@@ -1,4 +1,4 @@
-/* Git in the details card, its dialogs, and pull requests. See src/panel/git/ and
+/* Git in the thread details, its dialogs, and pull requests. See src/panel/git/ and
    src/pull_requests.rs. */
 
 /* The next step, and the menu of the others. */
@@ -9,7 +9,7 @@
 }
 .git-group.git-running {
   align-items: flex-start;
-  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.055));
+  background: var(--muted);
 }
 .git-group > .details-row {
   flex: 1;
@@ -17,19 +17,8 @@
 }
 .details-row:disabled,
 .details-row[aria-disabled] {
-  color: color-mix(in srgb, var(--foreground) 51%, transparent);
+  color: var(--muted-foreground);
   cursor: not-allowed;
-}
-.git-separator {
-  flex: none;
-  width: 1px;
-  height: 1rem;
-  background: color-mix(in srgb, var(--border) 65%, transparent);
-  opacity: 0;
-}
-.git-group:hover .git-separator,
-.git-group:focus-within .git-separator {
-  opacity: 1;
 }
 .git-options {
   flex: none;
@@ -42,7 +31,7 @@
 }
 .git-options:hover,
 .git-options[aria-expanded="true"] {
-  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.08));
+  background: var(--accent);
 }
 .git-options:disabled {
   opacity: 0.5;
@@ -62,9 +51,8 @@
   min-width: 0;
   min-height: 2rem;
   padding: 0.375rem 0.625rem;
-  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  color: var(--foreground);
   font-size: 0.8125rem;
-  font-weight: 500;
   line-height: 1.25rem;
 }
 .git-state > .icon,
@@ -111,18 +99,11 @@
 .details-row > .diff-counts {
   font-size: inherit;
 }
-.git-counting .skeleton {
-  border-radius: 999px;
-}
 
 /* The commit dialog. */
 .commit-box {
   display: grid;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  border-radius: var(--radius-xl);
-  background: light-dark(rgb(0 0 0 / 0.02), rgb(255 255 255 / 0.035));
-  box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.05));
+  gap: 1rem;
   font-size: var(--text-sm);
 }
 .commit-where {
@@ -177,8 +158,7 @@
   padding: 0.25rem;
   overflow: auto;
   border-radius: var(--radius-lg);
-  background: var(--background);
-  box-shadow: 0 0 0 1px var(--border);
+  background: var(--field);
 }
 .commit-files > ul li {
   display: flex;
@@ -222,9 +202,8 @@
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--destructive) 20%, transparent);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--destructive) 5%, transparent);
+  background: var(--muted);
   color: var(--destructive-foreground);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
@@ -275,8 +254,9 @@
 .request {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1.25rem;
-  padding: 1rem;
+  gap: 1.75rem;
+  max-width: 52rem;
+  padding: 0.75rem 1rem 2rem;
   font-size: var(--text-sm);
 }
 .request-head {
@@ -285,10 +265,11 @@
   gap: 0.5rem;
 }
 .request-head h2 {
-  font-size: var(--text-base);
-  font-weight: 600;
-  line-height: 1.375;
+  font-size: var(--text-said);
+  font-weight: 700;
+  line-height: 1.6875rem;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 .request-head h2 span {
   color: var(--muted-foreground);
@@ -340,8 +321,6 @@
   align-items: center;
   gap: 0.5rem;
   margin-top: 0.25rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 .request-facts {
   margin: 0;
@@ -378,8 +357,8 @@
   gap: 0.5rem;
 }
 .request h3 {
-  font-size: var(--text-sm);
-  font-weight: 500;
+  font-size: var(--text-read);
+  font-weight: 700;
 }
 .request-comments {
   display: flex;
@@ -400,10 +379,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.request-comment {
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+.request-comment + .request-comment {
+  margin-top: 1rem;
 }
 .request-place {
   display: flex;
@@ -414,8 +391,7 @@
 }
 .request-reply {
   margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border);
+  padding-inline-start: 1.5rem;
 }
 .request-comment header {
   display: flex;
@@ -427,7 +403,7 @@
 }
 .request-comment header strong {
   color: var(--foreground);
-  font-weight: 500;
+  font-weight: 600;
 }
 .request-comment header a {
   margin-inline-start: auto;
@@ -436,15 +412,13 @@
 }
 
 .checks {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
   font-size: var(--text-xs);
   --icon: 0.875rem;
 }
 .checks > header {
   display: flex;
   gap: 0.5rem;
-  padding: 0.625rem 0.75rem;
+  padding-bottom: 0.375rem;
 }
 .checks > header > span:first-child {
   margin-top: 0.125rem;
@@ -463,9 +437,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 2rem;
-  padding-inline: 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  min-height: 1.75rem;
 }
 .checks li > span:first-child {
   flex: none;
@@ -475,13 +447,14 @@
   flex: 1;
 }
 .checks li > a {
-  color: var(--primary);
+  color: var(--muted-foreground);
 }
 .checks li > a:hover {
+  color: var(--foreground);
   text-decoration: underline;
 }
 .checks > .button {
-  margin: 0.25rem 0.5rem;
+  margin-top: 0.25rem;
 }
 .check-passed {
   color: var(--pr-open);
@@ -517,16 +490,12 @@
   gap: 0.5rem;
 }
 .pr-project h2 {
-  font-size: var(--text-sm);
-  font-weight: 500;
+  font-size: var(--text-read);
+  font-weight: 700;
 }
+/* The text of the lines stands under the name of the project. */
 .pr-list {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  overflow: hidden;
-}
-.pr-list li + li {
-  border-top: 1px solid var(--border);
+  margin-inline: -0.75rem;
 }
 .pr-line {
   display: flex;
@@ -534,6 +503,7 @@
   gap: 0.625rem;
   min-height: 2.5rem;
   padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-lg);
   color: var(--foreground);
   font-size: var(--text-sm);
 }

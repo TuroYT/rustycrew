@@ -101,10 +101,10 @@
   --pr-merged: light-dark(#5b4a86, #c3b5ea);
 
   /* Terminal */
-  --terminal-background: var(--background);
+  --terminal-background: var(--well);
   --terminal-foreground: var(--foreground);
   --terminal-cursor: var(--ink);
-  --terminal-selection: color-mix(in srgb, var(--ink) 22%, var(--page));
+  --terminal-selection: color-mix(in srgb, var(--ink) 22%, var(--well));
 
   /* Marks */
   --search-match: light-dark(#f3dfa0, #5c4e22);

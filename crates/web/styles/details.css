@@ -1,10 +1,15 @@
-/* The thread details card. See src/thread/details.rs; where it floats is in layout.css. */
+/* The thread details. See src/thread/details.rs; where they stand is in layout.css. Plain rows
+   on the page beside the conversation, a sheet when they cover it. */
 
 .details-card {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: var(--radius-2xl);
+}
+.details-slot.over > .details-card {
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  box-shadow: var(--shadow-float);
 }
 /* The find bar takes the corner. A class, since `:has()` on the whole screen would have the
    styles of all its buttons worked out again for each part of the conversation that is drawn. */
@@ -15,16 +20,13 @@
   transition: top 0.15s ease-out;
 }
 
-/* Blocks come in units, with a line between those that show something. */
+/* Blocks come in units, with some air between them. */
 .details-unit {
-  padding: 0.5rem 0.5rem 0.625rem;
+  padding: 0.5rem;
 }
 .details-unit:not(:has(.details-content > *, > .details-row)),
 .details-block:not(:has(> .details-content > *)) {
   display: none;
-}
-.details-unit:has(.details-content > *) ~ .details-unit {
-  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
 .details-block {
   position: relative;
@@ -37,8 +39,7 @@
   position: absolute;
   inset: -1px 0 auto;
   height: 2px;
-  border-radius: 1px;
-  background: var(--primary);
+  background: var(--foreground);
 }
 .details-block[data-drop="below"]::after {
   inset: auto 0 -1px;
@@ -82,9 +83,8 @@
   height: 2rem;
   padding-inline: 0.625rem;
   border-radius: var(--radius-lg);
-  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  color: var(--foreground);
   font-size: 0.8125rem;
-  font-weight: 500;
   text-align: start;
 }
 .details-row > .icon {
@@ -99,7 +99,7 @@ button.details-row {
   transition: scale 0.1s;
 }
 button.details-row:hover:not([aria-disabled], :disabled) {
-  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.08));
+  background: var(--accent);
 }
 button.details-row:active:not([aria-disabled], :disabled) {
   scale: 0.97;
@@ -111,8 +111,7 @@ button.details-row:active:not([aria-disabled], :disabled) {
   gap: 0.25rem;
   margin-inline-start: auto;
   color: var(--muted-foreground);
-  font-size: var(--text-2xs);
-  font-weight: 400;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 /* Opens a list, at the place of the button of a split row. */
@@ -123,7 +122,8 @@ button.details-row:active:not([aria-disabled], :disabled) {
   color: var(--icon-muted);
 }
 .details-end.needs-you {
-  color: var(--warning-foreground);
+  color: var(--turn-text);
+  font-weight: 600;
 }
 .details-end.failed {
   color: var(--destructive-foreground);
@@ -140,7 +140,7 @@ button.details-row:active:not([aria-disabled], :disabled) {
   rotate: 90deg;
 }
 
-/* A row and its menu: the line between them shows when one is about to press. */
+/* A row and its menu. */
 .details-split {
   position: relative;
   display: flex;
@@ -148,7 +148,7 @@ button.details-row:active:not([aria-disabled], :disabled) {
 }
 .details-split:hover,
 .details-split:has([aria-expanded="true"]) {
-  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.055));
+  background: var(--muted);
 }
 .details-split > .details-row {
   flex: 1;
@@ -156,7 +156,6 @@ button.details-row:active:not([aria-disabled], :disabled) {
   border-end-end-radius: 0;
 }
 .details-more {
-  position: relative;
   flex: none;
   display: grid;
   place-items: center;
@@ -167,19 +166,7 @@ button.details-row:active:not([aria-disabled], :disabled) {
   color: var(--icon-muted);
 }
 .details-more:is(:hover, [aria-expanded="true"]) {
-  background: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.08));
-}
-.details-more::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  width: 1px;
-  height: 1rem;
-  background: color-mix(in srgb, var(--border) 65%, transparent);
-  opacity: 0;
-}
-.details-split:is(:hover, :focus-within, :has([aria-expanded="true"])) > .details-more::before {
-  opacity: 1;
+  background: var(--accent);
 }
 
 .details-request {
@@ -213,8 +200,8 @@ button.details-row:active:not([aria-disabled], :disabled) {
   min-height: 2rem;
   padding-inline: 0.625rem;
   color: var(--muted-foreground);
-  font-size: var(--text-2xs);
-  font-weight: 500;
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 .details-toggle {
   gap: 0.375rem;
@@ -296,7 +283,7 @@ button.details-row:active:not([aria-disabled], :disabled) {
   border-radius: 2px;
   background: linear-gradient(
     to right,
-    var(--meter, var(--primary)) var(--fill),
+    var(--meter, var(--muted-foreground)) var(--fill),
     color-mix(in srgb, var(--foreground) 10%, transparent) var(--fill)
   );
 }
