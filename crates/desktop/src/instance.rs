@@ -126,6 +126,8 @@ fn claim_within(folder: &Folder, patience: Duration) -> anyhow::Result<Option<In
 }
 
 fn knock(door: &Door) -> bool {
+    #[cfg(windows)]
+    rustycrew_platform::give_focus_away();
     let activation = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
         .iter()
         .find_map(|name| std::env::var(name).ok())

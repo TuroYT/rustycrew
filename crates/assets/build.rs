@@ -35,7 +35,9 @@ fn main() -> io::Result<()> {
     }
 
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap_or_default());
-    let mut code = String::from("pub static FILES: &[(&str, fn() -> Stored)] = &[\n");
+    let mut code = String::from(
+        "type File = (&'static str, fn() -> Stored);\npub static FILES: &[File] = &[\n",
+    );
     for (at, file) in files.into_iter().enumerate() {
         let relative = file.strip_prefix(&dist).map_err(io::Error::other)?;
         let name = relative.to_string_lossy().replace('\\', "/");
