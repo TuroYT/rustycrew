@@ -10,7 +10,8 @@ use crate::{
         tools::{self, Root},
         usage::{self, Spending},
     },
-    probe::{claude_commands, claude_default, claude_models},
+    models::{claude_default, claude_models},
+    probe::claude_commands,
     *,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -58,7 +59,6 @@ impl Config {
         let tuning = &self.tuning;
         [
             ("fastMode", tuning.fast),
-            ("ultracode", tuning.ultracode),
             ("alwaysThinkingEnabled", tuning.thinking),
         ]
         .into_iter()
@@ -71,7 +71,6 @@ impl Config {
         json!({
             "effortLevel": self.effort,
             "fastMode": self.tuning.fast.unwrap_or_default(),
-            "ultracode": self.tuning.ultracode.unwrap_or_default(),
         })
     }
 
@@ -422,11 +421,7 @@ impl Machine {
         if self.held.is_empty() || (undecided && !self.is_working()) {
             return;
         }
-        let mut held = std::mem::take(&mut self.held);
-        if self.config.tuning.ultrathink {
-            held.iter_mut()
-                .for_each(|prompt| ask_to_think(&mut prompt.text));
-        }
+        let held = std::mem::take(&mut self.held);
         for prompt in &held {
             self.effects.frames.push(user_frame(prompt));
         }
@@ -1485,15 +1480,6 @@ fn reason(request: &Value) -> Option<String> {
     (!reason.is_empty()).then_some(reason)
 }
 
-/// Claude Code reads the word in a message, but a command only at its very start.
-fn ask_to_think(text: &mut String) {
-    const ASK: &str = "Ultrathink:";
-    let said = text.trim_start();
-    if !said.is_empty() && !said.starts_with('/') && !said.starts_with(ASK) {
-        text.insert_str(0, "Ultrathink:\n");
-    }
-}
-
 fn api_error(kind: &str, text: &str, model: Option<&str>) -> Failure {
     // The model itself was refused.
     if kind == "model_not_found" || text.contains("issue with the selected model") {
@@ -1545,21 +1531,6 @@ fn result_errors(frame: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn deep_thinking_is_asked_for_in_the_message() {
-        for (said, sent) in [
-            ("Fix it", "Ultrathink:\nFix it"),
-            ("é", "Ultrathink:\né"),
-            ("", ""),
-            ("/compact now", "/compact now"),
-            ("Ultrathink: go", "Ultrathink: go"),
-        ] {
-            let mut text = said.to_owned();
-            ask_to_think(&mut text);
-            assert_eq!(text, sent);
-        }
-    }
 
     #[test]
     fn a_refused_model_says_what_to_do() {

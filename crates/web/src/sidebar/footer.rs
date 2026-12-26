@@ -87,7 +87,6 @@ mod tests {
             default_model: None,
             commands: Vec::new(),
             capabilities: Capabilities::default(),
-            update: None,
         }
     }
 

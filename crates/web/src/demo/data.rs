@@ -48,64 +48,30 @@ pub fn scratch() -> Project {
 }
 
 fn agents() -> Vec<AgentInfo> {
-    let switch = |id: &str, label: &str, description: &str| ModelOption {
-        id: id.into(),
-        label: label.into(),
-        description: Some(description.into()),
-        choices: Vec::new(),
-        default: ModelOption::OFF.into(),
-    };
-    let window = |id: &str, label: &str| EffortInfo {
-        label: label.into(),
-        default: id == "200k",
-        ..EffortInfo::new(id)
-    };
-    let context = ModelOption {
-        id: "context".into(),
-        label: "Context Window".into(),
-        description: None,
-        choices: vec![window("200k", "200k"), window("1m", "1M")],
-        default: "200k".into(),
-    };
     let model = |id: &str, name: &str, efforts: &[&str]| ModelInfo {
         name: name.into(),
-        efforts: efforts
-            .iter()
-            .map(|id| EffortInfo {
-                default: *id == "high",
-                description: match *id {
-                    "low" => Some("Quick answers with little thinking".into()),
-                    "xhigh" => Some("Long thinking for hard problems".into()),
-                    _ => None,
-                },
-                ..EffortInfo::new(*id)
-            })
-            .collect(),
+        efforts: efforts.iter().copied().map(EffortInfo::new).collect(),
         context_window: Some(200_000),
         ..ModelInfo::new(id)
     };
     let all = ["low", "medium", "high", "xhigh", "max"];
-    let opus = ModelInfo {
-        aliases: vec!["opus".into()],
-        options: vec![
-            switch("fast", "Fast mode", "Answers faster, and costs more"),
-            switch(
-                "ultracode",
-                "Ultracode",
-                "Plans large work and shares it out",
-            ),
-        ],
-        ..model("claude-opus-5-6", "Claude Opus 5.6", &all)
+    let named = |alias: &str, model: ModelInfo| ModelInfo {
+        aliases: vec![alias.into()],
+        ..model
     };
-    let sonnet = ModelInfo {
-        aliases: vec!["sonnet".into()],
-        options: vec![context.clone()],
-        ..model("claude-sonnet-5-5", "Claude Sonnet 5.5", &all)
+    let fast = |model: ModelInfo| ModelInfo {
+        options: vec![ModelOption {
+            id: "fast".into(),
+            label: "Fast Mode".into(),
+            description: None,
+            choices: Vec::new(),
+            default: ModelOption::OFF.into(),
+        }],
+        ..model
     };
-    let older = |id: &str, name: &str| ModelInfo {
+    let older = |model: ModelInfo| ModelInfo {
         legacy: true,
-        options: vec![context.clone()],
-        ..model(id, name, &all[..3])
+        ..model
     };
     let capabilities = Capabilities {
         steer: true,
@@ -130,11 +96,18 @@ fn agents() -> Vec<AgentInfo> {
             status: AgentStatus::Ready,
             version: Some("2.1.0".into()),
             models: vec![
-                opus,
-                sonnet,
-                model("claude-haiku-5-5", "Claude Haiku 5.5", &[]),
-                older("claude-opus-4-6", "Claude Opus 4.6"),
-                older("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+                named("opus", model("claude-opus-5-6", "Claude Opus 5.6", &all)),
+                fast(named(
+                    "fable",
+                    model("claude-fable-5-2", "Claude Fable 5.2", &all),
+                )),
+                named(
+                    "sonnet",
+                    model("claude-sonnet-5-6", "Claude Sonnet 5.6", &all),
+                ),
+                named("haiku", model("claude-haiku-5-5", "Claude Haiku 5.5", &all)),
+                older(fast(model("claude-opus-5-5", "Claude Opus 5.5", &all))),
+                older(model("claude-sonnet-5-5", "Claude Sonnet 5.5", &all)),
             ],
             default_model: Some("claude-opus-5-6".into()),
             commands: vec![
@@ -142,15 +115,6 @@ fn agents() -> Vec<AgentInfo> {
                 command("review", "Review the current changes"),
             ],
             capabilities: capabilities.clone(),
-            update: Some(AgentUpdate {
-                latest: Some("2.1.352".into()),
-                command: Some("claude update".into()),
-                waiting: vec![WaitingModel {
-                    id: "claude-fable-5-2".into(),
-                    name: "Claude Fable 5.2".into(),
-                    min_version: "2.1.321".into(),
-                }],
-            }),
         },
         AgentInfo {
             id: "codex".into(),
@@ -178,7 +142,6 @@ fn agents() -> Vec<AgentInfo> {
                 ],
                 ..capabilities
             },
-            update: None,
         },
         AgentInfo {
             id: "opencode".into(),
@@ -192,7 +155,6 @@ fn agents() -> Vec<AgentInfo> {
             default_model: None,
             commands: Vec::new(),
             capabilities: Capabilities::default(),
-            update: None,
         },
     ]
 }

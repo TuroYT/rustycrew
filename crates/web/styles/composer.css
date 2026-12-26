@@ -1239,12 +1239,6 @@
 .model-more {
   color: var(--muted-foreground);
 }
-.model-notice {
-  flex: none;
-  padding: 0.5rem 1rem;
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-}
 .model-speed {
   margin-inline-end: auto;
 }

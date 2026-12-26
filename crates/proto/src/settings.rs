@@ -31,9 +31,6 @@ pub struct Settings {
     pub favorite_models: Vec<FavoriteModel>,
     /// Give agents the RustyCrew tools (list threads, delegate work, schedule).
     pub agent_tools: bool,
-    /// Look for new models and new versions of the agents. Only public files are read, and
-    /// nothing about the user is sent.
-    pub agent_updates: bool,
     /// Shell for terminals. Empty uses the login shell.
     pub shell: String,
     /// Agents besides the built-in ones, and overrides of the built-in ones.
@@ -68,7 +65,6 @@ impl Default for Settings {
             settle_on_merge: true,
             favorite_models: Vec::new(),
             agent_tools: true,
-            agent_updates: true,
             shell: String::new(),
             agents: BTreeMap::new(),
             keybindings: BTreeMap::new(),
@@ -250,6 +246,14 @@ mod tests {
         let mut saved = sent.keep_hidden(&stored);
         saved.migrate_keybindings();
         assert!(saved.shortcuts().is_empty());
+    }
+
+    #[test]
+    fn a_setting_that_no_longer_exists_does_no_harm() {
+        let mut stored = serde_json::to_value(with_env("x")).unwrap();
+        stored["agent_updates"] = false.into();
+        let read: Settings = serde_json::from_value(stored).unwrap();
+        assert_eq!(read, with_env("x"));
     }
 
     #[test]

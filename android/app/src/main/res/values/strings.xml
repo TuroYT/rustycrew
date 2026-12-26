@@ -115,6 +115,7 @@
     <string name="no_screen_lock">This phone has no screen lock</string>
     <string name="no_screen_lock_detail">The app asks for the fingerprint, the face or the PIN that unlocks the phone. Set one in the settings of Android, then turn this on.</string>
 
+    <string name="check">Look for a new version of the app</string>
     <string name="update">Update to %1$s</string>
     <string name="update_loading">Downloading, %1$d%%</string>
     <string name="update_installing">Installing…</string>

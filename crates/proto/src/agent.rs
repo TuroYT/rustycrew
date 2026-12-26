@@ -144,7 +144,7 @@ pub struct ModelInfo {
     /// Other ids that mean this model, such as `opus`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
-    /// Replaced by a newer one: listed apart.
+    /// The agent has newer ones: listed apart.
     #[serde(default, skip_serializing_if = "is_false")]
     pub legacy: bool,
     /// What it can be asked besides an effort.
@@ -176,6 +176,29 @@ impl ModelInfo {
     pub fn is(&self, id: &str) -> bool {
         self.id == id || self.aliases.iter().any(|own| own.eq_ignore_ascii_case(id))
     }
+
+    /// The model `id` means, by its own id first.
+    pub fn find<'a>(models: &'a [Self], id: &str) -> Option<&'a Self> {
+        let exact = models.iter().find(|model| model.id == id);
+        exact.or_else(|| models.iter().find(|model| model.is(id)))
+    }
+}
+
+/// Every level that one of these models has, for a model that is not one of them.
+pub fn every_effort(models: &[ModelInfo]) -> Vec<EffortInfo> {
+    // The longest list first, since it has the others in their right order.
+    let mut models: Vec<_> = models.iter().collect();
+    models.sort_by_key(|model| std::cmp::Reverse(model.efforts.len()));
+    let mut all: Vec<EffortInfo> = Vec::new();
+    for effort in models.into_iter().flat_map(|model| &model.efforts) {
+        if all.iter().all(|known| known.id != effort.id) {
+            all.push(EffortInfo {
+                default: false,
+                ..effort.clone()
+            });
+        }
+    }
+    all
 }
 
 /// Something a model can be asked besides an effort, chosen in [`RunConfig::options`].
@@ -277,71 +300,23 @@ pub struct AgentInfo {
     pub default_model: Option<String>,
     pub commands: Vec<SlashCommand>,
     pub capabilities: Capabilities,
-    /// What a newer version of the program would bring. `None` when it is up to date, or
-    /// when nobody knows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update: Option<AgentUpdate>,
 }
 
 impl AgentInfo {
-    /// The model `id` means, by its own id first.
+    /// The model `id` means, see [`ModelInfo::find`].
     pub fn model(&self, id: &str) -> Option<&ModelInfo> {
-        let exact = self.models.iter().find(|model| model.id == id);
-        exact.or_else(|| self.models.iter().find(|model| model.is(id)))
+        ModelInfo::find(&self.models, id)
     }
-}
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentUpdate {
-    /// The version published, when it is newer than the one installed.
-    pub latest: Option<String>,
-    /// The command that updates the program the way it was installed.
-    pub command: Option<String>,
-    /// Models the installed version is too old for.
-    #[serde(default)]
-    pub waiting: Vec<WaitingModel>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WaitingModel {
-    pub id: String,
-    pub name: String,
-    pub min_version: String,
-}
-
-impl AgentUpdate {
-    /// "Update Claude Code to v2.1.321 or newer to use Claude Fable 5.2." for the models that
-    /// `query` finds, all of them when it is empty.
-    pub fn notice(&self, program: &str, query: &str) -> Option<String> {
-        let query = query.trim().to_lowercase();
-        let mut waiting: Vec<_> = self.waiting.iter().collect();
-        waiting.retain(|model| {
-            model.name.to_lowercase().contains(&query) || model.id.to_lowercase().contains(&query)
-        });
-        let version = waiting
-            .iter()
-            .map(|model| model.min_version.as_str())
-            .max_by_key(|version| version_numbers(version))?;
-        let names: Vec<_> = waiting.iter().map(|model| model.name.as_str()).collect();
-        let names = match names.as_slice() {
-            [rest @ .., before, last] if !rest.is_empty() => {
-                format!("{}, {before} and {last}", rest.join(", "))
-            }
-            names => names.join(" and "),
+    /// The levels to choose from with this model, or with the agent's own. One it does not list
+    /// may take any of those the others have.
+    pub fn efforts(&self, chosen: Option<&str>) -> Vec<EffortInfo> {
+        let Some(id) = chosen.or(self.default_model.as_deref()) else {
+            return Vec::new();
         };
-        Some(format!(
-            "Update {program} to v{version} or newer to use {names}."
-        ))
+        let known = self.model(id).map(|model| model.efforts.clone());
+        known.unwrap_or_else(|| every_effort(&self.models))
     }
-}
-
-/// The numbers of a version such as `v2.1.352` or `0.46.0-alpha.1`, to compare two of them.
-/// Whatever is no number counts as 0.
-pub fn version_numbers(version: &str) -> [u64; 3] {
-    let version = version.trim().trim_start_matches('v');
-    let release = version.split(['-', '+', ' ']).next().unwrap_or_default();
-    let mut numbers = release.split('.').map(|part| part.parse().unwrap_or(0));
-    std::array::from_fn(|_| numbers.next().unwrap_or(0))
 }
 
 /// Everything that shapes a turn, chosen per thread.
@@ -386,7 +361,6 @@ mod tests {
             default_model: None,
             commands: Vec::new(),
             capabilities: Capabilities::default(),
-            update: None,
         };
         let id = |asked: &str| agent.model(asked).map(|model| model.id.as_str());
         assert_eq!(id("Opus"), Some("claude-opus-9"));
@@ -423,38 +397,27 @@ mod tests {
     }
 
     #[test]
-    fn versions_compare_by_their_numbers() {
-        assert!(version_numbers("2.1.352") > version_numbers("2.1.99"));
-        assert!(version_numbers("v0.177.3") > version_numbers("0.46.0-alpha.1"));
-        assert_eq!(version_numbers("2.1"), [2, 1, 0]);
-        assert_eq!(version_numbers("1.2.3.4"), [1, 2, 3]);
-        assert_eq!(version_numbers(""), [0, 0, 0]);
-    }
-
-    #[test]
-    fn the_notice_names_the_models_and_the_highest_version() {
-        let model = |name: &str, min_version: &str| WaitingModel {
-            id: name.to_lowercase(),
-            name: name.into(),
-            min_version: min_version.into(),
+    fn a_model_that_is_not_listed_may_take_any_level() {
+        let model = |id: &str, levels: &[&str]| ModelInfo {
+            efforts: levels
+                .iter()
+                .map(|id| EffortInfo {
+                    default: true,
+                    ..EffortInfo::new(*id)
+                })
+                .collect(),
+            ..ModelInfo::new(id)
         };
-        let mut update = AgentUpdate::default();
-        assert_eq!(update.notice("Codex", ""), None);
-        update.waiting.push(model("Uno", "1.9.0"));
-        assert_eq!(
-            update.notice("Codex", " ").as_deref(),
-            Some("Update Codex to v1.9.0 or newer to use Uno.")
-        );
-        update.waiting.push(model("Due", "1.10.0"));
-        assert_eq!(
-            update.notice("Codex", "").as_deref(),
-            Some("Update Codex to v1.10.0 or newer to use Uno and Due.")
-        );
-        update.waiting.push(model("Tre", "1.2.0"));
-        let all = update.notice("Codex", "").unwrap();
-        assert!(all.ends_with("to use Uno, Due and Tre."), "{all}");
-        assert!(update.notice("Codex", "tre").unwrap().contains("v1.2.0"));
-        assert_eq!(update.notice("Codex", "zzz"), None);
+        let models = [
+            model("none", &[]),
+            model("some", &["low", "ultra"]),
+            model("most", &["low", "medium", "high"]),
+        ];
+        let all = every_effort(&models);
+        let ids: Vec<_> = all.iter().map(|effort| effort.id.as_str()).collect();
+        assert_eq!(ids, ["low", "medium", "high", "ultra"]);
+        assert!(all.iter().all(|effort| !effort.default));
+        assert!(every_effort(&[]).is_empty());
     }
 
     #[test]

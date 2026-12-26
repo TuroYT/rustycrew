@@ -76,7 +76,6 @@ abstract class Screen : ComponentActivity() {
         app.lock.screenShown()
         app.screens.value++
         app.watching.start()
-        app.updates.opened()
         hideFromRecents()
         showLock()
         asksToUnlock = app.lock.locked.value

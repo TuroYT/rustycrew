@@ -64,9 +64,8 @@ entries! {
     APP_WATCHED = General, "app-watched", "Machines", "";
     APP_LOCK = General, "app-lock", "App lock",
         "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it.";
-    APP_CHECKS = General, "app-checks", "Look for new versions of the app",
-        "Asks GitHub once a day, when the app opens. Nothing is installed before you agree.";
-    APP_VERSION = General, "app-version", "Version of the app", "";
+    APP_VERSION = General, "app-version", "Version of the app",
+        "The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree.";
 
     MODE = Appearance, "mode", "Color scheme", "";
     THEMES = Appearance, "themes", "Themes",
@@ -123,9 +122,6 @@ entries! {
     PROACTIVE_PANELS = Diffs, "proactive-panels", "Open changes panels proactively",
         "Open the changes or the pull request when a turn made some.";
 
-    AGENT_UPDATES = Providers, "agent-updates", "Look for new models and versions",
-        "Reads a public list of models and the newest version of Claude Code and Codex, once an hour. Nothing about you is sent.";
-
     AUTO_SETTLE = Threads, "auto-settle", "Settle idle threads after",
         "A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off.";
     SETTLE_ON_MERGE = Threads, "settle-on-merge", "Settle when the pull request ends",
@@ -151,7 +147,7 @@ entries! {
 }
 
 /// Rows that only the Android app has.
-const OF_APP: [&Entry; 4] = [&APP_NOTICES, &APP_LOCK, &APP_CHECKS, &APP_VERSION];
+const OF_APP: [&Entry; 3] = [&APP_NOTICES, &APP_LOCK, &APP_VERSION];
 /// Rows that the app has only after a choice in another one.
 const HIDDEN_ROWS: [&Entry; 4] = [
     &APP_NOTICES_BLOCKED,

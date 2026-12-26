@@ -288,7 +288,6 @@ fn Main() -> impl IntoView {
     mark_read(app);
     crate::notify::follow(app);
     crate::phone::share::follow(app);
-    crate::phone::settings::follow(app);
     crate::phone::notices::follow(app);
     let welcome = RwSignal::new(crate::welcome::starts(app));
     let done = Callback::new(move |()| welcome.set(false));

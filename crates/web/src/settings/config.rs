@@ -93,12 +93,7 @@ pub fn switch_agent(config: &RunConfig, agent: &AgentInfo) -> RunConfig {
 
 /// Reasoning levels of the chosen model.
 pub fn efforts_of(agent: Option<&AgentInfo>, model: Option<&str>) -> Vec<EffortInfo> {
-    let Some(agent) = agent else {
-        return Vec::new();
-    };
-    let wanted = model.or(agent.default_model.as_deref());
-    let model = wanted.and_then(|wanted| agent.model(wanted));
-    model.map(|model| model.efforts.clone()).unwrap_or_default()
+    agent.map(|agent| agent.efforts(model)).unwrap_or_default()
 }
 
 fn mode_choices(modes: &[PermissionMode]) -> Vec<(PermissionMode, &'static str)> {
@@ -248,7 +243,6 @@ mod tests {
             }],
             default_model: Some("m1".into()),
             commands: vec![],
-            update: None,
             capabilities: Capabilities {
                 modes,
                 plan,
@@ -362,7 +356,7 @@ mod tests {
         };
         assert_eq!(ids(None), ["low", "high"]);
         assert_eq!(ids(Some("m1")), ["low", "high"]);
-        assert!(efforts_of(Some(&info), Some("other")).is_empty());
+        assert_eq!(ids(Some("other")), ["low", "high"], "it may have them");
         assert!(efforts_of(None, None).is_empty());
     }
 }

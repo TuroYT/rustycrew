@@ -562,7 +562,6 @@ mod tests {
             models: Vec::new(),
             default_model: None,
             commands: Vec::new(),
-            update: None,
             capabilities: Capabilities {
                 modes: PermissionMode::ALL.to_vec(),
                 ..Capabilities::default()

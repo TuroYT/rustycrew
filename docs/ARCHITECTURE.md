@@ -158,21 +158,26 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 
 ## Models
 
-`agents/models.json` names the models of Claude Code and Codex, what each accepts and the oldest
-version that runs it. `agents/models` merges it with what the program lists: one row for a model
-and its aliases, older ones marked `legacy`, unknown ones kept. It also turns a `RunConfig` into
-the words of the program (`Native`): the window is a suffix of the id, fast mode, ultracode and
-thinking are settings, and the service tier of Codex goes with each turn.
+RustyCrew keeps no list of models and downloads none. It offers what the agent reports when it is
+started without a prompt (`agents/probe`), and any id the user types.
 
-- `catalog/fresh` reads the same file from the main branch and the newest version of both
-  programs, once an hour. Without an answer it tries again after five minutes, then after twice
-  as long each time; an address that answers something else waits for the hour. A copy older than
-  the one built in is not used. `Settings::agent_updates` turns it off, and so does `RUSTYCREW_OFFLINE=1`.
-- To add a model for everybody without a release, edit `models.json` on the main branch and
-  raise `updated`.
-- A new thread starts with the default model of `models.json`, whatever default the program
-  itself has. The button in the message field names it before anything is sent.
-- `AgentInfo::update` says what a newer version of the program would bring.
+- Claude Code answers `initialize` with its rows. A name such as `opus` and the model it stands for
+  are one row, under the id of the model. On a cloud or a gateway the row keeps the value that the
+  program gave, since the other id may be refused there. Names, levels, fast mode and thinking
+  come from the fields of the row; an option it does not mention is not shown. Rows marked
+  `overflow` are `legacy`.
+- Codex answers `model/list`, with its default, the default level and the service tiers of each
+  model. One with an `upgrade` is `legacy`.
+- `agents/models` turns a `RunConfig` into the words of the program (`Native`). A level or an option
+  that the model does not have is left out. A model that is not listed goes as it is, with its
+  level when another model of the agent has that level.
+- A new thread starts with the default model that the program names. If it names none, nothing is sent.
+
+## Network
+
+RustyCrew calls no address on the internet by itself. The server opens connections to the Connect
+server that the user linked (`server/connect/dial`) and to nothing else. Agents, `git` and `gh` are
+programs of their own. The Android app asks GitHub for a new version when the user presses the button.
 
 A thread can change its project (`ThreadMove`): it goes on in the folder of that project and
 tells the agent the conversation again. `ProjectFromThread` makes a project of the folder of a

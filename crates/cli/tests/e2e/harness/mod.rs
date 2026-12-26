@@ -118,7 +118,6 @@ impl World {
         for folder in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
             command.env(folder, self.path("user"));
         }
-        command.env("RUSTYCREW_OFFLINE", "1");
         command
     }
 
