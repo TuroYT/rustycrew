@@ -22,7 +22,7 @@ function Assert([string]$What, [bool]$Holds) {
 function New-Program([string]$File, [string]$Number) {
     $code = "class P { static void Main(string[] a) { if (a.Length > 0 && a[0] == `"serve`") System.Threading.Thread.Sleep(600000); System.Console.WriteLine(`"rustycrew $Number`"); } }"
     # Only Windows PowerShell makes programs.
-    $make = "Add-Type -TypeDefinition '$code' -OutputAssembly '$File' -OutputType ConsoleApplication"
+    $make = "`$ProgressPreference = 'SilentlyContinue'; Add-Type -TypeDefinition '$code' -OutputAssembly '$File' -OutputType ConsoleApplication"
     # Encoded, because Windows PowerShell loses the quotes of what it passes on.
     powershell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($make)))
     if (-not (Test-Path $File)) { throw 'no test program' }
@@ -116,7 +116,7 @@ try {
     # As the README says, in the window of the user.
     Remove-Item $dest -Recurse
     Copy-Item $script (Join-Path $site 'install.ps1')
-    $line = "irm $base/install.ps1 | iex; `"after: `$LASTEXITCODE, `$ErrorActionPreference, `$(Test-Path Function:Install-RustyCrew)`""
+    $line = "irm $base/install.ps1 | iex; 'after: ' + `$LASTEXITCODE + ', ' + `$ErrorActionPreference + ', ' + (Test-Path Function:Install-RustyCrew)"
     $said = & $shell -NoProfile -Command $line | Out-String
     Assert 'the line of the README installs' ((Test-Path $program) -and $said.Contains('Installed RustyCrew'))
     Assert 'and leaves the window as it was' ($said.Contains('Continue, False'))
