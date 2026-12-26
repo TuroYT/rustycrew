@@ -3,7 +3,7 @@
 use crate::app::use_app;
 use crate::clock::{now, until};
 use crate::composer::meter::{compact, describe, percent};
-use crate::thread::rows::{current, steps_view};
+use crate::thread::rows::{Steps, current};
 use crate::ui::{AgentLogo, Glyph, Icon};
 use crate::usage::data::{LimitState, limit_state, percent as share};
 use leptos::prelude::*;
@@ -35,12 +35,12 @@ pub fn Tasks(id: StoredValue<ThreadId>) -> impl IntoView {
             (done.count(), steps.len())
         })
     };
-    let shown = move || {
+    let shown = Memo::new(move |_| {
         steps.with(|steps| match open.get() {
             true => steps.clone(),
-            false => current(steps).cloned().into_iter().collect(),
+            false => current(steps).cloned().into_iter().collect::<Vec<_>>(),
         })
-    };
+    });
     view! {
         <Show when=move || !steps.with(Vec::is_empty)>
             <button
@@ -55,14 +55,9 @@ pub fn Tasks(id: StoredValue<ThreadId>) -> impl IntoView {
                 <span class="chevron" class:open=open><Glyph icon=Icon::ChevronRight/></span>
             </button>
             <div class="details-tasks">
-                {move || {
-                    let shown = shown();
-                    if shown.is_empty() {
-                        view! { <p>"All done"</p> }.into_any()
-                    } else {
-                        steps_view(shown).into_any()
-                    }
-                }}
+                <Show when=move || !shown.with(Vec::is_empty) fallback=|| view! { <p>"All done"</p> }>
+                    <Steps steps=shown/>
+                </Show>
             </div>
         </Show>
     }
@@ -215,9 +210,9 @@ pub fn Context(id: StoredValue<ThreadId>) -> impl IntoView {
         let usage = thread.context.filter(|usage| usage.used > 0)?;
         let model = || {
             let agent = app.shell.agent(&thread.config.agent)?;
-            let mut models = agent.models.into_iter();
-            models
-                .find(|model| Some(&model.id) == thread.config.model.as_ref())?
+            let model = thread.config.model.as_ref();
+            agent
+                .model(model.or(agent.default_model.as_ref())?)?
                 .context_window
         };
         let window = usage.window.or_else(model);

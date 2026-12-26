@@ -39,7 +39,7 @@ fn model_name(thread: Signal<Thread>) -> Memo<String> {
         let Some(id) = config.model else {
             return agent.name;
         };
-        let model = agent.models.iter().find(|model| model.id == id);
+        let model = agent.model(&id);
         let model = model.map_or(id.as_str(), |model| &model.name);
         format!("{}, {model}", agent.name)
     })

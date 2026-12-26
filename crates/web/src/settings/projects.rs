@@ -325,6 +325,7 @@ mod tests {
             effort: None,
             mode: PermissionMode::Supervised,
             plan: false,
+            options: Default::default(),
         }
     }
 

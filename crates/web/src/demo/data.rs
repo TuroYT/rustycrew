@@ -11,10 +11,11 @@ pub const DAY: Millis = 24 * HOUR;
 pub fn config() -> RunConfig {
     RunConfig {
         agent: "claude".into(),
-        model: Some("opus".into()),
+        model: Some("claude-opus-5-6".into()),
         effort: Some("high".into()),
         mode: PermissionMode::Supervised,
         plan: false,
+        options: Default::default(),
     }
 }
 
@@ -47,10 +48,27 @@ pub fn scratch() -> Project {
 }
 
 fn agents() -> Vec<AgentInfo> {
-    let model = |id: &str, name: &str, efforts: &[&str]| ModelInfo {
+    let switch = |id: &str, label: &str, description: &str| ModelOption {
         id: id.into(),
-        name: name.into(),
+        label: label.into(),
+        description: Some(description.into()),
+        choices: Vec::new(),
+        default: ModelOption::OFF.into(),
+    };
+    let window = |id: &str, label: &str| EffortInfo {
+        label: label.into(),
+        default: id == "200k",
+        ..EffortInfo::new(id)
+    };
+    let context = ModelOption {
+        id: "context".into(),
+        label: "Context Window".into(),
         description: None,
+        choices: vec![window("200k", "200k"), window("1m", "1M")],
+        default: "200k".into(),
+    };
+    let model = |id: &str, name: &str, efforts: &[&str]| ModelInfo {
+        name: name.into(),
         efforts: efforts
             .iter()
             .map(|id| EffortInfo {
@@ -64,8 +82,31 @@ fn agents() -> Vec<AgentInfo> {
             })
             .collect(),
         context_window: Some(200_000),
+        ..ModelInfo::new(id)
     };
     let all = ["low", "medium", "high", "xhigh", "max"];
+    let opus = ModelInfo {
+        aliases: vec!["opus".into()],
+        options: vec![
+            switch("fast", "Fast mode", "Answers faster, and costs more"),
+            switch(
+                "ultracode",
+                "Ultracode",
+                "Plans large work and shares it out",
+            ),
+        ],
+        ..model("claude-opus-5-6", "Claude Opus 5.6", &all)
+    };
+    let sonnet = ModelInfo {
+        aliases: vec!["sonnet".into()],
+        options: vec![context.clone()],
+        ..model("claude-sonnet-5-5", "Claude Sonnet 5.5", &all)
+    };
+    let older = |id: &str, name: &str| ModelInfo {
+        legacy: true,
+        options: vec![context.clone()],
+        ..model(id, name, &all[..3])
+    };
     let capabilities = Capabilities {
         steer: true,
         resume: true,
@@ -89,16 +130,27 @@ fn agents() -> Vec<AgentInfo> {
             status: AgentStatus::Ready,
             version: Some("2.1.0".into()),
             models: vec![
-                model("opus", "Opus", &all),
-                model("sonnet", "Sonnet", &all),
-                model("haiku", "Haiku", &[]),
+                opus,
+                sonnet,
+                model("claude-haiku-5-5", "Claude Haiku 5.5", &[]),
+                older("claude-opus-4-6", "Claude Opus 4.6"),
+                older("claude-sonnet-4-6", "Claude Sonnet 4.6"),
             ],
-            default_model: Some("sonnet".into()),
+            default_model: Some("claude-opus-5-6".into()),
             commands: vec![
                 command("compact", "Summarise the conversation to free context"),
                 command("review", "Review the current changes"),
             ],
             capabilities: capabilities.clone(),
+            update: Some(AgentUpdate {
+                latest: Some("2.1.352".into()),
+                command: Some("claude update".into()),
+                waiting: vec![WaitingModel {
+                    id: "claude-fable-5-2".into(),
+                    name: "Claude Fable 5.2".into(),
+                    min_version: "2.1.321".into(),
+                }],
+            }),
         },
         AgentInfo {
             id: "codex".into(),
@@ -126,6 +178,7 @@ fn agents() -> Vec<AgentInfo> {
                 ],
                 ..capabilities
             },
+            update: None,
         },
         AgentInfo {
             id: "opencode".into(),
@@ -139,6 +192,7 @@ fn agents() -> Vec<AgentInfo> {
             default_model: None,
             commands: Vec::new(),
             capabilities: Capabilities::default(),
+            update: None,
         },
     ]
 }
@@ -182,7 +236,7 @@ pub fn hello(now: Millis) -> Hello {
     };
     let settings = Settings {
         default_config: config(),
-        favorite_models: vec![favorite("opus"), favorite("haiku")],
+        favorite_models: vec![favorite("claude-opus-5-6"), favorite("claude-haiku-5-5")],
         ..Settings::default()
     };
     Hello {

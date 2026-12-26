@@ -8,6 +8,7 @@ use super::rows::notice;
 use super::tool::{Changes, Fields};
 use crate::commands::focus;
 use crate::ui::float::{Align, Side, on_resize};
+use crate::ui::motion::leave;
 use crate::ui::{
     Button, Glyph, Icon, InlineButton, InlineTone, Kind, MenuButton, MenuEntry, Size,
     button_classes,
@@ -17,6 +18,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{RequestRespond, ThreadPatch, ThreadUpdate, TurnInterrupt};
 use rustycrew_proto::*;
+use std::collections::HashSet;
 use std::time::Duration;
 
 /// Keys do nothing until then: one pressed as the card appears was meant for something else.
@@ -52,8 +54,23 @@ pub fn Requests() -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     };
+    // Those that were there when the thread was opened do not come in.
+    let known = requests.with_untracked(|requests| {
+        let ids = requests.iter().map(|request| request.id.clone());
+        StoredValue::new(ids.collect::<HashSet<_>>())
+    });
     let card = move |request: Request| {
         let key = format!("request {}", request.id);
+        let arriving = known.with_value(|known| !known.contains(&request.id));
+        let node = NodeRef::<html::Div>::new();
+        let own = request.id.clone();
+        on_cleanup(move || {
+            // Answered, rather than taken away with the whole thread.
+            let answered = requests.try_with_untracked(|all| all.iter().all(|r| r.id != own));
+            if let (Some(true), Some(Some(node))) = (answered, node.try_get_untracked()) {
+                leave(&node);
+            }
+        });
         let id = request.id;
         let body = match request.body {
             RequestBody::Approval { .. } => view! { <Approval id body=request.body/> }.into_any(),
@@ -71,7 +88,11 @@ pub fn Requests() -> impl IntoView {
             )
             .into_any(),
         };
-        view! { <div class="part part-event" data-part=key>{body}</div> }
+        view! {
+            <div
+                class="part part-event" class:card-arriving=arriving data-part=key node_ref=node
+            >{body}</div>
+        }
     };
     view! { <For each=shown key=|request| request.id.clone() children=card/> }
 }
@@ -528,6 +549,7 @@ mod tests {
             models: Vec::new(),
             default_model: None,
             commands: Vec::new(),
+            update: None,
             capabilities: Capabilities {
                 modes: PermissionMode::ALL.to_vec(),
                 ..Capabilities::default()

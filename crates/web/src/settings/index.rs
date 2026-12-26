@@ -72,8 +72,8 @@ entries! {
         "Set how wide messages and the composer can grow on large screens.";
     EFFORT_DISPLAY = Appearance, "effort-display", "Effort display",
         "Show reasoning effort in the composer as its name, such as High, or as bars.";
-    PANEL_ANIMATION = Appearance, "panel-animation", "Panel animations",
-        "Set how fast panels open and close. 0 opens and closes them at once.";
+    MOTION = Appearance, "motion", "Motion",
+        "How much panels, menus and messages move. Reduced only lets them fade. It is off while your system asks for less movement.";
     COMPOSER_CONTEXT = Appearance, "composer-context", "Composer context",
         "Keep branch and worktree controls below the composer after a thread starts.";
     INTERFACE_SIZE = Appearance, "interface-size", "Interface text size",
@@ -115,6 +115,9 @@ entries! {
         "Open the changes with every file folded.";
     PROACTIVE_PANELS = Diffs, "proactive-panels", "Open changes panels proactively",
         "Open the changes or the pull request when a turn made some.";
+
+    AGENT_UPDATES = Providers, "agent-updates", "Look for new models and versions",
+        "Reads a public list of models and the newest version of Claude Code and Codex, once an hour. Nothing about you is sent.";
 
     AUTO_SETTLE = Threads, "auto-settle", "Settle idle threads after",
         "A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off.";

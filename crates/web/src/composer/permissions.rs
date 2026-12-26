@@ -174,6 +174,7 @@ mod tests {
             models: Vec::new(),
             default_model: None,
             commands: Vec::new(),
+            update: None,
             capabilities: Capabilities {
                 modes: vec![PermissionMode::Supervised, PermissionMode::FullAccess],
                 ..Capabilities::default()
