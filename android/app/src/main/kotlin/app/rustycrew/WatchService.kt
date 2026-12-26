@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import app.rustycrew.core.CoreException
+import app.rustycrew.core.NoticeId
 import app.rustycrew.core.NoticeKind
 import app.rustycrew.core.PhoneNotice
 import app.rustycrew.core.Watch
@@ -80,6 +81,10 @@ class WatchService : Service(), Watcher {
         showInFront()
         // Turned off again before it came to this.
         if (!app.watching.isOn) stopSelf()
+        // Android does not give an intent again after a crash, so no answer is sent later.
+        intent?.takeIf { it.action == DECLINE }?.let(Asked::of)?.let { asked ->
+            scope.launch { app.answers.give(asked, allow = false) }
+        }
         return START_STICKY
     }
 
@@ -143,9 +148,11 @@ class WatchService : Service(), Watcher {
         }
     }
 
-    override fun seen(machine: String, thread: String) = later { notices.remove(machine, thread) }
+    override fun seen(machine: String, notice: NoticeId) = later { notices.remove(machine, notice) }
 
-    override fun keep(machine: String, threads: List<String>) = later { notices.keep(machine, threads) }
+    override fun keep(machine: String, notices: List<NoticeId>) = later {
+        this.notices.keep(machine, notices)
+    }
 
     override fun changed(machines: List<Watched>) {
         if (machines.any { it.state == WatchState.Connecting }) {
@@ -161,6 +168,8 @@ class WatchService : Service(), Watcher {
     }
 
     companion object {
+        const val DECLINE = "app.rustycrew.DECLINE"
+
         fun alarm(context: Context): PendingIntent = PendingIntent.getBroadcast(
             context,
             0,

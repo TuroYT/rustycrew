@@ -2,6 +2,7 @@
 
 use crate::{
     address::PairingLink,
+    answer::Answered,
     connect::{ConnectAccount, ConnectMachines},
     error::CoreError,
     machines::{Machine, Machines},
@@ -84,6 +85,23 @@ impl Core {
         let net = self.net.clone();
         self.run(async move { Ok(Watch::start(net, watcher)) })
             .await
+    }
+
+    /// Allows or declines one request of an agent, the one of a [`crate::PhoneNotice`]. Returns
+    /// within 20 s. Fails only when the machine is not in the list any more.
+    pub async fn answer(
+        &self,
+        machine: String,
+        thread: String,
+        request: String,
+        allow: bool,
+    ) -> Result<Answered, CoreError> {
+        let net = self.net.clone();
+        self.run(async move {
+            let record = net.machines.find(&machine).await?;
+            Ok(net.answer(&record, thread, request, allow).await)
+        })
+        .await
     }
 
     /// Where a machine answers now. It proves its key; the phone signs nothing.
@@ -169,6 +187,15 @@ impl Core {
     pub(crate) async fn machines_told_until(&self) -> i64 {
         let machines = self.net.machines.records().await;
         machines[0].told_until.unwrap_or_default()
+    }
+
+    /// [`Self::answer`] with less time.
+    #[cfg(test)]
+    pub(crate) async fn answer_within(&self, patience: Duration, machine: &str) -> Answered {
+        let record = self.net.machines.find(machine).await.unwrap();
+        self.net
+            .answer_within(patience, &record, "t".into(), "a".into(), true)
+            .await
     }
 
     /// With other certificates than those of the system.

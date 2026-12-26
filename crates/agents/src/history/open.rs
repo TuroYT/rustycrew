@@ -174,13 +174,14 @@ mod tests {
         fs::create_dir_all(&day).unwrap();
         let file = day.join(format!("rollout-2026-12-01T10-00-00-{ID}.jsonl"));
         fs::write(&file, "{}\n").unwrap();
-        // A program called like it, which keeps the file open.
+        // A program called like it, which keeps the file open. A shell, because `sleep` can be
+        // one program with many others, which does nothing under a name it does not know.
         let program = dir.path().join("codex");
-        std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
         let hold = || fs::File::options().append(true).open(&file).unwrap();
         let mut child = std::process::Command::new(&program)
-            .arg("60")
-            .stdin(std::process::Stdio::null())
+            .args(["-c", "read -r line"])
+            .stdin(std::process::Stdio::piped())
             .stdout(hold())
             .spawn()
             .unwrap();

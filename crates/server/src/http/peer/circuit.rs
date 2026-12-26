@@ -222,6 +222,7 @@ async fn talk(
         let watch = Watch {
             app: &web.app,
             session: &session,
+            access: device.access,
             port: &seated.port,
             number: seated.number,
             renew: web.timing.renew,

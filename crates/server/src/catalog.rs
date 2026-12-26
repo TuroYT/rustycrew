@@ -12,7 +12,12 @@ use rustycrew_store::{KnownAgent, Store};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
+use tokio::{sync::Notify, time::timeout};
+
+/// A little longer than a probe of settings that were just saved, after one that still runs.
+const ANSWER_LIMIT: Duration = Duration::from_secs(45);
 
 struct BuiltIn {
     id: &'static str,
@@ -58,6 +63,8 @@ pub struct Catalog {
     agents: Mutex<Vec<Agent>>,
     /// Refreshes run one after the other, so the last settings always win.
     refreshing: tokio::sync::Mutex<()>,
+    /// An agent was probed.
+    answered: Notify,
 }
 
 /// An agent as the settings describe it.
@@ -102,6 +109,7 @@ impl Catalog {
         Self {
             agents: Mutex::new(agents(definitions(&Settings::default()))),
             refreshing: tokio::sync::Mutex::default(),
+            answered: Notify::new(),
         }
     }
 
@@ -112,6 +120,42 @@ impl Catalog {
     /// Last known state. Never waits for a probe.
     pub fn list(&self) -> Vec<AgentInfo> {
         infos(&self.agents())
+    }
+
+    /// The agents of these settings that can be started, also those saved a moment ago, which
+    /// the list only shows once they are looked at.
+    pub fn startable(&self, settings: &Settings) -> Vec<(AgentId, Launch, AgentStatus)> {
+        let agents = self.agents();
+        let one = |definition: Definition| {
+            let status = status(&agents, &definition);
+            Some((definition.id.clone(), definition.launch()?, status))
+        };
+        definitions(settings).into_iter().filter_map(one).collect()
+    }
+
+    /// Waits until these agents were looked at with these settings, but not for ever.
+    pub async fn answers(&self, settings: &Settings, ids: &[AgentId]) {
+        let mut wanted = definitions(settings);
+        wanted.retain(|definition| ids.contains(&definition.id) && definition.launch().is_some());
+        let all = async {
+            loop {
+                let answered = self.answered.notified();
+                tokio::pin!(answered);
+                // Before looking, or an answer in between would be missed.
+                answered.as_mut().enable();
+                if self.have_answered(&wanted) {
+                    return;
+                }
+                answered.await;
+            }
+        };
+        let _ = timeout(ANSWER_LIMIT, all).await;
+    }
+
+    fn have_answered(&self, wanted: &[Definition]) -> bool {
+        let agents = self.agents();
+        let is_open = |one: &Definition| status(&agents, one) == AgentStatus::Checking;
+        !wanted.iter().any(is_open)
     }
 
     pub fn get(&self, id: &AgentId) -> Option<AgentInfo> {
@@ -169,6 +213,7 @@ impl Catalog {
         let mut probes = probe_all(&definitions);
         while let Some((id, probe)) = probes.next().await {
             self.change(app, |agents| record(agents, &id, probe));
+            self.answered.notify_waiters();
         }
         let known = self.agents().iter().filter_map(Agent::to_keep).collect();
         if let Err(error) = app.store.known_agents_save(known).await {
@@ -211,6 +256,13 @@ fn agents(definitions: Vec<Definition>) -> Vec<Agent> {
 
 fn find<'a>(agents: &'a [Agent], id: &AgentId) -> Option<&'a Agent> {
     agents.iter().find(|agent| agent.definition.id == *id)
+}
+
+/// What is known of an agent that starts exactly like this.
+fn status(agents: &[Agent], definition: &Definition) -> AgentStatus {
+    find(agents, &definition.id)
+        .filter(|agent| agent.definition.starts_like(definition))
+        .map_or(AgentStatus::Checking, Agent::status)
 }
 
 fn infos(agents: &[Agent]) -> Vec<AgentInfo> {
@@ -427,24 +479,28 @@ impl Agent {
         models::native(self.definition.driver, own, default.as_deref(), config)
     }
 
+    fn status(&self) -> AgentStatus {
+        if !self.definition.enabled {
+            return AgentStatus::Disabled;
+        }
+        if let Some(problem) = self.definition.problem {
+            return AgentStatus::Error {
+                message: problem.into(),
+            };
+        }
+        let probe = self.probe.as_ref();
+        probe.map_or(AgentStatus::Checking, |probe| probe.status.clone())
+    }
+
     fn info(&self) -> AgentInfo {
         let definition = &self.definition;
         let probe = self.probe.as_ref();
-        let status = if !definition.enabled {
-            AgentStatus::Disabled
-        } else if let Some(problem) = definition.problem {
-            AgentStatus::Error {
-                message: problem.into(),
-            }
-        } else {
-            probe.map_or(AgentStatus::Checking, |probe| probe.status.clone())
-        };
         let commands = &self.learned.commands;
         AgentInfo {
             id: definition.id.clone(),
             name: definition.name.clone(),
             driver: definition.driver,
-            status,
+            status: self.status(),
             version: probe.and_then(|probe| probe.version.clone()),
             models: self.models(),
             default_model: self.default_model(),

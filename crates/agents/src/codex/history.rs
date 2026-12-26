@@ -432,7 +432,9 @@ fn command_of(command: &Value) -> String {
         Value::Array(words) => {
             let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
             match words[..] {
-                [_, "-lc" | "-c" | "-Command", script] => script.to_owned(),
+                [_, "-lc" | "-c" | "-Command", script] | [_, "-NoProfile", "-Command", script] => {
+                    script.to_owned()
+                }
                 _ => words.join(" "),
             }
         }
@@ -542,6 +544,12 @@ mod tests {
     use std::fs;
 
     const ID: &str = "11111111-2222-4333-8444-555555555555";
+    /// As the system that the tests run on writes it.
+    const FOLDER: &str = if cfg!(windows) {
+        r"C:\work\app"
+    } else {
+        "/work/app"
+    };
 
     fn line(second: u32, kind: &str, payload: Value) -> String {
         let stamp = format!("2026-12-01T10:00:{second:02}Z");
@@ -589,7 +597,7 @@ mod tests {
         line(
             0,
             "session_meta",
-            json!({"id": ID, "cwd": "/work/app", "source": source, "git": {"branch": "dev"},
+            json!({"id": ID, "cwd": FOLDER, "source": source, "git": {"branch": "dev"},
                 "instructions": "é".repeat(50_000)}),
         )
     }
@@ -652,7 +660,7 @@ mod tests {
         assert_eq!(found.last_active - found.started_at, 6_000);
         let tally = count(&file.path, Tally::default()).unwrap();
         assert_eq!((tally.messages, tally.bytes), (3, file.size));
-        let told = read(&file.path, Path::new("/work/app"), Story::new(&|_| {}, 0)).unwrap();
+        let told = read(&file.path, Path::new(FOLDER), Story::new(&|_| {}, 0)).unwrap();
         assert_eq!(told.model.as_deref(), Some("gpt-test"));
         assert_eq!(told.turns.len(), 2);
         assert!(!told.turns[0].interrupted && told.turns[1].interrupted);
@@ -735,6 +743,18 @@ mod tests {
             (None, "a".into())
         );
         assert_eq!(output(&Value::Null), (None, String::new()));
+    }
+
+    #[test]
+    fn commands_come_without_their_shell() {
+        let of = |words: Value| command_of(&words);
+        assert_eq!(of(json!(["bash", "-lc", "make all"])), "make all");
+        assert_eq!(of(json!(["pwsh.exe", "-Command", "dir"])), "dir");
+        let full = json!(["powershell.exe", "-NoProfile", "-Command", r"dir C:\x"]);
+        assert_eq!(of(full), r"dir C:\x");
+        assert_eq!(of(json!(["git", "log", "-c", "x"])), "git log -c x");
+        assert_eq!(of(json!("make")), "make");
+        assert_eq!(of(json!([])), "");
     }
 
     #[test]

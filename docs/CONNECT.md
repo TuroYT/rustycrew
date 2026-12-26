@@ -190,6 +190,8 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - A phone that only waits for notices says `watch` in the `about` of its proof. It gets no `Hello` and no
   changes, only the JSON `WatchFrame`s of `crates/proto` on `watch`, and it may send nothing: a message
   from it closes its circuit.
+- An answer to a request may say `within_ms`, how long after the opening of its connection it still counts.
+  The phone uses it so that nobody on the way can hold back an approval and deliver it later.
 - Only the machine speaks on `terminals` and `watch`. A client says everything on `main`: a frame
   on another lane closes its circuit.
 - The sender picks `terminals` first, then `main`, `watch`, and the `http` streams in turn. One of

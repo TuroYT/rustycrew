@@ -128,7 +128,7 @@ pub struct Thread {
     pub turn_started_at: Option<Millis>,
     pub last_turn_ended_at: Option<Millis>,
     pub last_turn_outcome: Option<TurnOutcome>,
-    /// When it began to need an approval or an answer. Stays after that.
+    /// When it last asked for an approval or an answer. Stays after that.
     #[serde(default)]
     pub waiting_since: Option<Millis>,
 

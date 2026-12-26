@@ -1,7 +1,7 @@
 //! The watch over one machine: connects, listens, and connects again.
 
 use super::{
-    Desk, WatchState,
+    Desk, NoticeId, WatchState,
     line::{Ear, Heard, Line, WeakLine},
 };
 use crate::{
@@ -31,8 +31,8 @@ pub(super) struct Runner {
     asked: mpsc::UnboundedReceiver<Asked>,
     /// Who waits for the outcome of the attempt or of the question that goes on.
     waiting: Vec<Asked>,
-    /// When each thread that is not seen yet began to need the user. Told once.
-    told: HashMap<String, i64>,
+    /// What was told and not seen yet: since when it waits, and whether it could be answered. Told once.
+    told: HashMap<NoticeId, (i64, bool)>,
 }
 
 impl Runner {
@@ -133,9 +133,8 @@ impl Runner {
         let id = self.machine.id();
         match frame {
             WatchFrame::Now { at, notices } => {
-                let known = notices.iter().map(|notice| notice.thread_id.to_string());
-                let known: Vec<String> = known.collect();
-                self.told.retain(|thread, _| known.contains(thread));
+                let known: Vec<NoticeId> = notices.iter().map(NoticeId::from).collect();
+                self.told.retain(|notice, _| known.contains(notice));
                 self.desk.watcher.keep(id, known);
                 let until = self.machine.told_until;
                 // The most urgent one last: that is where Android puts it first.
@@ -153,9 +152,13 @@ impl Runner {
                 self.tell(&notice);
                 self.confirm(Some(notice.at)).await;
             }
-            WatchFrame::Seen { thread_id } => {
-                self.told.remove(thread_id.as_str());
-                self.desk.watcher.seen(id, thread_id.to_string());
+            WatchFrame::Seen { thread_id, request } => {
+                let notice = NoticeId {
+                    thread: thread_id.to_string(),
+                    request: request.map(|request| request.to_string()),
+                };
+                self.told.remove(&notice);
+                self.desk.watcher.seen(id, notice);
             }
             WatchFrame::Unknown => {}
         }
@@ -167,8 +170,8 @@ impl Runner {
         if notice.news == News::Unknown {
             return;
         }
-        let before = self.told.insert(notice.thread_id.to_string(), notice.at);
-        if before != Some(notice.at) {
+        let now = (notice.at, notice.command.is_some());
+        if self.told.insert(notice.into(), now) != Some(now) {
             self.desk.tell(&self.machine, notice);
         }
     }

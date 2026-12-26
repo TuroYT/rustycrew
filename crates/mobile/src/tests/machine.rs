@@ -3,7 +3,10 @@
 
 use futures_util::{SinkExt, StreamExt};
 use rustycrew_peer::*;
-use rustycrew_proto::{ClientFrame, Outcome, ServerFrame, rpc::Call};
+use rustycrew_proto::{
+    ClientFrame, Outcome, ServerFrame,
+    rpc::{Call, RequestRespond},
+};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -27,6 +30,10 @@ pub(crate) struct Behaviour {
     pub addresses: Vec<String>,
     /// Reads nothing and answers nothing any more.
     pub frozen: bool,
+    /// Takes calls and answers none.
+    pub mute: bool,
+    /// What it was told to allow or to decline.
+    pub answers: Vec<RequestRespond>,
     pub connections: usize,
 }
 
@@ -223,9 +230,16 @@ fn handle(
                 return circuit.send(Lane::Terminals, bytes).unwrap();
             };
             let result = match call {
+                Call::RequestRespond(call) => {
+                    now.answers.push(call);
+                    serde_json::Value::Null
+                }
                 Call::ServerAddresses(_) => serde_json::to_value(&now.addresses).unwrap(),
                 _ => serde_json::Value::Null,
             };
+            if now.mute {
+                return;
+            }
             let outcome = Outcome::Ok(result);
             let reply = serde_json::to_vec(&ServerFrame::Reply { id, outcome }).unwrap();
             circuit.send(Lane::Main, reply).unwrap();

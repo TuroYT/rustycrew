@@ -320,19 +320,20 @@ async fn take_time(client: &Client) {
     client.call(SettingsSave { changes }).await;
 }
 
-/// How far the last message of the user is under the top of the conversation, for each frame
-/// of the next three seconds: `[milliseconds, pixels]`.
+/// How far the message that has `PART` in it is under the top of the conversation, for each frame
+/// of the next seconds, in which the answer gets a second line:
+/// `[milliseconds, pixels]`.
 const WATCH_SENT: &str = "new Promise((done) => {
   const start = performance.now(), seen = [];
   const look = () => {
     const at = performance.now() - start;
     const said = [...document.querySelectorAll('.timeline-column > [data-part]')]
-      .filter((row) => row.innerText.includes('long story')).at(-1);
+      .find((row) => row.innerText.includes('PART'));
     if (said) {
       const top = document.querySelector('.timeline').getBoundingClientRect().top;
       seen.push([Math.round(at), Math.round(said.getBoundingClientRect().top - top)]);
     }
-    at < 3000 ? requestAnimationFrame(look) : done(seen);
+    at < 4000 ? requestAnimationFrame(look) : done(seen);
   };
   look();
 })";
@@ -361,26 +362,34 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
     page.go(&format!("{address}/t/{}", thread.id)).await;
     page.sees("Row 60").await;
 
-    page.type_in(MESSAGE, "a long story").await;
-    page.enter().await;
-    let seen = page.eval(WATCH_SENT).await;
-    page.picture("sent").await;
-    let seen: Vec<(i64, i64)> = serde_json::from_value(seen).unwrap();
-    let first = seen.first().expect("the message shows").0;
-    let landed = seen.iter().filter(|(at, _)| *at > first + 500);
-    let places: Vec<_> = landed.collect();
-    assert!(places.len() > 20, "{seen:?}");
-    assert!(
-        places.iter().all(|(_, top)| (top - 24).abs() <= 1),
-        "{seen:?}"
-    );
-    let left = page.eval("!!named('Scroll to end')").await;
-    assert_eq!(left, false, "the reader follows the answer");
-    client
-        .call(TurnInterrupt {
-            thread_id: thread.id,
-        })
-        .await;
+    // Each one leaves another conversation behind: rows, then free space, then cut answers.
+    for turn in 2..=4 {
+        let part = format!("part {turn}");
+        page.type_in(MESSAGE, &format!("a long story, {part}"))
+            .await;
+        page.enter().await;
+        let seen = page.eval(&WATCH_SENT.replace("PART", &part)).await;
+        page.picture("sent").await;
+        let seen: Vec<(i64, i64)> = serde_json::from_value(seen).unwrap();
+        let first = seen.first().expect("the message shows").0;
+        let landed = seen.iter().filter(|(at, _)| *at > first + 500);
+        let places: Vec<_> = landed.collect();
+        assert!(places.len() > 20, "{part}: {seen:?}");
+        assert!(
+            places.iter().all(|(_, top)| (top - 24).abs() <= 1),
+            "{part}: {seen:?}"
+        );
+        let left = page.eval("!!named('Scroll to end')").await;
+        assert_eq!(left, false, "the reader follows the answer");
+        client
+            .call(TurnInterrupt {
+                thread_id: thread.id.clone(),
+            })
+            .await;
+        client.turn_end(&thread.id, turn).await;
+        page.until("the end of the turn", "!named('Stop generation')")
+            .await;
+    }
     page.check();
 }
 

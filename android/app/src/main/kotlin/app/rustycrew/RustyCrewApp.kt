@@ -33,6 +33,7 @@ class RustyCrewApp : Application() {
 
     val lock by lazy { AppLock(this) }
     val updates by lazy { Updates(this, scope) }
+    val answers by lazy { Answers(this, scope) }
     val watching by lazy { Watching(this) }
     val shares by lazy { Shares(File(cacheDir, "shared")) }
 

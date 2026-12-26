@@ -580,18 +580,29 @@ mod tests {
     use std::fs;
 
     const ID: &str = "11111111-2222-4333-8444-555555555555";
+    /// As the system that the tests run on writes it.
+    const FOLDER: &str = if cfg!(windows) {
+        r"C:\work\app"
+    } else {
+        "/work/app"
+    };
+
+    fn in_folder(name: &str) -> String {
+        let path = Path::new(FOLDER).join(name);
+        path.to_str().unwrap().to_owned()
+    }
 
     fn stamp(second: u32) -> String {
         format!("2026-12-01T10:00:{second:02}.000Z")
     }
 
     fn user(second: u32, content: impl Into<Value>) -> Value {
-        json!({"type": "user", "cwd": "/work/app", "gitBranch": "main", "timestamp": stamp(second),
+        json!({"type": "user", "cwd": FOLDER, "gitBranch": "main", "timestamp": stamp(second),
             "message": {"role": "user", "content": content.into()}})
     }
 
     fn assistant(second: u32, blocks: Value) -> Value {
-        json!({"type": "assistant", "cwd": "/work/app", "gitBranch": "main",
+        json!({"type": "assistant", "cwd": FOLDER, "gitBranch": "main",
             "timestamp": stamp(second),
             "message": {"id": "m", "model": "claude-test-1", "content": blocks}})
     }
@@ -655,7 +666,7 @@ mod tests {
 
         fn turns(&self) -> Vec<PastTurn> {
             let story = Story::new(&|_| {}, 0);
-            let read = read(&self.file.path, Path::new("/work/app"), story);
+            let read = read(&self.file.path, Path::new(FOLDER), story);
             read.unwrap().turns
         }
 
@@ -714,7 +725,7 @@ mod tests {
         .glance()
         .unwrap();
         assert_eq!(found.title, "Fix the é");
-        assert_eq!(found.folder, Path::new("/work/app"));
+        assert_eq!(found.folder, Path::new(FOLDER));
         assert_eq!(found.branch.as_deref(), Some("main"));
         assert_eq!(found.model.as_deref(), Some("claude-test-1"));
         assert_eq!(found.last_active - found.started_at, 4_000);
@@ -827,17 +838,17 @@ mod tests {
                 5,
                 "b",
                 "Edit",
-                json!({"file_path": "/work/app/a.rs", "old_string": "x", "new_string": "y"}),
+                json!({"file_path": in_folder("a.rs"), "old_string": "x", "new_string": "y"}),
             ),
             result(
                 6,
                 "b",
                 "ok",
                 false,
-                json!({"filePath": "/work/app/a.rs", "structuredPatch": [{"oldStart": 7,
+                json!({"filePath": in_folder("a.rs"), "structuredPatch": [{"oldStart": 7,
                     "oldLines": 1, "newStart": 7, "newLines": 1, "lines": ["-x", "+y"]}]}),
             ),
-            call(7, "c", "Read", json!({"file_path": "/work/app/b.rs"})),
+            call(7, "c", "Read", json!({"file_path": in_folder("b.rs")})),
             text(8, "Done"),
         ]);
         let rows = session.rows();
@@ -853,7 +864,7 @@ mod tests {
         let ItemBody::Tool(edit) = &rows[3] else {
             panic!("an edit")
         };
-        assert_eq!(edit.changes[0].path, "a.rs");
+        assert_eq!((&*edit.title, &*edit.changes[0].path), ("a.rs", "a.rs"));
         assert!(
             edit.changes[0]
                 .patch
