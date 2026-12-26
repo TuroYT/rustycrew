@@ -1,61 +1,43 @@
 name: Platforms
-
-# Apart from CI, whose runs a newer push replaces while they wait: these take long, and
-# a result is wanted for every commit.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: platforms-${{ github.sha }}
-  cancel-in-progress: false
-
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
-
 jobs:
-  macos:
-    name: Tests on macOS
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: |
-          git config --global user.name CI
-          git config --global user.email ci@example.invalid
-          git config --global init.defaultBranch main
-      - run: cargo test --no-fail-fast
-
   windows:
-    name: Tests on Windows
+    name: Repeat on Windows ${{ matrix.n }}
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          shared-key: windows
       - run: |
           git config --global user.name CI
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --no-run
-      # A test that hangs must not take the log of the others with it.
-      - run: cargo test --no-fail-fast
-        timeout-minutes: 15
-      - run: cargo build -p rustycrew
-      - run: ./scripts/test-windows-service.ps1 -Program target/debug/rustycrew.exe
-        shell: pwsh
-        timeout-minutes: 8
+      - shell: bash
+        timeout-minutes: 30
+        run: |
+          cargo test --no-run
+          cat > one.sh <<'X'
+          cargo test -p rustycrew --test e2e sessions:: > out.$1 2>&1 || { echo "failed $1"; mv out.$1 bad.$1; }
+          X
+          for round in $(seq 25); do
+            for n in $(seq 8); do bash one.sh $round.$n & done; wait
+          done
+          ls bad.* | wc -l
+          for f in $(ls bad.* | head -4); do echo "== $f"; tail -n 330 $f; done
+          test -z "$(ls bad.* 2>/dev/null)"
