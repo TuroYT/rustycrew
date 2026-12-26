@@ -106,19 +106,22 @@ impl Actor {
         gate.publish(ThreadChange::Request {
             request: request.clone(),
         });
+        self.thread.waiting_since = Some(request.created_at);
         self.requests.insert(native, request);
         if self.thread.is_snoozed() {
             self.wake_up();
-            self.save_thread(&gate).await?;
         }
-        self.follow_requests(&gate).await
+        self.follow_requests();
+        // Also the second request of a thread that waits already: whoever watches is told each.
+        self.save_thread(&gate).await
     }
 
     /// Does nothing when it was answered already.
     pub(super) async fn close_request(&mut self, native: &str) -> Reply<()> {
         if let Some(request) = self.requests.remove(native) {
             let gate = self.drop_request(request.id).await?;
-            self.follow_requests(&gate).await?;
+            self.follow_requests();
+            self.save_thread(&gate).await?;
         }
         Ok(())
     }

@@ -44,6 +44,35 @@ pub struct PhoneNotice {
     pub kind: NoticeKind,
     /// What to say about it.
     pub text: String,
+    /// What the agent waits for. Each gets a notification of its own.
+    pub request: Option<String>,
+    /// There when the request can be answered without opening the thread.
+    pub command: Option<PhoneCommand>,
+}
+
+/// A command as it will run, for [`crate::visible_text`] and [`crate::Core::answer`].
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PhoneCommand {
+    pub text: String,
+    pub folder: String,
+    /// Why the agent asks, when it says so.
+    pub reason: Option<String>,
+}
+
+/// One notification among those of a machine.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct NoticeId {
+    pub thread: String,
+    pub request: Option<String>,
+}
+
+impl From<&Notice> for NoticeId {
+    fn from(notice: &Notice) -> Self {
+        Self {
+            thread: notice.thread_id.to_string(),
+            request: notice.request.as_ref().map(ToString::to_string),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -73,12 +102,12 @@ pub struct Watched {
 /// Where the watch says what happens. Calls must return quickly.
 #[uniffi::export(with_foreign)]
 pub trait Watcher: Send + Sync {
-    /// Replaces what was said about the same thread.
+    /// Replaces what was said about the same request, or about the end of the same thread.
     fn tell(&self, notice: PhoneNotice);
     /// Somebody opened the thread, on any device, or answered.
-    fn seen(&self, machine: String, thread: String);
-    /// Of this machine, nothing but these threads is still to be seen.
-    fn keep(&self, machine: String, threads: Vec<String>);
+    fn seen(&self, machine: String, notice: NoticeId);
+    /// Of this machine, nothing but these is still to be seen.
+    fn keep(&self, machine: String, notices: Vec<NoticeId>);
     /// Every machine, each time that one of them changes.
     fn changed(&self, machines: Vec<Watched>);
 }
@@ -219,13 +248,23 @@ impl Desk {
             News::Stopped => NoticeKind::Stopped,
             News::Unknown => return,
         };
+        let command = notice.command.as_ref();
         self.watcher.tell(PhoneNotice {
             machine: machine.id(),
             machine_name: machine.name.clone(),
             thread: notice.thread_id.to_string(),
             title: notice.title.clone(),
             kind,
-            text: notice.news.text().to_owned(),
+            text: command.map_or_else(
+                || notice.news.text().to_owned(),
+                |command| format!("Wants to run {}", one_line(&command.text)),
+            ),
+            request: notice.request.as_ref().map(ToString::to_string),
+            command: command.map(|command| PhoneCommand {
+                text: command.text.clone(),
+                folder: command.folder.clone(),
+                reason: command.reason.clone(),
+            }),
         });
     }
 
@@ -297,6 +336,13 @@ impl Desk {
             self.watcher.changed(states.clone());
         }
     }
+}
+
+/// A command for the notification, with nothing hidden in it.
+fn one_line(command: &str) -> String {
+    let parts = rustycrew_proto::visible(command).into_iter();
+    let text: String = parts.map(|(text, _)| text).collect();
+    text.replace(['\n', '\t'], " ")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

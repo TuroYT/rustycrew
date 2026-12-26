@@ -165,6 +165,7 @@ impl Reply {
             thread_id: self.chat.id(),
             request_id: self.request.get_value(),
             answer,
+            within_ms: None,
         }
     }
 
@@ -450,7 +451,7 @@ fn Part(
             }
         }
     });
-    let parts = named(&text)
+    let parts = visible(&text)
         .into_iter()
         .map(|(text, unseen)| {
             if unseen {
@@ -485,44 +486,6 @@ fn ends(text: &str) -> (&str, Option<(usize, &str)>) {
         &text[..byte(END)],
         Some((count - 2 * END, &text[byte(count - END)..])),
     )
-}
-
-/// Splits a text at the characters that change it without being seen, which become their
-/// code. `true` marks those.
-fn named(text: &str) -> Vec<(String, bool)> {
-    let mut parts: Vec<(String, bool)> = Vec::new();
-    for char in text.chars() {
-        let unseen = is_unseen(char);
-        let shown = if unseen {
-            format!("U+{:04X}", u32::from(char))
-        } else {
-            char.to_string()
-        };
-        match parts.last_mut() {
-            Some((last, false)) if !unseen => last.push_str(&shown),
-            _ => parts.push((shown, unseen)),
-        }
-    }
-    parts
-}
-
-fn is_unseen(char: char) -> bool {
-    let format = matches!(
-        u32::from(char),
-        0xAD | 0x61C
-            | 0x115F..=0x1160
-            | 0x17B4..=0x17B5
-            | 0x180B..=0x180F
-            | 0x200B..=0x200F
-            | 0x2028..=0x202E
-            | 0x2060..=0x206F
-            | 0x3164
-            | 0xFE00..=0xFE0E
-            | 0xFEFF
-            | 0xFFA0
-            | 0xE0000..=0xE0FFF
-    );
-    format || (char.is_control() && !matches!(char, '\n' | '\t'))
 }
 
 #[cfg(test)]
@@ -595,23 +558,5 @@ mod tests {
         assert_eq!(tail.chars().count(), END);
         assert_eq!(hidden, WHOLE + 1 - 2 * END);
         assert!(start.starts_with('a') && tail.ends_with('z'));
-    }
-
-    #[test]
-    fn characters_that_do_not_show_are_named() {
-        assert_eq!(named(""), []);
-        assert_eq!(named("rm é\n\tx"), [("rm é\n\tx".to_owned(), false)]);
-        assert_eq!(
-            named("a\u{202e}\u{200b}b\r"),
-            [
-                ("a".to_owned(), false),
-                ("U+202E".to_owned(), true),
-                ("U+200B".to_owned(), true),
-                ("b".to_owned(), false),
-                ("U+000D".to_owned(), true),
-            ]
-        );
-        // An emoji keeps the mark that gives it its colours.
-        assert_eq!(named("❤\u{fe0f}").len(), 1);
     }
 }

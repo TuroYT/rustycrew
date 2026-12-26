@@ -290,6 +290,7 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
             thread_id: id.clone(),
             request_id,
             answer,
+            within_ms: None,
         });
         spawn_local(async move {
             // Once answered, the request leaves the list and the drawer goes with it.
@@ -521,6 +522,7 @@ fn decline(
         thread_id: id.clone(),
         request_id,
         answer,
+        within_ms: None,
     });
     let id = id.clone();
     spawn_local(async move {

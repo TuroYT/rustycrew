@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import app.rustycrew.core.Answered
+import app.rustycrew.core.NoticeId
 import app.rustycrew.core.NoticeKind
 import app.rustycrew.core.PhoneNotice
 import app.rustycrew.core.WatchState
@@ -15,13 +17,16 @@ private const val NEEDS = "needs"
 private const val ENDED = "ended"
 private const val WATCHING = "watching"
 
-/** Of every notice: its tag says which thread it is about. */
+/** Of every notice: its tag says which thread and which request it is about. */
 private const val NOTICE = 1
 
 /** Of the one that Android wants for the service. */
 const val WATCHING_NOTICE = 2
 
-/** What the phone shows about threads, one notification for each. */
+/** How long "No longer waiting" stays. */
+private const val BRIEFLY_MS = 10_000L
+
+/** What the phone shows about threads: one notification for each request, or for the end. */
 class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -55,27 +60,84 @@ class Notices(private val context: Context) {
             .setContentTitle(notice.title)
             .setContentText(notice.text)
             .setSubText(notice.machineName)
-            .setContentIntent(open(notice))
+            .setStyle(Notification.BigTextStyle().bigText(notice.text))
+            .setContentIntent(open(notice.machine, notice.thread))
             .setAutoCancel(true)
             // Said again after a restart of the app while it is still shown.
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
+        Asked.of(notice)?.let { addAnswers(shown, it) }
         if (isQuiet) shown.setGroup(QUIET).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-        manager.notify(tag(notice.machine, notice.thread), NOTICE, shown.build())
+        manager.notify(tag(notice.machine, notice.thread, notice.request), NOTICE, shown.build())
     }
 
-    fun remove(machine: String, thread: String) = manager.cancel(tag(machine, thread), NOTICE)
+    /** Both ask for the unlock first. Approving shows the whole command, which a notification may cut. */
+    private fun addAnswers(shown: Notification.Builder, asked: Asked) {
+        val approve = PendingIntent.getActivity(
+            context,
+            0,
+            asked.intent(context, ApproveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            FIXED,
+        )
+        val decline = PendingIntent.getForegroundService(
+            context,
+            0,
+            asked.intent(context, WatchService::class.java).setAction(WatchService.DECLINE),
+            FIXED,
+        )
+        for ((name, act) in listOf(R.string.approve to approve, R.string.decline to decline)) {
+            shown.addAction(
+                Notification.Action.Builder(null, context.getString(name), act)
+                    .setAuthenticationRequired(true)
+                    .build(),
+            )
+        }
+    }
 
-    /** Removes those of threads that somebody has seen while the phone was away. */
-    fun keep(machine: String, threads: List<String>) {
-        val kept = threads.mapTo(HashSet()) { tag(machine, it) }
-        removeIf { it.startsWith(tag(machine, "")) && it !in kept }
+    /** While an answer is on its way, there is nothing to touch. */
+    fun answering(asked: Asked, allow: Boolean) {
+        val going = context.getString(if (allow) R.string.approving else R.string.declining)
+        manager.notify(tag(asked), NOTICE, answer(asked, going).setOnlyAlertOnce(true).build())
+    }
+
+    fun answered(asked: Asked, answered: Answered) {
+        if (answered == Answered.Given) return manager.cancel(tag(asked), NOTICE)
+        val shown = answer(asked, context.words(answered))
+        if (answered == Answered.NoLonger) {
+            shown.setOnlyAlertOnce(true).setTimeoutAfter(BRIEFLY_MS)
+        } else {
+            val open = context.getString(R.string.open)
+            shown.addAction(Notification.Action.Builder(null, open, open(asked.machine, asked.thread)).build())
+        }
+        manager.notify(tag(asked), NOTICE, shown.build())
+    }
+
+    private fun answer(asked: Asked, text: String): Notification.Builder {
+        val hidden = context.getString(R.string.notice_needs)
+        return builder(NEEDS)
+            .setContentTitle(asked.title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setSubText(asked.machineName)
+            .setContentIntent(open(asked.machine, asked.thread))
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(builder(NEEDS).setContentTitle(hidden).build())
+    }
+
+    fun remove(machine: String, notice: NoticeId) =
+        manager.cancel(tag(machine, notice.thread, notice.request), NOTICE)
+
+    /** Removes what somebody has seen while the phone was away. */
+    fun keep(machine: String, notices: List<NoticeId>) {
+        val kept = notices.mapTo(HashSet()) { tag(machine, it.thread, it.request) }
+        removeIf { it.startsWith("$machine/") && it !in kept }
     }
 
     /** Removes those of machines that are not in the list any more. */
     fun keepMachines(machines: List<String>) =
-        removeIf { tag -> machines.none { tag.startsWith(tag(it, "")) } }
+        removeIf { tag -> machines.none { tag.startsWith("$it/") } }
 
     fun removeAll() = removeIf { true }
 
@@ -120,15 +182,19 @@ class Notices(private val context: Context) {
         // A watch would only repeat it, and cannot answer.
         .setLocalOnly(true)
 
-    private fun open(notice: PhoneNotice): PendingIntent {
-        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        return PendingIntent.getActivity(context, 0, NoticeActivity.intent(context, notice), flags)
-    }
+    private fun open(machine: String, thread: String): PendingIntent =
+        PendingIntent.getActivity(context, 0, NoticeActivity.intent(context, machine, thread), FIXED)
 
     private companion object {
         const val QUIET = "quiet"
 
-        fun tag(machine: String, thread: String) = "$machine/$thread"
+        /** Another app that gets hold of one can change nothing in it. */
+        const val FIXED = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+
+        fun tag(machine: String, thread: String, request: String?) =
+            "$machine/$thread/${request.orEmpty()}"
+
+        fun tag(asked: Asked) = tag(asked.machine, asked.thread, asked.request)
     }
 }
 
