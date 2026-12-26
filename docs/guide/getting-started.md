@@ -1,16 +1,33 @@
 ---
-title: Build and first start
-description: What to install, how to build RustyCrew from source, and what happens when it starts.
+title: Install and first start
+description: How to install RustyCrew or build it from source, and what happens when it starts.
 group: Start
 order: 2
 ---
 
-# Build and first start
+# Install and first start
 
-There is no release yet, so there is nothing to download. You build RustyCrew from its source.
-The first build compiles more than 500 libraries and can take many minutes.
+## Install it
 
-## What you need
+- **Windows**: run `rustycrew-…-setup.exe` from the
+  [latest release](https://github.com/TuroYT/rustycrew/releases/latest). It needs no administrator, and
+  adds the [desktop window](desktop-window.md) to the Start menu. It is not signed, so SmartScreen may
+  warn: choose **More info**, then **Run anyway**.
+- **Linux, desktop window**: see [Desktop window](desktop-window.md).
+- **Linux and macOS, server and command line**:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh | sh
+```
+
+This puts the program in `~/.local/bin`. On Linux it needs glibc 2.35 or newer.
+
+You also need at least one agent, such as Claude Code or Codex. It can come later: see
+[Agents](agents.md). Then go on with [Check the machine](#check-the-machine).
+
+## Build it from source
+
+The first build compiles more than 500 libraries and can take many minutes. You need:
 
 - [Git](https://git-scm.com).
 - Rust, installed with [rustup](https://rustup.rs). The repository says which version and
@@ -18,7 +35,6 @@ The first build compiles more than 500 libraries and can take many minutes.
 - [Trunk](https://trunkrs.dev), which builds the web client: `cargo install --locked trunk`,
   or a package of your system.
 - A C compiler. On Linux for x86_64, also the linker `lld`.
-- At least one agent, such as Claude Code or Codex. It can come later: see [Agents](agents.md).
 - For pull requests only: GitHub's [`gh`](https://cli.github.com), signed in.
 
 | System | For the C compiler and the linker |
@@ -28,8 +44,6 @@ The first build compiles more than 500 libraries and can take many minutes.
 | Arch | `sudo pacman -S --needed base-devel lld` |
 | macOS | `xcode-select --install` |
 | Windows | The C++ build tools of Visual Studio, and Git for Windows |
-
-## Build it
 
 ```sh
 git clone https://github.com/TuroYT/rustycrew

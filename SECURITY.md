@@ -2,8 +2,7 @@
 
 ## Supported versions
 
-There is no release yet. Until there is one, only the `main` branch gets fixes. After the first
-release, the latest release and `main` are supported.
+The latest release and `main` get fixes.
 
 ## Reporting a vulnerability
 

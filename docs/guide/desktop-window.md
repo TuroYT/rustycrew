@@ -14,6 +14,19 @@ It was tried by hand on Linux. On macOS it is compiled by the tests but nobody h
 On Windows it is tested on GitHub's machines only. It needs Microsoft Edge WebView2, which Windows 11
 has; if it is missing, the program says where to get it. `Alt` shows the menu.
 
+## Install it
+
+On Windows it comes with the installer. On Linux, download `rustycrew-desktop-….tar.gz` from the
+[latest release](https://github.com/TuroYT/rustycrew/releases/latest), unpack it, copy the program to its final place and add it to the menu:
+
+```sh
+tar -xzf rustycrew-desktop-*.tar.gz
+install -D rustycrew-desktop-*/rustycrew-desktop ~/.local/bin/rustycrew-desktop
+~/.local/bin/rustycrew-desktop --add-to-menu
+```
+
+It needs GTK 3 and WebKitGTK 4.1, which many desktops have already. On macOS you have to build it.
+
 ## Build it
 
 On Linux it needs development files of GTK 3, WebKitGTK 4.1 and D-Bus (macOS and Windows need nothing

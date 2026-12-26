@@ -89,8 +89,8 @@ The end of the id is enough. Both commands also work while the server is stopped
 The app shows the same page, and adds what a browser on plain HTTP cannot do: notifications while it is
 closed, several machines in one list, a lock with the fingerprint or the PIN, and an encrypted
 connection on any network. You build it from the folder
-[`android`](https://github.com/TuroYT/rustycrew/blob/main/android/README.md), since there is no release
-yet. It was tried on Android emulators, not on a real phone.
+[`android`](https://github.com/TuroYT/rustycrew/blob/main/android/README.md). It is not
+in the release yet. It was tried on Android emulators, not on a real phone.
 
 In the app, choose **Scan a code** and scan the one that **Create link** or `rustycrew pair` shows.
 
