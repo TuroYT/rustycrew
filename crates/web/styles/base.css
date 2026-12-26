@@ -21,7 +21,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--background) var(--grain);
+  background: var(--background);
   color: var(--foreground);
   font: 400 var(--text-sm) / 1.25rem var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -39,14 +39,14 @@ h1, h2, h3, h4, p, ul, ol, pre, figure, blockquote {
 }
 h1, h2, h3, h4 {
   font-size: inherit;
-  font-weight: 600;
+  font-weight: 700;
   text-wrap: balance;
 }
 ul, ol {
   list-style: none;
 }
 b, strong {
-  font-weight: 600;
+  font-weight: 700;
 }
 small {
   font-size: var(--text-xs);
@@ -115,10 +115,10 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 :focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+  outline: 2px solid var(--ring);
 }
 ::selection {
-  background: color-mix(in srgb, var(--primary) 30%, transparent);
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
 }
 
 /* Thin bars over a transparent track. */
@@ -229,43 +229,67 @@ input[type="search"]::-webkit-search-cancel-button {
   animation: shine 2.2s steps(30) infinite;
 }
 
-/* Materials */
+/* The few big words: the name, the first question, what is asked, the title of a page. */
 
-.surface-glass {
-  background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+.cut,
+.cut-lg,
+.cut-xl {
+  font: 400 var(--text-cut) / 1.75rem var(--font-cut);
+  text-wrap: balance;
 }
-.dropdown-glass {
-  border: 1px solid var(--glass-line);
-  background: color-mix(
-    in srgb,
-    var(--popover) 18%,
-    color-mix(in srgb, var(--popover) var(--glass-opacity), transparent)
-  );
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
+.cut-lg {
+  font-size: var(--text-cut-lg);
+  line-height: 2.25rem;
 }
-.dialog-glass {
-  border: 1px solid var(--dialog-line);
-  background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  box-shadow: var(--shadow-dialog);
+.cut-xl {
+  font-size: var(--text-cut-xl);
+  line-height: 3.375rem;
+  letter-spacing: -0.008em;
 }
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root {
-    --glass-opacity: 100% !important;
+@media (max-width: 639px) {
+  .cut-xl {
+    font-size: 2.25rem;
+    line-height: 2.5rem;
   }
 }
-@media (prefers-reduced-transparency: reduce) {
-  :root {
-    --glass-opacity: 100% !important;
-  }
-  .surface-glass,
-  .dropdown-glass,
-  .dialog-glass {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+
+/* The tooth. There are two in the whole app. The page reaches into the list for the open
+   thread, whose row touches the edge of the list: */
+
+.tooth-list {
+  position: relative;
+}
+.tooth-list::after {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(50% - 1.0625rem);
+  right: var(--tooth-reach, 0px);
+  width: 0.9375rem;
+  height: 2.125rem;
+  background: var(--page);
+  clip-path: var(--tooth-left);
+  pointer-events: none;
+}
+/* And the answer reaches into what is asked, which stands right above the button: */
+.tooth-answer {
+  position: relative;
+}
+.tooth-answer::before {
+  content: "";
+  position: absolute;
+  bottom: calc(100% - 1px);
+  left: calc(50% - 1rem);
+  width: 2rem;
+  height: 0.75rem;
+  background: inherit;
+  clip-path: var(--tooth-up);
+  pointer-events: none;
+}
+
+/* What floats: menus, dialogs, toasts, previews. The only thing with a shadow. */
+
+.floating {
+  border: 0;
+  background: var(--popover);
+  box-shadow: var(--shadow-float);
 }

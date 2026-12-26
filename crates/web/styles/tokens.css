@@ -1,18 +1,32 @@
 /* The values every other stylesheet reads. DESIGN.md says what each one is for.
-   A colour the contrast setting moves is written twice: --raw-* is the colour of the
-   palette, the name without the prefix is the one to use. The sidebar has its own set,
-   --side-*, which takes over inside [data-app-sidebar]. palettes.css replaces the raw and
-   side values for the other built-in palettes. */
+   Everything starts from ten colours: the grounds, the inks and the colour of "your turn".
+   palettes.css replaces those ten and nothing else.
+   A colour the contrast setting moves is written twice: --raw-* comes from the ten, the name
+   without the prefix is the one to use. Inside [data-app-sidebar] the same names stand on
+   the ground of the list. */
 
 :root {
   color-scheme: light;
+
+  /* Grounds: the page, the list of threads, wells for code and fields, parts laid on the
+     page, and what is raised from a part. */
+  --page: light-dark(#ffffff, #181b1f);
+  --list: light-dark(#e8ebed, #0c0e10);
+  --well: light-dark(#eff1f3, #0c0e10);
+  --part: light-dark(#eff1f3, #1f2327);
+  --raised: light-dark(#dfe3e6, #2b3035);
+  --ink: light-dark(#171b1f, #eef1f3);
+  --ink-2: light-dark(#515a62, #a7b0b8);
+  /* Your turn: filled, as text, and the text on it. */
+  --turn: light-dark(#f56a2c, #ff7a3c);
+  --turn-text: light-dark(#b93a0a, #ff8a52);
+  --turn-ink: #1d0b03;
 
   /* Settings, changed from src/prefs/look.rs */
   --contrast-base: 100%;
   --contrast-boost: 0%;
   --contrast-line-boost: 0%;
   --contrast-target: light-dark(#000, #fff);
-  --glass-opacity: 80%;
 
   /* What the system draws over the page. The Android app sets them from src/phone/. */
   --safe-top: env(safe-area-inset-top, 0px);
@@ -21,143 +35,137 @@
   --safe-left: env(safe-area-inset-left, 0px);
 
   --chat-width: 46rem;
-  --user-sans: -apple-system;
+  --user-sans: "Atkinson Hyperlegible Next";
   --user-prompt: var(--user-sans);
-  --user-mono: ui-monospace;
+  --user-mono: "Atkinson Hyperlegible Mono";
   --user-terminal: var(--user-mono);
 
   /* Surfaces */
-  --background: light-dark(#fcfcfc, #000000);
-  --card: light-dark(#ffffff, #111111);
-  --popover: light-dark(#ffffff, #111111);
-  --surface-raised: light-dark(#ffffff33, #111111);
-  --secondary: light-dark(#fafafa, #ffffff08);
-  --muted: light-dark(#fafafa, #ffffff08);
-  --message-surface: light-dark(#ebebed, #1e1e1e);
-  --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
+  --background: var(--page);
+  --card: var(--part);
+  --popover: light-dark(var(--page), var(--part));
+  --secondary: color-mix(in srgb, var(--ink) 7%, transparent);
+  --muted: color-mix(in srgb, var(--ink) 4%, transparent);
+  --message-surface: var(--part);
+  --code-background: var(--well);
+  --field: var(--well);
 
   /* Text and lines, before contrast */
-  --raw-foreground: light-dark(#18181b, #f5f5f5);
-  --raw-secondary-foreground: light-dark(#27272a, #f5f5f5);
-  --raw-muted-foreground: light-dark(#71717b, #a1a1a1);
-  --raw-secondary-label: light-dark(#71717b, #a1a1a1);
-  --raw-placeholder: light-dark(#71717b, #a1a1a1);
-  --raw-icon-muted: light-dark(#71717b, #a1a1a1);
-  --raw-accent: light-dark(#f4f4f5, #ffffff0a);
-  --raw-accent-foreground: light-dark(#18181b, #f5f5f5);
-  --raw-border: light-dark(#e4e4e7, #ffffff14);
-  --raw-input: light-dark(#d4d4d8, #ffffff1c);
+  --raw-foreground: var(--ink);
+  --raw-secondary-foreground: var(--ink);
+  --raw-muted-foreground: var(--ink-2);
+  --raw-secondary-label: var(--ink-2);
+  --raw-placeholder: var(--ink-2);
+  --raw-icon-muted: var(--ink-2);
+  --raw-accent: color-mix(in srgb, var(--ink) 8%, transparent);
+  --raw-accent-foreground: var(--ink);
+  --raw-border: color-mix(in srgb, var(--ink) 10%, transparent);
+  --raw-input: color-mix(in srgb, var(--ink) 18%, transparent);
 
   /* Actions */
-  --primary: light-dark(#1b4ed8, #346bf1);
-  --primary-foreground: #ffffff;
-  --ring: var(--primary);
-  --message-foreground: var(--foreground);
-  --message-action: var(--primary);
-  --message-action-foreground: var(--primary-foreground);
-  --message-action-hover: color-mix(in srgb, var(--message-action) 90%, var(--background));
+  --primary: var(--turn);
+  --primary-foreground: var(--turn-ink);
+  --ring: var(--ink);
+  --message-action: var(--turn);
+  --message-action-foreground: var(--turn-ink);
+  --message-action-hover: color-mix(in srgb, var(--turn) 88%, var(--ink));
 
-  /* Tones. X is a fill, X-foreground is for text and icons, X-surface is a tint. */
-  --destructive: light-dark(#fb2c36, #fb414a);
-  --destructive-foreground: light-dark(#c10007, #ff6467);
+  /* Tones. X is a fill, X-foreground is for text and marks, X-surface is a tint. */
+  --destructive: light-dark(#b3243f, #f593a2);
+  --destructive-foreground: light-dark(#a51d3b, #f593a2);
   --error-surface: color-mix(in srgb, var(--destructive) var(--tint), transparent);
-  --tool-error-icon: light-dark(#fb2c36, #fca5a5);
-  --info: #2b7fff;
-  --info-foreground: light-dark(#1447e6, #51a2ff);
+  --tool-error-icon: var(--destructive-foreground);
+  --info: light-dark(#5a5f8c, #b9bfe6);
+  --info-foreground: light-dark(#4b5077, #b9bfe6);
   --info-surface: color-mix(in srgb, var(--info) var(--tint), transparent);
-  --success: #00bc7d;
-  --success-foreground: light-dark(#007a55, #00d492);
+  --success: light-dark(#2e7d46, #8ecb9b);
+  --success-foreground: light-dark(#22693a, #8ecb9b);
   --success-surface: color-mix(in srgb, var(--success) var(--tint), transparent);
-  --warning: #fe9a00;
-  --warning-foreground: light-dark(#bb4d00, #ffb900);
+  --warning: light-dark(#8f6b00, #dcc077);
+  --warning-foreground: light-dark(#6f5200, #dcc077);
   --warning-surface: color-mix(in srgb, var(--warning) var(--tint), transparent);
-  --question-foreground: light-dark(#4f39f6, #a3b3ff);
-  --tint: 8%;
+  --question-foreground: var(--turn-text);
+  --tint: 9%;
 
   /* Changes in files */
   --diff-addition: var(--success);
   --diff-addition-foreground: var(--success-foreground);
   --diff-deletion: var(--destructive);
   --diff-deletion-foreground: var(--destructive-foreground);
-  --diff-modified-icon: light-dark(
-    color-mix(in srgb, var(--info-foreground) 50%, var(--muted-foreground)),
-    color-mix(in srgb, var(--info-foreground) 65%, transparent)
-  );
+  --diff-modified-icon: var(--info-foreground);
 
   /* Pull requests */
-  --pr-open: light-dark(#009966, #5ee9b5e6);
-  --pr-draft: light-dark(#71717b, #9f9fa9cc);
-  --pr-closed: light-dark(#e7000b, #ffa2a2e6);
-  --pr-merged: light-dark(#7f22fe, #c4b4ffe6);
+  --pr-open: var(--success-foreground);
+  --pr-draft: var(--ink-2);
+  --pr-closed: var(--destructive-foreground);
+  --pr-merged: light-dark(#5b4a86, #c3b5ea);
 
   /* Terminal */
   --terminal-background: var(--background);
   --terminal-foreground: var(--foreground);
-  --terminal-cursor: light-dark(#26384e, #b4cbff);
-  --terminal-selection: light-dark(
-    color-mix(in srgb, rgb(37 63 99) 20%, var(--background)),
-    color-mix(in srgb, rgb(180 203 255) 25%, var(--background))
-  );
+  --terminal-cursor: var(--ink);
+  --terminal-selection: color-mix(in srgb, var(--ink) 22%, var(--page));
 
   /* Marks */
-  --search-match: light-dark(#ffde8b, #8c6c1f);
-  --search-match-foreground: light-dark(#21180a, #f5f5f5);
-  --search-match-active: #eea52b;
-  --search-match-active-foreground: #21180a;
+  --search-match: light-dark(#f3dfa0, #5c4e22);
+  --search-match-foreground: var(--ink);
+  --search-match-active: light-dark(#dfb63f, #dcc077);
+  --search-match-active-foreground: #1c1604;
   --command-selected: color-mix(in srgb, var(--foreground) 6%, transparent);
   --command-highlight: color-mix(in srgb, var(--foreground) 9%, transparent);
   --chosen: color-mix(in srgb, var(--foreground) 8%, transparent);
-  --scrollbar: light-dark(#d9d9d9, rgb(255 255 255 / 0.36));
-  --scrollbar-hover: light-dark(#bfbfbf, rgb(255 255 255 / 0.45));
+  --scrollbar: color-mix(in srgb, var(--ink) 20%, transparent);
+  --scrollbar-hover: color-mix(in srgb, var(--ink) 34%, transparent);
 
-  /* Sidebar */
-  --sidebar: light-dark(#fafafa, #000000);
-  --side-background: light-dark(#fcfcfc, #000000);
-  --side-card: light-dark(#ffffff, #000000);
-  --side-foreground: light-dark(#18181b, #f1f3f7);
-  --side-accent: light-dark(#f4f4f5, #191a1d);
-  --side-accent-foreground: light-dark(#18181b, #f7f9ff);
-  --side-muted: light-dark(#fafafa, #0a0a0a);
-  --side-muted-foreground: light-dark(#71717b, #a3a3a3);
-  --side-secondary-label: light-dark(#71717b, #8f8f8f);
-  --side-border: light-dark(#e4e4e7, #ffffff14);
-  --side-input: light-dark(#d4d4d8, #ffffff2e);
-  --side-row-hover: light-dark(#fcfcfc, #f1f3f714);
-  --side-row-active: light-dark(#ffffff, #f1f3f71c);
-  --side-row-selected: light-dark(#ffffff, #f1f3f712);
+  /* The list of threads */
+  --sidebar: var(--list);
+  --side-foreground: var(--ink);
+  --side-muted-foreground: var(--ink-2);
+  --side-row-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --side-row-active: transparent;
+  --side-row-selected: color-mix(in srgb, var(--ink) 10%, transparent);
 
-  /* Code, in the colours of the Pierre theme. The light ones are darkened until they
-     read on a tinted line of a diff. */
-  --syntax-keyword: light-dark(#ad224f, #ff678d);
-  --syntax-string: light-dark(#0f6a2d, #5ecc71);
-  --syntax-number: light-dark(#0c5164, #68cdf2);
-  --syntax-comment: light-dark(#5e5e5e, #8a8a8a);
-  --syntax-function: light-dark(#693acf, #9d6afb);
-  --syntax-type: light-dark(#932ba8, #d568ea);
+  /* Code. Each colour reads on a tinted line of a diff. */
+  --syntax-keyword: light-dark(#8b2f4b, #e9a3b4);
+  --syntax-string: light-dark(#2b6039, #a3cfaa);
+  --syntax-number: light-dark(#6a4b0a, #dcc38c);
+  --syntax-comment: light-dark(#59636b, #929ca4);
+  --syntax-function: light-dark(#1f4f77, #a5cbe8);
+  --syntax-type: light-dark(#574084, #c9b9ea);
 
   /* Type */
-  --font-sans: var(--user-sans), -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui,
-    sans-serif;
+  --font-sans: var(--user-sans), "Atkinson Hyperlegible Next", system-ui, sans-serif;
   --font-prompt: var(--user-prompt), var(--font-sans);
-  --font-mono: var(--user-mono), ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+  --font-mono: var(--user-mono), "Atkinson Hyperlegible Mono", ui-monospace, Menlo, Consolas, "Liberation Mono",
     monospace;
   --font-terminal: var(--user-terminal), var(--font-mono);
+  /* For the few big words, with the classes .cut, .cut-lg and .cut-xl. */
+  --font-cut: "RC Cut", var(--font-sans);
+  --text-cut: 1.375rem; /* 22 on 28 */
+  --text-cut-lg: 2rem; /* 32 on 36 */
+  --text-cut-xl: 3.125rem; /* 50 on 54 */
+  --text-said: 1.1875rem; /* 19 on 27: what the user asked */
   --text-xl: 1.25rem; /* 20 */
   --text-lg: 1.125rem; /* 18 */
   --text-base: 1rem; /* 16 on 24 */
+  --text-read: 0.9375rem; /* 15 on 24: the conversation */
   --text-sm: 0.875rem; /* 14 on 20 */
   --text-xs: 0.75rem; /* 12 on 16 */
   --text-2xs: 0.6875rem; /* 11 on 16 */
   --text-3xs: 0.625rem; /* 10 on 14 */
   --text-code: 0.8125rem; /* 13 */
-  --text-prompt: 0.875rem;
+  --text-prompt: 0.9375rem;
 
   /* Shape */
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem; /* Controls and menus */
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem; /* Dialogs and cards */
+  --radius-sm: 0.125rem;
+  --radius-md: 0.1875rem;
+  --radius-lg: 0.25rem;
+  --radius-xl: 0.25rem;
+  --radius-2xl: 0.25rem;
+  /* The tooth of the gear, for a clip-path: standing on the right edge, 15 by 34, and on the
+     bottom edge, 32 by 12. See .tooth-list and .tooth-answer. */
+  --tooth-left: polygon(100% 0, 14% 18%, 0 26%, 0 74%, 14% 82%, 100% 100%);
+  --tooth-up: polygon(0 100%, 18% 14%, 26% 0, 74% 0, 82% 14%, 100% 100%);
 
   /* Sizes that depend on the width of the window: see the media query below. */
   --control-height: 2.25rem;
@@ -190,21 +198,10 @@
   --z-popup: 130;
   --z-tooltip: 140;
 
-  /* Materials */
-  --glass-blur: 12px;
-  --glass-saturate: 1.14;
-  --glass-line: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --dialog-line: var(--glass-line);
-  --backdrop: color-mix(in srgb, var(--background) 60%, transparent);
-  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.05);
-  --shadow-menu: 0 16px 40px -18px rgb(0 0 0 / 0.55);
-  --shadow-tooltip: 0 4px 6px -1px rgb(0 0 0 / 0.05), 0 2px 4px -2px rgb(0 0 0 / 0.05);
-  --shadow-dialog: 0 24px 64px -24px rgb(0 0 0 / 0.65);
-  --shadow-composer: 0 1px 2px rgb(0 0 0 / 0.05);
-  --shadow-toast: 0 20px 25px -5px rgb(0 0 0 / 0.25), 0 8px 10px -6px rgb(0 0 0 / 0.25);
-  /* A picture and not an SVG filter: WebKit computes a filter again at each repaint, on every
-     core, and opening a menu took 400 ms. */
-  --grain: url("/grain.png");
+  /* Under what floats, and nowhere else. The line keeps it apart from its own colour. */
+  --backdrop: light-dark(rgb(23 27 31 / 0.32), rgb(8 9 11 / 0.62));
+  --shadow-float: 0 0 0 1px light-dark(rgb(23 27 31 / 0.08), rgb(238 241 243 / 0.07)),
+    0 12px 32px -8px light-dark(rgb(23 27 31 / 0.24), rgb(4 5 6 / 0.6));
 
   /* Motion: see DESIGN.md. The spring is that of src/ui/motion.rs, and a test compares them. */
   --fast: 150ms ease-out;
@@ -216,21 +213,14 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --tint: 16%;
-  --glass-blur: 16px;
-  --glass-saturate: 1.08;
-  --dialog-line: rgb(255 255 255 / 0.08);
-  --backdrop: color-mix(in srgb, var(--background) 64%, transparent);
-  --shadow-menu: 0 18px 44px -18px rgb(0 0 0 / 0.8);
-  --shadow-dialog: inset 0 1px rgb(255 255 255 / 0.04), 0 24px 72px -20px rgb(0 0 0 / 0.9);
-  --shadow-composer: 0 14px 32px -18px rgb(0 0 0 / 0.75);
+  --tint: 14%;
 }
 
 :root[data-diff-colors="blue-orange"] {
-  --diff-addition: light-dark(#155dfc, #51a2ff);
-  --diff-addition-foreground: light-dark(#155dfc, #51a2ff);
-  --diff-deletion: light-dark(#f54900, #ff8904);
-  --diff-deletion-foreground: light-dark(#ca3500, #ff8904);
+  --diff-addition: light-dark(#2c67a8, #8fc0ee);
+  --diff-addition-foreground: light-dark(#22578f, #8fc0ee);
+  --diff-deletion: light-dark(#b5530f, #f0a56c);
+  --diff-deletion-foreground: light-dark(#96420a, #f0a56c);
 }
 
 @media (min-width: 640px) {
@@ -255,20 +245,11 @@
   }
 }
 
-/* Inside the sidebar the same names mean its own colours. */
+/* Inside the list of threads the same names stand on its ground. */
 [data-app-sidebar] {
-  --background: var(--side-background);
-  --card: var(--side-card);
-  --muted: var(--side-muted);
-  --raw-foreground: var(--side-foreground);
-  --raw-accent: var(--side-accent);
-  --raw-accent-foreground: var(--side-accent-foreground);
-  --raw-muted-foreground: var(--side-muted-foreground);
-  --raw-secondary-label: var(--side-secondary-label);
-  --raw-placeholder: var(--side-muted-foreground);
-  --raw-icon-muted: var(--side-muted-foreground);
-  --raw-border: var(--side-border);
-  --raw-input: var(--side-input);
+  --background: var(--list);
+  --card: var(--list);
+  --field: var(--accent);
   color: var(--foreground);
 }
 
@@ -327,7 +308,6 @@
     color-mix(in srgb, var(--raw-accent) var(--contrast-base), transparent),
     var(--foreground) var(--contrast-line-boost)
   );
-  --field: light-dark(var(--background), color-mix(in srgb, var(--input) 32%, transparent));
   --sidebar-row-hover: var(--side-row-hover);
   --sidebar-row-active: var(--side-row-active);
   --sidebar-row-selected: var(--side-row-selected);

@@ -638,7 +638,7 @@
 }
 .thread.dragged .thread-box {
   background: var(--accent);
-  box-shadow: var(--shadow-menu);
+  box-shadow: var(--shadow-float);
 }
 .thread.lands-above::before,
 .thread-list.lands-last::after {

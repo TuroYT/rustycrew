@@ -72,7 +72,6 @@
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: var(--radius-md);
   background: var(--background);
-  box-shadow: var(--shadow-xs);
 }
 .terminal-tool {
   --icon: 0.8125rem;

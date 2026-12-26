@@ -153,8 +153,6 @@ pub struct PrefsData {
     pub palette_dark: Palette,
     /// 50 to 200 percent.
     pub contrast: u16,
-    /// 40 to 100 percent.
-    pub glass: u16,
     /// Sizes of text in CSS pixels.
     pub interface_size: u16,
     pub prompt_size: u16,
@@ -256,9 +254,8 @@ impl Default for PrefsData {
             palette_light: Palette::Standard,
             palette_dark: Palette::Standard,
             contrast: 100,
-            glass: 80,
             interface_size: 16,
-            prompt_size: 14,
+            prompt_size: 15,
             code_size: 13,
             terminal_font_size: 12,
             interface_font: String::new(),
@@ -321,7 +318,6 @@ impl PrefsData {
     /// Keeps the numbers a slider or an older version could push out of range.
     fn checked(mut self) -> Self {
         self.contrast = self.contrast.clamp(50, 200);
-        self.glass = self.glass.clamp(40, 100);
         self.interface_size = self.interface_size.clamp(12, 20);
         self.prompt_size = self.prompt_size.clamp(12, 20);
         self.code_size = self.code_size.clamp(10, 18);
@@ -507,7 +503,7 @@ mod tests {
     fn only_choices_are_stored() {
         assert_eq!(stored(&PrefsData::default()), r#"{"version":2}"#);
         let data = PrefsData {
-            glass: 60,
+            contrast: 60,
             ..PrefsData::default()
         };
         assert_eq!(sparse(&data).len(), 2);
@@ -543,6 +539,17 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_that_is_gone_is_ignored() {
+        let data = lenient(r#"{"version":2,"glass":60,"contrast":120}"#);
+        let expected = PrefsData {
+            contrast: 120,
+            ..PrefsData::default()
+        };
+        assert_eq!(data, expected);
+        assert_eq!(stored(&data), r#"{"contrast":120,"version":2}"#);
+    }
+
+    #[test]
     fn unreadable_values_fall_back_one_by_one() {
         let data = lenient(
             r#"{"theme":"sepia","panel_width":"wide","sidebar_width":300,"unknown":1,"shared_panel_width":true}"#,
@@ -555,11 +562,11 @@ mod tests {
 
     #[test]
     fn numbers_stay_in_range() {
-        let data = lenient(r#"{"contrast":500,"glass":0,"interface_size":11,"code_size":19}"#);
-        assert_eq!((data.contrast, data.glass), (200, 40));
+        let data = lenient(r#"{"contrast":500,"interface_size":11,"code_size":19}"#);
+        assert_eq!(data.contrast, 200);
         assert_eq!((data.interface_size, data.code_size), (12, 18));
-        let data = lenient(r#"{"contrast":50,"glass":100,"interface_size":20,"code_size":10}"#);
-        assert_eq!((data.contrast, data.glass), (50, 100));
+        let data = lenient(r#"{"contrast":50,"interface_size":20,"code_size":10}"#);
+        assert_eq!(data.contrast, 50);
         assert_eq!((data.interface_size, data.code_size), (20, 10));
         assert_eq!(lenient(r#"{"contrast":-1}"#).contrast, 100);
     }

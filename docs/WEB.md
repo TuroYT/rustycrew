@@ -326,14 +326,21 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
 - Plain CSS, one file per area, each linked in `index.html`. A new file needs its link.
 - Colours, sizes and durations come from `styles/tokens.css`. No raw colour elsewhere.
   `light-dark()` handles both themes, so there is no dark block to write.
-- Sizes are in `rem`, or the interface size setting does not reach them. Only lines, focus
-  rings and blurs are in `px`.
+- Sizes are in `rem`, or the interface size setting does not reach them. Only lines and focus
+  rings are in `px`.
+- A palette only replaces the ten colours at the top of `tokens.css`, from `--page` to
+  `--turn-ink`. Everything else is made from them.
 - `--raw-*` and `--side-*` are inputs. Use the name without the prefix: inside
   `[data-app-sidebar]` it already is the colour of the sidebar.
+- `--primary` and `--turn-text` mean "your turn". What is only chosen, open or on uses
+  `--accent`, `--chosen` or `--foreground`.
 - Text is `--foreground` or `--muted-foreground`; a tone is written with `--x-foreground`,
   never with `--x`.
-- Something that floats has `.surface-glass`, `.dropdown-glass` or `.dialog-glass`. A layer
-  from `--z-…`, in the order of `tokens.css`.
+- Something that floats has `.floating`, and a layer from `--z-…`, in the order of
+  `tokens.css`. Nothing else has a shadow.
+- `<Mark state=…/>` is the gear, for the state of a thread or a turn, with its word beside it.
+- `.cut`, `.cut-lg` and `.cut-xl` write the few big words. `.tooth-list` and `.tooth-answer`
+  are the two teeth.
 - `.lane` is the column of the conversation. Put it on whatever must line up with the messages
   and the composer. It handles the chat width, the margins and the room of the details card.
 - `--control-height`, `-sm` and `-xs` are larger under 640px. `.button` keeps 44px for fingers.

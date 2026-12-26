@@ -432,7 +432,7 @@ fn Pill() -> impl IntoView {
         <Show when=move || !chat.scroller.following.get()>
             <div class="to-end lane">
                 <Button
-                    kind=Look::Glass size=Size::Xs icon=Icon::ChevronDown
+                    kind=Look::Floating size=Size::Xs icon=Icon::ChevronDown
                     // The message field keeps the focus.
                     on:pointerdown=move |event| event.prevent_default()
                     on:click=move |_| chat.scroller.to_end()

@@ -376,7 +376,7 @@ pub fn ReplyToSelection() -> impl IntoView {
             view! {
                 <div class="selection-reply" style=format!("left: {left}px; top: {top}px")>
                     <Button
-                        kind=Kind::Glass size=Size::Xs icon=Icon::Reply
+                        kind=Kind::Floating size=Size::Xs icon=Icon::Reply
                         // The selection stays.
                         on:pointerdown=move |event| {
                             event.prevent_default();

@@ -181,7 +181,7 @@
     inset-inline-start: 0;
     z-index: 2;
     width: min(15rem, 80%);
-    box-shadow: var(--shadow-menu);
+    box-shadow: var(--shadow-float);
   }
 }
 @media (max-width: 639px) {
@@ -242,7 +242,6 @@
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--card) 40%, transparent);
-  box-shadow: var(--shadow-xs);
 }
 .srows > * + * {
   border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);

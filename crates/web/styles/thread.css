@@ -1596,9 +1596,8 @@ button.read-path:hover {
   width: 20rem;
   max-width: calc(100vw - 5rem);
   padding: 0.75rem;
-  border: 1px solid var(--glass-line);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-dialog);
+  box-shadow: var(--shadow-float);
   font-size: var(--text-sm);
   line-height: 1.25rem;
   pointer-events: none;

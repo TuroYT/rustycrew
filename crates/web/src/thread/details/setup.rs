@@ -33,7 +33,7 @@ pub fn SetupDetails(setup: Setup) -> impl IntoView {
     view! {
         <Show when=move || !units.with(Vec::is_empty)>
             <section
-                class="details-card dropdown-glass" aria-label="Thread details"
+                class="details-card floating" aria-label="Thread details"
                 on:contextmenu=move |event| app.ui.context_menu(&event, choices(app))
             >
                 <For each=move || units.get() key=Clone::clone let:unit>

@@ -14,10 +14,9 @@ pub fn Kbd(#[prop(into)] keys: TextProp) -> impl IntoView {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BadgeKind {
     #[default]
-    Primary,
     Secondary,
+    /// The word alone.
     Outline,
-    Destructive,
     Error,
     Info,
     Success,
@@ -34,10 +33,8 @@ pub fn Badge(
     children: Children,
 ) -> impl IntoView {
     let class = match kind {
-        BadgeKind::Primary => "badge",
-        BadgeKind::Secondary => "badge badge-secondary",
+        BadgeKind::Secondary => "badge",
         BadgeKind::Outline => "badge badge-outline",
-        BadgeKind::Destructive => "badge badge-destructive",
         BadgeKind::Error => "badge badge-error",
         BadgeKind::Info => "badge badge-info",
         BadgeKind::Success => "badge badge-success",

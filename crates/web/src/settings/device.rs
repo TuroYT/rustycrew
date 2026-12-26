@@ -12,7 +12,6 @@ pub fn restore(data: &PrefsData) -> PrefsData {
         palette_light: d.palette_light,
         palette_dark: d.palette_dark,
         contrast: d.contrast,
-        glass: d.glass,
         interface_size: d.interface_size,
         prompt_size: d.prompt_size,
         code_size: d.code_size,

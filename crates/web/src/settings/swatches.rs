@@ -1,5 +1,5 @@
 //! The colours that the pictures of the appearance page are drawn with. They repeat the
-//! main values of `styles/palettes.css` because a palette only applies to the whole page,
+//! main values of `styles/tokens.css` and `styles/palettes.css` because a palette only applies to the whole page,
 //! so a preview cannot ask the stylesheet for the colours of another one.
 
 use crate::prefs::Palette;
@@ -45,40 +45,40 @@ const fn swatch(
 pub fn of(palette: Palette, dark: bool) -> Swatch {
     match (palette, dark) {
         (Palette::Standard, false) => swatch(
-            "#fcfcfc", "#fafafa", "#ffffff", "#18181b", "#71717b", "#1b4ed8",
+            "#ffffff", "#e8ebed", "#eff1f3", "#171b1f", "#515a62", "#f56a2c",
         ),
         (Palette::Standard, true) => swatch(
-            "#000000", "#000000", "#111111", "#f5f5f5", "#a1a1a1", "#346bf1",
+            "#181b1f", "#0c0e10", "#1f2327", "#eef1f3", "#a7b0b8", "#ff7a3c",
         ),
         (Palette::Orchid, false) => swatch(
-            "#fdf7fd", "#f2e1f4", "#faf3fb", "#501854", "#8d1255", "#db2777",
+            "#fefcfe", "#eee6ed", "#f5f0f4", "#211a20", "#625763", "#de6aac",
         ),
         (Palette::Orchid, true) => swatch(
-            "#1f1a24", "#171018", "#29232d", "#f9f8fb", "#e7d0dd", "#a3004c",
+            "#1e191e", "#110d11", "#262026", "#f3eff3", "#b8acb7", "#e98ac0",
         ),
         (Palette::Grove, false) => swatch(
-            "#f3f7f4", "#e2ede7", "#f3f7f4", "#241523", "#6e696f", "#1b7d50",
+            "#fcfefd", "#e5ece8", "#eef3f0", "#171e1a", "#505f56", "#b5c63f",
         ),
         (Palette::Grove, true) => swatch(
-            "#1b2821", "#21362b", "#1b2821", "#fffaff", "#9da5a2", "#69d69a",
+            "#181d1a", "#0c100e", "#1f2522", "#eef3f0", "#a7b5ad", "#c3d354",
         ),
         (Palette::Ocean, false) => swatch(
-            "#f5f7f8", "#e4ecf2", "#f5f7f8", "#241523", "#6f6873", "#2672af",
+            "#fcfeff", "#e4ebef", "#eef3f5", "#161d21", "#4f5e68", "#35acc4",
         ),
         (Palette::Ocean, true) => swatch(
-            "#17212b", "#1e2d3b", "#17212b", "#fffaff", "#969ca6", "#70b9ee",
+            "#171c20", "#0b0f12", "#1e2429", "#edf2f5", "#a4b2bc", "#4fc3d9",
         ),
         (Palette::Ember, false) => swatch(
-            "#f9f7f5", "#f3eae5", "#f9f7f5", "#241523", "#74686f", "#ae552a",
+            "#fffdfc", "#efe8e4", "#f6f1ee", "#211b18", "#645852", "#eba02f",
         ),
         (Palette::Ember, true) => swatch(
-            "#291e1a", "#39281f", "#291e1a", "#fffaff", "#a59996", "#f09a64",
+            "#1f1a18", "#120e0c", "#272120", "#f4f0ee", "#b9aeaa", "#f0a63a",
         ),
         (Palette::Iris, false) => swatch(
-            "#f8f7f9", "#edeaf4", "#f8f7f9", "#241523", "#726874", "#7253b9",
+            "#fdfdff", "#e8e8f0", "#f1f1f6", "#1a1a22", "#585868", "#9381ee",
         ),
         (Palette::Iris, true) => swatch(
-            "#1d1929", "#272139", "#1d1929", "#fffaff", "#9690a1", "#9d7df2",
+            "#1a1a21", "#0e0e13", "#22222b", "#f0f0f5", "#adadbc", "#a99bf5",
         ),
     }
 }
@@ -87,25 +87,34 @@ pub fn of(palette: Palette, dark: bool) -> Swatch {
 mod tests {
     use super::*;
 
-    fn is_hex(text: &str) -> bool {
-        text.len() == 7 && text.starts_with('#') && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    /// The rules of a palette in the stylesheets.
+    fn sheet(palette: Palette) -> &'static str {
+        let palettes = include_str!("../../styles/palettes.css");
+        let rules = match palette {
+            Palette::Standard => include_str!("../../styles/tokens.css"),
+            _ => {
+                let name = palette.label().to_lowercase();
+                let start = palettes.find(&format!("[data-palette=\"{name}\"]"));
+                &palettes[start.expect("a rule for every palette")..]
+            }
+        };
+        &rules[..rules.find("\n}").expect("the end of the rule")]
     }
 
     #[test]
-    fn every_palette_has_both_modes_with_valid_colours() {
+    fn previews_have_the_colours_of_the_stylesheets() {
         for palette in Palette::ALL {
-            for dark in [false, true] {
-                let swatch = of(*palette, dark);
-                for colour in [
-                    swatch.background,
-                    swatch.sidebar,
-                    swatch.card,
-                    swatch.text,
-                    swatch.muted,
-                    swatch.primary,
-                ] {
-                    assert!(is_hex(colour), "{palette:?} {colour}");
-                }
+            let (light, dark) = (of(*palette, false), of(*palette, true));
+            for (name, light, dark) in [
+                ("page", light.background, dark.background),
+                ("list", light.sidebar, dark.sidebar),
+                ("part", light.card, dark.card),
+                ("ink", light.text, dark.text),
+                ("ink-2", light.muted, dark.muted),
+                ("turn", light.primary, dark.primary),
+            ] {
+                let rule = format!("--{name}: light-dark({light}, {dark});");
+                assert!(sheet(*palette).contains(&rule), "{palette:?} {rule}");
             }
         }
     }

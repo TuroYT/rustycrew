@@ -48,7 +48,7 @@
   display: flex;
   flex-direction: column;
   border-inline-end: 1px solid var(--border);
-  background: var(--sidebar) var(--grain);
+  background: var(--sidebar);
 }
 /* It gives its place at once, and its content slides out over the rest. */
 .sidebar-frame.closed {
@@ -348,8 +348,6 @@
   inset: 0;
   z-index: var(--z-sheet);
   background: var(--backdrop);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
 }
 .scrim.leaving {
   animation: fade-out var(--leave) forwards;
@@ -415,8 +413,6 @@
   display: grid;
   place-items: center;
   background: var(--backdrop);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
 }
 .route-modal {
   position: relative;
@@ -569,7 +565,7 @@
   justify-content: center;
   height: 100dvh;
   padding: max(2.5rem, var(--safe-top)) 1rem max(2.5rem, var(--safe-bottom));
-  background: var(--background) var(--grain);
+  background: var(--background);
   overflow-y: auto;
 }
 .standalone-card {

@@ -292,7 +292,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--popover);
-  box-shadow: var(--shadow-menu);
+  box-shadow: var(--shadow-float);
 }
 /* What happened, then the answers on a line of their own. */
 .panel-strip-note.file-conflict > .grow {
@@ -434,7 +434,6 @@
 }
 .finder-options > button[aria-pressed="true"] {
   background: light-dark(var(--background), var(--input));
-  box-shadow: var(--shadow-xs);
   color: var(--foreground);
 }
 .finder-status {

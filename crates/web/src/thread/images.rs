@@ -76,10 +76,10 @@ fn Viewer(pictures: Vec<Picture>, open: RwSignal<Option<usize>>) -> impl IntoVie
                 {move || picture().map(|picture| view! { <img src=picture.url alt=picture.name/> })}
                 {(count > 1).then(|| view! {
                     <span class="viewer-back">
-                        <IconButton icon=Icon::ChevronLeft label="Previous image" kind=Kind::Glass on:click=move |_| go(-1)/>
+                        <IconButton icon=Icon::ChevronLeft label="Previous image" kind=Kind::Floating on:click=move |_| go(-1)/>
                     </span>
                     <span class="viewer-next">
-                        <IconButton icon=Icon::ChevronRight label="Next image" kind=Kind::Glass on:click=move |_| go(1)/>
+                        <IconButton icon=Icon::ChevronRight label="Next image" kind=Kind::Floating on:click=move |_| go(1)/>
                     </span>
                 })}
             </div>

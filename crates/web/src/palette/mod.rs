@@ -429,7 +429,7 @@ pub fn CommandPalette(#[prop(optional)] page: Page) -> impl IntoView {
     let cursor = palette.cursor;
     let label = move || if palette.is_deep() { "Back" } else { "Close" };
     view! {
-        <Modal label="Command palette" class="dialog dialog-glass palette" on_close=move |()| palette.close()>
+        <Modal label="Command palette" class="dialog floating palette" on_close=move |()| palette.close()>
             <div class="palette-field">
                 {move || if palette.is_deep() {
                     view! { <IconButton icon=Icon::ArrowLeft label="Back" on:click=move |_| palette.back()/> }.into_any()

@@ -121,7 +121,7 @@ pub fn Banner() -> impl IntoView {
 pub fn Standalone(#[prop(into)] title: Signal<String>, children: Children) -> impl IntoView {
     view! {
         <main class="standalone">
-            <section class="standalone-card dialog-glass">
+            <section class="standalone-card floating">
                 <div class="standalone-brand">
                     <img src="/icon.svg" alt="" width="20" height="20"/>
                     <span>{PRODUCT}</span>

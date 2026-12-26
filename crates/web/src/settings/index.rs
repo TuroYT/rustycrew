@@ -64,8 +64,6 @@ entries! {
         "Pick a palette for light mode and one for dark mode.";
     CONTRAST = Appearance, "contrast", "Contrast",
         "Adjust the contrast of colors and borders across the interface.";
-    GLASS = Appearance, "glass", "Glass opacity",
-        "Higher values make menus, dialogs, and the composer more solid.";
     SHARED_PANEL = Appearance, "shared-panel", "Shared panel width",
         "Use one right panel width in every thread. When off, each thread keeps its own width.";
     CHAT_WIDTH = Appearance, "chat-width", "Chat width",
