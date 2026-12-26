@@ -25,11 +25,15 @@ fn follow(view: &mut ThreadView, seq: u64, change: ThreadChange) {
                 other => panic!("text for {other:?}"),
             }
         }
-        ThreadChange::ItemsRemoved { ids } => view.items.retain(|item| !ids.contains(&item.id)),
+        ThreadChange::ItemsRemoved { ids } => {
+            view.items.retain(|item| !ids.contains(&item.id));
+            view.crew.forget(&ids);
+        }
         ThreadChange::TurnsRemoved { ids } => view.turns.retain(|turn| !ids.contains(&turn.id)),
         ThreadChange::Request { request } => view.requests.push(request),
         ThreadChange::RequestClosed { id } => view.requests.retain(|request| request.id != id),
         ThreadChange::Queue { queue } => view.queue = queue,
+        ThreadChange::Crew { crew } => view.crew.apply(crew),
         ThreadChange::Unknown => panic!("a change this version does not know"),
     }
 }

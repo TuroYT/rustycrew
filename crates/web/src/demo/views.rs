@@ -216,6 +216,7 @@ fn subagent(title: &str, status: ToolStatus) -> ToolCall {
             model: Some("haiku".into()),
             tokens: Some(18_400),
             progress: running.then(|| "Reading src/import/camt.rs".into()),
+            ..SubagentInfo::default()
         }),
         ..ToolCall::new("Task", ToolKind::Subagent, title)
     }
@@ -308,6 +309,7 @@ pub fn empty(thread: Thread) -> ThreadView {
         has_older: false,
         requests: Vec::new(),
         queue: Vec::new(),
+        crew: Crew::default(),
     }
 }
 

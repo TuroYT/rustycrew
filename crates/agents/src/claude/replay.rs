@@ -853,6 +853,7 @@ fn a_subagent_shows_its_title_model_and_progress() {
         model: Some("m".into()),
         tokens: Some(7),
         progress: Some("Reading src".into()),
+        ..SubagentInfo::default()
     };
     assert_eq!(shown.as_ref(), Some(&expected));
 

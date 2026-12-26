@@ -185,6 +185,11 @@ pub enum ThreadChange {
     Queue {
         queue: Vec<QueuedMessage>,
     },
+    /// Subagents and workflows that began, moved on or ended, and only those. See
+    /// [`Crew::apply`]. Those of removed items go with them.
+    Crew {
+        crew: Crew,
+    },
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
     Unknown,

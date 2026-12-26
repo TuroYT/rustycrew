@@ -339,7 +339,7 @@ async fn every_kind_of_item_round_trips() {
             title: "Explore".into(),
             model: Some("m".into()),
             tokens: Some(5),
-            progress: None,
+            ..SubagentInfo::default()
         });
     }
     items.push(call);

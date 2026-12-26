@@ -375,6 +375,7 @@ pub mod tests {
             has_older: false,
             requests: Vec::new(),
             queue: Vec::new(),
+            crew: Crew::default(),
         });
         state.rows.get_untracked()
     }

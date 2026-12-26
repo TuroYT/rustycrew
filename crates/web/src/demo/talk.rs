@@ -496,9 +496,13 @@ fn record(view: &mut ThreadView, change: &ThreadChange) {
         }
         ThreadChange::Request { request } => view.requests.push(request.clone()),
         ThreadChange::RequestClosed { id } => view.requests.retain(|known| known.id != *id),
-        ThreadChange::ItemsRemoved { ids } => view.items.retain(|item| !ids.contains(&item.id)),
+        ThreadChange::ItemsRemoved { ids } => {
+            view.items.retain(|item| !ids.contains(&item.id));
+            view.crew.forget(ids);
+        }
         ThreadChange::TurnsRemoved { ids } => view.turns.retain(|turn| !ids.contains(&turn.id)),
         ThreadChange::Queue { queue } => view.queue.clone_from(queue),
+        ThreadChange::Crew { crew } => view.crew.apply(crew.clone()),
         ThreadChange::Unknown => {}
     }
 }

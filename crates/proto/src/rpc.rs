@@ -174,6 +174,12 @@ rpcs! {
     /// Stops the agent process. The next message starts a fresh one that resumes the conversation.
     write SessionRestart { thread_id: ThreadId } -> ();
 
+    // Subagents and workflows
+    /// What one member wrote and did, from the row with this ordinal on. 0 asks for everything.
+    read CrewWorkGet { thread_id: ThreadId, id: CrewId, from: i64 } -> CrewWork;
+    /// Asks the agent to stop a run or a member with [`CrewMember::can_stop`]. The others go on.
+    write CrewStop { thread_id: ThreadId, id: CrewId } -> ();
+
     // Git
     read GitStatusGet { thread_id: ThreadId } -> GitStatus;
     read GitDiffGet {
