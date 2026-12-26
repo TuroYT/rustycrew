@@ -10,6 +10,9 @@ pub enum WorkspaceKind {
     Local,
     /// Work in a separate git worktree on its own branch.
     Worktree,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// A command the user runs in a project terminal.
@@ -63,6 +66,9 @@ pub enum TurnStatus {
     Completed,
     Interrupted,
     Failed,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +80,8 @@ pub enum FailureClass {
     Auth,
     /// The provider could not be reached or was overloaded.
     Network,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     Other,
 }
 
@@ -89,14 +97,16 @@ pub struct TurnFailure {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Checkpoint {
-    /// Not a git project, or the snapshot failed.
-    Unavailable,
     Pending,
     Ready {
         files: u32,
         additions: u32,
         deletions: u32,
     },
+    /// Not a git project, or the snapshot failed.
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Unavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -195,6 +205,9 @@ pub enum ToolStatus {
     Failed,
     /// Denied by the user or stopped with the turn.
     Cancelled,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -207,6 +220,8 @@ pub enum ToolKind {
     Web,
     Mcp,
     Subagent,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     Other,
 }
 
@@ -288,9 +303,11 @@ impl ToolCall {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepStatus {
-    Pending,
     Active,
     Done,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Pending,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,24 +319,28 @@ pub struct PlanStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeLevel {
-    Info,
     Warning,
     Error,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Info,
 }
 
 /// How far a message of the user got.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageState {
-    /// It started a turn.
-    #[default]
-    Sent,
     /// Sent into a running turn, which has not read it yet.
     Pending,
     /// Sent into a running turn, which has read it.
     Read,
     /// Sent into a running turn, which ended without reading it.
     Cancelled,
+    /// It started a turn.
+    #[default]
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
+    Sent,
 }
 
 impl MessageState {
@@ -338,6 +359,9 @@ pub enum CompactState {
     Failed,
     /// The user stopped the turn meanwhile.
     Stopped,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,6 +372,9 @@ pub enum SetupState {
     Done,
     Failed,
     Skipped,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// One stage of preparing a worktree.
@@ -421,6 +448,9 @@ pub enum ItemBody {
         #[serde(default)]
         output: String,
     },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 impl ItemBody {

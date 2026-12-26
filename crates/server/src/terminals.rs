@@ -410,9 +410,11 @@ impl Stream {
     /// False once the client is gone.
     async fn caught_up(&self) -> bool {
         loop {
-            match self.hub.waiting(self.client) {
+            let waiting = self.hub.waiting(self.client);
+            let congested = self.hub.is_congested(self.client);
+            match waiting.zip(congested) {
                 None => return false,
-                Some(waiting) if waiting <= MAX_WAITING => return true,
+                Some((waiting, false)) if waiting <= MAX_WAITING => return true,
                 Some(_) => tokio::time::sleep(WAITING_POLL).await,
             }
         }

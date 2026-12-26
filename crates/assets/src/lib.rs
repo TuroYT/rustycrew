@@ -1,12 +1,15 @@
-//! The web client, embedded in release builds and read from disk in debug ones.
+//! The web client, embedded in release builds and read from disk in debug ones, and the
+//! headers it needs. For every program that serves it.
 
-use crate::util::sha256_hex;
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 #[cfg(any(embed_web, test))]
@@ -97,8 +100,9 @@ impl Assets {
         self.read("index.html").await.is_some()
     }
 
-    /// `path` is the URL's, percent-encoded and with its leading slash.
-    pub async fn serve(&self, path: &str, request: &HeaderMap) -> Response {
+    /// `path` is the URL's, percent-encoded and with its leading slash. `head` is HTML to add
+    /// to the head of the page, for what the client must know of the program that serves it.
+    pub async fn serve(&self, path: &str, request: &HeaderMap, head: &str) -> Response {
         let name = path.trim_start_matches('/');
         if !name.is_empty()
             && name != "index.html"
@@ -112,7 +116,7 @@ impl Assets {
             return StatusCode::NOT_FOUND.into_response();
         }
         match self.read("index.html").await {
-            Some(html) => page(StatusCode::OK, html.encoded(request).0),
+            Some(html) => page(StatusCode::OK, with_head(html.encoded(request).0, head)),
             None => page(StatusCode::SERVICE_UNAVAILABLE, NOT_BUILT.into()),
         }
     }
@@ -139,6 +143,17 @@ impl Assets {
                     .map(|bytes| Stored::Plain(bytes.into()))
             }
         }
+    }
+}
+
+fn with_head(html: Bytes, head: &str) -> Bytes {
+    const END: &[u8] = b"</head>";
+    let end = html.windows(END.len()).position(|part| part == END);
+    match end.filter(|_| !head.is_empty()) {
+        Some(end) => [&html[..end], head.as_bytes(), &html[end..]]
+            .concat()
+            .into(),
+        None => html,
     }
 }
 
@@ -174,7 +189,7 @@ fn file(name: &str, (bytes, encoding): Encoded, request: &HeaderMap) -> Response
     let tag = if hashed {
         format!("W/\"{name}\"")
     } else {
-        format!("W/\"{}\"", &sha256_hex(&bytes)[..32])
+        format!("W/\"{}\"", URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)))
     };
     let known = request
         .get_all(header::IF_NONE_MATCH)
@@ -305,17 +320,19 @@ mod tests {
     async fn files_are_served_with_their_type_and_cache_rule() {
         let (_dir, assets) = built();
         let none = HeaderMap::new();
-        let wasm = assets.serve("/web-0123456789abcdef_bg.wasm", &none).await;
+        let wasm = assets
+            .serve("/web-0123456789abcdef_bg.wasm", &none, "")
+            .await;
         assert_eq!(value(&wasm, "content-type"), "application/wasm");
         assert!(value(&wasm, "cache-control").contains("immutable"));
         assert_eq!(body(wasm).await, b"wasm");
 
-        let font = assets.serve("/fonts/a.woff2", &none).await;
+        let font = assets.serve("/fonts/a.woff2", &none, "").await;
         assert_eq!(value(&font, "cache-control"), "no-cache");
         let mut known = HeaderMap::new();
         let tags = format!("\"other\", {}", value(&font, "etag"));
         known.insert(header::IF_NONE_MATCH, tags.parse().unwrap());
-        let again = assets.serve("/fonts/a.woff2", &known).await;
+        let again = assets.serve("/fonts/a.woff2", &known, "").await;
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         assert!(body(again).await.is_empty());
     }
@@ -350,7 +367,7 @@ mod tests {
         let (_dir, assets) = built();
         let none = HeaderMap::new();
         for path in ["/", "/index.html", "/thread/thr_1", "/fonts"] {
-            let page = assets.serve(path, &none).await;
+            let page = assets.serve(path, &none, "").await;
             assert_eq!(page.status(), StatusCode::OK, "{path}");
             assert_eq!(value(&page, "cache-control"), "no-cache");
             let policy = value(&page, "content-security-policy");
@@ -358,15 +375,25 @@ mod tests {
             assert!(policy.contains(&format!("'wasm-unsafe-eval' 'sha256-{hash}'")));
         }
         for path in ["/missing.js", "/../secret.txt", "/fonts/../../secret.txt"] {
-            let response = assets.serve(path, &none).await;
+            let response = assets.serve(path, &none, "").await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         }
+    }
+
+    #[test]
+    fn the_head_gets_what_the_client_must_know() {
+        let page = Bytes::from("<head><title>é</title></head><body></body>");
+        let added = with_head(page.clone(), "<meta>");
+        assert_eq!(added, "<head><title>é</title><meta></head><body></body>");
+        assert_eq!(with_head(page.clone(), ""), page);
+        assert_eq!(with_head("no head".into(), "<meta>"), "no head");
+        assert_eq!(with_head(Bytes::new(), "<meta>"), "");
     }
 
     #[tokio::test]
     async fn a_client_that_was_not_built_is_explained() {
         let assets = Assets::Folder("/nonexistent".into());
-        let page = assets.serve("/", &HeaderMap::new()).await;
+        let page = assets.serve("/", &HeaderMap::new(), "").await;
         assert_eq!(page.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(
             String::from_utf8(body(page).await)

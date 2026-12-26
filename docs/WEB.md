@@ -32,7 +32,14 @@ cargo clippy -p rustycrew-web --target wasm32-unknown-unknown --all-targets -- -
 Tests run on the host. Put logic worth testing in plain functions that touch neither `web_sys` nor
 `js_sys`, which panic outside a browser.
 
-## Find your way
+`crates/cli/tests/e2e/browser.rs` drives a real Chrome through a Connect server. It uses `dist/` as it is,
+so build the client first:
+
+```sh
+RUSTYCREW_BROWSER_TESTS=1 cargo test -p rustycrew --test e2e browser -- --test-threads=1
+```
+
+## Modules
 
 | Path | What is in it |
 |---|---|
@@ -45,9 +52,17 @@ Tests run on the host. Put logic worth testing in plain functions that touch nei
 | `layout/` | The frame: sidebar, header, right panel, drawer, F6 areas |
 | `ui/` | Buttons, fields, menus, dialogs, toasts, icons |
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
-| `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/` |
-| `sidebar/`, `palette/`, `fuzzy.rs` | The list of threads, the command palette, ranking |
-| `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs`, `welcome/` | The other pages |
+| `welcome/` | The first visit: agents to set up, projects to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
+| `sidebar/` | `list` and `row` (cards and shelves), `folder` (folder mode), `filter`, `search`, `drafts`, `snooze`, `drag`, `undo`, `state` |
+| `thread_actions.rs` | What can be done to threads: changes that show at once, menus, commands |
+| `palette/` | The command palette: `items` (what is listed), `score` (in which order), `add_project` (folder, new, clone), `cursor` (the highlighted row, shared with other lists) |
+| `fuzzy.rs` | Matching and ranking for the other searches |
+| `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs` | The other pages |
+| `clock.rs` | `Ago`, `Timestamp`, `Elapsed`, durations and dates |
+| `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Code colours, notifications, lost connection, pairing |
+| `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
+| `remote/` | A machine opened through Connect: `line` (the encrypted session on a WebSocket), `link` (calls, files and pairing over it), `vault` (the keys of this browser, in IndexedDB), `switcher` |
+| `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
 | `demo/` | The made-up server |
 
 ### From one area to another
@@ -76,8 +91,14 @@ on when the card closes. Views that depend on the files of a workspace follow
 let app = use_app();
 ```
 
-Call `use_app` in the body of a component, not in an event handler, where it panics. `App` is `Copy`:
-move it into as many closures as needed. Every call is a struct of `rustycrew_proto::rpc`.
+Call it in the body of a component, not in an event handler, where it panics. `App` is
+`Copy`: move it into as many closures as needed.
+
+The address of the machine is `app.address()`. The page's own origin is another one in the Android app.
+
+## Call the server
+
+Every call is a struct of `rustycrew_proto::rpc`.
 
 ```rust
 // Fire it. An error shows as a toast.
@@ -100,11 +121,23 @@ spawn_local(async move {
 - A call fails when the connection drops before the answer, and the server may have done the work.
   `MessageSend` has a `client_key` for that: use the same one to try again.
 - The component may be gone when the answer comes. Use `try_set` on its own signals.
-- `app.net.call_then` runs its callback before the next frame is read, for an answer that must be
-  applied in order with the changes that follow.
-- Read-only devices are refused every call whose `FULL_ACCESS` is true. Hide those controls with
-  `app.shell.full_access()`.
-- Files go through `net::http::upload`, which returns an `Attachment`.
+- `app.net.call_then` runs its callback before the next frame is read. Use it when the
+  answer has to be applied in order with the changes that follow.
+- Read-only devices are refused every call whose `FULL_ACCESS` is true. Hide those
+  controls with `app.shell.full_access()`.
+
+Everything goes through a `Link` (`net/link.rs`): `Direct` is the machine that serves the page.
+Never write an address of the server in a view, since other links have none:
+
+- `remote::link::Peer` carries everything in one encrypted session, `phone::link` hands it to the app.
+- The page is then at `/m/{id}/…`. Write links with `app.router.href(route)`, never by hand, and
+  `app.link_to(route)` for one to copy.
+- `prefs::storage` keeps what it is given apart for each machine. Only the preferences and the end of
+  the welcome are common.
+- `app.net.picture(&id)` is the `src` of an attached picture, a signal that is `None` while it loads.
+- `net::content::save(app, file, busy)` downloads any other file. No file of a machine opens as a page.
+- `app.net.link().upload(name, &file, sent)` returns an `Attachment` for `MessageInput`.
+- Dropping one of these tasks stops it. `Running` keeps one going for as long as something needs it.
 
 ## Read state
 
@@ -178,6 +211,13 @@ view! {
 ```
 
 To open one from anywhere, add a variant to `ui::Overlay` and a line in `ui::Hosts`.
+
+Whatever has `data-layer` and does not come from `ui/` calls `crate::phone::layer()` when it is
+mounted. Android's back gesture then closes it, with an Escape, before anything behind it.
+
+Rows of the settings that only the app has are in `phone/settings.rs` and listed in `OF_APP` of
+`settings/index.rs`, so that a browser's search does not find them. To put text and files from outside the
+page in a message, call `Draft::give`: the composer checks them once it is on screen.
 
 ```rust
 app.ui.ask(
@@ -270,6 +310,9 @@ A floating layer that handles its own keys carries `data-layer`, which turns sho
   possible: `[aria-selected="true"]`.
 - Nothing animates on load. `base.css` removes motion when the system asks for it.
 - Widths that matter are 980, 767 and 639px.
-- Paths, commands and branches get `.mono` or `<code>`. Text written by people or agents gets `dir="auto"`.
-- Inline `style` attributes pass the server's content policy. Inline scripts pass only in `index.html`.
-  Images come from this server, `data:` or `blob:`.
+- What touches an edge of the screen adds `--safe-top`, `-right`, `-bottom` or `-left`: the notch, the
+  bars and the buttons of a phone.
+- Paths, commands and branches get `.mono` or `<code>`. Text written by people or agents
+  gets `dir="auto"`. `.truncate`, `.tabular`, `.unseen` are in `base.css`.
+- Inline `style` attributes pass the server's content policy. Inline scripts pass only
+  when they are in `index.html`. Images come from this server, `data:` or `blob:`.

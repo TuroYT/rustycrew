@@ -1,5 +1,7 @@
 //! End to end over a real port, with a temporary data folder.
 
+mod peer;
+
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use rustycrew_proto::rpc::*;
@@ -119,6 +121,8 @@ impl TestServer {
             engine: Engine::new(),
             terminals: Terminals::new(),
             auth: Auth::new(),
+            connect: crate::connect::Connect::default(),
+            machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });
         // The login shell of whoever runs the tests may take seconds to start.
@@ -134,6 +138,7 @@ impl TestServer {
             timing,
             dispatch: scripted,
             stopping,
+            peers: Arc::default(),
         };
         let service = router(web).into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(axum::serve(listener, service).into_future());
@@ -378,6 +383,18 @@ async fn bearer_tokens_work_without_an_origin() {
         assert_eq!(answer.json::<Outcome>(), Outcome::Ok(Value::Null));
         let garbage = server.send("POST /api/call", &headers, b"{").await;
         assert_eq!(garbage.status, 400);
+        // A choice that only a newer client knows never reaches the call.
+        let config = json!({ "agent": "claude", "mode": "later" });
+        let params = json!({ "id": "t", "patch": { "config": config } });
+        let newer = json!({ "method": "thread_update", "params": params }).to_string();
+        let answer = server
+            .send("POST /api/call", &headers, newer.as_bytes())
+            .await;
+        let Outcome::Err(error) = answer.json() else {
+            panic!("the call was made")
+        };
+        assert_eq!(error.code, ErrorCode::Invalid);
+        assert!(error.message.contains("older than the app"), "{error}");
     }
     let wrong = [json, ("Authorization", "Bearer 00")];
     assert_eq!(

@@ -46,7 +46,10 @@ fn since(thread: &Thread) -> Millis {
 fn lost(app: App) -> Memo<Option<&'static str>> {
     Memo::new(move |_| {
         app.net.status.with(|status| match status {
-            Connection::Live | Connection::Unpaired | Connection::Incompatible { .. } => None,
+            Connection::Live
+            | Connection::Unpaired
+            | Connection::Incompatible(_)
+            | Connection::Barred => None,
             Connection::Connecting => Some("Connecting"),
             Connection::Offline => Some("Offline"),
             Connection::Retrying | Connection::Waiting { .. } => Some("Reconnecting"),
@@ -94,6 +97,7 @@ fn state_text(state: PrState) -> &'static str {
         PrState::Open => "Open",
         PrState::Merged => "Merged",
         PrState::Closed => "Closed",
+        PrState::Unknown => "Unknown state",
     }
 }
 
@@ -165,6 +169,7 @@ fn PrCard(thread: ThreadId, pr: Signal<PullRequest>) -> impl IntoView {
                         CheckStatus::Failed => (Icon::X, "error"),
                         CheckStatus::Skipped | CheckStatus::Cancelled => (Icon::CircleSlash, "muted"),
                         CheckStatus::Queued | CheckStatus::Running => (Icon::CircleDashed, "warning"),
+                        CheckStatus::Unknown => (Icon::CircleHelp, "muted"),
                     };
                     view! {
                         <li>

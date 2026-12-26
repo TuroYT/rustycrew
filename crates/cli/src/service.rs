@@ -6,7 +6,7 @@ use crate::{
     serve::{ServeArgs, log_folder},
 };
 use anyhow::{Context, bail};
-use clap::{Args, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use rustycrew_platform::{program, stop};
 use rustycrew_server::config::{HomeLock, Running};
 use std::{
@@ -71,14 +71,8 @@ pub async fn run(command: ServiceCommand) -> anyhow::Result<ExitCode> {
             if !manager.is_active() && Client::connect(&home).await?.is_some() {
                 bail!("a server already runs on this data folder. Stop it first");
             }
-            manager.install(&launch(&args, &home)?)?;
-            wait_until_ready(&home).await?;
-            println!("RustyCrew runs in the background and starts with your session.");
-            println!("Logs are in {}.", log_folder(&home).display());
+            install(&manager, &args, &home).await?;
             println!("Run `rustycrew pair` to let a browser in.");
-            if let Some(advice) = manager.advice() {
-                println!("{advice}");
-            }
         }
         ServiceCommand::Uninstall(DryRun { dry_run: true }) => {
             print!("{}", manager.describe_uninstall());
@@ -107,6 +101,33 @@ pub async fn run(command: ServiceCommand) -> anyhow::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+async fn install(manager: &Manager, args: &ServeArgs, home: &Path) -> anyhow::Result<()> {
+    manager.install(&launch(args, home)?)?;
+    wait_until_ready(home).await?;
+    println!("RustyCrew runs in the background and starts with your session.");
+    println!("Logs are in {}.", log_folder(home).display());
+    if let Some(advice) = manager.advice() {
+        println!("{advice}");
+    }
+    Ok(())
+}
+
+/// As `rustycrew service install` does without options.
+pub async fn install_default(home: &Path) -> anyhow::Result<()> {
+    #[derive(Parser)]
+    struct Defaults {
+        #[command(flatten)]
+        serve: ServeArgs,
+    }
+    let args = Defaults::try_parse_from(["rustycrew"])?.serve;
+    install(&Manager::of_this_system()?, &args, home).await
+}
+
+/// False also where there is no service manager.
+pub fn is_installed() -> bool {
+    Manager::of_this_system().is_ok_and(|manager| manager.is_installed())
 }
 
 /// Service managers report a program as started even if it stops right away.

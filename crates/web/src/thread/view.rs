@@ -41,8 +41,8 @@ pub fn ThreadView(
         }
         now
     });
-    let content = move || {
-        match phase.get() {
+    let start = move || app.router.href(Route::New { project: None });
+    let content = move || match phase.get() {
         Phase::Loading => view! { <Loading/> }.into_any(),
         Phase::Failed(error) => view! {
             <div class="empty" role="alert">
@@ -56,7 +56,7 @@ pub fn ThreadView(
             <div class="empty">
                 <h2>"This thread was deleted"</h2>
                 <p>"Pick another one, or start a new one."</p>
-                <a class="button button-outline" href=app.router.href(Route::New { project: None })>"New thread"</a>
+                <a class="button button-outline" href=start>"New thread"</a>
             </div>
         }
         .into_any(),

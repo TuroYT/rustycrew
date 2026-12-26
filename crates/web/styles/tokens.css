@@ -14,6 +14,13 @@
   --contrast-target: light-dark(#000, #fff);
   --glass-opacity: 80%;
   --panel-duration: 0ms;
+
+  /* What the system draws over the page. The Android app sets them from src/phone/. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
   --chat-width: 46rem;
   --user-sans: -apple-system;
   --user-prompt: var(--user-sans);

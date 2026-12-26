@@ -90,7 +90,8 @@ fn agent_problem(agents: &[AgentInfo], wanted: &AgentId) -> Option<Blocker> {
     };
     let name = agent.name.clone();
     match &agent.status {
-        AgentStatus::Ready => None,
+        // The server knows whether it can run.
+        AgentStatus::Ready | AgentStatus::Unknown => None,
         AgentStatus::Checking => Some(Blocker::AgentChecking { name }),
         AgentStatus::Missing { hint } => Some(Blocker::AgentMissing {
             name,
@@ -136,9 +137,10 @@ impl Blocker {
     /// More about it, or what to do.
     pub fn about(&self) -> Option<String> {
         Some(match self {
-            Self::ReadOnly => {
-                "It can follow threads, not write in them. Pair it again with full access.".into()
-            }
+            Self::ReadOnly => format!(
+                "It can follow threads, not write in them. {}",
+                crate::remote::more_access()
+            ),
             Self::Archived => "Restore it to write in it.".into(),
             Self::NoProject => "Add the folder where the agent will work.".into(),
             Self::ProjectMissing { path, .. } => {
@@ -209,7 +211,8 @@ pub fn link(connection: &Connection) -> Link {
         Connection::Waiting { .. }
         | Connection::Offline
         | Connection::Unpaired
-        | Connection::Incompatible { .. } => Link::Down,
+        | Connection::Barred
+        | Connection::Incompatible(_) => Link::Down,
     }
 }
 

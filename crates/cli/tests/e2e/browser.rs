@@ -1,0 +1,329 @@
+//! The web client in a real browser, through the real Connect server.
+
+use crate::harness::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rustycrew_proto::{rpc::*, *};
+
+const MESSAGE: &str = ".composer [contenteditable=true]";
+
+/// Signs in on the page that asks for it.
+async fn sign_in(page: &mut Page, name: &str) {
+    page.type_in("input[autocomplete=username]", name).await;
+    page.type_in("input[autocomplete=current-password]", PASSWORD)
+        .await;
+    page.press("Sign in").await;
+}
+
+/// Links the machine of a world from the page that its link opens, with this browser let in.
+async fn add(page: &mut Page, world: &World, connect: &Connect) -> Exit {
+    let linking = Linking::start(world, connect).await;
+    let link = linking.link();
+    page.go(&link).await;
+    if page.eval("!!localStorage.getItem('signed')").await != true {
+        sign_in(page, "ada").await;
+        page.eval("localStorage.setItem('signed', '1')").await;
+    }
+    page.sees("The machine then also lets this browser in.")
+        .await;
+    page.picture_everywhere("add").await;
+    page.press("Add machine").await;
+    let question = linking.question().await;
+    assert!(question.contains("asked by Chrome on"), "{question}");
+    let done = linking.answer("y").await;
+    page.sees("this browser is approved on it").await;
+    page.picture("added").await;
+    done
+}
+
+async fn browser_rule(world: &World, rule: &str) {
+    let set = run(world, &["connect", "browsers", rule]).await;
+    assert!(set.status.success(), "{set:?}");
+}
+
+/// The device that the page is, as the machine lists it.
+async fn this_browser(client: &Client) -> Device {
+    let devices = client.call(DevicesList {}).await;
+    let mut found = devices
+        .into_iter()
+        .filter(|device| device.client == ClientKind::ConnectBrowser);
+    let device = found.next().expect("the browser is a device");
+    assert!(found.next().is_none(), "it is there once");
+    device
+}
+
+#[tokio::test]
+async fn a_machine_opens_through_connect_and_does_everything() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let connect = Connect::start().await;
+    let _owner = connect.owner("ada").await;
+    let (server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let mut page = chrome.open("about:blank").await;
+    add(&mut page, &world, &connect).await;
+    assert_eq!(page.path().await, "/", "no code stays in the address");
+    page.picture_everywhere("machines").await;
+
+    // The whole app, at the address of the machine.
+    page.press("Open").await;
+    page.sees("shop").await;
+    let base = page.path().await;
+    assert!(base.starts_with("/m/"), "{base}");
+    page.picture_everywhere("opened").await;
+
+    // A conversation with a file, which goes out and comes back through the circuit.
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("hello")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    page.go(&format!("{}{base}t/{}", connect.url(), thread.id))
+        .await;
+    page.sees("hello").await;
+    let picture = chrome.folder().join("large.png");
+    std::fs::write(&picture, noise(&mut page).await).unwrap();
+    page.choose(".composer input[type=file]", &picture).await;
+    page.type_in(MESSAGE, "edit notes.md").await;
+    let waiting = "document.querySelector('.composer img')?.naturalWidth === 800";
+    page.until("the picture in the message", waiting).await;
+    page.press("Submit message").await;
+    let turn = client.turn_end(&thread.id, 2).await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{turn:?}");
+    let shown =
+        "[...document.images].some((i) => i.src.startsWith('blob:') && i.naturalWidth === 800)";
+    page.until("the picture", shown).await;
+    page.picture_everywhere("conversation").await;
+
+    // What the turn changed.
+    page.press("1 file").await;
+    page.press("Expand notes.md").await;
+    let lines = "document.querySelector('[aria-label=\"Lines of notes.md\"]')?.innerText.includes('Écrit par the fake agent.')";
+    page.until("the change", lines).await;
+    page.picture("diff").await;
+
+    // A shell.
+    let terminal = client
+        .call(TerminalOpen {
+            project_id: project.id.clone(),
+            thread_id: Some(thread.id.clone()),
+            cols: 80,
+            rows: 24,
+            command: None,
+        })
+        .await;
+    let id = terminal.id.clone();
+    client.call(TerminalAttach { id }).await;
+    page.eval("dispatchEvent(new KeyboardEvent('keydown', {key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true}))")
+        .await;
+    page.type_in(".terminal-keyboard", "echo $((40 + 2))-through")
+        .await;
+    page.enter().await;
+    client
+        .until("the shell to answer", |state| {
+            let text = state.terminal_text(&terminal.id);
+            text.contains("42-through").then_some(())
+        })
+        .await;
+    page.picture("terminal").await;
+
+    // The machine stops. The page says so, and goes on by itself.
+    server.kill().await;
+    page.sees("is offline").await;
+    page.picture("offline").await;
+    let server = Server::start(&world).await;
+    page.loses("is offline").await;
+    page.loses("Not connected").await;
+    let client = server.pair(&world, false).await;
+    client.follow(&thread.id).await;
+    page.type_in(MESSAGE, "and again").await;
+    page.press("Submit message").await;
+    page.sees("You said: and again").await;
+    client.turn_end(&thread.id, 3).await;
+    page.check();
+}
+
+#[tokio::test]
+async fn a_browser_is_revoked_kept_out_and_let_in_again() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let connect = Connect::start().await;
+    let ada = connect.owner("ada").await;
+    let (server, client) = world.start().await;
+    world.add_project(&client).await;
+    let mut page = chrome.open("about:blank").await;
+    add(&mut page, &world, &connect).await;
+    let id = ada.machines().await[0].id.clone();
+    let address = format!("{}/m/{id}/", connect.url());
+    page.go(&address).await;
+    page.sees("shop").await;
+
+    // Revoked on the machine: the page closes at once, and a code opens it again.
+    let device = this_browser(&client).await;
+    client.call(DeviceRevoke { id: device.id }).await;
+    page.sees("This browser is no longer approved on").await;
+    page.loses("shop").await;
+    page.picture_everywhere("revoked").await;
+    page.type_in("form input", "7K2M-9QXD").await;
+    page.press("Continue").await;
+    page.sees("It has 12 letters and digits.").await;
+    page.eval("document.querySelector('form input').select()")
+        .await;
+    page.type_in("form input", "7K2M-9QXD-0HTR").await;
+    page.press("Continue").await;
+    page.sees("The code is wrong, already used or expired.")
+        .await;
+    let code = server.code(&world, false).await;
+    page.eval("document.querySelector('form input').select()")
+        .await;
+    page.type_in("form input", &code).await;
+    page.press("Continue").await;
+    page.sees("shop").await;
+
+    page.go(&format!("{address}settings/access")).await;
+    page.until("the rule for browsers", "(() => { const e = document.querySelector('[aria-label=\"Browsers through Connect\"]'); e?.scrollIntoView({block: 'center'}); return !!e })()").await;
+    page.picture_everywhere("access").await;
+    page.go(&address).await;
+    page.sees("shop").await;
+
+    // The rule of the machine for all browsers that come this way.
+    browser_rule(&world, "off").await;
+    page.sees("is closed to browsers through Connect").await;
+    page.picture("closed").await;
+    browser_rule(&world, "watch").await;
+    page.press("Try again").await;
+    page.sees("shop").await;
+    page.until("a page that only watches", "!named('New thread')")
+        .await;
+    page.picture("watching").await;
+    browser_rule(&world, "full").await;
+    page.until("full access again", "!!named('New thread')")
+        .await;
+
+    // The link of `rustycrew pair` for this way in works in a browser that knows nothing.
+    let from = ["pair", "--address", &connect.url()];
+    let pairing = run(&world, &from).await;
+    let link = pairing.stdout.lines().next().unwrap().to_owned();
+    assert!(link.starts_with(&address), "{pairing:?}");
+    let Some(other) = Chrome::start().await else {
+        return;
+    };
+    let mut other = other.open(&link).await;
+    sign_in(&mut other, "ada").await;
+    other.sees("shop").await;
+    assert_eq!(other.path().await, format!("/m/{id}/"));
+
+    // Signed out on another browser: this page asks for the password, then goes on.
+    let sessions: Vec<serde_json::Value> = ada.send("GET /api/sessions", None).await.json();
+    for session in sessions
+        .iter()
+        .filter(|session| session["current"] == false)
+    {
+        let end = format!("DELETE /api/sessions/{}", session["id"]);
+        assert_eq!(ada.send(&end, None).await.status, 204);
+    }
+    page.sees("Password").await;
+    sign_in(&mut page, "ada").await;
+    page.sees("shop").await;
+    page.check();
+}
+
+#[tokio::test]
+async fn the_switcher_leads_from_one_machine_to_the_other() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let (first, second) = (World::new(), World::new());
+    let connect = Connect::start().await;
+    let ada = connect.owner("ada").await;
+    let ((one, old), (_two, new)) = (first.start().await, second.start().await);
+    first.add_project(&old).await;
+    second.add_project(&new).await;
+    let mut page = chrome.open("about:blank").await;
+    add(&mut page, &first, &connect).await;
+    add(&mut page, &second, &connect).await;
+    // Both have the name of this computer, so the second one is "(2)".
+    let machines = ada.machines().await;
+    let newest = machines.iter().max_by_key(|machine| machine.added_at);
+    let newest = newest.unwrap().id.clone();
+    let oldest = machines.iter().find(|machine| machine.id != newest);
+    let oldest = oldest.unwrap().id.clone();
+    page.go(&format!("{}/m/{oldest}/", connect.url())).await;
+    page.press("Machine: ").await;
+    page.sees("All machines").await;
+    page.picture("switcher").await;
+    let name = &machines[0].name;
+    page.press(&format!("{name} (2)")).await;
+    let there = format!("location.pathname === '/m/{newest}/'");
+    page.until("the address of the other machine", &there).await;
+    page.sees("shop").await;
+
+    // A draft belongs to its machine.
+    page.type_in(MESSAGE, "only here").await;
+    let kept =
+        "Object.keys(localStorage).some((k) => k.startsWith('machine/') && k.includes('draft'))";
+    page.until("the draft to be kept", kept).await;
+
+    // One that is off from the start says so before anything else.
+    one.kill().await;
+    ada.sees("it offline", |machines| {
+        machines.iter().any(|machine| !machine.online)
+    })
+    .await;
+    page.go(&format!("{}/m/{oldest}/", connect.url())).await;
+    page.sees("is offline").await;
+    page.sees("Last seen").await;
+    page.picture_everywhere("off").await;
+    page.press("All machines").await;
+    page.sees("Online").await;
+    page.go(&format!("{}/m/nothing/", connect.url())).await;
+    page.sees("That machine is not in your list").await;
+
+    // Leaving nothing behind.
+    page.go(&format!("{}/settings", connect.url())).await;
+    page.picture_everywhere("account").await;
+    page.press("Sign out and forget").await;
+    page.sees("Each machine then has to approve it again.")
+        .await;
+    page.eval("[...document.querySelectorAll('dialog button')].find((b) => b.innerText === 'Sign out and forget').click()")
+        .await;
+    page.until(
+        "the sign-in page",
+        "!!document.querySelector('input[autocomplete=username]')",
+    )
+    .await;
+    let left = "Object.keys(localStorage).filter((k) => k.startsWith('machine/')).length";
+    assert_eq!(page.eval(left).await, 0);
+    sign_in(&mut page, "ada").await;
+    page.sees("Online").await;
+    page.go(&format!("{}/m/{newest}/", connect.url())).await;
+    page.sees("This browser is not approved on").await;
+    page.picture_everywhere("pairing").await;
+    page.check();
+}
+
+/// A picture of 800 x 600 that no compression makes small: more than a circuit may have in
+/// flight.
+async fn noise(page: &mut Page) -> Vec<u8> {
+    let made = page
+        .eval(
+            "(() => {
+                const canvas = new OffscreenCanvas(800, 600);
+                const context = canvas.getContext('2d');
+                const image = context.createImageData(800, 600);
+                for (let i = 0; i < image.data.length; i++) image.data[i] = i % 4 == 3 ? 255 : Math.random() * 256;
+                context.putImageData(image, 0, 0);
+                return canvas.convertToBlob().then((blob) => blob.arrayBuffer()).then((bytes) => new Uint8Array(bytes).toBase64());
+            })()",
+        )
+        .await;
+    let bytes = STANDARD.decode(made.as_str().unwrap()).unwrap();
+    assert!(bytes.len() > 1_000_000);
+    bytes
+}

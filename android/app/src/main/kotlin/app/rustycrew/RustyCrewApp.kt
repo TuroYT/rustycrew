@@ -1,0 +1,39 @@
+package app.rustycrew
+
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import app.rustycrew.core.Core
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import java.io.File
+
+private const val PREFERENCES = "app"
+
+fun Context.preferences(): SharedPreferences = getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+/** Holds what the screens share: the one core of the process, the lock, updates. */
+class RustyCrewApp : Application() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Loading reads the Keystore, so it does not run on the main thread. */
+    val core: Deferred<Core> by lazy {
+        scope.async(start = CoroutineStart.LAZY) {
+            CoreLibrary.start(this@RustyCrewApp)
+            val name = getString(R.string.phone_name, Build.MODEL)
+            Core(name, PhoneKeys(), PhoneVault(File(filesDir, "machines")))
+        }
+    }
+
+    val lock by lazy { AppLock(this) }
+    val updates by lazy { Updates(this, scope) }
+    val shares by lazy { Shares(File(cacheDir, "shared")) }
+
+    /** The machine that has a page now, on the screen or behind another app. */
+    var openMachine: MachineActivity? = null
+}

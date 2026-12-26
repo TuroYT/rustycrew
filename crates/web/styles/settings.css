@@ -1052,6 +1052,30 @@
 .qr path {
   fill: currentColor;
 }
+.connect-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.connect-question {
+  display: grid;
+  gap: 0.75rem;
+}
+.connect-title {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.connect-progress {
+  --icon: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 
 /* Archive */
 .archive-search {

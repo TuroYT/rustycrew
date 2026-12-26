@@ -57,7 +57,7 @@ impl Config {
 
 fn native_mode(mode: PermissionMode) -> &'static str {
     match mode {
-        PermissionMode::Supervised => "default",
+        PermissionMode::Supervised | PermissionMode::Unknown => "default",
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::Auto => "auto",
         PermissionMode::FullAccess => "bypassPermissions",

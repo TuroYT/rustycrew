@@ -24,7 +24,7 @@ use crate::ui::{Icon, IconButton};
 use leptos::children::ViewFn;
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_proto::{ContextUsage, ProjectId, RunConfig, ThreadId};
+use rustycrew_proto::{ContextUsage, PermissionMode, ProjectId, RunConfig, ThreadId};
 
 /// What the agent waits for, besides questions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,7 +264,7 @@ fn Body(
                 <ReviewChips comments=desk.comments on_remove=forget/>
                 <Attachments
                     files=desk.files
-                    on_retry=move |id: u64| desk.draft.with_value(|draft| upload::retry(draft, id))
+                    on_retry=move |id: u64| desk.draft.with_value(|draft| upload::retry(desk.app.net, draft, id))
                     on_remove=move |id: u64| desk.draft.with_value(|draft| upload::remove(draft, id))
                 />
             </Show>
@@ -435,7 +435,9 @@ fn OtherMode(desk: Desk) -> impl IntoView {
             .shell
             .settings
             .with(|settings| settings.default_config.mode);
-        asked.get() || mode.get() != usual
+        let mode = mode.get();
+        // Two modes this page does not know need not be the same.
+        asked.get() || mode != usual || mode == PermissionMode::Unknown
     });
     view! {
         <Show when=move || is_other.get()>

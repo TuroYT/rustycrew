@@ -25,9 +25,13 @@ use std::sync::Arc;
 enum Shape {
     Waiting,
     Failed,
-    Text { truncated: bool },
+    Text {
+        truncated: bool,
+    },
     Image,
     Binary,
+    /// Of a kind that only a newer server knows.
+    Unknown,
 }
 
 fn shape(content: &Load<FileContent>) -> Shape {
@@ -39,6 +43,7 @@ fn shape(content: &Load<FileContent>) -> Shape {
         },
         Load::Ready(FileContent::Image { .. }) => Shape::Image,
         Load::Ready(FileContent::Binary { .. }) => Shape::Binary,
+        Load::Ready(FileContent::Unknown) => Shape::Unknown,
     }
 }
 
@@ -98,6 +103,9 @@ pub fn FileView(folders: Folders, path: String, explorer: RwSignal<bool>) -> imp
                         <div class="panel-note"><Spinner label="Loading file"/></div>
                     }.into_any(),
                     Shape::Failed => view! { <Failed file/> }.into_any(),
+                    Shape::Unknown => view! {
+                        <p class="panel-note">"Update to see this file."</p>
+                    }.into_any(),
                     Shape::Binary => {
                         let bytes = file.content.with_untracked(|content| match content {
                             Load::Ready(FileContent::Binary { size }) => *size,

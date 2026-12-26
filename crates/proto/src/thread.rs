@@ -17,6 +17,9 @@ pub enum ThreadStatus {
     NeedsAnswer,
     /// The last turn failed.
     Failed,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 impl ThreadStatus {
@@ -38,6 +41,9 @@ pub enum StatusReason {
     Background { count: u32 },
     /// Failed: the agent's usage limit is reached.
     UsageLimited { resets_at: Option<Millis> },
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// How the latest finished turn ended.
@@ -48,6 +54,9 @@ pub enum TurnOutcome {
     /// Stopped by the user or by a restart.
     Interrupted,
     Failed,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +66,9 @@ pub enum OriginKind {
     /// Started by another thread's agent through the MCP server.
     Delegate,
     Schedule,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

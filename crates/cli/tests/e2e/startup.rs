@@ -137,10 +137,12 @@ async fn an_agent_that_is_not_installed_is_named_in_its_turn() {
     let world = World::new();
     let (_server, client) = world.start().await;
     let project = world.add_project(&client).await;
-    let mut settings = client.read(|state| state.hello.settings.clone());
+    let seen = client.read(|state| state.hello.settings.clone());
+    let mut settings = seen.clone();
     let agent = settings.agents.get_mut(&AgentId::from(ACP)).unwrap();
     agent.command = "no-such-agent".into();
-    client.call(SettingsSave { settings }).await;
+    let changes = SettingsPatch::between(&seen, &settings).unwrap();
+    client.call(SettingsSave { changes }).await;
     let thread = client
         .call(ThreadCreate {
             message: Some(message("hello")),

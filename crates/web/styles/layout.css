@@ -5,7 +5,7 @@
   isolation: isolate;
   display: flex;
   height: var(--app-height, 100dvh);
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   overflow: hidden;
 }
 
@@ -98,7 +98,7 @@
 .titlebar-start,
 .titlebar-end {
   position: absolute;
-  top: env(safe-area-inset-top);
+  top: var(--safe-top);
   z-index: var(--z-titlebar);
   display: flex;
   align-items: center;
@@ -115,10 +115,10 @@
   background: transparent;
 }
 .titlebar-start {
-  left: calc(env(safe-area-inset-left) + var(--titlebar-left));
+  left: calc(var(--safe-left) + var(--titlebar-left));
 }
 .titlebar-end {
-  right: calc(env(safe-area-inset-right) + var(--titlebar-right));
+  right: calc(var(--safe-right) + var(--titlebar-right));
 }
 
 /* Screens */
@@ -340,6 +340,11 @@
 
 /* Terminal drawer */
 
+.drawer,
+.panel {
+  padding-bottom: var(--safe-bottom);
+}
+
 .drawer {
   position: relative;
   z-index: var(--z-drawer);
@@ -347,6 +352,12 @@
   height: clamp(180px, var(--drawer-height), max(180px, 75%));
   border-top: 1px solid color-mix(in srgb, var(--foreground) 17%, transparent);
   background: var(--background);
+}
+/* A phone on its side: the conversation keeps room for its field. */
+@media (max-height: 30rem) {
+  .drawer {
+    height: clamp(7rem, var(--drawer-height), max(7rem, 50%));
+  }
 }
 .drawer > .splitter {
   position: absolute;
@@ -377,6 +388,7 @@
   flex-direction: column;
   width: 100%;
   height: 100%;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   background: var(--background);
   overflow: hidden;
   animation: route-modal-in 150ms ease-out;
@@ -399,9 +411,10 @@
 }
 @media (min-width: 640px) {
   .route-modal-scrim {
-    padding: 1.5rem;
+    padding: max(1.5rem, var(--safe-top)) max(1.5rem, var(--safe-right)) max(1.5rem, var(--safe-bottom)) max(1.5rem, var(--safe-left));
   }
   .route-modal {
+    padding: 0;
     max-width: 80rem;
     max-height: 60rem;
     border: 1px solid var(--border);
@@ -428,6 +441,12 @@
   top: 0.5rem;
   inset-inline-end: 0.5rem;
   z-index: 1;
+}
+@media (max-width: 639px) {
+  .route-modal-close {
+    top: calc(0.5rem + var(--safe-top));
+    inset-inline-end: calc(0.5rem + var(--safe-right));
+  }
 }
 
 /* The thread details card, over the conversation. `details-canvas` only measures the room. */
@@ -516,7 +535,7 @@
   align-items: safe center;
   justify-content: center;
   height: 100dvh;
-  padding: 2.5rem 1rem;
+  padding: max(2.5rem, var(--safe-top)) 1rem max(2.5rem, var(--safe-bottom));
   background: var(--background) var(--grain);
   overflow-y: auto;
 }
@@ -623,7 +642,7 @@
   }
   .sidebar-content {
     width: 100%;
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
   }
   .sidebar-frame.dragging {
     transition: none;

@@ -1,14 +1,23 @@
 //! What the user sees while the server cannot be reached.
 
 use crate::app::use_app;
+use crate::clock::Timestamp;
 use crate::net::Connection;
+use crate::remote::AllMachines;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_proto::{Millis, PRODUCT};
+use rustycrew_proto::{Millis, PRODUCT, Side};
 use std::time::Duration;
 
 /// What is wrong, and what is done about it.
 type Trouble = (String, Option<String>);
+
+fn mismatch(old: Side) -> String {
+    match old {
+        Side::Client => format!("This page and {PRODUCT} do not match"),
+        Side::Server => format!("{PRODUCT} is too old on this server"),
+    }
+}
 
 /// `None` when all is well.
 fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
@@ -25,10 +34,24 @@ fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
             "This device is offline".into(),
             Some("The conversation goes on once the network is back.".into()),
         )),
-        Connection::Incompatible { .. } => {
-            Some((format!("This page and {PRODUCT} do not match"), None))
-        }
+        Connection::Incompatible(old) => Some((mismatch(*old), None)),
+        Connection::Barred => Some(("No browsers through Connect".into(), None)),
     }
+}
+
+/// The name of the machine, where the page can show several.
+fn machine() -> Option<Signal<String>> {
+    match (crate::phone::get(), crate::remote::get()) {
+        (Some(phone), _) => Some(Signal::derive(move || phone.machine())),
+        (None, Some(remote)) => Some(Signal::derive(move || remote.name())),
+        (None, None) => None,
+    }
+}
+
+/// Whether the Connect server says that the machine is not there. Waiting for it then has no
+/// end that could be counted down to.
+fn is_away() -> bool {
+    crate::remote::get().is_some_and(|remote| remote.away().is_some())
 }
 
 /// The state of the connection in words, counting down to the next attempt.
@@ -45,7 +68,18 @@ fn trouble() -> Memo<Option<Trouble>> {
             on_cleanup(move || timer.clear());
         }
     });
-    Memo::new(move |_| status.with(|status| describe(status, now.get())))
+    let machine = machine();
+    Memo::new(move |_| {
+        let waits = status
+            .with(|status| matches!(status, Connection::Waiting { .. } | Connection::Retrying));
+        match machine {
+            Some(name) if waits && is_away() => Some((
+                format!("{} is offline", name.get()),
+                Some("The conversation goes on once it is back.".into()),
+            )),
+            _ => status.with(|status| describe(status, now.get())),
+        }
+    })
 }
 
 /// Over the conversation while the connection is down. It floats, so that nothing moves, and
@@ -99,33 +133,93 @@ pub fn Standalone(#[prop(into)] title: Signal<String>, children: Children) -> im
     }
 }
 
+/// Words that show only when the wait is long enough to read them.
+#[component]
+pub fn Late(children: ChildrenFn) -> impl IntoView {
+    let late = RwSignal::new(false);
+    if let Ok(timer) = set_timeout_with_handle(move || late.set(true), Duration::from_millis(400)) {
+        on_cleanup(move || timer.clear());
+    }
+    view! {
+        <Show when=move || late.get()>
+            <main class="standalone" role="status">
+                <span class="standalone-wait"><Spinner/>{children()}</span>
+            </main>
+        </Show>
+    }
+}
+
+/// Where there are other machines, the way out of one that cannot be used.
+#[component]
+pub fn MachinesButton() -> impl IntoView {
+    if let Some(phone) = crate::phone::get() {
+        view! {
+            <Button kind=Kind::Outline size=Size::Sm on:click=move |_| phone.show_machines()>"Machines"</Button>
+        }
+        .into_any()
+    } else if crate::remote::get().is_some() {
+        view! { <AllMachines/> }.into_any()
+    } else {
+        ().into_any()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Connecting,
+    Down,
+    Mismatch(Side),
+    Barred,
+}
+
 /// The whole page, before the first connection or when page and server cannot talk.
 #[component]
 pub fn Splash() -> impl IntoView {
     let app = use_app();
     let trouble = trouble();
-    // An answer usually comes before anyone could read a page about it.
-    let late = RwSignal::new(false);
-    if let Ok(timer) = set_timeout_with_handle(move || late.set(true), Duration::from_millis(400)) {
-        on_cleanup(move || timer.clear());
-    }
     let state = Memo::new(move |_| match app.net.status.get() {
-        Connection::Incompatible { .. } => Some(false),
-        Connection::Connecting => None,
-        _ => Some(true),
+        Connection::Incompatible(old) => Page::Mismatch(old),
+        Connection::Barred => Page::Barred,
+        Connection::Connecting => Page::Connecting,
+        _ => Page::Down,
     });
     let next = move || trouble.get().and_then(|(_, next)| next);
+    let machine = machine();
+    let on_phone = crate::phone::get().is_some();
 
     move || {
         match state.get() {
-        None if !late.get() => ().into_any(),
-        None => view! {
-            <main class="standalone" role="status">
-                <span class="standalone-wait"><Spinner/>"Connecting to the server"</span>
-            </main>
+        Page::Connecting => view! { <Late>"Connecting to the server"</Late> }.into_any(),
+        Page::Barred => view! { <Barred name=machine.unwrap_or_else(|| Signal::stored(PRODUCT.to_owned()))/> }.into_any(),
+        Page::Down if let Some(name) = machine => view! {
+            <Standalone title=Signal::derive(move || {
+                let state = if is_away() { "offline" } else { "not connected" };
+                format!("{} is {state}", name.get())
+            })>
+                {move || match crate::remote::get().and_then(|remote| remote.away()) {
+                    Some(last_seen) => view! { <Away last_seen/> }.into_any(),
+                    None => view! {
+                        <p class="muted" role="status">{move || app.net.problem.get()}</p>
+                    }.into_any(),
+                }}
+                <div class="standalone-actions">
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Retry now"</Button>
+                    <MachinesButton/>
+                    <span class="muted tabular">{move || (!is_away()).then(next)}</span>
+                </div>
+            </Standalone>
         }
         .into_any(),
-        Some(true) => view! {
+        Page::Mismatch(Side::Client) if on_phone => view! {
+            <Standalone title="This app is too old">
+                <p class="muted">
+                    {PRODUCT}" on "{machine}" is newer than this app. Update the app, then open it again."
+                </p>
+                <div class="standalone-actions"><MachinesButton/></div>
+            </Standalone>
+        }
+        .into_any(),
+        Page::Down => view! {
             <Standalone title=format!("{PRODUCT} does not answer")>
                 <p class="muted">"Start it on the computer that runs your agents. This page goes on by itself."</p>
                 <pre class="command">"rustycrew"</pre>
@@ -136,9 +230,24 @@ pub fn Splash() -> impl IntoView {
             </Standalone>
         }
         .into_any(),
-        Some(false) => view! {
-            <Standalone title=format!("This page and {PRODUCT} do not match")>
-                <p class="muted">"One of them was updated. Reload the page to get the version that matches."</p>
+        Page::Mismatch(old @ Side::Server) => view! {
+            <Standalone title=mismatch(old)>
+                <p class="muted">"This page is newer than the server. Update "{PRODUCT}" on the server's machine, then try again."</p>
+                <div class="standalone-actions">
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Try again"</Button>
+                    <MachinesButton/>
+                </div>
+            </Standalone>
+        }
+        .into_any(),
+        Page::Mismatch(old @ Side::Client) => view! {
+            <Standalone title=mismatch(old)>
+                <p class="muted">{match machine {
+                    Some(name) => view! {
+                        {PRODUCT}" on "{name}" is newer than this page. Reload the page. If that changes nothing, the Connect server has to be updated."
+                    }.into_any(),
+                    None => "The server was updated. Reload the page to get the version that matches.".into_any(),
+                }}</p>
                 <div class="standalone-actions">
                     <Button
                         kind=Kind::Primary size=Size::Sm
@@ -146,11 +255,44 @@ pub fn Splash() -> impl IntoView {
                             let _ = location().reload();
                         }
                     >"Reload the page"</Button>
+                    <MachinesButton/>
                 </div>
             </Standalone>
         }
         .into_any(),
     }
+    }
+}
+
+/// The machine is off, or has no network.
+#[component]
+fn Away(last_seen: Option<Millis>) -> impl IntoView {
+    view! {
+        <p class="muted" role="status">
+            {match last_seen {
+                Some(at) => view! { "Last seen "<Timestamp at/>". " }.into_any(),
+                None => ().into_any(),
+            }}
+            "Check that the computer is on and that "{PRODUCT}" runs on it. This page goes on by itself."
+        </p>
+    }
+}
+
+/// The machine knows this browser and keeps it out.
+#[component]
+fn Barred(name: Signal<String>) -> impl IntoView {
+    let app = use_app();
+    view! {
+        <Standalone title=Signal::derive(move || format!("{} is closed to browsers through Connect", name.get()))>
+            <p class="muted">
+                "Its settings say so. The Android app and your own network still reach it. To let browsers in, run this on it:"
+            </p>
+            <pre class="command">"rustycrew connect browsers full"</pre>
+            <div class="standalone-actions">
+                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Try again"</Button>
+                <MachinesButton/>
+            </div>
+        </Standalone>
     }
 }
 
@@ -167,5 +309,12 @@ mod tests {
         assert_eq!(at(4_001), "Trying again");
         assert_eq!(at(60_000), "Trying again");
         assert_eq!(describe(&Connection::Live, 0), None);
+    }
+
+    #[test]
+    fn a_mismatch_says_which_side_is_too_old() {
+        let title = |old| describe(&Connection::Incompatible(old), 0).unwrap().0;
+        assert_eq!(title(Side::Client), "This page and RustyCrew do not match");
+        assert_eq!(title(Side::Server), "RustyCrew is too old on this server");
     }
 }

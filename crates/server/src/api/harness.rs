@@ -86,6 +86,8 @@ pub fn device(access: Access) -> Device {
         created_at: 0,
         last_seen_at: 0,
         current: true,
+        client: ClientKind::Browser,
+        approved_by: None,
     }
 }
 
@@ -128,6 +130,8 @@ impl World {
             engine: Engine::new(),
             terminals: Terminals::new(),
             auth: Auth::new(),
+            connect: crate::connect::Connect::default(),
+            machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });
         let project = Project {
@@ -194,6 +198,13 @@ impl World {
     /// A call from a device with full access.
     pub async fn call<R: Rpc>(&self, call: R) -> Reply<R::Output> {
         self.call_as(&device(Access::Full), call).await
+    }
+
+    /// Saves settings from a client that was sent the stored ones.
+    pub async fn save(&self, new: Settings) -> Reply<Settings> {
+        let seen = self.app.store.settings().await.unwrap();
+        let changes = SettingsPatch::between(&seen.for_client(Access::Full), &new).unwrap();
+        self.call(SettingsSave { changes }).await
     }
 
     pub async fn call_as<R: Rpc>(&self, device: &Device, call: R) -> Reply<R::Output> {

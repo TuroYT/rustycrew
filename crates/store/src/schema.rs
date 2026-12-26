@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -304,6 +304,65 @@ ALTER TABLE pairings ADD COLUMN created_by TEXT REFERENCES devices (id) ON DELET
 /// The thread whose agent made a schedule and the mode it had, NULL for a person's.
 const V4: &str = r#"
 ALTER TABLE schedules ADD COLUMN maker TEXT;
+"#;
+
+/// Devices that hold a key instead of a token, and who approved each one. A code also has the
+/// key that both ends of its handshake need, NULL for one made before.
+///
+/// `pairings` is moved first: dropping a table it refers to would delete the codes of devices.
+const V5: &str = r#"
+CREATE TABLE new_devices (
+    seq          INTEGER PRIMARY KEY,
+    id           TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL,
+    access       TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    client_kind  TEXT NOT NULL,
+    -- Not a reference: it still tells what a device approved after that one is gone.
+    approved_by  TEXT,
+    token_hash   TEXT UNIQUE,
+    public_key   BLOB UNIQUE,
+    CHECK ((token_hash IS NULL) <> (public_key IS NULL))
+);
+INSERT INTO new_devices (seq, id, name, access, created_at, last_seen_at, client_kind, token_hash)
+    SELECT seq, id, name, access, created_at, last_seen_at, 'browser', token_hash FROM devices;
+
+CREATE TABLE new_pairings (
+    code_hash  TEXT PRIMARY KEY,
+    access     TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_by TEXT REFERENCES new_devices (id) ON DELETE CASCADE,
+    psk        BLOB
+) WITHOUT ROWID;
+INSERT INTO new_pairings (code_hash, access, expires_at, created_by)
+    SELECT code_hash, access, expires_at, created_by FROM pairings;
+
+DROP TABLE pairings;
+DROP TABLE devices;
+ALTER TABLE new_devices RENAME TO devices;
+ALTER TABLE new_pairings RENAME TO pairings;
+CREATE INDEX pairings_expiry ON pairings (expires_at);
+CREATE INDEX pairings_maker ON pairings (created_by);
+"#;
+
+/// The Connect server that this machine is linked to, one row at most.
+const V6: &str = r#"
+CREATE TABLE connect (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    url     TEXT NOT NULL,
+    account TEXT NOT NULL
+);
+"#;
+
+/// How the Connect server calls this machine, and what its browsers may do here. The rule stays
+/// when the machine is unlinked, for the next link.
+const V7: &str = r#"
+ALTER TABLE connect ADD COLUMN machine TEXT NOT NULL DEFAULT '';
+CREATE TABLE connect_rule (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    browsers TEXT NOT NULL
+);
 "#;
 
 /// Brings the database to the last version of `steps`.

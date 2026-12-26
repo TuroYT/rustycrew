@@ -59,6 +59,7 @@ impl Helper {
             ToolStatus::Completed => "Completed",
             ToolStatus::Failed => "Failed",
             ToolStatus::Cancelled => "Stopped",
+            ToolStatus::Unknown => "Unknown state",
         }
     }
 }
@@ -159,6 +160,7 @@ fn Outcome(helper: Memo<Option<Helper>>, started: Millis) -> impl IntoView {
                 ToolStatus::Completed => view! { <Glyph icon=Icon::Check/> }.into_any(),
                 ToolStatus::Failed => view! { <Glyph icon=Icon::X/> }.into_any(),
                 ToolStatus::Cancelled => view! { <Glyph icon=Icon::CircleStop/> }.into_any(),
+                ToolStatus::Unknown => view! { <Glyph icon=Icon::CircleHelp/> }.into_any(),
             };
             let time = match (status, ended_at) {
                 (ToolStatus::Running, _) => {

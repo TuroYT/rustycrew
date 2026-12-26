@@ -8,6 +8,8 @@ use rustycrew_platform::{
     testing::{SHELL, link_folder},
 };
 use rustycrew_proto::{rpc::*, *};
+use rustycrew_store::Credential;
+use serde_json::json;
 use std::{fs, path::Path};
 
 fn refused<T: std::fmt::Debug>(reply: Result<T, RpcError>) -> ErrorCode {
@@ -36,7 +38,7 @@ async fn settings_keep_their_secrets_hidden_and_stored() {
     let stored = world.app.store.settings().await.unwrap();
     let mut sent = stored.for_client(Access::Full);
     sent.branch_prefix = "team/".into();
-    let reply = world.call(SettingsSave { settings: sent }).await.unwrap();
+    let reply = world.save(sent).await.unwrap();
     let json = serde_json::to_string(&reply).unwrap();
     assert!(
         json.contains("API_KEY") && !json.contains("s3cret"),
@@ -51,7 +53,7 @@ async fn settings_keep_their_secrets_hidden_and_stored() {
     let fake = sent.agents.get_mut(&AgentId::new("fake")).unwrap();
     fake.env.insert("API_KEY".into(), "fresh".into());
     fake.env.insert("OTHER".into(), HIDDEN.into());
-    let reply = world.call(SettingsSave { settings: sent }).await.unwrap();
+    let reply = world.save(sent).await.unwrap();
     assert!(!serde_json::to_string(&reply).unwrap().contains("fresh"));
     let stored = world.app.store.settings().await.unwrap();
     let env = agent_of(&stored, "fake").env;
@@ -72,22 +74,43 @@ async fn a_read_only_device_neither_sees_launch_arguments_nor_saves_settings() {
     let stored = world.app.store.settings().await.unwrap();
     let shown = serde_json::to_string(&stored.for_client(Access::ReadOnly)).unwrap();
     assert!(!shown.contains("abc"), "{shown}");
-    let sent = stored.for_client(Access::ReadOnly);
+    let changes = SettingsPatch::between(&Settings::default(), &stored).unwrap();
     let reply = world
-        .call_as(&device(Access::ReadOnly), SettingsSave { settings: sent })
+        .call_as(&device(Access::ReadOnly), SettingsSave { changes })
         .await;
     assert_eq!(refused(reply), ErrorCode::Forbidden);
     // What the read-only copy hid is still there.
     let after = world.app.store.settings().await.unwrap();
     assert_eq!(agent_of(&after, "fake").args, ["--token=abc"]);
     // A full device sees the arguments and may save them back.
-    let reply = world
-        .call(SettingsSave {
-            settings: stored.for_client(Access::Full),
-        })
-        .await
-        .unwrap();
+    let reply = world.save(stored.for_client(Access::Full)).await.unwrap();
     assert_eq!(agent_of(&reply, "fake").args, ["--token=abc"]);
+}
+
+#[tokio::test]
+async fn a_save_keeps_what_another_device_changed_meanwhile() {
+    let world = World::new().await;
+    let seen = world.app.store.settings().await.unwrap();
+    let mut mine = seen.clone();
+    mine.settle_after_days = 3;
+    let changes = SettingsPatch::between(&seen, &mine).unwrap();
+    world
+        .set(|settings| settings.branch_prefix = "other/".into())
+        .await;
+    let saved = world.call(SettingsSave { changes }).await.unwrap();
+    assert_eq!(saved.settle_after_days, 3);
+    assert_eq!(saved.branch_prefix, "other/");
+}
+
+#[tokio::test]
+async fn a_setting_of_a_newer_client_is_refused_and_changes_nothing() {
+    let world = World::new().await;
+    let before = world.app.store.settings().await.unwrap();
+    let changes = json!({ "branch_prefix": "x/", "later": true });
+    let changes = serde_json::from_value(changes).unwrap();
+    let reply = world.call(SettingsSave { changes }).await;
+    assert_eq!(refused(reply), ErrorCode::Invalid);
+    assert_eq!(world.app.store.settings().await.unwrap(), before);
 }
 
 #[tokio::test]
@@ -115,7 +138,7 @@ async fn bad_settings_are_refused_and_change_nothing() {
     for change in bad {
         let mut sent = before.clone();
         change(&mut sent);
-        let reply = world.call(SettingsSave { settings: sent }).await;
+        let reply = world.save(sent).await;
         assert_eq!(refused(reply), ErrorCode::Invalid);
     }
     assert_eq!(world.app.store.settings().await.unwrap(), before);
@@ -127,7 +150,7 @@ async fn a_change_of_agents_is_announced_and_the_catalog_refreshed() {
     let (_client, mut frames) = world.app.hub.connect();
     let mut sent = world.app.store.settings().await.unwrap();
     sent.shell = SHELL.into();
-    world.call(SettingsSave { settings: sent }).await.unwrap();
+    world.save(sent).await.unwrap();
     let frame = frames.recv().await.unwrap();
     let ServerFrame::Shell {
         change: ShellChange::Settings { settings },
@@ -254,7 +277,7 @@ fn every_call_is_in_the_right_class() {
     ));
     assert!(needs_full(
         SettingsSave {
-            settings: Settings::default()
+            changes: SettingsPatch::default()
         }
         .into_call()
     ));
@@ -1336,14 +1359,26 @@ async fn devices_are_listed_paired_and_revoked() {
         created_at: 1,
         last_seen_at: 2,
         current: false,
+        client: ClientKind::Browser,
+        approved_by: None,
     };
     let other = Device {
         id: "d2".into(),
         name: "Phone".into(),
         ..me.clone()
     };
-    world.app.store.device_add(&me, "h1").await.unwrap();
-    world.app.store.device_add(&other, "h2").await.unwrap();
+    world
+        .app
+        .store
+        .device_add(&me, Credential::Token("h1".into()))
+        .await
+        .unwrap();
+    world
+        .app
+        .store
+        .device_add(&other, Credential::Token("h2".into()))
+        .await
+        .unwrap();
     let listed = world.call_as(&me, DevicesList {}).await.unwrap();
     let current: Vec<_> = listed
         .iter()
@@ -1487,6 +1522,52 @@ async fn threads_are_subscribed_searched_and_paged() {
         ErrorCode::NotFound
     );
     assert!(world.call(ThreadsArchived {}).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn long_rows_come_in_pages_that_a_connection_can_carry() {
+    const ROWS: i64 = 200;
+    let world = World::new().await;
+    let thread = world.thread(PermissionMode::FullAccess, None).await;
+    let rows = (0..ROWS).map(|at| Item {
+        id: format!("row{at}").into(),
+        turn_id: None,
+        parent_id: None,
+        ordinal: 1_000 + at,
+        created_at: 0,
+        ended_at: Some(0),
+        body: ItemBody::Assistant {
+            text: "é".repeat(30_000),
+            streaming: false,
+        },
+    });
+    let store = &world.app.store;
+    store.items_save(&thread.id, rows.collect()).await.unwrap();
+
+    let (client, _frames) = world.app.hub.connect();
+    let id = thread.id.clone();
+    let device = device(Access::Full);
+    let view = world.call_from(client, &device, ThreadSubscribe { id });
+    let view = view.await.unwrap();
+    let sent = serde_json::to_vec(&view).unwrap().len();
+    assert!(sent < rustycrew_peer::MAX_MESSAGE, "{sent} bytes");
+    let mut has_older = view.has_older;
+    let mut seen: Vec<i64> = view.items.iter().map(|item| item.ordinal).collect();
+    assert!(has_older && *seen.last().unwrap() == 1_000 + ROWS - 1);
+    while has_older {
+        let page = world.call(ItemsBefore {
+            thread_id: thread.id.clone(),
+            ordinal: seen[0],
+            limit: 500,
+        });
+        let page = page.await.unwrap();
+        assert!(serde_json::to_vec(&page).unwrap().len() < rustycrew_peer::MAX_MESSAGE);
+        assert!(!page.items.is_empty());
+        seen.splice(..0, page.items.iter().map(|item| item.ordinal));
+        has_older = page.has_older;
+    }
+    seen.retain(|ordinal| *ordinal >= 1_000);
+    assert!(seen.into_iter().eq(1_000..1_000 + ROWS), "none is missing");
 }
 
 #[tokio::test]

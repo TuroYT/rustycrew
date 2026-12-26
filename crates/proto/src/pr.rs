@@ -9,6 +9,8 @@ pub enum Mergeable {
     Mergeable,
     Conflicting,
     #[default]
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     Unknown,
 }
 
@@ -20,6 +22,8 @@ pub enum ReviewDecision {
     ReviewRequired,
     /// The repository does not require reviews, or nobody reviewed yet.
     #[default]
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     None,
 }
 
@@ -32,6 +36,9 @@ pub enum CheckStatus {
     Failed,
     Skipped,
     Cancelled,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

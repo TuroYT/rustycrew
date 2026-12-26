@@ -491,7 +491,8 @@
   background: var(--message-surface);
   font-size: var(--text-sm);
 }
-.file-card > .icon {
+.file-card > .icon,
+.file-card > .spinner {
   --icon: 0.875rem;
   flex: none;
   color: var(--muted-foreground);

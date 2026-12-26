@@ -133,6 +133,7 @@ fn driver_name(driver: Driver) -> &'static str {
         Driver::Claude => "Claude Code",
         Driver::Codex => "Codex",
         Driver::Acp => "Agent Client Protocol",
+        Driver::Unknown => "Unknown protocol",
     }
 }
 
@@ -144,6 +145,7 @@ fn state_label(status: &AgentStatus) -> &'static str {
         AgentStatus::SignedOut { .. } => "Signed out",
         AgentStatus::Error { .. } => "Error",
         AgentStatus::Disabled => "Turned off",
+        AgentStatus::Unknown => "Unknown state",
     }
 }
 
@@ -289,7 +291,7 @@ fn dot(status: &AgentStatus) -> &'static str {
         AgentStatus::Checking => "checking",
         AgentStatus::Missing { .. } | AgentStatus::SignedOut { .. } => "warning",
         AgentStatus::Error { .. } => "error",
-        AgentStatus::Disabled => "off",
+        AgentStatus::Disabled | AgentStatus::Unknown => "off",
     }
 }
 

@@ -70,6 +70,9 @@ pub(super) async fn plan(
             };
             (None, base)
         }
+        (WorkspaceKind::Unknown, _) => {
+            return invalid("This version of RustyCrew does not know this kind of workspace.");
+        }
     };
     Ok(Workspace {
         kind,

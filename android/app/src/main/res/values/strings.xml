@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">RustyCrew</string>
+    <string name="phone_name">RustyCrew on %1$s</string>
+
+    <string name="machines">Machines</string>
+    <string name="add_machine">Add a machine</string>
+    <string name="no_machine">Run this on the computer where RustyCrew is installed, then scan the code it shows. You can also open its link on this phone, or type the address and the code here.</string>
+    <string name="pair_command" translatable="false">rustycrew pair</string>
+    <string name="address">Address</string>
+    <string name="address_hint" translatable="false">192.168.1.4:4577</string>
+    <string name="code">Pairing code</string>
+    <string name="code_hint" translatable="false">7K2M-9QXD-0HTR</string>
+    <string name="missing_address">Type the address of the machine.</string>
+    <string name="missing_code">Type the pairing code.</string>
+    <string name="cancel">Cancel</string>
+    <string name="pair">Pair</string>
+    <string name="pairing">Pairing…</string>
+    <string name="pair_question">Pair with this machine?</string>
+    <string name="pair_warning">%1$s\n\nContinue only if you have just made this code yourself. This phone gets the access that the code carries: normally full control of the agents there, and through them of the computer.</string>
+    <string name="paired">%1$s is paired</string>
+    <string name="replace_question">Replace the approval?</string>
+    <string name="replace_warning">%1$s\n\nReplacing it makes a new key for this phone. The machine keeps the old entry in its device list until you remove it there.</string>
+    <string name="replace">Replace</string>
+    <string name="failed">That did not work</string>
+    <string name="ok">OK</string>
+
+    <string name="local_network">Access to your local network</string>
+    <string name="local_network_reason">%1$s is on your own network. Android asks whether RustyCrew may reach devices there. Without it, this address looks as if nothing answered.</string>
+    <string name="continue_action">Continue</string>
+
+    <string name="answers">Answers at %1$s</string>
+    <string name="silent">Does not answer</string>
+    <string name="forget">Forget</string>
+    <string name="forget_question">Forget %1$s?</string>
+    <string name="forget_warning">This phone loses its access and the key for it. To use the machine again, pair with a new code.</string>
+    <string name="still_listed">The machine did not answer</string>
+    <string name="still_listed_detail">The key is gone from this phone, but %1$s still lists it. Remove it there in Settings, Sharing &amp; access.</string>
+
+    <string name="scan">Scan a code</string>
+    <string name="scan_hint">Point the camera at the code that rustycrew pair shows.</string>
+    <string name="other_code">This is not a pairing code of RustyCrew.</string>
+    <string name="no_camera">The camera cannot be used. Go back and type the address and the code, or allow the camera for RustyCrew in the settings of Android.</string>
+
+    <string name="old_web_view">Android System WebView is too old</string>
+    <string name="old_web_view_detail">RustyCrew shows its screens with it. Update it in the app store of this phone, then try again.</string>
+    <string name="page_stopped">The screen stopped twice</string>
+    <string name="page_stopped_detail">Your agents go on working. Close other apps, then open the machine again.</string>
+    <string name="saved">%1$s is in your downloads</string>
+    <string name="not_saved">%1$s could not be saved: %2$s</string>
+    <string name="no_file_app">No app on this phone can choose files.</string>
+    <string name="no_app_for_link">No app on this phone opens %1$s links.</string>
+
+    <string name="share_title">Share with RustyCrew</string>
+    <string name="share_copying">Copying…</string>
+    <string name="share_where">Which machine?</string>
+    <string name="share_nothing">That app shared no text and no file that RustyCrew can read.</string>
+    <string name="share_no_machine">This phone has no machine yet. Add one, then share again.</string>
+    <string name="share_no_room">What was shared could not be copied: %1$s</string>
+    <string name="share_too_large">%1$s is larger than 20 MB and was left out.</string>
+    <string name="share_unreadable">%1$s could not be read and was left out.</string>
+    <plurals name="share_more">
+        <item quantity="one">and %1$d more file</item>
+        <item quantity="other">and %1$d more files</item>
+    </plurals>
+    <plurals name="share_too_many">
+        <item quantity="one">A message holds 20 files, so %1$d was left out.</item>
+        <item quantity="other">A message holds 20 files, so %1$d were left out.</item>
+    </plurals>
+
+    <string name="locked">RustyCrew is locked</string>
+    <string name="unlock">Unlock</string>
+    <string name="unlock_title">Unlock RustyCrew</string>
+    <string name="lock_on">Turn on the app lock</string>
+    <string name="lock_off">Turn off the app lock</string>
+    <string name="no_screen_lock">This phone has no screen lock</string>
+    <string name="no_screen_lock_detail">The app asks for the fingerprint, the face or the PIN that unlocks the phone. Set one in the settings of Android, then turn this on.</string>
+
+    <string name="update">Update to %1$s</string>
+    <string name="update_loading">Downloading, %1$d%%</string>
+    <string name="update_installing">Installing…</string>
+    <string name="newest">This is the newest version.</string>
+    <string name="check_failed">The check did not work: %1$s</string>
+    <string name="update_failed">The update was not downloaded: %1$s</string>
+    <string name="wrong_hash">the file is not the one that was released</string>
+    <string name="install_failed">Android did not install the update: %1$s</string>
+</resources>

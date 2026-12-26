@@ -108,6 +108,7 @@ fn Panel(
     on_escape: Callback<()>,
     children: Children,
 ) -> impl IntoView {
+    crate::phone::layer();
     let layer = NodeRef::<html::Div>::new();
     float(layer, anchor, place, opener, on_dismiss);
     Effect::new(move || {

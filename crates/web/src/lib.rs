@@ -6,6 +6,7 @@ pub mod app;
 pub mod clock;
 pub mod commands;
 pub mod composer;
+mod connect;
 mod connection;
 #[cfg(any(debug_assertions, feature = "demo"))]
 mod demo;
@@ -22,8 +23,10 @@ mod pairing;
 mod palette;
 pub mod panel;
 pub mod paths;
+mod phone;
 pub mod prefs;
 mod pull_requests;
+mod remote;
 pub mod router;
 mod schedules;
 pub mod settings;

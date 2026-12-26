@@ -3,8 +3,8 @@
 use crate::{HomeArgs, client::Client};
 use clap::Args;
 use rustycrew_proto::{
-    Access, Pairing,
-    rpc::{PairingCreate, ServerAddresses},
+    Access, BrowserRule, Pairing,
+    rpc::{ConnectStatusGet, PairingCreate, ServerAddresses},
 };
 use std::{io::IsTerminal, process::ExitCode};
 
@@ -26,26 +26,43 @@ pub struct PairArgs {
 
 pub async fn run(args: PairArgs) -> anyhow::Result<ExitCode> {
     let client = Client::expect(&args.home.resolve()?).await?;
-    let origin = match args.address {
-        Some(address) => address,
-        None => reachable(&client).await?,
-    };
     let access = if args.read_only {
         Access::ReadOnly
     } else {
         Access::Full
     };
+    let origin = match args.address {
+        Some(address) => address,
+        None => reachable(&client, access).await?,
+    };
     let pairing = client.call(PairingCreate { origin, access }).await?;
     print(&pairing, access);
+    let status = client.call(ConnectStatusGet {}).await?;
+    if let Some(warning) = status.link.and_then(|_| warning(status.browsers)) {
+        println!("\n{warning}");
+    }
     Ok(ExitCode::SUCCESS)
 }
 
-async fn reachable(client: &Client) -> anyhow::Result<String> {
+/// An address of the network, else the Connect server if browsers get from it what they ask for.
+async fn reachable(client: &Client, access: Access) -> anyhow::Result<String> {
     let addresses = client.call(ServerAddresses {}).await?;
-    Ok(addresses
-        .into_iter()
-        .find(|address| !is_local(address))
-        .unwrap_or_else(|| client.running.url.clone()))
+    if let Some(address) = addresses.into_iter().find(|address| !is_local(address)) {
+        return Ok(address);
+    }
+    let status = client.call(ConnectStatusGet {}).await?;
+    let through_connect = status
+        .link
+        .filter(|_| status.browsers.allows(access) == Some(access));
+    Ok(through_connect.map_or_else(|| client.running.url.clone(), |link| link.url))
+}
+
+/// A code is as good as the rule it goes around: a page of Connect may say that it is an app.
+fn warning(browsers: BrowserRule) -> Option<&'static str> {
+    (browsers != BrowserRule::Full).then_some(
+        "This machine limits browsers through Connect. Type this code in the app or on this \
+         machine's own page, never on a page of the Connect server.",
+    )
 }
 
 fn is_local(url: &str) -> bool {
@@ -76,7 +93,7 @@ fn print(pairing: &Pairing, access: Access) {
 
 /// Two rows of modules per line. Colours are explicit, since a code printed light on
 /// dark is unreadable to many scanners.
-fn qr_lines(modules: &[Vec<bool>]) -> String {
+pub fn qr_lines(modules: &[Vec<bool>]) -> String {
     let side = modules.len() + 2 * BORDER;
     let dark = |x: usize, y: usize| {
         let at = |i: usize| i.checked_sub(BORDER);

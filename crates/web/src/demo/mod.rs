@@ -52,7 +52,7 @@ pub fn start(app: App) {
         saved: RefCell::default(),
         edited_by_others: Cell::new(asks_for("edited")),
         last_id: Cell::new(0),
-        stage: crew::Stage::default(),
+        connect: RefCell::default(),
     });
     let mut hello = match crew {
         true => crew::hello(now()),
@@ -109,7 +109,7 @@ struct Demo {
     /// Somebody else is about to change the next file that is saved.
     edited_by_others: Cell<bool>,
     last_id: Cell<u32>,
-    stage: crew::Stage,
+    connect: RefCell<ConnectStatus>,
 }
 
 fn ok(value: impl Serialize) -> Answer {
@@ -453,13 +453,36 @@ impl Demo {
             Call::ScheduleRunNow(call) => self.run_schedule(now, &call.id),
 
             Call::SettingsSave(call) => {
+                let settings = self.app.shell.settings.get_untracked();
+                let settings = call.changes.apply(&settings)?;
                 self.shell(ShellChange::Settings {
-                    settings: call.settings.clone(),
+                    settings: settings.clone(),
                 });
-                ok(call.settings)
+                ok(settings)
             }
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
             Call::UsageGet(call) => ok(data::usage(now, call.utc_offset_minutes, call.bucket)),
+            Call::ConnectStatusGet(_) => {
+                let status = self.connect.borrow().clone();
+                data::connect_goes_on(&mut self.connect.borrow_mut());
+                ok(status)
+            }
+            Call::ConnectStart(call) => {
+                *self.connect.borrow_mut() = data::connect_request(now, &call.url);
+                ok(&*self.connect.borrow())
+            }
+            Call::ConnectAnswer(call) => {
+                *self.connect.borrow_mut() = data::connect_answer(call.accept);
+                ok(&*self.connect.borrow())
+            }
+            Call::ConnectBrowsers(call) => {
+                self.connect.borrow_mut().browsers = call.rule;
+                ok(&*self.connect.borrow())
+            }
+            Call::ConnectUnlink(_) => ok(self.connect.take().link.map(|link| ConnectUnlinked {
+                url: link.url,
+                told: true,
+            })),
             Call::DevicesList(_) => ok(data::devices(now)),
             Call::DevicesStatus(_) => ok(data::device_status(&data::devices(now))),
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),
@@ -648,6 +671,7 @@ impl Demo {
                 };
                 self.create(now, call, None).id
             }
+            ScheduleTarget::Unknown => return Err(conflict("The demo cannot run this task.")),
         };
         self.edit_schedules(|list| {
             if let Some(known) = list.iter_mut().find(|known| known.id == *id) {

@@ -152,6 +152,14 @@ struct Inner {
     mounted: Cell<u32>,
     /// A failed send was tried again by itself already.
     retried: Cell<bool>,
+    given: RefCell<Vec<Given>>,
+}
+
+/// Text and files from outside the page. The composer checks them against what its agent
+/// takes, once it is on screen.
+pub struct Given {
+    pub text: String,
+    pub files: Vec<web_sys::File>,
 }
 
 #[derive(Clone)]
@@ -165,6 +173,8 @@ pub struct Draft {
     pub fresh: ArcRwSignal<bool>,
     /// Set while the field holds a queued message instead of the draft.
     pub editing: ArcRwSignal<Option<QueuedEdit>>,
+    /// Tells the composer to look at what was given.
+    handed: ArcTrigger,
     inner: Rc<Inner>,
 }
 
@@ -218,6 +228,7 @@ impl Draft {
             choices: ArcRwSignal::new(saved.choices),
             fresh: ArcRwSignal::new(false),
             editing: ArcRwSignal::new(None),
+            handed: ArcTrigger::new(),
             inner: Rc::new(Inner {
                 storage_key,
                 pending: RefCell::new(saved.pending),
@@ -225,12 +236,24 @@ impl Draft {
                 timer: RefCell::default(),
                 mounted: Cell::new(0),
                 retried: Cell::new(false),
+                given: RefCell::default(),
             }),
         }
     }
 
     pub(super) fn jobs(&self) -> &RefCell<HashMap<u64, Job>> {
         &self.inner.jobs
+    }
+
+    pub fn give(&self, given: Given) {
+        self.inner.given.borrow_mut().push(given);
+        self.handed.notify();
+    }
+
+    /// Tracked: runs again when something else is given.
+    pub(super) fn take_given(&self) -> Vec<Given> {
+        self.handed.track();
+        self.inner.given.take()
     }
 
     /// What is worth keeping now.

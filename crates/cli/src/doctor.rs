@@ -162,6 +162,7 @@ fn check_agent(agent: &AgentInfo) -> Finding {
         AgentStatus::SignedOut { hint } => (Level::Note, format!("signed out. {hint}")),
         AgentStatus::Error { message } => (Level::Note, message.clone()),
         AgentStatus::Disabled => (Level::Note, "turned off in the settings".into()),
+        AgentStatus::Unknown => (Level::Note, "in a state this version does not know".into()),
     };
     finding(level, &agent.name, detail.trim())
 }

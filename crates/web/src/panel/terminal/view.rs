@@ -15,7 +15,7 @@ use crate::app::{App, use_app};
 use crate::clock::now;
 use crate::panel::count;
 use crate::state::terminals::Feed;
-use crate::ui::{Button, Glyph, Icon, Kind, copy};
+use crate::ui::{Button, Glyph, Icon, Kind, can_read_clipboard, copy, read_clipboard};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::html;
 use leptos::prelude::*;
@@ -412,11 +412,13 @@ fn Screen(view: View, name: Signal<String>) -> impl IntoView {
                     view.paste(&text.unwrap_or_default());
                 }
                 on:focus=move |_| {
+                    type_plainly(true);
                     view.focused.set(true);
                     view.send_size();
                     view.repaint();
                 }
                 on:blur=move |_| {
+                    type_plainly(false);
                     view.focused.try_set(false);
                     view.repaint();
                 }
@@ -491,6 +493,13 @@ fn Exit(code: i32, on_restart: Callback<()>, on_close: Callback<()>) -> impl Int
     }
 }
 
+/// The keyboard of a phone completes and corrects words unless it is told not to.
+fn type_plainly(on: bool) {
+    if let Some(phone) = crate::phone::get() {
+        phone.type_plainly(on);
+    }
+}
+
 /// Keys that touch keyboards do not have.
 #[component]
 fn KeyRow(view: View) -> impl IntoView {
@@ -515,6 +524,23 @@ fn KeyRow(view: View) -> impl IntoView {
         view! { <button type="button" class="terminal-key" aria-label=label on:click=press>{text}</button> }
     };
     let [escape, tab, arrows @ ..] = keys;
+    let paste = move |_| {
+        spawn_local(async move {
+            match read_clipboard().await {
+                Some(text) if text.is_empty() => {
+                    view.app.ui.toasts.info("The clipboard holds no text.");
+                }
+                Some(text) => {
+                    view.paste(&text);
+                    view.focus();
+                }
+                None => {
+                    let refused = "The browser refused to read the clipboard.";
+                    view.app.ui.toasts.error(refused);
+                }
+            }
+        });
+    };
     view! {
         // Pressing one must not close the keyboard of the device.
         <div class="terminal-keys" on:pointerdown=|event| event.prevent_default() on:mousedown=|event| event.prevent_default()>
@@ -526,6 +552,9 @@ fn KeyRow(view: View) -> impl IntoView {
                 on:click=move |_| view.ctrl.update(|on| *on = !*on)
             >"Ctrl"</button>
             {arrows.map(button).collect_view()}
+            {can_read_clipboard().then(|| view! {
+                <button type="button" class="terminal-key" on:click=paste>"Paste"</button>
+            })}
         </div>
     }
 }

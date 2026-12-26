@@ -49,6 +49,8 @@ pub enum Overlay {
     /// The palette where a theme is chosen.
     Themes,
     ProjectActions(ProjectId),
+    /// The palette where a thread is chosen for what another app shared.
+    Share,
     /// Opens a file by its name.
     GoToFile,
     /// Finds text in the files of the workspace.
@@ -148,6 +150,7 @@ pub fn Hosts() -> impl IntoView {
             Overlay::AddProject => view! { <CommandPalette page=Page::AddProject/> }.into_any(),
             Overlay::NewThread => view! { <CommandPalette page=Page::NewThread/> }.into_any(),
             Overlay::Themes => view! { <CommandPalette page=Page::Themes/> }.into_any(),
+            Overlay::Share => view! { <CommandPalette page=Page::Share/> }.into_any(),
             Overlay::ProjectActions(id) => {
                 view! { <crate::sidebar::project_actions::ProjectActions id/> }.into_any()
             }
@@ -244,6 +247,24 @@ pub fn copy(app: crate::app::App, text: String, what: &'static str) {
                 .error("The browser refused to copy.".to_owned());
         }
     });
+}
+
+/// Whether [`read_clipboard`] can work here. Browsers offer it on HTTPS and on localhost only.
+pub fn can_read_clipboard() -> bool {
+    crate::phone::get().is_some()
+        || js_sys::Reflect::get(&window().navigator(), &JsValue::from_str("clipboard"))
+            .and_then(|clipboard| js_sys::Reflect::get(&clipboard, &JsValue::from_str("readText")))
+            .is_ok_and(|read| read.is_function())
+}
+
+/// The text of the clipboard. `None` when the browser or the user refused.
+pub async fn read_clipboard() -> Option<String> {
+    if let Some(phone) = crate::phone::get() {
+        return Some(phone.clipboard().await);
+    }
+    let text = window().navigator().clipboard().read_text();
+    let text = wasm_bindgen_futures::JsFuture::from(text).await.ok()?;
+    text.as_string()
 }
 
 /// Copies text without a word about it. Returns whether the browser let it.

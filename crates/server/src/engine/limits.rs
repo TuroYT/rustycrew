@@ -1,7 +1,9 @@
 //! Keeps single rows small enough to store, send and render.
 
 use rustycrew_proto::*;
+use serde::Serialize;
 use serde_json::Value;
+use std::io;
 
 /// Most bytes of tool output kept.
 pub(super) const OUTPUT: usize = 64 * 1024;
@@ -9,6 +11,11 @@ pub(super) const OUTPUT: usize = 64 * 1024;
 const INPUT_TEXT: usize = 16 * 1024;
 /// Most bytes of one file's patch. A cut patch would be a wrong one, so it goes entirely.
 const PATCH: usize = 256 * 1024;
+/// Most bytes of the patches of one row together. The last ones go first.
+const PATCHES: usize = 1024 * 1024;
+/// Most bytes of the rows of one page, as JSON. An encrypted connection carries messages of
+/// 8 MiB, and the rest of a [`ThreadView`] needs its share.
+const PAGE: usize = 5 * 1024 * 1024;
 const CUT: &str = "\n[… cut …]\n";
 
 /// Keeps the beginning and, mostly, the end: that is where commands say what failed.
@@ -46,7 +53,48 @@ pub(super) fn body(body: &mut ItemBody) {
         for change in &mut call.changes {
             change.patch.take_if(|patch| patch.len() > PATCH);
         }
+        let mut room = PATCHES;
+        for change in &mut call.changes {
+            let size = change.patch.as_ref().map_or(0, String::len);
+            match room.checked_sub(size) {
+                Some(left) => room = left,
+                None => change.patch = None,
+            }
+        }
     }
+}
+
+/// Leaves the newest rows of a page that can be sent at once, and at least one. Returns whether
+/// some went.
+pub(crate) fn page(items: &mut Vec<Item>) -> bool {
+    let mut room = PAGE;
+    let fits = |item: &&Item| {
+        let left = room.checked_sub(encoded_size(item));
+        room = left.unwrap_or(0);
+        left.is_some()
+    };
+    let kept = items.iter().rev().take_while(fits).count();
+    let gone = items.len() - kept.max(1).min(items.len());
+    items.drain(..gone);
+    gone > 0
+}
+
+/// How long the JSON of a value is, without making it.
+fn encoded_size(value: &impl Serialize) -> usize {
+    struct Count(usize);
+    impl io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // What cannot be encoded fails where it is sent.
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
 }
 
 fn input(value: &mut Value) {
@@ -90,5 +138,62 @@ mod tests {
         input(&mut value);
         assert!(value["a"][0].as_str().unwrap().contains(CUT));
         assert_eq!((&value["a"][1], &value["b"]), (&1.into(), &"short".into()));
+    }
+
+    fn row(ordinal: i64, text: usize) -> Item {
+        Item {
+            id: ordinal.to_string().into(),
+            turn_id: None,
+            parent_id: None,
+            ordinal,
+            created_at: 0,
+            ended_at: None,
+            body: ItemBody::Reasoning {
+                text: "é".repeat(text / 2),
+                streaming: false,
+            },
+        }
+    }
+
+    #[test]
+    fn the_patches_of_a_row_have_a_limit_together() {
+        let change = |size: usize| FileChange {
+            path: "a".into(),
+            kind: ChangeKind::Modified,
+            patch: Some("x".repeat(size)),
+        };
+        let sizes = [PATCH, PATCH + 1, PATCH, PATCH, PATCH, 0, 1];
+        let mut call = ToolCall::new("Edit", ToolKind::Edit, "a");
+        call.changes = sizes.map(change).into();
+        let mut call = ItemBody::Tool(call);
+        body(&mut call);
+        let ItemBody::Tool(call) = call else {
+            panic!("{call:?}")
+        };
+        let kept: Vec<bool> = call.changes.iter().map(|c| c.patch.is_some()).collect();
+        assert_eq!(kept, [true, false, true, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_page_keeps_its_newest_rows() {
+        let size = encoded_size(&row(1, 1000));
+        assert_eq!(size, serde_json::to_vec(&row(1, 1000)).unwrap().len());
+
+        let mut none = Vec::new();
+        assert!(!page(&mut none));
+        let mut one = vec![row(1, PAGE + 2)];
+        assert!(!page(&mut one), "one row always goes");
+        let mut two = vec![row(1, 2), row(2, PAGE + 2)];
+        assert!(page(&mut two));
+        assert_eq!(two[0].ordinal, 2);
+
+        let half = PAGE / 2 - encoded_size(&row(1, 0));
+        let mut full = vec![row(1, 2), row(2, half), row(3, half)];
+        assert!(page(&mut full));
+        assert_eq!(full.len(), 2, "exactly full");
+        full.push(row(4, 2));
+        assert!(page(&mut full));
+        let left: Vec<i64> = full.iter().map(|item| item.ordinal).collect();
+        assert_eq!(left, [3, 4]);
     }
 }

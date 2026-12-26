@@ -2,9 +2,11 @@
 //! pull requests, editors and the progress of long operations.
 
 use super::harness::*;
+use crate::auth::{Auth, Identity};
 use rustycrew_platform::path::canonicalize;
 use rustycrew_platform::testing::write_hook;
 use rustycrew_proto::{rpc::*, *};
+use rustycrew_store::Credential;
 use std::{fs, path::Path};
 
 fn refused<T: std::fmt::Debug>(reply: Result<T, RpcError>) -> ErrorCode {
@@ -571,6 +573,8 @@ async fn devices_tell_their_kind_and_whether_they_are_connected_now() {
         created_at: 1,
         last_seen_at: 2,
         current: false,
+        client: ClientKind::Browser,
+        approved_by: None,
     };
     for (id, name) in [
         ("d1", "Firefox on Linux"),
@@ -581,12 +585,17 @@ async fn devices_tell_their_kind_and_whether_they_are_connected_now() {
         world
             .app
             .store
-            .device_add(&named(id, name), id)
+            .device_add(&named(id, name), Credential::Token(id.into()))
             .await
             .unwrap();
     }
     let (client, _frames) = world.app.hub.connect();
-    let _session = crate::auth::Auth::socket_opened(&world.app, &"d2".into(), client);
+    let _session = Auth::socket_opened(
+        &world.app,
+        &"d2".into(),
+        client,
+        Identity::Headers(Default::default()),
+    );
     let status = world.call(DevicesStatus {}).await.unwrap();
     let seen: Vec<_> = status
         .iter()
@@ -725,7 +734,7 @@ async fn shortcuts_are_saved_as_rules_and_the_old_map_moves_into_them() {
     assert!(sent.keybindings.is_empty());
     sent.keybinding_rules
         .push(rule("mod+j", "terminal.toggle", Some("!terminalFocus")));
-    let saved = world.call(SettingsSave { settings: sent }).await.unwrap();
+    let saved = world.save(sent).await.unwrap();
     assert!(saved.keybindings.is_empty());
     let stored = world.app.store.settings().await.unwrap();
     assert!(
@@ -746,11 +755,11 @@ async fn shortcuts_are_saved_as_rules_and_the_old_map_moves_into_them() {
         rule("", "-palette.open", None),
         rule("", "-terminal.toggle", None),
     ];
-    world.call(SettingsSave { settings: next }).await.unwrap();
+    world.save(next).await.unwrap();
     let mut empty = world.app.store.settings().await.unwrap();
     assert!(empty.shortcuts().is_empty());
     empty.keybinding_rules.clear();
-    world.call(SettingsSave { settings: empty }).await.unwrap();
+    world.save(empty).await.unwrap();
     assert!(
         world
             .app
@@ -767,7 +776,7 @@ async fn shortcuts_are_saved_as_rules_and_the_old_map_moves_into_them() {
     legacy
         .keybindings
         .insert("search.open".into(), "mod+k".into());
-    world.call(SettingsSave { settings: legacy }).await.unwrap();
+    world.save(legacy).await.unwrap();
     let stored = world.app.store.settings().await.unwrap();
     assert_eq!(stored.shortcuts(), [rule("mod+k", "search.open", None)]);
     assert!(stored.keybindings.is_empty());
@@ -781,17 +790,11 @@ async fn shortcuts_are_saved_as_rules_and_the_old_map_moves_into_them() {
     ] {
         let mut settings = stored.clone();
         settings.keybinding_rules = vec![bad];
-        assert_eq!(
-            refused(world.call(SettingsSave { settings }).await),
-            ErrorCode::Invalid
-        );
+        assert_eq!(refused(world.save(settings).await), ErrorCode::Invalid);
     }
     let mut too_many = stored.clone();
     too_many.keybinding_rules = vec![rule("a", "b", None); 5000];
-    assert_eq!(
-        refused(world.call(SettingsSave { settings: too_many }).await),
-        ErrorCode::Invalid
-    );
+    assert_eq!(refused(world.save(too_many).await), ErrorCode::Invalid);
 }
 
 /// Every progress frame that is waiting, as `(target, phase, text)`.

@@ -69,12 +69,14 @@ struct Policy {
 /// through has no equivalent: it is not offered.
 fn policy(mode: PermissionMode) -> Policy {
     match mode {
-        PermissionMode::Supervised | PermissionMode::AcceptEdits => Policy {
-            approval: "untrusted",
-            reviewer: "user",
-            sandbox: "workspace-write",
-            sandbox_type: "workspaceWrite",
-        },
+        PermissionMode::Supervised | PermissionMode::AcceptEdits | PermissionMode::Unknown => {
+            Policy {
+                approval: "untrusted",
+                reviewer: "user",
+                sandbox: "workspace-write",
+                sandbox_type: "workspaceWrite",
+            }
+        }
         PermissionMode::Auto => Policy {
             approval: "on-request",
             reviewer: "auto_review",

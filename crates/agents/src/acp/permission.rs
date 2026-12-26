@@ -131,7 +131,7 @@ pub(super) fn is_pre_approved(
                 && paths.iter().all(|path| root.contains(path))
         }
         // The agent has no reviewer of its own to trust: Auto asks like Supervised.
-        PermissionMode::Supervised | PermissionMode::Auto => false,
+        PermissionMode::Supervised | PermissionMode::Auto | PermissionMode::Unknown => false,
     }
 }
 

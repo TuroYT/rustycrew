@@ -518,7 +518,7 @@ fn mark(steers: &[Steer], now: MessageState) -> Vec<Item> {
 /// `None` while the turn runs.
 pub(super) fn outcome(status: TurnStatus) -> Option<TurnOutcome> {
     match status {
-        TurnStatus::Running => None,
+        TurnStatus::Running | TurnStatus::Unknown => None,
         TurnStatus::Completed => Some(TurnOutcome::Completed),
         TurnStatus::Interrupted => Some(TurnOutcome::Interrupted),
         TurnStatus::Failed => Some(TurnOutcome::Failed),

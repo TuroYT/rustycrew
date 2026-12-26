@@ -12,6 +12,8 @@ use tokio::{
 pub struct Answer {
     pub status: u16,
     pub head: String,
+    /// As `name=value`, without what follows.
+    pub cookies: Vec<String>,
     pub body: Vec<u8>,
 }
 
@@ -35,8 +37,13 @@ pub async fn request(
     let authorization = token.map_or(String::new(), |token| {
         format!("Authorization: Bearer {token}\r\n")
     });
+    send(address, what, &authorization, kind, body).await
+}
+
+/// With these lines in the head, each with its end.
+pub async fn send(address: &str, what: &str, lines: &str, kind: &str, body: &[u8]) -> Answer {
     let head = format!(
-        "{what} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: {kind}\r\n\
+        "{what} HTTP/1.1\r\nHost: {address}\r\n{lines}Content-Type: {kind}\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
@@ -56,13 +63,19 @@ pub async fn request(
 fn parse(answer: &[u8]) -> Answer {
     let end = answer.windows(4).position(|window| window == b"\r\n\r\n");
     let end = end.unwrap_or_else(|| panic!("no head: {}", String::from_utf8_lossy(answer)));
-    let head = String::from_utf8(answer[..end].to_vec())
-        .unwrap()
-        .to_ascii_lowercase();
+    let head = String::from_utf8(answer[..end].to_vec()).unwrap();
+    let cookies = head.lines().filter_map(|line| {
+        let (name, value) = line.split_once(": ")?;
+        let is_cookie = name.eq_ignore_ascii_case("set-cookie");
+        is_cookie.then(|| value.split(';').next().unwrap().to_owned())
+    });
+    let cookies = cookies.collect();
+    let head = head.to_ascii_lowercase();
     assert!(!head.contains("transfer-encoding"), "{head}");
     Answer {
         status: head[9..12].parse().unwrap(),
         body: answer[end + 4..].to_vec(),
         head,
+        cookies,
     }
 }

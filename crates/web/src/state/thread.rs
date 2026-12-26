@@ -147,6 +147,8 @@ pub struct ThreadState {
     /// Older rows can be fetched with `OpenThreads::load_older`.
     pub has_older: ArcRwSignal<bool>,
     pub loading_older: ArcRwSignal<bool>,
+    /// Why the last try to fetch them failed.
+    pub older_problem: ArcRwSignal<Option<String>>,
     book: Arc<Mutex<Bookkeeping>>,
 }
 
@@ -162,6 +164,7 @@ impl ThreadState {
             worked: ArcRwSignal::new(0),
             has_older: ArcRwSignal::new(false),
             loading_older: ArcRwSignal::new(false),
+            older_problem: ArcRwSignal::new(None),
             book: Arc::default(),
         }
     }
@@ -319,6 +322,7 @@ impl ThreadState {
                 }
             }
             ThreadChange::Queue { queue } => put(&self.queue, queue),
+            ThreadChange::Unknown => {}
         }
         Applied::Done
     }

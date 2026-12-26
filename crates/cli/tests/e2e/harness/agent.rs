@@ -38,22 +38,27 @@ pub fn settings(home: &Path) -> Agents {
     .into()
 }
 
-/// Built when it is missing or older than its sources: Cargo only builds the programs of
-/// the package under test.
 pub fn program() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
-    PATH.get_or_init(|| {
-        let ours = Path::new(env!("CARGO_BIN_EXE_rustycrew"));
-        let program = ours.with_file_name(format!("rustycrew-fake-agent{EXE_SUFFIX}"));
-        let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-agent/src");
-        if modified(&program) <= newest(&sources) {
-            let target = ours.parent().and_then(Path::parent).unwrap();
-            let mut build = Command::new(env!("CARGO"));
-            build.args(["build", "-p", "rustycrew-fake-agent", "--target-dir"]);
-            assert!(build.arg(target).status().unwrap().success());
-        }
-        program
-    })
+    PATH.get_or_init(|| built("rustycrew-fake-agent", &["fake-agent"]))
+}
+
+/// Another program of the workspace. Built when it is missing or older than these crates:
+/// Cargo only builds the programs of the package under test.
+pub fn built(package: &str, crates: &[&str]) -> PathBuf {
+    let ours = Path::new(env!("CARGO_BIN_EXE_rustycrew"));
+    let program = ours.with_file_name(format!("{package}{EXE_SUFFIX}"));
+    let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let sources = crates
+        .iter()
+        .map(|name| newest(&all.join(name).join("src")));
+    if modified(&program) <= sources.max().flatten() {
+        let target = ours.parent().and_then(Path::parent).unwrap();
+        let mut build = Command::new(env!("CARGO"));
+        build.args(["build", "-p", package, "--target-dir"]);
+        assert!(build.arg(target).status().unwrap().success());
+    }
+    program
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {

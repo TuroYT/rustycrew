@@ -24,10 +24,6 @@ fn report(server: &ServerInfo, page: &str, browser: &str) -> String {
     )
 }
 
-fn page_address() -> String {
-    window().location().origin().unwrap_or_default()
-}
-
 fn browser() -> String {
     window().navigator().user_agent().unwrap_or_default()
 }
@@ -64,7 +60,7 @@ pub fn About() -> impl IntoView {
     let report_text = move || {
         server
             .get()
-            .map(|server| report(&server, &page_address(), &browser()))
+            .map(|server| report(&server, &app.address(), &browser()))
     };
     view! {
         <Block title="RustyCrew">
@@ -74,7 +70,7 @@ pub fn About() -> impl IntoView {
             <Fact label="Version" value=text(|s| s.version.clone())/>
             <Fact label="Protocol" value=PROTOCOL_VERSION.to_string()/>
             <Fact label="Server" value=text(|s| s.name.clone())/>
-            <Fact label="Address" value=page_address() mono=true/>
+            <Fact label="Address" value=Signal::derive(move || app.address()) mono=true/>
             <Fact label="This device" value=text(|s| access_label(s.access).to_owned())/>
             <Fact label="Server user's home" value=text(|s| s.home.clone()) mono=true/>
         </Block>

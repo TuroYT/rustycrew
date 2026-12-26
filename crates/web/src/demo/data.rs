@@ -187,6 +187,7 @@ pub fn hello(now: Millis) -> Hello {
     };
     Hello {
         protocol: PROTOCOL_VERSION,
+        oldest_client: OLDEST_CLIENT,
         server_name: "workshop".into(),
         server_version: "0.1.0".into(),
         boot_id: "demo".into(),
@@ -329,6 +330,8 @@ pub fn devices(now: Millis) -> Vec<Device> {
         created_at: now - 20 * DAY,
         last_seen_at: if current { now } else { now - 2 * DAY },
         current,
+        client: ClientKind::Browser,
+        approved_by: None,
     };
     vec![
         device("d1", "Firefox on Linux", Access::Full, true),
@@ -336,21 +339,66 @@ pub fn devices(now: Millis) -> Vec<Device> {
     ]
 }
 
-pub fn pairing(now: Millis, origin: &str) -> Pairing {
-    let code = "7KQF-M2XD".to_owned();
-    // Looks like a QR code without being one: there is nothing to pair with.
-    let qr = (0..25_u32)
+/// Looks like a QR code without being one: there is nothing behind it.
+fn qr() -> Vec<Vec<bool>> {
+    (0..25_u32)
         .map(|y| {
             (0..25_u32)
                 .map(|x| (x * 7 + y * 13 + x * y) % 3 == 0)
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+pub fn connect_request(now: Millis, url: &str) -> ConnectStatus {
+    let url = format!("https://{}", url.trim_start_matches("https://"));
+    let code = "7K2M-9QXD".to_owned();
+    ConnectStatus {
+        link: None,
+        browsers: BrowserRule::Full,
+        request: Some(ConnectRequest {
+            link: format!("{url}/add#{code}-R4VN-08WT-5EYC"),
+            approves: Some(Access::Full),
+            url,
+            code,
+            qr: qr(),
+            expires_at: now + 15 * MINUTE,
+            step: ConnectStep::Waiting,
+        }),
+    }
+}
+
+/// Somebody opens the link soon after.
+pub fn connect_goes_on(status: &mut ConnectStatus) {
+    if let Some(request) = &mut status.request {
+        request.step = ConnectStep::Asked {
+            account: "zoe".into(),
+            browser: "Firefox on Android".into(),
+            address: "203.0.113.7".into(),
+        };
+    }
+}
+
+pub fn connect_answer(accept: bool) -> ConnectStatus {
+    ConnectStatus {
+        link: accept.then(|| ConnectLink {
+            url: "https://connect.example.com".into(),
+            account: "zoe".into(),
+            state: ConnectState::Online,
+            problem: None,
+        }),
+        request: None,
+        browsers: BrowserRule::Full,
+    }
+}
+
+pub fn pairing(now: Millis, origin: &str) -> Pairing {
+    let code = "7KQF-M2XD".to_owned();
     Pairing {
         url: format!("{origin}/#pair={code}"),
         code,
         expires_at: now + 15 * MINUTE,
-        qr,
+        qr: qr(),
     }
 }
 

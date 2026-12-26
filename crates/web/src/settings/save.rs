@@ -1,14 +1,14 @@
 //! Saving one setting at a time, without undoing what other clients or earlier saves did.
 //!
-//! The server stores `Settings` whole. Every change is therefore applied to the newest
-//! copy at the moment it is sent, never to the one the screen was opened with. Saves go
+//! Only what changed is sent, compared with the newest copy at the moment it is sent, never
+//! with the one the screen was opened with. Saves go
 //! out one after the other, each starting from what the previous one returned, because
 //! the server's own broadcast of that result may not have arrived yet.
 
 use crate::app::App;
 use leptos::prelude::*;
-use rustycrew_proto::Settings;
 use rustycrew_proto::rpc::SettingsSave;
+use rustycrew_proto::{RpcError, Settings, SettingsPatch};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -110,7 +110,14 @@ impl Saver {
             let _ = status.try_set(Status::Failed(message));
             return self.carry_on(Some(base));
         }
-        if settings == base {
+        let changes = match SettingsPatch::between(&base, &settings) {
+            Ok(changes) => changes,
+            Err(error) => {
+                let _ = status.try_set(Status::Failed(error.message));
+                return self.carry_on(Some(base));
+            }
+        };
+        if changes.is_empty() {
             let _ = status.try_set(Status::Saved);
             saved();
             return self.carry_on(Some(base));
@@ -118,7 +125,7 @@ impl Saver {
         let _ = status.try_set(Status::Saving);
         self.app
             .net
-            .call_then(SettingsSave { settings }, move |reply| match reply {
+            .call_then(SettingsSave { changes }, move |reply| match reply {
                 Ok(stored) => {
                     let _ = status.try_set(Status::Saved);
                     saved();
@@ -135,6 +142,19 @@ impl Saver {
         self.basis.set_value(basis);
         self.next();
     }
+}
+
+/// Saves one change from outside the settings screens. Sent at once, awaited or not.
+pub fn change_settings(
+    app: App,
+    change: impl FnOnce(&mut Settings),
+) -> impl Future<Output = Result<Settings, RpcError>> + 'static {
+    let old = app.shell.settings.get_untracked();
+    let mut new = old.clone();
+    change(&mut new);
+    let reply =
+        SettingsPatch::between(&old, &new).map(|changes| app.net.call(SettingsSave { changes }));
+    async move { reply?.await }
 }
 
 /// How long "Saved" stays on screen.

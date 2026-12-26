@@ -204,6 +204,7 @@ fn Picker(
     /// Told whether the button should get the focus back.
     on_close: impl Fn(bool) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
+    crate::phone::layer();
     let layer = NodeRef::<html::Div>::new();
     let id = unique();
     let query = RwSignal::new(String::new());

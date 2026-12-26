@@ -9,7 +9,7 @@ pub const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 /// Per-device preferences (theme, panel sizes) live in the browser.
 ///
 /// Agent environment variables often hold API keys, so they are write-only: clients
-/// only ever receive [`Settings::for_client`], and saves go through [`Settings::keep_hidden`].
+/// only ever receive [`Settings::for_client`], and saves are a [`SettingsPatch`] followed by [`Settings::keep_hidden`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {

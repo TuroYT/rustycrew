@@ -391,6 +391,7 @@ impl State {
             ServerFrame::Reply { .. }
             | ServerFrame::Terminal { .. }
             | ServerFrame::GitProgress { .. } => {}
+            ServerFrame::Unknown => panic!("the server sent a frame it does not know"),
         }
     }
 
@@ -411,6 +412,7 @@ impl State {
             ShellChange::Schedules { schedules } => hello.schedules = schedules,
             ShellChange::Terminal { terminal } => put(&mut hello.terminals, terminal, |t| &t.id),
             ShellChange::TerminalRemoved { id } => hello.terminals.retain(|t| t.id != id),
+            ShellChange::Unknown => panic!("the server sent a change it does not know"),
         }
     }
 
@@ -473,6 +475,7 @@ fn change_view(view: &mut ThreadView, change: ThreadChange) -> Result<(), String
         }
         ThreadChange::RequestClosed { id } => view.requests.retain(|request| request.id != id),
         ThreadChange::Queue { queue } => view.queue = queue,
+        ThreadChange::Unknown => return Err("a change this version does not know".into()),
     }
     Ok(())
 }

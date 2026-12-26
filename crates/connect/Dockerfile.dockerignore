@@ -1,0 +1,5 @@
+.git
+target
+crates/web/dist
+android
+docs

@@ -45,6 +45,16 @@ macro_rules! rpcs {
             pub fn needs_full_access(&self) -> bool {
                 match self { $(Self::$name(_) => <$name as Rpc>::FULL_ACCESS),+ }
             }
+            /// Refuses a call holding a value that only a newer client knows.
+            pub fn check(&self) -> Result<(), RpcError> {
+                if version::is_known(self) {
+                    return Ok(());
+                }
+                Err(RpcError::new(
+                    ErrorCode::Invalid,
+                    "This server is older than the app and does not know this choice. Update RustyCrew on the server's machine, then try again.",
+                ))
+            }
             pub fn name(&self) -> String {
                 snake(match self { $(Self::$name(_) => stringify!($name)),+ })
             }
@@ -264,7 +274,8 @@ rpcs! {
     write ScheduleRunNow { id: ScheduleId } -> ();
 
     // Server
-    write SettingsSave { settings: Settings } -> Settings;
+    /// Changes only what the patch names.
+    write SettingsSave { changes: SettingsPatch } -> Settings;
     write AgentsRefresh {} -> Vec<AgentInfo>;
     /// `utc_offset_minutes` is east-positive and sets where days begin.
     read UsageGet {
@@ -281,6 +292,18 @@ rpcs! {
     write PairingCreate { origin: String, access: Access } -> Pairing;
     /// Addresses other devices may reach this server at.
     private ServerAddresses {} -> Vec<String>;
+
+    // Connect
+    private ConnectStatusGet {} -> ConnectStatus;
+    /// Asks the Connect server at `url` to list this machine, in place of an earlier request.
+    /// Returns with the code that a person opens there.
+    write ConnectStart { url: String } -> ConnectStatus;
+    /// Answers [`ConnectStep::Asked`], or gives a request up. `code` is the one of the request.
+    write ConnectAnswer { code: String, accept: bool } -> ConnectStatus;
+    /// Works also when the server cannot be reached. `None` when there was no link.
+    write ConnectUnlink {} -> Option<ConnectUnlinked>;
+    /// Decides for the browsers that come through Connect, and closes their connections.
+    write ConnectBrowsers { rule: BrowserRule } -> ConnectStatus;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +389,8 @@ pub struct MessageHit {
 #[serde(rename_all = "snake_case")]
 pub enum MessageRole {
     User,
+    /// Also what a newer peer says that this version does not know.
+    #[serde(other)]
     Assistant,
 }
 

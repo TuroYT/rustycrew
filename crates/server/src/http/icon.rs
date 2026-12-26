@@ -5,14 +5,14 @@
 //! content, `nosniff`, and sandboxed by a policy that allows nothing. Only fixed names are
 //! tried, links must stay inside the folder, and a file over [`MAX_BYTES`] is skipped.
 
-use super::{Failure, Web, authenticate};
+use super::{Failure, Paired, Web};
 use crate::{
     api::{files, paths},
     util::internal,
 };
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use rustycrew_proto::{ErrorCode, ProjectId};
@@ -47,10 +47,9 @@ const NAMES: &[&str] = &[
 
 pub(super) async fn project_icon(
     State(web): State<Web>,
+    _device: Paired,
     Path(id): Path<String>,
-    headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    authenticate(&web.app, &Method::GET, &headers).await?;
     let missing = || {
         Failure::new(
             StatusCode::NOT_FOUND,

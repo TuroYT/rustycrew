@@ -2,8 +2,11 @@ mod common;
 
 use common::*;
 use rustycrew_proto::*;
-use rustycrew_store::{KnownAgent, ScheduleMaker};
-use std::collections::BTreeMap;
+use rustycrew_store::{ConnectAccount, Credential, KnownAgent, PairingCode, ScheduleMaker, Store};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
@@ -407,47 +410,67 @@ async fn a_schedule_keeps_its_maker_until_somebody_else_saves_it() {
     assert_eq!(s.schedules().await.unwrap()[0].spec.name, "three");
 }
 
+fn code(hash: &str, access: Access, expires_at: i64, created_by: Option<&str>) -> PairingCode {
+    PairingCode {
+        hash: hash.into(),
+        psk: [7; 32],
+        access,
+        expires_at,
+        created_by: created_by.map(Into::into),
+    }
+}
+
+fn token(hash: &str) -> Credential {
+    Credential::Token(hash.into())
+}
+
+/// Pairs a new device with a code and returns the access it got.
+async fn take(store: &Store, code: &str, now: i64) -> Option<Access> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let id = format!("new-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let paired = store.pair(code, &device(&id, now), token(&id), now).await;
+    paired.unwrap().map(|paired| paired.device.access)
+}
+
 #[tokio::test]
 async fn pairing_codes_work_once_and_expire() {
     let fx = fixture();
     let s = &fx.store;
-    s.pairing_add("hash-a", Access::ReadOnly, 1_000, None)
-        .await
-        .unwrap();
-    s.pairing_add("hash-b", Access::Full, 2_000, None)
-        .await
-        .unwrap();
-    assert_eq!(s.pairing_take("nope", 0).await.unwrap(), None);
-    assert_eq!(
-        s.pairing_take("hash-a", 999).await.unwrap(),
-        Some(Access::ReadOnly),
-        "valid just before it expires"
-    );
-    assert_eq!(s.pairing_take("hash-a", 999).await.unwrap(), None, "used");
-    assert_eq!(
-        s.pairing_take("hash-b", 2_000).await.unwrap(),
-        None,
-        "expired at its time"
-    );
-    assert_eq!(
-        s.pairing_take("hash-b", 0).await.unwrap(),
-        None,
-        "an expired code is gone, even before its time"
-    );
+    let add = async |hash, access, expires| {
+        s.pairing_add(code(hash, access, expires, None))
+            .await
+            .unwrap();
+    };
+    add("a", Access::ReadOnly, 1_000).await;
+    add("b", Access::Full, 2_000).await;
+    assert_eq!(take(s, "nope", 0).await, None);
+    let valid = Some(Access::ReadOnly);
+    assert_eq!(take(s, "a", 999).await, valid, "just before it expires");
+    assert_eq!(take(s, "a", 999).await, None, "used");
+    assert_eq!(take(s, "b", 2_000).await, None, "expired at its time");
+    assert_eq!(take(s, "b", 0).await, None, "an expired code is gone");
+    assert_eq!(s.devices().await.unwrap().len(), 1, "no code, no device");
 
-    s.pairing_add("hash-c", Access::Full, 5_000, None)
-        .await
-        .unwrap();
-    s.pairing_add("old", Access::Full, 10, None).await.unwrap();
-    assert_eq!(
-        s.pairing_take("hash-c", 4_999).await.unwrap(),
-        Some(Access::Full)
-    );
-    assert_eq!(
-        s.pairing_take("old", 0).await.unwrap(),
-        None,
-        "taking forgot the expired code"
-    );
+    add("c", Access::Full, 5_000).await;
+    add("old", Access::Full, 10).await;
+    assert_eq!(take(s, "c", 4_999).await, Some(Access::Full));
+    assert_eq!(take(s, "old", 0).await, None, "forgotten with the use of c");
+}
+
+#[tokio::test]
+async fn only_valid_codes_give_their_key() {
+    let fx = fixture();
+    let s = &fx.store;
+    assert_eq!(s.pairing_keys(0).await.unwrap(), []);
+    for (hash, expires_at) in [("a", 10), ("b", 11), ("c", 12)] {
+        let code = code(hash, Access::Full, expires_at, None);
+        assert!(!format!("{code:?}").contains("7, 7"), "a key is not logged");
+        s.pairing_add(code).await.unwrap();
+    }
+    assert!(take(s, "c", 5).await.is_some());
+    let valid = [("b".to_owned(), [7; 32])];
+    assert_eq!(s.pairing_keys(10).await.unwrap(), valid);
+    assert_eq!(s.pairing_keys(11).await.unwrap(), []);
 }
 
 #[tokio::test]
@@ -455,25 +478,55 @@ async fn pairing_codes_go_with_the_device_that_made_them() {
     let fx = fixture();
     let s = &fx.store;
     for id in ["a", "b"] {
-        s.device_add(&device(id, 1), id).await.unwrap();
-        s.pairing_add(id, Access::Full, 100, Some(&id.into()))
-            .await
-            .unwrap();
+        s.device_add(&device(id, 1), token(id)).await.unwrap();
+        let code = code(id, Access::Full, 100, Some(id));
+        s.pairing_add(code).await.unwrap();
     }
-    s.pairing_add("machine", Access::Full, 100, None)
-        .await
-        .unwrap();
+    let own = code("machine", Access::Full, 100, None);
+    s.pairing_add(own).await.unwrap();
     s.device_delete(&"a".into()).await.unwrap();
-    assert_eq!(s.pairing_take("a", 1).await.unwrap(), None);
+    assert_eq!(take(s, "a", 1).await, None);
     // A call that was already running when the device went away.
-    let gone = "a".into();
-    let late = s.pairing_add("late", Access::Full, 100, Some(&gone));
-    assert!(late.await.is_err());
-    assert_eq!(s.pairing_take("late", 1).await.unwrap(), None);
+    let late = code("late", Access::Full, 100, Some("a"));
+    assert!(s.pairing_add(late).await.is_err());
+    assert_eq!(take(s, "late", 1).await, None);
     for kept in ["b", "machine"] {
-        let access = s.pairing_take(kept, 1).await.unwrap();
-        assert_eq!(access, Some(Access::Full), "{kept}");
+        assert_eq!(take(s, kept, 1).await, Some(Access::Full), "{kept}");
     }
+    let approved_by: Vec<_> = (s.devices().await.unwrap().into_iter())
+        .map(|device| device.approved_by)
+        .collect();
+    assert_eq!(approved_by, [None, Some("b".into()), None]);
+}
+
+#[tokio::test]
+async fn a_device_with_a_key_is_found_by_it_alone() {
+    let fx = fixture();
+    let s = &fx.store;
+    let key = |byte| Credential::Key(vec![byte; 65]);
+    let mut phone = device("phone", 1_000);
+    phone.client = ClientKind::App;
+    let app = code("a", Access::ReadOnly, 5_000, None);
+    s.pairing_add(app.clone()).await.unwrap();
+    let paired = s.pair("a", &phone, key(1), 1_000).await.unwrap().unwrap();
+    assert_eq!(paired.replaced, None);
+    assert_eq!(paired.device.access, Access::ReadOnly);
+
+    assert_eq!(s.device_by(key(2), 1_000).await.unwrap(), None);
+    let found = s.device_by(key(1), 2_000).await.unwrap().unwrap();
+    assert_eq!(found.client, ClientKind::App);
+    assert_eq!((found.id.as_str(), found.last_seen_at), ("phone", 2_000));
+    let idle = 2_000 + 30 * DAY;
+    assert_eq!(s.device_by(key(1), idle + 1).await.unwrap(), None, "idle");
+
+    // The same key again ends its first approval, and the codes that one made.
+    let made = code("made", Access::Full, 5_000, Some("phone"));
+    s.pairing_add(made).await.unwrap();
+    s.pairing_add(app).await.unwrap();
+    let again = s.pair("a", &device("again", 1), key(1), 3_000).await;
+    assert_eq!(again.unwrap().unwrap().replaced, Some("phone".into()));
+    assert_eq!(s.devices().await.unwrap().len(), 1);
+    assert_eq!(take(s, "made", 3_000).await, None);
 }
 
 fn device(id: &str, at: i64) -> Device {
@@ -484,6 +537,8 @@ fn device(id: &str, at: i64) -> Device {
         created_at: at,
         last_seen_at: at,
         current: false,
+        client: ClientKind::Browser,
+        approved_by: None,
     }
 }
 
@@ -491,13 +546,15 @@ fn device(id: &str, at: i64) -> Device {
 async fn devices_are_found_by_token_and_idle_ones_are_refused() {
     let fx = fixture();
     let s = &fx.store;
-    s.device_add(&device("d1", 1_000), "tok-1").await.unwrap();
+    s.device_add(&device("d1", 1_000), token("tok-1"))
+        .await
+        .unwrap();
     let mut readonly = device("d2", 500);
     readonly.access = Access::ReadOnly;
-    s.device_add(&readonly, "tok-2").await.unwrap();
+    s.device_add(&readonly, token("tok-2")).await.unwrap();
 
-    assert_eq!(s.device_by_token("unknown", 2_000).await.unwrap(), None);
-    let seen = s.device_by_token("tok-1", 5_000).await.unwrap().unwrap();
+    assert_eq!(s.device_by(token("unknown"), 2_000).await.unwrap(), None);
+    let seen = s.device_by(token("tok-1"), 5_000).await.unwrap().unwrap();
     assert_eq!(
         (seen.id.as_str(), seen.last_seen_at, seen.current),
         ("d1", 5_000, false)
@@ -511,7 +568,7 @@ async fn devices_are_found_by_token_and_idle_ones_are_refused() {
         "oldest first, last seen kept"
     );
     assert_eq!(all[0].access, Access::ReadOnly);
-    let earlier = s.device_by_token("tok-1", 4_000).await.unwrap().unwrap();
+    let earlier = s.device_by(token("tok-1"), 4_000).await.unwrap().unwrap();
     assert_eq!(
         earlier.last_seen_at, 5_000,
         "the clock going back never moves last_seen_at back"
@@ -519,11 +576,11 @@ async fn devices_are_found_by_token_and_idle_ones_are_refused() {
 
     let idle = 5_000 + 30 * DAY;
     assert!(
-        s.device_by_token("tok-1", idle).await.unwrap().is_some(),
+        s.device_by(token("tok-1"), idle).await.unwrap().is_some(),
         "exactly 30 days is still fine"
     );
     assert!(
-        s.device_by_token("tok-2", 500 + 30 * DAY + 1)
+        s.device_by(token("tok-2"), 500 + 30 * DAY + 1)
             .await
             .unwrap()
             .is_none(),
@@ -535,12 +592,14 @@ async fn devices_are_found_by_token_and_idle_ones_are_refused() {
     );
 
     assert!(
-        s.device_add(&device("d3", 1), "tok-1").await.is_err(),
+        s.device_add(&device("d3", 1), token("tok-1"))
+            .await
+            .is_err(),
         "token hashes are unique"
     );
     s.device_delete(&"d1".into()).await.unwrap();
     s.device_delete(&"d1".into()).await.unwrap();
-    assert_eq!(s.device_by_token("tok-1", 6_000).await.unwrap(), None);
+    assert_eq!(s.device_by(token("tok-1"), 6_000).await.unwrap(), None);
 }
 
 fn usage(input: u64, cost: Option<f64>) -> TokenUsage {
@@ -722,4 +781,22 @@ async fn limits_are_replaced_per_agent() {
         (all[1].used, all[2].used, all[2].resets_at),
         (0.0, 1.5, None)
     );
+}
+
+#[tokio::test]
+async fn the_link_to_connect_and_its_rule_are_kept_apart() {
+    let fx = fixture();
+    let s = &fx.store;
+    assert_eq!(s.connect_browsers().await.unwrap(), BrowserRule::Full);
+    let account = ConnectAccount {
+        url: "https://c.example".into(),
+        account: "ada".into(),
+        machine: "m1".into(),
+    };
+    s.connect_set(Some(account.clone())).await.unwrap();
+    s.connect_browsers_set(BrowserRule::Off).await.unwrap();
+    assert_eq!(s.connect().await.unwrap(), Some(account));
+    s.connect_set(None).await.unwrap();
+    assert_eq!(s.connect().await.unwrap(), None);
+    assert_eq!(s.connect_browsers().await.unwrap(), BrowserRule::Off);
 }

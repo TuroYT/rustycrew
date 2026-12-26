@@ -1,7 +1,9 @@
 //! Where a server keeps its data, how it is reached, and who runs it.
 
 use crate::util::{random_token, sha256_hex};
+use anyhow::Context;
 use rustycrew_agents::Launch;
+use rustycrew_peer::MachineSecret;
 pub use rustycrew_platform::private::create_dir as create_private_dir;
 use rustycrew_platform::{files, private};
 use rustycrew_proto::AttachmentId;
@@ -12,6 +14,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
 };
+use zeroize::Zeroizing;
 
 pub const DEFAULT_PORT: u16 = 4577;
 
@@ -115,15 +118,7 @@ impl Running {
     }
 
     pub fn write(&self, home: &Path) -> io::Result<()> {
-        let path = Self::path(home);
-        let partial = path.with_extension("json.new");
-        // Recreated rather than reused, so its permissions are ours from the first byte.
-        match fs::remove_file(&partial) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        private::create_new(&partial)?.write_all(&serde_json::to_vec(self)?)?;
-        files::replace(&partial, &path)
+        write_private(&Self::path(home), &serde_json::to_vec(self)?)
     }
 
     /// The last server on this folder did not end by itself, or could not end its agents.
@@ -145,6 +140,57 @@ pub fn proof(token: &str, challenge: &str) -> String {
 
 pub fn new_challenge() -> String {
     random_token()
+}
+
+/// The private key of this machine, made at the first start.
+///
+/// A file that cannot be read is an error and never replaced: with another key, every device
+/// that pinned this one would take the machine for an impostor.
+pub(crate) fn machine_secret(home: &Path) -> anyhow::Result<MachineSecret> {
+    let path = home.join("machine.key");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => Zeroizing::new(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let secret = MachineSecret::generate()?;
+            write_private(&path, secret.expose())
+                .with_context(|| format!("cannot write {}", path.display()))?;
+            return Ok(secret);
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot read {}", path.display()));
+        }
+    };
+    let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "{} is damaged. Put it back from a backup, or delete it and pair every phone again",
+            path.display()
+        )
+    })?;
+    private::restrict_if_exists(&path)
+        .with_context(|| format!("cannot restrict {}", path.display()))?;
+    Ok(MachineSecret::from_bytes(bytes))
+}
+
+/// What proves to a Connect server that it hears this machine.
+pub(crate) fn connect_token(home: &Path) -> PathBuf {
+    home.join("connect.token")
+}
+
+/// Replaces the whole file or nothing. It is private from its first byte.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".new");
+    let partial = PathBuf::from(partial);
+    // Recreated rather than reused, so its permissions are ours from the first byte.
+    match fs::remove_file(&partial) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = private::create_new(&partial)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    files::replace(&partial, path)
 }
 
 /// Held by the one server using a data folder. The system releases it if the process dies.
@@ -212,6 +258,24 @@ mod tests {
             ("[::1]:4577", "http://[::1]:4577"),
         ] {
             assert_eq!(local_url(bind.parse().unwrap()), url);
+        }
+    }
+
+    #[test]
+    fn the_key_of_the_machine_is_made_once_and_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("machine.key");
+        // Left by a first start that was cut short.
+        fs::write(dir.path().join("machine.key.new"), "half").unwrap();
+        let secret = machine_secret(dir.path()).unwrap();
+        assert_private(&path);
+        let again = machine_secret(dir.path()).unwrap();
+        assert_eq!(again.public(), secret.public());
+        for damaged in [0, 31, 33] {
+            fs::write(&path, vec![1; damaged]).unwrap();
+            let error = machine_secret(dir.path()).unwrap_err().to_string();
+            assert!(error.contains("damaged"), "{error}");
+            assert_eq!(fs::read(&path).unwrap().len(), damaged);
         }
     }
 

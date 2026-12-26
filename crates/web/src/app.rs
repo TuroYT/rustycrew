@@ -14,6 +14,7 @@ use crate::state::shell::Shell;
 use crate::state::sidebar::page_title;
 use crate::state::terminals::Terminals;
 use crate::ui::Ui;
+use futures_channel::mpsc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{Rpc, TerminalOpen, ThreadPatch, ThreadUpdate, ThreadVisit};
@@ -54,6 +55,23 @@ pub fn use_app() -> App {
 }
 
 impl App {
+    /// Where the machine is, such as `http://desk:4577`. Tracked.
+    pub fn address(&self) -> String {
+        match crate::phone::get() {
+            Some(phone) => phone.address.get(),
+            None => location().origin().unwrap_or_default() + &crate::router::base(),
+        }
+    }
+
+    /// A link to a screen that also works outside this page.
+    pub fn link_to(&self, route: Route) -> String {
+        let origin = match crate::phone::get() {
+            Some(phone) => phone.address.get_untracked(),
+            None => location().origin().unwrap_or_default(),
+        };
+        origin + &self.router.href(route)
+    }
+
     /// Sends a call and shows its error, if any, as a toast.
     pub fn run<R: Rpc>(&self, call: R) {
         self.run_then(call, |_| {});
@@ -143,13 +161,12 @@ impl App {
     }
 }
 
-/// Builds the app and starts the connection, or the demo.
-fn boot() -> App {
-    let (net, woken) = Net::new();
+/// What components need, not connected to any machine.
+fn assemble(net: Net) -> App {
     let shell = Shell::default();
     let router = Router::start();
     let prefs = Prefs::start();
-    let app = App {
+    App {
         net,
         shell,
         open: OpenThreads::new(net, shell),
@@ -163,11 +180,31 @@ fn boot() -> App {
         ui: Ui::new(),
         clock: Clock::start(),
         sidebar: SidebarState::new(shell, prefs),
-    };
-    router.intercept_links();
+    }
+}
+
+/// The way to the machine that serves this page, or to the one that the app or a Connect server
+/// shows with it.
+fn way() -> (Net, mpsc::UnboundedReceiver<()>) {
+    if let Some(remote) = crate::remote::get() {
+        let way = Net::new(remote.link());
+        remote.follow(way.0);
+        return way;
+    }
+    match crate::phone::start() {
+        Some(link) => Net::new(link),
+        None => Net::new(net::Direct),
+    }
+}
+
+/// Builds the app and starts the connection, or the demo.
+fn boot() -> App {
+    let (net, woken) = way();
+    let app = assemble(net);
+    app.router.intercept_links();
     app.commands.listen(move || app.key_context());
-    #[cfg(any(debug_assertions, feature = "demo"))]
-    if crate::router::ONE_PAGE || router.is_demo() {
+    #[cfg(debug_assertions)]
+    if app.router.is_demo() && crate::remote::get().is_none() {
         crate::demo::start(app);
         return app;
     }
@@ -178,6 +215,29 @@ fn boot() -> App {
 /// The whole page.
 #[component]
 pub fn Root() -> impl IntoView {
+    if !crate::connect::serves_this_page() {
+        view! { <Machine/> }.into_any()
+    } else if let Some(id) = crate::remote::asked_for() {
+        view! { <crate::remote::Open id/> }.into_any()
+    } else {
+        view! { <Hosted/> }.into_any()
+    }
+}
+
+/// The pages of a Connect server, which stands between this browser and its machines.
+#[component]
+pub fn Hosted() -> impl IntoView {
+    let (net, _) = Net::new(net::Direct);
+    provide_context(assemble(net));
+    view! {
+        <crate::connect::Root/>
+        <crate::ui::Hosts/>
+    }
+}
+
+/// The app, for one machine.
+#[component]
+pub fn Machine() -> impl IntoView {
     let app = boot();
     provide_context(app);
     let gate = Memo::new(move |_| {
@@ -208,7 +268,7 @@ enum Gate {
 fn gate(connection: &Connection, greeted: bool) -> Gate {
     match connection {
         Connection::Unpaired => Gate::Pairing,
-        Connection::Incompatible { .. } => Gate::Waiting,
+        Connection::Incompatible(_) | Connection::Barred => Gate::Waiting,
         _ if greeted => Gate::Open,
         _ => Gate::Waiting,
     }
@@ -226,6 +286,8 @@ fn Main() -> impl IntoView {
     follow_title(app);
     mark_read(app);
     crate::notify::follow(app);
+    crate::phone::share::follow(app);
+    crate::phone::settings::follow(app);
     let welcome = RwSignal::new(crate::welcome::starts(app));
     let done = Callback::new(move |()| welcome.set(false));
     view! {
@@ -348,7 +410,8 @@ mod tests {
         assert_eq!(gate(&waiting, true), Gate::Open);
         assert_eq!(gate(&Connection::Offline, true), Gate::Open);
         assert_eq!(gate(&Connection::Unpaired, true), Gate::Pairing);
-        let incompatible = Connection::Incompatible { server: 2 };
+        let incompatible = Connection::Incompatible(Side::Client);
         assert_eq!(gate(&incompatible, true), Gate::Waiting);
+        assert_eq!(gate(&Connection::Barred, true), Gate::Waiting);
     }
 }

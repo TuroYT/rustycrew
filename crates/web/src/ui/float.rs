@@ -135,6 +135,14 @@ pub fn place(
     }
 }
 
+impl Edge {
+    fn distance(self) -> f64 {
+        match self {
+            Self::Top(at) | Self::Bottom(at) => at,
+        }
+    }
+}
+
 impl Placement {
     pub fn apply(&self, element: &web_sys::HtmlElement) {
         let style = element.style();
@@ -185,7 +193,11 @@ pub fn float(
         // A stylesheet may ask for less.
         let _ = (*element).style().set_property(
             "max-height",
-            &format!("min({}px, var(--most, 100vh))", placed.max_height),
+            &format!(
+                "min({}px, var(--most, 100vh), 100dvh - {}px)",
+                placed.max_height,
+                placed.edge.distance() + EDGE,
+            ),
         );
     });
     // A layer that grows wider stays in the window. It never changes sides: a list that a
@@ -216,7 +228,22 @@ pub fn float(
             on_dismiss.run(());
         }
     });
-    let resize = window_event_listener(leptos::ev::resize, move |_| on_dismiss.run(()));
+    let width = inner_size("innerWidth");
+    let resize = window_event_listener(leptos::ev::resize, move |_| {
+        // The keyboard of a phone comes up for the field of the layer itself, which its
+        // styles keep inside the window.
+        let types = || {
+            let field = document().active_element();
+            let is_field = field
+                .as_ref()
+                .is_some_and(|field| matches!(&*field.tag_name(), "INPUT" | "TEXTAREA"));
+            let layer = layer.get_untracked();
+            is_field && layer.is_some_and(|layer| layer.contains(field.as_deref()))
+        };
+        if inner_size("innerWidth") != width || !types() {
+            on_dismiss.run(());
+        }
+    });
     on_cleanup(move || {
         press.remove();
         resize.remove();

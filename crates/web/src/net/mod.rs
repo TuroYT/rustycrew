@@ -1,11 +1,19 @@
-//! The connection to the server: one WebSocket, typed calls, reconnection.
+//! The connection to the server: typed calls and reconnection, over a [`Link`].
 //!
 //! ```ignore
 //! let project = app.net.call(ProjectAdd { path }).await?;
 //! ```
 
 mod backoff;
+pub mod content;
+mod direct;
 pub mod http;
+pub mod link;
+mod pictures;
+pub mod request;
+mod shelf;
+
+pub use direct::Direct;
 
 use crate::app::App;
 use crate::clock::{document_visible, now};
@@ -13,13 +21,17 @@ use crate::router::Route;
 use crate::state::put;
 use futures_channel::{mpsc, oneshot};
 use futures_util::future::{Either, select};
-use futures_util::{FutureExt, Stream, StreamExt};
-use gloo_net::websocket::{Message, futures::WebSocket};
+use futures_util::stream::LocalBoxStream;
+use futures_util::{FutureExt, StreamExt};
 use gloo_timers::future::TimeoutFuture;
-use http::SessionError;
+use http::unreadable;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use link::{Channel, Link, Outbox, Refusal};
+use pictures::Pictures;
+use rustycrew_peer::MAX_CLIENT_MESSAGE;
 use rustycrew_proto::rpc::{Ping, Rpc};
+use rustycrew_proto::version::Offer;
 use rustycrew_proto::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -48,10 +60,10 @@ pub enum Connection {
     Offline,
     /// This device has no session: show the pairing screen.
     Unpaired,
-    /// The page and the server speak different versions.
-    Incompatible {
-        server: u32,
-    },
+    /// The page and the server cannot talk until this one is updated.
+    Incompatible(Side),
+    /// The machine takes no browsers through Connect now.
+    Barred,
 }
 
 type Reply = Result<serde_json::Value, RpcError>;
@@ -61,15 +73,19 @@ type Waiter = Box<dyn FnOnce(Reply)>;
 enum Transport {
     #[default]
     None,
-    Socket(web_sys::WebSocket),
-    #[cfg(any(debug_assertions, feature = "demo"))]
+    Open(Rc<dyn Outbox>),
+    #[cfg(debug_assertions)]
     Demo(Rc<dyn Fn(rpc::Call, Waiter)>),
 }
 
 struct Inner {
+    link: Rc<dyn Link>,
+    pictures: RefCell<Pictures>,
     transport: RefCell<Transport>,
     pending: RefCell<HashMap<u64, Waiter>>,
     last_id: Cell<u64>,
+    /// Who waits for the connection.
+    arrivals: RefCell<Vec<oneshot::Sender<()>>>,
     wake: mpsc::UnboundedSender<()>,
 }
 
@@ -77,6 +93,8 @@ struct Inner {
 #[derive(Clone, Copy)]
 pub struct Net {
     pub status: RwSignal<Connection>,
+    /// Why the machine was not reached, when the link knows it.
+    pub problem: RwSignal<Option<String>>,
     access: StoredValue<Access>,
     inner: StoredValue<Rc<Inner>, LocalStorage>,
 }
@@ -95,10 +113,27 @@ fn dropped() -> RpcError {
     )
 }
 
-fn unreadable() -> RpcError {
+/// Whether a message of so many bytes can leave.
+fn check_size(bytes: usize) -> Result<(), RpcError> {
+    if bytes <= MAX_CLIENT_MESSAGE {
+        return Ok(());
+    }
+    let size = |bytes: usize| bytes.div_ceil(1024 * 1024);
+    Err(RpcError::new(
+        ErrorCode::Invalid,
+        format!(
+            "This is too large to be sent at once ({} MiB, and at most {} MiB pass). Nothing was changed.",
+            size(bytes),
+            size(MAX_CLIENT_MESSAGE)
+        ),
+    ))
+}
+
+/// The call repeats something this page read but did not understand.
+fn too_old() -> RpcError {
     RpcError::new(
-        ErrorCode::Internal,
-        "The server sent an answer this page does not understand. Reload the page.",
+        ErrorCode::Invalid,
+        "This page is older than the server and does not know a value this needs. Reload the page to update it, then try again.",
     )
 }
 
@@ -108,15 +143,19 @@ fn decode<R: Rpc>(reply: Reply) -> Result<R::Output, RpcError> {
 }
 
 impl Net {
-    pub fn new() -> (Self, mpsc::UnboundedReceiver<()>) {
+    pub fn new(link: impl Link + 'static) -> (Self, mpsc::UnboundedReceiver<()>) {
         let (wake, woken) = mpsc::unbounded();
         let net = Self {
             status: RwSignal::new(Connection::Connecting),
+            problem: RwSignal::new(None),
             access: StoredValue::new(Access::Full),
             inner: StoredValue::new_local(Rc::new(Inner {
+                link: Rc::new(link),
+                pictures: RefCell::new(pictures::none()),
                 transport: RefCell::default(),
                 pending: RefCell::default(),
                 last_id: Cell::new(0),
+                arrivals: RefCell::default(),
                 wake,
             })),
         };
@@ -127,11 +166,26 @@ impl Net {
         self.inner.get_value()
     }
 
+    /// The way to the machine, for files.
+    pub fn link(&self) -> Rc<dyn Link> {
+        self.inner().link.clone()
+    }
+
     /// Whether calls can be sent now. Not tracked; read [`Net::status`] in views.
     pub fn is_live(&self) -> bool {
         self.status
             .try_with_untracked(|status| *status == Connection::Live)
             .unwrap_or(false)
+    }
+
+    /// Waits until calls can be sent.
+    pub async fn once_live(&self) {
+        if self.is_live() {
+            return;
+        }
+        let (arrival, arrived) = oneshot::channel();
+        self.inner().arrivals.borrow_mut().push(arrival);
+        let _ = arrived.await;
     }
 
     fn is_unpaired(&self) -> bool {
@@ -163,7 +217,8 @@ impl Net {
         then: impl FnOnce(Result<R::Output, RpcError>) + 'static,
     ) {
         if R::FULL_ACCESS && self.access.get_value() == Access::ReadOnly {
-            let message = "This device is read-only. Pair it again with full access to do that.";
+            let more = crate::remote::more_access();
+            let message = format!("This device is read-only. {more}");
             return then(Err(RpcError::new(ErrorCode::Forbidden, message)));
         }
         self.send(
@@ -174,18 +229,22 @@ impl Net {
 
     fn send(&self, call: rpc::Call, waiter: Waiter) {
         let inner = self.inner();
-        let socket = match &*inner.transport.borrow() {
-            Transport::Socket(socket) => socket.clone(),
+        let outbox = match &*inner.transport.borrow() {
+            Transport::Open(outbox) => outbox.clone(),
             Transport::None => return waiter(Err(not_connected())),
             #[cfg(any(debug_assertions, feature = "demo"))]
             Transport::Demo(answer) => return answer(call, waiter),
         };
         let id = inner.last_id.get() + 1;
+        let Ok(text) = serde_json::to_string(&ClientFrame { id, call }) else {
+            return waiter(Err(too_old()));
+        };
+        // The server would end the connection, and every call that waits with it.
+        if let Err(error) = check_size(text.len()) {
+            return waiter(Err(error));
+        }
         inner.last_id.set(id);
-        let sent = serde_json::to_string(&ClientFrame { id, call })
-            .ok()
-            .is_some_and(|text| socket.send_with_str(&text).is_ok());
-        if sent {
+        if outbox.send(&text) {
             inner.pending.borrow_mut().insert(id, waiter);
         } else {
             waiter(Err(not_connected()));
@@ -203,11 +262,11 @@ impl Net {
         }
     }
 
-    /// Forgets the socket and fails every call still waiting.
+    /// Closes the connection and fails every call still waiting.
     fn hang_up(&self, next: Connection) {
         let inner = self.inner();
-        if let Transport::Socket(socket) = inner.transport.take() {
-            let _ = socket.close();
+        if let Transport::Open(outbox) = inner.transport.take() {
+            outbox.close();
         }
         put(&self.status, next);
         let pending = std::mem::take(&mut *inner.pending.borrow_mut());
@@ -223,14 +282,14 @@ impl Net {
 
     /// Pairs this browser, then connects.
     pub async fn pair(&self, code: &str) -> Result<(), RpcError> {
-        http::pair(code).await?;
+        self.link().pair(code).await?;
         self.wake();
         Ok(())
     }
 
     /// Forgets this browser's session. The pairing screen follows.
     pub async fn log_out(&self) -> Result<(), RpcError> {
-        http::logout().await?;
+        self.link().log_out().await?;
         self.hang_up(Connection::Unpaired);
         Ok(())
     }
@@ -256,10 +315,16 @@ pub fn start(app: App, woken: mpsc::UnboundedReceiver<()>) {
 /// Why a connection ended.
 enum End {
     Unpaired,
-    Incompatible(u32),
+    Incompatible(Side),
+    Barred,
     /// Could not connect, or lost it after `lived` milliseconds.
     Lost {
         lived: i64,
+    },
+    /// The link says why and when it tries again.
+    Later {
+        wait_ms: u32,
+        problem: String,
     },
 }
 
@@ -268,8 +333,12 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
     let mut attempt = 0;
     loop {
         match connect(app, &mut woken).await {
-            End::Incompatible(server) => {
-                net.hang_up(Connection::Incompatible { server });
+            End::Incompatible(old) => {
+                net.hang_up(Connection::Incompatible(old));
+                woken.next().await;
+            }
+            End::Barred => {
+                net.hang_up(Connection::Barred);
                 woken.next().await;
             }
             End::Unpaired => {
@@ -278,18 +347,21 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
                 woken.next().await;
                 attempt = 0;
             }
+            // A connection that opened and broke, which the link is already repairing.
+            End::Lost { .. } if net.link().returns_by_itself() => {
+                put(&net.problem, None);
+                net.hang_up(Connection::Retrying);
+            }
+            End::Later { wait_ms, problem } => {
+                put(&net.problem, Some(problem));
+                pause(net, &mut woken, wait_ms).await;
+            }
             End::Lost { lived } => {
+                // An earlier reason is not the one of now.
+                put(&net.problem, None);
                 attempt = if lived >= HEALTHY_MS { 0 } else { attempt + 1 };
                 let wait = backoff::delay_ms(attempt, js_sys::Math::random());
-                net.hang_up(if window().navigator().on_line() {
-                    Connection::Waiting {
-                        retry_at: now() + wait as Millis,
-                    }
-                } else {
-                    Connection::Offline
-                });
-                select(TimeoutFuture::new(wait as u32), woken.next()).await;
-                net.status.set(Connection::Retrying);
+                pause(net, &mut woken, wait as u32).await;
             }
         }
         // One wake-up is enough for however many arrived.
@@ -297,29 +369,39 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
     }
 }
 
+/// Waits for the next attempt, or for someone who wants it now.
+async fn pause(net: Net, woken: &mut mpsc::UnboundedReceiver<()>, wait_ms: u32) {
+    net.hang_up(if window().navigator().on_line() {
+        Connection::Waiting {
+            retry_at: now() + Millis::from(wait_ms),
+        }
+    } else {
+        Connection::Offline
+    });
+    select(TimeoutFuture::new(wait_ms), woken.next()).await;
+    net.status.set(Connection::Retrying);
+}
+
 async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
     let net = app.net;
-    match http::session().await {
-        Err(SessionError::Unpaired) => return End::Unpaired,
-        Err(SessionError::Unreachable) => return End::Lost { lived: 0 },
-        Ok(session) if session.protocol != PROTOCOL_VERSION => {
-            return End::Incompatible(session.protocol);
-        }
-        Ok(_) => {}
-    }
-    let Some((socket, mut frames)) = open_socket() else {
-        return End::Lost { lived: 0 };
+    let Channel { outbox, mut frames } = match net.link().connect().await {
+        Ok(channel) => channel,
+        Err(Refusal::Unpaired) => return End::Unpaired,
+        Err(Refusal::Incompatible(old)) => return End::Incompatible(old),
+        Err(Refusal::Barred) => return End::Barred,
+        Err(Refusal::Unreachable) => return End::Lost { lived: 0 },
+        Err(Refusal::Later { wait_ms, problem }) => return End::Later { wait_ms, problem },
     };
     let hello = select(frames.next(), TimeoutFuture::new(HELLO_MS)).await;
     let Either::Left((Some(ServerFrame::Hello(hello)), _)) = hello else {
-        let _ = socket.close();
+        outbox.close();
         return End::Lost { lived: 0 };
     };
-    if hello.protocol != PROTOCOL_VERSION {
-        let _ = socket.close();
-        return End::Incompatible(hello.protocol);
+    if let Err(old) = Offer::CLIENT.accepts(hello.offer()) {
+        outbox.close();
+        return End::Incompatible(old);
     }
-    net.inner().transport.replace(Transport::Socket(socket));
+    net.inner().transport.replace(Transport::Open(outbox));
     greet(app, *hello);
     pump(app, &mut frames, woken).await
 }
@@ -331,48 +413,29 @@ pub fn greet(app: App, hello: Hello) {
         .shell
         .server
         .with_untracked(|server| server.as_ref().map(|s| s.version.clone()));
-    if previous.is_some_and(|version| version != hello.server_version) {
+    // The page of the app comes with the app, and the one of Connect with Connect: loading it
+    // again changes nothing.
+    let from_machine = crate::phone::get().is_none() && crate::remote::get().is_none();
+    let is_outdated = previous.is_some_and(|version| version != hello.server_version);
+    if is_outdated && from_machine {
         app.ui.toasts.updated(&hello.server_version);
     }
     app.net.access.set_value(hello.access);
     app.shell.hello(hello);
     app.git.clear();
     app.net.status.set(Connection::Live);
+    put(&app.net.problem, None);
+    for arrival in app.net.inner().arrivals.take() {
+        let _ = arrival.send(());
+    }
     app.open.resume();
     app.terminals.resume();
-}
-
-fn open_socket() -> Option<(web_sys::WebSocket, impl Stream<Item = ServerFrame> + Unpin)> {
-    let location = location();
-    let scheme = match location.protocol().ok()?.as_str() {
-        "https:" => "wss",
-        _ => "ws",
-    };
-    let url = format!("{scheme}://{}/ws", location.host().ok()?);
-    let socket = web_sys::WebSocket::new(&url).ok()?;
-    let stream = WebSocket::try_from(socket.clone()).ok()?;
-    // Ends at the first error or close. A frame we cannot read is treated as an end
-    // too: carrying on would leave the screen silently out of date.
-    let frames = stream
-        .map(|message| match message {
-            Ok(Message::Text(text)) => match serde_json::from_str(&text) {
-                Ok(frame) => Some(frame),
-                Err(error) => {
-                    leptos::logging::error!("unreadable frame: {error}");
-                    None
-                }
-            },
-            _ => None,
-        })
-        .take_while(|frame| std::future::ready(frame.is_some()))
-        .filter_map(std::future::ready);
-    Some((socket, frames))
 }
 
 /// Reads frames until the connection ends, probing it when it is silent.
 async fn pump(
     app: App,
-    frames: &mut (impl Stream<Item = ServerFrame> + Unpin),
+    frames: &mut LocalBoxStream<'static, ServerFrame>,
     woken: &mut mpsc::UnboundedReceiver<()>,
 ) -> End {
     let started = now();
@@ -426,7 +489,7 @@ pub fn receive(app: App, frame: ServerFrame) {
         ServerFrame::Terminal { terminal_id, event } => app.terminals.event(&terminal_id, event),
         // We missed frames, but no reply. Another `Hello` follows, which starts afresh.
         ServerFrame::GitProgress { progress } => app.git.follow(progress),
-        ServerFrame::Lagged => {}
+        ServerFrame::Lagged | ServerFrame::Unknown => {}
         ServerFrame::Hello(hello) => greet(app, *hello),
     }
 }
@@ -449,7 +512,15 @@ mod tests {
     }
 
     fn with_net(test: impl FnOnce(Net)) {
-        Owner::new().with(|| test(Net::new().0));
+        Owner::new().with(|| test(Net::new(Direct).0));
+    }
+
+    #[test]
+    fn only_a_message_over_the_limit_stays_here() {
+        assert_eq!(check_size(0), Ok(()));
+        assert_eq!(check_size(MAX_CLIENT_MESSAGE), Ok(()));
+        let error = check_size(MAX_CLIENT_MESSAGE + 1).unwrap_err();
+        assert!(error.message.contains("(9 MiB, and at most 8 MiB pass)"));
     }
 
     #[test]

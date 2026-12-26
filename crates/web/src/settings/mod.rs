@@ -1,6 +1,6 @@
 //! The settings window. Styles: `styles/settings.css`.
 //!
-//! Server settings are read from `Shell::settings` and saved whole with `SettingsSave`.
+//! Server settings are read from `Shell::settings`, and `SettingsSave` sends what changed.
 //! Preferences of this device live in `App::prefs`. To add a page: a variant of
 //! [`Section`], its place in [`GROUPS`], and its component in [`page`]. A row that the
 //! search should find is declared in [`index`].
@@ -11,6 +11,7 @@ pub mod appearance;
 pub mod archive;
 pub mod chat;
 pub mod config;
+pub mod connect;
 pub mod controls;
 pub mod device;
 pub mod devices;
@@ -129,7 +130,15 @@ fn page(section: Section) -> AnyView {
         Section::Projects => view! { <projects::Projects/> }.into_any(),
         Section::SourceControl => view! { <git::SourceControl/> }.into_any(),
         Section::Worktrees => view! { <git::Worktrees/> }.into_any(),
-        Section::Access => view! { <devices::Devices/> }.into_any(),
+        Section::Access => {
+            // The page of the devices says what a read-only one cannot do.
+            let full = untrack(|| use_app().shell.full_access());
+            view! {
+                <devices::Devices/>
+                {full.then(|| view! { <connect::Connect/> })}
+            }
+            .into_any()
+        }
         Section::About => view! { <about::About/> }.into_any(),
         Section::Archive => view! { <archive::Archive/> }.into_any(),
     }
@@ -202,7 +211,8 @@ pub fn Settings() -> impl IntoView {
                         <div class="page settings-body">
                             <Show when=read_only>
                                 <p class="settings-lock">
-                                    "This device is read-only, so these settings can be read but not changed. Pair it again with full access to edit them."
+                                    "This device is read-only, so these settings can be read but not changed. "
+                                    {crate::remote::more_access()}
                                 </p>
                             </Show>
                             {move || page(section.get())}
@@ -248,7 +258,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
     let app = use_app();
     let query = RwSignal::new(String::new());
     let search = NodeRef::<html::Input>::new();
-    let results = Memo::new(move |_| index::search(&query.get()));
+    let results = Memo::new(move |_| index::search(&query.get(), crate::phone::get().is_some()));
     let searching = move || !query.with(|text| text.trim().is_empty());
     let link = move |other: Section| {
         view! {

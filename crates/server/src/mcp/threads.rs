@@ -12,6 +12,7 @@ use crate::{
     util::{first_chars, internal, new_id},
 };
 use rustycrew_proto::{rpc::Delivery, *};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -115,8 +116,8 @@ pub async fn list(ctx: &Ctx, args: &Args) -> ToolResult {
     let wanted_status = match status.as_deref() {
         None | Some("any") => None,
         Some(status) => Some(
-            serde_json::from_value::<ThreadStatus>(Value::String(status.to_owned()))
-                .map_err(|_| ToolError::new(format!("“{status}” is not a status. Use idle, starting, running, needs_approval, needs_answer or failed.")))?,
+            named::<ThreadStatus>(status)
+                .ok_or_else(|| ToolError::new(format!("“{status}” is not a status. Use idle, starting, running, needs_approval, needs_answer or failed.")))?,
         ),
     };
     let threads = app.store.threads(archived).await.map_err(internal)?;
@@ -289,6 +290,7 @@ fn full_text(body: &ItemBody) -> (&'static str, String) {
         ItemBody::Answered { questions, answers } => ("answers", answers_text(questions, answers)),
         ItemBody::Compacted { state, reason, .. } => ("compacted", compacted_text(*state, reason)),
         ItemBody::Setup { steps, output } => ("setup", setup_text(steps, output)),
+        ItemBody::Unknown => ("unknown", String::new()),
     }
 }
 
@@ -310,6 +312,7 @@ fn compacted_text(state: CompactState, reason: &Option<String>) -> String {
         CompactState::Running => "Earlier messages are being summarized.".into(),
         CompactState::Done => "Earlier messages were summarized.".into(),
         CompactState::Stopped => "Summarizing earlier messages was stopped.".into(),
+        CompactState::Unknown => "Earlier messages, summarized or not.".into(),
         CompactState::Failed => match reason {
             Some(reason) => format!("Earlier messages could not be summarized: {reason}"),
             None => "Earlier messages could not be summarized.".into(),
@@ -324,6 +327,7 @@ fn setup_text(steps: &[SetupStep], output: &str) -> String {
         SetupState::Done => "done",
         SetupState::Failed => "failed",
         SetupState::Skipped => "skipped",
+        SetupState::Unknown => "unknown",
     };
     let mut text = String::new();
     for step in steps {
@@ -451,8 +455,15 @@ pub fn child_config(own: &RunConfig, args: &Args) -> Result<RunConfig, ToolError
     })
 }
 
+/// The variant with this name, unless this version does not know it.
+fn named<T: Serialize + DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_value(Value::String(name.to_owned()))
+        .ok()
+        .filter(version::is_known)
+}
+
 pub fn parse_mode(text: &str) -> Result<PermissionMode, ToolError> {
-    serde_json::from_value(Value::String(text.to_owned())).map_err(|_| {
+    named(text).ok_or_else(|| {
         ToolError::new(format!(
             "“{text}” is not a mode. Use supervised, accept_edits, auto or full_access."
         ))

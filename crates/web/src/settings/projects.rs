@@ -17,7 +17,7 @@ const SAME: &str = "";
 /// `"worktree"`, `"local"`, or empty for "like the general setting".
 fn workspace_value(kind: Option<WorkspaceKind>) -> &'static str {
     match kind {
-        None => SAME,
+        None | Some(WorkspaceKind::Unknown) => SAME,
         Some(WorkspaceKind::Local) => "local",
         Some(WorkspaceKind::Worktree) => "worktree",
     }

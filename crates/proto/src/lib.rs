@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod auth;
+pub mod connect;
 pub mod files;
 pub mod git;
 pub mod ids;
@@ -18,12 +19,15 @@ pub mod request;
 pub mod rpc;
 pub mod schedule;
 pub mod settings;
+pub mod settings_patch;
 pub mod thread;
 pub mod usage;
+pub mod version;
 pub mod wire;
 
 pub use agent::*;
 pub use auth::*;
+pub use connect::*;
 pub use files::*;
 pub use git::*;
 pub use ids::*;
@@ -33,14 +37,14 @@ pub use pr::*;
 pub use request::*;
 pub use schedule::*;
 pub use settings::*;
+pub use settings_patch::SettingsPatch;
 pub use thread::*;
 pub use usage::*;
+pub use version::{OLDEST_CLIENT, OLDEST_SERVER, PROTOCOL_VERSION, Side};
 pub use wire::*;
 
 /// Product name shown in every user-facing place.
 pub const PRODUCT: &str = "RustyCrew";
-/// Bumped when a client and a server can no longer talk to each other.
-pub const PROTOCOL_VERSION: u32 = 2;
 /// Longest message a user can send, in characters.
 pub const MAX_MESSAGE_CHARS: usize = 120_000;
 /// Largest single upload, in bytes.

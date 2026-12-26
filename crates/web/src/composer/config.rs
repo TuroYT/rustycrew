@@ -13,6 +13,7 @@ pub fn status_note(status: &AgentStatus) -> &'static str {
         AgentStatus::SignedOut { .. } => "Signed out",
         AgentStatus::Error { .. } => "Does not start",
         AgentStatus::Disabled => "Turned off",
+        AgentStatus::Unknown => "Unknown state",
     }
 }
 

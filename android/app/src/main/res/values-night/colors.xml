@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#000000</color>
+    <color name="card">#111111</color>
+    <color name="foreground">#F5F5F5</color>
+    <color name="muted_foreground">#A1A1A1</color>
+    <color name="input">#1CFFFFFF</color>
+    <color name="pressed">#14F5F5F5</color>
+    <color name="primary">#346BF1</color>
+    <color name="link">#7C9DF6</color>
+    <bool name="light">false</bool>
+</resources>

@@ -6,7 +6,8 @@ use leptos::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
-    pub url: String,
+    /// `None` while it loads, see [`crate::net::Net::picture`].
+    pub url: Signal<Option<String>>,
     pub name: String,
 }
 
@@ -25,7 +26,7 @@ pub fn Pictures(pictures: Vec<Picture>) -> impl IntoView {
             let label = format!("Preview {}", picture.name);
             view! {
                 <button type="button" aria-label=label on:click=move |_| open.set(Some(at))>
-                    <img src=picture.url.clone() alt=picture.name.clone() loading="lazy"/>
+                    <img src=picture.url alt=picture.name.clone() loading="lazy"/>
                 </button>
             }
         })

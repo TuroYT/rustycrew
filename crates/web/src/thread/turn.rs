@@ -139,7 +139,7 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
             .and_then(|status| match status {
                 TurnStatus::Interrupted => Some(("Stopped", BadgeKind::Secondary)),
                 TurnStatus::Failed => Some(("Failed", BadgeKind::Error)),
-                TurnStatus::Completed | TurnStatus::Running => None,
+                TurnStatus::Completed | TurnStatus::Running | TurnStatus::Unknown => None,
             })
             .map(|(word, kind)| view! { <Badge kind small=true>{word}</Badge> })
     };

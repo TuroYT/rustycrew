@@ -96,9 +96,13 @@ pub fn Lineage(id: StoredValue<ThreadId>) -> impl IntoView {
                 // Where a thread comes from never changes: only the related ones are followed.
                 let tie = thread.with_untracked(|thread| {
                     let origin = thread.origin.as_ref()?;
-                    (origin.thread_id.as_ref() == Some(&own)).then_some(match origin.kind {
+                    if origin.thread_id.as_ref() != Some(&own) {
+                        return None;
+                    }
+                    Some(match origin.kind {
                         OriginKind::Fork => Tie::Fork,
                         OriginKind::Delegate | OriginKind::Schedule => Tie::Child,
+                        OriginKind::Unknown => return None,
                     })
                 });
                 if let Some(tie) = tie {

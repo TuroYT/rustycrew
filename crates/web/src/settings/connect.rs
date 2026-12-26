@@ -1,0 +1,537 @@
+//! Settings: the Connect server by which this machine is reached from anywhere.
+
+use super::controls::{Block, Row};
+use super::devices::{countdown, qr_path};
+use super::index;
+use crate::app::use_app;
+use crate::clock;
+use crate::ui::{
+    Badge, BadgeKind, Button, Choice, Icon, Kind, Question, Segmented, Size, Spinner, copy,
+};
+use gloo_timers::future::sleep;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use rustycrew_proto::rpc::{
+    ConnectAnswer, ConnectBrowsers, ConnectStart, ConnectStatusGet, ConnectUnlink,
+};
+use rustycrew_proto::{
+    Access, BrowserRule, ConnectLink, ConnectRequest, ConnectState, ConnectStatus, ConnectStep,
+    Millis, RpcError,
+};
+use std::time::Duration;
+
+/// Margin around the code that scanners need, in modules.
+const QUIET_ZONE: usize = 4;
+/// While something is about to happen, and otherwise.
+const OFTEN: Duration = Duration::from_secs(1);
+const SELDOM: Duration = Duration::from_secs(5);
+
+/// What the block shows.
+#[derive(Clone, Debug, PartialEq)]
+enum Stage {
+    Loading,
+    Failed(String),
+    Unlinked,
+    Linked(ConnectLink),
+    Request(ConnectRequest),
+}
+
+fn stage(status: Option<Result<ConnectStatus, String>>) -> Stage {
+    match status {
+        None => Stage::Loading,
+        Some(Err(message)) => Stage::Failed(message),
+        Some(Ok(status)) => match (status.request, status.link) {
+            (Some(request), _) => Stage::Request(request),
+            (None, Some(link)) => Stage::Linked(link),
+            (None, None) => Stage::Unlinked,
+        },
+    }
+}
+
+fn pause(stage: &Stage) -> Duration {
+    match stage {
+        Stage::Request(request) if !matches!(request.step, ConnectStep::Ended { .. }) => OFTEN,
+        Stage::Linked(link) if link.state == ConnectState::Connecting => OFTEN,
+        _ => SELDOM,
+    }
+}
+
+/// What the parts of the block act on.
+#[derive(Clone, Copy)]
+struct Control {
+    app: crate::app::App,
+    status: RwSignal<Option<Result<ConnectStatus, String>>>,
+    /// Counts what was asked for here. An answer to an older question is out of date.
+    turn: StoredValue<u32>,
+    busy: RwSignal<bool>,
+    problem: RwSignal<Option<String>>,
+}
+
+impl Control {
+    fn new() -> Self {
+        Self {
+            app: use_app(),
+            status: RwSignal::new(None),
+            turn: StoredValue::new(0),
+            busy: RwSignal::new(false),
+            problem: RwSignal::new(None),
+        }
+    }
+
+    /// Reads the state for as long as the page is open.
+    fn follow(self) {
+        spawn_local(async move {
+            while let Some(turn) = self.turn.try_get_value() {
+                let answer = self.app.net.call(ConnectStatusGet {}).await;
+                if self.turn.try_get_value() == Some(turn) && !self.is_busy() {
+                    self.show(answer);
+                }
+                let Some(stage) = self.status.try_with_untracked(|now| stage(now.clone())) else {
+                    return;
+                };
+                sleep(pause(&stage)).await;
+            }
+        });
+    }
+
+    fn is_busy(self) -> bool {
+        self.busy.try_get_untracked().unwrap_or_default()
+    }
+
+    fn show(self, answer: Result<ConnectStatus, RpcError>) {
+        let _ = self
+            .status
+            .try_set(Some(answer.map_err(|error| error.message)));
+    }
+
+    /// Runs one action at a time.
+    fn run(self, action: impl Future<Output = Result<ConnectStatus, RpcError>> + 'static) {
+        if self.is_busy() {
+            return;
+        }
+        self.busy.set(true);
+        self.problem.set(None);
+        spawn_local(async move {
+            let result = action.await;
+            let _ = self.turn.try_update_value(|turn| *turn += 1);
+            match result {
+                Ok(status) => self.show(Ok(status)),
+                Err(error) => {
+                    let _ = self.problem.try_set(Some(error.message));
+                }
+            }
+            let _ = self.busy.try_set(false);
+        });
+    }
+
+    fn start(self, url: String) {
+        self.run(self.app.net.call(ConnectStart { url }));
+    }
+
+    fn answer(self, code: String, accept: bool) {
+        self.run(self.app.net.call(ConnectAnswer { code, accept }));
+    }
+
+    fn rule(self) -> Option<BrowserRule> {
+        self.status
+            .try_with_untracked(|status| Some(status.as_ref()?.as_ref().ok()?.browsers))
+            .flatten()
+    }
+
+    fn limit(self, rule: BrowserRule) {
+        let net = self.app.net;
+        self.run(async move {
+            let changed = net.call(ConnectBrowsers { rule }).await;
+            let Err(error) = changed else {
+                return changed;
+            };
+            // A page that comes through Connect is cut off by its own change, before the answer.
+            match net.call(ConnectStatusGet {}).await {
+                Ok(status) if status.browsers == rule => Ok(status),
+                _ => Err(error),
+            }
+        });
+    }
+
+    fn unlink(self) {
+        let app = self.app;
+        self.run(async move {
+            let gone = app.net.call(ConnectUnlink {}).await?;
+            if let Some(gone) = gone.filter(|gone| !gone.told) {
+                app.ui.toasts.info(format!(
+                    "Unlinked. {} could not be told: remove the machine from its list there.",
+                    gone.url
+                ));
+            }
+            app.net.call(ConnectStatusGet {}).await
+        });
+    }
+}
+
+/// Links this machine and shows how it stands. Data: `ConnectStatusGet`, `ConnectStart`,
+/// `ConnectAnswer`, `ConnectUnlink`.
+#[component]
+pub fn Connect() -> impl IntoView {
+    let control = Control::new();
+    control.follow();
+    let stage = Memo::new(move |_| stage(control.status.get()));
+    let rule = Memo::new(move |_| {
+        let known = |status: &Option<Result<ConnectStatus, String>>| {
+            Some(status.as_ref()?.as_ref().ok()?.browsers)
+        };
+        control.status.with(known)
+    });
+    // Kept here, so that an answer of the server does not empty the field.
+    let url = RwSignal::new(String::new());
+    view! {
+        <Block
+            title="Connect"
+            description="Reach this machine from anywhere, through a server that you host yourself. What you do stays encrypted between your devices and this machine."
+        >
+            {move || match stage.get() {
+                Stage::Loading => view! { <p class="srow-plain" role="status">"Loading"</p> }.into_any(),
+                Stage::Failed(message) => view! {
+                    <p class="srow-plain" role="alert"><span class="form-error">{message}</span></p>
+                }.into_any(),
+                Stage::Unlinked => view! { <Unlinked control url/> }.into_any(),
+                Stage::Linked(link) => view! { <Linked control link/> }.into_any(),
+                Stage::Request(request) => view! { <Request control request/> }.into_any(),
+            }}
+            {move || rule.get().map(|rule| view! { <Browsers control rule/> })}
+            {move || control.problem.get().map(|text| view! {
+                <p class="srow-plain" role="alert"><span class="form-error">{text}</span></p>
+            })}
+        </Block>
+    }
+}
+
+#[component]
+fn Unlinked(control: Control, url: RwSignal<String>) -> impl IntoView {
+    let submit = move |event: web_sys::SubmitEvent| {
+        event.prevent_default();
+        let typed = url.get_untracked();
+        if !typed.trim().is_empty() {
+            control.start(typed);
+        }
+    };
+    view! {
+        <Row words=&index::CONNECT>
+            <form class="connect-start" on:submit=submit>
+                <input
+                    type="text" inputmode="url" class="input input-sm" placeholder="connect.example.com"
+                    aria-label="Address of your Connect server" autocomplete="off"
+                    autocapitalize="none" spellcheck="false" bind:value=url
+                />
+                <Button
+                    size=Size::Sm busy=control.busy attr:r#type="submit"
+                    disabled=Signal::derive(move || url.with(|url| url.trim().is_empty()))
+                >
+                    "Link"
+                </Button>
+            </form>
+        </Row>
+    }
+}
+
+fn state_badge(state: ConnectState) -> (BadgeKind, &'static str) {
+    match state {
+        ConnectState::Online => (BadgeKind::Success, "Online"),
+        ConnectState::Connecting => (BadgeKind::Secondary, "Connecting"),
+        ConnectState::Offline => (BadgeKind::Warning, "Offline"),
+        ConnectState::Removed => (BadgeKind::Error, "Removed"),
+        ConnectState::Unknown => (BadgeKind::Outline, "Unknown"),
+    }
+}
+
+#[component]
+fn Linked(control: Control, link: ConnectLink) -> impl IntoView {
+    let ConnectLink {
+        url,
+        account,
+        state,
+        problem,
+    } = link;
+    let (kind, label) = state_badge(state);
+    let again = (state == ConnectState::Removed).then(|| url.clone());
+    let shown = url.clone();
+    let note = move || {
+        view! {
+            <Badge kind small=true>{label}</Badge>
+            " " <span class="mono">{shown.clone()}</span> " as " <bdi>{account.clone()}</bdi>
+            {problem.clone().map(|text| view! { <p>{text}</p> })}
+        }
+    };
+    let ask = move |_| {
+        control.app.ui.ask(
+            Question::new(
+                "Unlink this machine?",
+                format!("It leaves the list at {url}, and nobody can reach it there any more. Paired devices still work on your network."),
+            ),
+            vec![Choice::danger("Unlink", move || control.unlink())],
+        );
+    };
+    view! {
+        <Row words=&index::CONNECT note>
+            {again.map(|url| view! {
+                <Button size=Size::Sm busy=control.busy on:click=move |_| control.start(url.clone())>
+                    "Link again"
+                </Button>
+            })}
+            <Button kind=Kind::DestructiveOutline size=Size::Sm disabled=control.busy on:click=ask>
+                "Unlink"
+            </Button>
+        </Row>
+    }
+}
+
+/// What a change of the rule does at once, when it needs a question.
+fn consequence(rule: BrowserRule, here: bool) -> Option<String> {
+    let text = match rule {
+        BrowserRule::Full => return None,
+        BrowserRule::Watch => "Browsers that are connected through Connect can then only watch.",
+        BrowserRule::Off => "Browsers that are connected through Connect are cut off at once.",
+    };
+    let here = match (here, rule) {
+        (false, _) => "",
+        (true, BrowserRule::Off) => {
+            " So is this page: only the app, or a browser on your network, can allow it again."
+        }
+        (true, _) => {
+            " So can this page: only the app, or a browser on your network, can allow more again."
+        }
+    };
+    Some(format!("{text}{here}"))
+}
+
+#[component]
+fn Browsers(control: Control, rule: BrowserRule) -> impl IntoView {
+    // Back to what the machine says when the question is cancelled.
+    let shown = RwSignal::new(rule);
+    let change = move |rule: BrowserRule| {
+        let Some(text) = consequence(rule, crate::remote::get().is_some()) else {
+            return control.limit(rule);
+        };
+        shown.set(rule);
+        // On the next frame: a control is only drawn again when its value was another one.
+        request_animation_frame(move || {
+            if let Some(kept) = control.rule() {
+                let _ = shown.try_set(kept);
+            }
+        });
+        let title = match rule {
+            BrowserRule::Off => "Block browsers through Connect?",
+            _ => "Only let browsers through Connect watch?",
+        };
+        let choice = Choice::danger("Change", move || control.limit(rule));
+        control.app.ui.ask(Question::new(title, text), vec![choice]);
+    };
+    view! {
+        <Row words=&index::CONNECT_BROWSERS>
+            <Segmented
+                label="Browsers through Connect" disabled=control.busy value=shown on_change=change
+                options=vec![
+                    (BrowserRule::Full, "Full access"),
+                    (BrowserRule::Watch, "Watch only"),
+                    (BrowserRule::Off, "Blocked"),
+                ]
+            />
+        </Row>
+    }
+}
+
+#[component]
+fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
+    let code = request.code.clone();
+    let answer = move |accept| control.answer(code.clone(), accept);
+    let refuse = answer.clone();
+    let give_up = move |label: &'static str| {
+        let refuse = refuse.clone();
+        view! {
+            <Button size=Size::Sm disabled=control.busy on:click=move |_| refuse(false)>{label}</Button>
+        }
+    };
+    let also = request.approves.map(|access| match access {
+        Access::Full => "The browser that opened the link can then use this machine as you.",
+        Access::ReadOnly => "The browser that opened the link can then watch this machine.",
+    });
+    match request.step.clone() {
+        ConnectStep::Waiting | ConnectStep::Unknown => view! {
+            <div class="srow-plain"><Invitation request>{give_up("Cancel")}</Invitation></div>
+        }
+        .into_any(),
+        ConnectStep::Asked {
+            account,
+            browser,
+            address,
+        } => view! {
+            <div class="srow-plain connect-question" role="alert">
+                <p class="connect-title">"Link this machine to account "<bdi>{account}</bdi>"?"</p>
+                <p>
+                    "Asked by "<bdi>{browser}</bdi>" ("<span class="mono">{address}</span>") at "
+                    <span class="mono">{request.url}</span>
+                    ". Accept only if that was you."
+                </p>
+                {also.map(|text| view! { <p>{text}</p> })}
+                <div class="connect-actions">
+                    <Button
+                        kind=Kind::Primary size=Size::Sm busy=control.busy
+                        on:click=move |_| answer(true)
+                    >
+                        "Link machine"
+                    </Button>
+                    {give_up("Refuse")}
+                </div>
+            </div>
+        }
+        .into_any(),
+        ConnectStep::Adding => view! {
+            <p class="srow-plain connect-progress" role="status"><Spinner/>"Linking this machine"</p>
+        }
+        .into_any(),
+        ConnectStep::Ended { message } => view! {
+            <div class="srow-plain connect-question">
+                <p class="form-error" role="alert">{message}</p>
+                <div class="connect-actions">{give_up("Close")}</div>
+            </div>
+        }
+        .into_any(),
+    }
+}
+
+/// The link to open, its QR code, and the code to type instead.
+#[component]
+fn Invitation(request: ConnectRequest, children: Children) -> impl IntoView {
+    let app = use_app();
+    let now = RwSignal::new(clock::now());
+    Effect::new(move |_| {
+        let tick = move || now.set(clock::now());
+        if let Ok(timer) = set_interval_with_handle(tick, Duration::from_secs(1)) {
+            on_cleanup(move || timer.clear());
+        }
+    });
+    let ConnectRequest {
+        url,
+        code,
+        link,
+        qr,
+        expires_at,
+        ..
+    } = request;
+    let left = Memo::new(move |_| time_left(now.get(), expires_at));
+    let (path, side) = qr_path(&qr);
+    let span = side + 2 * QUIET_ZONE;
+    let view_box = format!("-{QUIET_ZONE} -{QUIET_ZONE} {span} {span}");
+    let to_copy = link.clone();
+    view! {
+        <div class="pairing">
+            {(side > 0).then(|| view! {
+                <div class="qr">
+                    <svg viewBox=view_box role="img" aria-label="QR code of the link" shape-rendering="crispEdges">
+                        <path d=path/>
+                    </svg>
+                </div>
+            })}
+            <div class="pairing-text">
+                <p>"Open this link and sign in. You are then asked here before anything is linked."</p>
+                <p class="mono pairing-url">{link}</p>
+                <p class="note">
+                    "Or type "<span class="mono">{code}</span>" at "
+                    <span class="mono pairing-url">{format!("{url}/add")}</span>"."
+                </p>
+                <p class="note" role="status" aria-live="off">{left}</p>
+                <div class="connect-actions">
+                    <Button size=Size::Sm icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), "Link")>
+                        "Copy link"
+                    </Button>
+                    {children()}
+                </div>
+            </div>
+        </div>
+    }
+}
+
+fn time_left(now: Millis, expires_at: Millis) -> String {
+    match countdown(now, expires_at) {
+        Some(left) => format!("Works once, for {left} more."),
+        None => "This link expired.".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(state: ConnectState) -> ConnectLink {
+        ConnectLink {
+            url: "https://c.example".into(),
+            account: "ada".into(),
+            state,
+            problem: None,
+        }
+    }
+
+    fn request(step: ConnectStep) -> ConnectRequest {
+        ConnectRequest {
+            url: "https://c.example".into(),
+            code: "7K2M-9QXD".into(),
+            link: String::new(),
+            approves: None,
+            qr: Vec::new(),
+            expires_at: 0,
+            step,
+        }
+    }
+
+    #[test]
+    fn a_request_is_shown_before_the_link_that_it_replaces() {
+        let of = |link, request| {
+            stage(Some(Ok(ConnectStatus {
+                link,
+                request,
+                ..ConnectStatus::default()
+            })))
+        };
+        assert_eq!(stage(None), Stage::Loading);
+        assert_eq!(stage(Some(Err("x".into()))), Stage::Failed("x".into()));
+        assert_eq!(of(None, None), Stage::Unlinked);
+        let removed = link(ConnectState::Removed);
+        assert_eq!(
+            of(Some(removed.clone()), None),
+            Stage::Linked(removed.clone())
+        );
+        let waiting = request(ConnectStep::Waiting);
+        assert_eq!(
+            of(Some(removed), Some(waiting.clone())),
+            Stage::Request(waiting)
+        );
+    }
+
+    #[test]
+    fn the_state_is_read_often_only_while_it_moves() {
+        assert_eq!(pause(&Stage::Request(request(ConnectStep::Waiting))), OFTEN);
+        assert_eq!(pause(&Stage::Linked(link(ConnectState::Connecting))), OFTEN);
+        assert_eq!(pause(&Stage::Linked(link(ConnectState::Online))), SELDOM);
+        let ended = ConnectStep::Ended {
+            message: String::new(),
+        };
+        assert_eq!(pause(&Stage::Request(request(ended))), SELDOM);
+        assert_eq!(pause(&Stage::Unlinked), SELDOM);
+    }
+
+    #[test]
+    fn only_a_rule_that_takes_away_needs_a_question() {
+        assert_eq!(consequence(BrowserRule::Full, true), None);
+        let elsewhere = consequence(BrowserRule::Off, false).unwrap();
+        assert!(elsewhere.ends_with("at once."), "{elsewhere}");
+        for rule in [BrowserRule::Watch, BrowserRule::Off] {
+            let here = consequence(rule, true).unwrap();
+            assert!(here.contains("this page"), "{here}");
+        }
+    }
+
+    #[test]
+    fn the_time_left_ends() {
+        assert_eq!(time_left(0, 1000), "Works once, for 0:01 more.");
+        assert_eq!(time_left(1000, 1000), "This link expired.");
+    }
+}

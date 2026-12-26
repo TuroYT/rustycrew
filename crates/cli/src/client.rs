@@ -87,7 +87,8 @@ async fn request(
         .context("unexpected server address")?;
     let mut stream = timeout(CONNECT, TcpStream::connect(address))
         .await
-        .context("the server does not answer")??;
+        .context("the server does not answer")?
+        .context("RustyCrew does not run any more")?;
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

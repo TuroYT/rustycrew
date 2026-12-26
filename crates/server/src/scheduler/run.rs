@@ -259,6 +259,7 @@ async fn check_target<H: Host>(host: &H, target: &ScheduleTarget) -> Reply<()> {
                 None => gone("thread"),
             }
         }
+        ScheduleTarget::Unknown => unknown_target(),
     }
 }
 
@@ -415,11 +416,19 @@ async fn begin<H: Host>(
     Ok(Some((schedule, due_at)))
 }
 
+fn unknown_target<T>() -> Reply<T> {
+    Err(RpcError::new(
+        ErrorCode::Invalid,
+        "This version of RustyCrew does not know what this task starts.",
+    ))
+}
+
 /// The thread the latest run works in, when there was one.
 fn run_thread(schedule: &Schedule) -> Option<ThreadId> {
     match &schedule.spec.target {
         ScheduleTarget::NewThread { .. } => schedule.last_thread_id.clone(),
         ScheduleTarget::Thread { thread_id } => Some(thread_id.clone()),
+        ScheduleTarget::Unknown => None,
     }
 }
 
@@ -485,6 +494,7 @@ async fn start<H: Host>(host: &H, schedule: &Schedule, due_at: Millis) -> Reply<
             host.send(thread_id, &key, message).await?;
             Ok(thread_id.clone())
         }
+        ScheduleTarget::Unknown => unknown_target(),
     }
 }
 
@@ -541,7 +551,7 @@ pub(crate) async fn settle<H: Host>(host: &H) -> Reply<bool> {
                     changed = true;
                 }
             }
-            RunStatus::Never | RunStatus::Succeeded | RunStatus::Failed => {}
+            RunStatus::Never | RunStatus::Succeeded | RunStatus::Failed | RunStatus::Unknown => {}
         }
     }
     if changed {

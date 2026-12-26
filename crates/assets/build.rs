@@ -1,5 +1,5 @@
 //! Embeds the built web client in release binaries. Debug builds read it from disk,
-//! so rebuilding the client never rebuilds the server.
+//! so rebuilding the client never rebuilds the programs that serve it.
 //!
 //! Files that shrink are kept compressed only, as well as can be: that takes seconds, too
 //! long for the first visitor.

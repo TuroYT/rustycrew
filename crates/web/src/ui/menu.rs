@@ -407,6 +407,7 @@ fn Menu(
     #[prop(optional)]
     by_pointer: bool,
 ) -> impl IntoView {
+    crate::phone::layer();
     let layer = NodeRef::<html::Div>::new();
     let id = unique();
     let is_submenu = place.0 == Side::Beside;

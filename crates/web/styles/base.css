@@ -79,6 +79,11 @@ a {
   text-decoration: none;
 }
 
+/* Still loading: its text only stands in for a picture that failed. */
+img:not([src]) {
+  color: transparent;
+}
+
 button, input, textarea, select {
   margin: 0;
   font: inherit;

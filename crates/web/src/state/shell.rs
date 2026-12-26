@@ -159,6 +159,7 @@ impl Shell {
             ShellChange::TerminalRemoved { id } => {
                 self.terminals.update(|list| list.retain(|t| t.id != id));
             }
+            ShellChange::Unknown => {}
         }
     }
 
@@ -227,6 +228,7 @@ mod tests {
     fn hello(projects: Vec<Project>, threads: Vec<Thread>) -> Hello {
         Hello {
             protocol: PROTOCOL_VERSION,
+            oldest_client: OLDEST_CLIENT,
             server_name: "s".into(),
             server_version: "1".into(),
             boot_id: "b".into(),

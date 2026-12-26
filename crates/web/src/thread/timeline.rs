@@ -333,11 +333,15 @@ fn Rule(
 /// Turns that are not on screen yet. They come by themselves near the top.
 #[component]
 fn Older(show_older: Callback<()>) -> impl IntoView {
-    let loading = RwSignal::from(Chat::expect().state().loading_older);
+    let state = Chat::expect().state();
+    let loading = RwSignal::from(state.loading_older);
+    let problem = RwSignal::from(state.older_problem);
     view! {
         <Rule busy=loading on_press=show_older>
             {move || if loading.get() {
                 view! { <Spinner/>"Loading earlier turns…" }.into_any()
+            } else if let Some(problem) = problem.get() {
+                format!("Earlier turns could not be loaded. {problem} Press to try again.").into_any()
             } else {
                 "Load earlier turns".into_any()
             }}

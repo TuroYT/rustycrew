@@ -26,9 +26,9 @@ pub const MAX_CIRCUITS: usize = 32;
 pub const MAX_STREAMS: usize = 64;
 /// Largest message that a machine sends on a lane.
 pub const MAX_MESSAGE: usize = 8 * 1024 * 1024;
-/// Largest message that a client sends. The largest call is a message to an agent, which stays
-/// under 1 MiB.
-pub const MAX_CLIENT_MESSAGE: usize = 2 * 1024 * 1024;
+/// Largest message that a client sends. The largest call saves a text of 2 MiB from the editor,
+/// and JSON needs more for it: each quote, tab and end of line takes two bytes.
+pub const MAX_CLIENT_MESSAGE: usize = 8 * 1024 * 1024;
 /// Largest head of a request or of its answer.
 pub const MAX_HEAD: usize = 64 * 1024;
 /// Largest body of a request or of its answer: one attachment.

@@ -256,7 +256,7 @@ fn wanted(requests: &[Request]) -> Option<(RequestId, Wanted)> {
         let wanted = match request.body {
             RequestBody::Approval { .. } => Wanted::Approval,
             RequestBody::Plan { .. } => Wanted::Plan,
-            RequestBody::Questions { .. } => return None,
+            RequestBody::Questions { .. } | RequestBody::Unknown => return None,
         };
         Some((request.id.clone(), wanted))
     })

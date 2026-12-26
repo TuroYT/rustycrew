@@ -219,6 +219,7 @@ impl Terminals {
     pub fn event(&self, id: &TerminalId, event: TerminalEvent) {
         let (offset, bytes) = match event {
             TerminalEvent::Exited { code } => return self.send(id, &Feed::Exited(code)),
+            TerminalEvent::Unknown => return,
             TerminalEvent::Output { offset, data } => match STANDARD.decode(data) {
                 Ok(bytes) => (offset, bytes),
                 Err(_) => return self.request(id),

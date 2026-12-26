@@ -238,7 +238,7 @@ fn message_text(child: &Thread, turn: &Turn, answer: &Answer) -> String {
         TurnStatus::Completed => "finished",
         TurnStatus::Failed => "failed",
         TurnStatus::Interrupted => "was stopped",
-        TurnStatus::Running => "ended",
+        TurnStatus::Running | TurnStatus::Unknown => "ended",
     };
     let mut text = format!(
         "The task you handed to “{}” (thread {}) {outcome}.",
@@ -319,6 +319,7 @@ async fn waiting_for(app: &Shared, thread: &ThreadId) -> Value {
                 json!({"kind": "question", "questions": texts})
             }
             RequestBody::Plan { .. } => json!({"kind": "plan approval"}),
+            RequestBody::Unknown => json!({"kind": "unknown"}),
         })
         .collect();
     json!(asks)

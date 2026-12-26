@@ -6,7 +6,6 @@ use super::images::{Picture, Pictures};
 use super::message::Lite;
 use crate::clock::Timestamp;
 use crate::composer::{cancel_queued_edit, edit_queued, queued_edit};
-use crate::net::http::attachment_url;
 use crate::ui::{Button, Glyph, Icon, IconButton, InlineButton, Kind, Size};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{QueueMove, QueueRemove, QueueSendNow};
@@ -120,7 +119,7 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
         .iter()
         .filter(|file| Attachment::is_image(file))
         .map(|file| Picture {
-            url: attachment_url(&file.id),
+            url: app.net.picture(&file.id),
             name: file.name.clone(),
         })
         .collect();
