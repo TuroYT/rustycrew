@@ -3,20 +3,42 @@
 RustyCrew is one program. It serves a web client, runs coding agents as child processes and keeps
 every conversation in SQLite. The browser shows the state and sends calls; it decides nothing.
 
-```
-browser (crates/web, Leptos, wasm)
-   |  WebSocket /ws: ClientFrame -> ServerFrame   (crates/proto)
-crates/server   http, auth, hub, engine, mcp, scheduler
-   |-- crates/store    SQLite, one writer thread
-   |-- crates/agents   Claude Code, Codex and ACP drivers
-   |-- crates/git      worktrees, checkpoints, diffs, commits, pull requests
-   `-- crates/term     pseudo-terminals with replay
-crates/cli      the `rustycrew` command
-crates/peer     encrypted channel between a machine and its clients (docs/CONNECT.md)
-crates/connect  the `rustycrew-connect` server, to reach machines from anywhere (docs/CONNECT.md)
-crates/assets   the web client, embedded in the server and in Connect
-crates/fake-agent  scripted agent speaking all three protocols, for tests
-crates/platform  what differs between Unix and Windows, used by all of the above but proto
+New here? Read [The crates](#the-crates) and [The path of a message](#the-path-of-a-message), then
+the recipe for what you want to add. [WEB.md](WEB.md) has the details of the web client.
+
+- [The crates](#the-crates)
+- [Rules](#rules)
+- [The path of a message](#the-path-of-a-message)
+- [Add a call](#add-a-call), [an agent](#add-an-agent), [a screen](#add-a-screen)
+- [Debug](#debug)
+- [Reference](#reference): engine, git, machine access, Windows, security, data folder
+
+## The crates
+
+An arrow means "depends on". `cli` and `desktop` also use `proto` directly, and `cli` uses `git` and
+`store` for `doctor` and `devices`; these are left out.
+
+```mermaid
+flowchart TD
+    web["web<br>the page, Leptos, wasm"]
+    cli["cli<br>the rustycrew command"]
+    desktop["desktop<br>the window"]
+    server["server<br>http, auth, hub, engine, mcp, scheduler"]
+    connect["connect<br>the Connect server"]
+    store["store<br>SQLite"]
+    agents["agents<br>Claude Code, Codex, ACP"]
+    git["git<br>worktrees, diffs, pull requests"]
+    term["term<br>terminals"]
+    proto["proto<br>the contract"]
+
+    web --> proto
+    cli --> server
+    desktop --> server
+    server --> store & agents & git & term
+    server --> proto
+    store & agents & git --> proto
+    web -. "WebSocket /ws" .-> server
+    server -. "dials out, if linked" .-> connect
 ```
 
 | Crate | What it does |
@@ -27,11 +49,14 @@ crates/platform  what differs between Unix and Windows, used by all of the above
 | `agents` | One driver for each protocol. It turns what an agent says into `AgentEvent`s and knows nothing about threads or clients. |
 | `git` | Runs the `git` and `gh` programs. |
 | `term` | Pseudo-terminals that can replay their recent output. |
-| `web` | The page. It is compiled apart, and the server embeds the result. |
+| `web` | The page. It is compiled apart. |
+| `assets` | The compiled page, embedded in the server and in Connect. |
 | `cli`, `desktop` | The two programs that start a server. |
 | `platform` | What differs between Unix and Windows, used by most native crates. The diagram leaves it out. |
 | `fake-agent` | A scripted agent that speaks the three protocols, for tests. |
-| `peer` | The encrypted channel of [RustyCrew Connect](CONNECT.md), which is in progress. |
+| `connect` | The `rustycrew-connect` server, to reach machines from anywhere: [CONNECT.md](CONNECT.md). In progress, not released. `connect/api` has the types it shares with the page. |
+| `peer` | The encrypted channel between a machine and its clients, through Connect. |
+| `mobile` | The core of the Android app: [ANDROID.md](ANDROID.md). In progress, not released. |
 
 `store`, `agents`, `git` and `term` never depend on each other or on `server`.
 
@@ -254,35 +279,29 @@ by hand are in its `win32.rs`.
 Access to RustyCrew is access to the machine. The version for users is in the
 [guide](guide/security.md).
 
-RustyCrew runs commands as the user, so access to it is access to the machine.
-
-- Binds to 127.0.0.1 unless asked otherwise.
-- `/peer` carries the encrypted link of [CONNECT.md](CONNECT.md) for the app. It refuses web
-  pages, limits unfinished handshakes to 8 for each address, and knows a device by its key.
-- Every route but `/healthz`, `/peer`, `/api/pair`, `/api/proof` and static files needs a device session.
-- Pairing codes work once, expire after 15 minutes and go with the device that made them.
-  Wrong codes are rate limited; a valid one always works, since everybody behind a proxy
-  shares one address.
-- The WebSocket upgrade and cookie-authenticated writes require an `Origin` equal to
-  the `Host`, and `Host` must be a loopback name, an IP address or an allowed host
-  name (DNS rebinding).
-- Read-only devices follow conversations and the changes of each thread, not of other
-  branches, commits and pull requests, which are not listed to them either. They cannot
-  change anything, open or see a terminal, read the commands of a project, or browse files,
-  folders and devices.
-- `/api/proof/{challenge}` is open too. It shows that the server knows the key in
-  `server.json` without telling it. The desktop app asks before it sends its session:
-  another program may have the port of a server that crashed.
-- Agent environment variables are write-only: clients receive a placeholder.
+- It binds to 127.0.0.1 unless asked otherwise.
+- `/peer` carries the encrypted link of [CONNECT.md](CONNECT.md) for the app. It refuses web pages,
+  limits unfinished handshakes to 8 for each address, and knows a device by its key.
+- Every route but `/healthz`, `/peer`, `/api/pair`, `/api/proof` and static files needs a device
+  session.
+- Pairing codes work once, expire after 15 minutes and go with the device that made them. Wrong codes
+  are rate limited. A valid one always works, since everybody behind a proxy shares one address.
+- The WebSocket and writes with a cookie need an `Origin` equal to the `Host`. The `Host` must be a
+  loopback name, an IP address or an allowed name, against DNS rebinding.
+- Read-only devices follow conversations and the changes of each thread. Calls marked `private` or
+  `write` in `proto/src/rpc.rs` are refused to them.
+- `/api/proof/{challenge}` shows that the server knows the key in `server.json` without telling it. The
+  desktop window asks before it sends its session, since another program may have taken the port.
+- Environment variables of agents are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.
 
 ### Data folder
 
-`$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`
-(on Windows `%LOCALAPPDATA%\rustycrew` instead of the last two):
-`rustycrew.sqlite`, `machine.key` (the identity of the machine for phones: back it up with the
-database), `attachments/`, `worktrees/<project>/<branch>/`, `scratch/<name>/`,
-`logs/`. Threads without a project belong to one hidden project whose folder is `scratch/`,
-and each works in a folder of its own there. It is no git repository, unless the data folder
-is inside one: then it is its own, so that the thread leaves the one around it alone.
+`$RUSTYCREW_HOME`, else `$XDG_DATA_HOME/rustycrew`, else `~/.local/share/rustycrew`. On Windows
+`%LOCALAPPDATA%\rustycrew` replaces the last two. What is in it is in the
+[guide](guide/settings-and-data.md#the-data-folder).
+
+Threads without a project belong to one hidden project whose folder is `scratch/`, and each works in a
+folder of its own there. That folder is no git repository, unless the data folder is inside one: then
+it is its own, so that the thread leaves the one around it alone.

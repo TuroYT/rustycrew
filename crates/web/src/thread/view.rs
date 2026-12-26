@@ -61,7 +61,6 @@ pub fn ThreadView(
         }
         .into_any(),
         Phase::Ready => view! { <Timeline/> }.into_any(),
-    }
     };
     let dropping = RwSignal::from(crate::composer::dropping());
     view! {

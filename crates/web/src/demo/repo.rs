@@ -318,14 +318,14 @@ pub const FILES: &[&str] = &[
     "tests/auth.rs",
 ];
 
-/// The entries directly under a folder of [`FILES`].
-pub fn list(folder: &str) -> Vec<DirEntry> {
+/// The entries directly under a folder.
+pub fn list(files: &[String], folder: &str) -> Vec<DirEntry> {
     let prefix = match folder.trim_matches('/') {
         "" | "." => String::new(),
         folder => format!("{folder}/"),
     };
     let mut entries: Vec<DirEntry> = Vec::new();
-    for rest in FILES
+    for rest in files
         .iter()
         .filter_map(|file| file.strip_prefix(prefix.as_str()))
     {
@@ -357,9 +357,8 @@ pub fn totals(diff: &Diff, scope: &DiffScope, base: Option<String>) -> DiffTotal
     }
 }
 
-/// Some lines of a file.
-pub fn lines(path: &str, from: u32, to: u32) -> FileLines {
-    let text = text(path);
+/// Some lines of a text.
+pub fn lines(text: &str, from: u32, to: u32) -> FileLines {
     let from = from.max(1);
     let shown = text.lines().take(to as usize).skip(from as usize - 1);
     FileLines {
@@ -491,7 +490,12 @@ pub fn text(path: &str) -> String {
     }
 }
 
-pub fn grep(query: &str, case_sensitive: bool) -> GrepResult {
+/// Searches files, given with their text.
+pub fn grep(
+    files: impl Iterator<Item = (String, String)>,
+    query: &str,
+    case_sensitive: bool,
+) -> GrepResult {
     let fold = |text: &str| match case_sensitive {
         true => text.to_owned(),
         false => text.to_ascii_lowercase(),
@@ -501,15 +505,15 @@ pub fn grep(query: &str, case_sensitive: bool) -> GrepResult {
     if wanted.is_empty() {
         return result;
     }
-    for path in FILES {
+    for (path, text) in files {
         let before = result.matches.len();
-        for (line, text) in (1..).zip(text(path).lines()) {
+        for (line, text) in (1..).zip(text.lines()) {
             let Some(at) = fold(text).find(&wanted) else {
                 continue;
             };
             let start = text[..at].chars().count() as u32;
             result.matches.push(GrepMatch {
-                path: (*path).into(),
+                path: path.clone(),
                 line,
                 text: text.into(),
                 ranges: vec![(start, start + query.chars().count() as u32)],

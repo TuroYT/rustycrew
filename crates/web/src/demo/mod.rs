@@ -4,6 +4,7 @@
 mod crew;
 mod data;
 mod repo;
+mod story;
 mod talk;
 mod threads;
 mod views;
@@ -39,12 +40,15 @@ pub fn start(app: App) {
         Some("light") => app.prefs.update(|prefs| prefs.theme = Theme::Light),
         _ => {}
     }
-    let crew = asks_for("crew");
-    if crew && !asks_for("lead") {
+    let beside_others = asks_for("crew");
+    if beside_others && !asks_for("lead") {
         return crew::follow(app);
     }
+    let plays = beside_others || crate::router::ONE_PAGE;
     let demo = Rc::new(Demo {
         app,
+        plays,
+        stage: crew::Stage::default(),
         views: RefCell::default(),
         output: RefCell::default(),
         git: RefCell::default(),
@@ -54,7 +58,7 @@ pub fn start(app: App) {
         last_id: Cell::new(0),
         connect: RefCell::default(),
     });
-    let mut hello = match crew {
+    let mut hello = match plays {
         true => crew::hello(now()),
         false => data::hello(now()),
     };
@@ -68,8 +72,8 @@ pub fn start(app: App) {
         hello.schedules.clear();
     }
     greet(app, hello);
-    if crew {
-        demo.lead();
+    if plays {
+        demo.lead(!beside_others);
     }
     app.net.start_demo(move |call, reply| {
         let demo = demo.clone();
@@ -97,6 +101,10 @@ fn query(name: &str) -> Option<String> {
 
 struct Demo {
     app: App,
+    /// Whether the threads tell the story of the site. Else there is one in every state, for
+    /// developers.
+    plays: bool,
+    stage: crew::Stage,
     views: RefCell<HashMap<ThreadId, ThreadView>>,
     /// Everything a terminal printed.
     output: RefCell<HashMap<TerminalId, Vec<u8>>>,
@@ -216,19 +224,33 @@ impl Demo {
         end()
     }
 
-    fn read_file(&self, path: &str) -> (String, u32) {
+    fn text(&self, id: &ThreadId, path: &str) -> String {
+        match self.thread(id) {
+            Ok(thread) if self.plays => story::text(&thread.project_id, path),
+            _ => repo::text(path),
+        }
+    }
+
+    fn files(&self, project: &ProjectId) -> Vec<String> {
+        if self.plays {
+            return story::files(project);
+        }
+        repo::FILES.iter().map(|file| (*file).to_owned()).collect()
+    }
+
+    fn read_file(&self, id: &ThreadId, path: &str) -> (String, u32) {
         let saved = self.saved.borrow().get(path).cloned();
-        saved.unwrap_or_else(|| (repo::text(path), 1))
+        saved.unwrap_or_else(|| (self.text(id, path), 1))
     }
 
     fn write_file(&self, call: FileWrite) -> Answer {
         if self.edited_by_others.take() {
-            let (text, version) = self.read_file(&call.path);
+            let (text, version) = self.read_file(&call.thread_id, &call.path);
             let text = format!("{text}\nAdded by somebody else.\n");
             let mut saved = self.saved.borrow_mut();
             saved.insert(call.path.clone(), (text, version + 1));
         }
-        let (_, version) = self.read_file(&call.path);
+        let (_, version) = self.read_file(&call.thread_id, &call.path);
         if call
             .version
             .is_some_and(|known| known != version.to_string())
@@ -312,9 +334,13 @@ impl Demo {
                 self.shell(ShellChange::ThreadRemoved { id: call.id });
                 ok(())
             }
+            Call::ThreadsArchived(_) if self.plays => ok(Vec::<Thread>::new()),
             Call::ThreadsArchived(_) => ok(threads::archived(now)),
             Call::ThreadsSearch(call) => ok(self.search(&call.query, call.limit)),
-            Call::ThreadSubscribe(call) => self.subscribe(&call.id),
+            Call::ThreadSubscribe(call) => {
+                self.visited(&call.id);
+                self.subscribe(&call.id)
+            }
             Call::ItemsBefore(_) => ok(ItemPage {
                 items: Vec::new(),
                 has_older: false,
@@ -346,9 +372,19 @@ impl Demo {
                 let diff = self.crew_diff(&call.thread_id).unwrap_or_else(repo::diff);
                 ok(repo::totals(&diff, &call.scope, call.base))
             }
-            Call::GitFileLines(call) => ok(repo::lines(&call.path, call.from, call.to)),
+            Call::GitFileLines(call) => {
+                let text = self.text(&call.thread_id, &call.path);
+                ok(repo::lines(&text, call.from, call.to))
+            }
+            Call::GitCommits(call) if self.plays => ok(self.stage.commits(&call.thread_id)),
             Call::GitCommits(_) => ok(repo::commits(now)),
+            Call::GitBranches(call) if self.plays => {
+                ok(self.story_branches(now, &call.project_id, &call.query))
+            }
             Call::GitBranches(call) => ok(repo::branches(now, &call.query)),
+            Call::GitDraftMessage(call) if self.plays => {
+                ok(self.story_draft(&call.thread_id)?.title)
+            }
             Call::GitDraftMessage(_) => ok("fix: read the cookie before the token"),
             Call::GitSwitch(call) => {
                 self.edit_thread(&call.thread_id, |thread| {
@@ -380,12 +416,15 @@ impl Demo {
                     git.ahead += 1;
                     git.ahead_of_default += 1;
                 })?;
-                ok(repo::commit(now, &call.message))
+                let commit = repo::commit(now, &call.message);
+                self.stage.committed(&call.thread_id, commit.clone());
+                ok(commit)
             }
             Call::GitCancel(_) => {
                 self.git_stopped.set(true);
                 ok(true)
             }
+            Call::PrDraft(call) if self.plays => ok(self.story_draft(&call.thread_id)?),
             Call::PrDraft(_) => ok(repo::pull_request_text()),
             Call::PrCreate(call) => {
                 self.end_git(&call.thread_id, GitOperation::PullRequest, || {
@@ -393,25 +432,41 @@ impl Demo {
                 })
             }
             Call::PrRefresh(call) => ok(self.thread(&call.thread_id)?.pull_request),
+            Call::PrDetailGet(call) if self.plays => {
+                ok(self.story_pull_request(now, &self.thread(&call.thread_id)?))
+            }
             Call::PrDetailGet(call) => {
                 let pr = self.thread(&call.thread_id)?.pull_request;
                 ok(pr.map(|pr| repo::pull_request_detail(now, pr)))
             }
             Call::PrSearch(call) => ok(repo::pull_requests(now, &call.query)),
 
-            Call::FilesList(call) => ok(repo::list(&call.path)),
+            Call::FilesList(call) => {
+                let files = self.files(&self.thread(&call.thread_id)?.project_id);
+                ok(repo::list(&files, &call.path))
+            }
             Call::FilesSearch(call) => {
-                let found =
-                    crate::fuzzy::rank(&call.query, repo::FILES, |file| (**file).to_owned());
-                ok(found.into_iter().map(|(file, _)| *file).collect::<Vec<_>>())
+                let files = self.files(&call.project_id);
+                let found = crate::fuzzy::rank(&call.query, &files, |file| (*file).clone());
+                ok(found.into_iter().map(|(file, _)| file).collect::<Vec<_>>())
             }
             Call::FilesResolve(call) => {
-                let known = |path: String| repo::FILES.contains(&&*path).then_some(path);
+                let files = self.files(&self.thread(&call.thread_id)?.project_id);
+                let known = |path: String| files.contains(&path).then_some(path);
                 ok(call.paths.into_iter().map(known).collect::<Vec<_>>())
             }
-            Call::FilesGrep(call) => ok(repo::grep(&call.query, call.case_sensitive)),
+            Call::FilesGrep(call) => {
+                let texts = self.files(&call.project_id).into_iter().map(|path| {
+                    let text = match self.plays {
+                        true => story::text(&call.project_id, &path),
+                        false => repo::text(&path),
+                    };
+                    (path, text)
+                });
+                ok(repo::grep(texts, &call.query, call.case_sensitive))
+            }
             Call::FileRead(call) => {
-                let (text, version) = self.read_file(&call.path);
+                let (text, version) = self.read_file(&call.thread_id, &call.path);
                 ok(FileContent::Text {
                     text,
                     version: version.to_string(),
@@ -528,7 +583,7 @@ impl Demo {
             .collect();
         for thread in all
             .iter()
-            .filter(|thread| ["review", "plain"].contains(&thread.id.as_str()))
+            .filter(|thread| self.plays || ["review", "plain"].contains(&thread.id.as_str()))
         {
             self.open_view(thread);
             let views = self.views.borrow();
@@ -586,15 +641,21 @@ impl Demo {
     fn edit_git(&self, id: &ThreadId, edit: impl FnOnce(&mut GitStatus)) -> Answer {
         let thread = self.thread(id)?;
         let mut all = self.git.borrow_mut();
-        let git = all
-            .entry(id.clone())
-            .or_insert_with(|| repo::git_status(&thread));
+        let git = all.entry(id.clone()).or_insert_with(|| match self.plays {
+            true => Self::story_status(&thread),
+            false => repo::git_status(&thread),
+        });
+        if self.plays {
+            self.story_changes(id, git);
+        }
         edit(git);
         ok(&*git)
     }
 
     fn open_pull_request(&self, id: &ThreadId, text: PrText, draft: bool) -> Answer {
+        let head = self.thread(id)?.workspace.branch.unwrap_or_default();
         let pr = PullRequest {
+            head,
             title: text.title,
             state: if draft { PrState::Draft } else { PrState::Open },
             checks: CheckState::Pending,

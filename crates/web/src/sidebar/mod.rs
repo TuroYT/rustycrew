@@ -88,7 +88,7 @@ pub fn Sidebar() -> impl IntoView {
                     (None, Some(remote)) => view! { <crate::remote::Switcher remote/> }.into_any(),
                     (None, None) => view! {
                         <a class="brand" href=move || app.router.href(Route::New { project: None })>
-                            <img src="/icon.svg" alt="" width="16" height="16"/>
+                            <img src=crate::router::file("icon.svg") alt="" width="16" height="16"/>
                             <span>{PRODUCT}</span>
                         </a>
                     }.into_any(),

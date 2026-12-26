@@ -69,6 +69,11 @@ impl App {
             Some(phone) => phone.address.get_untracked(),
             None => location().origin().unwrap_or_default(),
         };
+        if crate::router::ONE_PAGE {
+            // Its links start at the page they are on.
+            let page = location().pathname().unwrap_or_default();
+            return origin + &page + &self.router.href(route);
+        }
         origin + &self.router.href(route)
     }
 
@@ -191,6 +196,10 @@ fn way() -> (Net, mpsc::UnboundedReceiver<()>) {
         remote.follow(way.0);
         return way;
     }
+    #[cfg(feature = "demo")]
+    if crate::router::ONE_PAGE {
+        return Net::new(net::Nowhere);
+    }
     match crate::phone::start() {
         Some(link) => Net::new(link),
         None => Net::new(net::Direct),
@@ -203,8 +212,8 @@ fn boot() -> App {
     let app = assemble(net);
     app.router.intercept_links();
     app.commands.listen(move || app.key_context());
-    #[cfg(debug_assertions)]
-    if app.router.is_demo() && crate::remote::get().is_none() {
+    #[cfg(any(debug_assertions, feature = "demo"))]
+    if crate::router::ONE_PAGE || app.router.is_demo() && crate::remote::get().is_none() {
         crate::demo::start(app);
         return app;
     }

@@ -1,10 +1,13 @@
-//! A crew at work, for the home page of the site: eight threads that go on by themselves.
+//! A crew at work, for the site: eight threads that go on by themselves, and a few that are
+//! done. The client with the feature `demo` always shows them. The home page of the site has two
+//! such clients side by side:
 //!
 //! `?crew=1&lead=1` holds the made-up server. `?crew=1` is another device: it has no state of
 //! its own and sends its calls to the first over a `BroadcastChannel`, as it would over a
 //! WebSocket. The page around them joins the same way. `&room=` keeps two tabs apart.
 //!
-//! What the agents do is in `crew.json`, which the site reads too.
+//! What the agents do is in `crew.json`, which the site reads too. The settled threads are in
+//! `shelf.json`.
 
 use super::*;
 use crate::panel::{Surface, open};
@@ -15,7 +18,7 @@ use std::sync::LazyLock;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-const ANSWER: &str = "Your message arrived on every device that is open. Nobody reads it, though: this crew is a script that runs in your browser. The real server would hand it to Claude Code, Codex or another agent on your machine.";
+const ANSWER: &str = "Your message arrived, but nobody reads it: this crew is a script that runs in your browser. The real server would hand it to Claude Code, Codex or another agent on your machine.";
 const REFUSED: &str = "Understood, I leave it as it is and go on with the rest.";
 
 /// Before an idle agent gets its task again.
@@ -31,7 +34,7 @@ const ALL_BUSY: Millis = 5000;
 /// What an agent does next.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Beat {
+pub enum Beat {
     User(String),
     Say(String),
     Look(String, String),
@@ -73,6 +76,10 @@ struct Part {
 static CREW: LazyLock<Vec<Part>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("crew.json")).expect("the story of the crew is readable")
 });
+/// What was done before, newest first.
+static SHELF: LazyLock<Vec<Part>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("shelf.json")).expect("the settled threads are readable")
+});
 
 impl Part {
     fn question(&self) -> usize {
@@ -83,6 +90,13 @@ impl Part {
     fn waits_for_page(&self) -> bool {
         matches!(self.beats.last(), Some(Stop))
     }
+}
+
+/// Everything that happened or will happen in a project.
+pub fn beats_of(project: &ProjectId) -> impl Iterator<Item = &'static Beat> {
+    let parts = CREW.iter().chain(SHELF.iter());
+    let parts = parts.filter(move |part| part.project == project.as_str());
+    parts.flat_map(|part| &part.beats)
 }
 
 /// The part a thread plays. Threads that a visitor starts play none.
@@ -111,9 +125,28 @@ pub struct Stage {
     last_answer: Cell<Millis>,
     /// How often `cargo watch` ran in each thread.
     runs: RefCell<HashMap<&'static str, u32>>,
+    /// The changed files that git was told about.
+    changes: RefCell<HashSet<(ThreadId, String)>>,
+    commits: RefCell<Vec<(ThreadId, Commit)>>,
 }
 
 impl Stage {
+    pub fn is_new_change(&self, id: &ThreadId, path: &str) -> bool {
+        self.changes
+            .borrow_mut()
+            .insert((id.clone(), path.to_owned()))
+    }
+
+    pub fn committed(&self, id: &ThreadId, commit: Commit) {
+        self.commits.borrow_mut().insert(0, (id.clone(), commit));
+    }
+
+    pub fn commits(&self, id: &ThreadId) -> Vec<Commit> {
+        let all = self.commits.borrow();
+        let of_thread = all.iter().filter(|(thread, _)| thread == id);
+        of_thread.map(|(_, commit)| commit.clone()).collect()
+    }
+
     /// Sends a frame to the other clients.
     pub fn tell(&self, frame: &ServerFrame) {
         if let Some(line) = &*self.line.borrow() {
@@ -140,8 +173,8 @@ pub fn hello(now: Millis) -> Hello {
         .zip(0..)
         .map(|(part, n)| thread(part, now, now - (20 + 23 * n) * 1000))
         .collect();
-    let old = threads::list(now).into_iter();
-    threads.extend(old.filter(|thread| thread.settled_at.is_some()).take(4));
+    let settled = SHELF.iter().zip(1..);
+    threads.extend(settled.map(|(part, n)| settled_thread(part, now, now - n * 20 * data::HOUR)));
     hello.threads = threads;
     hello.schedules.clear();
     let watching = |part: &Part| TerminalInfo {
@@ -178,6 +211,34 @@ fn thread(part: &Part, now: Millis, since: Millis) -> Thread {
     thread
 }
 
+fn settled_thread(part: &Part, now: Millis, ended: Millis) -> Thread {
+    let mut thread = thread(part, now, ended - 3 * data::MINUTE);
+    thread.status = ThreadStatus::Idle;
+    thread.created_at = ended - 3 * data::MINUTE;
+    thread.last_activity_at = ended;
+    thread.last_turn_ended_at = Some(ended);
+    thread.last_turn_outcome = Some(TurnOutcome::Completed);
+    thread.last_visited_at = Some(ended + data::MINUTE);
+    thread.settled_at = Some(ended + 2 * data::MINUTE);
+    thread
+}
+
+/// What a beat leaves in the conversation.
+fn trace(beat: &Beat) -> Option<ItemBody> {
+    Some(match beat {
+        User(text) => views::user(text),
+        Say(text) => views::assistant(text, false),
+        Look(what, found) => ItemBody::Tool(ToolCall {
+            output: found.clone(),
+            ..views::call("Grep", ToolKind::Search, what)
+        }),
+        Read(path) => ItemBody::Tool(views::call("Read", ToolKind::Read, path)),
+        Edit(path, patch) => views::edit(path, patch),
+        Run(title, lines, _) => views::command(title, 0, &lines.concat()),
+        Search(_) | Ask(..) | Change(..) | End | Stop => return None,
+    })
+}
+
 fn watcher(part: &Part) -> String {
     format!("watch-{}", part.id)
 }
@@ -196,7 +257,7 @@ enum Note {
     Call {
         from: String,
         id: u64,
-        call: Call,
+        call: Box<Call>,
     },
     Answer {
         to: String,
@@ -298,6 +359,7 @@ pub fn follow(app: App) {
         let id = last.get();
         pending.borrow_mut().insert(id, Box::new(reply));
         let from = me.clone();
+        let call = Box::new(call);
         sender.say(&Note::Call { from, id, call });
     });
     // Live once the first client answered.
@@ -306,8 +368,12 @@ pub fn follow(app: App) {
 }
 
 impl Demo {
-    pub(super) fn lead(self: &Rc<Self>) {
+    /// Lets the agents work. `alone` when no other client may join.
+    pub(super) fn lead(self: &Rc<Self>, alone: bool) {
         dress(self.app);
+        for part in SHELF.iter() {
+            self.put_away(part);
+        }
         for part in CREW.iter() {
             self.prepare(part);
             match part.beats[part.done] {
@@ -319,6 +385,9 @@ impl Demo {
                 _ => self.later(part, part.done, Duration::from_millis(900)),
             }
         }
+        if alone {
+            return;
+        }
         let demo = self.clone();
         let line = Line::open(move |note| match note {
             Note::Join => demo.welcome(),
@@ -328,7 +397,7 @@ impl Demo {
             Note::Call { from, id, call } => {
                 let (demo, wait) = (demo.clone(), demo.begin(&call));
                 let answer = move || {
-                    let outcome = match demo.answer(call) {
+                    let outcome = match demo.answer(*call) {
                         Ok(value) => Outcome::Ok(value),
                         Err(error) => Outcome::Err(error),
                     };
@@ -383,24 +452,49 @@ impl Demo {
         output.insert(watcher(part).as_str().into(), screen.into());
     }
 
-    /// Adds what a beat leaves in the conversation, without the time it takes.
-    fn at_once(&self, id: &ThreadId, beat: &Beat) {
-        let Some(turn) = self.running_turn(id) else {
+    /// The conversation of a settled thread.
+    fn put_away(&self, part: &Part) {
+        let id: ThreadId = part.id.as_str().into();
+        let Ok(thread) = self.thread(&id) else { return };
+        let (Some(started), Some(ended)) = (thread.turn_started_at, thread.last_turn_ended_at)
+        else {
             return;
         };
-        let body = match beat {
-            User(text) => views::user(text),
-            Say(text) => views::assistant(text, false),
-            Look(what, found) => ItemBody::Tool(ToolCall {
-                output: found.clone(),
-                ..views::call("Grep", ToolKind::Search, what)
-            }),
-            Read(path) => ItemBody::Tool(views::call("Read", ToolKind::Read, path)),
-            Edit(path, patch) => views::edit(path, patch),
-            Run(title, lines, _) => views::command(title, 0, &lines.concat()),
-            Search(_) | Ask(..) | Change(..) | End | Stop => return,
+        let mut turn = views::turn(&format!("{id}-1"), &id, 1, started);
+        turn.config = thread.config.clone();
+        views::finish(&mut turn, ended);
+        let step = (ended - started) / (part.beats.len() as Millis + 1);
+        let rows = (1..).zip(part.beats.iter().filter_map(trace));
+        let items = rows.map(|(n, body)| views::item(&turn.id, n, started + n * step, body));
+        let mut view = views::empty(thread);
+        view.items = items.collect();
+        view.turns = vec![turn.clone()];
+        self.views.borrow_mut().insert(id.clone(), view);
+        let (files, additions, deletions) = self.crew_diff(&id).unwrap_or_default().totals();
+        turn.checkpoint = Checkpoint::Ready {
+            files,
+            additions,
+            deletions,
         };
-        self.add_row(id, &turn.id, body);
+        if let Some(view) = self.views.borrow_mut().get_mut(&id) {
+            view.turns = vec![turn];
+        }
+    }
+
+    /// Adds what a beat leaves in the conversation, without the time it takes.
+    fn at_once(&self, id: &ThreadId, beat: &Beat) {
+        if let (Some(turn), Some(body)) = (self.running_turn(id), trace(beat)) {
+            self.add_row(id, &turn.id, body);
+        }
+    }
+
+    /// Somebody opened a thread. The page of the site says itself when one should ask.
+    pub(super) fn visited(self: &Rc<Self>, id: &ThreadId) {
+        let is_alone = self.plays && self.stage.line.borrow().is_none();
+        if is_alone && self.running_turn(id).is_some() && part(id).is_some_and(Part::waits_for_page)
+        {
+            self.cue(id);
+        }
     }
 
     /// Plays a beat after a while, if the agent is still at the same task then.
@@ -687,9 +781,9 @@ impl Demo {
         }
     }
 
-    /// Whether the thread is one of the crew. It then answers a message of the visitor.
+    /// Answers a message of the visitor, unless this is the demo for developers.
     pub(super) fn answer_visitor(self: &Rc<Self>, id: &ThreadId, turn: &TurnId) -> bool {
-        if part(id).is_none() {
+        if !self.plays {
             return false;
         }
         self.utter(id, turn.clone(), ANSWER, || {});
@@ -698,7 +792,7 @@ impl Demo {
 
     /// The same for a message that started a turn, which ends with the answer.
     pub(super) fn answer_and_end(self: &Rc<Self>, id: &ThreadId, turn: &TurnId) -> bool {
-        if part(id).is_none() {
+        if !self.plays {
             return false;
         }
         let (demo, thread) = (self.clone(), id.clone());
@@ -785,9 +879,11 @@ impl Demo {
         }
     }
 
-    /// What a thread of the crew edited so far.
+    /// What a thread edited so far. Nothing in the demo for developers, which has one diff.
     pub(super) fn crew_diff(&self, id: &ThreadId) -> Option<Diff> {
-        part(id)?;
+        if !self.plays {
+            return None;
+        }
         let views = self.views.borrow();
         let mut files: Vec<FileDiff> = Vec::new();
         for item in views.get(id).into_iter().flat_map(|view| &view.items) {
@@ -820,7 +916,7 @@ fn search_line(pass: u32) -> String {
 }
 
 /// Reads a patch of one hunk.
-fn read_patch(path: &str, patch: &str) -> FileDiff {
+pub fn read_patch(path: &str, patch: &str) -> FileDiff {
     let head = patch.lines().next().unwrap_or_default();
     let start = |sign: char| -> u32 {
         let rest = head.split(sign).nth(1).unwrap_or_default();
@@ -889,6 +985,16 @@ mod tests {
     }
 
     #[test]
+    fn what_is_done_leaves_a_row_for_every_beat() {
+        for part in SHELF.iter() {
+            let id = &part.id;
+            assert!(matches!(part.beats[0], User(_)), "{id} starts with a task");
+            assert!(part.beats.iter().all(|beat| trace(beat).is_some()), "{id}");
+            assert!(CREW.iter().all(|other| other.id != *id), "{id} is taken");
+        }
+    }
+
+    #[test]
     fn everybody_but_the_name_gets_a_turn_to_ask() {
         let order: Vec<&str> = after("migrations").map(|part| part.id.as_str()).collect();
         let expected = ["contours", "reports", "camt", "tiles", "frame", "pairing"];
@@ -898,7 +1004,7 @@ mod tests {
 
     #[test]
     fn every_patch_says_what_its_lines_say() {
-        for beat in CREW.iter().flat_map(|part| &part.beats) {
+        for beat in CREW.iter().chain(SHELF.iter()).flat_map(|part| &part.beats) {
             let (Edit(path, patch) | Change(path, patch, _)) = beat else {
                 continue;
             };

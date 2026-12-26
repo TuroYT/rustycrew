@@ -187,7 +187,7 @@ fn from_query(query: &str) -> (String, String) {
     (path.to_owned(), query.to_owned())
 }
 
-/// Reads what [`shown`] wrote.
+/// Reads what [`shown`] wrote, without the base.
 fn read(path: &str, query: &str) -> Address {
     if !ONE_PAGE {
         return Address::parse(path, query);
@@ -200,7 +200,7 @@ fn read(path: &str, query: &str) -> Address {
 fn shown(address: &Address) -> String {
     match ONE_PAGE {
         true => to_query(&address.href()),
-        false => address.href(),
+        false => base() + &address.href(),
     }
 }
 
@@ -334,7 +334,7 @@ impl Router {
 
     /// The link to a screen.
     pub fn href(&self, route: Route) -> String {
-        base() + &self.address_of(route).href()
+        shown(&self.address_of(route))
     }
 
     fn address_of(&self, route: Route) -> Address {
@@ -402,7 +402,7 @@ impl Router {
         if self.address.with_untracked(|now| *now == address) {
             return;
         }
-        let href = Some(base() + &address.href());
+        let href = Some(shown(&address));
         if let Ok(history) = window().history() {
             // Browsers throttle runaway navigation by throwing; the screen still changes.
             let _ = if replace {
@@ -449,7 +449,7 @@ impl Router {
 fn current() -> Address {
     let location = location();
     let path = location.pathname().unwrap_or_default();
-    Address::parse(
+    read(
         under_base(&base(), &path).unwrap_or_default(),
         &location.search().unwrap_or_default(),
     )
@@ -459,7 +459,7 @@ fn current() -> Address {
 pub fn take_pairing_code() -> Option<String> {
     let code = pairing_code(&location().hash().ok()?)?;
     if let Ok(history) = window().history() {
-        let clean = base() + &current().href();
+        let clean = shown(&current());
         let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&clean));
     }
     Some(code)
