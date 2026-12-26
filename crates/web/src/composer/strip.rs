@@ -365,6 +365,7 @@ mod tests {
             path: path.into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         }
     }
 

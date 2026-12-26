@@ -57,6 +57,10 @@ pub struct Workspace {
     pub branch: Option<String>,
     /// Branch the work started from, used for the "all changes" diff.
     pub base_branch: Option<String>,
+    /// A worktree that was there before, made by the user or by another program: it is not ours
+    /// to remove.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub borrowed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -15,7 +15,7 @@
 //! | 7 | | the state of the connection, as JSON |
 //!
 //! - A page keeps at most [`UPLOAD_ROOM`] bytes of one request that kind 6 has not given back.
-//! - After a state other than `open`, all calls and requests that wait have failed. The first
+//! - After a state other than `open` and `moved`, all calls and requests that wait have failed. The first
 //!   message after `open` is a fresh `Hello`.
 //! - Kind 5 with id 0 says that a message of kind 1 was not sent because of its size.
 
@@ -113,6 +113,7 @@ fn about(kind: u8, id: u32, bytes: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routes::RouteKind;
 
     #[test]
     fn frames_of_the_page_are_read() {
@@ -154,10 +155,19 @@ mod tests {
         let open = SessionState::Open {
             name: "desk".into(),
             address: "http://desk:4577".into(),
+            route: RouteKind::LocalNetwork,
         };
         assert_eq!(
             state(&open),
-            b"\x07{\"state\":\"open\",\"name\":\"desk\",\"address\":\"http://desk:4577\"}"
+            b"\x07{\"state\":\"open\",\"name\":\"desk\",\"address\":\"http://desk:4577\",\"route\":\"local_network\"}"
+        );
+        let moved = SessionState::Moved {
+            address: "http://desk:4577".into(),
+            route: RouteKind::Connect,
+        };
+        assert_eq!(
+            state(&moved),
+            b"\x07{\"state\":\"moved\",\"address\":\"http://desk:4577\",\"route\":\"connect\"}"
         );
     }
 }

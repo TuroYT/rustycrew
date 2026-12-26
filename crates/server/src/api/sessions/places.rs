@@ -1,9 +1,11 @@
 //! Which project a session belongs to, from the folder it ran in.
 
+use rustycrew_git::slug;
 use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::{Project, ProjectId};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
 };
@@ -14,7 +16,7 @@ pub(super) struct Place {
     /// The project, or the folder that would become one.
     pub folder: PathBuf,
     pub project: Option<ProjectId>,
-    /// The folder is gone, and nothing tells where it went.
+    /// The folder is gone, and nothing tells which project it was of.
     pub missing: bool,
     /// The session ran in a worktree of it, which still exists.
     pub worktree: Option<PathBuf>,
@@ -22,6 +24,8 @@ pub(super) struct Place {
 
 pub(super) struct Places {
     projects: Vec<(PathBuf, ProjectId)>,
+    /// Repositories that are no project yet.
+    repositories: BTreeSet<PathBuf>,
     /// Data folder of this server.
     own: PathBuf,
     known: HashMap<PathBuf, Option<Place>>,
@@ -36,9 +40,23 @@ impl Places {
                 .filter(|project| !project.scratch)
                 .map(|project| (resolved(Path::new(&project.path)), project.id.clone()))
                 .collect(),
+            repositories: BTreeSet::new(),
             own: resolved(own),
             known: HashMap::new(),
         }
+    }
+
+    /// Learns of the repositories that sessions ran in, for those whose folder is gone.
+    pub fn learn<'a>(&mut self, folders: impl IntoIterator<Item = &'a Path>) {
+        let found: Vec<PathBuf> = folders
+            .into_iter()
+            .filter_map(|folder| self.find(folder))
+            .filter(|place| place.project.is_none() && place.folder.join(".git").exists())
+            .map(|place| place.folder)
+            .collect();
+        self.repositories.extend(found);
+        self.known
+            .retain(|_, place| place.as_ref().is_none_or(|place| !place.missing));
     }
 
     /// `None` for folders of this server itself: the threads they belong to are gone.
@@ -97,24 +115,48 @@ impl Places {
         })
     }
 
-    /// The only project of the same name, for a folder that is gone. Worktrees are often in
-    /// a folder named after their project.
+    /// The only project or repository of the same name, for a folder that is gone.
     fn moved(&self, folder: &Path) -> Place {
-        let mut names = folder.ancestors().take(2).filter_map(Path::file_name);
+        let around = folder.ancestors().take(2).filter_map(Path::file_name);
+        let mut names = project_of_worktree(folder).into_iter().chain(around);
         let found = names.find_map(|name| {
-            let mut same = self
-                .projects
-                .iter()
-                .filter(|(path, _)| path.file_name() == Some(name));
-            same.next().filter(|_| same.next().is_none())
+            let projects = self.projects.iter().map(|(path, id)| (path, Some(id)));
+            let repositories = self.repositories.iter().map(|path| (path, None));
+            only(projects, name).or_else(|| only(repositories, name))
         });
         Place {
             folder: found.map_or_else(|| folder.to_owned(), |(path, _)| path.clone()),
-            project: found.map(|(_, id)| id.clone()),
+            project: found.and_then(|(_, id)| id.cloned()),
             missing: found.is_none(),
             worktree: None,
         }
     }
+}
+
+/// The one whose folder has this name, if there is a single one.
+fn only<'a, T>(
+    mut places: impl Iterator<Item = (&'a PathBuf, T)>,
+    name: &OsStr,
+) -> Option<(&'a PathBuf, T)> {
+    let has_name = |path: &Path| {
+        path.file_name().is_some_and(|own| {
+            own == name || own.to_str().is_some_and(|own| name == slug(own).as_str())
+        })
+    };
+    let found = places.find(|(path, _)| has_name(path))?;
+    (!places.any(|(path, _)| has_name(path))).then_some(found)
+}
+
+/// The project that a worktree was made of, from the usual places for them:
+/// `worktrees/<project>/<name>`, and `<project>/.claude/worktrees/<name>`.
+fn project_of_worktree(folder: &Path) -> Option<&OsStr> {
+    let names: Vec<&OsStr> = folder.iter().collect();
+    let at = names.iter().rposition(|name| *name == "worktrees")?;
+    let holder = at.checked_sub(1).map(|holder| names[holder]);
+    if holder.is_some_and(|name| name == ".claude") {
+        return at.checked_sub(2).map(|project| names[project]);
+    }
+    (names.len() > at + 2).then(|| names[at + 1])
 }
 
 /// The main checkout of a linked worktree, from its `.git` file.
@@ -161,6 +203,7 @@ mod tests {
             }
             let places = Places {
                 projects: vec![(root.join("code/app"), "app".into())],
+                repositories: BTreeSet::new(),
                 own: root.join("data"),
                 known: HashMap::new(),
             };
@@ -241,5 +284,33 @@ mod tests {
         world.places.projects.push(other);
         world.places.known.clear();
         assert_eq!(world.find("before/app"), gone("before/app"));
+    }
+
+    #[test]
+    fn worktrees_that_are_gone_belong_to_the_project_in_their_path() {
+        let mut world = World::new();
+        assert_eq!(world.find("x/worktrees/app/fix/crates/web"), app());
+        assert_eq!(world.find("old/app/.claude/worktrees/fix-it"), app());
+        let gone = |path: &str| Some((path.to_owned(), None, true));
+        assert_eq!(
+            world.find("x/worktrees/app-2/fix"),
+            gone("x/worktrees/app-2/fix")
+        );
+        assert_eq!(world.find("x/worktrees"), gone("x/worktrees"));
+        // A repository counts once a session ran in it.
+        let tree = "x/worktrees/tool/fix";
+        assert_eq!(world.find(tree), gone(tree));
+        let ran_in = ["code/tool/docs", "plain/deep", tree].map(|folder| world.root.join(folder));
+        world.places.learn(ran_in.iter().map(PathBuf::as_path));
+        assert_eq!(world.find(tree), Some(("code/tool".into(), None, false)));
+        assert_eq!(
+            world.find("x/worktrees/deep/fix"),
+            gone("x/worktrees/deep/fix")
+        );
+        // Folders for worktrees are often written without capitals and spaces.
+        let spaced = world.root.join("code/My Shop");
+        world.places.projects.push((spaced, "shop".into()));
+        let shop = Some(("code/My Shop".into(), Some("shop".into()), false));
+        assert_eq!(world.find("x/worktrees/my-shop/fix"), shop);
     }
 }

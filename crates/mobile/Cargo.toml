@@ -24,10 +24,14 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+rustycrew-connect-api = { workspace = true, features = ["address"] }
 rustycrew-peer.workspace = true
 rustycrew-proto.workspace = true
 futures-util.workspace = true
 getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 semver = "1"
@@ -45,6 +49,7 @@ jni = { version = "0.22", default-features = false }
 
 [dev-dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc", "pkcs8"] }
+rustycrew-connect = { path = "../connect" }
 rustycrew-server.workspace = true
 tempfile.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }

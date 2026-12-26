@@ -117,6 +117,8 @@ impl Native {
                     let _ = held.send(());
                 }
             }
+            // Calls and requests go on: `Hello` alone brings the screen up to date.
+            State::Moved { .. } => {}
             State::Waiting {
                 retry_in_ms,
                 problem,

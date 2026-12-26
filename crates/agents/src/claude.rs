@@ -6,6 +6,7 @@
 //! A turn that started always ends with `TurnEnded`, before `Exited` when the process
 //! dies. Rows of background tasks may still change between turns.
 
+mod branches;
 pub(crate) mod history;
 mod machine;
 #[cfg(test)]

@@ -1,14 +1,17 @@
 //! Making threads of sessions, one after the other, while the user does something else.
 
+use super::offer;
 use super::pick::{count_of, is_wanted};
 use crate::app::App;
+use crate::prefs::Shelf;
 use crate::router::Route;
 use crate::ui::Toast;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{SessionImport, SessionsList};
-use rustycrew_proto::{Millis, ProjectId, RpcError, SessionFolder, ThreadId};
+use rustycrew_proto::{Millis, PastSession, ProjectId, RpcError, SessionFolder, Thread, ThreadId};
 use std::collections::BTreeSet;
+use wasm_bindgen::JsCast;
 
 /// What "recent" means where nobody chooses session by session.
 pub const RECENT_MS: Millis = 30 * 24 * 60 * 60 * 1000;
@@ -20,14 +23,62 @@ const TOLD: usize = 5;
 pub struct Wanted {
     pub call: SessionImport,
     pub title: String,
+    pub last_active: Millis,
+    /// It goes where threads without a project are.
+    pub no_project: bool,
+}
+
+impl Wanted {
+    /// Without a project the server finds the one of its folder.
+    pub fn new(session: &PastSession, project: Option<ProjectId>) -> Self {
+        Self {
+            call: SessionImport {
+                agent: session.agent.clone(),
+                id: session.id.clone(),
+                project_id: project,
+            },
+            title: session.title.clone(),
+            last_active: session.last_active,
+            no_project: false,
+        }
+    }
+}
+
+/// What to import of `sessions`, all in the same place.
+pub fn newest_first<'a>(
+    sessions: impl Iterator<Item = &'a PastSession>,
+    project: Option<&ProjectId>,
+) -> Vec<Wanted> {
+    let mut wanted: Vec<_> = sessions
+        .map(|session| Wanted::new(session, project.cloned()))
+        .collect();
+    wanted.sort_by_key(|wanted| std::cmp::Reverse(wanted.last_active));
+    wanted
+}
+
+/// Imports one, after making sure that there is a place for what has no project.
+async fn import(app: App, mut wanted: Wanted) -> Result<Thread, RpcError> {
+    if wanted.no_project {
+        let known = app
+            .shell
+            .scratch
+            .with_untracked(|project| Some(project.as_ref()?.id.clone()));
+        wanted.call.project_id = Some(match known {
+            Some(id) => id,
+            None => crate::new_thread::scratch(app).await?,
+        });
+    }
+    let (agent, id) = (wanted.call.agent.clone(), wanted.call.id.clone());
+    let thread = app.net.call(wanted.call).await?;
+    app.shell.put_thread(thread.clone());
+    offer::taken(app, &agent, &id);
+    Ok(thread)
 }
 
 /// Imports one session and opens it.
 pub async fn open_one(app: App, wanted: Wanted) -> Result<(), RpcError> {
-    let thread = app.net.call(wanted.call).await?;
-    let to = Route::Thread(thread.id.clone());
-    app.shell.put_thread(thread);
-    app.router.go(to);
+    let thread = import(app, wanted).await?;
+    app.router.go(Route::Thread(thread.id));
     Ok(())
 }
 
@@ -44,14 +95,13 @@ pub fn bring_in(app: App, all: Vec<Wanted>) {
         let mut failed = Vec::new();
         for (done, wanted) in all.into_iter().enumerate() {
             toasts.replace(toast, Toast::loading(progress(done, total)));
-            match app.net.call(wanted.call).await {
-                Ok(thread) => {
-                    threads.push(thread.id.clone());
-                    app.shell.put_thread(thread);
-                }
-                Err(error) => failed.push((wanted.title, error.message)),
+            let title = wanted.title.clone();
+            match import(app, wanted).await {
+                Ok(thread) => threads.push(thread),
+                Err(error) => failed.push((title, error.message)),
             }
         }
+        unfold(app, &threads);
         toasts.replace(toast, outcome(app, &threads, &failed));
     });
 }
@@ -64,29 +114,77 @@ fn progress(done: usize, total: usize) -> String {
     }
 }
 
-fn outcome(app: App, threads: &[ThreadId], failed: &[(String, String)]) -> Toast {
+/// Opens the lists that would hide what just came in.
+fn unfold(app: App, threads: &[Thread]) {
+    let settled = threads.iter().any(|thread| thread.settled_at.is_some());
+    let hidden = |filter: &BTreeSet<ProjectId>| {
+        !filter.is_empty()
+            && threads
+                .iter()
+                .any(|thread| !filter.contains(&thread.project_id))
+    };
+    app.prefs.update(|prefs| {
+        if settled {
+            prefs.shelves_open.insert(Shelf::Settled);
+        }
+        for thread in threads {
+            prefs.collapsed.remove(&thread.project_id);
+        }
+        if hidden(&prefs.project_filter) {
+            prefs.project_filter.clear();
+        }
+    });
+}
+
+/// Brings the row of a thread into view, wherever the user went meanwhile.
+fn show(app: App, thread: &ThreadId) {
+    app.prefs.update(|prefs| {
+        prefs.sidebar_open = true;
+        prefs.shelves_open.insert(Shelf::Settled);
+    });
+    app.sidebar.query.set(String::new());
+    app.ui.nav_open.set(true);
+    let selector = format!(".thread-link[data-thread='{thread}']");
+    request_animation_frame(move || {
+        if let Ok(Some(row)) = document().query_selector(&selector) {
+            row.scroll_into_view();
+            crate::ui::refocus(row.dyn_ref::<web_sys::HtmlElement>());
+        }
+    });
+}
+
+fn outcome(app: App, threads: &[Thread], failed: &[(String, String)]) -> Toast {
     let (title, text) = outcome_words(threads.len(), failed);
     let toast = match (threads.len(), failed.len()) {
         (_, 0) => Toast::success(title),
         (0, _) => Toast::error(title),
         _ => Toast::warning(title).stay(),
     };
-    let toast = match text {
+    let settled = threads.iter().filter(|thread| thread.settled_at.is_some());
+    let toast = match text.or_else(|| place_words(threads.len(), settled.count())) {
         Some(text) => toast.text(text),
-        // They do not push away what is being worked on.
-        None => toast.text("In the sidebar, under Settled."),
-    };
-    match threads.first() {
-        Some(first) => {
-            let to = Route::Thread(first.clone());
-            let label = if threads.len() == 1 {
-                "Open"
-            } else {
-                "Open the newest"
-            };
-            toast.action(label, move || app.router.go(to.clone()))
-        }
         None => toast,
+    };
+    match threads {
+        [] => toast,
+        [one] => {
+            let to = Route::Thread(one.id.clone());
+            toast.action("Open", move || app.router.go(to.clone()))
+        }
+        [newest, ..] => {
+            let newest = newest.id.clone();
+            toast.action("Show", move || show(app, &newest))
+        }
+    }
+}
+
+/// Where to look for what does not show at the top of the sidebar.
+fn place_words(all: usize, settled: usize) -> Option<String> {
+    match settled {
+        0 => None,
+        n if n == all => Some("In the sidebar, under Settled.".into()),
+        1 => Some("In the sidebar, the older one under Settled.".into()),
+        n => Some(format!("In the sidebar, the {n} older ones under Settled.")),
     }
 }
 
@@ -113,27 +211,16 @@ fn recent(folders: &[SessionFolder], projects: &BTreeSet<ProjectId>, now: Millis
         let project = folder.project_id.as_ref();
         project.is_some_and(|project| projects.contains(project))
     });
-    let mut sessions: Vec<_> = theirs
+    let sessions = theirs
         .flat_map(|folder| &folder.sessions)
         .filter(|session| is_wanted(session))
-        .filter(|session| now.saturating_sub(session.last_active) <= RECENT_MS)
-        .collect();
-    sessions.sort_by_key(|session| std::cmp::Reverse(session.last_active));
-    sessions
-        .into_iter()
-        .map(|session| Wanted {
-            call: SessionImport {
-                agent: session.agent.clone(),
-                id: session.id.clone(),
-                project_id: None,
-            },
-            title: session.title.clone(),
-        })
-        .collect()
+        .filter(|session| now.saturating_sub(session.last_active) <= RECENT_MS);
+    newest_first(sessions, None)
 }
 
 /// Brings in the recent sessions of projects that were just added.
 pub fn bring_in_recent(app: App, projects: BTreeSet<ProjectId>) {
+    offer::remember(app, projects.iter().cloned());
     spawn_local(async move {
         match app.net.call(SessionsList {}).await {
             Ok(list) => {
@@ -203,6 +290,19 @@ mod tests {
         assert!(!text.unwrap_or_default().contains("more"));
         let (_, text) = outcome_words(0, &failed(TOLD + 1));
         assert!(text.unwrap_or_default().ends_with("And 1 more."));
+    }
+
+    #[test]
+    fn the_outcome_says_which_ones_are_put_aside() {
+        assert_eq!(place_words(3, 0), None);
+        assert_eq!(place_words(0, 0), None);
+        let words = |all, settled| place_words(all, settled).unwrap_or_default();
+        assert_eq!(words(1, 1), "In the sidebar, under Settled.");
+        assert_eq!(words(2, 1), "In the sidebar, the older one under Settled.");
+        assert_eq!(
+            words(9, 7),
+            "In the sidebar, the 7 older ones under Settled."
+        );
     }
 
     #[test]

@@ -120,7 +120,9 @@ as it was going.
 - **Panels, details card, terminals, sidebar** slide from their edge while the conversation
   makes room. A sheet on a phone follows the finger and goes where it was thrown.
 - **Menus and dialogs** grow from the button that opened them, and fade out in 120 ms.
-- **A message** leaves the field and goes up to its place. The conversation goes up with it.
+  The settings and usage windows are whole from the first frame: only what is behind them fades.
+- **A message** leaves the field and goes up to its place. The conversation goes up with it, and
+  what comes under it fades in once it has passed.
 - **An answer** runs in at an even pace, whatever the size of the pieces that come.
 - **Lines of work** unfold, and those under them give way. What one pressed stays put.
 - **Requests** rise from under the conversation, and fade once answered.

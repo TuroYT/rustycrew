@@ -243,7 +243,7 @@ fn Found(import: Import) -> impl IntoView {
                 label="Also bring in their conversations of the last 30 days"
                 checked=import.sessions disabled=locked on_change=move |on| import.sessions.set(on)
             />
-            <small>"Older ones stay on this machine. Import them any time from the menu of a project."</small>
+            <small>"Older ones stay on this machine. Import them any time from the list of projects."</small>
         </div>
     }
 }

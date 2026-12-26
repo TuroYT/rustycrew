@@ -4,13 +4,17 @@
 use super::{Engine, Reply, actor::Actor, conflict, limits, timeline::Timeline, turn::outcome};
 use crate::{
     Shared,
+    api::paths,
     util::{internal, new_id, now},
 };
-use rustycrew_agents::history::{History, PastRow, PastTurn, SessionFile, Source};
+use rustycrew_agents::history::{Glance, History, PastRow, PastTurn, SessionFile, Source};
 use rustycrew_proto::*;
 use rustycrew_store::{Import, NativeSession};
-use std::{io, path::Path, time::Duration};
-use tokio::time::{Instant, sleep};
+use std::time::Duration;
+use tokio::{
+    task::spawn_blocking,
+    time::{Instant, sleep},
+};
 
 /// Rows saved at once, so that other threads can use the store in between.
 const BATCH: usize = 500;
@@ -25,20 +29,39 @@ struct Rows {
     items: Vec<Item>,
 }
 
-/// The conversation in a file, each row as short as those of a running agent.
-pub(crate) fn read(source: &Source, file: &SessionFile, folder: &Path) -> io::Result<History> {
-    source.read(file, folder, &|body| limits::body(body))
+/// A conversation on disk.
+#[derive(Clone, Debug)]
+pub(crate) struct Past {
+    pub source: Source,
+    pub file: SessionFile,
+    pub glance: Glance,
 }
 
-/// Whether the conversation went on after what the thread holds.
+impl Past {
+    /// The turns that began at `since` or later, each row as short as those of a running agent.
+    pub async fn read(self, since: Millis) -> Reply<History> {
+        let read = spawn_blocking(move || {
+            let Self {
+                source,
+                file,
+                glance,
+            } = self;
+            let read = source.read(&file, &glance.folder, since, &|body| limits::body(body));
+            read.map_err(|error| paths::explain(&file.path, &error))
+        });
+        read.await.map_err(internal)?
+    }
+}
+
+/// Whether the conversation went on elsewhere after what the thread holds. While the agent
+/// works here, what is new comes from it.
 pub(crate) fn is_behind(import: &Import, thread: &Thread, last_active: Millis) -> bool {
     let known = thread.last_turn_ended_at.unwrap_or(0).max(import.seen_at);
-    last_active > known + SAME_MOMENT
+    !thread.status.is_busy() && last_active > known + SAME_MOMENT
 }
 
 impl Engine {
-    /// Saves a new thread with its past. It is settled and read: it is there to be found, not
-    /// to be looked at now.
+    /// Saves a new thread with its past, which was read elsewhere.
     pub(crate) async fn import(
         &self,
         app: &Shared,
@@ -53,7 +76,6 @@ impl Engine {
             .max();
         let rows = rows(app, &thread, 0, 0, past).await?;
         follow(&mut thread, &rows.turns);
-        thread.settled_at = Some(thread.last_activity_at);
         let import = Import {
             last_turn: rows.turns.last().map_or(0, |turn| turn.ordinal),
             ..import
@@ -69,12 +91,7 @@ impl Engine {
     }
 
     /// Adds what was said elsewhere since.
-    pub(crate) async fn catch_up(
-        &self,
-        app: &Shared,
-        import: Import,
-        past: Vec<PastTurn>,
-    ) -> Reply<Thread> {
+    pub(crate) async fn catch_up(&self, app: &Shared, import: Import, past: Past) -> Reply<Thread> {
         let id = import.thread_id.clone();
         // The files of a turn are measured after its end, which the user does not see.
         let end = Instant::now() + MEASURING;
@@ -95,7 +112,54 @@ impl Engine {
 }
 
 impl Actor {
-    async fn catch_up(&mut self, mut import: Import, past: Vec<PastTurn>) -> Reply<Thread> {
+    /// Adds what was said elsewhere since, for a turn that is about to begin: the agent knows
+    /// it, and nothing could bring it in between later. The turn begins in any case.
+    pub(super) async fn catch_up_first(&mut self) -> Reply<()> {
+        let found = match self.said_elsewhere().await? {
+            Some((import, past)) => self.catch_up(import, past).await,
+            None => return Ok(()),
+        };
+        if let Err(error) = found {
+            let why = error.message;
+            let text = format!(
+                "This conversation went on outside of RustyCrew, and what was said there could not be read. {why}"
+            );
+            self.notice(NoticeLevel::Warning, text).await?;
+        }
+        Ok(())
+    }
+
+    /// The conversation this thread was made of, when both are still the same and it went on.
+    async fn said_elsewhere(&self) -> Reply<Option<(Import, Past)>> {
+        let store = &self.app.store;
+        let import = store.import(&self.id).await.map_err(internal)?;
+        let own = store.session(&self.id).await.map_err(internal)?;
+        let Some((import, own)) = import.zip(own) else {
+            return Ok(None);
+        };
+        if (&own.agent, &own.native_id) != (&import.agent, &import.native_id) {
+            return Ok(None);
+        }
+        let settings = store.settings().await.map_err(internal)?;
+        let launch = self.app.catalog.launch(&import.agent, &settings);
+        let Some(source) = launch.as_ref().and_then(Source::of) else {
+            return Ok(None);
+        };
+        let past = spawn_blocking(move || {
+            let file = source.file(&own.native_id)?;
+            let glance = source.glance(&file).ok()??;
+            Some(Past {
+                source,
+                file,
+                glance,
+            })
+        });
+        let past = past.await.map_err(internal)?;
+        let past = past.filter(|past| is_behind(&import, &self.thread, past.glance.last_active));
+        Ok(past.map(|past| (import, past)))
+    }
+
+    async fn catch_up(&mut self, mut import: Import, past: Past) -> Reply<Thread> {
         self.available()?;
         if !self.is_idle() {
             return conflict("The agent is working in this thread. Try again when it is done.");
@@ -108,19 +172,18 @@ impl Actor {
         let last = turns.last();
         // The newest turn may have been read while it was still going on: it is read again.
         let again = last.filter(|last| last.ordinal <= import.last_turn);
-        let past: Vec<PastTurn> = match (again, last) {
-            (Some(again), _) => past
-                .into_iter()
-                .filter(|turn| turn.started_at >= again.started_at)
-                .collect(),
-            (None, Some(last)) => {
-                let end = last.ended_at.unwrap_or(last.started_at);
-                past.into_iter()
-                    .filter(|turn| turn.started_at > end)
-                    .collect()
-            }
-            (None, None) => past,
+        let since = match (again, last) {
+            (Some(again), _) => again.started_at,
+            (None, Some(last)) => last.ended_at.unwrap_or(last.started_at) + 1,
+            (None, None) => Millis::MIN,
         };
+        import.seen_at = past.glance.last_active;
+        let past = past.read(since).await?.turns;
+        // It stays when it is not there any more: the user took it back elsewhere.
+        let again = again.filter(|again| {
+            let first = past.first();
+            first.is_some_and(|first| first.started_at == again.started_at)
+        });
         if past.is_empty() {
             store.import_save(&import).await.map_err(internal)?;
             return Ok(self.thread.clone());
@@ -177,13 +240,14 @@ async fn save(app: &Shared, thread: &Thread, import: &Import, rows: &Rows) -> Re
         let saved = store.items_save(&thread.id, items.to_vec()).await;
         saved.map_err(internal)?;
     }
+    // First: only so is it known that the conversation did not begin here.
+    store.import_save(import).await.map_err(internal)?;
     let native = NativeSession {
         agent: import.agent.clone(),
         native_id: import.native_id.clone(),
     };
     let linked = store.session_set(&thread.id, Some(native)).await;
-    linked.map_err(internal)?;
-    store.import_save(import).await.map_err(internal)
+    linked.map_err(internal)
 }
 
 async fn rows(
@@ -265,6 +329,7 @@ mod tests {
             path: "/work".into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         };
         let mut thread = Thread::new("t".into(), "p".into(), "T", config, workspace, 0);
         let import = Import {
@@ -280,5 +345,7 @@ mod tests {
         thread.last_turn_ended_at = Some(50_000);
         assert!(!is_behind(&import, &thread, 50_000));
         assert!(is_behind(&import, &thread, 60_000));
+        thread.status = ThreadStatus::Running;
+        assert!(!is_behind(&import, &thread, 60_000));
     }
 }

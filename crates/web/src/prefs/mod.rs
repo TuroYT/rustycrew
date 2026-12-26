@@ -191,6 +191,8 @@ pub struct PrefsData {
     /// Shows threads of these projects only. Empty for all.
     pub project_filter: BTreeSet<ProjectId>,
     pub project_order: ProjectOrder,
+    /// Projects whose past sessions were offered, and are not again.
+    pub sessions_offered: BTreeSet<ProjectId>,
     /// How often each palette entry was chosen, to rank it.
     pub palette_opens: BTreeMap<String, u32>,
 
@@ -281,6 +283,7 @@ impl Default for PrefsData {
             settled_open: BTreeSet::new(),
             project_filter: BTreeSet::new(),
             project_order: ProjectOrder::Activity,
+            sessions_offered: BTreeSet::new(),
             palette_opens: BTreeMap::new(),
             confirm_delete: true,
             confirm_archive: false,

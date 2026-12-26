@@ -414,6 +414,11 @@
   z-index: var(--z-dialog);
   display: grid;
   place-items: center;
+}
+.route-modal-scrim::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: var(--backdrop);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);

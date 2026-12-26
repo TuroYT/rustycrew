@@ -70,6 +70,7 @@ fn thread(id: &str, project: &ProjectId) -> Thread {
         path: "/tmp/p".into(),
         branch: None,
         base_branch: None,
+        borrowed: false,
     };
     Thread::new(id.into(), project.clone(), id, config(), workspace, 1)
 }

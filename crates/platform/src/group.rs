@@ -47,7 +47,7 @@ pub fn spawn_apart(command: &mut Command) -> io::Result<Child> {
 #[cfg(unix)]
 mod unix {
     use super::{Child, Command, Console, Path, io};
-    use rustix::process::{Pid, Signal, kill_process_group};
+    use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 
     #[derive(Clone, Debug)]
     pub struct Group(Pid);
@@ -73,6 +73,12 @@ mod unix {
         pub fn kill(&self) {
             // An error means that the group is already gone.
             let _ = kill_process_group(self.0, Signal::KILL);
+        }
+
+        /// Whether this process runs in the group.
+        pub fn holds(&self, pid: u32) -> bool {
+            let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
+            pid.is_some_and(|pid| getpgid(Some(pid)) == Ok(self.0))
         }
 
         /// The number of the process that leads the group.
@@ -201,6 +207,13 @@ mod windows {
         /// Whether any program of the group still runs.
         pub fn is_running(&self) -> bool {
             self.job.running().is_ok_and(|count| count > 0)
+        }
+
+        /// Whether this process runs in the group.
+        pub fn holds(&self, pid: u32) -> bool {
+            win32::open_process(pid)
+                .and_then(|process| self.job.holds(process.as_handle()))
+                .unwrap_or(false)
         }
 
         /// The program that the first one of the group started last and waits for, looked

@@ -281,6 +281,7 @@ fn Main() -> impl IntoView {
     // Pairing again mounts all of this anew, so the access never changes underneath it.
     if untrack(|| app.shell.full_access()) {
         full_access_commands(app);
+        crate::sessions::follow(app);
     }
     crate::thread_actions::commands(app);
     follow_title(app);
@@ -288,6 +289,7 @@ fn Main() -> impl IntoView {
     crate::notify::follow(app);
     crate::phone::share::follow(app);
     crate::phone::settings::follow(app);
+    crate::phone::notices::follow(app);
     let welcome = RwSignal::new(crate::welcome::starts(app));
     let done = Callback::new(move |()| welcome.set(false));
     view! {
@@ -390,7 +392,7 @@ fn mark_read(app: App) {
         let unread = open
             .as_ref()
             .and_then(|id| app.shell.thread(id))
-            .is_some_and(|thread| thread.is_unread());
+            .is_some_and(|thread| thread.is_unread() || News::unseen(&thread).is_some());
         let kept = app.ui.kept_unread.get();
         if let Some(id) = open.as_ref().filter(|id| {
             unread && kept.as_ref() != Some(id) && !document().hidden() && app.shell.full_access()

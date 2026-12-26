@@ -48,7 +48,9 @@ pub struct SessionFolder {
     pub path: String,
     pub name: String,
     pub project_id: Option<ProjectId>,
-    /// The folder is gone: importing needs a project to put its sessions in.
+    /// The folders of these sessions are gone, and nothing tells which project they were of:
+    /// importing one needs a project to put it in. All of them are listed together, last, and
+    /// `path` is empty.
     pub missing: bool,
     /// Newest first, never empty.
     pub sessions: Vec<PastSession>,

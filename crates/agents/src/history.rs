@@ -7,7 +7,7 @@ mod lines;
 mod open;
 mod story;
 
-use crate::{Launch, claude, codex};
+use crate::{Launch, claude, codex, process::is_ours};
 pub(crate) use lines::Lines;
 use rustycrew_proto::*;
 use serde::{Deserialize, Serialize};
@@ -143,25 +143,35 @@ impl Source {
         }
     }
 
-    /// Reads it. Paths are shown relative to `folder`, and `trim` makes each row as short as
-    /// the caller stores it.
+    /// One conversation, by its id.
+    pub fn file(&self, id: &str) -> Option<SessionFile> {
+        // Ids are compared, never made into a path.
+        self.files().into_iter().find(|file| file.id == id)
+    }
+
+    /// Reads the turns that began at `since` or later. Paths are shown relative to `folder`,
+    /// and `trim` makes each row as short as the caller stores it.
     pub fn read(
         &self,
         file: &SessionFile,
         folder: &Path,
+        since: Millis,
         trim: &dyn Fn(&mut ItemBody),
     ) -> io::Result<History> {
-        let story = Story::new(trim);
+        let story = Story::new(trim, since);
         match self.driver {
             Driver::Claude => claude::history::read(&file.path, folder, story),
             _ => codex::history::read(&file.path, folder, story),
         }
     }
 
-    /// Conversations that another program has open at this moment.
+    /// Conversations that another program has open at this moment, as far as the agent or the
+    /// system tells. The agents that run here do not count.
     pub fn open(&self) -> HashMap<String, SessionHolder> {
         match self.driver {
-            Driver::Claude => open::claude(&self.root.join("sessions")),
+            Driver::Claude => open::claude(&self.root.join("sessions"), is_ours),
+            #[cfg(target_os = "linux")]
+            Driver::Codex => open::codex(&self.root.join("sessions"), is_ours),
             _ => HashMap::new(),
         }
     }

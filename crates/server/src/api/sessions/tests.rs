@@ -1,6 +1,7 @@
 use super::*;
 use crate::api::harness::{World, text};
 use rustycrew_platform::path::canonicalize;
+use rustycrew_store::NativeSession;
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
@@ -230,7 +231,9 @@ async fn sessions_of_other_folders_make_a_project_or_need_one() {
         .iter()
         .map(|folder| (folder.name.as_str(), folder.missing))
         .collect();
-    assert_eq!(shown, [("gone", true), ("other", false)]);
+    assert_eq!(shown, [("other", false), (NOWHERE, true)]);
+    let lost = &list.folders[1].sessions[0];
+    assert_eq!(lost.ran_in.as_deref(), gone.to_str());
 
     let thread = sessions.import(FIRST, None).await.unwrap();
     assert_eq!(thread.workspace.path, other.to_str().unwrap());
@@ -262,6 +265,214 @@ async fn worktrees_keep_their_folder_and_branch() {
     assert_eq!(thread.workspace.kind, WorkspaceKind::Worktree);
     assert_eq!(thread.workspace.path, tree.to_str().unwrap());
     assert_eq!(thread.workspace.branch.as_deref(), Some("fix"));
+
+    // Somebody else made it, and may have unsaved work in it.
+    fs::write(tree.join("unsaved.txt"), "x").unwrap();
+    let app = &sessions.world.app;
+    let refused = app.engine.delete(app, &thread.id, true).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert!(refused.message.contains("did not make"), "{refused:?}");
+    app.engine.delete(app, &thread.id, false).await.unwrap();
+    assert!(tree.join("unsaved.txt").is_file());
+}
+
+#[tokio::test]
+async fn worktrees_that_are_gone_go_to_the_repository_in_their_path() {
+    let sessions = Sessions::new().await;
+    let root = canonicalize(sessions.world.dir.path()).unwrap();
+    let (tool, tree) = (root.join("tool"), root.join("worktrees/tool/fix"));
+    fs::create_dir(&tool).unwrap();
+    crate::api::harness::git(&tool, &["init", "-q"]);
+    sessions.write(&tool, FIRST, &[asked(&tool, 1, "One")]);
+    sessions.write(&tree, SECOND, &[asked(&tree, 2, "Two")]);
+    let list = sessions.list().await;
+    assert_eq!(list.folders.len(), 1, "{list:#?}");
+    let folder = &list.folders[0];
+    assert_eq!((folder.name.as_str(), folder.missing), ("tool", false));
+    assert_eq!(folder.sessions.len(), 2);
+    let thread = sessions.import(SECOND, None).await.unwrap();
+    assert_eq!(thread.workspace.path, tool.to_str().unwrap());
+    assert_eq!(thread.workspace.kind, WorkspaceKind::Local);
+}
+
+#[tokio::test]
+async fn a_session_whose_folder_is_gone_can_do_without_a_project() {
+    let sessions = Sessions::new().await;
+    let gone = sessions.world.dir.path().join("scratch/idea");
+    sessions.write(&gone, FIRST, &[asked(&gone, 1, "An idea")]);
+    let scratch = sessions.world.call(ProjectScratch {}).await.unwrap();
+    let thread = sessions.import(FIRST, Some(scratch.id.clone())).await;
+    let thread = thread.unwrap();
+    assert_eq!(thread.project_id, scratch.id);
+    let folder = Path::new(&thread.workspace.path);
+    assert!(folder.is_dir() && folder.starts_with(&scratch.path));
+    let view = sessions.send(&thread.id, "history").await;
+    assert!(texts(&view).last().unwrap().contains("An idea"));
+}
+
+#[tokio::test]
+async fn only_the_newest_recent_sessions_stay_active() {
+    let sessions = Sessions::new().await;
+    let folder = sessions.project();
+    let session = |number: usize, age: Millis| {
+        let id = format!("{number:08}-1111-4111-8111-111111111111");
+        let at = jiff::Timestamp::from_millisecond(now() - age).unwrap();
+        let mut said = asked(&folder, 1, "One");
+        said["timestamp"] = json!(at.to_string());
+        sessions.write(&folder, &id, &[said]);
+        id
+    };
+    let is_active = async |id: &str| {
+        let thread = sessions.import(id, None).await.unwrap();
+        assert!(!thread.is_unread());
+        thread.settled_at.is_none()
+    };
+    assert!(!is_active(&session(0, FRESH + 60_000)).await);
+    for number in 1..=MAX_FRESH {
+        assert!(is_active(&session(number, 60_000)).await, "{number}");
+    }
+    let next = session(MAX_FRESH + 1, 60_000);
+    assert!(!is_active(&next).await);
+}
+
+#[tokio::test]
+async fn sessions_that_began_here_never_come_back_as_past_ones() {
+    let sessions = Sessions::new().await;
+    let app = &sessions.world.app;
+    let folder = sessions.project();
+    let begin = async |id: &str| {
+        let new = sessions
+            .world
+            .thread(PermissionMode::Supervised, None)
+            .await
+            .id;
+        let native = NativeSession {
+            agent: "fake".into(),
+            native_id: id.into(),
+        };
+        app.store.session_set(&new, Some(native)).await.unwrap();
+        sessions.write(&folder, id, &[asked(&folder, 1, "Here")]);
+        new
+    };
+    let left = begin(FIRST).await;
+    let gone = begin(SECOND).await;
+    assert!(sessions.list().await.folders.is_empty());
+    // As going back, another agent and another project do.
+    app.store.session_set(&left, None).await.unwrap();
+    app.engine.delete(app, &gone, false).await.unwrap();
+    assert!(sessions.list().await.folders.is_empty());
+    for id in [FIRST, SECOND] {
+        let refused = sessions.import(id, None).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+    }
+}
+
+/// Has a program hold a session, from its number.
+#[cfg(target_os = "linux")]
+fn hold(sessions: &Sessions, id: &str, pid: u32) {
+    let process = json!({"pid": pid, "sessionId": id, "entrypoint": "cli"});
+    fs::create_dir_all(sessions.root.join("sessions")).unwrap();
+    fs::write(sessions.root.join("sessions/1.json"), process.to_string()).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_running_agent_gives_way_to_a_terminal_that_opens_its_session() {
+    let sessions = Sessions::new().await;
+    let folder = sessions.project();
+    sessions.write(&folder, FIRST, &[asked(&folder, 1, "One")]);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    let store = &sessions.world.app.store;
+    let native = async || store.session(&thread.id).await.unwrap().unwrap().native_id;
+    sessions.send(&thread.id, "Here").await;
+    assert_eq!(native().await, FIRST);
+    hold(&sessions, FIRST, std::process::id());
+    let view = sessions.send(&thread.id, "Again").await;
+    let copies = |view: &ThreadView| {
+        let said = texts(view);
+        let told = said
+            .iter()
+            .filter(|text| text.contains("open in a terminal"));
+        told.count()
+    };
+    assert_eq!(copies(&view), 1, "{:?}", texts(&view));
+    let copy = native().await;
+    assert_ne!(copy, FIRST);
+    // From then on it has its own.
+    let view = sessions.send(&thread.id, "And again").await;
+    assert_eq!((copies(&view), native().await), (1, copy));
+}
+
+#[tokio::test]
+async fn what_was_said_elsewhere_comes_in_before_the_next_message() {
+    let sessions = Sessions::new().await;
+    let folder = sessions.project();
+    let first = [asked(&folder, 1, "One"), answered(&folder, 2, "Done")];
+    sessions.write(&folder, FIRST, &first);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    let more = [
+        asked(&folder, 3, "In the terminal"),
+        answered(&folder, 4, "Terminal answer"),
+    ];
+    sessions.write(&folder, FIRST, &more);
+    let view = sessions.send(&thread.id, "Here").await;
+    let said = texts(&view);
+    let start = [
+        "> One",
+        "Done",
+        "> In the terminal",
+        "Terminal answer",
+        "> Here",
+    ];
+    assert_eq!(said[..5], start);
+    let ordinals: Vec<u32> = view.turns.iter().map(|turn| turn.ordinal).collect();
+    assert_eq!(ordinals, [1, 2, 3]);
+    // Nothing went on since: the next message adds nothing else.
+    let view = sessions.send(&thread.id, "More").await;
+    assert_eq!(view.turns.len(), 4);
+}
+
+#[tokio::test]
+async fn a_long_day_elsewhere_removes_nothing() {
+    let sessions = Sessions::new().await;
+    let folder = sessions.project();
+    let two = [asked(&folder, 1, "One"), asked(&folder, 2, "Two")];
+    sessions.write(&folder, FIRST, &two);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    let mut more = vec![asked(&folder, 3, "Three")];
+    more.extend((0..4_100).map(|_| answered(&folder, 4, "Step")));
+    sessions.write(&folder, FIRST, &more);
+    sessions.import(FIRST, None).await.unwrap();
+    let app = &sessions.world.app;
+    let turns = app.store.turns(&thread.id).await.unwrap();
+    let ordinals: Vec<u32> = turns.iter().map(|turn| turn.ordinal).collect();
+    assert_eq!(ordinals, [1, 2, 3]);
+    let (items, _) = app
+        .store
+        .items_before(&thread.id, None, 9_999)
+        .await
+        .unwrap();
+    let left_out = items.iter().filter(|item| {
+        matches!(&item.body, ItemBody::Notice { text, .. } if text.contains("were not imported"))
+    });
+    assert_eq!(left_out.count(), 1, "it says that something is missing");
+}
+
+#[tokio::test]
+async fn work_done_here_is_not_news_from_elsewhere() {
+    let sessions = Sessions::new().await;
+    let folder = sessions.project();
+    sessions.write(&folder, FIRST, &[asked(&folder, 1, "One")]);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    let app = &sessions.world.app;
+    let hang = app
+        .engine
+        .send(app, &thread.id, "key", text("hang"), Delivery::Queue);
+    hang.await.unwrap();
+    let mut said = asked(&folder, 1, "hang");
+    said["timestamp"] = json!("2999-01-01T00:00:00Z");
+    sessions.write(&folder, FIRST, &[said]);
+    assert!(!sessions.only().await.1.behind);
 }
 
 #[cfg(target_os = "linux")]
@@ -270,9 +481,7 @@ async fn a_session_open_in_a_terminal_goes_on_as_a_copy() {
     let sessions = Sessions::new().await;
     let folder = sessions.project();
     sessions.write(&folder, FIRST, &[asked(&folder, 1, "One")]);
-    let process = json!({"pid": std::process::id(), "sessionId": FIRST, "entrypoint": "cli"});
-    fs::create_dir(sessions.root.join("sessions")).unwrap();
-    fs::write(sessions.root.join("sessions/1.json"), process.to_string()).unwrap();
+    hold(&sessions, FIRST, std::process::id());
     let (_, session) = sessions.only().await;
     assert_eq!(session.open_in, Some(SessionHolder::Terminal));
     let thread = sessions.import(FIRST, None).await.unwrap();

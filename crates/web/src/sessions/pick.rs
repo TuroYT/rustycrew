@@ -15,8 +15,8 @@ pub fn is_wanted(session: &PastSession) -> bool {
     session.thread_id.is_none() || session.behind
 }
 
-/// The folder of a session that is gone, and that no project took the place of.
-pub fn needs_project(folder: &SessionFolder) -> bool {
+/// Holds the sessions whose folder is gone, and that no project took the place of.
+pub fn is_gone(folder: &SessionFolder) -> bool {
     folder.missing && folder.project_id.is_none()
 }
 
@@ -90,6 +90,17 @@ pub fn ticked(sessions: &[PastSession], picked: &BTreeSet<Key>) -> (bool, bool) 
         on += usize::from(picked.contains(&key(session)));
     }
     (wanted > 0 && on == wanted, on > 0 && on < wanted)
+}
+
+/// A path as people write it: `~` for the home folder.
+pub fn short_path(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
+            format!("~{rest}")
+        }
+        _ => path.to_owned(),
+    }
 }
 
 pub fn count_of(count: usize, thing: &str) -> String {
@@ -185,6 +196,8 @@ pub mod tests {
             Scope::All,
             Scope::Project("p:1".into()),
             Scope::Folder("C:\\code\\a:b".into()),
+            // Those whose folder is gone.
+            Scope::Folder(String::new()),
         ];
         for scope in scopes {
             assert_eq!(Scope::from_value(&scope.to_value()), scope);
@@ -219,12 +232,26 @@ pub mod tests {
     }
 
     #[test]
-    fn only_a_lost_folder_without_a_project_needs_one() {
+    fn the_home_folder_is_a_tilde() {
+        assert_eq!(short_path("/home/ada/code", "/home/ada"), "~/code");
+        assert_eq!(short_path("/home/ada", "/home/ada/"), "~");
+        assert_eq!(
+            short_path("/home/adam/code", "/home/ada"),
+            "/home/adam/code"
+        );
+        assert_eq!(short_path("C:\\Users\\ada\\x", "C:\\Users\\ada"), "~\\x");
+        assert_eq!(short_path("/srv", ""), "/srv");
+        assert_eq!(short_path("/srv", "/"), "/srv");
+        assert_eq!(short_path("", "/home/ada"), "");
+    }
+
+    #[test]
+    fn a_lost_folder_that_became_a_project_is_not_gone() {
         let mut lost = folder("/gone", None, vec![]);
-        assert!(!needs_project(&lost));
+        assert!(!is_gone(&lost));
         lost.missing = true;
-        assert!(needs_project(&lost));
+        assert!(is_gone(&lost));
         lost.project_id = Some("p".into());
-        assert!(!needs_project(&lost));
+        assert!(!is_gone(&lost));
     }
 }

@@ -40,6 +40,27 @@ pub enum CoreError {
     UpdateApp(String),
     #[error("The connection to {0} dropped. Try again.")]
     Dropped(String),
+    #[error("{0} is offline. It has to be on, with RustyCrew running.")]
+    Offline(String),
+    #[error("{0} is not in the list of your Connect account. Link it again there.")]
+    NotListed(String),
+    #[error("That is not the address of a Connect server: {0}.")]
+    BadConnect(String),
+    #[error("{address} cannot be reached: {reason}.")]
+    ConnectUnreachable { address: String, reason: String },
+    #[error(
+        "{address} does not answer like a Connect server ({reason}). Check the address, and that its proxy lets WebSockets through."
+    )]
+    NotConnect { address: String, reason: String },
+    /// The words of the server.
+    #[error("{0}")]
+    Connect(String),
+    #[error(
+        "Your session at {0} has ended. Sign in again in the list of machines to reach them from anywhere."
+    )]
+    SignedOut(String),
+    #[error("This machine is reached through {0}. Sign in there first.")]
+    NeedsConnect(String),
     #[error("This machine is no longer in the list.")]
     UnknownMachine,
     #[error("The phone's key store failed: {0}")]
@@ -67,14 +88,28 @@ impl CoreError {
         Self::Dropped(place.to_owned())
     }
 
+    /// The same failure, met on the way to a Connect server.
+    pub(crate) fn of_connect(self, origin: &str) -> Self {
+        let address = origin.to_owned();
+        match self {
+            Self::Unreachable { reason, .. } => Self::ConnectUnreachable { address, reason },
+            Self::NotAMachine { reason, .. } => Self::NotConnect { address, reason },
+            other => other,
+        }
+    }
+
     /// How much a failure says when every address of a machine failed. The highest is shown.
     pub(crate) fn weight(&self) -> u8 {
         match self {
             Self::Unreachable { .. } => 0,
-            Self::NotAMachine { .. } | Self::Dropped(_) => 1,
-            Self::Certificate { .. } => 2,
+            Self::NotAMachine { .. }
+            | Self::Dropped(_)
+            | Self::NotListed(_)
+            | Self::ConnectUnreachable { .. }
+            | Self::NotConnect { .. } => 1,
+            Self::Certificate { .. } | Self::Offline(_) => 2,
             Self::WrongMachine(_) => 3,
-            Self::Busy(_) => 4,
+            Self::Busy(_) | Self::SignedOut(_) => 4,
             _ => 5,
         }
     }

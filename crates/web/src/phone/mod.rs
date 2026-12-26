@@ -6,6 +6,7 @@
 
 mod frames;
 mod link;
+pub mod notices;
 pub mod settings;
 pub mod share;
 mod switcher;
@@ -17,6 +18,7 @@ use crate::prefs::storage;
 use frames::State;
 use futures_channel::oneshot;
 use leptos::prelude::*;
+use rustycrew_proto::ThreadId;
 use serde::{Deserialize, Serialize};
 use settings::AppState;
 use share::Share;
@@ -58,6 +60,17 @@ enum ToShell<'a> {
     Check,
     /// Install the version that was found.
     Update,
+    /// Notifications while no page is open.
+    Watch {
+        on: bool,
+    },
+    WatchOnlyWaiting {
+        on: bool,
+    },
+    /// Ask Android not to limit the battery use of the app.
+    Battery,
+    /// Open what Android lets the user choose about notifications.
+    NoticeSettings,
     /// Send the text of the clipboard, which a web view cannot read.
     Paste,
     /// What is typed is for a program: no suggestions, and each key at once.
@@ -91,6 +104,10 @@ enum ToPage {
     Pasted {
         text: String,
     },
+    /// A notification of this machine was tapped.
+    Open {
+        thread: ThreadId,
+    },
     /// Again at each connection, until [`ToShell::Taken`].
     Shared(Share),
 }
@@ -99,7 +116,7 @@ enum ToPage {
 pub struct Machine {
     pub id: String,
     pub name: String,
-    /// The one that worked last, to tell machines of one name apart.
+    /// The way to the one on screen, and the address of the others.
     pub address: String,
 }
 
@@ -122,6 +139,8 @@ pub struct Phone {
     screen: RwSignal<Option<(Signal<bool>, Callback<()>)>>,
     /// The app's own settings, once it has told them.
     pub app: RwSignal<Option<AppState>>,
+    /// The thread of a notification that was tapped.
+    wanted: RwSignal<Option<ThreadId>>,
     /// What another app shared and nobody has placed yet.
     offered: RwSignal<Option<Share>>,
     /// The share heard of last: the shell repeats it until the page has it.
@@ -199,6 +218,7 @@ pub fn start() -> Option<Native> {
         layers: RwSignal::new(0),
         screen: RwSignal::new(None),
         app: RwSignal::new(None),
+        wanted: RwSignal::new(None),
         offered: RwSignal::new(None),
         heard: StoredValue::new(String::new()),
     };
@@ -219,7 +239,8 @@ pub fn start() -> Option<Native> {
             phone.hear(&text);
         } else {
             let bytes = js_sys::Uint8Array::new(&data).to_vec();
-            if let Some(State::Open { address, .. }) = core.receive(&bytes) {
+            let state = core.receive(&bytes);
+            if let Some(State::Open { address, .. } | State::Moved { address }) = state {
                 phone.address.set(address);
             }
         }
@@ -274,6 +295,7 @@ impl Phone {
                     let _ = waiting.send(text);
                 }
             }
+            Ok(ToPage::Open { thread }) => self.wanted.set(Some(thread)),
             Ok(ToPage::Shared(share)) => self.offer(share),
             // From a newer shell, which does without an answer.
             Err(error) => leptos::logging::warn!("unknown message of the app: {error}"),
@@ -373,6 +395,10 @@ mod tests {
             serde_json::from_str::<ToPage>(r#"{"type":"back"}"#).unwrap(),
             ToPage::Back
         );
+        assert_eq!(
+            serde_json::from_str::<ToPage>(r#"{"type":"open","thread":"t"}"#).unwrap(),
+            ToPage::Open { thread: "t".into() }
+        );
     }
 
     #[test]
@@ -390,6 +416,14 @@ mod tests {
         assert_eq!(
             json(ToShell::Lock { on: true }),
             r#"{"type":"lock","on":true}"#
+        );
+        assert_eq!(
+            json(ToShell::WatchOnlyWaiting { on: true }),
+            r#"{"type":"watch_only_waiting","on":true}"#
+        );
+        assert_eq!(
+            json(ToShell::NoticeSettings),
+            r#"{"type":"notice_settings"}"#
         );
         assert_eq!(json(ToShell::Paste), r#"{"type":"paste"}"#);
         assert_eq!(

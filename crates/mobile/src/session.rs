@@ -1,20 +1,26 @@
 //! A page connected to one machine, for as long as the shell keeps it.
 
 use crate::{
-    address::{self, Address},
+    address,
     bridge::{self, FromPage, UPLOAD_ROOM},
     error::CoreError,
-    machines::{Machines, Record},
+    machines::Record,
     remote::{Net, Opened, check},
+    routes::{Place, RouteKind, Ways},
     shell::Page,
     wire::{Step, Wire},
 };
 use rustycrew_peer::{Event, Goal, HANDSHAKE_TIME, Lane, LinkEvent, Misuse, ResetCode};
 use rustycrew_proto::rpc::ServerAddresses;
-use serde::Serialize;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     sync::mpsc,
+    task::JoinSet,
     time::{sleep, timeout},
 };
 
@@ -22,10 +28,16 @@ use tokio::{
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SessionState {
     Connecting,
-    /// `address` is the one that answered first.
+    /// `address` is the one that answered first, or the page of the machine at Connect.
     Open {
         name: String,
         address: String,
+        route: RouteKind,
+    },
+    /// Still open, on a better route. Nothing was lost: a fresh `Hello` follows.
+    Moved {
+        address: String,
+        route: RouteKind,
     },
     /// Not connected. Another attempt follows by itself.
     Waiting {
@@ -37,6 +49,9 @@ pub enum SessionState {
         problem: String,
     },
 }
+
+/// How long the page's messages may wait for a better route. The old one stays if it takes longer.
+const MOVE_PATIENCE: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 enum Command {
@@ -66,7 +81,8 @@ impl Session {
     }
 
     /// The app came back to the front or the network changed: finds out in three seconds
-    /// whether the connection still lives, and tries again at once when there is none.
+    /// whether the connection still lives, and tries again at once when there is none. One that
+    /// goes through Connect moves to an address of the machine itself if that answers now.
     pub fn wake(&self) {
         self.tell(Command::Wake);
     }
@@ -79,16 +95,10 @@ impl Session {
 
 impl Session {
     /// Starts the session on the runtime of the caller.
-    pub(crate) fn start(
-        net: Net,
-        machines: Arc<Machines>,
-        machine: Record,
-        page: Arc<dyn Page>,
-    ) -> Self {
+    pub(crate) fn start(net: Net, machine: Record, page: Arc<dyn Page>) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
         let runner = Runner {
             net,
-            machines,
             machine,
             page,
             commands: received,
@@ -105,7 +115,6 @@ impl Session {
 
 struct Runner {
     net: Net,
-    machines: Arc<Machines>,
     machine: Record,
     page: Arc<dyn Page>,
     commands: mpsc::UnboundedReceiver<Command>,
@@ -117,7 +126,7 @@ struct Closed;
 /// Why the page has no open circuit any more.
 enum Pause {
     /// The page was loaded again. The socket is still good.
-    Reload(Box<Wire>, Address),
+    Reload(Box<Wire>, Place),
     Lost(CoreError),
 }
 
@@ -136,8 +145,8 @@ impl Runner {
                     failures = 0;
                     match self.serve(opened).await {
                         Err(Closed) => return,
-                        Ok(Pause::Reload(wire, address)) => {
-                            socket = Some((*wire, address));
+                        Ok(Pause::Reload(wire, place)) => {
+                            socket = Some((*wire, place));
                             continue;
                         }
                         Ok(Pause::Lost(error)) => error,
@@ -165,8 +174,9 @@ impl Runner {
     /// Meanwhile, the page's messages are dropped: it was told that nothing is connected.
     async fn connect(
         &mut self,
-        socket: Option<(Wire, Address)>,
+        socket: Option<(Wire, Place)>,
     ) -> Result<Result<Opened, CoreError>, Closed> {
+        self.look_up().await;
         let (net, machine) = (self.net.clone(), self.machine.clone());
         let begin = |socket| Box::pin(attempt(net.clone(), machine.clone(), socket));
         let mut attempt = begin(socket);
@@ -204,63 +214,136 @@ impl Runner {
         }
     }
 
+    /// Takes over what other connections learned about the machine.
+    async fn look_up(&mut self) {
+        let known = self.net.machines.by_key(&self.machine.key).await;
+        // A machine that was forgotten meanwhile turns the phone away by itself.
+        if let Some(known) = known.filter(|known| known.alias == self.machine.alias) {
+            self.machine = known;
+        }
+    }
+
     async fn serve(&mut self, opened: Opened) -> Result<Pause, Closed> {
-        let Opened {
-            mut wire,
-            circuit,
-            address,
-            about,
-        } = opened;
-        let name = machine_name(&about).unwrap_or_else(|| self.machine.name.clone());
+        let route = opened.place.route();
+        let name = machine_name(&opened.about).unwrap_or_else(|| self.machine.name.clone());
         self.machine.name.clone_from(&name);
-        let place = address.to_string();
         self.tell(SessionState::Open {
             name: name.clone(),
-            address: place.clone(),
+            address: route.address,
+            route: route.kind,
         });
-        tokio::spawn(learn_addresses(
-            self.net.clone(),
-            self.machines.clone(),
-            self.machine.clone(),
-            address.clone(),
-        ));
-        let mut relay = Relay {
-            page: self.page.clone(),
+        let Opened {
+            mut wire,
+            mut place,
             circuit,
-            requests: BTreeMap::new(),
-        };
+            ..
+        } = opened;
+        self.learn_addresses(&place);
+        let mut relay = Relay::new(self.page.clone(), circuit);
+        let mut search = Search::default();
+        search.begin(&self.net, &self.machine, &place);
         loop {
+            if search.found && relay.is_quiet() {
+                search.found = false;
+                if let Some(better) = self.enter_directly().await {
+                    wire.close_circuit(relay.circuit);
+                    tokio::spawn(wire.finish());
+                    relay.circuit = better.circuit;
+                    (wire, place) = (better.wire, better.place);
+                    let route = place.route();
+                    self.tell(SessionState::Moved {
+                        address: route.address,
+                        route: route.kind,
+                    });
+                    self.learn_addresses(&place);
+                }
+            }
             let done = tokio::select! {
                 step = wire.step() => match step {
-                    Ok(Step::Event(LinkEvent::Circuit { circuit: number, event })) if number == circuit => {
-                        match check(&event, &place, &name, false) {
+                    Ok(Step::Event(LinkEvent::Circuit { circuit, event })) if circuit == relay.circuit => {
+                        match check(&event, &place.to_string(), &name, false) {
                             Ok(()) => relay.on_event(event),
                             Err(error) => return Ok(Pause::Lost(error)),
                         }
                     }
-                    Ok(Step::Event(_) | Step::Room) => Ok(()),
-                    Err(lost) => return Ok(Pause::Lost(lost.at(&place))),
+                    Ok(Step::Event(_) | Step::Room | Step::Alive) => Ok(()),
+                    Err(lost) => {
+                        let error = lost.at(&place.to_string());
+                        self.net.heed(&place, &error).await;
+                        return Ok(Pause::Lost(error));
+                    }
                 },
+                () = search.answer() => Ok(()),
                 command = self.commands.recv() => match command {
                     None | Some(Command::Close) => {
-                        wire.close_circuit(circuit);
+                        wire.close_circuit(relay.circuit);
                         wire.finish().await;
                         return Err(Closed);
                     }
                     Some(Command::Reload) => {
-                        wire.close_circuit(circuit);
-                        return Ok(Pause::Reload(Box::new(wire), address));
+                        wire.close_circuit(relay.circuit);
+                        return Ok(Pause::Reload(Box::new(wire), place));
                     }
                     Some(Command::Wake) => {
                         wire.check();
+                        self.look_up().await;
+                        search.begin(&self.net, &self.machine, &place);
                         Ok(())
                     }
                     Some(Command::Frame(frame)) => relay.on_frame(&mut wire, &frame),
-                }
+                },
             };
             if let Err(error) = done.and_then(|()| relay.upload(&mut wire)) {
-                return Ok(Pause::Lost(CoreError::ended(error, &place)));
+                return Ok(Pause::Lost(CoreError::ended(error, &place.to_string())));
             }
+        }
+    }
+
+    /// A second connection to an address of the machine itself. What the page sends meanwhile
+    /// waits, and goes to only one of the two.
+    async fn enter_directly(&self) -> Option<Opened> {
+        let entering = self.net.connect(&self.machine, Ways::Direct);
+        timeout(MOVE_PATIENCE, entering).await.ok()?.ok()
+    }
+
+    fn learn_addresses(&self, place: &Place) {
+        let learning = learn_addresses(self.net.clone(), self.machine.clone(), place.clone());
+        tokio::spawn(learning);
+    }
+}
+
+/// Looks whether a machine that is reached through Connect also answers by itself.
+#[derive(Default)]
+struct Search {
+    /// Ends with this.
+    running: JoinSet<bool>,
+    found: bool,
+}
+
+impl Search {
+    /// In place of the search before: the network may be another one.
+    fn begin(&mut self, net: &Net, machine: &Record, place: &Place) {
+        self.running = JoinSet::new();
+        self.found = false;
+        if place.direct().is_some() {
+            return;
+        }
+        let (net, machine) = (net.clone(), machine.clone());
+        self.running.spawn(async move {
+            let Ok(mut reached) = net.race(&machine, Ways::Direct).await else {
+                return false;
+            };
+            reached.wire.close_circuit(reached.circuit);
+            reached.wire.finish().await;
+            true
+        });
+    }
+
+    /// Never ends when nothing is running.
+    async fn answer(&mut self) {
+        match self.running.join_next().await {
+            Some(answer) => self.found = answer.unwrap_or(false),
+            None => std::future::pending().await,
         }
     }
 }
@@ -274,15 +357,15 @@ enum Woken {
 async fn attempt(
     net: Net,
     machine: Record,
-    socket: Option<(Wire, Address)>,
+    socket: Option<(Wire, Place)>,
 ) -> Result<Opened, CoreError> {
-    if let Some((wire, address)) = socket {
-        let again = net.greet(wire, &address, Goal::Connect(machine.key));
+    if let Some((wire, place)) = socket {
+        let again = net.greet(wire, &place, Goal::Connect(machine.key));
         if let Ok(Ok(reached)) = timeout(HANDSHAKE_TIME, again).await {
             return net.enter(reached, &machine).await;
         }
     }
-    net.connect(&machine).await
+    net.connect(&machine, Ways::All).await
 }
 
 /// What a machine says of itself in the handshake: its name.
@@ -296,9 +379,9 @@ pub(crate) fn machine_name(about: &[u8]) -> Option<String> {
 /// Asks the machine where else it can be reached, on a connection of its own because the page's
 /// messages have their own numbers. A phone that may only watch gets no answer and keeps what
 /// it knows.
-async fn learn_addresses(net: Net, machines: Arc<Machines>, machine: Record, working: Address) {
+async fn learn_addresses(net: Net, machine: Record, place: Place) {
     let listed = async {
-        let reached = net.reach(&working, Goal::Connect(machine.key)).await?;
+        let reached = net.reach(&place, Goal::Connect(machine.key)).await?;
         let mut opened = net.enter(reached, &machine).await?;
         let listed = opened.call(ServerAddresses {}).await;
         opened.finish().await;
@@ -306,12 +389,14 @@ async fn learn_addresses(net: Net, machines: Arc<Machines>, machine: Record, wor
     }
     .await;
     // Every connection asks again, so a failure here loses nothing.
-    let _ = machines
+    let _ = net
+        .machines
         .update(&machine.alias, |record| {
             record.name.clone_from(&machine.name);
-            match listed {
-                Ok(Ok(listed)) => record.learn(&working, &address::reachable(&listed)),
-                _ => record.prefer(&working),
+            match (listed, place.direct()) {
+                (Ok(Ok(listed)), working) => record.learn(working, &address::reachable(&listed)),
+                (_, Some(working)) => record.prefer(working),
+                _ => {}
             }
         })
         .await;
@@ -319,7 +404,7 @@ async fn learn_addresses(net: Net, machines: Arc<Machines>, machine: Record, wor
 
 /// 0.5 s, doubling to 10 s. `share` in `0..=1` shortens the wait by up to half, so that many
 /// phones do not come back at the same instant.
-fn delay(failures: u32, share: f64) -> Duration {
+pub(crate) fn delay(failures: u32, share: f64) -> Duration {
     let ceiling = (500_u64 << failures.min(5)).min(10_000);
     Duration::from_millis(ceiling).mul_f64(0.5 + share / 2.0)
 }
@@ -339,6 +424,19 @@ struct Relay {
     circuit: u32,
     /// By the page's number.
     requests: BTreeMap<u32, Request>,
+    /// The page's calls that the machine has not answered.
+    calls: HashSet<u64>,
+}
+
+/// The number of a call, and of the reply to it.
+#[derive(Deserialize)]
+struct Numbered {
+    id: u64,
+}
+
+fn number_of(message: &[u8]) -> Option<u64> {
+    let numbered: Numbered = serde_json::from_slice(message).ok()?;
+    Some(numbered.id)
 }
 
 struct Request {
@@ -349,12 +447,34 @@ struct Request {
 }
 
 impl Relay {
+    fn new(page: Arc<dyn Page>, circuit: u32) -> Self {
+        Self {
+            page,
+            circuit,
+            requests: BTreeMap::new(),
+            calls: HashSet::new(),
+        }
+    }
+
+    /// Whether nothing is under way that belongs to this circuit.
+    fn is_quiet(&self) -> bool {
+        self.requests.is_empty() && self.calls.is_empty()
+    }
+
     fn on_event(&mut self, event: Event) -> Result<(), Misuse> {
         match event {
             Event::Message {
                 lane: Lane::Main | Lane::Terminals,
                 bytes,
-            } => self.page.receive(bridge::message(&bytes)),
+            } => {
+                // Only replies have a number at their top.
+                if !self.calls.is_empty()
+                    && let Some(id) = number_of(&bytes)
+                {
+                    self.calls.remove(&id);
+                }
+                self.page.receive(bridge::message(&bytes));
+            }
             Event::Head { stream, bytes } => self.about(stream, |id| bridge::head(id, &bytes)),
             Event::Body { stream, bytes } => self.about(stream, |id| bridge::body(id, &bytes)),
             Event::End { stream } => {
@@ -390,7 +510,8 @@ impl Relay {
         match frame {
             FromPage::Message(bytes) => match circuit.send(Lane::Main, bytes.to_vec()) {
                 Err(Misuse::Size) => self.page.receive(bridge::reset(0, ResetCode::TooLarge)),
-                sent => return sent,
+                Err(other) => return Err(other),
+                Ok(()) => self.calls.extend(number_of(bytes)),
             },
             FromPage::Request { id, head } => {
                 let code = match circuit.request(head) {

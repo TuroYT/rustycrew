@@ -153,6 +153,7 @@ mod tests {
             path: path.into(),
             branch: branch.map(Into::into),
             base_branch: None,
+            borrowed: false,
         }
     }
 

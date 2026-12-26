@@ -68,15 +68,20 @@
 .scrim {
   animation: fade-in 200ms ease-out;
 }
-/* What is in it fades with it. */
-.route-modal-scrim {
-  animation: fade-in var(--leave) ease-out;
+/* What it covers fades behind it. The window itself never does: two texts would show at once. */
+.route-modal-scrim::before {
+  animation: fade-in 200ms ease-out;
 }
 .card-arriving {
   transform-origin: 50% 100%;
   animation:
     rise var(--spring-time) var(--spring),
     fade-in 200ms ease-out;
+}
+
+/* A message just sent goes up through where the rows after it are. */
+[data-landing] ~ :not(.timeline-foot) {
+  animation: fade-in var(--leave) ease-out calc(var(--spring-time) * 0.6) backwards;
 }
 
 /* The picture of something that is no longer there: see `leave` in src/ui/motion.rs. */
@@ -99,6 +104,7 @@
   inset: 0;
   background: var(--backdrop);
 }
+.ghost::before,
 .ghost :is(*, *::before, *::after) {
   animation: none !important;
   transition: none !important;

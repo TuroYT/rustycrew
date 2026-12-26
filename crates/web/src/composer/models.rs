@@ -244,6 +244,14 @@ fn remember_model(app: App, agent: &AgentId, model: String) {
     });
 }
 
+/// The name of a model next to the logo of its agent, which says the rest.
+fn short_name(name: &str) -> &str {
+    name.strip_prefix("Claude ")
+        .map(str::trim_start)
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(name)
+}
+
 /// The next one in a list, going round.
 fn around(at: usize, count: usize, by: isize) -> usize {
     let count = count.max(1) as isize;
@@ -446,7 +454,7 @@ pub fn ModelButton(
             }
         >
             <AgentLogo agent/>
-            <span class="control-label">{move || model.get()}</span>
+            <span class="control-label">{move || model.with(|name| short_name(name).to_owned())}</span>
             {move || mark.get().map(|mark| match mark {
                 Mark::Word(word) => view! { <span class="control-effort">{word}</span> }.into_any(),
                 Mark::Bars { count, filled } => {
@@ -1112,6 +1120,15 @@ fn Efforts(
 mod tests {
     use super::*;
     use rustycrew_proto::{Capabilities, Driver, ModelInfo};
+
+    #[test]
+    fn the_button_leaves_out_what_the_logo_says() {
+        assert_eq!(short_name("Claude Opus 5.6"), "Opus 5.6");
+        assert_eq!(short_name("GPT-5.5 Codex"), "GPT-5.5 Codex");
+        assert_eq!(short_name("claude-custom"), "claude-custom");
+        assert_eq!(short_name("Claude"), "Claude");
+        assert_eq!(short_name("Claude "), "Claude ");
+    }
 
     fn agent(id: &str, models: &[&str], default: Option<&str>) -> AgentInfo {
         AgentInfo {

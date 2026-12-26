@@ -683,6 +683,12 @@ impl Actor {
         let created = project
             .as_ref()
             .is_none_or(|project| !is_missing(workspace, project));
+        if worktree && workspace.borrowed {
+            return conflict(format!(
+                "RustyCrew did not make the worktree {}, so it does not remove it. Delete only the thread.",
+                workspace.path
+            ));
+        }
         let worktree = (worktree && created && workspace.kind == WorkspaceKind::Worktree)
             .then(|| workspace.path.clone());
         let app = &self.app;

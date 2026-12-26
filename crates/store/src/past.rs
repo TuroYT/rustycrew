@@ -4,6 +4,7 @@ use crate::db::begin;
 use crate::{NativeSession, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use rustycrew_proto::{AgentId, Millis, ThreadId};
+use std::collections::HashSet;
 
 /// What was read from a session file, good for as long as its size and date stay.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +107,13 @@ pub(crate) fn import_save(conn: &Connection, import: &Import) -> Result<()> {
         import.seen_at
     ])?;
     Ok(())
+}
+
+/// Every native conversation that began in a thread, also when the thread left it or is gone.
+pub(crate) fn own_sessions(conn: &Connection) -> Result<HashSet<String>> {
+    let mut stmt = conn.prepare_cached("SELECT native_id FROM own_sessions")?;
+    let ids = stmt.query_map([], |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn sessions(conn: &Connection) -> Result<Vec<(ThreadId, NativeSession)>> {

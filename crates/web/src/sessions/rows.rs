@@ -1,12 +1,12 @@
 //! One folder of the list, and its sessions.
 
 use super::Finder;
-use super::pick::{Key, Scope, count_of, is_wanted, key, needs_project, open_words, ticked};
+use super::pick::{Key, Scope, count_of, is_gone, is_wanted, key, open_words, ticked};
 use crate::clock::{ago_long, full_date};
 use crate::router::Route;
 use crate::ui::{AgentLogo, Button, Checkbox, Glyph, Icon, Kind, Select, SelectOption, Size};
 use leptos::prelude::*;
-use rustycrew_proto::{PastSession, SessionFolder};
+use rustycrew_proto::{PastSession, ProjectId, SessionFolder};
 use std::collections::HashMap;
 
 /// Rows at first for each folder, when several are listed.
@@ -22,6 +22,15 @@ pub(super) fn Folder(
     folder: Memo<Option<SessionFolder>>,
 ) -> impl IntoView {
     let more = RwSignal::new(0usize);
+    let gone = Memo::new(move |_| folder.with(|f| f.as_ref().is_some_and(is_gone)));
+    let unfolded = RwSignal::new(false);
+    // Dozens of them at the end of the list would only be in the way.
+    let folded = Memo::new(move |_| {
+        gone.get()
+            && !unfolded.get()
+            && finder.scope.with(|scope| *scope == Scope::All)
+            && finder.query.with(|query| query.trim().is_empty())
+    });
     let limit = Memo::new(move |_| {
         let alone = finder.scope.with(|scope| *scope != Scope::All);
         let searched = finder.query.with(|query| !query.trim().is_empty());
@@ -29,13 +38,16 @@ pub(super) fn Folder(
         first + more.get()
     });
     let sessions = move || {
-        let limit = limit.get();
+        let limit = if folded.get() { 0 } else { limit.get() };
         folder.with(|folder| {
             let sessions = folder.iter().flat_map(|folder| &folder.sessions);
             sessions.take(limit).cloned().collect::<Vec<_>>()
         })
     };
     let hidden = Memo::new(move |_| {
+        if folded.get() {
+            return 0;
+        }
         let all = folder.with(|folder| folder.as_ref().map_or(0, |f| f.sessions.len()));
         all.saturating_sub(limit.get())
     });
@@ -49,7 +61,8 @@ pub(super) fn Folder(
     };
     view! {
         <section class="sessions-folder">
-            <Head finder folder/>
+            <Head finder folder gone folded unfolded/>
+            <Show when=move || gone.get() && !folded.get()><Gone finder/></Show>
             <ul>
                 <For each=sessions key=row_key let:session>
                     <Row finder folder messages session/>
@@ -72,7 +85,13 @@ pub(super) fn Folder(
 
 /// The name of the folder, with a box for all of its sessions.
 #[component]
-fn Head(finder: Finder, folder: Memo<Option<SessionFolder>>) -> impl IntoView {
+fn Head(
+    finder: Finder,
+    folder: Memo<Option<SessionFolder>>,
+    gone: Memo<bool>,
+    folded: Memo<bool>,
+    unfolded: RwSignal<bool>,
+) -> impl IntoView {
     let picked = finder.picked;
     let of = move |read: fn(&SessionFolder) -> String| {
         move || folder.with(|folder| folder.as_ref().map(read).unwrap_or_default())
@@ -84,12 +103,11 @@ fn Head(finder: Finder, folder: Memo<Option<SessionFolder>>) -> impl IntoView {
             })
         })
     });
-    let lost = Memo::new(move |_| folder.with(|f| f.as_ref().is_some_and(needs_project)));
     let locked = Signal::derive(move || {
         folder.with(|folder| {
-            folder.as_ref().is_none_or(|folder| {
-                !folder.sessions.iter().any(is_wanted) || !is_placed(finder, folder)
-            })
+            folder
+                .as_ref()
+                .is_none_or(|folder| !folder.sessions.iter().any(is_wanted))
         })
     });
     let change = move |on: bool| {
@@ -114,60 +132,57 @@ fn Head(finder: Finder, folder: Memo<Option<SessionFolder>>) -> impl IntoView {
                 bare=true disabled=locked checked=Signal::derive(move || state.get().0)
                 partly=Signal::derive(move || state.get().1) on_change=change
             />
-            <h3 class="truncate" dir="auto">{of(|folder| folder.name.clone())}</h3>
-            <small class="truncate" dir="ltr">{of(|folder| folder.path.clone())}</small>
+            <h3 class="truncate" dir="auto">
+                <Show when=move || gone.get() fallback=move || of(|folder| folder.name.clone())>
+                    <button
+                        type="button" class="sessions-fold truncate"
+                        aria-expanded=move || (!folded.get()).to_string()
+                        on:click=move |_| unfolded.set(folded.get_untracked())
+                    >
+                        <Glyph icon=Icon::ChevronRight/>
+                        {of(|folder| folder.name.clone())}
+                    </button>
+                </Show>
+            </h3>
+            <small class="truncate" dir="ltr">
+                {move || folder.with(|f| f.as_ref().map(|f| finder.short(&f.path)))}
+            </small>
             <small class="sessions-count">
                 {of(|folder| count_of(folder.sessions.len(), "session"))}
             </small>
         </header>
-        <Show when=move || lost.get()><Lost finder folder/></Show>
     }
 }
 
-/// Whether it is known which project the sessions of `folder` go to.
-fn is_placed(finder: Finder, folder: &SessionFolder) -> bool {
-    !needs_project(folder) || finder.into.with(|into| into.contains_key(&folder.path))
-}
+/// The value of "No project" in the list of places.
+const NO_PROJECT: &str = "";
 
-/// The folder is gone: asks for the project that its sessions go to.
+/// Asks where the sessions go whose folder is gone. One answer for all of them.
 #[component]
-fn Lost(finder: Finder, folder: Memo<Option<SessionFolder>>) -> impl IntoView {
-    let path = move || folder.with(|f| f.as_ref().map(|f| f.path.clone()).unwrap_or_default());
-    let projects = Signal::derive(move || {
+fn Gone(finder: Finder) -> impl IntoView {
+    let places = Signal::derive(move || {
+        let mut options = vec![SelectOption::new(NO_PROJECT, "No project")];
         finder.app.shell.projects.with(|projects| {
-            let options = projects.iter().map(|project| SelectOption {
-                hint: project.path.clone(),
+            options.extend(projects.iter().map(|project| SelectOption {
+                hint: finder.short(&project.path),
                 ..SelectOption::new(project.id.as_str(), project.name.clone())
-            });
-            options.collect::<Vec<_>>()
-        })
+            }));
+        });
+        options
     });
     let value = Signal::derive(move || {
-        let path = path();
-        let chosen = finder.into.with(|into| into.get(&path).cloned());
-        chosen.map(|id| id.into_string()).unwrap_or_default()
+        let into = finder.into.get();
+        into.map_or_else(|| NO_PROJECT.to_owned(), ProjectId::into_string)
     });
     let choose = move |id: String| {
-        finder.into.update(|into| {
-            into.insert(untrack(path), id.as_str().into());
-        });
+        finder
+            .into
+            .set((id != NO_PROJECT).then(|| id.as_str().into()));
     };
     view! {
-        <div class="sessions-lost">
-            <Glyph icon=Icon::TriangleAlert/>
-            <span>
-                {move || if projects.with(Vec::is_empty) {
-                    "This folder is gone. Add a project first, to import its sessions there."
-                } else {
-                    "This folder is gone. Choose the project its sessions go to."
-                }}
-            </span>
-            <Show when=move || !projects.with(Vec::is_empty)>
-                <Select
-                    label="Project" placeholder="Choose a project" size=Size::Xs
-                    options=projects value on_change=choose
-                />
-            </Show>
+        <div class="sessions-gone">
+            <span>"They can still be read, and go on in a folder of another project or in one of their own."</span>
+            <Select label="Bring them into" size=Size::Xs options=places value on_change=choose/>
         </div>
     }
 }
@@ -189,13 +204,6 @@ fn Row(
     let when = ago_long(now, session.last_active);
     let exact = full_date(session.last_active, format);
     let agent = session.agent.clone();
-    let placed = move || {
-        folder.with(|folder| {
-            folder
-                .as_ref()
-                .is_some_and(|folder| is_placed(finder, folder))
-        })
-    };
     let (ticked, changed, counted, opening) = (id.clone(), id.clone(), id.clone(), id);
     let count = move || {
         let count = messages.with(|messages| messages.get(&counted).copied());
@@ -216,10 +224,10 @@ fn Row(
     });
     let ran_in = session.ran_in.clone().map(|ran_in| {
         let tip = ran_in.clone();
-        view! { <span class="truncate sessions-place" dir="ltr" data-tip=tip>{ran_in}</span> }
+        view! { <span class="truncate sessions-place" dir="ltr" data-tip=tip>{finder.short(&ran_in)}</span> }
     });
     let busy = Signal::derive(move || finder.opening.with(|at| at.as_ref() == Some(&opening)));
-    let locked = Signal::derive(move || !placed() || finder.opening.with(Option::is_some));
+    let locked = Signal::derive(move || finder.opening.with(Option::is_some));
     let button = match session.thread_id.clone().filter(|_| !session.behind) {
         Some(thread) => view! {
             <Button
@@ -237,8 +245,11 @@ fn Row(
             let words = if session.behind { "Update" } else { "Import" };
             let session = session.clone();
             let run = move |_| {
-                let wanted = folder
-                    .with_untracked(|folder| untrack(|| finder.wanted(folder.as_ref()?, &session)));
+                let wanted = folder.with_untracked(|folder| {
+                    folder
+                        .as_ref()
+                        .map(|folder| finder.wanted(folder, &session))
+                });
                 if let Some(wanted) = wanted {
                     finder.open(wanted);
                 }
@@ -258,7 +269,7 @@ fn Row(
         <li class="sessions-row">
             <Checkbox
                 label=title.clone() bare=true
-                disabled=Signal::derive(move || !wanted || !placed())
+                disabled=!wanted
                 checked=Signal::derive(move || {
                     wanted && finder.picked.with(|picked| picked.contains(&ticked))
                 })

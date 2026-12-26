@@ -12,14 +12,15 @@ use rustycrew_agents::{Launch, models::Manifest};
 use rustycrew_platform::{files, program};
 use rustycrew_proto::Driver;
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
     path::Path,
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use url::Url;
 
-const MODELS: &str =
+pub const MODELS: &str =
     "https://raw.githubusercontent.com/TuroYT/rustycrew/main/crates/agents/src/models.json";
 const CLAUDE: &str = "https://downloads.claude.ai/claude-code-releases/latest";
 const CLAUDE_NPM: &str = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest";
@@ -31,6 +32,52 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// Many times the size of any of the files.
 const MAX_BYTES: usize = 1024 * 1024;
 const CACHE: &str = "models.json";
+
+/// Between two looks at the same address.
+const EVERY: Duration = Duration::from_secs(60 * 60);
+/// The first pause after one that could not be reached. It doubles up to an hour.
+const AGAIN: Duration = Duration::from_secs(5 * 60);
+
+/// Why nothing new is known.
+#[derive(Debug, thiserror::Error)]
+pub enum Miss {
+    /// No answer at all, as without a network.
+    #[error("{0}")]
+    Unreached(String),
+    /// There is nothing to use there. Asking again soon would not change it.
+    #[error("{0}")]
+    Useless(String),
+}
+
+/// When each address is asked again.
+#[derive(Debug, Default)]
+pub struct Rounds(HashMap<&'static str, Round>);
+
+#[derive(Debug)]
+struct Round {
+    at: Instant,
+    /// The pause before it, when the address could not be reached.
+    pause: Option<Duration>,
+}
+
+impl Rounds {
+    pub fn is_due(&self, address: &str, now: Instant) -> bool {
+        self.0.get(address).is_none_or(|round| round.at <= now)
+    }
+
+    pub fn note(&mut self, address: &'static str, was_reached: bool, now: Instant) {
+        let before = self.0.get(address).and_then(|round| round.pause);
+        let pause = (!was_reached).then(|| before.map_or(AGAIN, |before| before * 2).min(EVERY));
+        let at = now + pause.unwrap_or(EVERY);
+        self.0.insert(address, Round { at, pause });
+    }
+
+    /// When to look again.
+    pub fn next(&self, now: Instant) -> Instant {
+        let next = self.0.values().map(|round| round.at).min();
+        next.unwrap_or(now + EVERY).max(now)
+    }
+}
 
 pub fn is_offline() -> bool {
     std::env::var_os(OFFLINE).is_some_and(|value| !value.is_empty())
@@ -53,9 +100,9 @@ pub fn remembered(home: &Path) -> Manifest {
 }
 
 /// Reads the published list of models, and keeps it for the next start.
-pub async fn manifest(home: &Path) -> Result<Manifest, String> {
+pub async fn manifest(home: &Path) -> Result<Manifest, Miss> {
     let bytes = get(MODELS).await?;
-    let manifest = Manifest::parse(&bytes).map_err(|error| error.to_string())?;
+    let manifest = Manifest::parse(&bytes).map_err(|error| Miss::Useless(error.to_string()))?;
     if let Err(error) = keep(home, &bytes) {
         tracing::warn!("could not save the list of models: {error}");
     }
@@ -71,7 +118,8 @@ fn keep(home: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Where a program came from.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Source {
-    latest: &'static str,
+    /// Address of its newest version.
+    pub latest: &'static str,
     pub update: String,
 }
 
@@ -113,9 +161,10 @@ fn installed_by(driver: Driver, program: &str) -> Option<Source> {
     Some(Source { latest, update })
 }
 
-pub async fn latest(source: &Source) -> Result<String, String> {
+pub async fn latest(source: &Source) -> Result<String, Miss> {
     let answer = get(source.latest).await?;
-    version(&answer).ok_or_else(|| format!("{} does not name a version", source.latest))
+    version(&answer)
+        .ok_or_else(|| Miss::Useless(format!("{} does not name a version", source.latest)))
 }
 
 /// The version in a package description, or in a file with nothing else.
@@ -132,18 +181,18 @@ fn version(answer: &[u8]) -> Option<String> {
     is_version.then_some(version)
 }
 
-async fn get(address: &str) -> Result<Vec<u8>, String> {
+async fn get(address: &str) -> Result<Vec<u8>, Miss> {
     timeout(PATIENCE, download(address))
         .await
-        .unwrap_or_else(|_| Err(format!("{address} does not answer")))
+        .unwrap_or_else(|_| Err(Miss::Unreached(format!("{address} does not answer"))))
 }
 
-async fn download(address: &str) -> Result<Vec<u8>, String> {
-    let url = Url::parse(address).map_err(|error| error.to_string())?;
+async fn download(address: &str) -> Result<Vec<u8>, Miss> {
+    let url = Url::parse(address).map_err(|error| Miss::Useless(error.to_string()))?;
     let stream = dial::stream(address, &url)
         .await
-        .map_err(|error| error.to_string())?;
-    let failed = |error: hyper::Error| format!("{address}: {error}");
+        .map_err(|error| Miss::Unreached(error.to_string()))?;
+    let failed = |error: hyper::Error| Miss::Unreached(format!("{address}: {error}"));
     let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
         .await
         .map_err(failed)?;
@@ -157,13 +206,16 @@ async fn download(address: &str) -> Result<Vec<u8>, String> {
             concat!("rustycrew/", env!("CARGO_PKG_VERSION")),
         )
         .body(Empty::<Bytes>::new())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Miss::Useless(error.to_string()))?;
     let answer = sender.send_request(request).await.map_err(failed)?;
     if !answer.status().is_success() {
-        return Err(format!("{address} answers {}", answer.status()));
+        return Err(Miss::Useless(format!(
+            "{address} answers {}",
+            answer.status()
+        )));
     }
     let body = Limited::new(answer.into_body(), MAX_BYTES).collect().await;
-    let body = body.map_err(|error| format!("{address}: {error}"))?;
+    let body = body.map_err(|error| Miss::Useless(format!("{address}: {error}")))?;
     Ok(body.to_bytes().into())
 }
 
@@ -269,11 +321,46 @@ mod tests {
             answer.into_bytes()
         };
         let read = get(&serve(answer(MAX_BYTES)).await).await;
-        assert_eq!(read.map(|bytes| bytes.len()), Ok(MAX_BYTES));
+        assert_eq!(read.unwrap().len(), MAX_BYTES);
         assert!(get(&serve(answer(MAX_BYTES + 1)).await).await.is_err());
         let gone = b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n".to_vec();
         let error = get(&serve(gone).await).await.unwrap_err();
-        assert!(error.contains("404"), "{error}");
+        assert!(
+            matches!(&error, Miss::Useless(why) if why.contains("404")),
+            "{error}"
+        );
         assert!(get("nothing").await.is_err());
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/file", closed.local_addr().unwrap());
+        drop(closed);
+        let error = get(&address).await.unwrap_err();
+        assert!(matches!(error, Miss::Unreached(_)), "{error}");
+    }
+
+    #[test]
+    fn only_an_address_that_cannot_be_reached_is_asked_again_soon() {
+        let start = Instant::now();
+        let mut rounds = Rounds::default();
+        assert!(rounds.is_due("a", start) && rounds.is_due("b", start));
+        assert_eq!(rounds.next(start), start + EVERY, "nothing to ask");
+        rounds.note("a", true, start);
+        rounds.note("b", false, start);
+        let soon = start + AGAIN;
+        assert_eq!(rounds.next(start), soon);
+        assert!(rounds.is_due("b", soon) && !rounds.is_due("a", soon));
+        // Longer each time, up to an hour.
+        let pauses: Vec<u64> = (0..5)
+            .map(|_| {
+                rounds.note("b", false, soon);
+                (rounds.next(soon) - soon).as_secs() / 60
+            })
+            .collect();
+        assert_eq!(pauses, [10, 20, 40, 55, 55], "the other one is asked then");
+        rounds.note("b", true, soon);
+        rounds.note("b", false, soon);
+        assert_eq!(rounds.next(soon), soon + AGAIN, "it was back meanwhile");
+        // Late, as after the computer slept.
+        let late = start + EVERY * 9;
+        assert_eq!(rounds.next(late), late);
     }
 }
