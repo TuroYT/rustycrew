@@ -10,21 +10,26 @@ use crate::{
         tools::{self, Root},
         usage::{self, Spending},
     },
+    probe::{claude_commands, claude_default, claude_models},
     *,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use rustycrew_platform::path::with_slashes;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{collections::HashMap, path::Path};
 
 /// Model name of messages Claude Code writes itself.
 const SYNTHETIC: &str = "<synthetic>";
+/// What to do about a model that is refused.
+const UPDATE_HINT: &str =
+    "Update Claude Code with `claude update` in a terminal, or choose another model.";
 
 /// The settings a turn runs with.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Config {
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub tuning: Tuning,
     pub mode: PermissionMode,
     pub plan: bool,
 }
@@ -33,6 +38,7 @@ impl Config {
     pub fn new(
         model: Option<String>,
         effort: Option<String>,
+        tuning: Tuning,
         mode: PermissionMode,
         plan: bool,
     ) -> Self {
@@ -41,9 +47,32 @@ impl Config {
         Self {
             model: chosen(model),
             effort: chosen(effort),
+            tuning,
             mode,
             plan,
         }
+    }
+
+    /// What Claude Code calls the choices that have no flag of their own.
+    pub fn settings(&self) -> Map<String, Value> {
+        let tuning = &self.tuning;
+        [
+            ("fastMode", tuning.fast),
+            ("ultracode", tuning.ultracode),
+            ("alwaysThinkingEnabled", tuning.thinking),
+        ]
+        .into_iter()
+        .filter_map(|(name, on)| Some((name.to_owned(), on?.into())))
+        .collect()
+    }
+
+    /// The same for a process that runs already, and has to forget the choices before.
+    fn live_settings(&self) -> Value {
+        json!({
+            "effortLevel": self.effort,
+            "fastMode": self.tuning.fast.unwrap_or_default(),
+            "ultracode": self.tuning.ultracode.unwrap_or_default(),
+        })
     }
 
     pub fn native_mode(&self) -> &'static str {
@@ -70,7 +99,7 @@ enum Control {
     Initialize,
     Mode(&'static str),
     Model,
-    Effort,
+    Settings,
     Context,
     /// The answer changes nothing.
     Other,
@@ -160,6 +189,7 @@ pub(super) struct Machine {
     turns: u64,
     held: Vec<Prompt>,
     restart: bool,
+    asks_settings: bool,
     /// Why the process is about to end, when it said so.
     fatal: Option<String>,
     streams: HashMap<Option<String>, Stream>,
@@ -192,6 +222,7 @@ impl Machine {
             turns: 0,
             held: Vec::new(),
             restart: false,
+            asks_settings: false,
             fatal: None,
             streams: HashMap::new(),
             rows: HashMap::new(),
@@ -244,6 +275,11 @@ impl Machine {
         self.turn.as_ref().is_some_and(|turn| turn.live)
     }
 
+    /// Every new process is asked for its settings, as its command line has no place for them.
+    pub fn ask_settings_at_start(&mut self) {
+        self.asks_settings = true;
+    }
+
     /// Greets a new process.
     pub fn connect(&mut self) {
         self.restart = false;
@@ -256,11 +292,18 @@ impl Machine {
             Control::Initialize,
             json!({ "subtype": "initialize", "hooks": null, "forwardSubagentText": true }),
         );
-        // Otherwise thinking blocks arrive empty.
-        self.control(
-            Control::Other,
-            json!({ "subtype": "set_max_thinking_tokens", "thinking_display": "summarized" }),
-        );
+        if self.config.tuning.thinking != Some(false) {
+            // Otherwise thinking blocks arrive empty.
+            self.control(
+                Control::Other,
+                json!({ "subtype": "set_max_thinking_tokens", "thinking_display": "summarized" }),
+            );
+        }
+        let settings = self.config.settings();
+        if self.asks_settings && !settings.is_empty() {
+            let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
+            self.control(Control::Settings, request);
+        }
         self.release_prompts();
     }
 
@@ -272,9 +315,10 @@ impl Machine {
             AgentCommand::Configure {
                 model,
                 effort,
+                tuning,
                 mode,
                 plan,
-            } => self.configure(Config::new(model, effort, mode, plan)),
+            } => self.configure(Config::new(model, effort, tuning, mode, plan)),
             // Ending the process is the caller's work.
             AgentCommand::Shutdown => {
                 if self.is_working() {
@@ -374,11 +418,15 @@ impl Machine {
             || self
                 .controls
                 .values()
-                .any(|control| matches!(control, Control::Effort));
+                .any(|control| matches!(control, Control::Settings));
         if self.held.is_empty() || (undecided && !self.is_working()) {
             return;
         }
-        let held = std::mem::take(&mut self.held);
+        let mut held = std::mem::take(&mut self.held);
+        if self.config.tuning.ultrathink {
+            held.iter_mut()
+                .for_each(|prompt| ask_to_think(&mut prompt.text));
+        }
         for prompt in &held {
             self.effects.frames.push(user_frame(prompt));
         }
@@ -424,11 +472,13 @@ impl Machine {
         if old.native_mode() != self.config.native_mode() {
             self.set_mode();
         }
-        if old.effort != self.config.effort {
-            let settings = json!({ "effortLevel": self.config.effort });
+        let settings = self.config.live_settings();
+        if old.live_settings() != settings {
             let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
-            self.control(Control::Effort, request);
+            self.control(Control::Settings, request);
         }
+        // Read when the process starts, and never again.
+        self.restart |= old.tuning.thinking != self.config.tuning.thinking;
     }
 
     fn set_mode(&mut self) {
@@ -597,7 +647,7 @@ impl Machine {
     }
 
     fn set_commands(&mut self, list: &Value) {
-        let commands = commands(list);
+        let commands = claude_commands(list);
         if commands != self.commands {
             self.commands.clone_from(&commands);
             self.emit(AgentEvent::Commands { commands });
@@ -759,7 +809,8 @@ impl Machine {
             // The message is about the failure, and the result that follows repeats it.
             let text = tools::output(&message["content"]);
             if let Some(turn) = self.turn.as_mut().filter(|_| parent.is_none()) {
-                turn.api_error = Some(api_error(error, &text));
+                let model = self.config.model.as_deref();
+                turn.api_error = Some(api_error(error, &text, model));
             }
             return;
         }
@@ -896,47 +947,8 @@ impl Machine {
         let Some(row) = self.rows.get_mut(id) else {
             return;
         };
-        let call = &mut row.call;
-        call.output = tools::output(&block["content"]);
-        call.status = match (failed, denied || interrupting) {
-            (false, _) => ToolStatus::Completed,
-            (true, true) => ToolStatus::Cancelled,
-            (true, false) => ToolStatus::Failed,
-        };
-        match call.kind {
-            ToolKind::Command => {
-                if let Some((code, rest)) = tools::exit_code(&call.output).filter(|_| failed) {
-                    let rest = rest.to_owned();
-                    call.exit_code = Some(code);
-                    call.output = rest;
-                } else if !failed && result["returnCodeInterpretation"].is_null() {
-                    // A code with a meaning, such as grep's 1, is not given.
-                    call.exit_code = Some(0);
-                }
-                if call.output == tools::NO_OUTPUT {
-                    call.output.clear();
-                }
-            }
-            ToolKind::Edit if !failed => {
-                if let Some(change) = tools::applied(result, &self.root) {
-                    call.changes = vec![change];
-                }
-            }
-            ToolKind::Subagent if !failed => {
-                if let Some(report) = tools::report(result) {
-                    call.output = report;
-                }
-                if let Some(agent) = &mut call.agent {
-                    agent.tokens = result["totalTokens"].as_u64().or(agent.tokens);
-                }
-            }
-            _ => {}
-        }
-        call.background = !failed && tools::in_background(result);
-        if call.background {
-            call.status = ToolStatus::Running;
-            call.exit_code = None;
-        }
+        let stopped = denied || interrupting;
+        tools::settle(&mut row.call, block, result, &self.root, stopped);
         self.settle_row(id);
     }
 
@@ -1291,8 +1303,9 @@ impl Machine {
         let answer = &response["response"];
         match (control, error) {
             (Control::Initialize, None) => {
-                let models = models(&answer["models"]);
-                let current = current_model(&self.config, &answer["models"]);
+                let models = claude_models(&answer["models"]);
+                let own = self.config.model.clone();
+                let current = own.or_else(|| claude_default(&answer["models"]));
                 self.emit(AgentEvent::Models { models, current });
                 self.set_commands(&answer["commands"]);
             }
@@ -1301,11 +1314,12 @@ impl Machine {
             }
             (Control::Mode(wanted), error) => self.mode_answered(wanted, answer, error),
             (Control::Model, Some(error)) => {
-                let text = format!("The model was not changed: {error}");
+                let model = self.config.model.as_deref().unwrap_or("the usual one");
+                let text = format!("The model was not changed to {model}: {error}. {UPDATE_HINT}");
                 self.notice(NoticeLevel::Warning, text);
             }
-            (Control::Effort, error) => {
-                // Older versions only take the effort when they start.
+            (Control::Settings, error) => {
+                // Older versions only take these when they start.
                 self.restart |= error.is_some();
                 self.release_prompts();
             }
@@ -1344,7 +1358,7 @@ impl Machine {
 }
 
 /// Tools whose calls appear as something else than a tool row.
-fn is_quiet(name: &str) -> bool {
+pub(super) fn is_quiet(name: &str) -> bool {
     matches!(name, "ExitPlanMode" | "AskUserQuestion") || tasks::is_task_tool(name)
 }
 
@@ -1471,7 +1485,24 @@ fn reason(request: &Value) -> Option<String> {
     (!reason.is_empty()).then_some(reason)
 }
 
-fn api_error(kind: &str, text: &str) -> Failure {
+/// Claude Code reads the word in a message, but a command only at its very start.
+fn ask_to_think(text: &mut String) {
+    const ASK: &str = "Ultrathink:";
+    let said = text.trim_start();
+    if !said.is_empty() && !said.starts_with('/') && !said.starts_with(ASK) {
+        text.insert_str(0, "Ultrathink:\n");
+    }
+}
+
+fn api_error(kind: &str, text: &str, model: Option<&str>) -> Failure {
+    // The model itself was refused.
+    if kind == "model_not_found" || text.contains("issue with the selected model") {
+        let model = model.unwrap_or("This model");
+        let message = format!(
+            "{model} is not available: your account does not have it, or the installed Claude Code is too old for it. {UPDATE_HINT}"
+        );
+        return Failure::new(FailureClass::Other, message);
+    }
     let class = match kind {
         "authentication_failed" | "oauth_org_not_allowed" => FailureClass::Auth,
         "rate_limit" | "billing_error" => FailureClass::UsageLimit,
@@ -1511,55 +1542,40 @@ fn result_errors(frame: &Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn models(list: &Value) -> Vec<ModelInfo> {
-    let text = |value: &Value| {
-        value
-            .as_str()
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter(|model| model["value"] != "default")
-        .filter_map(|model| {
-            let id = text(&model["value"])?;
-            Some(ModelInfo {
-                name: text(&model["displayName"]).unwrap_or_else(|| id.clone()),
-                description: text(&model["description"]),
-                efforts: efforts::read(&model["supportedEffortLevels"], &Value::Null),
-                context_window: None,
-                id,
-            })
-        })
-        .collect()
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The chosen model, else the listed one that Claude Code's default stands for.
-fn current_model(config: &Config, list: &Value) -> Option<String> {
-    if config.model.is_some() {
-        return config.model.clone();
+    #[test]
+    fn deep_thinking_is_asked_for_in_the_message() {
+        for (said, sent) in [
+            ("Fix it", "Ultrathink:\nFix it"),
+            ("é", "Ultrathink:\né"),
+            ("", ""),
+            ("/compact now", "/compact now"),
+            ("Ultrathink: go", "Ultrathink: go"),
+        ] {
+            let mut text = said.to_owned();
+            ask_to_think(&mut text);
+            assert_eq!(text, sent);
+        }
     }
-    let list = list.as_array()?;
-    let default = list.iter().find(|model| model["value"] == "default")?;
-    list.iter().find(|model| {
-        model["value"] != "default" && model["resolvedModel"] == default["resolvedModel"]
-    })?["value"]
-        .as_str()
-        .map(str::to_owned)
-}
 
-fn commands(list: &Value) -> Vec<SlashCommand> {
-    let list = list.as_array().into_iter().flatten();
-    list.filter_map(|command| {
-        let text = |key: &str| command[key].as_str().unwrap_or_default().to_owned();
-        let name = command["name"].as_str()?;
-        // Names starting like this are internal.
-        (!name.starts_with("__")).then(|| SlashCommand {
-            name: name.trim_start_matches('/').to_owned(),
-            description: text("description"),
-            argument_hint: text("argumentHint"),
-        })
-    })
-    .collect()
+    #[test]
+    fn a_refused_model_says_what_to_do() {
+        let refused = api_error("model_not_found", "404", Some("claude-new"));
+        assert!(refused.message.starts_with("claude-new is not available"));
+        assert!(refused.message.contains("claude update"));
+        let text = "There's an issue with the selected model (x). It may not exist";
+        assert!(
+            api_error("invalid_request", text, None)
+                .message
+                .starts_with("This model")
+        );
+        assert!(
+            !api_error("overloaded", "busy", None)
+                .message
+                .contains("update")
+        );
+    }
 }

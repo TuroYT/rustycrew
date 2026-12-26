@@ -290,8 +290,19 @@ impl Actor {
 
     pub(super) async fn launched(&mut self, live: Result<Box<Live>, String>) -> Reply<()> {
         match live {
-            Ok(live) => {
+            Ok(mut live) => {
+                let copied_from = live.copied_from.take();
                 self.live = Some(live);
+                if let Some(holder) = copied_from {
+                    let place = match holder {
+                        SessionHolder::Terminal => "in a terminal",
+                        SessionHolder::Program => "in another program",
+                    };
+                    let text = format!(
+                        "This conversation is still open {place}. This thread goes on with a copy, so what is said there no longer appears here."
+                    );
+                    self.notice(NoticeLevel::Info, text).await?;
+                }
                 self.prompt().await
             }
             Err(error) => self.fail_turn(error).await,

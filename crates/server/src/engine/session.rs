@@ -12,6 +12,7 @@ use futures_util::{
 };
 use rustycrew_agents::{
     AgentCommand, AgentError, Launch, McpEndpoint, Session, SessionSpec, capabilities,
+    history::Source, models::Native,
 };
 use rustycrew_proto::*;
 use rustycrew_store::NativeSession;
@@ -39,6 +40,8 @@ pub(super) struct Live {
     pub ready: bool,
     /// Sent along with its first prompt.
     pub earlier: Option<String>,
+    /// It works on a copy, because the conversation is open there.
+    pub copied_from: Option<SessionHolder>,
 }
 
 /// Where a forked thread branches the native conversation of another one.
@@ -78,6 +81,7 @@ impl Live {
             session: rustycrew_agents::start(spec).await?,
             config,
             earlier,
+            copied_from: None,
         })
     }
 
@@ -93,13 +97,15 @@ impl Live {
     }
 
     /// Applies settings that differ from the current ones. False when the agent is gone.
-    pub fn configure(&mut self, config: &RunConfig) -> bool {
+    /// `native` is `config` in the words of the agent.
+    pub fn configure(&mut self, config: &RunConfig, native: Native) -> bool {
         if self.config == *config {
             return true;
         }
         let sent = self.session.commands.try_send(AgentCommand::Configure {
-            model: config.model.clone(),
-            effort: config.effort.clone(),
+            model: native.model,
+            effort: native.effort,
+            tuning: native.tuning,
             mode: config.mode,
             plan: config.plan,
         });
@@ -128,12 +134,13 @@ impl Actor {
             );
             return self.fail_turn(error).await;
         };
+        let native = self.app.catalog.native(&config);
         let reusable = !fresh
             && self.live.as_mut().is_some_and(|live| {
                 live.config.agent == config.agent
                     && live.starts_like(&start)
                     && !live.session.commands.is_closed()
-                    && live.configure(&config)
+                    && live.configure(&config, native.clone())
             });
         if reusable {
             return self.prompt().await;
@@ -144,23 +151,24 @@ impl Actor {
             let forgotten = self.app.store.session_set(&self.id, None).await;
             forgotten.map_err(internal)?;
         }
-        let native = if fresh {
+        let past = if fresh {
             None
         } else {
             self.native_session(&config.agent, start.launch.driver)
                 .await?
         };
-        let (resume, fork) = native.unzip();
+        let (resume, fork) = past.unzip();
         let earlier = match &resume {
             Some(_) => None,
             None if clears => None,
             None => transcript::before(&self.app, &self.id, &turn).await?,
         };
-        let spec = SessionSpec {
+        let mut spec = SessionSpec {
             launch: start.launch,
             cwd: start.cwd,
-            model: config.model.clone(),
-            effort: config.effort.clone(),
+            model: native.model,
+            effort: native.effort,
+            tuning: native.tuning,
             mode: config.mode,
             plan: config.plan,
             resume,
@@ -170,7 +178,12 @@ impl Actor {
         let closing = self.closing.clone();
         self.run_job(JobKind::Launch, async move {
             wait(closing).await;
+            let copied_from = find_conversation(&mut spec).await;
             let live = Live::start(spec, config, earlier).await;
+            let live = live.map(|live| Live {
+                copied_from,
+                ..live
+            });
             Done::Launched(live.map(Box::new).map_err(|error| error.to_string()))
         });
         Ok(())
@@ -242,6 +255,20 @@ impl Actor {
         self.timeline.forget_keys();
         closed
     }
+}
+
+/// Points the agent at the conversation it continues, which may have begun in another folder.
+/// One that is open elsewhere is copied: two agents writing to it would damage it.
+async fn find_conversation(spec: &mut SessionSpec) -> Option<SessionHolder> {
+    let id = spec.resume.clone()?;
+    let source = Source::of(&spec.launch)?;
+    let folder = spec.cwd.clone();
+    let found = tokio::task::spawn_blocking(move || source.continuation(&id, &folder)).await;
+    let found = found.ok()?;
+    spec.resume = Some(found.resume);
+    let holder = found.open_in.filter(|_| !spec.fork)?;
+    spec.fork = true;
+    Some(holder)
 }
 
 pub(super) async fn wait(closing: Option<Closing>) {

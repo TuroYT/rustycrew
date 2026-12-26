@@ -6,6 +6,7 @@
 //! A turn that started always ends with `TurnEnded`, before `Exited` when the process
 //! dies. Rows of background tasks may still change between turns.
 
+pub(crate) mod history;
 mod machine;
 #[cfg(test)]
 mod replay;
@@ -19,8 +20,9 @@ use crate::{
     *,
 };
 use machine::{Config, Machine};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
+pub(crate) use text::one_line;
 use tokio::time::{Instant, sleep_until};
 
 /// Starting may include connecting to the user's own MCP servers.
@@ -46,11 +48,15 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
     let config = Config::new(
         spec.model.clone(),
         spec.effort.clone(),
+        spec.tuning.clone(),
         spec.mode,
         spec.plan,
     );
     let process = launch(&spec, &config, spec.resume.as_deref(), spec.fork)?;
-    let machine = Machine::new(&spec.cwd, config, spec.resume.is_some());
+    let mut machine = Machine::new(&spec.cwd, config, spec.resume.is_some());
+    if has_settings(&spec.launch.args) {
+        machine.ask_settings_at_start();
+    }
     let (commands, inbox) = mpsc::channel(256);
     let (outlet, events) = mpsc::channel(1024);
     let driver = Driver {
@@ -194,7 +200,11 @@ fn launch(
     let root = rustix::process::geteuid().is_root();
     #[cfg(windows)]
     name_git_bash(&mut launch);
-    let args = arguments(config, resume, fork, spec.mcp.as_ref(), root);
+    let mut args = arguments(config, resume, fork, spec.mcp.as_ref(), root);
+    let settings = config.settings();
+    if !settings.is_empty() && !has_settings(&spec.launch.args) {
+        args.extend(["--settings".to_owned(), Value::Object(settings).to_string()]);
+    }
     Process::spawn(&launch, &args, &spec.cwd)
 }
 
@@ -208,6 +218,12 @@ fn name_git_bash(launch: &mut Launch) {
         let bash = bash.to_string_lossy().into_owned();
         launch.env.insert(NAME.into(), bash);
     }
+}
+
+/// Claude Code only takes one `--settings`, and the user's own comes first.
+fn has_settings(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--settings" || arg.starts_with("--settings="))
 }
 
 fn arguments(
@@ -267,7 +283,14 @@ mod tests {
     use super::*;
 
     fn config(mode: PermissionMode, plan: bool) -> Config {
-        Config::new(Some("default".into()), Some("low".into()), mode, plan)
+        let tuning = Tuning::default();
+        Config::new(
+            Some("default".into()),
+            Some("low".into()),
+            tuning,
+            mode,
+            plan,
+        )
     }
 
     #[test]
@@ -285,6 +308,16 @@ mod tests {
         assert!(text.contains("Bearer ${RUSTYCREW_MCP_TOKEN}"));
         assert!(!text.contains("secret"), "tokens stay out of command lines");
         assert!(!text.contains("--model"), "default is not a model");
+    }
+
+    #[test]
+    fn the_settings_of_the_user_are_recognised() {
+        let has =
+            |args: &[&str]| has_settings(&args.iter().map(|a| (*a).into()).collect::<Vec<_>>());
+        assert!(!has(&[]));
+        assert!(!has(&["--settings-x", "settings"]));
+        assert!(has(&["--verbose", "--settings", "f.json"]));
+        assert!(has(&["--settings=f.json"]));
     }
 
     #[test]

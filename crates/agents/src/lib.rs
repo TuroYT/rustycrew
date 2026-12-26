@@ -10,6 +10,8 @@ pub mod codex;
 mod efforts;
 #[cfg(unix)]
 mod family;
+pub mod history;
+pub mod models;
 #[cfg_attr(windows, path = "orphans_windows.rs")]
 mod orphans;
 pub mod probe;
@@ -44,6 +46,7 @@ pub struct SessionSpec {
     pub cwd: PathBuf,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub tuning: Tuning,
     pub mode: PermissionMode,
     pub plan: bool,
     /// Native conversation id to continue.
@@ -53,7 +56,19 @@ pub struct SessionSpec {
     pub mcp: Option<McpEndpoint>,
 }
 
-#[derive(Clone, Debug)]
+/// What a model is asked besides an effort. `None` where it has no such choice, or where it is
+/// left to the agent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tuning {
+    pub fast: Option<bool>,
+    pub ultracode: Option<bool>,
+    pub thinking: Option<bool>,
+    /// Asks for the deepest thinking in the message itself.
+    pub ultrathink: bool,
+    pub service_tier: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromptImage {
     pub mime: String,
     pub data: Vec<u8>,
@@ -79,6 +94,7 @@ pub enum AgentCommand {
     Configure {
         model: Option<String>,
         effort: Option<String>,
+        tuning: Tuning,
         mode: PermissionMode,
         plan: bool,
     },

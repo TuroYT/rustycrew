@@ -20,6 +20,7 @@ mod limits;
 mod projects;
 mod queue;
 mod schedules;
+mod sessions;
 mod startup;
 mod stream;
 mod terminals;

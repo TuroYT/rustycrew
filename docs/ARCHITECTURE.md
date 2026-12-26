@@ -96,6 +96,8 @@ files git would list, so `.gitignore` is respected.
 - `SourceToolsGet` runs `git` and `gh` to say their versions and whether `gh` is signed in.
 - `ProjectsScan` reads session folders of agents and the usual code folders, within a
   time and count limit, and never writes. Addresses are returned without credentials.
+- `SessionsList` and `SessionImport` read the transcripts of Claude Code and Codex, and never
+  write there. See [Past sessions](#past-sessions).
 - `SkillsList` reads the head of `SKILL.md` files in the folders each agent uses. Skills
   linked from a project to somewhere outside it are ignored.
 - `GET /api/projects/{id}/icon` serves a favicon found at fixed paths inside the project,
@@ -152,7 +154,45 @@ RustyCrew runs commands as the user, so access to it is access to the machine.
 - Uploaded files are served with `nosniff`, a restrictive CSP and `attachment`
   unless they are images.
 - Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`,
-  `SkillsList`, `ProjectsScan`, `PrSearch`, `FilesResolve`) need a full-access device.
+  `SkillsList`, `ProjectsScan`, `SessionsList`, `PrSearch`, `FilesResolve`) need a full-access device.
+
+## Models
+
+`agents/models.json` names the models of Claude Code and Codex, what each accepts and the oldest
+version that runs it. `agents/models` merges it with what the program lists: one row for a model
+and its aliases, older ones marked `legacy`, unknown ones kept. It also turns a `RunConfig` into
+the words of the program (`Native`): the window is a suffix of the id, fast mode, ultracode and
+thinking are settings, and the service tier of Codex goes with each turn.
+
+- `catalog/fresh` reads the same file from the main branch and the newest version of both
+  programs, once an hour, or five minutes after a failure. A copy older than the one built in is
+  not used. `Settings::agent_updates` turns it off, and so does `RUSTYCREW_OFFLINE=1`.
+- To add a model for everybody without a release, edit `models.json` on the main branch and
+  raise `updated`.
+- `AgentInfo::update` says what a newer version of the program would bring.
+
+A thread can change its project (`ThreadMove`): it goes on in the folder of that project and
+tells the agent the conversation again. `ProjectFromThread` makes a project of the folder of a
+thread that has none, which keeps its session.
+
+## Past sessions
+
+`agents/history` reads what Claude Code and Codex keep on disk; `server/api/sessions` lists it
+by project and `engine/import` makes threads of it.
+
+- A list looks at the head and the tail of each file. The result is kept in `session_files` by
+  size and date, so that the next list only asks for the dates. Messages are counted in the
+  background (`counting`), from where the last count stopped.
+- Files are read line by line. An import keeps the first message, the newest 4,000 rows and at
+  most 48 MB, and says how much was left out. Lines over 32 MB and broken ones are skipped.
+- An imported thread arrives settled and read. Its next message resumes the same session. If
+  the session is open somewhere else at that moment, the agent goes on with a copy, and the
+  thread says so.
+- `imports` remembers the session of each thread: importing it again gives that thread, with
+  what was said elsewhere since then. Agents that share their files count as one.
+- Sessions started here, those of a worktree of the data folder and one-shot prompts of this
+  server are not listed. A folder that is gone needs a project to import into, unless exactly
+  one project has its name.
 
 ## Data folder
 

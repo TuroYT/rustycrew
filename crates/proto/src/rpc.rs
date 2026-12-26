@@ -95,6 +95,8 @@ rpcs! {
     write ProjectClone { url: String, parent: String } -> Project;
     /// The project of threads that have none, made when it is first asked for.
     write ProjectScratch {} -> Project;
+    /// Makes a project of the folder that a thread without a project works in.
+    write ProjectFromThread { thread_id: ThreadId } -> Project;
     write ProjectUpdate { project: Project } -> Project;
     /// Forgets the project and its threads. Never deletes the folder.
     write ProjectRemove { id: ProjectId } -> ();
@@ -128,6 +130,8 @@ rpcs! {
     write ThreadReorder { id: ThreadId, section: ThreadSection, before: Option<ThreadId> } -> Thread;
     /// Names the thread again from its conversation.
     write ThreadRetitle { id: ThreadId } -> Thread;
+    /// The thread goes on in the folder of another project. Its files stay where they are.
+    write ThreadMove { id: ThreadId, project_id: ProjectId } -> Thread;
     write ThreadDelete { id: ThreadId, delete_worktree: bool } -> ();
     /// New thread holding the conversation up to and including `turn_id`.
     write ThreadFork { id: ThreadId, turn_id: TurnId } -> Thread;
@@ -250,6 +254,17 @@ rpcs! {
     private SkillsList { project_id: ProjectId, agent: Option<AgentId> } -> Vec<Skill>;
     /// Repositories on the machine that are not projects yet. Reads, never changes.
     private ProjectsScan {} -> Vec<RepoCandidate>;
+    /// Conversations that agents keep on the machine and that were not started here.
+    private SessionsList {} -> SessionList;
+    /// Makes a thread of one of them, which goes on with the same conversation. One that was
+    /// imported before is brought up to date instead: nothing is imported twice.
+    write SessionImport {
+        agent: AgentId,
+        id: String,
+        /// Where the thread goes. `None` takes the project of the folder the session ran in,
+        /// which becomes one if needed.
+        project_id: Option<ProjectId>,
+    } -> Thread;
 
     // Terminals
     write TerminalOpen {

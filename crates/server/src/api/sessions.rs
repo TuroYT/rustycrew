@@ -1,0 +1,560 @@
+//! Conversations that Claude Code and Codex keep on this machine: listing them, and making
+//! threads of them.
+//!
+//! What a file holds is kept in the store by its size and date, so that listing thousands of
+//! sessions only looks at their files. Counting messages reads whole files, which is done in
+//! the background.
+
+mod places;
+
+use super::{Reply, conflict, drafts, invalid, not_found, paths, projects};
+use crate::{
+    Shared,
+    engine::import::{is_behind, read},
+    util::{internal, new_id},
+};
+use places::Places;
+use rustycrew_agents::history::{Glance, SessionFile, Source, Tally};
+use rustycrew_git::Repo;
+use rustycrew_proto::{rpc::*, *};
+use rustycrew_store::{Import, KnownFile};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex as SyncMutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread,
+};
+use tokio::{sync::Mutex, task::spawn_blocking};
+
+/// Sessions listed at most, for one agent.
+const MAX_SESSIONS: usize = 5_000;
+/// Files looked at together. Most of the time goes to waiting for the disk.
+const READERS: usize = 8;
+/// Whole files are read by fewer: nobody waits for that, and the machine has other work.
+const COUNTERS: usize = 2;
+/// Counted files saved at once.
+const BATCH: usize = 16;
+
+/// Two imports of the same session must see each other. One at a time also bounds memory.
+static IMPORTING: Mutex<()> = Mutex::const_new(());
+static LISTING: Mutex<()> = Mutex::const_new(());
+static COUNTING: AtomicBool = AtomicBool::new(false);
+
+/// What the store keeps of a file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Entry {
+    /// `None` when there is no conversation in it.
+    glance: Option<Glance>,
+    #[serde(default)]
+    tally: Tally,
+    /// Size of the file when its messages were counted.
+    #[serde(default)]
+    counted: u64,
+}
+
+struct Known {
+    source: Source,
+    file: SessionFile,
+    entry: Entry,
+    changed: bool,
+}
+
+impl Known {
+    fn is_uncounted(&self) -> bool {
+        self.entry.glance.is_some() && self.entry.counted != self.file.size
+    }
+
+    fn to_keep(&self) -> Option<KnownFile> {
+        Some(KnownFile {
+            path: self.file.path.to_str()?.to_owned(),
+            size: i64::try_from(self.file.size).ok()?,
+            modified: self.file.modified,
+            data: serde_json::to_string(&self.entry).ok()?,
+        })
+    }
+}
+
+/// The agents that keep their sessions in the same files. The one to import them with comes
+/// first.
+struct Keeper {
+    agents: Vec<AgentId>,
+    source: Source,
+}
+
+impl Keeper {
+    /// What `known` has for a session, whichever of the agents it is under.
+    fn find<'a, T>(&self, known: &'a HashMap<(AgentId, String), T>, id: &str) -> Option<&'a T> {
+        let mut agents = self.agents.iter();
+        agents.find_map(|agent| known.get(&(agent.clone(), id.to_owned())))
+    }
+}
+
+/// How well an agent can go on with a session: lower is better.
+fn rank(agent: &AgentInfo, settings: &Settings) -> (u8, bool) {
+    let status = match agent.status {
+        AgentStatus::Ready => 0,
+        AgentStatus::Missing { .. } => 2,
+        _ => 1,
+    };
+    (status, agent.id != settings.default_config.agent)
+}
+
+fn keepers(app: &Shared, settings: &Settings) -> Vec<Keeper> {
+    let mut agents = app.catalog.list();
+    agents.sort_by_key(|agent| rank(agent, settings));
+    let mut keepers: Vec<Keeper> = Vec::new();
+    for agent in agents {
+        let launch = app.catalog.launch(&agent.id, settings);
+        let Some(source) = launch.as_ref().and_then(Source::of) else {
+            continue;
+        };
+        match keepers.iter_mut().find(|keeper| keeper.source == source) {
+            Some(keeper) => keeper.agents.push(agent.id),
+            None => keepers.push(Keeper {
+                agents: vec![agent.id],
+                source,
+            }),
+        }
+    }
+    keepers
+}
+
+/// Applies `work` to every element, on a few threads.
+fn on_threads<T: Send>(threads: usize, all: &mut [T], work: impl Fn(&mut T) + Sync) {
+    let next = AtomicUsize::new(0);
+    let slots: Vec<_> = all
+        .iter_mut()
+        .map(|one| SyncMutex::new(Some(one)))
+        .collect();
+    thread::scope(|scope| {
+        for _ in 0..threads.min(slots.len()) {
+            scope.spawn(|| {
+                while let Some(slot) = slots.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let one = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+                    if let Some(one) = one {
+                        work(one);
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Everything on disk, with what the store knows of it. New and changed files are read.
+fn look(
+    sources: Vec<Source>,
+    stored: Vec<KnownFile>,
+) -> (Vec<Known>, Vec<KnownFile>, Vec<String>, bool) {
+    let mut stored: HashMap<String, KnownFile> = stored
+        .into_iter()
+        .map(|file| (file.path.clone(), file))
+        .collect();
+    let mut all = Vec::new();
+    let mut truncated = false;
+    for source in sources {
+        let mut files = source.files();
+        truncated |= files.len() > MAX_SESSIONS;
+        // The older ones are not listed, but still known.
+        for file in files.drain(MAX_SESSIONS.min(files.len())..) {
+            stored.remove(file.path.to_str().unwrap_or_default());
+        }
+        for file in files {
+            let known = stored.remove(file.path.to_str().unwrap_or_default());
+            let same = known.as_ref().is_some_and(|known| {
+                known.size.unsigned_abs() == file.size && known.modified == file.modified
+            });
+            let entry: Option<Entry> =
+                known.and_then(|known| serde_json::from_str(&known.data).ok());
+            let changed = !same || entry.is_none();
+            let mut entry = entry.unwrap_or(Entry {
+                glance: None,
+                tally: Tally::default(),
+                counted: 0,
+            });
+            if entry.tally.bytes > file.size {
+                // Written anew: nothing counted before is in it.
+                (entry.tally, entry.counted) = (Tally::default(), 0);
+            }
+            all.push(Known {
+                source: source.clone(),
+                file,
+                entry,
+                changed,
+            });
+        }
+    }
+    let mut changed: Vec<&mut Known> = all.iter_mut().filter(|known| known.changed).collect();
+    on_threads(READERS, &mut changed, |known| {
+        match known.source.glance(&known.file) {
+            Ok(glance) => known.entry.glance = glance,
+            // Tried again next time.
+            Err(error) => {
+                tracing::warn!("cannot read {}: {error}", known.file.path.display());
+                known.entry.glance = None;
+                known.changed = false;
+            }
+        }
+    });
+    let changed = all.iter().filter(|known| known.changed);
+    let changed = changed.filter_map(Known::to_keep).collect();
+    (all, changed, stored.into_keys().collect(), truncated)
+}
+
+pub async fn list(app: &Shared) -> Reply<SessionList> {
+    let _alone = LISTING.lock().await;
+    let store = &app.store;
+    let settings = store.settings().await.map_err(internal)?;
+    let keepers = keepers(app, &settings);
+    let stored = store.session_files().await.map_err(internal)?;
+    let sources: Vec<Source> = keepers.iter().map(|keeper| keeper.source.clone()).collect();
+    let (mut all, changed, gone, truncated) = spawn_blocking(move || look(sources, stored))
+        .await
+        .map_err(internal)?;
+    if !changed.is_empty() || !gone.is_empty() {
+        let saved = store.session_files_save(changed, gone).await;
+        saved.map_err(internal)?;
+    }
+    let past = Past::load(app).await?;
+    let projects = store.projects().await.map_err(internal)?;
+    let own = app.config.home.clone();
+    // Newest first over all agents. Folders then come out in that order too.
+    all.retain(|known| known.entry.glance.is_some());
+    all.sort_by_key(|known| std::cmp::Reverse(known.entry.glance.as_ref().map(|g| g.last_active)));
+    let (list, uncounted) = spawn_blocking(move || {
+        let folders = arrange(&all, &keepers, &past, &projects, &own);
+        let uncounted: Vec<Known> = all.into_iter().filter(Known::is_uncounted).collect();
+        let list = SessionList {
+            folders,
+            counting: !uncounted.is_empty(),
+            truncated,
+        };
+        (list, uncounted)
+    })
+    .await
+    .map_err(internal)?;
+    count(app, uncounted);
+    Ok(list)
+}
+
+/// What became of sessions here.
+struct Past {
+    imports: HashMap<(AgentId, String), Import>,
+    /// Native conversations of all threads.
+    native: HashMap<(AgentId, String), ThreadId>,
+    threads: HashMap<ThreadId, Thread>,
+}
+
+impl Past {
+    async fn load(app: &Shared) -> Reply<Self> {
+        let store = &app.store;
+        let imports = store.imports().await.map_err(internal)?.into_iter();
+        let native = store.sessions().await.map_err(internal)?.into_iter();
+        let mut threads = store.threads(false).await.map_err(internal)?;
+        threads.extend(store.threads(true).await.map_err(internal)?);
+        Ok(Self {
+            imports: imports
+                .map(|import| ((import.agent.clone(), import.native_id.clone()), import))
+                .collect(),
+            native: native
+                .map(|(thread, session)| ((session.agent, session.native_id), thread))
+                .collect(),
+            threads: threads
+                .into_iter()
+                .map(|thread| (thread.id.clone(), thread))
+                .collect(),
+        })
+    }
+
+    /// Whether the thread of an import still follows the same conversation. It does not once it
+    /// went on with a copy or was taken back to an earlier message.
+    fn follows(&self, import: &Import) -> bool {
+        let key = (import.agent.clone(), import.native_id.clone());
+        self.native.get(&key) == Some(&import.thread_id)
+    }
+}
+
+/// `all` is sorted, newest first.
+fn arrange(
+    all: &[Known],
+    keepers: &[Keeper],
+    past: &Past,
+    projects: &[Project],
+    own: &Path,
+) -> Vec<SessionFolder> {
+    let mut places = Places::new(projects, own);
+    let mut folders: Vec<SessionFolder> = Vec::new();
+    let mut index: HashMap<PathBuf, usize> = HashMap::new();
+    let open: Vec<_> = keepers.iter().map(|keeper| keeper.source.open()).collect();
+    let names: Vec<_> = keepers.iter().map(|keeper| keeper.source.names()).collect();
+    for known in all {
+        let Some(glance) = &known.entry.glance else {
+            continue;
+        };
+        let Some(at) = keepers
+            .iter()
+            .position(|keeper| keeper.source == known.source)
+        else {
+            continue;
+        };
+        let (keeper, id) = (&keepers[at], known.file.id.clone());
+        let import = keeper.find(&past.imports, &id);
+        let started_here = import.is_none() && keeper.find(&past.native, &id).is_some();
+        if started_here || drafts::is_prompt(&glance.title) {
+            continue;
+        }
+        let Some(place) = places.find(&glance.folder) else {
+            continue;
+        };
+        let (Some(path), Some(ran_in)) = (place.folder.to_str(), glance.folder.to_str()) else {
+            continue;
+        };
+        let session = PastSession {
+            title: names[at].get(&id).unwrap_or(&glance.title).clone(),
+            started_at: glance.started_at,
+            last_active: glance.last_active,
+            messages: (known.entry.counted > 0).then_some(known.entry.tally.messages),
+            branch: glance.branch.clone(),
+            ran_in: (ran_in != path).then(|| ran_in.to_owned()),
+            open_in: open[at].get(&id).copied(),
+            thread_id: import.map(|import| import.thread_id.clone()),
+            behind: import.is_some_and(|import| {
+                let thread = past.threads.get(&import.thread_id);
+                past.follows(import)
+                    && thread.is_some_and(|thread| is_behind(import, thread, glance.last_active))
+            }),
+            agent: import.map_or_else(|| keeper.agents[0].clone(), |import| import.agent.clone()),
+            id,
+        };
+        let at = *index.entry(place.folder.clone()).or_insert_with(|| {
+            let project = projects
+                .iter()
+                .find(|project| Some(&project.id) == place.project.as_ref());
+            let own_name = place.folder.file_name();
+            folders.push(SessionFolder {
+                path: path.to_owned(),
+                name: match (project, own_name) {
+                    (Some(project), _) => project.name.clone(),
+                    (None, Some(name)) => name.to_string_lossy().into_owned(),
+                    (None, None) => path.to_owned(),
+                },
+                project_id: place.project.clone(),
+                missing: place.missing,
+                sessions: Vec::new(),
+            });
+            folders.len() - 1
+        });
+        folders[at].sessions.push(session);
+    }
+    folders
+}
+
+/// Counts messages in the background, unless that is being done already.
+fn count(app: &Shared, mut uncounted: Vec<Known>) {
+    if uncounted.is_empty() || COUNTING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let store = app.store.clone();
+    tokio::spawn(async move {
+        while !uncounted.is_empty() {
+            let rest = uncounted.split_off(BATCH.min(uncounted.len()));
+            let mut batch = std::mem::replace(&mut uncounted, rest);
+            let counted = spawn_blocking(move || {
+                on_threads(COUNTERS, &mut batch, count_one);
+                batch.iter().filter_map(Known::to_keep).collect()
+            });
+            let Ok(counted) = counted.await else { break };
+            if let Err(error) = store.session_files_save(counted, Vec::new()).await {
+                tracing::warn!("cannot keep how many messages sessions have: {error}");
+                break;
+            }
+        }
+        COUNTING.store(false, Ordering::Release);
+    });
+}
+
+fn count_one(known: &mut Known) {
+    match known.source.count(&known.file, known.entry.tally) {
+        Ok(tally) => known.entry.tally = tally,
+        Err(error) => tracing::warn!("cannot read {}: {error}", known.file.path.display()),
+    }
+    // Also after an error, or it would be tried for ever.
+    known.entry.counted = known.file.size;
+}
+
+pub async fn import(app: &Shared, call: SessionImport) -> Reply<Thread> {
+    let _alone = IMPORTING.lock().await;
+    let store = &app.store;
+    let settings = store.settings().await.map_err(internal)?;
+    let mut keepers = keepers(app, &settings).into_iter();
+    let Some(keeper) = keepers.find(|keeper| keeper.agents.contains(&call.agent)) else {
+        return Err(invalid(format!(
+            "The agent {} is turned off or not set up. Check it in the settings.",
+            call.agent
+        )));
+    };
+    let (source, id) = (keeper.source.clone(), call.id);
+    let found = spawn_blocking(move || {
+        // Ids are compared, never made into a path.
+        let file = source.files().into_iter().find(|file| file.id == id)?;
+        let glance = source.glance(&file);
+        let name = source.names().remove(&id);
+        Some((source, file, glance, name))
+    });
+    let Some((source, file, glance, name)) = found.await.map_err(internal)? else {
+        return Err(not_found(
+            "This session is no longer on the disk. Look for sessions again.",
+        ));
+    };
+    let glance = glance.map_err(|error| paths::explain(&file.path, &error))?;
+    let Some(glance) = glance else {
+        return Err(invalid("Nothing was said in this session."));
+    };
+
+    let past = Past::load(app).await?;
+    let import = keeper.find(&past.imports, &file.id).cloned();
+    if let Some(import) = import {
+        let Some(thread) = past.threads.get(&import.thread_id) else {
+            return Err(internal("an import without a thread"));
+        };
+        if !past.follows(&import) || !is_behind(&import, thread, glance.last_active) {
+            return Ok(thread.clone());
+        }
+        let history = history(source, file, &glance).await?;
+        let import = Import {
+            seen_at: glance.last_active,
+            ..import
+        };
+        return app.engine.catch_up(app, import, history.turns).await;
+    }
+    if let Some(thread) = keeper
+        .find(&past.native, &file.id)
+        .and_then(|id| past.threads.get(id))
+    {
+        return Ok(thread.clone());
+    }
+
+    let native_id = file.id.clone();
+    let (project, workspace) = destination(app, call.project_id, &glance).await?;
+    let history = history(source, file, &glance).await?;
+    if history.turns.is_empty() {
+        return Err(invalid("Nothing was said in this session."));
+    }
+    let default = project.default_config.clone();
+    let default = default.unwrap_or_else(|| settings.default_config.clone());
+    let model = history.model.or(glance.model.clone());
+    let config = config(app, &call.agent, model.as_deref(), default);
+    let title = name.unwrap_or(glance.title);
+    let id: ThreadId = new_id("thr").into();
+    let import = Import {
+        thread_id: id.clone(),
+        agent: call.agent,
+        native_id,
+        last_turn: 0,
+        seen_at: glance.last_active,
+    };
+    let mut thread = Thread::new(id, project.id, title, config, workspace, glance.started_at);
+    thread.last_activity_at = glance.last_active;
+    app.engine.import(app, thread, import, history.turns).await
+}
+
+async fn history(
+    source: Source,
+    file: SessionFile,
+    glance: &Glance,
+) -> Reply<rustycrew_agents::history::History> {
+    let folder = glance.folder.clone();
+    spawn_blocking(move || {
+        read(&source, &file, &folder).map_err(|error| paths::explain(&file.path, &error))
+    })
+    .await
+    .map_err(internal)?
+}
+
+/// The project a thread goes to, and the folder it works in.
+async fn destination(
+    app: &Shared,
+    chosen: Option<ProjectId>,
+    glance: &Glance,
+) -> Reply<(Project, Workspace)> {
+    let projects = app.store.projects().await.map_err(internal)?;
+    let (own, folder) = (app.config.home.clone(), glance.folder.clone());
+    let known = projects.clone();
+    let place = spawn_blocking(move || Places::new(&known, &own).find(&folder));
+    let place = place.await.map_err(internal)?;
+    let id = chosen.or_else(|| place.as_ref()?.project.clone());
+    let project = match (id, &place) {
+        (Some(id), _) => {
+            let found = projects.into_iter().find(|project| project.id == id);
+            found.ok_or_else(|| not_found("This project no longer exists."))?
+        }
+        (None, Some(place)) if !place.missing => {
+            let path = paths::text(&place.folder)?;
+            projects::add(app, ProjectAdd { path }).await?
+        }
+        _ => {
+            return Err(conflict(format!(
+                "The folder {} no longer exists. Choose the project to import this session into.",
+                glance.folder.display()
+            )));
+        }
+    };
+    let worktree = place
+        .filter(|place| place.project.as_ref().is_none_or(|id| *id == project.id))
+        .filter(|place| Path::new(&project.path) == place.folder)
+        .and_then(|place| place.worktree);
+    let workspace = match worktree {
+        Some(folder) => Workspace {
+            kind: WorkspaceKind::Worktree,
+            path: paths::text(&folder)?,
+            branch: branch_of(&folder).await.or_else(|| glance.branch.clone()),
+            base_branch: project.default_branch.clone(),
+        },
+        None => Workspace {
+            kind: WorkspaceKind::Local,
+            path: project.path.clone(),
+            branch: branch_of(Path::new(&project.path)).await,
+            base_branch: None,
+        },
+    };
+    Ok((project, workspace))
+}
+
+async fn branch_of(folder: &Path) -> Option<String> {
+    let repo = Repo::discover(folder).await.ok()??;
+    repo.current_branch().await.ok()?
+}
+
+/// The settings of a thread. The model is the one used last, when the agent still has it.
+fn config(app: &Shared, agent: &AgentId, model: Option<&str>, default: RunConfig) -> RunConfig {
+    let models = app.catalog.get(agent).map(|agent| agent.models);
+    let known = models.unwrap_or_default().into_iter().find(|known| {
+        let is = |id: &str| model == Some(id);
+        is(&known.id) || known.aliases.iter().any(|alias| is(alias))
+    });
+    let same_agent = default.agent == *agent;
+    let same_model = same_agent
+        && known
+            .as_ref()
+            .is_none_or(|known| default.model.as_ref() == Some(&known.id));
+    if same_model {
+        return RunConfig {
+            plan: false,
+            ..default
+        };
+    }
+    RunConfig {
+        agent: agent.clone(),
+        model: known.map(|known| known.id),
+        effort: None,
+        mode: default.mode,
+        plan: false,
+        options: Default::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

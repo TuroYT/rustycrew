@@ -19,7 +19,7 @@ pub enum Console {
 #[cfg(unix)]
 pub use unix::Group;
 #[cfg(windows)]
-pub use windows::{Group, runs_since_before};
+pub use windows::{Group, is_running_since_before, runs_since_before};
 
 /// Starts `command` as the head of a group. The child is killed when the group cannot be
 /// made, so that nothing runs which could not be stopped.
@@ -285,6 +285,12 @@ mod windows {
             let mut named = all.iter().filter(|one| one.name.eq_ignore_ascii_case(name));
             named.any(|one| is_older(one.pid))
         })
+    }
+
+    /// Whether this is a process that began before `when`, whoever started it.
+    pub fn is_running_since_before(pid: u32, when: SystemTime) -> bool {
+        let began = win32::open_process(pid).and_then(|it| win32::started(it.as_handle()));
+        began.is_ok_and(|began| began <= when)
     }
 
     /// Its output can only be opened by a program that has one.

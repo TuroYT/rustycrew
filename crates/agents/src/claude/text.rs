@@ -8,7 +8,7 @@ pub(super) fn cut(text: &str, max: usize) -> &str {
 }
 
 /// Whitespace runs become single spaces. Longer texts end with an ellipsis.
-pub(super) fn one_line(text: &str, max: usize) -> String {
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     // Enough words to fill the line: the input may be a whole file.
     let start = cut(text.trim_start(), max.saturating_mul(4));
     let line = start.split_whitespace().collect::<Vec<_>>().join(" ");
