@@ -226,7 +226,9 @@ needs you" and the like appear. The app lock comes before the thread.
 - **Decline** acts at once but asks for the unlock (`setAuthenticationRequired`, Android 12). It does not
   ask for the app lock.
 - One notification per request, never replaced by another request, and local to the phone so that a watch
-  does not repeat it. On the lock screen only "An agent needs you" is visible.
+  does not repeat it. Hidden characters are made visible in the title too. On a locked phone that hides
+  private content, only "An agent needs you" is visible, without buttons. By default Android hides
+  nothing there; the buttons then ask for the unlock first.
 - The answer names the request on that screen. The machine already refuses one that was answered or
   closed, and the phone then says "No longer waiting".
 - It travels in the device's own session, on a short connection of its own over the usual routes
@@ -367,9 +369,18 @@ airplane mode, with what was missed told 4 s after it; a machine that stops and 
 after 60 s, recognised after three cuts and then held for eight minutes; the switch tapped many times in a row.
 On the host, in `crates/mobile/src/tests/watch.rs`: two phones at once, and one line to Connect that
 carries two machines and ends with the last.
+Step A5, on Android 16, with two machines reached only through Connect and an agent that costs nothing:
+approve and decline, each also from the lock screen with a PIN, where nothing is sent before the PIN;
+commands of 300 and 301 characters; a file edit; a character that turns the text around; a request
+answered elsewhere while its screen was open; Connect stopped, "Not sent" after 20 s, and the command
+never run once Connect was back; a device paired again as watch-only, whose buttons go away at once; the
+app lock before the approval; and, once the page is closed, a single connection for both machines. The
+release build, shrunk and signed by the commands of the workflow with a debug key, paired directly and
+approved a command. On the host: an answer to a request already closed, two requests at once, an answer held
+back on its way, and one whose reply never comes.
 An emulator that draws without a graphics card shows parts of the page twice. This is its own fault: it
 stops with `--disable-gpu-rasterization` in `/data/local/tmp/webview-command-line`.
-Not verified: an update signed by another key, an update from GitHub itself, a fingerprint or a face
+Not verified: the release jobs on GitHub with a real key, two devices answering at the same instant, another app's window over the approval screen, an update signed by another key, an update from GitHub itself, a fingerprint or a face
 instead of the PIN, the lock on Android 12 where the whole window is kept out of pictures, a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
 a real Tailscale network, the battery cost, the wake-up of a sleeping phone by incoming packets, what phone
-makers do to a service, notifications on Android 17 and on 12 to 15, and the binary bridge under load.
+makers do to a service, notifications on Android 17 and on 12 to 15, approving on other versions than 16, and the binary bridge under load.

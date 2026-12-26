@@ -122,7 +122,7 @@ impl Desk {
             base_branch: None,
         };
         let config = Settings::default().default_config;
-        let mut thread = Thread::new(id.into(), "p".into(), "Été", config, workspace, 0);
+        let mut thread = Thread::new(id.into(), "p".into(), "Été\u{202e}", config, workspace, 0);
         thread.status = ThreadStatus::Running;
         self.save(&thread).await;
         thread
@@ -169,7 +169,7 @@ fn is_told(said: Said, thread: &str, kind: NoticeKind) -> PhoneNotice {
         panic!("{said:?}")
     };
     assert_eq!((notice.thread.as_str(), notice.kind), (thread, kind));
-    assert_eq!(notice.title, "Été");
+    assert_eq!(notice.title, "ÉtéU+202E");
     assert_eq!(notice.machine_name, "bureau été");
     notice
 }
