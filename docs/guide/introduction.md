@@ -16,8 +16,7 @@ It runs coding agents such as Claude Code and Codex on your computer and shows t
 work in a browser. You write to them there, approve or refuse what they want to do, read
 their changes and commit them. A paired phone or another computer shows the same threads.
 
-There is no release yet. You [build it from source](getting-started.md), on Linux, macOS or
-Windows.
+You can [install it](getting-started.md) on Linux, macOS or Windows, or build it from source.
 
 ## The parts
 

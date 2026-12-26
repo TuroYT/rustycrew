@@ -17,6 +17,7 @@
 <p align="center">
   <a href="https://turoyt.github.io/rustycrew/">Site</a> |
   <a href="docs/guide/">Guide</a> |
+  <a href="#install">Install</a> |
   <a href="#build-and-run">Build it</a> |
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -42,8 +43,7 @@ T3 Code does more. It has a built-in browser, voice input, access through its ow
 to set up, an app for iOS, and support of its own for more agents.
 [What is missing here](docs/guide/differences-from-t3-code.md)
 
-**Status: before the first release.** You have to build it yourself. The look was redone in December
-2026 and much of the program is as new as that, so expect bugs.
+**Status: first release, 0.1.0.** Much of the program was written in December 2026, so expect bugs.
 
 ## What it does
 
@@ -68,9 +68,24 @@ to set up, an app for iOS, and support of its own for more agents.
 | Android app | | | Built from source, tried on emulators and not on a real phone: [android/README.md](android/README.md) |
 | RustyCrew Connect | A container for Linux, built from source | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
 
+## Install
+
+| System | How |
+|---|---|
+| Windows 10 (1809) and 11 | Run `rustycrew-…-setup.exe` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest). It needs no administrator. |
+| Linux, desktop window | Unpack `rustycrew-desktop-….tar.gz` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest), put the program where it can stay, and run `rustycrew-desktop --add-to-menu`. It needs GTK 3 and WebKitGTK 4.1. |
+| Linux and macOS, server and command line | `curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh \| sh` |
+
+The Linux programs need glibc 2.35 or newer. The Windows programs are not signed, so SmartScreen may
+warn: choose **More info**, then **Run anyway**. Each release has a `SHA256SUMS` file, and
+`gh attestation verify FILE --repo TuroYT/rustycrew` tells whether GitHub built a file from this source.
+
+You also need at least one agent, installed and signed in, such as Claude Code. The Android app is not
+in the release yet.
+
 ## Build and run
 
-There is no release yet, so nothing to download. You need:
+To build it from the source you need:
 
 - Git, and [rustup](https://rustup.rs), which fetches the Rust version that the repository asks for.
 - A C compiler, and on Linux for x86_64 the linker `lld`. On Debian and Ubuntu:
@@ -110,12 +125,6 @@ WebKitGTK 4.1 and D-Bus (macOS and Windows need nothing more):
 
 On Linux, `target/release/rustycrew-desktop --add-to-menu` adds it to your applications menu. The
 other options are in the [guide](docs/guide/desktop-window.md).
-
-When a version is tagged, the project publishes archives for Linux, macOS and Windows, an installer for
-Windows, and the Android app once it has a signing key, all with checksums and build attestations. The
-Windows programs are not signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
-Until the first release exists, `scripts/install.sh` and, on Windows, `scripts/install.ps1` stop with
-"there is no release yet".
 
 ## Security in short
 

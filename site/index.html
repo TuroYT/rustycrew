@@ -28,9 +28,9 @@
       <div class="say">
         <h1><span class="line">An unofficial,</span> <span class="line">lighter T3 Code</span> <span class="line">in Rust, without</span> <span class="line">telemetry.</span></h1>
         <p class="lead">RustyCrew runs Claude Code, Codex and other coding agents on your own machine. <span class="tail">You answer them from <span class="wide">a browser, a desktop window or a paired phone.</span><span class="narrow">a browser or your phone.</span></span></p>
-        <p class="acts"><a class="press try" href="demo/">Try the demo</a><a class="press second" href="#weight">See what it weighs</a><a class="quiet" href="#build">Build it</a></p>
+        <p class="acts"><a class="press try" href="demo/">Try the demo</a><a class="press second" href="#weight">See what it weighs</a><a class="quiet" href="#build">Download</a></p>
         <p class="hint"><span data-say>7</span> agents work here, <b class="ask"><span data-say>1</span> <span class="needs">needs</span> <span class="you">you.</span></b> <span class="do">Press Approve.</span></p>
-        <p class="fine">Not affiliated with T3 Tools. <span class="wide">MIT licence, no</span><span class="narrow">No</span> release yet.</p>
+        <p class="fine">Not affiliated with T3 Tools. <span class="wide">MIT licence, version 0.1.0.</span><span class="narrow">MIT licence.</span></p>
       </div>
     </div>
 
@@ -170,14 +170,12 @@
   </div>
   <div class="build" id="build">
     <div>
-      <h2>Build it.</h2>
-      <p>There is no release to download yet. You need Git, <a href="https://rustup.rs">rustup</a>, a C compiler and, on Linux for x86_64, the linker <code>lld</code>. The first build takes many minutes.</p>
-      <p><a href="guide/getting-started/">The guide goes through it step by step.</a></p>
+      <h2>Install it.</h2>
+      <p>For Windows there is an installer, for Linux the desktop window. <a href="https://github.com/TuroYT/rustycrew/releases/latest">Both are in the latest release.</a> The lines here install the server and the command line on Linux and macOS.</p>
+      <p><a href="guide/getting-started/">The guide has each step, and how to build it from source.</a></p>
     </div>
-    <div class="code"><pre><code>cargo install --locked trunk
-git clone https://github.com/TuroYT/rustycrew
-cd rustycrew/crates/web &amp;&amp; trunk build --release &amp;&amp; cd ../..
-cargo run --release -p rustycrew</code></pre></div>
+    <div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh | sh
+rustycrew</code></pre></div>
   </div>
 </section>
 </main>

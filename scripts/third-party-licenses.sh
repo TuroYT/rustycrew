@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes the licences of the third-party crates that the programs carry: the server and
-# command line, then the web client that is embedded in them. Needs cargo-about.
+# command line, then the web client that is embedded in them, then the desktop window. Needs cargo-about.
 # Run: sh scripts/third-party-licenses.sh THIRD_PARTY_LICENSES.txt
 set -eu
 
@@ -19,15 +19,21 @@ cargo about generate --config about.toml --manifest-path crates/cli/Cargo.toml -
     --output-file "$tmp/cli.txt" about.hbs
 cargo about generate --config about.toml --manifest-path crates/web/Cargo.toml --fail \
     --output-file "$tmp/web.txt" about.hbs
+cargo about generate --config about.toml --manifest-path crates/desktop/Cargo.toml --fail \
+    --output-file "$tmp/desktop.txt" about.hbs
 
 {
-    echo "PART 1 OF 2: THE SERVER AND THE COMMAND LINE"
+    echo "PART 1 OF 3: THE SERVER AND THE COMMAND LINE"
     echo
     cat "$tmp/cli.txt"
     echo
-    echo "PART 2 OF 2: THE WEB CLIENT (compiled to WebAssembly and embedded in the program)"
+    echo "PART 2 OF 3: THE WEB CLIENT (compiled to WebAssembly and embedded in the program)"
     echo
     cat "$tmp/web.txt"
+    echo
+    echo "PART 3 OF 3: THE DESKTOP WINDOW"
+    echo
+    cat "$tmp/desktop.txt"
 } >"$out"
 if [ ! -s "$out" ]; then
     echo "error: $out is empty." >&2

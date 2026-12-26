@@ -33,6 +33,7 @@ mod sessions;
 pub mod settings;
 mod sidebar;
 pub mod state;
+mod t3_import;
 pub mod thread;
 pub mod thread_actions;
 pub mod ui;

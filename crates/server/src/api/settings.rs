@@ -9,9 +9,9 @@ const MAX_AGENTS: usize = 64;
 const MAX_ENV: usize = 64;
 const MAX_ARGS: usize = 64;
 const MAX_MODELS: usize = 200;
-const MAX_KEYBINDINGS: usize = 400;
-const MAX_TEXT_CHARS: usize = 20_000;
-const MAX_SETTLE_DAYS: u32 = 3_650;
+pub(crate) const MAX_KEYBINDINGS: usize = 400;
+pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
+pub(crate) const MAX_SETTLE_DAYS: u32 = 3_650;
 
 /// Every device saves through its own connection: reading the stored copy, merging the
 /// changes into it and writing it back must not interleave.
@@ -76,7 +76,7 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
 }
 
 /// A branch prefix such as `crew/`: what git accepts at the start of a branch name.
-fn check_prefix(prefix: &str) -> Reply<()> {
+pub(crate) fn check_prefix(prefix: &str) -> Reply<()> {
     let bad = prefix.starts_with(['-', '/', '.'])
         || prefix.contains("..")
         || prefix.contains("//")
@@ -96,7 +96,7 @@ fn check_prefix(prefix: &str) -> Reply<()> {
 }
 
 /// Empty means "the default". A folder need not exist yet: it is created when used.
-fn check_path(what: &str, value: &str, folder: bool) -> Reply<()> {
+pub(crate) fn check_path(what: &str, value: &str, folder: bool) -> Reply<()> {
     if value.is_empty() {
         return Ok(());
     }
@@ -117,12 +117,7 @@ fn check_agents(settings: &Settings) -> Reply<()> {
     }
     for (id, agent) in &settings.agents {
         let name = id.as_str();
-        let valid_id = name.len() <= 48
-            && name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
-        if !valid_id {
+        if !is_agent_id(name) {
             return Err(invalid(format!(
                 "“{name}” cannot name an agent: use lowercase letters, digits, - and _, starting with a letter."
             )));
@@ -132,7 +127,15 @@ fn check_agents(settings: &Settings) -> Reply<()> {
     Ok(())
 }
 
-fn check_agent(name: &str, agent: &AgentSettings) -> Reply<()> {
+pub(crate) fn is_agent_id(name: &str) -> bool {
+    name.len() <= 48
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
+}
+
+pub(crate) fn check_agent(name: &str, agent: &AgentSettings) -> Reply<()> {
     let text = |value: &str| value.contains('\0') || value.chars().count() > 2_000;
     if text(&agent.name) || text(&agent.command) || agent.args.iter().any(|arg| text(arg)) {
         return Err(invalid(format!(
@@ -168,24 +171,27 @@ fn check_agent(name: &str, agent: &AgentSettings) -> Reply<()> {
     Ok(())
 }
 
+fn too_long(text: &str) -> bool {
+    text.chars().count() > 100 || text.contains(|c: char| c.is_control())
+}
+
+pub(crate) fn is_rule(rule: &Keybinding) -> bool {
+    !rule.command.trim_start_matches('-').is_empty()
+        && !too_long(&rule.command)
+        && !too_long(&rule.key)
+        && !rule.when.as_deref().is_some_and(too_long)
+}
+
 fn check_keybindings(settings: &Settings) -> Reply<()> {
-    let too_long =
-        |text: &str| text.chars().count() > 100 || text.contains(|c: char| c.is_control());
     let bad = settings
         .keybindings
         .iter()
         .any(|(command, keys)| command.is_empty() || too_long(command) || too_long(keys));
-    let bad_rule = |rule: &Keybinding| {
-        rule.command.trim_start_matches('-').is_empty()
-            || too_long(&rule.command)
-            || too_long(&rule.key)
-            || rule.when.as_deref().is_some_and(too_long)
-    };
     let rules = &settings.keybinding_rules;
     if settings.keybindings.len() > MAX_KEYBINDINGS
         || rules.len() > MAX_KEYBINDINGS
         || bad
-        || rules.iter().any(bad_rule)
+        || !rules.iter().all(is_rule)
     {
         return Err(invalid("The keyboard shortcuts are not valid."));
     }

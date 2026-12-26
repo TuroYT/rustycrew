@@ -272,7 +272,7 @@ fn clean_name(name: &str) -> Reply<String> {
     Ok(name.to_owned())
 }
 
-fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAction>> {
+pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAction>> {
     if actions.len() > MAX_ACTIONS {
         return Err(invalid(format!(
             "A project can have {MAX_ACTIONS} actions at most."

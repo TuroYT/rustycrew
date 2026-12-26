@@ -10,8 +10,10 @@ $place = @(if ($Folder) { "/DIR=`"$Folder`"" })
 if (-not $Folder) { $Folder = Join-Path $env:LOCALAPPDATA 'Programs\RustyCrew' }
 $program = Join-Path $folder 'rustycrew.exe'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'RustyCrew.lnk'
-$log = Join-Path $env:TEMP "rustycrew setup $PID.log"
-$data = Join-Path $env:TEMP "rustycrew setup data $PID"
+# Two runs in one shell share nothing.
+$run = [IO.Path]::GetRandomFileName()
+$log = Join-Path $env:TEMP "rustycrew setup $run.log"
+$data = Join-Path $env:TEMP "rustycrew setup data $run"
 $env:RUSTYCREW_HOME = $data
 New-Item $Pictures -ItemType Directory -Force | Out-Null
 $Pictures = (Resolve-Path $Pictures).Path
@@ -91,6 +93,7 @@ finally {
     Stop-Process -Name rustycrew-desktop -Force -ErrorAction SilentlyContinue
     if ($server -and -not $server.HasExited) { Stop-Process $server -Force }
     if (Test-Path $program) { & $program service uninstall }
+    Get-ChildItem (Join-Path $data 'logs') -ErrorAction SilentlyContinue | Get-Content -Tail 30
     Remove-Item $data, "$data-2", $log -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Host 'The installer works.'

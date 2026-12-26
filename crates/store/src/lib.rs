@@ -12,6 +12,7 @@ mod attachments;
 mod codec;
 mod connect;
 mod db;
+pub mod foreign;
 mod history;
 mod items;
 mod keys;

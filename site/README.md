@@ -100,6 +100,5 @@ publication. So do these in one sitting:
    `assets/social-preview.png` as its social preview.
 5. In Settings > Security, turn on "Private vulnerability reporting", which `SECURITY.md` relies on.
 
-With the first release, the download goes in two places of `index.html`: the first button of the
-opening (`.acts`) and the paragraph under "Build it." (`#build`). `.fine` says that there is no
-release yet. Remove it then.
+The version is written in `.fine` of `index.html` and in the status of the README. Change both with
+each release.

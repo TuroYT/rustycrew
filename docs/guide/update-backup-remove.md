@@ -9,7 +9,8 @@ order: 25
 
 ## Update
 
-There is no automatic update. In the source folder:
+There is no automatic update. Run the new installer on Windows, or the install line of
+[Install and first start](getting-started.md) on Linux and macOS. From source, in its folder:
 
 ```sh
 git pull

@@ -59,13 +59,14 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 | `state/` | What the server said: `shell` (projects, threads, agents, settings), `thread` and `open` (conversations), `terminals`, `git`, `sidebar`, `review` |
 | `prefs/` | Preferences of this device. `look.rs` puts them on the page |
 | `router.rs` | Addresses, history, links |
-| `commands/`, `keys.rs` | The catalog of commands, their shortcuts and conditions |
+| `commands/`, `keys.rs` | The rules in force, and reading a chord such as `mod+shift+k`. The catalog with the default shortcuts and conditions is in `crates/proto/src/shortcuts`, which the server shares |
 | `layout/` | The frame: sidebar, header, right panel, drawer, F6 areas |
 | `ui/` | Buttons, fields, menus, dialogs, toasts, icons |
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
 | `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/` |
 | `sidebar/`, `palette/`, `fuzzy.rs` | The list of threads, the command palette, ranking |
 | `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows`. `offer` is the line of the sidebar about the past sessions of projects nobody was asked about yet: the answer is `Prefs::sessions_offered` |
+| `t3_import/` | The import of the setup of T3 Code: `pick` (what is compared, proposed and ticked), `rows` (the preview), `row` (Settings > General), `offer` (the welcome and the empty sidebar, once) |
 | `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs` | The other pages |
 | `welcome/` | The first visit: agents to set up, projects and recent sessions to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
 | `clock.rs`, `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Times and dates, code colours, notifications, lost connection, pairing |
@@ -281,9 +282,9 @@ Plain `<a href>` links stay in the page. Build them with `app.router.href(route)
 
 ## Add a command
 
-1. Add a `spec(…)` to `CATALOG` in `commands/catalog.rs`: id, group, title, and default shortcuts, each with
-   its condition. `mod` is Cmd on a Mac and Ctrl elsewhere. Conditions use the names of `commands::NAMES`:
-   `rightPanelOpen && !terminalFocus`.
+1. Add a `spec(…)` to `CATALOG` in `crates/proto/src/shortcuts/catalog.rs`: id, group, title, and default
+   shortcuts, each with its condition. `mod` is Cmd on a Mac and Ctrl elsewhere. Conditions
+   read the names of `commands::NAMES`: `rightPanelOpen && !terminalFocus`.
 2. Give it an effect in the component that can do it:
 
    ```rust

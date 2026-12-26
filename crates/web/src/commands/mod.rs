@@ -7,12 +7,9 @@
 //! app.commands.on("thread.stop", move || app.run(TurnInterrupt { thread_id: id.clone() }));
 //! ```
 
-pub mod catalog;
 pub mod rules;
-pub mod when;
 
-pub use catalog::{CATALOG, Spec};
-pub use when::{Context, NAMES, When, WhenError};
+pub use rustycrew_proto::shortcuts::{CATALOG, Context, NAMES, Spec, When, WhenError};
 
 use crate::keys::{Chord, Stroke};
 use leptos::prelude::*;
