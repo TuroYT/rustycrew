@@ -139,8 +139,8 @@ impl View {
         }
         // Before the first start nobody told: the colours of `local.css`, not white.
         let (red, green, blue) = remembered.background.unwrap_or(match window.theme() {
-            Theme::Dark => (0x0a, 0x0a, 0x0a),
-            _ => (0xfc, 0xfc, 0xfc),
+            Theme::Dark => (0x18, 0x1b, 0x1f),
+            _ => (0xff, 0xff, 0xff),
         });
         builder = builder.with_background_color((red, green, blue, u8::MAX));
         let web = build(builder, window).context("cannot show web pages")?;
