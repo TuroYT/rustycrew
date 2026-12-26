@@ -10,9 +10,6 @@
 }
 /* Other dialogs are sheets at the bottom of a phone; this one stays under the finger's way. */
 @media (max-width: 639px) {
-  .palette[open] {
-    animation-name: dialog-in;
-  }
   .palette {
     margin-inline: auto;
     padding-bottom: 0;

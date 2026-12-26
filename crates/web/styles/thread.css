@@ -196,15 +196,10 @@
   padding-bottom: calc(var(--foot-height, 0px) + 1rem);
   color: var(--muted-foreground);
   font-size: var(--text-xs);
-  animation: appear 0.2s 0.4s both;
+  animation: fade-in 0.2s 0.4s both;
 }
 .timeline-loading > .icon {
   --icon: 0.875rem;
-}
-@keyframes appear {
-  from {
-    opacity: 0;
-  }
 }
 .to-end {
   position: absolute;
@@ -216,7 +211,7 @@
 }
 .to-end > .button {
   pointer-events: auto;
-  animation: appear 0.15s ease-out;
+  animation: fade-in 0.15s ease-out;
 }
 
 /* Parts, and the space under each */
@@ -1362,7 +1357,7 @@ button.read-path:hover {
   padding: 0 0.25rem 0.5rem;
   color: var(--muted-foreground);
   font-size: var(--text-xs);
-  animation: appear 0.15s ease-out;
+  animation: fade-in 0.15s ease-out;
 }
 .now-line > .icon {
   flex: none;
@@ -1477,7 +1472,7 @@ button.read-path:hover {
   right: 0.75rem;
   z-index: 40;
   width: min(var(--details-width), calc(100% - 1.5rem));
-  animation: appear 0.15s ease-out;
+  animation: fade-in 0.15s ease-out;
 }
 .thread-find > .find-bar {
   position: static;

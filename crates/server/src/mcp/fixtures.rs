@@ -14,6 +14,7 @@ pub fn thread(
         effort: None,
         mode,
         plan: false,
+        options: Default::default(),
     };
     let workspace = Workspace {
         kind: WorkspaceKind::Local,

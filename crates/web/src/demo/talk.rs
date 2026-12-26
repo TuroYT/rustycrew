@@ -76,7 +76,7 @@ impl Demo {
         self.thread(&thread.id).unwrap_or(thread)
     }
 
-    fn start_thread(&self, thread: Thread, turns: Vec<Turn>, items: Vec<Item>) {
+    pub(super) fn start_thread(&self, thread: Thread, turns: Vec<Turn>, items: Vec<Item>) {
         self.save_thread(thread.clone());
         let view = ThreadView {
             turns,
@@ -101,6 +101,35 @@ impl Demo {
         let view = views.get_mut(id).ok_or_else(|| missing("thread"))?;
         view.thread = thread;
         ok(&*view)
+    }
+
+    pub(super) fn move_thread(&self, id: &ThreadId, project: &ProjectId) -> Answer {
+        let project = untrack(|| self.app.shell.project(project));
+        let project = project.ok_or_else(|| missing("project"))?;
+        self.edit_thread(id, |thread| {
+            thread.project_id = project.id;
+            thread.workspace = Workspace {
+                kind: WorkspaceKind::Local,
+                path: project.path,
+                branch: project.default_branch.clone(),
+                base_branch: project.default_branch,
+            };
+        })
+    }
+
+    pub(super) fn project_from(&self, id: &ThreadId) -> Answer {
+        let thread = self.thread(id)?;
+        let project = Project {
+            path: thread.workspace.path,
+            is_git: false,
+            default_branch: None,
+            ..super::data::project(id.as_str(), &thread.title, 9)
+        };
+        self.shell(ShellChange::Project {
+            project: project.clone(),
+        });
+        self.edit_thread(id, |thread| thread.project_id = project.id.clone())?;
+        ok(project)
     }
 
     pub(super) fn retitle(&self, id: &ThreadId) -> Answer {

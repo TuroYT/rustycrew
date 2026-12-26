@@ -57,7 +57,7 @@ pub(crate) fn descendants(root: i32) -> Vec<ProcessId> {
 pub(crate) struct Stat {
     pub parent: i32,
     pub session: i32,
-    started: u64,
+    pub started: u64,
 }
 
 pub(crate) fn stat(pid: i32) -> Option<Stat> {

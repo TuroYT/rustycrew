@@ -98,6 +98,7 @@ pub fn config(mode: PermissionMode) -> RunConfig {
         effort: None,
         mode,
         plan: false,
+        options: Default::default(),
     }
 }
 

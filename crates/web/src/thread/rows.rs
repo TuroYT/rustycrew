@@ -102,23 +102,41 @@ pub fn mark(status: StepStatus) -> (Icon, &'static str) {
     }
 }
 
-/// The steps of a to-do list, one per line.
-pub fn steps_view(steps: Vec<PlanStep>) -> impl IntoView {
-    let step = |step: PlanStep| {
-        let (icon, state) = mark(step.status);
-        let class = match step.status {
+/// The steps of a to-do list, one per line. The mark of one that gets done is drawn.
+#[component]
+pub fn Steps(#[prop(into)] steps: Signal<Vec<PlanStep>>) -> impl IntoView {
+    let all = move || {
+        let names = |steps: &Vec<PlanStep>| {
+            let texts = steps.iter().map(|step| step.text.clone());
+            texts.enumerate().collect::<Vec<_>>()
+        };
+        steps.with(names)
+    };
+    let step = move |(at, text): (usize, String)| {
+        let status = Memo::new(move |_| {
+            steps.with(|steps| {
+                steps
+                    .get(at)
+                    .map_or(StepStatus::Pending, |step| step.status)
+            })
+        });
+        let seen = Memo::new(move |before: Option<&bool>| {
+            before.is_some() && status.get() == StepStatus::Done
+        });
+        let class = move || match status.get() {
             StepStatus::Done => "step step-done",
             StepStatus::Active => "step step-active",
             StepStatus::Pending => "step",
         };
         view! {
-            <li class=class>
-                <Glyph icon/><span class="unseen">{format!("{state}: ")}</span>
-                <span dir="auto">{step.text}</span>
+            <li class=class class:drawn=seen>
+                <Glyph icon=Signal::derive(move || mark(status.get()).0)/>
+                <span class="unseen">{move || format!("{}: ", mark(status.get()).1)}</span>
+                <span dir="auto">{text}</span>
             </li>
         }
     };
-    view! { <ol class="steps">{steps.into_iter().map(step).collect_view()}</ol> }
+    view! { <ol class="steps"><For each=all key=Clone::clone children=step/></ol> }
 }
 
 /// The to-do list of the agent, on one line.
@@ -150,7 +168,7 @@ fn Todo(row: Arc<Row>) -> impl IntoView {
                 </span>
             </button>
             <Show when=move || fold.open.get()>
-                <div class="line-details">{move || steps_view(steps.get())}</div>
+                <div class="line-details"><Steps steps/></div>
             </Show>
         </Show>
     }

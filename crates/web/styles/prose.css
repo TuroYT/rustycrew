@@ -39,10 +39,8 @@
 .prose :is(li, blockquote, .alert, .details-body, .footnote > div, .task > div) > :last-child {
   margin-bottom: 0;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .prose-block.fresh {
-    animation: appear 0.6s ease-out;
-  }
+.prose-block.fresh {
+  animation: fade-in 350ms ease-out;
 }
 .prose :is(ul, ol) {
   padding-inline-start: 1.25rem;

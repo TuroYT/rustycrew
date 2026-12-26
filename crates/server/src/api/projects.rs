@@ -1,6 +1,6 @@
 //! Adding, editing and removing projects.
 
-use super::{Reply, git_error, invalid, not_found, paths};
+use super::{Reply, conflict, git_error, invalid, not_found, paths};
 use crate::{
     Shared,
     config::create_private_dir,
@@ -83,6 +83,35 @@ pub async fn scratch(app: &Shared) -> Reply<Project> {
         },
     };
     save(app, project).await
+}
+
+/// Makes a project of the folder that a thread without a project works in, named like it.
+pub async fn from_thread(app: &Shared, id: &ThreadId) -> Reply<Project> {
+    let _alone = EDITING.lock().await;
+    let thread = app.store.thread(id).await.map_err(internal)?;
+    let Some(thread) = thread else {
+        return Err(not_found("This thread no longer exists."));
+    };
+    let of = app.store.project(&thread.project_id).await;
+    if !of.map_err(internal)?.is_some_and(|project| project.scratch) {
+        return Err(conflict("This thread already has a project."));
+    }
+    app.engine.may_move(app, id).await?;
+    let folder = Path::new(&thread.workspace.path);
+    let path = paths::text(&paths::canonical(folder)?)?;
+    let is_new = app
+        .store
+        .project_by_path(&path)
+        .await
+        .map_err(internal)?
+        .is_none();
+    let mut project = register(app, folder).await?;
+    if is_new && let Ok(name) = clean_name(&thread.title) {
+        project.name = name;
+        project = save(app, project).await?;
+    }
+    app.engine.adopt(app, id, project.id.clone()).await?;
+    Ok(project)
 }
 
 /// The folder a person typed, resolved. It must exist and be a folder.

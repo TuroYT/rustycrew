@@ -10,7 +10,7 @@ use rustycrew_proto::{Project, ProjectId};
 
 /// The projects in the order the list shows them: the one in use, the pinned ones, then the
 /// others as in the sidebar.
-fn ordered(projects: &[Project], current: Option<&ProjectId>) -> Vec<ProjectId> {
+pub(super) fn ordered(projects: &[Project], current: Option<&ProjectId>) -> Vec<ProjectId> {
     let mut sorted: Vec<&Project> = projects.iter().collect();
     sorted.sort_by_key(|project| {
         (
@@ -25,17 +25,38 @@ fn ordered(projects: &[Project], current: Option<&ProjectId>) -> Vec<ProjectId> 
         .collect()
 }
 
-fn matches(project: &Project, query: &str) -> bool {
+pub(super) fn matches(project: &Project, query: &str) -> bool {
     let query = query.trim().to_lowercase();
     query.is_empty()
         || project.name.to_lowercase().contains(&query)
         || project.path.to_lowercase().contains(&query)
 }
 
+/// The rows under the projects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Extra {
+    NoProject,
+    Add,
+}
+
+/// A search keeps "No project" as long as it can mean it, and never adds one.
+fn extras(query: &str) -> Vec<Extra> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        vec![Extra::NoProject, Extra::Add]
+    } else if "no project".contains(&query) || "without a project".contains(&query) {
+        vec![Extra::NoProject]
+    } else {
+        Vec::new()
+    }
+}
+
 #[component]
 pub fn ProjectPicker(
     project: Memo<Option<Project>>,
     on_pick: Callback<ProjectId>,
+    /// Starts without a project.
+    on_none: Callback<()>,
 ) -> impl IntoView {
     let name = move || {
         project
@@ -54,7 +75,7 @@ pub fn ProjectPicker(
             label=Signal::derive(move || format!("Project: {}", name()))
             class="hero-project" panel="project-picker" side=Side::Below align=Align::Center
             tip=Signal::derive(path)
-            content=move |close| view! { <ProjectList project on_pick close/> }.into_any()
+            content=move |close| view! { <ProjectList project on_pick on_none close/> }.into_any()
         >
             <span dir="auto">{name}</span>
         </Popover>
@@ -65,6 +86,7 @@ pub fn ProjectPicker(
 fn ProjectList(
     project: Memo<Option<Project>>,
     on_pick: Callback<ProjectId>,
+    on_none: Callback<()>,
     close: Callback<()>,
 ) -> impl IntoView {
     let app = use_app();
@@ -93,23 +115,26 @@ fn ProjectList(
             })
         })
     });
+    let is_scratch = project.with_untracked(|p| p.as_ref().is_some_and(|p| p.scratch));
     let numbered = move || shown.get().into_iter().enumerate().collect::<Vec<_>>();
-    // The last row adds one, unless something is looked for.
-    let can_add = Memo::new(move |_| query.with(|query| query.trim().is_empty()));
-    let count = move || shown.with(Vec::len) + usize::from(can_add.get());
-    let add = move || {
+    let extras = Memo::new(move |_| query.with(|query| extras(query)));
+    let count = move || shown.with(Vec::len) + extras.with(Vec::len);
+    let run = move |extra: Extra| {
         close.run(());
-        app.ui.show(Overlay::AddProject);
+        match extra {
+            Extra::NoProject if is_scratch => {}
+            Extra::NoProject => on_none.run(()),
+            Extra::Add => app.ui.show(Overlay::AddProject),
+        }
     };
-    let choose = move |row: usize| match shown
-        .with_untracked(|shown| shown.get(row).map(|p| p.id.clone()))
-    {
-        Some(id) => {
+    let choose = move |row: usize| {
+        let projects = shown.with_untracked(Vec::len);
+        if let Some(id) = shown.with_untracked(|shown| shown.get(row).map(|p| p.id.clone())) {
             close.run(());
             on_pick.run(id);
+        } else if let Some(extra) = extras.with_untracked(|all| all.get(row - projects).copied()) {
+            run(extra);
         }
-        None if can_add.get_untracked() => add(),
-        None => {}
     };
     let step = move |by: isize| {
         let count = untrack(count).max(1) as isize;
@@ -137,9 +162,13 @@ fn ProjectList(
         let row_id = row_id.clone();
         move || (count() > 0).then(|| row_id(at.get()))
     };
-    let add_id = {
-        let row_id = row_id.clone();
-        move || row_id(shown.with(Vec::len))
+    let extra_id = row_id.clone();
+    let more = move || {
+        let first = shown.with(Vec::len);
+        let extras = extras.get().into_iter().enumerate();
+        extras
+            .map(|(at, extra)| (first + at, extra))
+            .collect::<Vec<_>>()
     };
     view! {
         <input
@@ -164,21 +193,34 @@ fn ProjectList(
                     on_choose=Callback::new(choose)
                 />
             </For>
-            <Show when=move || shown.with(Vec::is_empty) && !can_add.get()>
+            <Show when=move || shown.with(Vec::is_empty) && extras.with(Vec::is_empty)>
                 <p class="picker-empty" role="status">"No matching projects."</p>
             </Show>
-            <Show when=move || can_add.get()>
-                <div
-                    class="menu-item" role="option" id=add_id.clone()
-                    data-at=move || shown.with(Vec::len).to_string()
-                    aria-selected="false" class:current=move || at.get() == shown.with(Vec::len)
-                    on:pointermove=move |_| at.set(shown.with_untracked(Vec::len))
-                    on:click=move |_| add()
-                >
-                    <Glyph icon=Icon::FolderPlus/>
-                    "Add project"
-                </div>
-            </Show>
+            <For each=more key=|item| *item let:item>
+                {
+                    let (row, extra) = item;
+                    let is_on = is_scratch && extra == Extra::NoProject;
+                    let (icon, words) = match extra {
+                        Extra::NoProject => (Icon::MessageSquareDashed, "No project"),
+                        Extra::Add => (Icon::FolderPlus, "Add project"),
+                    };
+                    view! {
+                        <div
+                            class="menu-item" role="option" id=extra_id(row) data-at=row.to_string()
+                            aria-selected=if is_on { "true" } else { "false" }
+                            class:current=move || at.get() == row
+                            on:pointermove=move |_| at.set(row)
+                            on:click=move |_| run(extra)
+                        >
+                            <Glyph icon/>
+                            {words}
+                            {is_on.then(|| view! {
+                                <span class="model-check project-on"><Glyph icon=Icon::Check/></span>
+                            })}
+                        </div>
+                    }
+                }
+            </For>
         </div>
     }
 }
@@ -271,6 +313,14 @@ mod tests {
         assert_eq!(ids(Some("d")), ["d", "b", "c", "a"]);
         assert_eq!(ids(None), ["b", "c", "a", "d"]);
         assert!(ordered(&[], None).is_empty());
+    }
+
+    #[test]
+    fn no_project_is_always_on_offer() {
+        assert_eq!(extras("  "), [Extra::NoProject, Extra::Add]);
+        assert_eq!(extras("No Pro"), [Extra::NoProject]);
+        assert_eq!(extras("without"), [Extra::NoProject]);
+        assert!(extras("ledger").is_empty());
     }
 
     #[test]

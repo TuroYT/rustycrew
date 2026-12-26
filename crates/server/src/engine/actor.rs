@@ -445,7 +445,8 @@ impl Actor {
                 mode: self.thread.config.mode,
                 ..live.config.clone()
             };
-            live.configure(&config);
+            let native = self.app.catalog.native(&config);
+            live.configure(&config, native);
         }
     }
 

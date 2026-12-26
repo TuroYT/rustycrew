@@ -1,0 +1,176 @@
+/* src/sessions: the dialog that imports past sessions */
+
+.dialog:has(.sessions) {
+  width: min(46rem, calc(100vw - 2rem));
+}
+.sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  /* The same while loading, empty and full, so that nothing jumps. */
+  height: min(34rem, calc(100dvh - 18rem));
+  min-height: 12rem;
+}
+.sessions-search {
+  flex: none;
+  display: flex;
+  gap: 0.5rem;
+}
+.sessions-search > .input {
+  flex: 1;
+  min-width: 0;
+}
+.sessions-search > .select {
+  flex: none;
+  max-width: 14rem;
+}
+.sessions-list {
+  flex: 1;
+  min-height: 0;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sessions-folder + .sessions-folder {
+  margin-top: 1rem;
+}
+.sessions-folder > .button {
+  margin: 0.25rem 0 0 1.25rem;
+  color: var(--muted-foreground);
+}
+.sessions-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2rem;
+  background: var(--background);
+}
+.sessions-head h3 {
+  flex: 0 1 auto;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.sessions-head small {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.sessions-head .sessions-count {
+  flex: none;
+  margin-inline-start: auto;
+}
+.sessions-row {
+  --icon: 0.875rem;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.75rem;
+  margin-inline: -0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-md);
+  /* Hundreds of rows: those out of sight cost nothing. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 2.75rem;
+}
+.sessions-row > .icon {
+  flex: none;
+  color: var(--muted-foreground);
+}
+@media (hover: hover) {
+  .sessions-row:hover {
+    background: color-mix(in srgb, var(--accent) 50%, transparent);
+  }
+}
+.sessions-words {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.sessions-words small {
+  --icon: 0.75rem;
+  display: flex;
+  gap: 0.75rem;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.sessions-branch {
+  flex: 0 1 auto;
+  min-width: 2rem;
+}
+.sessions-branch > .icon {
+  display: inline-block;
+  margin-inline-end: 0.25rem;
+  vertical-align: -0.125em;
+}
+.sessions-place {
+  flex: 0 1 auto;
+  min-width: 0;
+  opacity: 0.8;
+}
+.sessions-row > .badge {
+  padding-inline: 0.375rem;
+}
+.sessions-row > .button {
+  flex: none;
+  min-width: 4rem;
+}
+.sessions-lost {
+  --icon: 0.875rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.25rem 0.5rem;
+  color: var(--warning-foreground);
+  font-size: var(--text-xs);
+}
+.sessions-lost > span {
+  flex: 1 1 14rem;
+}
+.sessions-none {
+  --icon: 1.25rem;
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+.sessions-note {
+  padding-block: 1rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+@media (max-width: 639px) {
+  .dialog:has(.sessions) {
+    width: 100%;
+  }
+  .sessions-search {
+    flex-direction: column;
+  }
+  .sessions-search > .select {
+    max-width: none;
+  }
+  .sessions-row {
+    flex-wrap: wrap;
+  }
+  .sessions-words {
+    flex-basis: 12rem;
+  }
+  .sessions-place {
+    display: none;
+  }
+  /* On a line of its own, under the title. */
+  .sessions-row > .badge {
+    order: 1;
+    margin-inline-start: 3.125rem;
+  }
+}

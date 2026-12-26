@@ -207,12 +207,15 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
 #[component]
 fn Card(row: Row) -> impl IntoView {
     let app = row.app;
-    let project = row.thread.with_untracked(|t| t.project_id.clone());
-    let project_name = {
-        let id = project.clone();
-        Memo::new(move |_| app.shell.project(&id).map(|p| p.name).unwrap_or_default())
+    let project = row.read(|t| t.project_id.clone());
+    let project_name = Memo::new(move |_| {
+        let project = project.with(|id| app.shell.project(id));
+        project.map(|p| p.name).unwrap_or_default()
+    });
+    let in_project = move || {
+        let id = project.get();
+        (!app.shell.is_scratch(&id)).then_some(id)
     };
-    let in_project = !app.shell.is_scratch_untracked(&project);
     let subagents = row.read(|t| t.subagent_count);
     let pr = row.read(|t| t.pull_request.clone());
     let terminals = running_terminals(row.thread.into());
@@ -224,8 +227,8 @@ fn Card(row: Row) -> impl IntoView {
         <div class="card-top">
             <span class="card-origin">
                 <UnsentMark row/>
-                {in_project.then(|| view! {
-                    <ProjectIcon id=project/>
+                {move || in_project().map(|id| view! {
+                    <ProjectIcon id/>
                     <span class="card-project truncate" dir="auto">{project_name}</span>
                 })}
                 <PinMark row/>
@@ -266,12 +269,12 @@ fn plural(count: u32, what: &str) -> String {
 /// One line: 36 pixels.
 #[component]
 fn Line(row: Row, in_folder: bool) -> impl IntoView {
-    let project = row.thread.with_untracked(|t| t.project_id.clone());
+    let project = row.read(|t| t.project_id.clone());
     let pr = row.read(|t| t.pull_request.clone());
     let terminals = running_terminals(row.thread.into());
     view! {
         <div class="slim-body">
-            {(!in_folder).then(|| view! { <ProjectIcon id=project/> })}
+            {(!in_folder).then_some(move || view! { <ProjectIcon id=project.get()/> })}
             <UnsentMark row/>
             <Title row/>
             <PinMark row/>

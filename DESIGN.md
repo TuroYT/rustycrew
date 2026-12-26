@@ -108,9 +108,34 @@ looks. Errors can be copied.
 
 ## Motion
 
-Panels open at once unless the user asks for an animation. Dialogs take 200 ms, tooltips 150,
-hovers change without a transition. Running things pulse slowly, by steps, to cost nothing.
-Nothing moves on load, and nothing at all with reduced motion.
+Motion says what happened: where a thing came from, where it went, what took its place. It
+lasts 120 to 350 ms, and nobody waits for it: what opens can be used from its first frame,
+and what was asked for is done before it is shown.
+
+One spring moves everything (`--spring`, `src/ui/motion.rs`): most of the way in the first
+120 ms, then it settles, without a bounce. Only what a finger threw goes a little past its
+place. Whatever is moving can be caught or sent back, and goes on from where it is, as fast
+as it was going.
+
+- **Panels, details card, terminals, sidebar** slide from their edge while the conversation
+  makes room. A sheet on a phone follows the finger and goes where it was thrown.
+- **Menus and dialogs** grow from the button that opened them, and fade out in 120 ms.
+- **A message** leaves the field and goes up to its place. The conversation goes up with it.
+- **An answer** runs in at an even pace, whatever the size of the pieces that come.
+- **Lines of work** unfold, and those under them give way. What one pressed stays put.
+- **Requests** rise from under the conversation, and fade once answered.
+- **Rows of the sidebar** slide to their new place. Numbers roll, ticks are drawn.
+- **Buttons** give way in the frame they are pressed in, and spring back.
+
+What does not move: the text one is reading, anything when a page or a thread opens, colours
+under the pointer. Only running work repeats, slowly.
+
+"Motion" in the appearance settings is full, reduced (things fade in place) or off. The
+system can ask for less, never for more.
+
+To stay smooth, the page takes its new shape at once, and what moved is drawn from where it
+was with `translate`, `scale`, `opacity` or `clip-path`. Never animate a width, a height or
+anything else that has the page laid out again.
 
 Nothing jumps: what loads keeps its room with a skeleton of the right size, and a row that
 changes place waits until it is safe to move.

@@ -10,13 +10,13 @@ use crate::sidebar::Done;
 use crate::sidebar::state::visible;
 use crate::state::sidebar::{after_leaving, neighbour};
 use crate::ui::menu::MenuItem;
-use crate::ui::{Choice, Icon, MenuEntry, Question, Renaming, Toast, copy};
+use crate::ui::{Choice, Icon, MenuEntry, Overlay, Question, Renaming, Toast, copy};
 use futures_util::future::join_all;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{
-    EditorOpen, EditorsList, SessionRestart, ThreadDelete, ThreadPatch, ThreadReorder,
-    ThreadRetitle, ThreadSection, ThreadUpdate,
+    EditorOpen, EditorsList, ProjectFromThread, SessionRestart, ThreadDelete, ThreadPatch,
+    ThreadReorder, ThreadRetitle, ThreadSection, ThreadUpdate,
 };
 use rustycrew_proto::*;
 use std::collections::BTreeSet;
@@ -677,6 +677,8 @@ pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
         retitle_item(app, thread).into(),
         MenuEntry::Separator,
     ];
+    entries.extend(move_items(app, thread).map(MenuEntry::from));
+    entries.push(MenuEntry::Separator);
     entries.extend(copies);
     entries.extend([
         MenuEntry::Separator,
@@ -686,6 +688,38 @@ pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
         delete_item(app, ids).into(),
     ]);
     entries
+}
+
+/// Another project, and for a thread that has none, one made of its folder.
+fn move_items(app: App, thread: &Thread) -> impl Iterator<Item = MenuItem> {
+    let ids = std::slice::from_ref(&thread.id);
+    let busy = thread.status.is_busy();
+    let elsewhere = on_threads(app, ids, "Move to project…", |app, ids| {
+        app.ui.show(Overlay::MoveThread(ids[0].clone()));
+    });
+    let has_none = app.shell.is_scratch_untracked(&thread.project_id);
+    let own = has_none.then(|| on_threads(app, ids, "Turn into project", turn_into_project));
+    std::iter::once(elsewhere)
+        .chain(own)
+        .map(move |item| item.disabled(busy))
+}
+
+/// Makes a project of the folder of a thread that has none.
+fn turn_into_project(app: App, ids: &[ThreadId]) {
+    let call = ProjectFromThread {
+        thread_id: ids[0].clone(),
+    };
+    app.net.call_then(call, move |reply| match reply {
+        Ok(project) => app
+            .ui
+            .toasts
+            .info(format!("\"{}\" is a project now", project.name)),
+        Err(error) => refuse(
+            app,
+            "Failed to turn the thread into a project",
+            error.message,
+        ),
+    });
 }
 
 fn snooze_item(app: App, thread: &Thread, snooze: &str, wake_up: &str) -> MenuItem {
@@ -821,6 +855,10 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
         auto_settle.icon(Icon::Timer).into(),
         MenuEntry::Separator,
     ];
+    let icons = [Icon::Folder, Icon::FolderPlus];
+    let moves = move_items(app, thread).zip(icons);
+    entries.extend(moves.map(|(item, icon)| item.icon(icon).into()));
+    entries.push(MenuEntry::Separator);
     entries.extend(copies);
     entries.extend([
         MenuEntry::item("Project settings", move || open_project_settings(app))

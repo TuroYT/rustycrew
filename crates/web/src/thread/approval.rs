@@ -8,6 +8,7 @@ use super::rows::notice;
 use super::tool::{Changes, Fields};
 use crate::commands::focus;
 use crate::ui::float::{Align, Side, on_resize};
+use crate::ui::motion::leave;
 use crate::ui::{
     Button, Glyph, Icon, InlineButton, InlineTone, Kind, MenuButton, MenuEntry, Size,
     button_classes,
@@ -17,7 +18,9 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::{RequestRespond, ThreadPatch, ThreadUpdate, TurnInterrupt};
 use rustycrew_proto::*;
+use std::collections::HashSet;
 use std::time::Duration;
+use wasm_bindgen::JsCast;
 
 /// Keys do nothing until then: one pressed as the card appears was meant for something else.
 const ARMED_AFTER: Duration = Duration::from_millis(700);
@@ -52,8 +55,14 @@ pub fn Requests() -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     };
+    // Those that were there when the thread was opened do not come in.
+    let known = requests.with_untracked(|requests| {
+        let ids = requests.iter().map(|request| request.id.clone());
+        StoredValue::new(ids.collect::<HashSet<_>>())
+    });
     let card = move |request: Request| {
-        let key = format!("request {}", request.id);
+        let key = part_of(&request);
+        let arriving = known.with_value(|known| !known.contains(&request.id));
         let id = request.id;
         let body = match request.body {
             RequestBody::Approval { .. } => view! { <Approval id body=request.body/> }.into_any(),
@@ -71,9 +80,35 @@ pub fn Requests() -> impl IntoView {
             )
             .into_any(),
         };
-        view! { <div class="part part-event" data-part=key>{body}</div> }
+        view! {
+            <div class="part part-event" class:card-arriving=arriving data-part=key>{body}</div>
+        }
     };
-    view! { <For each=shown key=|request| request.id.clone() children=card/> }
+    let before = StoredValue::new(Vec::<String>::new());
+    // Called right before the cards change: one that was answered is still there.
+    let each = move || {
+        let now = shown();
+        let names: Vec<String> = now.iter().map(part_of).collect();
+        let gone = before.with_value(|before| before.iter().any(|name| !names.contains(name)));
+        if gone {
+            for (name, card) in chat.scroller.parts() {
+                if let Some(card) = card.dyn_ref()
+                    && !names.contains(&name)
+                    && before.with_value(|before| before.contains(&name))
+                {
+                    leave(card);
+                }
+            }
+        }
+        before.set_value(names);
+        now
+    };
+    view! { <For each key=|request| request.id.clone() children=card/> }
+}
+
+/// What the card of a request is called in the conversation.
+fn part_of(request: &Request) -> String {
+    format!("request {}", request.id)
 }
 
 /// Answers a request, once.
@@ -528,6 +563,7 @@ mod tests {
             models: Vec::new(),
             default_model: None,
             commands: Vec::new(),
+            update: None,
             capabilities: Capabilities {
                 modes: PermissionMode::ALL.to_vec(),
                 ..Capabilities::default()

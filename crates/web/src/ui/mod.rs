@@ -7,6 +7,7 @@ pub mod field;
 pub mod float;
 pub mod icon;
 pub mod menu;
+pub mod motion;
 pub mod popover;
 pub mod select;
 pub mod small;
@@ -49,12 +50,16 @@ pub enum Overlay {
     /// The palette where a theme is chosen.
     Themes,
     ProjectActions(ProjectId),
+    /// Past sessions of the agents to import, those of one project first.
+    PastSessions(Option<ProjectId>),
     /// The palette where a thread is chosen for what another app shared.
     Share,
     /// Opens a file by its name.
     GoToFile,
     /// Finds text in the files of the workspace.
     ProjectSearch,
+    /// Chooses the project a thread goes on in.
+    MoveThread(ThreadId),
     /// A dialog about the repository of a thread.
     Git(ThreadId, GitDialog),
 }
@@ -154,10 +159,14 @@ pub fn Hosts() -> impl IntoView {
             Overlay::ProjectActions(id) => {
                 view! { <crate::sidebar::project_actions::ProjectActions id/> }.into_any()
             }
+            Overlay::PastSessions(project) => {
+                view! { <crate::sessions::PastSessions project/> }.into_any()
+            }
             Overlay::GoToFile => view! { <crate::panel::files::finder::FilePicker/> }.into_any(),
             Overlay::ProjectSearch => {
                 view! { <crate::panel::files::finder::ProjectSearch/> }.into_any()
             }
+            Overlay::MoveThread(id) => view! { <crate::new_thread::moving::MoveThread id/> }.into_any(),
             Overlay::Git(thread_id, dialog) => {
                 view! { <GitDialogHost thread_id dialog/> }.into_any()
             }
@@ -217,15 +226,6 @@ pub fn step_focus(selector: &str, step: i32) {
         None => count - 1,
     };
     refocus(element(next).as_ref());
-}
-
-/// Whether the user asked the system for less movement.
-pub fn reduced_motion() -> bool {
-    window()
-        .match_media("(prefers-reduced-motion: reduce)")
-        .ok()
-        .flatten()
-        .is_some_and(|query| query.matches())
 }
 
 /// Scrolls as little as needed to show an element.

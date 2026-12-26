@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -363,6 +363,25 @@ CREATE TABLE connect_rule (
     id       INTEGER PRIMARY KEY CHECK (id = 1),
     browsers TEXT NOT NULL
 );
+"#;
+
+/// Sessions that agents keep on disk. A deleted thread forgets its import, so that the session
+/// can be imported again.
+const V8: &str = r#"
+CREATE TABLE session_files (
+    path     TEXT PRIMARY KEY,
+    size     INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    data     TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE imports (
+    thread_id TEXT PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
+    agent     TEXT NOT NULL,
+    native_id TEXT NOT NULL,
+    last_turn INTEGER NOT NULL,
+    seen_at   INTEGER NOT NULL,
+    UNIQUE (agent, native_id)
+) WITHOUT ROWID;
 "#;
 
 /// Brings the database to the last version of `steps`.

@@ -1,7 +1,7 @@
 //! Puts the look the user chose on the root element, where the stylesheets read it.
 //! `index.html` does the same before the first paint.
 
-use super::{ChatWidth, DiffColors, Palette, PrefsData};
+use super::{ChatWidth, DiffColors, Motion, Palette, PrefsData};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
 
@@ -14,10 +14,12 @@ pub struct Look {
     properties: Vec<(&'static str, Option<String>)>,
     crisp_fonts: bool,
     diff_colors: DiffColors,
+    motion: Motion,
 }
 
 impl Look {
-    pub fn of(prefs: &PrefsData, dark: bool) -> Self {
+    /// `dark` and `still`: whether the system asks for dark pages, and for no movement.
+    pub fn of(prefs: &PrefsData, dark: bool, still: bool) -> Self {
         let default = PrefsData::default();
         let size = |value: u16, default: u16| {
             // In rem, to grow with the size of the interface.
@@ -58,10 +60,6 @@ impl Look {
             ("--user-mono", font(&prefs.code_font)),
             ("--user-terminal", font(&prefs.terminal_font)),
             (
-                "--panel-duration",
-                (prefs.panel_animation_ms > 0).then(|| format!("{}ms", prefs.panel_animation_ms)),
-            ),
-            (
                 "--chat-width",
                 match prefs.chat_width {
                     ChatWidth::Comfortable => None,
@@ -76,6 +74,7 @@ impl Look {
             properties,
             crisp_fonts: prefs.font_smoothing,
             diff_colors: prefs.diff_colors,
+            motion: if still { Motion::Off } else { prefs.motion },
         }
     }
 
@@ -99,6 +98,14 @@ impl Look {
         attribute(
             "data-diff-colors",
             (self.diff_colors == DiffColors::BlueOrange).then_some("blue-orange"),
+        );
+        attribute(
+            "data-motion",
+            match self.motion {
+                Motion::Full => None,
+                Motion::Reduced => Some("reduced"),
+                Motion::Off => Some("off"),
+            },
         );
         let style = root.style();
         for (name, value) in &self.properties {
@@ -164,18 +171,24 @@ fn follow_theme_color(root: &web_sys::HtmlElement) {
 
 /// Whether the device asks for dark pages, kept up to date.
 pub fn system_dark() -> RwSignal<bool> {
-    let query = window()
-        .match_media("(prefers-color-scheme: dark)")
-        .ok()
-        .flatten();
-    let dark = RwSignal::new(query.as_ref().is_some_and(web_sys::MediaQueryList::matches));
+    system("(prefers-color-scheme: dark)")
+}
+
+/// Whether the device asks for no movement, kept up to date.
+pub fn system_still() -> RwSignal<bool> {
+    system("(prefers-reduced-motion: reduce)")
+}
+
+fn system(query: &str) -> RwSignal<bool> {
+    let query = window().match_media(query).ok().flatten();
+    let asked = RwSignal::new(query.as_ref().is_some_and(web_sys::MediaQueryList::matches));
     if let Some(query) = query {
         let changed = Closure::<dyn Fn(web_sys::MediaQueryListEvent)>::new(
-            move |event: web_sys::MediaQueryListEvent| dark.set(event.matches()),
+            move |event: web_sys::MediaQueryListEvent| asked.set(event.matches()),
         );
         query.set_onchange(Some(changed.into_js_value().unchecked_ref()));
     }
-    dark
+    asked
 }
 
 #[cfg(test)]
@@ -183,14 +196,14 @@ mod tests {
     use super::*;
 
     fn property(prefs: &PrefsData, name: &str) -> Option<String> {
-        let look = Look::of(prefs, false);
+        let look = Look::of(prefs, false, false);
         let found = look.properties.iter().find(|(known, _)| *known == name);
         found.expect("a property of the look").1.clone()
     }
 
     #[test]
     fn defaults_leave_the_stylesheet_alone() {
-        let look = Look::of(&PrefsData::default(), true);
+        let look = Look::of(&PrefsData::default(), true, false);
         assert!(look.properties.iter().all(|(_, value)| value.is_none()));
     }
 
@@ -214,8 +227,23 @@ mod tests {
             palette_dark: Palette::Ocean,
             ..PrefsData::default()
         };
-        assert_eq!(slug(Look::of(&prefs, true).palette), Some("ocean"));
-        assert_eq!(slug(Look::of(&prefs, false).palette), None);
+        assert_eq!(slug(Look::of(&prefs, true, false).palette), Some("ocean"));
+        assert_eq!(slug(Look::of(&prefs, false, false).palette), None);
+    }
+
+    #[test]
+    fn the_system_can_only_ask_for_less_movement() {
+        let motion = |motion, still| {
+            let prefs = PrefsData {
+                motion,
+                ..PrefsData::default()
+            };
+            Look::of(&prefs, false, still).motion
+        };
+        assert_eq!(motion(Motion::Full, false), Motion::Full);
+        assert_eq!(motion(Motion::Reduced, false), Motion::Reduced);
+        assert_eq!(motion(Motion::Full, true), Motion::Off);
+        assert_eq!(motion(Motion::Reduced, true), Motion::Off);
     }
 
     #[test]

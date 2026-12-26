@@ -20,6 +20,9 @@
         root.dataset.theme = dark ? "dark" : "light";
         const palette = dark ? prefs.palette_dark : prefs.palette_light;
         if (palette && palette !== "standard") root.dataset.palette = palette;
+        const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const motion = still ? "off" : prefs.motion;
+        if (motion && motion !== "full") root.dataset.motion = motion;
         if (prefs.font_smoothing === false) root.dataset.fontSmoothing = "off";
         if (prefs.interface_size) root.style.fontSize = (prefs.interface_size / 16) * 100 + "%";
         if (prefs.contrast) {
@@ -54,8 +57,11 @@
     <link data-trunk rel="css" href="styles/usage.css" />
     <link data-trunk rel="css" href="styles/schedules.css" />
     <link data-trunk rel="css" href="styles/connect.css" />
+    <link data-trunk rel="css" href="styles/sessions.css" />
+    <link data-trunk rel="css" href="styles/motion.css" />
     <link data-trunk rel="copy-dir" href="public/fonts" />
     <link data-trunk rel="copy-file" href="public/icon.svg" />
+    <link data-trunk rel="copy-file" href="public/grain.png" />
   </head>
   <body></body>
 </html>

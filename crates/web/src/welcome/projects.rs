@@ -52,6 +52,8 @@ pub(super) struct Import {
     selected: RwSignal<BTreeSet<String>>,
     pub busy: RwSignal<bool>,
     failed: RwSignal<Option<String>>,
+    /// The recent sessions of what is added come along.
+    sessions: RwSignal<bool>,
 }
 
 impl Import {
@@ -63,6 +65,7 @@ impl Import {
             selected: RwSignal::default(),
             busy: RwSignal::new(false),
             failed: RwSignal::new(None),
+            sessions: RwSignal::new(true),
         }
     }
 
@@ -106,10 +109,12 @@ impl Import {
         });
         spawn_local(async move {
             let mut first = None;
+            let mut added = BTreeSet::new();
             for path in paths {
                 let reply = this.app.net.call(ProjectAdd { path: path.clone() });
                 match reply.await {
                     Ok(project) => {
+                        added.insert(project.id.clone());
                         first.get_or_insert(project.id);
                         this.selected.try_update(|selected| selected.remove(&path));
                     }
@@ -122,6 +127,10 @@ impl Import {
                 }
             }
             let _ = this.busy.try_set(false);
+            // Goes on while the user starts.
+            if !added.is_empty() && this.sessions.try_get_untracked() == Some(true) {
+                crate::sessions::bring_in_recent(this.app, added);
+            }
             then.run(first);
         });
     }
@@ -229,6 +238,13 @@ fn Found(import: Import) -> impl IntoView {
             </Button>
         </div>
         <ScrollFade class="welcome-repos"><ul aria-label="Projects found">{rows}</ul></ScrollFade>
+        <div class="welcome-sessions">
+            <Checkbox
+                label="Also bring in their conversations of the last 30 days"
+                checked=import.sessions disabled=locked on_change=move |on| import.sessions.set(on)
+            />
+            <small>"Older ones stay on this machine. Import them any time from the menu of a project."</small>
+        </div>
     }
 }
 

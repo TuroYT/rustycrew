@@ -26,6 +26,9 @@ base64.workspace = true
 futures-util.workspace = true
 gethostname = "1.1"
 getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1.13", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 if-addrs = "0.16"
 jiff = "1.1"
 qrcodegen = "1.8"

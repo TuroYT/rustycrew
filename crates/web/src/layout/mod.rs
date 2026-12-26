@@ -44,7 +44,13 @@ struct Frame {
     details_fit: RwSignal<bool>,
     /// Whether the card shows on the start screen.
     start_details: RwSignal<bool>,
+    /// The sidebar gives its place to the screen. It follows what the user asked for once
+    /// everything knows where it slides from.
+    sidebar_closed: RwSignal<bool>,
 }
+
+/// What gives way when something opens or closes beside it.
+const BESIDE: &str = ".main .lane, .main .topbar .crumbs";
 
 impl Frame {
     fn start(app: App) -> Self {
@@ -63,6 +69,7 @@ impl Frame {
             details: RwSignal::new(None),
             details_fit: RwSignal::new(false),
             start_details: RwSignal::new(true),
+            sidebar_closed: RwSignal::new(false),
         }
     }
 
@@ -159,7 +166,9 @@ pub fn is_covered() -> bool {
 pub fn Layout() -> impl IntoView {
     let app = use_app();
     let frame = Frame::start(app);
+    frame.sidebar_closed.set(untrack(|| !frame.sidebar_shown()));
     provide_context(frame);
+    crate::ui::motion::watch_presses();
     commands(frame);
     back::follow(frame);
     follow_keyboard();
@@ -175,16 +184,14 @@ pub fn Layout() -> impl IntoView {
     app.ui.nav_open.set(at_start && has_threads);
     // Settings keep their window when going from one page to the next.
     let modal = Memo::new(move |_| app.router.route.with(std::mem::discriminant));
-    let sidebar_width = app.prefs.memo(|p| p.sidebar_width);
     let has_thread = Memo::new(move |_| app.router.thread().is_some());
     let maximized = Memo::new(move |_| app.panels.read(|panel| panel.open && panel.maximized));
 
     view! {
         <div
             class="app"
-            class:sidebar-closed=move || !frame.phone.get() && !frame.sidebar_shown()
+            class:sidebar-closed=move || !frame.phone.get() && frame.sidebar_closed.get()
             class:sidebar-open=move || frame.nav_covers()
-            style:--sidebar-width=move || format!("{}px", sidebar_width.get())
         >
             <sidebar::SidebarFrame/>
             <div

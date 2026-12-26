@@ -436,6 +436,12 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
             "search project, find in files, grep, content search, text search",
         ),
         new_project,
+        command(
+            "sessions.import",
+            Icon::History,
+            "Import Claude sessions",
+            "import, past sessions, history, conversations, threads, resume, continue, terminal, codex, claude code",
+        ),
         add,
         Some(boring),
         command(

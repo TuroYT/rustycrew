@@ -26,7 +26,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let options = Options::parse(args);
     let session = match &options.resume {
         None => Session::new(),
-        Some(id) => match Session::load(id) {
+        Some(id) => match Session::load(id).or_else(|| Session::from_transcript(id)) {
             Some(session) if options.fork => session.fork(),
             Some(session) => session,
             None => return refuse_resume(id),

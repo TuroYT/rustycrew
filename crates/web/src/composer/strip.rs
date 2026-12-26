@@ -375,6 +375,7 @@ mod tests {
             effort: None,
             mode: rustycrew_proto::PermissionMode::default(),
             plan: false,
+            options: Default::default(),
         };
         let workspace = Workspace {
             branch: branch.map(str::to_owned),

@@ -27,6 +27,7 @@ mod pull_requests;
 mod remote;
 pub mod router;
 mod schedules;
+mod sessions;
 pub mod settings;
 mod sidebar;
 pub mod state;

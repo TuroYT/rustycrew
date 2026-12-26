@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "updated": "2026-12-21T19:30:00Z",
+  "claude": {
+    "default": "claude-opus-5-6",
+    "profiles": {
+      "fable-5-2": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "medium", "ultracode": true, "fast": true, "window": 1000000},
+      "fable-5": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "medium", "ultracode": true, "window": 1000000},
+      "opus-5-6": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "medium", "ultracode": true, "window": 1000000},
+      "sonnet-5-6": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "medium", "ultracode": true, "window": 1000000},
+      "opus-5-5": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "medium", "ultracode": true, "fast": true, "window": 1000000},
+      "opus-5": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "high", "ultracode": true, "fast": true, "window": 1000000},
+      "opus-4-8": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "high", "ultracode": true, "fast": true, "window": 1000000},
+      "opus-4-7": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "xhigh", "fast": true, "sent_as": {"xhigh": "max"}, "window": 1000000},
+      "opus-4-6": {"efforts": ["low", "medium", "high", "max", "ultrathink"], "default_effort": "high", "fast": true, "contexts": [{"id": "200k", "label": "200k", "tokens": 200000}, {"id": "1m", "label": "1M", "tokens": 1000000, "suffix": "[1m]", "default": true}]},
+      "opus-4-5": {"efforts": ["low", "medium", "high", "max"], "default_effort": "high", "fast": true, "window": 200000},
+      "sonnet-5": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "high", "window": 1000000},
+      "sonnet-5-5": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "high", "ultracode": true, "window": 1000000},
+      "sonnet-4-6": {"efforts": ["low", "medium", "high", "max", "ultrathink"], "default_effort": "high", "contexts": [{"id": "200k", "label": "200k", "tokens": 200000, "default": true}, {"id": "1m", "label": "1M", "tokens": 1000000, "suffix": "[1m]"}], "sent_as": {"max": "high"}},
+      "haiku-5-5": {"efforts": ["low", "medium", "high", "xhigh", "max", "ultrathink"], "default_effort": "medium", "ultracode": true, "window": 1000000},
+      "haiku-4-5": {"thinking": true, "window": 200000}
+    },
+    "models": [
+      {"id": "claude-opus-5-6", "name": "Claude Opus 5.6", "aliases": ["opus", "opus-5.6", "claude-opus-5.6"], "profile": "opus-5-6"},
+      {"id": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6", "aliases": ["sonnet", "sonnet-5.6", "claude-sonnet-5.6"], "profile": "sonnet-5-6"},
+      {"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "aliases": ["opus-5.5", "claude-opus-5.5"], "min_version": "2.1.280", "profile": "opus-5-5"},
+      {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "aliases": ["sonnet-5.5", "claude-sonnet-5.5"], "min_version": "2.1.284", "profile": "sonnet-5-5"},
+      {"id": "claude-fable-5-2", "name": "Claude Fable 5.2", "aliases": ["fable", "fable-5.2", "claude-fable-5.2"], "min_version": "2.1.321", "profile": "fable-5-2"},
+      {"id": "claude-fable-5-1", "name": "Claude Fable 5.1", "aliases": ["fable-5.1", "claude-fable-5.1"], "legacy": true, "min_version": "2.1.257", "profile": "fable-5"},
+      {"id": "claude-fable-5", "name": "Claude Fable 5", "legacy": true, "min_version": "2.1.169", "profile": "fable-5"},
+      {"id": "claude-opus-5", "name": "Claude Opus 5", "aliases": ["opus-5", "claude-opus-5.0", "claude-opus-5-0"], "legacy": true, "min_version": "2.1.219", "profile": "opus-5"},
+      {"id": "claude-opus-4-8", "name": "Claude Opus 4.8", "aliases": ["opus-4.8", "claude-opus-4.8"], "legacy": true, "min_version": "2.1.154", "profile": "opus-4-8"},
+      {"id": "claude-opus-4-7", "name": "Claude Opus 4.7", "aliases": ["opus-4.7", "claude-opus-4.7"], "legacy": true, "min_version": "2.1.111", "profile": "opus-4-7"},
+      {"id": "claude-opus-4-6", "name": "Claude Opus 4.6", "aliases": ["opus-4.6", "claude-opus-4.6", "claude-opus-4-6-20251117"], "legacy": true, "profile": "opus-4-6"},
+      {"id": "claude-opus-4-5", "name": "Claude Opus 4.5", "legacy": true, "profile": "opus-4-5"},
+      {"id": "claude-sonnet-5", "name": "Claude Sonnet 5", "aliases": ["sonnet-5", "claude-sonnet-5.0", "claude-sonnet-5-0"], "legacy": true, "profile": "sonnet-5"},
+      {"id": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6", "aliases": ["sonnet-4.6", "claude-sonnet-4.6", "claude-sonnet-4-6-20251117"], "legacy": true, "profile": "sonnet-4-6"},
+      {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "aliases": ["haiku", "haiku-5.5", "claude-haiku-5.5"], "min_version": "2.1.293", "profile": "haiku-5-5"},
+      {"id": "claude-haiku-4-5", "name": "Claude Haiku 4.5", "aliases": ["haiku-4.5", "claude-haiku-4.5", "claude-haiku-4-5-20251001"], "legacy": true, "profile": "haiku-4-5"}
+    ]
+  },
+  "codex": {
+    "default": "gpt-6.3-astra",
+    "models": [
+      {"id": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "min_version": "0.177.3"},
+      {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol"},
+      {"id": "gpt-6.1-terra", "name": "GPT-6.1 Terra"},
+      {"id": "gpt-6-luna", "name": "GPT-6 Luna", "min_version": "0.155.0"},
+      {"id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "legacy": true},
+      {"id": "gpt-6.1-sol", "name": "GPT-6.1 Sol", "legacy": true, "min_version": "0.153.0"},
+      {"id": "gpt-6-astra", "name": "GPT-6 Astra", "legacy": true, "min_version": "0.153.0"},
+      {"id": "gpt-6-sol", "name": "GPT-6 Sol", "legacy": true},
+      {"id": "gpt-5.6-sol", "name": "GPT-5.6 Sol", "legacy": true},
+      {"id": "gpt-5.6-terra", "name": "GPT-5.6 Terra", "legacy": true},
+      {"id": "gpt-5.6-luna", "name": "GPT-5.6 Luna", "legacy": true},
+      {"id": "gpt-5.5", "name": "GPT-5.5", "legacy": true},
+      {"id": "gpt-5.4-mini", "name": "GPT-5.4 Mini", "legacy": true},
+      {"id": "gpt-5.3-codex-spark", "name": "GPT-5.3 Codex Spark", "legacy": true}
+    ]
+  }
+}

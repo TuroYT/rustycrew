@@ -1,5 +1,6 @@
 //! Placing menus and pickers next to what opened them.
 
+use super::motion::leave_on_cleanup;
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -135,6 +136,21 @@ pub fn place(
     }
 }
 
+/// The point of a layer nearest to its anchor, which it grows from.
+fn origin(anchor: Anchor, placed: &Placement, width: f64, side: Side) -> String {
+    let across = anchor.left + anchor.width / 2.0 - placed.left;
+    let across = across.clamp(0.0, width.max(0.0)).round();
+    match placed.edge {
+        Edge::Top(top) if side == Side::Beside => {
+            let edge = if across > 0.0 { "100%" } else { "0" };
+            let down = anchor.top + anchor.height / 2.0 - top;
+            format!("{edge} {}px", down.max(0.0).round())
+        }
+        Edge::Top(_) => format!("{across}px 0"),
+        Edge::Bottom(_) => format!("{across}px 100%"),
+    }
+}
+
 impl Edge {
     fn distance(self) -> f64 {
         match self {
@@ -190,6 +206,8 @@ pub fn float(
         let _ = element.show_popover();
         let placed = placed(&element);
         placed.apply(&element);
+        let origin = origin(anchor, &placed, element.offset_width().into(), side);
+        let _ = (*element).style().set_property("--origin", &origin);
         // A stylesheet may ask for less.
         let _ = (*element).style().set_property(
             "max-height",
@@ -200,6 +218,7 @@ pub fn float(
             ),
         );
     });
+    leave_on_cleanup(layer);
     // A layer that grows wider stays in the window. It never changes sides: a list that a
     // search makes shorter would jump.
     on_resize(layer, move || {
@@ -365,6 +384,39 @@ mod tests {
         assert_eq!(left(Align::Start), 400.0);
         assert_eq!(left(Align::Center), 340.0);
         assert_eq!(left(Align::End), 280.0);
+    }
+
+    #[test]
+    fn a_layer_grows_from_what_opened_it() {
+        let from = |anchor, size: (f64, f64), side| {
+            let placed = place(anchor, size, VIEW, side, Align::Start);
+            origin(anchor, &placed, size.0, side)
+        };
+        assert_eq!(
+            from(button(100.0, 50.0), (200.0, 300.0), Side::Below),
+            "40px 0"
+        );
+        assert_eq!(
+            from(button(100.0, 500.0), (200.0, 300.0), Side::Below),
+            "40px 100%"
+        );
+        // Pushed back into the window, and narrower than its button.
+        assert_eq!(
+            from(button(950.0, 0.0), (200.0, 10.0), Side::Below),
+            "195px 0"
+        );
+        assert_eq!(
+            from(button(100.0, 50.0), (20.0, 10.0), Side::Below),
+            "20px 0"
+        );
+        assert_eq!(
+            from(button(100.0, 50.0), (200.0, 100.0), Side::Beside),
+            "0 20px"
+        );
+        assert_eq!(
+            from(button(800.0, 50.0), (200.0, 100.0), Side::Beside),
+            "100% 20px"
+        );
     }
 
     #[test]

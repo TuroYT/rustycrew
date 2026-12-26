@@ -323,6 +323,7 @@ async fn numbers_are_per_thread_and_come_back_when_a_terminal_closes() {
             effort: None,
             mode: PermissionMode::Supervised,
             plan: false,
+            options: Default::default(),
         };
         let thread = Thread::new(id.into(), "here".into(), id, config, workspace, 1);
         app.store.thread_save(&thread).await.unwrap();

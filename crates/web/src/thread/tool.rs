@@ -12,6 +12,7 @@ use super::words::bare_command;
 use crate::panel::{FileIcon, Surface};
 use crate::paths::{is_absolute, last_slash};
 use crate::ui::float::on_resize;
+use crate::ui::motion::Rolling;
 use crate::ui::{Axis, Button, InlineButton, InlineTone, Kind, Size, Splitter};
 use leptos::html;
 use leptos::prelude::*;
@@ -29,11 +30,15 @@ const OUTPUT_HEIGHT: f64 = 320.0;
 
 /// Added and removed lines.
 #[component]
-pub fn Counts(added: u32, removed: u32) -> impl IntoView {
+pub fn Counts(
+    #[prop(into)] added: Signal<u32>,
+    #[prop(into)] removed: Signal<u32>,
+) -> impl IntoView {
+    let label = move || format!("{} lines added, {} removed", added.get(), removed.get());
     view! {
-        <span class="counts" aria-label=format!("{added} lines added, {removed} removed")>
-            <span class="added">{format!("+{}", short(added))}</span>
-            <span class="removed">{format!("-{}", short(removed))}</span>
+        <span class="counts" aria-label=label>
+            <span class="added">"+"<Rolling value=added text=short/></span>
+            <span class="removed">"-"<Rolling value=removed text=short/></span>
         </span>
     }
 }

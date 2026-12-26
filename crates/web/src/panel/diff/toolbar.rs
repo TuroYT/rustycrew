@@ -283,7 +283,10 @@ fn Tools(changes: Changes) -> impl IntoView {
         <div class="diff-tools">
             <Show when=move || some.get()>
                 <span class="diff-optional">
-                    {move || view! { <Counts additions=total.get().0 deletions=total.get().1/> }}
+                    <Counts
+                        additions=Signal::derive(move || total.get().0)
+                        deletions=Signal::derive(move || total.get().1)
+                    />
                 </span>
             </Show>
             <span class:refreshing=move || changes.asking.get()>

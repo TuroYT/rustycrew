@@ -6,7 +6,8 @@ use leptos::prelude::*;
 use rustycrew_proto::EffortInfo;
 
 /// Levels that are no step of a scale keep their name.
-const NAMED: [&str; 7] = [
+const NAMED: [&str; 8] = [
+    "ultrathink",
     "max",
     "ultra",
     "ultracode",

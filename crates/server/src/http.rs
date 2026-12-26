@@ -137,6 +137,10 @@ impl Server {
             let app = app.clone();
             async move { app.catalog.refresh(&app).await }
         });
+        tokio::spawn({
+            let app = app.clone();
+            async move { app.catalog.follow_published(&app).await }
+        });
         let running = Running {
             url: app.config.local_url.clone(),
             pid: std::process::id(),

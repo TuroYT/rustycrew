@@ -277,6 +277,85 @@ pub(super) fn applied(result: &Value, root: &Root) -> Option<FileChange> {
     })
 }
 
+/// The change that a call of the past asked for. Files have changed since, so they are not
+/// read: a new file and an edited one look alike until the result tells.
+pub(super) fn recorded(name: &str, input: &Value, root: &Root) -> Vec<FileChange> {
+    let path = match kind(name) {
+        ToolKind::Edit => input["file_path"]
+            .as_str()
+            .or(input["notebook_path"].as_str()),
+        _ => None,
+    };
+    let Some(path) = path.filter(|path| !path.is_empty()) else {
+        return Vec::new();
+    };
+    let path = root.shorten(path);
+    let patch = match name {
+        "Edit" => fragments(&path, std::slice::from_ref(input)),
+        "MultiEdit" => input["edits"]
+            .as_array()
+            .and_then(|edits| fragments(&path, edits)),
+        _ => None,
+    };
+    vec![FileChange {
+        path,
+        kind: ChangeKind::Modified,
+        patch,
+    }]
+}
+
+/// Writes what came back into the row of a call. `stopped` tells that a failure is the
+/// user's doing.
+pub(super) fn settle(
+    call: &mut ToolCall,
+    block: &Value,
+    result: &Value,
+    root: &Root,
+    stopped: bool,
+) {
+    let failed = block["is_error"].as_bool().unwrap_or(false);
+    call.output = output(&block["content"]);
+    call.status = match (failed, stopped) {
+        (false, _) => ToolStatus::Completed,
+        (true, true) => ToolStatus::Cancelled,
+        (true, false) => ToolStatus::Failed,
+    };
+    match call.kind {
+        ToolKind::Command => {
+            if let Some((code, rest)) = exit_code(&call.output).filter(|_| failed) {
+                let rest = rest.to_owned();
+                call.exit_code = Some(code);
+                call.output = rest;
+            } else if !failed && result["returnCodeInterpretation"].is_null() {
+                // A code with a meaning, such as grep's 1, is not given.
+                call.exit_code = Some(0);
+            }
+            if call.output == NO_OUTPUT {
+                call.output.clear();
+            }
+        }
+        ToolKind::Edit if !failed => {
+            if let Some(change) = applied(result, root) {
+                call.changes = vec![change];
+            }
+        }
+        ToolKind::Subagent if !failed => {
+            if let Some(report) = report(result) {
+                call.output = report;
+            }
+            if let Some(agent) = &mut call.agent {
+                agent.tokens = result["totalTokens"].as_u64().or(agent.tokens);
+            }
+        }
+        _ => {}
+    }
+    call.background = !failed && in_background(result);
+    if call.background {
+        call.status = ToolStatus::Running;
+        call.exit_code = None;
+    }
+}
+
 /// What the model is told when a command printed nothing.
 pub(super) const NO_OUTPUT: &str = "(Bash completed with no output)";
 

@@ -36,6 +36,7 @@ fn configure(model: Option<&str>, effort: Option<&str>, mode: PermissionMode) ->
     AgentCommand::Configure {
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
+        tuning: Default::default(),
         mode,
         plan: false,
     }

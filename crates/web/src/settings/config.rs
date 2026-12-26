@@ -53,7 +53,10 @@ pub fn model_options(
         }
     }
     if let Some(current) = current.filter(|c| !options.iter().any(|o| o.value == *c)) {
-        options.push(SelectOption::new(current, current));
+        // Chosen under another name, such as `opus`.
+        let known = agent.and_then(|agent| agent.model(current));
+        let name = known.map_or(current, |model| &model.name);
+        options.push(SelectOption::new(current, name));
     }
     options
 }
@@ -84,6 +87,7 @@ pub fn switch_agent(config: &RunConfig, agent: &AgentInfo) -> RunConfig {
             PermissionMode::Supervised
         },
         plan: config.plan && agent.capabilities.plan,
+        options: Default::default(),
     }
 }
 
@@ -93,12 +97,8 @@ pub fn efforts_of(agent: Option<&AgentInfo>, model: Option<&str>) -> Vec<EffortI
         return Vec::new();
     };
     let wanted = model.or(agent.default_model.as_deref());
-    agent
-        .models
-        .iter()
-        .find(|m| Some(m.id.as_str()) == wanted)
-        .map(|m| m.efforts.clone())
-        .unwrap_or_default()
+    let model = wanted.and_then(|wanted| agent.model(wanted));
+    model.map(|model| model.efforts.clone()).unwrap_or_default()
 }
 
 fn mode_choices(modes: &[PermissionMode]) -> Vec<(PermissionMode, &'static str)> {
@@ -147,6 +147,7 @@ pub fn ConfigPicker(
         let mut next = value.get_untracked();
         next.model = (!model.is_empty()).then_some(model);
         next.effort = None;
+        next.options.clear();
         on_change.run(next);
     };
     let pick_effort = move |effort: String| {
@@ -241,9 +242,13 @@ mod tests {
                 description: None,
                 efforts: vec![EffortInfo::new("low"), EffortInfo::new("high")],
                 context_window: None,
+                aliases: Vec::new(),
+                legacy: false,
+                options: Vec::new(),
             }],
             default_model: Some("m1".into()),
             commands: vec![],
+            update: None,
             capabilities: Capabilities {
                 modes,
                 plan,
@@ -259,6 +264,7 @@ mod tests {
             effort: Some("high".into()),
             mode,
             plan: true,
+            options: Default::default(),
         }
     }
 

@@ -18,6 +18,14 @@ pub struct Session {
     pub output_tokens: u64,
 }
 
+/// Where Claude Code keeps its transcripts.
+fn projects() -> Option<PathBuf> {
+    let own = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let own = own.or_else(|| Some(PathBuf::from(std::env::var_os(home)?).join(".claude")));
+    Some(own?.join("projects"))
+}
+
 impl Session {
     pub fn new() -> Self {
         Self {
@@ -37,6 +45,34 @@ impl Session {
                 .collect(),
             cost: data["cost"].as_f64()?,
             output_tokens: data["output_tokens"].as_u64()?,
+        })
+    }
+
+    /// A conversation from a transcript of Claude Code. It is found as Claude Code does: by
+    /// its id in the folder named after the current one, or by the path of the file.
+    pub fn from_transcript(target: &str) -> Option<Self> {
+        let file = if target.ends_with(".jsonl") {
+            PathBuf::from(target)
+        } else {
+            let folder: String = std::env::current_dir()
+                .ok()?
+                .to_str()?
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            projects()?.join(folder).join(format!("{target}.jsonl"))
+        };
+        let text = fs::read_to_string(&file).ok()?;
+        let records = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        Some(Self {
+            id: file.file_stem()?.to_str()?.to_owned(),
+            prompts: records
+                .filter(|record| record["type"] == "user")
+                .filter_map(|record| Some(record["message"]["content"].as_str()?.to_owned()))
+                .collect(),
+            ..Self::default()
         })
     }
 

@@ -98,6 +98,10 @@ choices! {
     ProjectOrder, Activity { Activity = "Last activity", Created = "Date added", Manual = "Manual", }
 }
 choices! {
+    /// How much things move. `Reduced` only lets them fade.
+    Motion, Full { Full = "Full", Reduced = "Reduced", Off = "Off", }
+}
+choices! {
     /// Folded lists at the bottom of the sidebar.
     Shelf, Working { Working = "Working", Snoozed = "Snoozed", Settled = "Settled", }
 }
@@ -162,8 +166,7 @@ pub struct PrefsData {
     pub code_font: String,
     pub terminal_font: String,
     pub font_smoothing: bool,
-    /// 0 to 400. 0 opens and closes panels at once.
-    pub panel_animation_ms: u16,
+    pub motion: Motion,
     pub chat_width: ChatWidth,
     pub time_format: TimeFormat,
 
@@ -263,7 +266,7 @@ impl Default for PrefsData {
             code_font: String::new(),
             terminal_font: String::new(),
             font_smoothing: true,
-            panel_animation_ms: 0,
+            motion: Motion::Full,
             chat_width: ChatWidth::Comfortable,
             time_format: TimeFormat::System,
             sidebar_open: true,
@@ -323,7 +326,6 @@ impl PrefsData {
         self.prompt_size = self.prompt_size.clamp(12, 20);
         self.code_size = self.code_size.clamp(10, 18);
         self.terminal_font_size = self.terminal_font_size.clamp(8, 24);
-        self.panel_animation_ms = self.panel_animation_ms.min(400);
         self
     }
 
@@ -443,7 +445,8 @@ impl Prefs {
             Theme::Light => false,
             Theme::Dark => true,
         });
-        let look = Memo::new(move |_| data.with(|p| Look::of(p, dark.get())));
+        let still = look::system_still();
+        let look = Memo::new(move |_| data.with(|p| Look::of(p, dark.get(), still.get())));
         Effect::new(move || look.with(Look::apply));
         Self { data, dark, look }
     }

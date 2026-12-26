@@ -5,6 +5,7 @@ use super::Frame;
 use crate::router::Route;
 use crate::thread::details::ThreadDetails;
 use crate::ui::float::on_resize;
+use crate::ui::motion::{Edge, Slide};
 use crate::ui::{Icon, IconButton, Kind};
 use leptos::html;
 use leptos::prelude::*;
@@ -91,13 +92,22 @@ fn Floating(
             popped.update(|popped| *popped = !*popped);
         }
     });
-    Effect::new(move || {
+    let slide = Slide::new(shown.get_untracked(), ".details-slot", Edge::Right);
+    Effect::new(move |before: Option<(bool, bool)>| {
+        let now = (shown.get(), inline.get());
+        // A window that gets narrow hides it at once.
+        if let Some(before) = before
+            && before.0 != now.0
+        {
+            slide.set(now.0, before.1 == now.1, super::BESIDE);
+        }
         let state = match (shown.get(), inline.get()) {
             (false, _) => None,
             (true, true) => Some(Details::Beside),
             (true, false) => Some(Details::Over),
         };
         frame.details.set(state);
+        now
     });
     on_cleanup(move || {
         let _ = frame.details.try_set(None);
@@ -107,11 +117,14 @@ fn Floating(
         move || popped.set(false),
     );
     view! {
-        <Show when=move || shown.get()>
-            <Show when=move || !inline.get()>
+        <Show when=move || slide.drawn.get()>
+            <Show when=move || shown.get() && !inline.get()>
                 <div class="details-away" on:pointerdown=move |_| popped.set(false)></div>
             </Show>
-            <div class="details-slot" class:lower=move || frame.app.ui.finding.get()>
+            <div
+                class="details-slot" class:leaving=slide.leaving inert=slide.leaving
+                class:lower=move || frame.app.ui.finding.get()
+            >
                 {children()}
             </div>
         </Show>

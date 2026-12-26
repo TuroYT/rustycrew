@@ -62,7 +62,9 @@ pub struct MenuItem {
     stays: bool,
     state: Option<State>,
     submenu: Option<Entries>,
-    run: Callback<()>,
+    /// Not a `Callback`: that one goes with what opened the menu, such as a row that is drawn
+    /// again meanwhile.
+    run: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl MenuEntry {
@@ -83,7 +85,7 @@ impl MenuEntry {
             stays: false,
             state: None,
             submenu: None,
-            run: Callback::new(move |()| run()),
+            run: Arc::new(run),
         }
     }
 
@@ -537,7 +539,7 @@ fn Menu(
             if !item.stays {
                 close_all.run(());
             }
-            item.run.run(());
+            (item.run)();
         }
     };
     let on_key = move |event: web_sys::KeyboardEvent| {

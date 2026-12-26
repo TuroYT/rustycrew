@@ -37,6 +37,9 @@ pub async fn save(app: &Shared, device: &Device, changes: &SettingsPatch) -> Rep
     app.hub.shell(ShellChange::Settings {
         settings: settings.clone(),
     });
+    if settings.agents != stored.agents || settings.agent_updates != stored.agent_updates {
+        app.catalog.look_again();
+    }
     if settings.agents != stored.agents {
         // Probing takes a while and publishes by itself as it goes.
         let app = app.clone();
