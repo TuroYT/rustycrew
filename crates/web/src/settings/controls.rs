@@ -168,7 +168,7 @@ pub fn choices<T: Copy>(all: &[T], label: fn(T) -> &'static str) -> Vec<(T, &'st
     all.iter().map(|value| (*value, label(*value))).collect()
 }
 
-/// A titled part of a page. Its children are rows, which this draws as one card.
+/// A titled part of a page. Its children are rows, and only their distance holds them together.
 #[component]
 pub fn Block(
     #[prop(optional)] title: &'static str,
@@ -176,7 +176,7 @@ pub fn Block(
     /// Controls at the right of the title.
     #[prop(optional, into)]
     actions: Option<ViewFn>,
-    /// Without it the children are not wrapped in the card, for lists with their own look.
+    /// Without it the children are not wrapped as rows, for lists with their own look.
     #[prop(default = true)]
     card: bool,
     children: Children,

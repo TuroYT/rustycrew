@@ -130,7 +130,7 @@ pub fn Frame(children: Children) -> impl IntoView {
             <header class="connect-bar">
                 <PageLink to=Page::Machines class="connect-brand">
                     <img src="/icon.svg" alt="" width="20" height="20"/>
-                    <span>{PRODUCT}</span>
+                    <span class="cut">{PRODUCT}</span>
                 </PageLink>
                 <nav class="connect-nav" aria-label="Pages">
                     <PageLink to=Page::Machines>

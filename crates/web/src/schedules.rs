@@ -133,8 +133,7 @@ fn Empty(editing: RwSignal<Option<Draft>>, locked: Signal<bool>) -> impl IntoVie
         .collect_view();
     view! {
         <div class="schedule-empty">
-            <span class="schedule-empty-icon"><Glyph icon=Icon::CalendarClock/></span>
-            <h2>"No scheduled tasks yet"</h2>
+            <h2 class="cut">"No scheduled tasks yet"</h2>
             <p>
                 "A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs."
             </p>

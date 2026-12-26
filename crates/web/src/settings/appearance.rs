@@ -102,12 +102,11 @@ fn ResetBlock(
 fn Wire(swatch: Swatch) -> impl IntoView {
     view! {
         <div class="wire" style=swatch.style() aria-hidden="true">
-            <div class="wire-side"><i class="wire-pill"></i><i></i><i></i></div>
+            <div class="wire-side"><i></i><i class="wire-open"></i><i></i><i></i></div>
             <div class="wire-main">
-                <i class="wire-bar wire-bar-end"></i>
+                <i class="wire-said"></i>
                 <i class="wire-bar"></i>
                 <i class="wire-bar wire-bar-short"></i>
-                <div class="wire-card"><i></i><i></i><i></i></div>
                 <div class="wire-composer"><i></i><b></b></div>
             </div>
         </div>
@@ -165,7 +164,7 @@ fn ColorScheme() -> impl IntoView {
     }
 }
 
-/// The palettes, each with a sphere for light mode and one for dark mode.
+/// The palettes, each with a small picture for light mode and one for dark mode.
 #[component]
 fn Themes() -> impl IntoView {
     let app = use_app();
@@ -176,13 +175,13 @@ fn Themes() -> impl IntoView {
         light.get() != default.palette_light || dark.get() != default.palette_dark
     });
     let card = move |palette: Palette| {
-        let sphere = move |is_dark: bool| {
+        let shade = move |is_dark: bool| {
             let chosen = move || if is_dark { dark.get() } else { light.get() } == palette;
             let mode = if is_dark { "dark" } else { "light" };
             let look = swatches::of(palette, is_dark);
             view! {
                 <button
-                    type="button" class="sphere" class:chosen=chosen
+                    type="button" class="shade" class:chosen=chosen
                     style=look.style()
                     aria-pressed=move || chosen().to_string()
                     aria-label=format!("Use {} in {mode} mode", palette.label())
@@ -201,7 +200,7 @@ fn Themes() -> impl IntoView {
         };
         view! {
             <li class="theme">
-                <div class="spheres">{sphere(false)}{sphere(true)}</div>
+                <div class="shades">{shade(false)}{shade(true)}</div>
                 <span>{palette.label()}</span>
             </li>
         }
