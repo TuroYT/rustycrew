@@ -71,6 +71,11 @@ pub fn file_ref(text: &str, root: &str) -> Option<FileRef> {
     if text.is_empty() || text.len() > LONGEST_PATH || text.contains("://") {
         return None;
     }
+    // `/C:/folder` is how an address writes a drive.
+    let text = match text.strip_prefix('/') {
+        Some(drive) if is_windows(root) && is_windows(drive) => drive,
+        _ => text,
+    };
     let has_backslashes = is_windows(root) && text.contains('\\');
     let slashed = has_backslashes.then(|| text.replace('\\', "/"));
     // The colon of a drive is no line number: the root goes first.
@@ -158,7 +163,7 @@ pub fn pieces<'a>(text: &'a str, root: &str) -> Vec<Piece<'a>> {
     let mut out = Vec::new();
     // Start of the text not handed out yet.
     let mut from = 0;
-    if text.contains(['/', ':']) {
+    if text.contains(['/', ':']) || is_windows(root) && text.contains('\\') {
         for (at, word) in words(text) {
             let Some((skipped, piece, len)) = linked(word, root) else {
                 continue;
@@ -199,20 +204,30 @@ fn linked<'a>(word: &'a str, root: &str) -> Option<(usize, Piece<'a>, usize)> {
             .trim_start_matches(['(', '[', '{', '"', '\'', '<', '«', '“'])
             .len();
     let shown = before_match(trim_end(&word[start..]));
-    let (path, line) = split_line(shown);
+    let (path, line) = split_line(after_colon_of_drive(shown));
     let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
     let known = EXTENSIONS.contains(&extension) || NAMES.iter().any(|name| path.ends_with(name));
-    if !known || (line.is_none() && !path.contains('/')) {
+    let has_folder = path.contains('/') || is_windows(root) && path.contains('\\');
+    if !known || (line.is_none() && !has_folder) {
         return None;
     }
     let file = file_ref(shown, root)?;
     Some((start, Piece::File(shown, file), shown.len()))
 }
 
+/// `\folder` of `C:\folder`, and any other text as it is.
+fn after_colon_of_drive(text: &str) -> &str {
+    match text.split_once(':') {
+        Some((_, rest)) if is_windows(text) => rest,
+        _ => text,
+    }
+}
+
 /// `src/a.rs:12` of `src/a.rs:12:let` and `src/a.rs:12:5` of `src/a.rs:12:5:let`, as
 /// search tools write what they found.
 fn before_match(text: &str) -> &str {
-    let mut end = text.find(':').unwrap_or(text.len());
+    let from = text.len() - after_colon_of_drive(text).len();
+    let mut end = text[from..].find(':').map_or(text.len(), |at| from + at);
     // A line, then perhaps a column.
     for _ in 0..2 {
         let Some(rest) = text[end..].strip_prefix(':') else {
@@ -225,7 +240,8 @@ fn before_match(text: &str) -> &str {
         }
         end += 1 + digits;
     }
-    let has_line = text[..end].ends_with(|c: char| c.is_ascii_digit()) && text[..end].contains(':');
+    let has_line =
+        text[..end].ends_with(|c: char| c.is_ascii_digit()) && text[from..end].contains(':');
     if has_line { &text[..end] } else { text }
 }
 
@@ -292,6 +308,7 @@ mod tests {
             ("c:/users/ada/ledger/src/a.rs", "src/a.rs", None),
             (r"src\a.rs#L3", "src/a.rs", Some(3)),
             (r".\src\a.rs", "src/a.rs", None),
+            ("/C:/Users/Ada/ledger/a.rs:7", "a.rs", Some(7)),
         ] {
             assert_eq!(file_ref(text, root), file(path, line), "{text}");
         }
@@ -305,6 +322,42 @@ mod tests {
             assert_eq!(file_ref(text, root), None, "{text}");
         }
         assert_eq!(file_ref(r"src\a.rs", ROOT), None);
+    }
+
+    #[test]
+    fn windows_paths_are_found_in_prose() {
+        let root = r"C:\Users\Ada\ledger";
+        for (text, shown, path, line) in [
+            (r"see src\é.rs.", r"src\é.rs", "src/é.rs", None),
+            (
+                r"in C:\Users\Ada\ledger\a.rs:12:5:let",
+                r"C:\Users\Ada\ledger\a.rs:12:5",
+                "a.rs",
+                Some(12),
+            ),
+            (
+                r"(C:\Users\Ada\ledger\src\a.rs)",
+                r"C:\Users\Ada\ledger\src\a.rs",
+                "src/a.rs",
+                None,
+            ),
+        ] {
+            let file = file(path, line).unwrap();
+            assert!(
+                pieces(text, root).contains(&Piece::File(shown, file)),
+                "{text}"
+            );
+        }
+        for text in [
+            r"D:\x\a.rs",
+            r"C:\",
+            "C:",
+            r"C:\Users\Ada\ledger 12",
+            r"\d+",
+        ] {
+            assert_eq!(pieces(text, root), [Piece::Text(text)], "{text}");
+        }
+        assert_eq!(pieces(r"src\a.rs", ROOT), [Piece::Text(r"src\a.rs")]);
     }
 
     #[test]

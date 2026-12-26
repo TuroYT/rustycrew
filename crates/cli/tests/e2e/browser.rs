@@ -1,4 +1,4 @@
-//! The web client in a real browser, through the real Connect server.
+//! The web client in a real browser: from its own server, and through the real Connect server.
 
 use crate::harness::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -28,7 +28,8 @@ async fn add(page: &mut Page, world: &World, connect: &Connect) -> Exit {
     page.picture_everywhere("add").await;
     page.press("Add machine").await;
     let question = linking.question().await;
-    assert!(question.contains("asked by Chrome on"), "{question}");
+    let asked = format!("asked by {} on", Chrome::NAME);
+    assert!(question.contains(&asked), "{question}");
     let done = linking.answer("y").await;
     page.sees("this browser is approved on it").await;
     page.picture("added").await;
@@ -49,6 +50,84 @@ async fn this_browser(client: &Client) -> Device {
     let device = found.next().expect("the browser is a device");
     assert!(found.next().is_none(), "it is there once");
     device
+}
+
+/// Opens the panel of a terminal that runs already, and has its shell count.
+async fn count_in_shell(page: &mut Page, client: &Client, terminal: &TerminalInfo, line: &str) {
+    let id = terminal.id.clone();
+    client.call(TerminalAttach { id }).await;
+    page.eval("dispatchEvent(new KeyboardEvent('keydown', {key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true}))")
+        .await;
+    page.type_in(".terminal-keyboard", line).await;
+    page.enter().await;
+    client
+        .until("the shell to answer", |state| {
+            let text = state.terminal_text(&terminal.id);
+            text.contains("42-through").then_some(())
+        })
+        .await;
+    page.picture("terminal").await;
+}
+
+fn terminal_in(thread: &Thread) -> TerminalOpen {
+    TerminalOpen {
+        project_id: thread.project_id.clone(),
+        thread_id: Some(thread.id.clone()),
+        cols: 80,
+        rows: 24,
+        command: None,
+    }
+}
+
+#[tokio::test]
+async fn a_link_pairs_a_browser_that_talks_to_an_agent_and_to_a_shell() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (_server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    // The shell that a user gets who never chose one.
+    let seen = client.read(|state| state.hello.settings.clone());
+    let mut settings = seen.clone();
+    settings.shell = String::new();
+    let changes = SettingsPatch::between(&seen, &settings).unwrap();
+    client.call(SettingsSave { changes }).await;
+
+    let pairing = run(&world, &["pair"]).await;
+    let link = pairing.stdout.lines().next().unwrap().to_owned();
+    let mut page = chrome.open(&link).await;
+    page.sees("shop").await;
+    assert_eq!(page.path().await, "/", "no code stays in the address");
+    page.picture("direct").await;
+
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("hello")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    page.press("hello").await;
+    page.sees("You said: hello").await;
+    page.type_in(MESSAGE, "edit notes.md").await;
+    page.press("Submit message").await;
+    let turn = client.turn_end(&thread.id, 2).await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{turn:?}");
+    page.press("1 file").await;
+    page.press("Expand notes.md").await;
+    page.sees("Écrit par the fake agent.").await;
+    page.picture("direct-diff").await;
+
+    let terminal = client.call(terminal_in(&thread)).await;
+    // PowerShell counts in its own way.
+    let count = match cfg!(windows) {
+        true => "echo \"$(40 + 2)-through\"",
+        false => "echo $((40 + 2))-through",
+    };
+    count_in_shell(&mut page, &client, &terminal, count).await;
+    page.check();
 }
 
 #[tokio::test]
@@ -107,29 +186,8 @@ async fn a_machine_opens_through_connect_and_does_everything() {
     page.picture("diff").await;
 
     // A shell.
-    let terminal = client
-        .call(TerminalOpen {
-            project_id: project.id.clone(),
-            thread_id: Some(thread.id.clone()),
-            cols: 80,
-            rows: 24,
-            command: None,
-        })
-        .await;
-    let id = terminal.id.clone();
-    client.call(TerminalAttach { id }).await;
-    page.eval("dispatchEvent(new KeyboardEvent('keydown', {key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true}))")
-        .await;
-    page.type_in(".terminal-keyboard", "echo $((40 + 2))-through")
-        .await;
-    page.enter().await;
-    client
-        .until("the shell to answer", |state| {
-            let text = state.terminal_text(&terminal.id);
-            text.contains("42-through").then_some(())
-        })
-        .await;
-    page.picture("terminal").await;
+    let terminal = client.call(terminal_in(&thread)).await;
+    count_in_shell(&mut page, &client, &terminal, "echo $((40 + 2))-through").await;
 
     // The machine stops. The page says so, and goes on by itself.
     server.kill().await;

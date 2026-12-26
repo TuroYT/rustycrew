@@ -80,10 +80,15 @@ pub fn reveal(app: App, thread_id: &ThreadId, path: &str) -> Option<MenuEntry> {
         let found = editors.iter().find(|editor| editor.id == FILE_MANAGER);
         found.cloned()
     })?;
+    // `File Explorer` and `Finder` are names, `File manager` is not.
+    let label = match found.name.as_str() {
+        "File manager" => "Reveal in file manager".to_owned(),
+        name => format!("Reveal in {name}"),
+    };
     let folder = FolderRef::Thread(thread_id.clone());
     let path = path.to_owned();
     let run = move || open(app, folder.clone(), &found, Some(&path), None);
-    let entry = MenuEntry::item("Reveal in file manager", run).icon(Icon::FolderOpen);
+    let entry = MenuEntry::item(label, run).icon(Icon::FolderOpen);
     Some(entry.into())
 }
 

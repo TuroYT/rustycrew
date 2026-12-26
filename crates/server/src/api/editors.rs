@@ -44,6 +44,15 @@ const INSTALLED: &[(&str, &str)] = &[
     ("ProgramFiles", ""),
 ];
 
+/// What the system calls it.
+const FILE_MANAGER: &str = if cfg!(windows) {
+    "File Explorer"
+} else if cfg!(target_os = "macos") {
+    "Finder"
+} else {
+    "File manager"
+};
+
 const KNOWN: &[Known] = &[
     Known {
         id: "vscode",
@@ -117,7 +126,7 @@ const KNOWN: &[Known] = &[
     },
     Known {
         id: "file-manager",
-        name: "File manager",
+        name: FILE_MANAGER,
         programs: if cfg!(windows) {
             &["explorer"]
         } else {

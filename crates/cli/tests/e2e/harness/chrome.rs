@@ -14,12 +14,16 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 
 /// Set where these tests must not be skipped.
 const REQUIRED: &str = "RUSTYCREW_BROWSER_TESTS";
+#[cfg(unix)]
 const NAMES: [&str; 4] = [
     "google-chrome-stable",
     "google-chrome",
     "chromium",
     "chromium-browser",
 ];
+/// Every Windows has it, and no installer adds a browser to the `PATH`.
+#[cfg(windows)]
+const NAMES: [&str; 1] = [r"Microsoft\Edge\Application\msedge.exe"];
 const LOOK: Duration = Duration::from_millis(50);
 /// More than any step of a page takes. A failure shows sooner than with [`PATIENCE`].
 const PAGE_PATIENCE: Duration = Duration::from_secs(45);
@@ -54,8 +58,7 @@ impl Drop for Chrome {
 
 /// The browser and the web client, or `None` where one of them is missing and nobody insists.
 fn program() -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH").unwrap();
-    let folders: Vec<PathBuf> = std::env::split_paths(&paths).collect();
+    let folders = folders();
     let all = NAMES
         .iter()
         .flat_map(|name| folders.iter().map(move |at| at.join(name)));
@@ -63,7 +66,7 @@ fn program() -> Option<PathBuf> {
     let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/dist/index.html");
     let missing = match &browser {
         _ if !client.is_file() => "the web client: run `trunk build` in crates/web",
-        None => "Chrome or Chromium",
+        None => "Chrome, Chromium or Edge",
         Some(_) => return browser,
     };
     assert!(
@@ -74,7 +77,24 @@ fn program() -> Option<PathBuf> {
     None
 }
 
+#[cfg(unix)]
+fn folders() -> Vec<PathBuf> {
+    let paths = std::env::var_os("PATH").unwrap();
+    std::env::split_paths(&paths).collect()
+}
+
+#[cfg(windows)]
+fn folders() -> Vec<PathBuf> {
+    ["ProgramFiles(x86)", "ProgramFiles"]
+        .iter()
+        .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
+        .collect()
+}
+
 impl Chrome {
+    /// How the web client calls it.
+    pub const NAME: &str = if cfg!(windows) { "Edge" } else { "Chrome" };
+
     pub async fn start() -> Option<Self> {
         let program = program()?;
         let profile = tempfile::tempdir().unwrap();

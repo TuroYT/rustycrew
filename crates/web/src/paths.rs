@@ -35,6 +35,15 @@ pub fn slashed(folder: &str) -> String {
     }
 }
 
+/// The whole path of what a folder calls `path`, which always has plain slashes.
+pub fn join(folder: &str, path: &str) -> String {
+    let start = slashed(folder);
+    match start.ends_with('\\') && is_windows(folder) {
+        true => start + &path.replace('/', r"\"),
+        false => start + path,
+    }
+}
+
 /// The last name in a path.
 pub fn file_name(path: &str) -> &str {
     let path = match last_slash(path) {
@@ -72,6 +81,21 @@ mod tests {
             ("~", "~/"),
         ] {
             assert_eq!(slashed(folder), wanted, "{folder}");
+        }
+    }
+
+    #[test]
+    fn whole_paths_have_the_slashes_of_their_system() {
+        for (folder, path, wanted) in [
+            ("/a", "b/c", "/a/b/c"),
+            ("/a/", "b", "/a/b"),
+            ("/", "é", "/é"),
+            (r"/a\", "b/c", r"/a\/b/c"),
+            (r"C:\a", "b/é", r"C:\a\b\é"),
+            (r"C:\", "b/c", r"C:\b\c"),
+            ("C:/a", "b/c", "C:/a/b/c"),
+        ] {
+            assert_eq!(join(folder, path), wanted, "{folder} {path}");
         }
     }
 

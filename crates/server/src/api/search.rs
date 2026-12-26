@@ -53,7 +53,7 @@ pub async fn files(app: &Shared, call: FilesSearch) -> Reply<Vec<String>> {
         0 => DEFAULT_RESULTS,
         limit => (limit as usize).min(MAX_RESULTS),
     };
-    tokio::task::spawn_blocking(move || rank(&names, &call.query, limit))
+    tokio::task::spawn_blocking(move || rank(&names, &with_slashes(&call.query), limit))
         .await
         .map_err(internal)
 }

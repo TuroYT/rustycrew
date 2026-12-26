@@ -100,6 +100,19 @@ fn without_first_step(text: &str) -> Option<&str> {
     (!rest.is_empty()).then_some(rest)
 }
 
+/// `python` of `/usr/bin/python`, `C:\Python\python.exe` or `.\venv\python.exe`.
+fn program_name(word: &str) -> &str {
+    let name = match word.strip_prefix(r".\") {
+        Some(inside) => inside.rsplit(['/', '\\']).next().unwrap_or(inside),
+        None => file_name(word),
+    };
+    let ending = name.len().checked_sub(4).and_then(|at| name.get(at..));
+    match ending {
+        Some(ending) if ending.eq_ignore_ascii_case(".exe") => &name[..name.len() - 4],
+        _ => name,
+    }
+}
+
 /// The first program of a command that says something about it.
 pub fn program(command: &str) -> Option<&str> {
     const DULL: [&str; 12] = [
@@ -112,7 +125,7 @@ pub fn program(command: &str) -> Option<&str> {
             let word = words.find(|word| {
                 !word.contains('=') && !matches!(*word, "env" | "sudo" | "time" | "nohup")
             })?;
-            Some(file_name(word))
+            Some(program_name(word))
         })
         .find(|word| !DULL.contains(word) && word.starts_with(|c: char| c.is_ascii_alphanumeric()))
 }
@@ -395,6 +408,9 @@ mod tests {
             ),
             ("sudo pacman -Syu", "sudo pacman -Syu", Some("pacman")),
             ("A='b c' run", "A='b c' run", None),
+            (r"C:\bin\Rg.EXE é", r"C:\bin\Rg.EXE é", Some("Rg")),
+            (r".\a\run.ps1", r".\a\run.ps1", Some("run.ps1")),
+            ("é.exe", "é.exe", None),
         ] {
             assert_eq!(bare_command(command), bare, "{command}");
             if !command.starts_with("A='") {

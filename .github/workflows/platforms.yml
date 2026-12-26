@@ -59,3 +59,93 @@ jobs:
       - run: ./scripts/test-windows-service.ps1 -Program target/debug/rustycrew.exe
         shell: pwsh
         timeout-minutes: 8
+
+  windows-script:
+    name: Install script on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: In Windows PowerShell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-install.ps1
+        timeout-minutes: 8
+      - name: In PowerShell 7
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-install.ps1
+        timeout-minutes: 8
+
+  web:
+    name: Web client
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: wasm
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: trunk@0.22.3
+      - run: trunk build --release --locked
+        working-directory: crates/web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: crates/web/dist
+          if-no-files-found: error
+
+  # What a user of Windows installs and clicks: the programs as in a release, but built
+  # without the optimisations that take long.
+  windows-app:
+    name: App and installer on Windows
+    needs: web
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      RUSTYCREW_BROWSER_TESTS: 1
+      RUSTYCREW_BROWSER_PICTURES: ${{ github.workspace }}/pictures
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: crates/web/dist
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - run: cargo clippy --release -p rustycrew-desktop --all-targets -- -D warnings
+      - run: cargo build --release -p rustycrew -p rustycrew-desktop -p rustycrew-fake-agent
+      - run: cargo test --release -p rustycrew-desktop
+        timeout-minutes: 15
+      - name: The window
+        run: ./scripts/test-windows-app.ps1 -Program target/release/rustycrew-desktop.exe -Pictures pictures
+        timeout-minutes: 8
+      - name: Archives and installer
+        if: ${{ !cancelled() }}
+        run: ./scripts/package-windows.ps1 -Version v0.0.0-test -Built target/release -Output dist
+      - name: The installer
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-windows-setup.ps1 -Setup dist/rustycrew-v0.0.0-test-windows-x86_64-setup.exe
+        timeout-minutes: 8
+      # The program and the client that was just built, in the Edge of the runner.
+      - name: In the browser
+        if: ${{ !cancelled() }}
+        run: cargo test --release -p rustycrew --test e2e browser -- --test-threads=1
+        timeout-minutes: 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-pictures
+          path: pictures
