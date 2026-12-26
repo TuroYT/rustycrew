@@ -151,14 +151,18 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - `/link/new`: the machine makes its own token of 256 bits and sends it as its bearer. JSON text
   messages follow: it says its name, system, version and public key, and gets the code. When
   somebody asks for it, it is told by whom, and answers. After "linked", the same token opens
-  `/link/machine`. Connect keeps its hash only. Texts from Connect lose their control characters
+  `/link/machine`. Before it gives a code, Connect asks a question that only the holder of the private
+  key can answer (`peer/src/check.rs`), bound to its own address: without this, anyone could take the
+  place of a machine in the list by its public key. Connect keeps the hash of the token only. Texts from Connect lose their control characters
   before a terminal shows them.
 - One account at a time can ask for a code. A second one is told that the code does not exist.
-- 8 requests wait at most for each address, and 500 in all.
+- 8 requests wait at most for each address, 32 for each IPv6 network (/48) and 500 in all. When all
+  places are taken, a new one takes that of the network that holds the most.
 - A client says its `Origin`, which must be the address of Connect. A machine must not have one.
 - WebSocket close codes: 4401 the session ended or the machine was removed, 4408 silence, 4409
   another process with the same identity came, 4410 sent by a machine that unlinks itself, which
-  Connect then removes from the list. 1001 and 1002 have their usual meaning.
+  Connect then removes from the list, 4403 the account is disabled (423 when the socket is opened):
+  the machine tries again every 30 s, so it is back soon after the account is enabled. 1001 and 1002 have their usual meaning.
 - The list is a long question: `GET /api/machines?known={tag}` is answered when the list differs from
   the one with this tag, or after 25 s. It answers 401 as soon as the session ends.
 - Rights are read again when a client opens a machine and every 10 minutes. Removing a machine or
@@ -202,17 +206,26 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - When a client stops reading, the credit runs out and the hub's `Lagged` path takes over. The
   machine adds nothing to a lane on which 128 KiB wait. Terminals are told when theirs is full and
   skip old output, so they never hold back the messages behind them.
-- An answer over 8 MiB is replaced by an error, since a circuit cannot carry it.
+- An answer over 8 MiB is replaced by an error, since a circuit cannot carry it. A page of a
+  conversation stops at 5 MiB and says that there is more. A picture of a project that is too large,
+  from about 6 MiB, shows as a file that cannot be displayed; directly, the limit is 10 MiB.
+- The client refuses to send a message over 8 MiB itself, so only that call fails.
+- The access of a device is read again when its circuit is registered and every 10 minutes.
+  When it changed, the circuit closes and the client comes back with the new one.
 - A logout is answered by the refusal `NotApproved`: the device is gone before its answer can leave.
 - A key that pairs again replaces its older approval, whose circuits close.
 - No compression inside the session: it would mix secrets with text an attacker may choose.
 
 ### Limits
 
-32 circuits per machine, 64 streams per circuit, 8 MiB per message of the machine, 2 MiB per message
-of a client, 20 MiB per attachment, 20 machines per account by default, 64 client sockets per account on Connect. A handshake has 10
+32 circuits per machine, 64 streams per circuit, 8 MiB per message, 20 MiB per attachment, 20 machines per account by default, 64 client sockets per account on Connect. A handshake has 10
 seconds. At most 8 are unfinished at once for each address on `/peer` and for each account
 through Connect. The two are counted apart, so one cannot use up the other.
+
+When the socket of `/peer` comes from this machine with an `X-Forwarded-For`, it is a proxy or a tunnel:
+the 8 are then those of the last address in that header, and the proxy has 64 for all its visitors.
+A proxy on another machine counts as one address, since nothing tells it from a visitor who invents
+the header. Its visitors share the 8.
 
 On `/peer`, a socket without an open circuit counts as an unfinished handshake, even if it has said
 nothing, and is closed after 10 seconds of that. The machine also adds up, for each device, the
@@ -313,7 +326,8 @@ carries a random cookie with an allowance of its own, so someone who knows the n
 lock the owner out. A new password forgets those browsers and ends the other sessions. At most two password hashes run at once, behind a short queue. The client address is
 read from the right end of `X-Forwarded-For`, at the first hop that is not a trusted proxy.
 
-**Machine.** An X25519 key and a Connect token, in files of mode 0600 in the data folder.
+**Machine.** An X25519 key and a Connect token, in files of mode 0600 in the data folder. When the
+token cannot be read, the machine works without Connect and says to link it again.
 Connect stores the hash of the token. The public key is the machine's identity for clients.
 
 **Device.** One ECDSA P-256 key per approved machine, made at pairing and deleted with it.

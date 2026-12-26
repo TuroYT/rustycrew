@@ -66,6 +66,9 @@ Service: notifications, answers ---------------------------^                   |
   and the main frame. Every other request is answered 403, and outside links open in the browser.
   `PageAssets.kt` serves the files itself: `WebViewAssetLoader` can add no content policy. The policy
   repeats the one of `crates/assets`.
+- All machines share this address, and so one `localStorage`. The shell writes the key of the machine in
+  the page (`<meta name="rustycrew-machine">`), and the page keeps drafts and layouts under it. What
+  belongs to a forgotten machine goes the next time a machine is opened.
 - The bridge is the object `rustycrewShell`. Binary messages are for the core: one byte for the kind,
   then a message of `main`, a part of an `http` request, or the state of the connection. The table is
   in `crates/mobile/src/bridge.rs`. The page numbers its requests itself. Keys, tokens and Noise stay
