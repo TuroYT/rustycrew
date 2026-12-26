@@ -224,6 +224,7 @@ pub fn fill(view: &mut ThreadView, now: Millis) {
         let command = "cargo run --bin seed -- --years 3";
         view.requests.push(Request {
             id: REQUEST.into(),
+            thread_id: view.thread.id.clone(),
             turn_id: turn,
             item_id: None,
             created_at: now,
