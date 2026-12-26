@@ -40,7 +40,7 @@ rustycrew-server = { path = "crates/server" }
 
 anyhow = "1"
 axum = { version = "0.8.9", features = ["ws", "multipart", "macros"] }
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 portable-pty = "0.9"

@@ -4312,7 +4312,7 @@ name = "rustycrew"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "futures-util",
  "p256",
@@ -4338,7 +4338,7 @@ dependencies = [
 name = "rustycrew-agents"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "rustix",
  "rustycrew-platform",
@@ -4357,7 +4357,7 @@ name = "rustycrew-assets"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "brotli",
  "flate2",
  "sha2 0.10.9",
@@ -4372,7 +4372,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "futures-util",
  "getrandom 0.4.4",
@@ -4410,7 +4410,7 @@ name = "rustycrew-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "gtk",
  "image",
@@ -4524,7 +4524,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "gethostname",
  "getrandom 0.4.4",
@@ -4593,7 +4593,7 @@ dependencies = [
 name = "rustycrew-web"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "console_error_panic_hook",
  "futures-channel",
  "futures-util",
