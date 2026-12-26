@@ -124,6 +124,7 @@ fn Floating(
             <div
                 class="details-slot" class:leaving=slide.leaving inert=slide.leaving
                 class:lower=move || frame.app.ui.finding.get()
+                class:over=move || !inline.get()
             >
                 {children()}
             </div>

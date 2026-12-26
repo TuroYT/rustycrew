@@ -6,31 +6,28 @@ use crate::net::Connection;
 use crate::panel::{self, Surface};
 use crate::router::Route;
 use crate::state::sidebar::{Label, settled_time};
-use crate::ui::{Align, Filled, FilledGlyph, Glyph, HoverCard, Icon, PrMark, Side};
+use crate::ui::{Align, Glyph, HoverCard, Icon, Mark, MarkState, PrMark, Side};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::PrDetailGet;
 use rustycrew_proto::{CheckState, CheckStatus, Millis, PrState, PullRequest, Thread, ThreadId};
 
-fn shape(label: Label) -> AnyView {
-    let filled = |icon| view! { <FilledGlyph icon=icon/> }.into_any();
-    let line = |icon| view! { <Glyph icon=icon/> }.into_any();
+fn mark(label: Label) -> MarkState {
     match label {
-        Label::Approval => filled(Filled::Shield),
-        Label::Input => filled(Filled::Help),
-        Label::SettingUp | Label::Working => line(Icon::CircleDashed),
-        Label::Waiting => line(Icon::CircleDotDashed),
-        Label::Limited | Label::Failed => filled(Filled::Alert),
-        Label::Woke => filled(Filled::Alarm),
-        Label::Done => filled(Filled::Check),
+        Label::Approval | Label::Input => MarkState::Waiting,
+        Label::SettingUp | Label::Working | Label::Waiting => MarkState::Working,
+        Label::Limited => MarkState::Limited,
+        Label::Failed => MarkState::Failed,
+        Label::Woke => MarkState::Woke,
+        Label::Done => MarkState::Done,
     }
 }
 
 fn tone(label: Label) -> &'static str {
     match label {
-        Label::Approval | Label::Limited => "status-label warning",
-        Label::Input => "status-label question",
-        Label::SettingUp | Label::Working | Label::Woke => "status-label info",
-        Label::Waiting => "status-label muted",
+        Label::Approval | Label::Input => "status-label turn",
+        Label::Limited => "status-label warning",
+        Label::Woke => "status-label info",
+        Label::SettingUp | Label::Working | Label::Waiting => "status-label muted",
         Label::Failed => "status-label error",
         Label::Done => "status-label success",
     }
@@ -57,6 +54,17 @@ fn lost(app: App) -> Memo<Option<&'static str>> {
     })
 }
 
+/// The gear of a thread. It rests while nobody can tell whether the thread still works.
+#[component]
+pub fn ThreadMark(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
+    let lost = lost(use_app());
+    let state = Memo::new(move |_| match thread.with(Label::of) {
+        Some(label) if label.is_timed() && lost.with(Option::is_some) => MarkState::Rest,
+        label => label.map(mark).unwrap_or_default(),
+    });
+    view! { <Mark state/> }
+}
+
 /// The label of a thread, or how long ago it was active.
 #[component]
 pub fn StatusLabel(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
@@ -76,12 +84,11 @@ pub fn StatusLabel(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
     let time = Memo::new(move |_| ago(app.clock.now.get(), at.get()));
     move || match (label.get(), lost.get()) {
         (Some(label), Some(lost)) if label.is_timed() => view! {
-            <span class="status-label muted"><Glyph icon=Icon::Unplug/>{lost}</span>
+            <span class="status-label muted">{lost}</span>
         }
         .into_any(),
         (Some(label), _) => view! {
             <span class=tone(label)>
-                {shape(label)}
                 {label.text()}
                 {label.is_timed().then(|| view! { <Elapsed start short=true/> })}
             </span>
@@ -187,6 +194,26 @@ fn PrCard(thread: ThreadId, pr: Signal<PullRequest>) -> impl IntoView {
 mod tests {
     use super::*;
     use crate::state::sidebar::tests::thread;
+
+    #[test]
+    fn only_what_waits_for_the_user_has_the_colour_of_their_turn() {
+        for label in [Label::Approval, Label::Input] {
+            assert_eq!(mark(label), MarkState::Waiting);
+            assert!(tone(label).ends_with(" turn"));
+        }
+        for label in [
+            Label::SettingUp,
+            Label::Working,
+            Label::Waiting,
+            Label::Limited,
+            Label::Failed,
+            Label::Woke,
+            Label::Done,
+        ] {
+            assert_ne!(mark(label), MarkState::Waiting, "{label:?}");
+            assert!(!tone(label).ends_with(" turn"), "{label:?}");
+        }
+    }
 
     #[test]
     fn a_label_counts_from_the_start_of_the_turn() {

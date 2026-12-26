@@ -1,6 +1,5 @@
 //! Messages begun for threads that do not exist yet, above the threads.
 
-use super::icon::ProjectIcon;
 use super::row::discard_draft;
 use crate::app::use_app;
 use crate::composer::draft::{Draft, UnsentDraft, unsent};
@@ -73,7 +72,7 @@ fn DraftRow(draft: UnsentDraft) -> impl IntoView {
     let label = format!("Unsent draft: {title}");
     view! {
         <li
-            class="thread card" class:current=current
+            class="thread card" class:tooth-list=current class:current=current
             on:contextmenu=move |event| app.ui.context_menu(&event, menu())
         >
             <div class="thread-box">
@@ -82,12 +81,10 @@ fn DraftRow(draft: UnsentDraft) -> impl IntoView {
                     href=move || app.router.href(route())
                     aria-label=label aria-current=move || current.get().then_some("page")
                 ></a>
-                <div class="card-top">
-                    <span class="card-origin">
-                        <span class="unsent-mark"><Glyph icon=Icon::SquarePen/></span>
-                        <ProjectIcon id=draft.project/>
-                        <span class="card-project truncate" dir="auto">{name}</span>
-                    </span>
+                <div class="card-body">
+                    <span class="unsent-mark"><Glyph icon=Icon::SquarePen/></span>
+                    <span class="row-title truncate" dir="auto">{title}</span>
+                    <span class="row-note"><span class="truncate" dir="auto">{name}</span></span>
                     <span class="corner">
                         <span class="corner-controls">
                             <button
@@ -98,9 +95,6 @@ fn DraftRow(draft: UnsentDraft) -> impl IntoView {
                             </button>
                         </span>
                     </span>
-                </div>
-                <div class="card-middle">
-                    <span class="row-title truncate" dir="auto">{title}</span>
                 </div>
             </div>
         </li>

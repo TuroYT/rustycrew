@@ -14,8 +14,7 @@
   min-width: 0;
   height: 1.75rem;
   color: var(--foreground);
-  font-weight: 500;
-  letter-spacing: -0.025em;
+  font: 400 var(--text-lg) / 1.75rem var(--font-cut);
   white-space: nowrap;
 }
 
@@ -24,8 +23,7 @@
   padding: 0;
   border: 0;
   background: none;
-  font: inherit;
-  font-weight: 500;
+  font: 700 var(--text-sm) / 1.75rem var(--font-sans);
   cursor: pointer;
 }
 .machine-switcher > .icon {
@@ -72,7 +70,7 @@
   background: var(--sidebar-row-hover);
 }
 .search-field:focus-within {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, transparent);
+  box-shadow: inset 0 0 0 2px var(--ring);
 }
 .search-field > input {
   flex: 1;
@@ -83,7 +81,6 @@
   background: none;
   color: var(--foreground);
   font-size: var(--text-sm);
-  font-weight: 500;
   outline: none;
 }
 .search-field > input::placeholder {
@@ -135,13 +132,14 @@
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 25%;
+  border-radius: var(--radius-sm);
 }
 .project-icon > img {
   object-fit: contain;
 }
 .project-icon > svg {
   background: color-mix(in srgb, currentColor 14%, transparent);
+  color: var(--muted-foreground);
 }
 .project-icon text {
   fill: currentColor;
@@ -170,7 +168,6 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
 }
 .filter-search > input {
@@ -186,7 +183,7 @@
 }
 .filter-list {
   min-height: 0;
-  padding: 0.25rem;
+  padding: 0 0.25rem 0.25rem;
   overflow-y: auto;
 }
 .filter-row {
@@ -220,9 +217,9 @@
   place-items: center;
   width: 0.75rem;
   height: 0.75rem;
-  border-radius: 999px;
-  background: var(--primary);
-  color: var(--primary-foreground);
+  border-radius: var(--radius-sm);
+  background: var(--foreground);
+  color: var(--popover);
 }
 .filter-tick > .icon {
   stroke-width: 3.5;
@@ -298,11 +295,24 @@
   gap: 1px;
 }
 
-/* A thread. The link covers the row, what can be pressed lies over it. */
+/* A thread. The link covers the row, what can be pressed lies over it. The page reaches for
+   the open one: .tooth-list, across the margin of the list. */
 
 .thread {
+  --tooth-reach: -0.5rem;
   position: relative;
   padding-block: 2px;
+}
+.thread.tooth-list::after {
+  animation: tooth-in var(--spring-time) var(--spring);
+}
+.thread.dragged::after {
+  display: none;
+}
+@keyframes tooth-in {
+  from {
+    translate: calc(var(--from-shift) * 100%) 0;
+  }
 }
 .thread-box {
   position: relative;
@@ -332,68 +342,45 @@
 .thread.selected .thread-box {
   background: var(--sidebar-row-selected);
 }
-.thread.current .thread-box {
-  background: var(--sidebar-row-active);
-  box-shadow: 0 0 0 1px light-dark(color-mix(in srgb, var(--border) 70%, transparent), transparent);
-}
-.thread.selected.current .thread-box {
-  background: var(--sidebar-row-active);
-}
 .selecting .thread.selected .thread-box {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 45%, transparent);
 }
-.thread.unsent .thread-box {
-  background: color-mix(in srgb, var(--warning) 4%, transparent);
-}
-.thread.unsent:hover .thread-box {
-  background: color-mix(in srgb, var(--warning) 8%, transparent);
-}
 
-/* A card: 78 pixels, or 60 without its last line. */
-.thread.card .thread-box {
-  padding: 0.5rem 0.625rem;
-}
-.card-top,
-.card-middle,
-.card-bottom,
-.card-origin {
-  display: flex;
+/* Two lines, 46 pixels: the mark, the title over the project and the state, the agent. Twelve
+   fit in a window of 880. */
+.card-body {
+  display: grid;
+  grid-template: 1.1875rem 1.0625rem / 1.25rem minmax(0, 1fr) auto auto;
+  align-content: center;
   align-items: center;
-  min-width: 0;
+  column-gap: 0.5rem;
+  height: 2.875rem;
+  padding: 0 0.625rem;
 }
-.card-top {
-  gap: 0.5rem;
-  height: 1.25rem;
+.card-body > :first-child {
+  grid-row: 1 / 3;
 }
-.card-origin {
-  flex: 1;
-  gap: 0.375rem;
-}
-.card-project {
-  color: var(--secondary-label);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 1rem;
-}
-.card-middle {
-  gap: 0.5rem;
-  height: 1.25rem;
-  margin-top: 0.25rem;
-}
-.card-bottom {
-  gap: 0.5rem;
-  justify-content: flex-end;
-  min-height: 1rem;
-  margin-top: 0.125rem;
-  color: var(--secondary-label);
-  font-size: var(--text-xs);
-  line-height: 1rem;
+.card-body > :is(.row-title, .rename) {
+  grid-column: 2 / 5;
 }
 .row-title {
   flex: 1;
   font-size: var(--text-sm);
-  font-weight: 500;
-  line-height: 1.25rem;
+  font-weight: 600;
+  line-height: 1.1875rem;
+}
+.thread.current .row-title {
+  font-weight: 700;
+}
+/* The project, and what else there is to know. */
+.row-note {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  color: var(--secondary-label);
+  font-size: var(--text-xs);
+  line-height: 1.0625rem;
 }
 .count {
   --icon: 0.75rem;
@@ -401,12 +388,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  color: var(--secondary-label);
-  font-size: var(--text-xs);
   pointer-events: auto;
 }
 .agent-mark {
-  --icon: 0.875rem;
+  --icon: 0.8125rem;
   flex: none;
   display: inline-flex;
   color: var(--secondary-label);
@@ -415,13 +400,18 @@
   --icon: 0.75rem;
   flex: none;
   display: inline-flex;
-  color: var(--warning-foreground);
+  color: var(--foreground);
+}
+/* A draft without a thread has it in the place of the gear. */
+.card-body > .unsent-mark {
+  --icon: 1rem;
+  justify-content: center;
 }
 .pin-mark {
   --icon: 0.75rem;
   flex: none;
   display: grid;
-  color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+  color: var(--secondary-label);
 }
 .pin-mark:not(:disabled):hover {
   color: var(--foreground);
@@ -435,6 +425,7 @@
 }
 .pr-badge {
   --icon: 0.75rem;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -448,48 +439,37 @@
   color: var(--foreground);
 }
 
-/* A row of a shelf or a folder: 36 pixels. */
+/* A row of a shelf or a folder: one line, 32 pixels. */
 .slim-body {
+  --project-icon: 0.8125rem;
   display: flex;
   align-items: center;
-  gap: 0.625rem;
-  height: 2.25rem;
+  gap: 0.5rem;
+  height: 2rem;
   padding: 0 0.625rem;
 }
 .thread.slim {
   padding-block: 0;
 }
-.thread.parked .row-title {
-  color: var(--secondary-label);
-  font-weight: 400;
-}
 .thread.parked .project-icon {
   filter: grayscale(1);
-  opacity: 0.4;
+  opacity: 0.6;
 }
 .thread.parked:is(:hover, .current) .project-icon {
   filter: none;
   opacity: 1;
 }
-.thread.parked.current .row-title {
-  color: var(--foreground);
-}
 
 /* Nothing in it asks to be read. */
-.thread.receding .row-title {
-  color: color-mix(in srgb, var(--muted-foreground) 75%, transparent);
+.thread:is(.receding, .parked):not(.current) .row-title {
+  color: var(--secondary-label);
+  font-weight: 400;
 }
-.thread.fading .thread-box > :not(.thread-link) {
-  opacity: 0.7;
-}
-.thread.receding:hover .row-title {
+.thread:is(.receding, .parked):hover .row-title {
   color: var(--foreground);
 }
-.thread.fading:hover .thread-box > :not(.thread-link) {
-  opacity: 1;
-}
 
-/* The end of the first line. The buttons take the place of the state under the pointer and
+/* The state. The buttons take the place of the state under the pointer and
    when Tab reaches them, without a jump: both are always there for it. */
 .corner {
   flex: none;
@@ -497,8 +477,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 2rem;
-  height: 1.25rem;
+  height: 1.0625rem;
   font-size: var(--text-xs);
   line-height: 1rem;
 }
@@ -568,31 +547,33 @@
 .drop-verb {
   height: 1.25rem;
   padding: 0 0.375rem;
-  border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--primary) 10%, transparent);
-  color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
   font-size: var(--text-2xs);
 }
 
 .status-label {
-  --icon: 0.875rem;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1rem;
   white-space: nowrap;
 }
-.status-label.wake {
-  --icon: 0.75rem;
+.status-label.muted {
+  font-weight: 400;
+}
+.status-label > .mark {
+  width: 1rem;
+  height: 1rem;
 }
 .status-label.warning {
   color: var(--warning-foreground);
 }
-.status-label.question {
-  color: var(--question-foreground);
+.status-label.turn {
+  color: var(--turn-text);
 }
 .status-label.info {
   color: var(--info-foreground);
@@ -604,6 +585,10 @@
   color: var(--success-foreground);
 }
 .status-time {
+  --icon: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
   color: var(--secondary-label);
 }
 
@@ -619,11 +604,11 @@
   background: var(--card);
   box-shadow: 0 0 0 1px var(--input);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 600;
   outline: none;
 }
 .rename:focus {
-  box-shadow: 0 0 0 1px var(--foreground);
+  box-shadow: 0 0 0 2px var(--ring);
 }
 
 /* Dragging */
@@ -637,7 +622,7 @@
   z-index: 2;
 }
 .thread.dragged .thread-box {
-  background: var(--accent);
+  background: var(--raised);
   box-shadow: var(--shadow-float);
 }
 .thread.lands-above::before,
@@ -646,8 +631,7 @@
   display: block;
   height: 2px;
   margin-block: 0 -2px;
-  border-radius: 1px;
-  background: var(--primary);
+  background: var(--foreground);
 }
 .boundary {
   display: flex;
@@ -655,9 +639,9 @@
   gap: 0.5rem;
   height: 1.5rem;
   padding: 0 0.625rem;
-  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  color: var(--muted-foreground);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: 600;
   transition: color 200ms step-end;
 }
 .boundary::after {
@@ -668,7 +652,10 @@
 }
 .boundary.over,
 .shelf.over .section-header {
-  color: var(--primary);
+  color: var(--foreground);
+}
+.shelf.over .section-header {
+  background: var(--sidebar-row-selected);
 }
 .boundary.over::after {
   background: currentColor;
@@ -677,15 +664,14 @@
   justify-content: center;
   height: 2.25rem;
   margin-block: 2px;
-  border: 1px dashed color-mix(in srgb, var(--foreground) 25%, transparent);
+  background: var(--sidebar-row-hover);
   border-radius: var(--radius-md);
 }
 .boundary.drop-box::after {
   display: none;
 }
 .boundary.drop-box.over {
-  border-color: currentColor;
-  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  background: color-mix(in srgb, var(--foreground) 16%, transparent);
 }
 
 .show-more {
@@ -693,7 +679,7 @@
   align-items: center;
   gap: 0.625rem;
   width: 100%;
-  height: 2.25rem;
+  height: 2rem;
   padding: 0 0.625rem;
   border-radius: var(--radius-md);
   color: var(--muted-foreground);
@@ -707,12 +693,11 @@
 .sidebar-empty {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.5rem;
-  padding: 1.5rem 0.5rem;
-  color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
-  font-size: var(--text-xs);
-  text-align: center;
+  padding: 1rem 0.625rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
 }
 .sidebar-empty > p {
   overflow-wrap: anywhere;
@@ -721,17 +706,17 @@
   --icon: 0.75rem;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.25rem 0.625rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  color: var(--muted-foreground);
-  font-size: var(--text-2xs);
-  font-weight: 500;
+  gap: 0.375rem;
+  min-height: 1.75rem;
+  padding: 0 0.625rem;
+  border-radius: var(--radius-lg);
+  background: var(--accent);
+  color: var(--foreground);
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 .empty-button:hover {
-  background: var(--sidebar-row-hover);
-  color: var(--foreground);
+  background: var(--sidebar-row-selected);
 }
 
 /* Folder mode */
@@ -760,17 +745,21 @@
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 0.625rem;
+  gap: 0.5rem;
   min-width: 0;
   height: 100%;
   padding: 0 0.625rem;
   border-radius: inherit;
   color: var(--muted-foreground);
 }
+/* In the column of the marks. */
+.folder-toggle > .project-icon {
+  margin-inline: 0.125rem;
+}
 .folder-title {
-  color: color-mix(in srgb, var(--foreground) 90%, transparent);
+  color: var(--foreground);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 700;
 }
 .folder-missing {
   flex: none;
@@ -789,24 +778,6 @@
 }
 .folder-toggle[aria-expanded="false"] .folder-end > .icon {
   rotate: -90deg;
-}
-.folder-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: currentColor;
-}
-.folder-dot.warning {
-  color: var(--warning-foreground);
-}
-.folder-dot.error {
-  color: var(--destructive-foreground);
-}
-.folder-dot.success {
-  color: var(--success-foreground);
-}
-.folder-dot.info {
-  color: var(--info-foreground);
 }
 .folder-count {
   font-size: var(--text-xs);
@@ -839,12 +810,12 @@
   }
 }
 .folder-empty {
-  padding: 0.25rem 0.625rem 0.25rem 2.25rem;
-  color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
+  padding: 0.25rem 0.625rem 0.25rem 2.375rem;
+  color: var(--muted-foreground);
   font-size: var(--text-xs);
 }
-.thread.in-folder .thread-box > .slim-body {
-  padding-inline-start: 2.25rem;
+.folder > .show-more {
+  padding-inline-start: 2.375rem;
 }
 
 /* Search */
@@ -865,7 +836,7 @@
   font-size: var(--text-sm);
 }
 .result.current {
-  background: var(--sidebar-row-active);
+  background: var(--sidebar-row-selected);
 }
 .result-text {
   flex: 1;
@@ -883,7 +854,7 @@
 .result-time {
   flex: none;
   min-width: 2rem;
-  color: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+  color: var(--muted-foreground);
   font-size: var(--text-xs);
   text-align: end;
 }
@@ -891,8 +862,8 @@
 .filter-row mark,
 .palette mark {
   background: none;
-  color: var(--primary);
-  font-weight: 600;
+  color: var(--foreground);
+  font-weight: 700;
 }
 .search-state {
   display: flex;
@@ -907,7 +878,6 @@
   flex: none;
   display: grid;
   padding: 0.25rem 0.5rem;
-  border-bottom: 1px solid var(--border);
 }
 .recent-search {
   --icon: 0.875rem;
@@ -946,7 +916,7 @@
 }
 .thread-details-title,
 .pr-card-title {
-  font-weight: 500;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .thread-details ul,
@@ -1016,7 +986,7 @@
   padding: 0 0.5rem;
   color: var(--muted-foreground);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 600;
 }
 .foot-link:hover,
 .foot-back:hover {
@@ -1029,8 +999,8 @@
   inset-inline-end: 0.25rem;
   width: 0.5rem;
   height: 0.5rem;
-  border-radius: 999px;
-  background: var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--turn);
 }
 .undo {
   --icon: 0.75rem;
@@ -1074,9 +1044,24 @@
   .foot-back {
     height: 2.75rem;
   }
+  .slim-body,
+  .folder-head,
+  .show-more {
+    height: 2.75rem;
+  }
   .result,
   .recent-search {
     min-height: 2.75rem;
+  }
+}
+
+/* As a sheet the list does not touch the page: a fill says which thread is open. */
+@media (max-width: 767px) {
+  .thread.tooth-list::after {
+    display: none;
+  }
+  .thread.current .thread-box {
+    background: var(--sidebar-row-selected);
   }
 }
 

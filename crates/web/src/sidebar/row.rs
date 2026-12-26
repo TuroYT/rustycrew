@@ -1,11 +1,11 @@
-//! A thread in the list: a card, or one line on the shelves and in folders.
+//! A thread in the list: two lines, or one on the shelves and in folders.
 
 use super::details::{ThreadDetails, running_terminals};
 use super::drag::{Handle, select_range, zone_name};
 use super::icon::ProjectIcon;
 use super::rename::RenameField;
 use super::snooze;
-use super::status::{PrBadge, StatusLabel};
+use super::status::{PrBadge, StatusLabel, ThreadMark};
 use super::undo::Done;
 use crate::app::{App, use_app};
 use crate::composer::draft::Draft;
@@ -122,6 +122,7 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
     let handle = Handle::new(app);
     let title = row.read(|t| t.title.clone());
     let label = row.read(Label::of);
+    let waits = Memo::new(move |_| label.get().is_some_and(Label::needs_user));
     let recedes = row.read(recedes);
     let selected = Memo::new(move |_| {
         app.sidebar
@@ -154,9 +155,10 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
         };
         format!("{}{state}{draft}", title.get())
     };
-    let steps_back =
-        move || recedes.get() && !row.current.get() && !selected.get() && !row.unsent.get();
-    let fades = move || steps_back() && label.get().is_some_and(Label::is_timed);
+    let steps_back = move || {
+        let looked_at = row.current.get() || selected.get() || row.unsent.get();
+        recedes.get() && !waits.get() && !looked_at
+    };
     let details = move || view! { <ThreadDetails thread=row.thread/> };
     let body = if is_card {
         view! { <Card row/> }.into_any()
@@ -165,10 +167,9 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
     };
     Some(view! {
         <li
-            class="thread" class:card=is_card class:slim=!is_card class:in-folder=in_folder
+            class="thread" class:tooth-list=row.current class:card=is_card class:slim=!is_card class:in-folder=in_folder
             class:parked=matches!(place, Place::Settled | Place::Snoozed)
             class:current=row.current class:selected=selected class:receding=steps_back
-            class:fading=fades class:unsent=row.unsent
             class:dragged=move || dragged.get().is_some() class:lands-above=lands_above
             data-row-id=move || row.id.get_value().into_string()
             style:translate=move || dragged.get().map(|by| format!("0 {by}px"))
@@ -219,28 +220,16 @@ fn Card(row: Row) -> impl IntoView {
     let subagents = row.read(|t| t.subagent_count);
     let pr = row.read(|t| t.pull_request.clone());
     let terminals = running_terminals(row.thread.into());
-    // A line with nothing but the logo gives it to the title.
-    let folds = Memo::new(move |_| {
-        subagents.get() == 0 && terminals.get() == 0 && pr.with(Option::is_none)
-    });
     view! {
-        <div class="card-top">
-            <span class="card-origin">
+        <div class="card-body">
+            <ThreadMark thread=row.thread/>
+            <Title row/>
+            <span class="row-note">
                 <UnsentMark row/>
-                {move || in_project().map(|id| view! {
-                    <ProjectIcon id/>
-                    <span class="card-project truncate" dir="auto">{project_name}</span>
+                {move || in_project().map(|_| view! {
+                    <span class="truncate" dir="auto">{project_name}</span>
                 })}
                 <PinMark row/>
-            </span>
-            <Corner row in_card=true/>
-        </div>
-        <div class="card-middle">
-            <Title row/>
-            <Show when=move || folds.get()><AgentMark row/></Show>
-        </div>
-        <Show when=move || !folds.get()>
-            <div class="card-bottom">
                 <TerminalCount count=terminals/>
                 <Show when=move || subagents.get() != 0>
                     <span
@@ -252,9 +241,10 @@ fn Card(row: Row) -> impl IntoView {
                     </span>
                 </Show>
                 <Pull row pr/>
-                <AgentMark row/>
-            </div>
-        </Show>
+            </span>
+            <Corner row in_card=true/>
+            <AgentMark row/>
+        </div>
     }
 }
 
@@ -274,13 +264,14 @@ fn Line(row: Row, in_folder: bool) -> impl IntoView {
     let terminals = running_terminals(row.thread.into());
     view! {
         <div class="slim-body">
-            {(!in_folder).then_some(move || view! { <ProjectIcon id=project.get()/> })}
+            <ThreadMark thread=row.thread/>
             <UnsentMark row/>
             <Title row/>
             <PinMark row/>
             <TerminalCount count=terminals/>
             <Pull row pr/>
             <Corner row in_card=false/>
+            {(!in_folder).then_some(move || view! { <ProjectIcon id=project.get()/> })}
         </div>
     }
 }
@@ -393,7 +384,7 @@ fn Pull(row: Row, pr: Memo<Option<rustycrew_proto::PullRequest>>) -> impl IntoVi
     }
 }
 
-/// The end of the first line: the state, which gives its place to the buttons under the
+/// The state, at the end of its line. It gives its place to the buttons under the
 /// pointer, to a number while Ctrl is held, or to what a drop would do.
 #[component]
 fn Corner(row: Row, in_card: bool) -> impl IntoView {
@@ -421,7 +412,7 @@ fn Corner(row: Row, in_card: bool) -> impl IntoView {
         Some(until) => {
             let wake = Memo::new(move |_| snooze::wake_label(app.clock.now.get(), until));
             view! {
-                <span class="status-label info wake tabular"><Glyph icon=Icon::AlarmClock/>{wake}</span>
+                <span class="status-time tabular"><Glyph icon=Icon::AlarmClock/>{wake}</span>
             }
             .into_any()
         }

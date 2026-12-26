@@ -11,7 +11,7 @@ use crate::prefs::ProjectOrder;
 use crate::router::Route;
 use crate::state::sidebar::{Dot, FOLDER_FIRST, Folder, Place};
 use crate::thread_actions::open_project_settings;
-use crate::ui::{Glyph, Icon, MenuEntry, Overlay, Renaming, copy};
+use crate::ui::{Glyph, Icon, Mark, MarkState, MenuEntry, Overlay, Renaming, copy};
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{ProjectReorder, ProjectUpdate};
 use rustycrew_proto::{Project, ProjectId};
@@ -126,13 +126,15 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                 </Show>
                 <span class="folder-end">
                     {move || dot.get().map(|dot| {
-                        let class = match dot {
-                            Dot::NeedsYou => "folder-dot warning",
-                            Dot::Failed => "folder-dot error",
-                            Dot::Done => "folder-dot success",
-                            Dot::Working => "folder-dot info",
+                        let (state, tone) = match dot {
+                            Dot::NeedsYou => (MarkState::Waiting, "turn"),
+                            Dot::Failed => (MarkState::Failed, "error"),
+                            Dot::Done => (MarkState::Done, "success"),
+                            Dot::Working => (MarkState::Working, "muted"),
                         };
-                        view! { <span class=class role="img" aria-label=dot.text()></span> }
+                        view! {
+                            <span class=format!("status-label {tone}")><Mark state/>{dot.text()}</span>
+                        }
                     })}
                     <Show when=move || !open.get() && count.get() != 0>
                         <span class="folder-count tabular">{count}</span>
