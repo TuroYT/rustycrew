@@ -13,7 +13,7 @@ Every value lives in `crates/web/styles/tokens.css`. This page says what each on
 
 ## Colour
 
-Everything is made from ten colours. `light-dark()` holds both themes.
+Everything is made from eleven colours. `light-dark()` holds both themes.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -25,23 +25,26 @@ Everything is made from ten colours. `light-dark()` holds both themes.
 | `--ink` | #171b1f | #eef1f3 | text, focus, what is on or checked |
 | `--ink-2` | #515a62 | #a7b0b8 | secondary text, icons at rest |
 | `--turn` | #f56a2c | #ff7a3c | your turn, as a fill |
+| `--turn-mark` | #e64e0b | #ff7a3c | your turn, as a small mark: 3 to 1 on every ground |
 | `--turn-text` | #b93a0a | #ff8a52 | your turn, in words |
 | `--turn-ink` | #1d0b03 | same | text on `--turn` |
 
 The other sheets use the names made from them: `--background`, `--foreground`,
 `--muted-foreground`, `--card`, `--popover`, `--border`, `--primary` and so on. Fills that
 must work on any ground are a share of the ink: `--secondary` 7%, `--accent` 8% for what is
-pointed at, `--chosen` 8%.
+pointed at, `--chosen` 8%. `--popover` stands a little above a part in the dark, where a
+shadow alone does not show.
 
 - **Your turn** is a thread that waits for an answer, Approve, the main action of a view and
   the line under the project on the first screen. A link, a tick, a slider or an open tab is
-  never in that colour: they use the ink.
+  never in that colour: they use the ink. So do the logos of agents and the series of the
+  usage chart, which are steps of the ink, with a hatch where two of them are close.
 - Green, amber and red are for small marks of state, counts of changes and lines of a diff.
   `--x-foreground` writes, `--x-surface` tints, `--x` fills a mark. There is `destructive`,
-  `warning`, `success` and `info`.
+  `warning` and `success`. What only informs is in ink.
 - Never pure black, and no blue as a brand.
 - Inside `[data-app-sidebar]` the same names stand on the ground of the list.
-- `data-palette` on the root replaces the ten colours and nothing else: Orchid, Grove, Ocean,
+- `data-palette` on the root replaces the eleven colours and nothing else: Orchid, Grove, Ocean,
   Ember and Iris tint the grounds a little and have their own colour for "your turn". The
   user picks one for each mode.
 - The contrast setting, 50 to 200, moves text and lines away from the background or toward
@@ -84,11 +87,14 @@ for controls, parts and dialogs. Nothing is a pill.
 
 Everything is flat. No glass, no blur, no grain, no gradient. What floats, menus, dialogs,
 toasts and previews, has `.floating`: a plain ground over one soft shadow. Nothing else has a
-shadow. A line, `--border`, is for tables and where two grounds of the same colour meet.
+shadow. A line, `--border`, is for tables and where two grounds of the same colour meet. A menu
+separates its groups with space, the right panel stands behind a strip of the ground of the
+list, and so does the tree of its files. With forced colours, what a fill says gets a line.
 
 **The tooth** is the one joint, taken from the gear of the logo. The page reaches into the
 list at the open thread (`.tooth-list`), and Approve reaches into the command it answers
-(`.tooth-answer`). It is used in these two places only.
+(`.tooth-answer`). It is used in these two places only. Beside the list of a phone the page is
+not dimmed, so that the tooth and the page stay one.
 
 **The mark** is the gear with a sign inside, 20px, for the state of a thread in the list and
 of the turn that runs: `<Mark state=MarkState::Working/>`. A word always stands beside it.
@@ -96,7 +102,7 @@ of the turn that runs: `<Mark state=MarkState::Working/>`. A word always stands 
 | State | Drawn |
 |---|---|
 | `Rest` | an outline, asleep |
-| `Working` | filled, a star inside; turns slowly |
+| `Working` | filled, a star inside; turns slowly, by a 64th of a turn |
 | `Waiting` | the same in the colour of "your turn", still |
 | `Done`, `Failed`, `Limited` | filled, with a tick, a cross, a pause |
 | `Woke` | an outline around a star |
@@ -107,6 +113,8 @@ of the turn that runs: `<Mark state=MarkState::Working/>`. A word always stands 
 [ sidebar 256 | conversation, 736 wide at most | right panel 540 ]
 ```
 
+- Every page starts on the same line, `.lane`: the conversation, the first screen, pull
+  requests, an empty page. It counts the scrollbar and makes room for the details card.
 - One 52px bar on top of each part, without a line under it. Its buttons are 28px, 32 on a
   phone. The sidebar button and the panel buttons are fixed: they stay under the pointer
   while what they open comes and goes.

@@ -240,6 +240,7 @@
 /* Sections and rows */
 .sblock {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   min-width: 0;
 }
@@ -483,10 +484,10 @@
   text-align: end;
 }
 
-/* Colour scheme: three pictures of the app */
+/* Colour scheme: three pictures of the app, one above the other with very large text */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(3.75rem, 1fr));
   gap: 1rem;
   padding-top: 0.5rem;
 }

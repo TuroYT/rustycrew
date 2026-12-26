@@ -796,7 +796,7 @@ kbd:not(.kbd) {
 
 .select {
   max-width: 100%;
-  min-width: 9rem;
+  min-width: min(9rem, 100%);
   justify-content: space-between;
   font-weight: 400;
 }
@@ -1260,8 +1260,18 @@ body:has(.dialog-alert[open]) .dialog:not(.dialog-alert) {
   .drawer,
   .panel,
   .explorer,
+  .route-modal,
   .sidebar-content {
     border: 1px solid;
+  }
+  /* Their colours are what they say. */
+  .scheme-art,
+  .shade,
+  .slider input,
+  .chart-key,
+  .usage-share-bar,
+  .usage-limit-bar {
+    forced-color-adjust: none;
   }
   :is(*, .button, .send, .input, .toggle):focus-visible {
     outline: 3px solid Highlight;

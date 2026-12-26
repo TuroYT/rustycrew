@@ -70,10 +70,12 @@ pub fn PullRequests() -> impl IntoView {
     };
     view! {
         <header class="topbar"></header>
-        <div class="page-scroll topbar-fade">
-            <div class="page-lane lane">
-                <h1 class="cut-lg">"Pull requests"</h1>
-                {list}
+        <div class="page-frame">
+            <div class="page-scroll topbar-fade">
+                <div class="page-lane lane">
+                    <h1 class="cut-lg">"Pull requests"</h1>
+                    {list}
+                </div>
             </div>
         </div>
     }

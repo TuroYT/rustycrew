@@ -328,7 +328,7 @@ Text zones say what they are, since shortcuts depend on it: `data-keys="composer
   `light-dark()` handles both themes, so there is no dark block to write.
 - Sizes are in `rem`, or the interface size setting does not reach them. Only lines and focus
   rings are in `px`.
-- A palette only replaces the ten colours at the top of `tokens.css`, from `--page` to
+- A palette only replaces the eleven colours at the top of `tokens.css`, from `--page` to
   `--turn-ink`. Everything else is made from them.
 - `--raw-*` and `--side-*` are inputs. Use the name without the prefix: inside
   `[data-app-sidebar]` it already is the colour of the sidebar.

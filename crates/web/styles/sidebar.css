@@ -1096,10 +1096,10 @@
   }
 }
 
-/* As a sheet the list touches what is left of the page, which is dimmed. */
+/* The page is not dimmed next to the list of a phone: the tooth and the page are one. */
 @media (max-width: 767px) {
-  .thread.tooth-list::after {
-    background: linear-gradient(var(--backdrop), var(--backdrop)), var(--page);
+  .scrim:has(+ .sidebar-frame) {
+    background: none;
   }
 }
 

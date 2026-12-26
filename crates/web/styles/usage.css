@@ -14,7 +14,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  flex: none;
+  flex: 0 1 auto;
   margin-inline-start: auto;
 }
 .usage-segments,
@@ -41,6 +41,7 @@
   }
   .usage-controls,
   .usage-selects {
+    flex-wrap: wrap;
     gap: 0.125rem;
   }
   .usage-selects .select {

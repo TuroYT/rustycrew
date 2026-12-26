@@ -91,6 +91,16 @@ impl Frame {
         self.app.panels.is_open()
     }
 
+    /// The text makes room for the details card. A screen without one does as the start screen,
+    /// so that its text starts where that of the others does.
+    fn makes_room(&self) -> bool {
+        if self.app.router.workspace.with(has_buttons) {
+            self.details.get() == Some(details::Details::Beside)
+        } else {
+            self.details_fit.get() && self.start_details.get()
+        }
+    }
+
     /// The panel floats over the conversation instead of standing beside it.
     fn panel_is_sheet(&self) -> bool {
         self.narrow.get() && !self.app.panels.read(|panel| panel.maximized)
@@ -201,7 +211,7 @@ pub fn Layout() -> impl IntoView {
             >
                 <main
                     class="main" class:covered=move || maximized.get()
-                    class:details-beside=move || frame.details.get() == Some(details::Details::Beside)
+                    class:details-beside=move || frame.makes_room()
                     data-area="Conversation" tabindex="-1"
                     inert=move || frame.panel_shown() && frame.panel_is_sheet()
                 >
