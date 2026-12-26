@@ -18,6 +18,7 @@
     <string name="pairing">Pairing…</string>
     <string name="pair_question">Pair with this machine?</string>
     <string name="pair_warning">%1$s\n\nContinue only if you have just made this code yourself. This phone gets the access that the code carries: normally full control of the agents there, and through them of the computer.</string>
+    <string name="link_to_phone">This code leads to %1$s, which is this phone itself. Another app could answer there. Make a new code on the computer.</string>
     <string name="paired">%1$s is paired</string>
     <string name="replace_question">Replace the approval?</string>
     <string name="replace_warning">%1$s\n\nReplacing it makes a new key for this phone. The machine keeps the old entry in its device list until you remove it there.</string>
@@ -75,6 +76,12 @@
     <string name="sign_out_detail">Your machines keep their approvals. Until you sign in again, this phone reaches only those that are on its own network or on Tailscale.</string>
     <string name="server_not_told">The server did not answer</string>
     <string name="server_not_told_detail">This phone is signed out, but the server still lists its session. End it there on the page of your account.</string>
+
+    <string name="first_not_told_detail">This phone has left %1$s, but that server still lists its session. End it there on the page of your account.</string>
+    <string name="other_server_warning">This is not your server %1$s. Your password there does not belong here.</string>
+    <string name="new_server_warning">Sign in only if this server is yours or you trust who runs it. It gets the password that you type here.</string>
+    <string name="replace_server">Leave your other server?</string>
+    <string name="replace_server_detail">%1$s\n\nSigning in at %2$s takes its place, and %2$s gets the password that you typed.</string>
 
     <string name="scan">Scan a code</string>
     <string name="scan_hint">Point the camera at the code that rustycrew pair shows.</string>

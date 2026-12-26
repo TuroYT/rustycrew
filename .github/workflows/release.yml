@@ -1,7 +1,7 @@
 name: Release
 
 # A tag v* builds every archive and the Android app, and opens a draft release. A manual run builds the
-# same files but publishes nothing: take them from the run's artifacts.
+# same files but publishes nothing: take them from the run's artifacts. Its Android app is not signed.
 #
 # Nothing here comes from a cache, which other runs can write, and every action is pinned
 # to a commit: what is attested is built from this commit alone.
@@ -89,10 +89,14 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # Without the key of the app there is no APK, and the rest of the release goes on.
-  # docs/ANDROID.md tells how to make the key and its two secrets.
+  # Without the key of the app a release has no APK, and the rest of it goes on.
+  # docs/ANDROID.md tells how to make the key and its two secrets. They belong to the environment
+  # `release`, which only tags v* may use: a run from a branch, whose workflow anyone who can push may
+  # have changed, never sees them.
   android-key:
     name: Is there a key for the Android app?
+    if: github.ref_type == 'tag'
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -108,7 +112,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           elif [ -z "$KEYSTORE" ] && [ -z "$PASSWORD" ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=No Android app in this release::The secrets ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD are not set. See 'Build, release, update' in docs/ANDROID.md."
+            echo "::notice title=No Android app in this release::The environment release has no secrets ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD. See 'Build, release, update' in docs/ANDROID.md."
           else
             echo "::error title=Half a key::Only one of the secrets ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD is set. See 'Build, release, update' in docs/ANDROID.md."
             exit 1
@@ -117,7 +121,10 @@ jobs:
   android:
     name: Build the Android app
     needs: [web, android-key]
-    if: needs.android-key.outputs.present == 'true'
+    # The question about the key is skipped in a manual run, which would skip this job too.
+    if: >-
+      !cancelled() && needs.web.result == 'success' &&
+      (github.ref_type != 'tag' || needs.android-key.outputs.present == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -149,6 +156,8 @@ jobs:
   android-sign:
     name: Sign the Android app
     needs: android
+    if: github.ref_type == 'tag'
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -159,13 +168,10 @@ jobs:
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          REF_NAME: ${{ github.ref_name }}
-          IS_TAG: ${{ github.ref_type == 'tag' }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          version="$REF_NAME"
-          if [ "$IS_TAG" != true ]; then version="dev-${GITHUB_SHA::7}"; fi
-          apk="dist/rustycrew-$version-android.apk"
+          apk="dist/rustycrew-$TAG-android.apk"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           key="$RUNNER_TEMP/key.p12"
           trap 'rm -f "$key"' EXIT
@@ -185,10 +191,11 @@ jobs:
   checksums:
     name: Checksums and attestations
     needs: [build, android-key, android-sign]
-    # The app may be left out, and only when there is no key for it.
+    # A release may leave the app out, and only when there is no key for it.
     if: >-
-      !cancelled() && needs.build.result == 'success' && needs.android-key.result == 'success' &&
-      (needs.android-sign.result == 'success' || needs.android-key.outputs.present == 'false')
+      !cancelled() && needs.build.result == 'success' &&
+      (github.ref_type != 'tag' || needs.android-sign.result == 'success' ||
+      (needs.android-key.result == 'success' && needs.android-key.outputs.present == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
