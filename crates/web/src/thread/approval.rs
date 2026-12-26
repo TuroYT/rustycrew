@@ -249,9 +249,33 @@ fn others(kind: ToolKind, input: Value, reason: Option<&str>) -> Value {
         .into()
 }
 
+/// `run`, `change a file`: what somebody asks to do, before the thing itself.
+fn deed_of(kind: ToolKind, tool: &str) -> String {
+    match kind {
+        ToolKind::Command => "run".to_owned(),
+        ToolKind::Edit => "change a file".to_owned(),
+        ToolKind::Read | ToolKind::Search => "read".to_owned(),
+        ToolKind::Web => "look up".to_owned(),
+        ToolKind::Mcp | ToolKind::Subagent | ToolKind::Other => format!("use {tool}"),
+    }
+}
+
+/// The approval that `who` waits for, away from the conversation. Digits answer the card there,
+/// and not this one.
+#[component]
+pub fn Asking(request: Request, who: String) -> impl IntoView {
+    view! { <Approval id=request.id body=request.body who/> }
+}
+
 /// What the agent asks to do, then the answers.
 #[component]
-fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
+fn Approval(
+    id: RequestId,
+    body: RequestBody,
+    /// Who asks, where it is not the agent of the conversation around.
+    #[prop(optional)]
+    who: Option<String>,
+) -> impl IntoView {
     let RequestBody::Approval {
         tool,
         kind,
@@ -277,13 +301,17 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
             Some(kind == ToolKind::Edit && can_accept_edits(&thread.config, agent.as_ref()))
         }) == Some(true)
     });
-    on_digits(chat, first, move |digit| match digit {
-        1 => allow(AllowScope::Once),
-        2 if can_allow_session => allow(AllowScope::Session),
-        2 if accepts_edits.get_untracked() => reply.accept_edits(),
-        3 => decline(),
-        _ => {}
-    });
+    let takes_digits = who.is_none();
+    if takes_digits {
+        on_digits(chat, first, move |digit| match digit {
+            1 => allow(AllowScope::Once),
+            2 if can_allow_session => allow(AllowScope::Session),
+            2 if accepts_edits.get_untracked() => reply.accept_edits(),
+            3 => decline(),
+            _ => {}
+        });
+    }
+    let digit = move |digit: &'static str| takes_digits.then_some(digit);
     let command = kind == ToolKind::Command;
     let text = asked(kind, &input, title);
     let named = matches!(kind, ToolKind::Mcp | ToolKind::Other | ToolKind::Subagent);
@@ -295,7 +323,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
                 MenuEntry::item("Always allow this session", move || {
                     allow(AllowScope::Session);
                 })
-                .shortcut(Some("2".to_owned()))
+                .shortcut(digit("2").map(str::to_owned))
                 .into(),
             );
         }
@@ -307,7 +335,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
                         PermissionMode::AcceptEdits.label(),
                         PermissionMode::AcceptEdits.hint(),
                     ))
-                    .shortcut((!can_allow_session).then(|| "2".to_owned()))
+                    .shortcut(digit("2").filter(|_| !can_allow_session).map(str::to_owned))
                     .into(),
             );
         }
@@ -329,12 +357,24 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
     };
     let busy = reply.busy;
     let label = title_of(kind);
-    view! {
-        <section class="approval" aria-label=label>
+    let head = match who {
+        Some(who) => view! {
+            <p class="crew-asks">
+                <strong dir="auto">{who}</strong>{format!(" asks to {}", deed_of(kind, &tool))}
+            </p>
+        }
+        .into_any(),
+        None => view! {
             <header>
                 <h2 class="cut">{label}</h2>
                 {named.then(|| view! { <span class="muted truncate">{tool}</span> })}
             </header>
+        }
+        .into_any(),
+    };
+    view! {
+        <section class="approval" aria-label=label>
+            {head}
             {reason.map(|reason| view! { <p class="approval-reason" dir="auto">{reason}</p> })}
             <div class="approval-asked">
                 <Asked text code=command/>
@@ -349,14 +389,14 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
             >
                 <footer>
                     <Button
-                        kind=Kind::Primary busy class:tooth-answer=true attr:data-tip-keys="1"
-                        attr:aria-keyshortcuts="1" on:click=move |_| allow(AllowScope::Once)
+                        kind=Kind::Primary busy class:tooth-answer=takes_digits attr:data-tip-keys=digit("1")
+                        attr:aria-keyshortcuts=digit("1") on:click=move |_| allow(AllowScope::Once)
                     >
                         "Approve"
                     </Button>
                     <Button
-                        kind=Kind::Ghost disabled=busy attr:data-tip-keys="3"
-                        attr:aria-keyshortcuts="3" on:click=move |_| decline()
+                        kind=Kind::Ghost disabled=busy attr:data-tip-keys=digit("3")
+                        attr:aria-keyshortcuts=digit("3") on:click=move |_| decline()
                     >
                         "Decline"
                     </Button>
@@ -549,6 +589,12 @@ mod tests {
         assert_eq!(asked(ToolKind::Command, &json!({}), title()), title());
         let input = json!({ "command": "ls" });
         assert_eq!(asked(ToolKind::Mcp, &input, title()), title());
+    }
+
+    #[test]
+    fn a_member_asks_in_a_sentence() {
+        assert_eq!(deed_of(ToolKind::Command, "Bash"), "run");
+        assert_eq!(deed_of(ToolKind::Mcp, "browser"), "use browser");
     }
 
     #[test]

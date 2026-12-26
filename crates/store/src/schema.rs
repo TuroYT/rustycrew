@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -480,6 +480,28 @@ DROP TABLE temp.opus;
 DROP TABLE temp.sonnet;
 "
 );
+
+/// Who worked in a thread: runs and members, by the row of the call that started them.
+/// `position` is the number of a member in its run, -1 for a run and for a subagent called
+/// alone. `file` is where the agent writes down what a member does.
+const V11: &str = r#"
+CREATE TABLE crew (
+    thread_id TEXT NOT NULL,
+    item_id   TEXT NOT NULL,
+    position  INTEGER NOT NULL,
+    run       INTEGER NOT NULL,
+    open      INTEGER NOT NULL,
+    file      TEXT,
+    data      TEXT,
+    PRIMARY KEY (thread_id, item_id, position),
+    FOREIGN KEY (thread_id, item_id) REFERENCES items (thread_id, id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX crew_open ON crew (thread_id) WHERE open = 1;
+CREATE INDEX items_inside ON items (thread_id, parent_id) WHERE parent_id IS NOT NULL;
+INSERT INTO crew (thread_id, item_id, position, run, open)
+    SELECT thread_id, id, -1, 0, 0 FROM items
+        WHERE kind = 'tool' AND json_type(body, '$.agent') = 'object';
+"#;
 
 /// Brings the database to the last version of `steps`.
 ///

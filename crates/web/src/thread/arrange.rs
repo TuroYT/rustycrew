@@ -234,13 +234,6 @@ pub enum Part {
     },
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Arrangement {
-    pub parts: Vec<Part>,
-    /// Rows of each subagent, by the call that started it.
-    pub children: HashMap<ItemId, Vec<Part>>,
-}
-
 /// Everything the layout depends on besides the rows.
 pub struct Situation<'a> {
     /// Oldest first.
@@ -252,25 +245,28 @@ pub struct Situation<'a> {
     pub asked: bool,
 }
 
-/// Lays out the rows. Those of a subagent whose call is not loaded are left out: they
-/// would look like the main agent's.
-pub fn arrange(entries: &[Entry], situation: &Situation) -> Arrangement {
-    let mut out = Parts::new(situation.display);
-    let mut children: HashMap<ItemId, Parts> = HashMap::new();
-    let mut top = Vec::with_capacity(entries.len());
-    let mut agents_at_work: HashSet<&ItemId> = HashSet::new();
-    for (at, entry) in entries.iter().enumerate() {
-        if entry.kind == Kind::Agent(ToolStatus::Running) {
-            agents_at_work.insert(&entry.id);
-        }
-        match &entry.parent {
-            None => top.push(at),
-            Some(parent) => children
-                .entry(parent.clone())
-                .or_insert_with(|| Parts::new(situation.display))
-                .add(at, entry.kind),
-        }
+/// The rows of the agent itself. The panel of the crew shows those of its subagents.
+fn own_rows(entries: &[Entry]) -> Vec<usize> {
+    let all = entries.iter().enumerate();
+    all.filter(|(_, entry)| entry.parent.is_none())
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Lays out rows without turns: what one subagent did. `live`: it is at it.
+pub fn excerpt(entries: &[Entry], live: bool) -> Vec<Part> {
+    let mut out = Parts::new(ToolCalls::All);
+    for at in own_rows(entries) {
+        out.add(at, entries[at].kind);
     }
+    out.flush(live);
+    out.done
+}
+
+/// Lays out the rows.
+pub fn arrange(entries: &[Entry], situation: &Situation) -> Vec<Part> {
+    let mut out = Parts::new(situation.display);
+    let top = own_rows(entries);
 
     let newest = situation.turns.last().map(|turn| &turn.id);
     let mut seen: HashSet<&TurnId> = HashSet::new();
@@ -309,16 +305,7 @@ pub fn arrange(entries: &[Entry], situation: &Situation) -> Arrangement {
         part.lay_out(&[], &mut out, &mut unread);
     }
     out.done.extend(unread.into_iter().map(Part::Row));
-    Arrangement {
-        parts: out.done,
-        children: children
-            .into_iter()
-            .map(|(id, mut parts)| {
-                parts.flush(agents_at_work.contains(&id));
-                (id, parts.done)
-            })
-            .collect(),
-    }
+    out.done
 }
 
 /// Collects rows, putting together what belongs together.
@@ -721,7 +708,7 @@ mod tests {
             folds: &folds,
             asked,
         };
-        describe(&arrange(entries, &situation).parts)
+        describe(&arrange(entries, &situation))
     }
 
     fn parts(entries: &[Entry], turns: &[Stretch]) -> Vec<String> {
@@ -788,7 +775,7 @@ mod tests {
                 folds: &folds,
                 asked: false,
             };
-            match &arrange(&rows, &situation).parts[1] {
+            match &arrange(&rows, &situation)[1] {
                 Part::Head(head) => head.key.clone(),
                 other => panic!("{other:?}"),
             }
@@ -864,22 +851,27 @@ mod tests {
             parts(&rows, &turns),
             ["0", "folded", "agents[2, 3, 4]", "6", "footer"]
         );
-        // What a subagent does is laid out for itself.
+        // What a subagent does is not part of the conversation.
         rows.push(Entry {
             parent: Some("i3".into()),
             ..entries(&[("a", tool(Completed))]).remove(0)
         });
-        let folds = HashMap::new();
-        let layout = arrange(
-            &rows,
-            &Situation {
-                turns: &turns,
-                display: ToolCalls::All,
-                folds: &folds,
-                asked: false,
-            },
-        );
-        assert_eq!(describe(&layout.children[&"i3".into()]), ["live[7]"]);
+        let expected = ["0", "folded", "agents[2, 3, 4]", "6", "footer"];
+        assert_eq!(parts(&rows, &turns), expected);
+    }
+
+    #[test]
+    fn what_a_subagent_did_has_no_turns() {
+        let mut rows = entries(&[
+            ("a", reply(5)),
+            ("a", tool(Completed)),
+            ("a", tool(Running)),
+        ]);
+        assert_eq!(describe(&excerpt(&rows, true)), ["0", "live[1, 2]"]);
+        assert_eq!(describe(&excerpt(&rows, false)), ["0", "work[1, 2]"]);
+        rows[1].parent = Some("i0".into());
+        assert_eq!(describe(&excerpt(&rows, false)), ["0", "work[2]"]);
+        assert!(excerpt(&[], true).is_empty());
     }
 
     #[test]

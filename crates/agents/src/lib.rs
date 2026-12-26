@@ -87,6 +87,8 @@ pub enum AgentCommand {
         request_id: String,
         answer: RequestAnswer,
     },
+    /// Stops the background work of a row: a subagent or a workflow. The rest goes on.
+    StopTask { key: String },
     /// Applied live when possible, otherwise from the next prompt.
     Configure {
         model: Option<String>,
@@ -138,6 +140,8 @@ pub enum AgentEvent {
         count: usize,
     },
     Context(ContextUsage),
+    /// Workflows moved on. Ordinary subagents are told from their rows.
+    Crew(CrewChanges),
     Limits {
         limits: Vec<LimitWindow>,
     },
@@ -153,6 +157,14 @@ pub enum AgentEvent {
     Exited {
         error: Option<String>,
     },
+}
+
+/// Runs and members that changed, whole. Rows and requests are named by the driver's own keys.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CrewChanges {
+    pub crew: Crew,
+    /// Where the agent writes down what a member does, for [`crew_work`].
+    pub files: Vec<(CrewId, PathBuf)>,
 }
 
 /// Why a turn failed.

@@ -54,6 +54,19 @@ impl Timeline {
         self.places.get(key).map(|place| place.id.clone())
     }
 
+    pub fn key_of(&self, id: &ItemId) -> Option<&str> {
+        let mut places = self.places.iter();
+        places
+            .find(|(_, place)| place.id == *id)
+            .map(|(key, _)| key.as_str())
+    }
+
+    /// The row of the subagent that wrote this one.
+    pub fn member_of(&self, id: &ItemId) -> Option<ItemId> {
+        let mut places = self.places.values();
+        places.find(|place| place.id == *id)?.parent_id.clone()
+    }
+
     /// Keys are only unique within one session. Rows still open are not the session's: see
     /// [`Self::close_session`].
     pub fn forget_keys(&mut self) {
@@ -137,11 +150,12 @@ impl Timeline {
         u32::try_from(own.count()).unwrap_or(u32::MAX)
     }
 
-    /// Subagents at work.
+    /// Subagents at work. A workflow is not one: see [`super::crew::Book::at_work`].
     pub fn subagent_count(&self) -> u32 {
         let agents = self.open.values().filter(|row| {
             matches!(&row.item.body, ItemBody::Tool(call)
-                if call.kind == ToolKind::Subagent && call.is_running())
+                if call.kind == ToolKind::Subagent && call.is_running()
+                    && !call.agent.as_ref().is_some_and(|agent| agent.run))
         });
         u32::try_from(agents.count()).unwrap_or(u32::MAX)
     }
@@ -191,6 +205,7 @@ impl Actor {
             .map_err(internal)?;
         gate.live_clear(&item.id);
         gate.publish(ThreadChange::Item { item: item.clone() });
+        self.crew_saw(&item);
         if item.body.is_open() {
             let row = OpenRow {
                 item,
@@ -248,8 +263,13 @@ impl Actor {
         Ok(())
     }
 
-    /// Writes streamed text to the store.
+    /// Writes streamed text to the store, and tells who moved on.
     pub(super) async fn flush(&mut self) -> Reply<()> {
+        self.flush_text().await?;
+        self.flush_crew().await
+    }
+
+    async fn flush_text(&mut self) -> Reply<()> {
         self.timeline.flush_at = None;
         let mut items = Vec::new();
         for row in self.timeline.open.values_mut() {
@@ -271,6 +291,9 @@ impl Actor {
     pub(super) async fn close_rows(&mut self) -> Reply<()> {
         let rows = self.timeline.close_session();
         self.save_rows(rows).await?;
+        self.crew.stop_all();
+        self.flush_crew().await?;
+        self.crew.clear();
         if self.follow_rows() {
             self.save_alone().await?;
         }
@@ -288,6 +311,7 @@ impl Actor {
             .await
             .map_err(internal)?;
         for item in rows {
+            self.crew_saw(&item);
             gate.live_clear(&item.id);
             gate.publish(ThreadChange::Item { item });
         }

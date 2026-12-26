@@ -3,6 +3,8 @@
 //! Commands, answers and lines go in, events and messages come out of
 //! [`Machine::take`]. The driver around it only moves bytes.
 
+mod agents;
+
 use super::{
     items::{self, MAX_OUTPUT, Shape},
     patch::{self, Root},
@@ -253,6 +255,8 @@ pub(super) struct Machine {
     may_differ: bool,
     /// Keyed by `turn id/item id`.
     rows: BTreeMap<String, Row>,
+    /// Agents that Codex started, by their conversation.
+    children: BTreeMap<String, agents::Child>,
     asks: BTreeMap<String, Ask>,
     meter: Meter,
     fatal: Option<String>,
@@ -282,6 +286,7 @@ impl Machine {
             held: Vec::new(),
             given_back: BTreeSet::new(),
             rows: BTreeMap::new(),
+            children: BTreeMap::new(),
             asks: BTreeMap::new(),
             meter: Meter::default(),
             fatal: None,
@@ -385,6 +390,8 @@ impl Machine {
             AgentCommand::Prompt(prompt) => self.prompt(prompt),
             AgentCommand::Interrupt => self.interrupt(),
             AgentCommand::Respond { request_id, answer } => self.respond(&request_id, answer),
+            // Codex has no such request: see `Capabilities::stop_tasks`.
+            AgentCommand::StopTask { .. } => {}
             AgentCommand::Configure {
                 model,
                 effort,
@@ -1005,6 +1012,7 @@ impl Machine {
             return self.resolved(params);
         }
         if !self.mine(params) {
+            self.child_notification(method, params);
             return;
         }
         match method {
@@ -1120,6 +1128,9 @@ impl Machine {
         if params["item"]["type"] == "userMessage" {
             return self.user_message(&params["item"]);
         }
+        if self.note_agents(params, false) {
+            return;
+        }
         match items::shape(&params["item"], &self.root, false, now()) {
             Shape::Text { thought, text } => {
                 let mut row = TextRow {
@@ -1147,6 +1158,9 @@ impl Machine {
         let Some(key) = Self::row_key(params) else {
             return;
         };
+        if self.note_agents(params, true) {
+            return;
+        }
         let before = self.rows.remove(&key);
         match items::shape(&params["item"], &self.root, true, now()) {
             Shape::Text { thought, text } => {
@@ -1443,7 +1457,7 @@ impl Machine {
 
     /// The row the request is about, when it was shown.
     fn row_of(&self, params: &Value) -> Option<String> {
-        Self::row_key(params).filter(|key| self.rows.contains_key(key))
+        Self::row_key(params).filter(|key| self.rows.contains_key(key) || self.has_child_row(key))
     }
 
     fn command_approval(&mut self, id: Value, params: &Value) {

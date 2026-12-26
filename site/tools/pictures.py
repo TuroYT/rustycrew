@@ -53,6 +53,18 @@ PRESS = "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==={
 BOX = "(e=>{{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}})(document.querySelector({!r}))"
 
 
+async def shows(c, url, words):
+    """Opens the client, and waits until it shows these words, then settles."""
+    await c.open(url, 1)
+    for _ in range(300):
+        if await c.js(f"document.body.innerText.includes({words!r})"):
+            break
+        await asyncio.sleep(0.2)
+    else:
+        raise SystemExit(f"{url} never showed {words}")
+    await asyncio.sleep(3)
+
+
 async def tidy(c):
     """Answers the line about past sessions, which would push the list down between two pictures."""
     await c.js("document.querySelector('[aria-label=\"Not now\"]')?.click()")
@@ -73,7 +85,7 @@ async def app():
     # The window of the page is 16:10, or taller on a screen that is.
     for name, size, dpr in (("desktop", (1300, 812), 1.33), ("square", (1262, 866), 1.3), ("phone", (390, 817), 2)):
         async with Chrome(size, theme="dark", dpr=dpr, mobile=name == "phone") as c:
-            await c.open(base + client.format(name, "/t/migrations"), 4)
+            await shows(c, base + client.format(name, "/t/migrations"), "Approve")
             await c.shot(TMP / f"{name}-asks.png")
             webp(TMP / f"{name}-asks.png", f"{name}-asks.webp", 80)
             if name != "phone":
@@ -82,7 +94,7 @@ async def app():
                 webp(TMP / f"{name}-done.png", f"{name}-done.webp", 80)
     # A comment on a line of the diff.
     async with Chrome((1420, 760), theme="dark", dpr=2.6) as c:
-        await c.open(base + client.format("comment", "/t/migrations"), 4)
+        await shows(c, base + client.format("comment", "/t/migrations"), "Approve")
         await c.js("window.mayFocus = () => true")
         await approved(c, "comment")
         x, y, w, h = await c.js("(e=>{const r=e.querySelector('.ln').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})([...document.querySelectorAll('.hunks [data-line]')].find(e=>e.dataset.line==='3'))")
@@ -97,7 +109,7 @@ async def app():
         webp(TMP / "comment.png", "comment.webp", 82)
     # The code that lets a phone in, and what the phone shows then.
     async with Chrome((430, 900), theme="dark", dpr=3, mobile=True) as c:
-        await c.open(base + client.format("pairing", "/settings/access"), 3)
+        await shows(c, base + client.format("pairing", "/settings/access"), "Create link")
         await c.js(PRESS.format("Create link"))
         await asyncio.sleep(1)
         await c.js("document.querySelector('.pairing').scrollIntoView({block:'center'})")
@@ -106,7 +118,7 @@ async def app():
         await c.shot(TMP / "pairing.png", (x - 12, y - 12, 232, 262))
         webp(TMP / "pairing.png", "pairing.webp", 84)
     async with Chrome((390, 817), theme="dark", dpr=2, mobile=True) as c:
-        await c.open(base + client.format("list", "/"), 8)
+        await shows(c, base + client.format("list", "/"), "Remove the unused migrations")
         await tidy(c)
         await c.shot(TMP / "list.png")
         webp(TMP / "list.png", "phone-list.webp", 80)
@@ -117,13 +129,8 @@ async def guide():
     for theme in ("light", "dark"):
         for name, at, box, above, high in (("approval", "/t/migrations", ".timeline-column", 0, 445), ("new-thread", "/?project=ledger", ".hero h2", 28, 350)):
             async with Chrome((1300, 812), theme=theme, dpr=2) as c:
-                await c.open(f"{base}app/?crew=1&lead=1&theme={theme}&room=guide&at={quote(at)}", 4)
+                await shows(c, f"{base}app/?crew=1&lead=1&theme={theme}&room=guide&at={quote(at)}", "Approve" if name == "approval" else "start without a project")
                 await tidy(c)
-                if name == "new-thread":
-                    await c.js(PRESS.format("Select ref"))
-                    await asyncio.sleep(1)
-                    await c.js("[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim().startsWith('main')).click()")
-                    await asyncio.sleep(0.8)
                 y = (await c.js(BOX.format(box)))[1] - above
                 x, _, w, _ = await c.js(BOX.format(".lane"))
                 await c.shot(TMP / f"{name}.png", (x, y, w, high))

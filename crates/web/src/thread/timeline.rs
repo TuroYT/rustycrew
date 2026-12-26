@@ -1,9 +1,8 @@
 //! The conversation, from its first loaded row to the messages that wait. Styles:
 //! `styles/thread.css`.
 
-use super::agents::Agents;
 use super::approval::Requests;
-use super::arrange::{Entry, Kind, Situation, Stretch, arrange, lower};
+use super::arrange::{Entry, Kind, Situation, Stretch, arrange, excerpt, lower};
 use super::chat::{Block, Chat, Shown, blocks, row_key, same_blocks};
 use super::find::Find;
 use super::minimap::Minimap;
@@ -15,6 +14,7 @@ use super::selection::{ReplyToSelection, copy_source};
 use super::turn::{Failure, Footer, TurnHead};
 use super::work::{Thinking, Work};
 use crate::commands::focus;
+use crate::crew::Group;
 use crate::router::Route;
 use crate::state::open::Place;
 use crate::state::thread::Row;
@@ -212,8 +212,7 @@ fn lay_out(chat: Chat, window: Window, turns: Memo<Vec<Stretch>>) {
                     arrange(&entries, &situation)
                 })
             });
-            untrack(|| chat.set_children(layout.children, rows));
-            all.with_untracked(|before| blocks(layout.parts, rows, before))
+            all.with_untracked(|before| blocks(layout, rows, before))
         });
         if untrack(|| window.floor()).is_none() {
             window.lower_to(first_floor(&next, memory.place()));
@@ -323,7 +322,7 @@ fn block_view(block: Block) -> AnyView {
     match block.shown {
         Shown::Row(row) => row_view(row),
         Shown::Work { rows, live } => view! { <Work id=block.key rows live/> }.into_any(),
-        Shown::Agents(rows) => view! { <Agents id=block.key rows/> }.into_any(),
+        Shown::Agents(rows) => view! { <Group id=block.key rows/> }.into_any(),
         Shown::Head(head) => view! { <TurnHead head/> }.into_any(),
         Shown::Thinking(agents) => view! { <Thinking agents/> }.into_any(),
         Shown::Failure(turn) => view! { <Failure turn/> }.into_any(),
@@ -331,14 +330,47 @@ fn block_view(block: Block) -> AnyView {
     }
 }
 
-/// The rows of a subagent, wherever they show.
+/// The rows of a conversation without turns: what one subagent did. `children` come first.
 #[component]
-pub fn Nested(call: ItemId) -> impl IntoView {
-    let blocks = RwSignal::from(Chat::expect().children(&call));
+pub fn Excerpt(
+    /// It is at it.
+    #[prop(into)]
+    live: Signal<bool>,
+    children: Children,
+) -> impl IntoView {
+    let chat = Chat::expect();
+    let scroller = chat.scroller;
+    let rows = RwSignal::from(chat.state().rows);
+    let all = RwSignal::new(Vec::<Block>::new());
+    let run = move || {
+        let next = rows.with(|rows| {
+            let entries: Vec<Entry> = rows.iter().map(|row| entry(row, None)).collect();
+            let parts = excerpt(&entries, live.get());
+            all.with_untracked(|before| blocks(parts, rows, before))
+        });
+        if !all.with_untracked(|before| same_blocks(before, &next)) {
+            all.set(next);
+        }
+    };
+    untrack(run);
+    Effect::new(run);
+    let nothing_older = Callback::new(|()| {});
+    scroller.watch(nothing_older);
+    draw_selected(chat);
     view! {
-        <For each=move || blocks.get() key=|block| block.key.clone() let:block>
-            <div class=block.class() data-part=block.key.clone()>{block_view(block.clone())}</div>
-        </For>
+        <div
+            class="timeline" node_ref=scroller.view tabindex="-1"
+            on:scroll=move |_| scroller.on_scroll(nothing_older)
+            on:copy=move |event| copy_source(&event)
+        >
+            <div class="timeline-column" node_ref=scroller.column>
+                {children()}
+                <For each=move || all.get() key=|block| block.key.clone() let:block>
+                    <Part block draw=block_view/>
+                </For>
+            </div>
+            <div node_ref=scroller.room aria-hidden="true"></div>
+        </div>
     }
 }
 

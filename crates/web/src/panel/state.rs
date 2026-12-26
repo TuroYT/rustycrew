@@ -29,6 +29,8 @@ pub enum Surface {
     },
     Terminal(TerminalId),
     PullRequest(u64),
+    /// The subagents and workflows of the thread.
+    Crew,
 }
 
 impl Surface {
@@ -45,6 +47,7 @@ impl Surface {
             Self::File { path, .. } => format!("file:{path}"),
             Self::Terminal(id) => format!("terminal:{id}"),
             Self::PullRequest(number) => format!("pull-request:{number}"),
+            Self::Crew => "crew".into(),
         }
     }
 
@@ -56,6 +59,7 @@ impl Surface {
             Self::File { path, .. } => super::split_path(path).1.to_owned(),
             Self::Terminal(_) => "Terminal".into(),
             Self::PullRequest(number) => format!("#{number}"),
+            Self::Crew => "Crew".into(),
         }
     }
 
@@ -66,6 +70,7 @@ impl Surface {
             Self::File { .. } => Icon::File,
             Self::Terminal(_) => Icon::SquareTerminal,
             Self::PullRequest(_) => Icon::GitPullRequestArrow,
+            Self::Crew => Icon::Bot,
         }
     }
 }

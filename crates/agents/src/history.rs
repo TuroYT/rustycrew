@@ -6,6 +6,7 @@
 mod lines;
 mod open;
 mod story;
+mod work;
 
 use crate::{Launch, claude, codex, process::is_ours};
 pub(crate) use lines::Lines;

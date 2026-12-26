@@ -186,10 +186,14 @@ fn day_from(today: (u32, i64), day: (u32, i64)) -> Day {
     }
 }
 
+/// How far the local time is ahead of UTC.
+pub fn local_offset(at: Millis) -> Millis {
+    -(date(at).get_timezone_offset() as i64) * MINUTE
+}
+
 fn local_day(at: Millis) -> (u32, i64) {
-    let date = date(at);
-    let shifted = at - (date.get_timezone_offset() as i64) * MINUTE;
-    (date.get_full_year(), shifted.div_euclid(DAY))
+    let shifted = at + local_offset(at);
+    (date(at).get_full_year(), shifted.div_euclid(DAY))
 }
 
 /// `14:05`, `yesterday at 14:05`, `12/24 14:05`, with the year when it is another one.
@@ -230,6 +234,9 @@ pub fn upcoming(now: Millis, at: Millis, format: TimeFormat) -> String {
 #[derive(Clone, Copy)]
 pub struct Clock {
     pub now: RwSignal<Millis>,
+    second: RwSignal<Millis>,
+    /// How many count the seconds, and the timer they share.
+    counting: StoredValue<(usize, Option<IntervalHandle>)>,
 }
 
 impl Clock {
@@ -241,7 +248,40 @@ impl Clock {
             FORMATS.with_borrow_mut(Vec::clear);
             clock.set(now());
         });
-        Self { now: clock }
+        Self {
+            now: clock,
+            second: RwSignal::new(now()),
+            counting: StoredValue::default(),
+        }
+    }
+
+    /// The time by the second, until the calling component is unmounted. All that count share one
+    /// timer, which rests while the page is hidden.
+    pub fn each_second(self) -> ReadSignal<Millis> {
+        let second = self.second;
+        self.counting.update_value(|(users, timer)| {
+            *users += 1;
+            if timer.is_none() {
+                second.set(now());
+                let tick = move || {
+                    if !document().hidden() {
+                        second.set(now());
+                    }
+                };
+                *timer = set_interval_with_handle(tick, Duration::from_secs(1)).ok();
+            }
+        });
+        on_cleanup(move || {
+            self.counting.try_update_value(|(users, timer)| {
+                *users -= 1;
+                if *users == 0
+                    && let Some(timer) = timer.take()
+                {
+                    timer.clear();
+                }
+            });
+        });
+        second.read_only()
     }
 }
 

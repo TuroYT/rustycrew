@@ -82,6 +82,8 @@ pub struct Capabilities {
     pub plan: bool,
     /// Can load RustyCrew's MCP server.
     pub mcp: bool,
+    /// Can stop one subagent or workflow in the background and go on with the rest.
+    pub stop_tasks: bool,
     /// Modes the driver has.
     pub modes: Vec<PermissionMode>,
     /// The other ones, with the reason to show.

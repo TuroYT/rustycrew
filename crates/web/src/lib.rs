@@ -8,6 +8,7 @@ pub mod commands;
 pub mod composer;
 mod connect;
 mod connection;
+pub mod crew;
 #[cfg(any(debug_assertions, feature = "demo"))]
 mod demo;
 pub mod fuzzy;

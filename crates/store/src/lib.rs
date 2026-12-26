@@ -11,6 +11,7 @@ mod access;
 mod attachments;
 mod codec;
 mod connect;
+mod crew;
 mod db;
 pub mod foreign;
 mod history;
@@ -251,6 +252,12 @@ impl Store {
             .run(move |c| items::save_all(c, &thread, &rows))
             .await
     }
+    pub async fn item(&self, thread: &ThreadId, id: &ItemId) -> Result<Option<Item>> {
+        let (thread, id) = (thread.clone(), id.clone());
+        let row = self.db.run(move |c| items::one(c, &thread, &id)).await?;
+        row.map(items::StoredItem::decode).transpose()
+    }
+
     /// Highest item ordinal used, 0 when empty.
     pub async fn last_ordinal(&self, thread: &ThreadId) -> Result<i64> {
         let thread = thread.clone();
@@ -285,6 +292,35 @@ impl Store {
         self.db
             .run(move |c| history::copy(c, &from, &to, turn_ordinal))
             .await
+    }
+
+    // Subagents and workflows
+    pub async fn crew(&self, thread: &ThreadId) -> Result<Crew> {
+        let thread = thread.clone();
+        crew::decode(self.db.run(move |c| crew::list(c, &thread)).await?)
+    }
+    /// Saves who changed. `files` tells where an agent writes down what a member does.
+    pub async fn crew_save(
+        &self,
+        thread: &ThreadId,
+        crew: &Crew,
+        files: &[(CrewId, String)],
+    ) -> Result<()> {
+        let thread = thread.clone();
+        let entries = crew::NewEntry::all(crew, files)?;
+        self.db.run(move |c| crew::save(c, &thread, &entries)).await
+    }
+    pub async fn crew_file(&self, thread: &ThreadId, id: &CrewId) -> Result<Option<String>> {
+        let (thread, id) = (thread.clone(), id.clone());
+        self.db.run(move |c| crew::file(c, &thread, &id)).await
+    }
+    /// Every row inside the row of a subagent, oldest first, also those of agents it started.
+    pub async fn crew_work(&self, thread: &ThreadId, row: &ItemId) -> Result<Vec<Item>> {
+        let (thread, row) = (thread.clone(), row.clone());
+        let rows = self.db.run(move |c| crew::work(c, &thread, &row)).await?;
+        let mut items = decode_all(rows, items::StoredItem::decode)?;
+        items.sort_by_key(|item| item.ordinal);
+        Ok(items)
     }
 
     // Pending requests

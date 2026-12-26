@@ -156,6 +156,9 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         ),
         Call::SessionRestart(call) => done(app.engine.restart_session(app, &call.thread_id).await),
 
+        Call::CrewWorkGet(call) => done(app.engine.crew_work(app, call).await),
+        Call::CrewStop(call) => done(app.engine.crew_stop(app, &call.thread_id, call.id).await),
+
         Call::GitStatusGet(call) => done(git::status(app, call).await),
         Call::GitDiffGet(call) => done(git::diff(app, device.access, call).await),
         Call::GitTotals(call) => done(git::totals(app, device.access, call).await),

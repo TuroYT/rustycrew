@@ -216,6 +216,7 @@ fn subagent(title: &str, status: ToolStatus) -> ToolCall {
             model: Some("haiku".into()),
             tokens: Some(18_400),
             progress: running.then(|| "Reading src/import/camt.rs".into()),
+            ..SubagentInfo::default()
         }),
         ..ToolCall::new("Task", ToolKind::Subagent, title)
     }
@@ -308,6 +309,7 @@ pub fn empty(thread: Thread) -> ThreadView {
         has_older: false,
         requests: Vec::new(),
         queue: Vec::new(),
+        crew: Crew::default(),
     }
 }
 
@@ -342,6 +344,11 @@ pub fn view(now: Millis, thread: Thread) -> ThreadView {
                 started,
                 vec![user("Draw contour lines every ten metres."), setup()],
             );
+        }
+        super::members::THREAD => {
+            let ask = user("Bring every amount of the yearly report into euros, and check it.");
+            script.turn(started, vec![ask]);
+            super::members::fill(&mut script.view, now);
         }
         "approve" => {
             let ItemBody::Tool(mut wanted) = command("rm -r migrations/2024", 0, "") else {

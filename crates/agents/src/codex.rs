@@ -38,6 +38,7 @@ pub fn capabilities() -> Capabilities {
         // Codex has no mode where it plans and waits for approval.
         plan: false,
         mcp: true,
+        stop_tasks: false,
         // Codex asks about every patch unless it is told never to ask: letting edits
         // through while commands wait has no setting.
         modes: vec![
