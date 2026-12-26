@@ -120,7 +120,7 @@ fn full() -> Theirs {
                         {"name": "ANTHROPIC_KEY", "value": "plain-secret", "sensitive": true},
                         {"name": "OTHER_KEY", "value": "", "sensitive": false, "secret": "op://x"}],
                     "config": {"homePath": "~/.claude-work", "customModels": ["m1", {"slug": "m2"}, "m1"]}},
-                "codex": {"driver": "codex", "enabled": false, "config": {"binaryPath": "/opt/codex é", "homePath": "", "shadowHomePath": "~/.codex-two"}},
+                "codex": {"driver": "codex", "enabled": true, "config": {"binaryPath": "/opt/codex é", "homePath": "", "shadowHomePath": "~/.codex-two"}},
                 "tool": {"driver": "acpRegistry", "config": {"source": "local", "commandPath": "/opt/tool", "commandArgs": ["--acp", "a b"]}},
                 "loaded": {"driver": "acpRegistry", "config": {"agentId": "devin"}},
                 "cursor": {"driver": "cursor"},
@@ -178,9 +178,7 @@ fn a_whole_setup_is_previewed() {
     );
     let codex = line("agent:codex");
     assert_eq!(told(codex, "Program").as_deref(), Some("/opt/codex é"));
-    // It writes the texts, so it stays on.
-    assert_eq!(told(codex, "Turned on"), None);
-    assert!(codex.notes.is_empty() || codex.notes[0].contains("stays on"));
+    assert!(codex.notes.is_empty());
     assert_eq!(
         told(line("agent:tool"), "Arguments").as_deref(),
         Some("--acp \"a b\"")

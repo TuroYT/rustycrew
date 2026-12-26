@@ -224,9 +224,11 @@ fn text(value: ValueRef<'_>) -> Option<String> {
 mod tests {
     use super::*;
 
+    const NAME: &str = "été #1 100%?.sqlite";
+
     /// A database in WAL mode with one row in the file and one in the log.
     fn database(folder: &Path) -> (PathBuf, Connection) {
-        let path = folder.join("été #1 100%?.sqlite");
+        let path = folder.join(NAME);
         let conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "journal_mode", "WAL").unwrap();
         conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
@@ -256,12 +258,52 @@ mod tests {
 
     const COLUMNS: &[&str] = &["id", "size", "data", "later"];
 
+    const IN_USE: &str = "RUSTYCREW_TEST_DATABASE_IN_USE";
+
+    /// The other program of the test below. In the same process SQLite would share what it
+    /// knows of the file between both connections.
+    #[test]
+    #[ignore = "started by a_database_in_use_is_read_with_its_log_and_left_as_it_is"]
+    fn another_program() {
+        let Some(folder) = std::env::var_os(IN_USE) else {
+            return;
+        };
+        let (_, writer) = database(Path::new(&folder));
+        println!("READY");
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        writer
+            .execute("INSERT INTO things VALUES ('three', 3, NULL)", [])
+            .unwrap();
+        println!("WRITTEN");
+        io::stdin().read_line(&mut line).unwrap();
+    }
+
     // Windows does not let another handle read the locked parts of `-shm`.
     #[cfg(unix)]
     #[test]
     fn a_database_in_use_is_read_with_its_log_and_left_as_it_is() {
+        use std::{
+            io::{BufRead, Write},
+            process::{Command, Stdio},
+        };
         let folder = tempfile::tempdir().unwrap();
-        let (path, writer) = database(folder.path());
+        let mut other = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "foreign::tests::another_program"])
+            .args(["--ignored", "--nocapture"])
+            .env(IN_USE, folder.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut says = io::BufReader::new(other.stdout.take().unwrap()).lines();
+        let mut wait_for = |word: &str| {
+            let said = says.by_ref().any(|line| line.unwrap().contains(word));
+            assert!(said, "the other program never said {word}");
+        };
+        let mut tell = other.stdin.take().unwrap();
+        wait_for("READY");
+        let path = folder.path().join(NAME);
         let before = listing(folder.path());
         assert_eq!(before.len(), 3, "the database, its log and its index");
         let read = rows(&path, "things", COLUMNS).unwrap();
@@ -269,12 +311,13 @@ mod tests {
         assert_eq!(read[0].get("size").map(String::as_str), Some("1"));
         assert!(!read[0].contains_key("data") && !read[0].contains_key("later"));
         assert!(!read[1].contains_key("size"));
-        assert_eq!(listing(folder.path()), before);
+        assert!(listing(folder.path()) == before, "the files changed");
         // The program goes on.
-        writer
-            .execute("INSERT INTO things VALUES ('three', 3, NULL)", [])
-            .unwrap();
+        writeln!(tell).unwrap();
+        wait_for("WRITTEN");
         assert_eq!(rows(&path, "things", COLUMNS).unwrap().len(), 3);
+        drop(tell);
+        assert!(other.wait().unwrap().success());
     }
 
     #[test]
