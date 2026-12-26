@@ -61,7 +61,7 @@ async fn threads_are_renamed_pinned_settled_and_archived() {
         world.app.store.thread(&id).await.unwrap().unwrap()
     );
 
-    world.send(&id, "long").await;
+    world.send(&id, "endless").await;
     let archive = ThreadPatch {
         archived: Some(true),
         ..ThreadPatch::default()
@@ -136,7 +136,7 @@ async fn waiting_ends_at_rest_at_a_question_or_in_time() {
     let thread = wait(&asking, PATIENCE).await.unwrap();
     assert_eq!(thread.status, ThreadStatus::NeedsAnswer);
 
-    let long = world.start("long").await;
+    let long = world.start("endless").await;
     let thread = wait(&long, Duration::from_millis(50)).await.unwrap();
     assert!(thread.status.is_busy());
     assert!(wait(&long, Duration::ZERO).await.unwrap().status.is_busy());

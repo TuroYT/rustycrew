@@ -268,7 +268,7 @@ async fn nobody_joins_a_worktree_that_is_going() {
 #[tokio::test]
 async fn a_working_thread_can_be_deleted() {
     let world = World::new().await;
-    let id = world.in_worktree("long").await;
+    let id = world.in_worktree("endless").await;
     let view = world.until(&id, |view| !said(view).is_empty()).await;
     world.send(&id, "later").await;
     let (first, second) = tokio::join!(world.delete(&id, true), world.delete(&id, true));
@@ -330,10 +330,10 @@ async fn a_folder_taken_for_a_change_keeps_turns_waiting() {
     world.settled(&id).await;
     assert!(world.file("notes.md").is_some());
 
-    let id = world.start("long").await;
+    let id = world.start("endless").await;
     world.until(&id, |view| !said(view).is_empty()).await;
     assert!(engine.folder_alone(path, short).await.is_none());
-    world.settled(&id).await;
+    world.enough(&id).await;
     // The turn after a refusal is not held up, and the folder is free again.
     assert!(engine.folder_alone(path, short).await.is_some());
 }

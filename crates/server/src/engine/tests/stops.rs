@@ -20,7 +20,7 @@ fn is_running(view: &ThreadView) -> bool {
 #[tokio::test]
 async fn stop_ends_a_turn_that_streams() {
     let world = World::new().await;
-    let id = world.start("long").await;
+    let id = world.start("endless").await;
     world.until(&id, is_streaming).await;
     world.interrupt(&id).await;
     world.interrupt(&id).await;
@@ -28,10 +28,10 @@ async fn stop_ends_a_turn_that_streams() {
     assert_eq!(statuses(&view), [TurnStatus::Interrupted]);
     assert_eq!(view.turns[0].error, None);
     assert!(!view.thread.is_unread(), "the user was there");
-    assert!(said(&view)[0].starts_with("Line 1 of"), "the text stays");
+    assert!(said(&view)[0].starts_with("Line 1 "), "the text stays");
     world.interrupt(&id).await;
     let view = world.turn(&id, "history").await;
-    assert!(said(&view).last().unwrap().contains("1. long"));
+    assert!(said(&view).last().unwrap().contains("1. endless"));
 }
 
 #[tokio::test]
@@ -212,14 +212,14 @@ async fn an_idle_agent_ends_and_comes_back() {
 #[tokio::test]
 async fn restarting_the_session_ends_the_turn() {
     let world = World::new().await;
-    let id = world.start("long").await;
+    let id = world.start("endless").await;
     world.until(&id, is_streaming).await;
     let engine = &world.app.engine;
     engine.restart_session(&world.app, &id).await.unwrap();
     let view = world.settled(&id).await;
     assert_eq!(statuses(&view), [TurnStatus::Interrupted]);
     let view = world.turn(&id, "history").await;
-    assert!(said(&view).last().unwrap().contains("1. long"));
+    assert!(said(&view).last().unwrap().contains("1. endless"));
 }
 
 #[tokio::test]

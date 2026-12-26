@@ -748,7 +748,7 @@ async fn a_wait_that_runs_out_leaves_the_answer_for_the_message() {
         &world,
         &me,
         "delegate_task",
-        json!({ "task": "long", "wait": true, "timeout_seconds": "1" }),
+        json!({ "task": "endless", "wait": true, "timeout_seconds": "1" }),
     )
     .await;
     let child = ThreadId::new(started["thread_id"].as_str().unwrap());
@@ -885,7 +885,7 @@ async fn messages_reach_threads_only_inside_the_senders_rights() {
     .await;
     assert!(text.contains("person"), "{text}");
     // Stopping works on a thread that works, and says nothing wrong about one that does not.
-    let busy = world.thread(PermissionMode::Auto, Some("long")).await.id;
+    let busy = world.thread(PermissionMode::Auto, Some("endless")).await.id;
     world
         .eventually("it runs", || async {
             world.stored(&busy).await.status.is_busy()

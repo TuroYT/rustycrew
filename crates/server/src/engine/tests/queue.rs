@@ -6,9 +6,9 @@ fn queued(view: &ThreadView) -> Vec<&str> {
     view.queue.iter().map(|message| &*message.text).collect()
 }
 
-/// A thread whose agent streams for a second at least.
+/// A thread whose agent streams until it is stopped or [`World::enough`].
 async fn busy(world: &World) -> ThreadId {
-    let id = world.start("long").await;
+    let id = world.start("endless").await;
     world.until(&id, |view| !said(view).is_empty()).await;
     id
 }
@@ -79,9 +79,10 @@ async fn a_message_can_steer_the_running_turn() {
     let id = busy(&world).await;
     let sent = world.deliver(&id, "shorter", Delivery::Steer).await;
     sent.unwrap();
-    let view = world.settled(&id).await;
-    assert_eq!(wrote(&view), [("long", false), ("shorter", true)]);
-    assert!(said(&view).contains(&"Noted: shorter"));
+    let noted = |view: &ThreadView| said(view).contains(&"Noted: shorter");
+    world.until(&id, noted).await;
+    let view = world.enough(&id).await;
+    assert_eq!(wrote(&view), [("endless", false), ("shorter", true)]);
     assert_eq!(delivered(&view)[1], ("shorter", MessageState::Read));
     assert_eq!(view.turns.len(), 1);
     assert_eq!(view.queue, []);
@@ -230,11 +231,13 @@ async fn queued_messages_can_be_edited_removed_and_sent_now() {
     let view = world.view(&id).await;
     assert_eq!(queued(&view), ["first"]);
     assert_eq!(wrote(&view).last(), Some(&("three", true)), "it steers");
-    let view = world.settled(&id).await;
+    let noted = |view: &ThreadView| said(view).contains(&"Noted: three");
+    world.until(&id, noted).await;
+    let view = world.enough(&id).await;
     assert_eq!(wrote(&view).last(), Some(&("first", false)));
 
     // With an idle agent, it starts a turn even if the queue is held.
-    world.send(&id, "long").await;
+    world.send(&id, "endless").await;
     world.send(&id, "held").await;
     world.interrupt(&id).await;
     let held = world.settled(&id).await.queue[0].id.clone();
@@ -275,6 +278,6 @@ async fn a_message_sent_while_the_agent_stops_starts_after_it() {
             view.turns.len() == 2 && !view.thread.status.is_busy()
         })
         .await;
-    assert_eq!(wrote(&view), [("long", false), ("urgent", false)]);
+    assert_eq!(wrote(&view), [("endless", false), ("urgent", false)]);
     assert_eq!(queued(&view), ["held"]);
 }
