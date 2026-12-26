@@ -23,7 +23,8 @@ function New-Program([string]$File, [string]$Number) {
     $code = "class P { static void Main(string[] a) { if (a.Length > 0 && a[0] == `"serve`") System.Threading.Thread.Sleep(600000); System.Console.WriteLine(`"rustycrew $Number`"); } }"
     # Only Windows PowerShell makes programs.
     $make = "Add-Type -TypeDefinition '$code' -OutputAssembly '$File' -OutputType ConsoleApplication"
-    powershell -NoProfile -Command $make
+    # Encoded, because Windows PowerShell loses the quotes of what it passes on.
+    powershell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($make)))
     if (-not (Test-Path $File)) { throw 'no test program' }
 }
 
@@ -137,8 +138,7 @@ try {
     $env:RUSTYCREW_INSTALL_DIR = Join-Path $root 'my place'
     Test-Install 'a folder of ones own' 0 'my place'
     Assert 'it is there' (Test-Path (Join-Path $root 'my place\rustycrew.exe'))
-    $env:PROCESSOR_ARCHITECTURE = 'x86'
-    $env:PROCESSOR_ARCHITEW6432 = $null
+    Copy-Item $script (Join-Path $site 'install.ps1')
     $said = & $shell -NoProfile -Command "`$env:PROCESSOR_ARCHITECTURE = 'x86'; irm $base/install.ps1 | iex" | Out-String
     Assert 'a processor without a release' ($said.Contains("unsupported processor 'x86'"))
 }

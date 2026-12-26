@@ -84,7 +84,8 @@ target() {
             suffix="unknown-linux-gnu"
             ;;
         Darwin) suffix="apple-darwin" ;;
-        *) die "unsupported system '$os'. Releases exist for Linux and macOS, see $RELEASES_PAGE." ;;
+        MINGW* | MSYS* | CYGWIN*) die "this script is for Linux and macOS. On Windows, run this in PowerShell: irm https://raw.githubusercontent.com/$REPO/main/scripts/install.ps1 | iex" ;;
+        *) die "unsupported system '$os'. Releases exist for Linux, macOS and Windows, see $RELEASES_PAGE." ;;
     esac
     case "$arch" in
         x86_64 | amd64) cpu="x86_64" ;;

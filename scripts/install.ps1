@@ -13,6 +13,7 @@
 #   RUSTYCREW_API_URL       where the latest release is looked up
 #   RUSTYCREW_DOWNLOAD_URL  where the release files are downloaded from
 # The last two exist for the tests, which use a local server.
+[CmdletBinding()]
 param([string]$Version = '', [switch]$Force)
 
 # In a function of its own: `iex` runs this text in the window of the user, whose settings
