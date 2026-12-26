@@ -3,6 +3,7 @@
 use crate::{Tuning, efforts, probe::text};
 use rustycrew_proto::*;
 use serde_json::Value;
+use std::collections::HashSet;
 
 const FAST: &str = "fast";
 const THINKING: &str = "thinking";
@@ -20,7 +21,8 @@ pub struct Native {
 }
 
 /// What to ask the agent for. `models` and `default` are what it reported. A model it does not
-/// list goes as it is, and a choice that the model does not have is left out.
+/// list goes as it is, and a choice that the model does not have is left out. Without a chosen
+/// model none is named: the user may have set another one in the program itself.
 pub fn native(
     driver: Driver,
     models: &[ModelInfo],
@@ -44,14 +46,15 @@ pub fn native(
     };
     let is_on = |id: &str| option(id).map(|value| value == ModelOption::ON);
     Native {
-        model: known
-            .map(|model| model.id.as_str())
-            .or(wanted)
-            .map(str::to_owned),
+        model: config
+            .model
+            .as_ref()
+            .map(|own| known.map_or(own, |model| &model.id).clone()),
         effort: config.effort.clone().filter(has),
         tuning: Tuning {
             fast: is_on(FAST),
-            thinking: is_on(THINKING),
+            // On is what the program does by itself, unless the user's own settings say no.
+            thinking: is_on(THINKING).filter(|on| !on),
             service_tier: option(SERVICE_TIER).map(str::to_owned),
         },
     }
@@ -112,10 +115,21 @@ pub(crate) fn claude_models(list: &Value) -> Vec<ModelInfo> {
             }
         }
     }
+    one_meaning_each(&mut models);
     models
 }
 
-/// The model that Claude Code runs when none is chosen, if it is one of the list.
+/// `opusplan` runs Sonnet, but the id of Sonnet means Sonnet: a name belongs to the model that
+/// has it as its id, else to the first one.
+fn one_meaning_each(models: &mut [ModelInfo]) {
+    let mut taken: HashSet<String> = models.iter().map(|model| model.id.clone()).collect();
+    for model in models {
+        model.aliases.retain(|alias| taken.insert(alias.clone()));
+    }
+}
+
+/// The model of the row that stands for no choice, if it is one of the list. The settings of
+/// the user can say otherwise: only for versions that do not answer `get_settings`.
 pub(crate) fn claude_default(list: &Value) -> Option<String> {
     let rows = claude_rows(list);
     let default = rows.iter().find(|row| row.value == DEFAULT)?;
@@ -467,10 +481,19 @@ mod tests {
             ])
         );
         assert_eq!(claude_default(&list).as_deref(), Some("large"));
+        // The id of a row is no other name of another row.
+        let sonnet_plan = json!([
+            row("sonnet", "claude-sonnet-5-6", "Sonnet 5.6"),
+            row("opusplan", "claude-sonnet-5-6", "Opus Plan"),
+        ]);
+        let models = claude_models(&sonnet_plan);
+        assert_eq!(models[0].aliases, ["sonnet"]);
+        assert!(models[1].aliases.is_empty());
+        assert_eq!(sent(&sonnet_plan, "opusplan"), "opusplan");
         assert_eq!(sent(&list, "sonnet"), "house-sonnet");
         assert_eq!(sent(&list, "claude-opus-5-5"), "proxy-opus");
         let none = ask(&list, &config(None, Some("odd"), &[]));
-        assert_eq!((none.model.as_deref(), none.effort), (Some("large"), None));
+        assert_eq!((none.model, none.effort), (None, None));
     }
 
     #[test]
@@ -492,7 +515,7 @@ mod tests {
         let old = [("fast", "on"), ("context", "1m"), ("ultracode", "on")];
         for effort in ["ultrathink", "", "gone"] {
             let asked = ask(&rows, &config(None, Some(effort), &old));
-            assert_eq!(asked.model.as_deref(), Some("claude-opus-5-6"));
+            assert_eq!(asked.model, None, "none was chosen");
             assert_eq!(asked.effort, None, "{effort}");
             assert_eq!(asked.tuning, Tuning::default());
         }
@@ -507,6 +530,8 @@ mod tests {
             (haiku.tuning.fast, haiku.tuning.thinking),
             (None, Some(false))
         );
+        let on = config(Some("claude-haiku-4-5"), None, &[("thinking", "on")]);
+        assert_eq!(ask(&rows, &on).tuning.thinking, None, "as without a choice");
         let fable = config(Some("fable"), Some("max"), &[("fast", "maybe")]);
         let fable = ask(&rows, &fable);
         assert_eq!(fable.model.as_deref(), Some("claude-fable-5-2"));
@@ -561,7 +586,9 @@ mod tests {
             row("opus", "claude-opus-5-6", "Opus 5.6")
         ]);
         assert_eq!(claude_default(&list), None);
-        assert_eq!(ask(&list, &config(None, None, &[])).model, None);
+        // Nobody knows its levels, so any of those the others have may be asked for.
+        let high = ask(&list, &config(None, Some("high"), &[]));
+        assert_eq!((high.model, high.effort.as_deref()), (None, Some("high")));
     }
 
     #[test]
@@ -583,7 +610,7 @@ mod tests {
             native(Driver::Codex, &models, Some("a"), &config)
         };
         let own = ask(None, "low");
-        assert_eq!(own.model.as_deref(), Some("a"));
+        assert_eq!(own.model, None, "Codex may be set to another one");
         assert_eq!(own.effort.as_deref(), Some("low"));
         assert_eq!(own.tuning.service_tier.as_deref(), Some("fast"));
         assert_eq!(ask(Some("a"), "ultra").effort, None);

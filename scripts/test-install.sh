@@ -222,6 +222,9 @@ expect "unknown processor" 1 "unsupported processor 'armv7l'"
 fake_uname FreeBSD amd64
 run
 expect "unknown system" 1 "unsupported system 'FreeBSD'"
+fake_uname MINGW64_NT-10.0-26100 x86_64
+run
+expect "Git Bash on Windows" 1 "scripts/install.ps1 | iex"
 fake_uname Linux aarch64
 run
 expect "Linux arm64" 0 "for aarch64-unknown-linux-gnu"

@@ -143,6 +143,8 @@ async fn a_session_becomes_a_settled_thread_that_goes_on() {
     assert_eq!(thread.project_id, sessions.world.project.id);
     assert_eq!(thread.title, "Fix the door");
     assert!(thread.settled_at.is_some() && !thread.is_unread());
+    // Not one that the agent lists, and still the one this conversation ran with.
+    assert_eq!(thread.config.model.as_deref(), Some("test-model"));
     let view = sessions.view(&thread.id).await;
     assert_eq!(view.turns.len(), 2);
     assert_eq!(
@@ -164,6 +166,30 @@ async fn a_session_becomes_a_settled_thread_that_goes_on() {
     assert_eq!(view.thread.settled_at, None);
     let native = app.store.session(&thread.id).await.unwrap().unwrap();
     assert_eq!(native.native_id, FIRST, "the same conversation went on");
+}
+
+#[tokio::test]
+async fn an_imported_thread_has_the_model_of_its_session() {
+    let sessions = Sessions::new().await;
+    let app = &sessions.world.app;
+    let own = |model: Option<&str>, effort: &str| RunConfig {
+        model: model.map(str::to_owned),
+        effort: Some(effort.into()),
+        ..crate::api::harness::config(PermissionMode::Supervised)
+    };
+    let of = |model: Option<&str>, default: RunConfig| {
+        let config = config(app, &"fake".into(), model, default);
+        (config.model, config.effort)
+    };
+    let known = || Some("claude-fake-small".to_owned());
+    let high = || Some("high".to_owned());
+    assert_eq!(of(Some("small"), own(None, "high")), (known(), None));
+    let same = own(Some("claude-fake-small"), "high");
+    assert_eq!(of(Some("small"), same.clone()), (known(), high()));
+    let gone = Some("claude-opus-4-6".to_owned());
+    assert_eq!(of(gone.as_deref(), same.clone()), (gone, None));
+    // The history does not say: as a new thread.
+    assert_eq!(of(None, same), (known(), high()));
 }
 
 #[tokio::test]

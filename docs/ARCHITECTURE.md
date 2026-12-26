@@ -162,16 +162,22 @@ RustyCrew keeps no list of models and downloads none. It offers what the agent r
 started without a prompt (`agents/probe`), and any id the user types.
 
 - Claude Code answers `initialize` with its rows. A name such as `opus` and the model it stands for
-  are one row, under the id of the model. On a cloud or a gateway the row keeps the value that the
-  program gave, since the other id may be refused there. Names, levels, fast mode and thinking
-  come from the fields of the row; an option it does not mention is not shown. Rows marked
-  `overflow` are `legacy`.
+  are one row, under the id of the model, and no other row answers to that id. On a cloud or a
+  gateway the row keeps the value that the program gave, since the other id may be refused there.
+  Names, levels, fast mode and thinking come from the fields of the row; an option it does not
+  mention is not shown. Rows marked `overflow` are `legacy`.
 - Codex answers `model/list`, with its default, the default level and the service tiers of each
   model. One with an `upgrade` is `legacy`.
 - `agents/models` turns a `RunConfig` into the words of the program (`Native`). A level or an option
   that the model does not have is left out. A model that is not listed goes as it is, with its
   level when another model of the agent has that level.
-- A new thread starts with the default model that the program names. If it names none, nothing is sent.
+- When no model is chosen, none is sent: the program runs the one that the user set in it. The
+  probe asks which one that is, to show it (`get_settings` of Claude Code, `config/read` of Codex;
+  the default of the list when there is no answer). `set_model` without a model means the default
+  of the account, so a Claude Code that had a chosen model starts again when the choice is
+  taken back.
+- The models of Claude Code and Codex are those of the last probe, which runs again when the list
+  is opened. An ACP agent tells more in a session, so its last session comes first.
 
 ## Network
 

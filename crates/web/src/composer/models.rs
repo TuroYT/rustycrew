@@ -18,7 +18,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{
-    AgentId, AgentInfo, AgentStatus, EffortInfo, FavoriteModel, ModelOption, RunConfig,
+    AgentId, AgentInfo, AgentStatus, Driver, EffortInfo, FavoriteModel, ModelOption, RunConfig,
 };
 use std::collections::HashSet;
 
@@ -57,8 +57,19 @@ struct Row {
     off: Option<String>,
 }
 
+/// Why no model of this agent can be chosen.
+fn off(agent: &AgentInfo) -> Option<String> {
+    (agent.status != AgentStatus::Ready).then(|| status_note(&agent.status).to_owned())
+}
+
+/// The id of the model a star is on. It may have been put there under another name.
+fn starred<'a>(agent: &'a AgentInfo, star: &'a FavoriteModel) -> &'a str {
+    let known = agent.model(&star.model);
+    known.map_or(&star.model, |model| &model.id)
+}
+
 fn rows_of(agent: &AgentInfo, favorites: &[FavoriteModel]) -> Vec<Row> {
-    let off = (agent.status != AgentStatus::Ready).then(|| status_note(&agent.status).to_owned());
+    let off = off(agent);
     let mut models: Vec<_> = agent.models.iter().collect();
     // Stable, so the order of the agent stays inside a group.
     models.sort_by_key(|model| model_group(&model.id));
@@ -79,7 +90,7 @@ fn rows_of(agent: &AgentInfo, favorites: &[FavoriteModel]) -> Vec<Row> {
         group: model_group(&model.id).to_owned(),
         favorite: favorites
             .iter()
-            .any(|star| star.agent == agent.id && model.is(&star.model)),
+            .any(|star| star.agent == agent.id && starred(agent, star) == model.id),
         legacy: model.legacy,
         aliases: model.aliases.join(" "),
         off: off.clone(),
@@ -107,10 +118,20 @@ fn rows(agents: &[AgentInfo], tab: &Tab, query: &str, favorites: &[FavoriteModel
             let all: Vec<Row> = all().collect();
             let find = |star: &FavoriteModel| {
                 let agent = agents.iter().find(|agent| agent.id == star.agent)?;
-                let model = agent.model(&star.model)?;
-                let same =
-                    |row: &&Row| row.agent == star.agent && row.model.as_ref() == Some(&model.id);
-                all.iter().find(same).cloned()
+                let id = starred(agent, star);
+                let same = |row: &&Row| row.agent == star.agent && row.model.as_deref() == Some(id);
+                // One that is not listed may still run, and has to be here to lose its star.
+                let unlisted = || Row {
+                    agent: agent.id.clone(),
+                    model: Some(id.to_owned()),
+                    name: id.to_owned(),
+                    group: String::new(),
+                    favorite: true,
+                    legacy: false,
+                    aliases: String::new(),
+                    off: off(agent),
+                };
+                Some(all.iter().find(same).cloned().unwrap_or_else(unlisted))
             };
             favorites
                 .iter()
@@ -165,12 +186,14 @@ fn lines(rows: Vec<Row>, closed: &HashSet<String>, more: Option<bool>) -> Vec<Li
     out
 }
 
-/// What was typed, when it can be a model of `agent` that its list does not have.
+/// What was typed, when it can be a model of `agent` that its list does not have. An ACP agent
+/// without a list has no choice of model.
 fn typed(agent: &AgentInfo, query: &str) -> Option<Line> {
     let model = query.trim();
+    let takes_any = matches!(agent.driver, Driver::Claude | Driver::Codex);
     let is_id = model.chars().count() >= 3
         && !model.contains(char::is_whitespace)
-        && !agent.models.is_empty();
+        && (takes_any || !agent.models.is_empty());
     (is_id && agent.model(model).is_none()).then(|| Line::Typed {
         agent: agent.id.clone(),
         model: model.to_owned(),
@@ -203,6 +226,18 @@ fn is_chosen(row: &Row, config: &RunConfig, agent: Option<&AgentInfo>) -> bool {
     row.agent == config.agent && row.model.as_deref() == known.map(|model| &*model.id).or(chosen)
 }
 
+/// Takes every star off a model, or puts one on it.
+fn flip_star(stars: &mut Vec<FavoriteModel>, agent: Option<&AgentInfo>, own: FavoriteModel) {
+    let count = stars.len();
+    stars.retain(|star| {
+        let id = agent.map_or(&*star.model, |agent| starred(agent, star));
+        star.agent != own.agent || id != own.model
+    });
+    if stars.len() == count {
+        stars.push(own);
+    }
+}
+
 fn toggle_favorite(app: App, row: &Row) {
     let Some(model) = row.model.clone() else {
         return;
@@ -211,14 +246,9 @@ fn toggle_favorite(app: App, row: &Row) {
         agent: row.agent.clone(),
         model,
     };
+    let agent = app.shell.agent_untracked(&row.agent);
     let saved = change_settings(app, |settings| {
-        let stars = &mut settings.favorite_models;
-        match stars.iter().position(|known| *known == star) {
-            Some(at) => {
-                stars.remove(at);
-            }
-            None => stars.push(star),
-        }
+        flip_star(&mut settings.favorite_models, agent.as_ref(), star);
     });
     spawn_local(async move {
         match saved.await {
@@ -407,7 +437,10 @@ pub fn ModelButton(
             match (known, chosen, agent) {
                 (Some(model), ..) => model.name.clone(),
                 (None, Some(id), _) => id,
-                (None, None, Some(agent)) => agent.name.clone(),
+                (None, None, Some(agent)) => {
+                    let own = agent.default_model.as_ref();
+                    own.unwrap_or(&agent.name).clone()
+                }
                 (None, None, None) => "Choose a model".to_owned(),
             }
         })
@@ -1149,13 +1182,37 @@ mod tests {
     }
 
     #[test]
-    fn favorites_keep_their_order_and_lose_what_is_gone() {
+    fn favorites_keep_their_order_and_what_is_no_longer_listed() {
         let agents = [agent("a", &["x", "y"], Some("x")), agent("b", &["z"], None)];
-        let stars = [star("b", "z"), star("a", "gone"), star("a", "x")];
+        let mut stars = vec![star("b", "z"), star("a", "gone"), star("a", "x")];
+        stars.push(star("no agent", "x"));
         let found = rows(&agents, &Tab::Favorites, "", &stars);
-        assert_eq!(names(&found), ["Z", "X"]);
-        assert!(found.iter().all(|row| row.favorite));
+        assert_eq!(names(&found), ["Z", "gone", "X"]);
+        assert!(found.iter().all(|row| row.favorite && row.off.is_none()));
+        assert_eq!(found[1].model.as_deref(), Some("gone"));
+        flip_star(&mut stars, agents.first(), star("a", "gone"));
+        assert_eq!(
+            names(&rows(&agents, &Tab::Favorites, "", &stars)),
+            ["Z", "X"]
+        );
         assert!(rows(&agents, &Tab::Favorites, "", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_star_under_another_name_is_on_one_model_and_comes_off() {
+        let mut one = agent("a", &["small", "big"], Some("big"));
+        one.models[1].aliases.extend(["b".into(), "small".into()]);
+        let shown = |stars: &[FavoriteModel]| -> Vec<bool> {
+            let rows = rows_of(&one, stars);
+            rows.into_iter().map(|row| row.favorite).collect()
+        };
+        assert_eq!(shown(&[star("a", "b")]), [false, true]);
+        assert_eq!(shown(&[star("a", "small")]), [true, false]);
+        let mut stars = vec![star("a", "b"), star("a", "big"), star("z", "big")];
+        flip_star(&mut stars, Some(&one), star("a", "big"));
+        assert_eq!(stars, [star("z", "big")]);
+        flip_star(&mut stars, Some(&one), star("a", "big"));
+        assert_eq!(stars, [star("z", "big"), star("a", "big")]);
     }
 
     #[test]
@@ -1242,7 +1299,15 @@ mod tests {
         for query in ["", "op", "claude new", "claude-new", "new"] {
             assert!(!is_offered(&one, query), "{query}");
         }
-        assert!(!is_offered(&agent("b", &[], None), "claude-newer"));
+        // Claude Code and Codex take any id, also when they listed none.
+        let mut empty = agent("b", &[], None);
+        assert!(is_offered(&empty, "my-model"));
+        empty.driver = Driver::Codex;
+        assert!(is_offered(&empty, "my-model"));
+        empty.driver = Driver::Acp;
+        assert!(!is_offered(&empty, "my-model"));
+        empty.models.push(ModelInfo::new("other"));
+        assert!(is_offered(&empty, "my-model"));
     }
 
     #[test]

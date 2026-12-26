@@ -8,10 +8,54 @@ use super::{
 };
 use crate::*;
 use rustycrew_proto::{Access, AllowScope, RequestAnswer};
-use std::time::Duration;
-use tokio::time::{Instant, sleep};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, copy},
+    net::{TcpListener, TcpStream},
+    time::{Instant, sleep},
+};
 
 const SHORT: Duration = Duration::from_millis(700);
+
+/// A way to the machine that holds one of its replies on each connection: the one with the number
+/// in the counter.
+async fn slow_way(desk: &Desk, hold: Duration) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let desk = desk.address.strip_prefix("http://").unwrap().to_owned();
+    let held = Arc::new(AtomicUsize::new(0));
+    let number = held.clone();
+    tokio::spawn(async move {
+        while let Ok((phone, _)) = listener.accept().await {
+            let (desk, number) = (desk.clone(), number.clone());
+            tokio::spawn(async move {
+                let desk = TcpStream::connect(desk).await.unwrap();
+                let (mut from_desk, mut to_desk) = desk.into_split();
+                let (mut from_phone, mut to_phone) = phone.into_split();
+                tokio::spawn(async move { copy(&mut from_phone, &mut to_desk).await });
+                let mut bytes = vec![0; 64 * 1024];
+                for count in 1.. {
+                    let Ok(length @ 1..) = from_desk.read(&mut bytes).await else {
+                        return;
+                    };
+                    if count == number.load(Ordering::Relaxed) {
+                        sleep(hold).await;
+                    }
+                    if to_phone.write_all(&bytes[..length]).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (address, held)
+}
 
 async fn answer(phone: &Phone, machine: &Machine, allow: bool) -> Answered {
     let core = &phone.core;
@@ -110,4 +154,23 @@ async fn a_real_machine_refuses_what_is_closed_and_who_may_only_watch() {
             (other, _) => panic!("{access:?}: {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn an_answer_that_was_held_up_is_told_as_not_sent() {
+    let (patience, hold) = (Duration::from_secs(3), Duration::from_millis(1800));
+    // One of the first replies says that the phone is let in. From there on the time of the
+    // machine runs, and the phone does not know it yet.
+    let tries = (1..=6).map(|number| async move {
+        let desk = Desk::start().await;
+        let (address, held) = slow_way(&desk, hold).await;
+        let phone = Phone::new();
+        let code = desk.code(Access::Full).await.code;
+        let machine = phone.pair(&address, &code).await.unwrap();
+        held.store(number, Ordering::Relaxed);
+        phone.core.answer_within(patience, &machine.id).await
+    });
+    let answered = futures_util::future::join_all(tries).await;
+    let is_late = |answered: &Answered| matches!(answered, Answered::NotSent { problem } if problem.contains("too long"));
+    assert!(answered.iter().any(is_late), "{answered:?}");
 }

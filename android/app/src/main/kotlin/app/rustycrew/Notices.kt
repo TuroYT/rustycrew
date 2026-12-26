@@ -1,11 +1,13 @@
 package app.rustycrew
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import app.rustycrew.core.Answered
 import app.rustycrew.core.NoticeId
 import app.rustycrew.core.NoticeKind
@@ -22,6 +24,9 @@ private const val NOTICE = 1
 
 /** Of the one that Android wants for the service. */
 const val WATCHING_NOTICE = 2
+
+/** In a notice that shows a command: what it says once the phone is locked. */
+private const val BRIEF = "app.rustycrew.BRIEF"
 
 /** How long "No longer waiting" stays. */
 private const val BRIEFLY_MS = 10_000L
@@ -56,20 +61,41 @@ class Notices(private val context: Context) {
         }
         // Titles may tell what somebody works on: a locked screen says less.
         val public = builder(channel).setContentTitle(context.getString(hidden)).build()
+        // Android's own choice is to show everything there.
+        val text = if (isGuarded()) notice.brief else notice.text
         val shown = builder(channel)
             .setContentTitle(notice.title)
-            .setContentText(notice.text)
+            .setContentText(text)
             .setSubText(notice.machineName)
-            .setStyle(Notification.BigTextStyle().bigText(notice.text))
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open(notice.machine, notice.thread))
             .setAutoCancel(true)
             // Said again after a restart of the app while it is still shown.
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
+        if (text != notice.brief) shown.addExtras(Bundle().apply { putString(BRIEF, notice.brief) })
         Asked.of(notice)?.let { addAnswers(shown, it) }
         if (isQuiet) shown.setGroup(QUIET).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         manager.notify(tag(notice.machine, notice.thread, notice.request), NOTICE, shown.build())
+    }
+
+    /** Whether somebody else may be looking: a command can hold a password. */
+    private fun isGuarded(): Boolean =
+        (context.applicationContext as RustyCrewApp).lock.isOn ||
+            context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    /** Takes the commands out of the notices. Approving still shows them, after the unlock. */
+    fun hideCommands() {
+        for (shown in manager.activeNotifications) {
+            val brief = shown.notification.extras.getString(BRIEF) ?: continue
+            val hidden = Notification.Builder.recoverBuilder(context, shown.notification)
+                .setContentText(brief)
+                .setStyle(Notification.BigTextStyle().bigText(brief))
+                .setOnlyAlertOnce(true)
+            hidden.extras.remove(BRIEF)
+            manager.notify(shown.tag, shown.id, hidden.build())
+        }
     }
 
     /** Both ask for the unlock first. Approving shows the whole command, which a notification may cut. */

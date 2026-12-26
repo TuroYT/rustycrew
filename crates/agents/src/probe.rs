@@ -21,13 +21,15 @@ const LIMIT: Duration = Duration::from_secs(20);
 const MAX_PAGES: usize = 20;
 /// How Codex calls the ordinary speed.
 const STANDARD_TIER: &str = "default";
-const CLAUDE_REQUEST: &str = "probe";
+/// How long to wait for what the user's own configuration chooses, which nothing depends on.
+const CHOICE_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub struct Probe {
     pub status: AgentStatus,
     pub version: Option<String>,
     pub models: Vec<ModelInfo>,
+    /// What runs when no model is chosen, also one that `models` does not have.
     pub default_model: Option<String>,
     pub commands: Vec<SlashCommand>,
 }
@@ -59,8 +61,8 @@ pub async fn probe(launch: &Launch) -> Probe {
         }
     };
     let search = detect(launch, folder.path(), &mut found);
-    if timeout(LIMIT, search).await.is_err() {
-        // What it did say before that stays.
+    // What it did say before that stays.
+    if timeout(LIMIT, search).await.is_err() && found.status == AgentStatus::Checking {
         found.status = AgentStatus::Error {
             message: format!(
                 "{} did not answer within {} seconds.",
@@ -171,6 +173,31 @@ impl Failed {
     }
 }
 
+/// Asks a control request of Claude Code. The error says why there is no answer.
+async fn claude_answer(process: &mut Process, id: &str, subtype: &str) -> Result<Value, String> {
+    let request = json!({
+        "type": "control_request",
+        "request_id": id,
+        "request": { "subtype": subtype },
+    });
+    if process.outbox().send(request.to_string()).is_err() {
+        return Err("Claude Code closed its input at once.".to_owned());
+    }
+    loop {
+        match process.next().await {
+            Output::Line(line) => {
+                let Ok(mut frame) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if frame["type"] == "control_response" && frame["response"]["request_id"] == id {
+                    return Ok(frame["response"].take());
+                }
+            }
+            Output::Exited(exit) => return Err(exit.describe()),
+        }
+    }
+}
+
 /// Claude Code. Its `initialize` control request answers with the version, the models
 /// and the commands, and makes no model call. `--strict-mcp-config` keeps it from
 /// starting the user's own MCP servers.
@@ -187,38 +214,13 @@ async fn claude(launch: &Launch, folder: &Path, found: &mut Probe) {
     let Some(mut talk) = Talk::start(launch, &arguments, folder, false, found) else {
         return;
     };
-    let request = json!({
-        "type": "control_request",
-        "request_id": CLAUDE_REQUEST,
-        "request": { "subtype": "initialize" },
-    });
-    if talk.process.outbox().send(request.to_string()).is_err() {
-        found.status = AgentStatus::Error {
-            message: "Claude Code closed its input at once.".to_owned(),
-        };
-        return;
-    }
-    let answer = loop {
-        match talk.process.next().await {
-            Output::Line(line) => {
-                let Ok(frame) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if frame["type"] == "control_response"
-                    && frame["response"]["request_id"] == CLAUDE_REQUEST
-                {
-                    break frame["response"].clone();
-                }
-            }
-            Output::Exited(exit) => {
-                found.status = AgentStatus::Error {
-                    message: exit.describe(),
-                };
-                return;
-            }
+    let answer = match claude_answer(&mut talk.process, "probe", "initialize").await {
+        Ok(answer) => answer,
+        Err(message) => {
+            found.status = AgentStatus::Error { message };
+            return;
         }
     };
-    talk.process.kill();
     if answer["subtype"] != "success" {
         let why = answer["error"].as_str().unwrap_or("it gave no reason");
         found.status = AgentStatus::Error {
@@ -239,6 +241,18 @@ async fn claude(launch: &Launch, folder: &Path, found: &mut Probe) {
     } else {
         AgentStatus::Ready
     };
+    if found.status == AgentStatus::Ready && !found.models.is_empty() {
+        // The rows only tell the default of the account, not what the environment or the
+        // settings of the user put in its place.
+        let asked = claude_answer(&mut talk.process, "settings", "get_settings");
+        if let Ok(Ok(answer)) = timeout(CHOICE_LIMIT, asked).await
+            && let Some(id) = text(&answer["response"]["applied"]["model"])
+        {
+            let known = ModelInfo::find(&found.models, &id).map(|model| model.id.clone());
+            found.default_model = Some(known.unwrap_or(id));
+        }
+    }
+    talk.process.kill();
 }
 
 pub(crate) fn claude_commands(list: &Value) -> Vec<SlashCommand> {
@@ -291,8 +305,15 @@ async fn codex(launch: &Launch, folder: &Path, found: &mut Probe) {
         found.status = failed.status("Codex");
         return;
     }
-    talk.process.kill();
     found.status = AgentStatus::Ready;
+    // `isDefault` is what Codex recommends. The user may have named another one.
+    let asked = talk.call("config/read", json!({ "includeLayers": false }));
+    if let Ok(Ok(answer)) = timeout(CHOICE_LIMIT, asked).await
+        && let Some(own) = text(&answer["config"]["model"])
+    {
+        found.default_model = Some(own);
+    }
+    talk.process.kill();
 }
 
 async fn codex_models(talk: &mut Talk, found: &mut Probe) -> Result<(), Failed> {

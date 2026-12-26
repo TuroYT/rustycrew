@@ -1,6 +1,6 @@
 //! The few requests of the Connect server, over the same TLS as its sockets.
 
-use crate::{address::Address, error::CoreError, socket};
+use crate::{address::Address, answer::one_line, error::CoreError, socket};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     HeaderMap, Method, Request, StatusCode,
@@ -18,6 +18,9 @@ use tokio::time::timeout;
 pub(crate) const AGENT: &str = concat!("rustycrew-android/", env!("CARGO_PKG_VERSION"));
 /// Enough for 500 machines, the most that an account can have.
 const MAX_ANSWER: usize = 1024 * 1024;
+
+/// Of what a server says about a refusal. The app shows it in its own window.
+const MAX_WORDS: usize = 300;
 
 /// A Connect server and the cookies that this phone has from it.
 pub(crate) struct Site<'a> {
@@ -135,7 +138,10 @@ impl Answer {
             return Ok(self);
         }
         Err(match serde_json::from_slice::<RpcError>(&self.body) {
-            Ok(error) => CoreError::Connect(error.message),
+            Ok(error) => CoreError::Connect {
+                message: one_line(&error.message).chars().take(MAX_WORDS).collect(),
+                address: self.origin,
+            },
             Err(_) => status_error(&self.origin, self.status.as_u16()),
         })
     }
@@ -207,7 +213,25 @@ mod tests {
     fn refusals_are_said_in_the_words_of_the_server() {
         let words = r#"{"code":"forbidden","message":"No."}"#;
         let refused = answer(403, &[], words).accepted().err();
-        assert_eq!(refused, Some(CoreError::Connect("No.".into())));
+        assert_eq!(
+            refused.map(|error| error.to_string()).as_deref(),
+            Some("https://c.example.com says: No.")
+        );
+        let turned = r#"{"code":"forbidden","message":"a\n\u202eb"}"#;
+        let refused = answer(403, &[], turned).accepted().err().unwrap();
+        assert!(
+            refused.to_string().ends_with(" says: a U+202Eb"),
+            "{refused}"
+        );
+        for length in [300, 301] {
+            let error = RpcError::new(rustycrew_proto::ErrorCode::Invalid, "é".repeat(length));
+            let long = Answer {
+                body: serde_json::to_vec(&error).unwrap().into(),
+                ..answer(403, &[], "")
+            };
+            let said = long.accepted().err().unwrap().to_string();
+            assert_eq!(said.matches('é').count(), 300, "{length}");
+        }
         let away = answer(502, &[], "<html>").accepted().err().unwrap();
         assert!(matches!(away, CoreError::ConnectUnreachable { .. }));
         let page = answer(404, &[], "<html>").accepted().err().unwrap();

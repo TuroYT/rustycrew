@@ -91,7 +91,8 @@ struct Agent {
     known: Option<KnownAgent>,
 }
 
-/// What a live session told us. It knows more than a probe, and later probes keep it.
+/// What a live session told us. One of an ACP agent knows more than a probe, which looks from an
+/// empty folder.
 #[derive(Default)]
 struct Learned {
     models: Option<Vec<ModelInfo>>,
@@ -436,7 +437,7 @@ impl Agent {
     /// ready now is still the best there is.
     fn to_keep(&self) -> Option<KnownAgent> {
         let ready = self.probe.as_ref()?.status == AgentStatus::Ready;
-        let models = self.offered()?;
+        let (models, default) = self.offered();
         if !ready || models.is_empty() {
             return self.known.clone();
         }
@@ -446,33 +447,33 @@ impl Agent {
             driver: definition.driver,
             command: definition.command.clone(),
             args: definition.args.clone(),
-            models: models.clone(),
-            default_model: self.default_model(),
+            models: models.to_vec(),
+            default_model: default.map(str::to_owned),
         })
     }
 
-    /// The probe has an answer, or there is only the one from before the restart.
-    fn default_model(&self) -> Option<String> {
-        match self.probe.as_ref() {
-            Some(probe) if !probe.models.is_empty() => probe.default_model.clone(),
-            _ => self.known.as_ref()?.default_model.clone(),
+    /// The models of the agent itself and the one it runs without a choice, both from the same
+    /// answer. Claude Code and Codex tell a probe as much as a session, and a session may have
+    /// begun before an update.
+    fn offered(&self) -> (&[ModelInfo], Option<&str>) {
+        let probe = self.probe.as_ref();
+        let probe = probe.map(|probe| (&probe.models[..], probe.default_model.as_deref()));
+        let probed = probe.filter(|(models, _)| !models.is_empty());
+        let known = self.known.as_ref();
+        let known = known.map(|known| (&known.models[..], known.default_model.as_deref()));
+        let own = probed.or(known).or(probe).unwrap_or_default();
+        match &self.learned.models {
+            Some(learned) if probed.is_none() || self.definition.driver == Driver::Acp => {
+                let is_listed = |id: &&str| ModelInfo::find(learned, id).is_some();
+                (learned, own.1.filter(is_listed))
+            }
+            _ => own,
         }
-    }
-
-    /// The models of the agent itself, from who knows best.
-    fn offered(&self) -> Option<&Vec<ModelInfo>> {
-        let probed = self.probe.as_ref().map(|probe| &probe.models);
-        let known = self.known.as_ref().map(|known| &known.models);
-        self.learned
-            .models
-            .as_ref()
-            .or(probed.filter(|models| !models.is_empty()))
-            .or(known)
     }
 
     /// The models to choose from: those of the agent, then those the user added.
     fn models(&self) -> Vec<ModelInfo> {
-        let own = self.offered().map_or(&[][..], Vec::as_slice);
+        let (own, _) = self.offered();
         let mut all = own.to_vec();
         for id in &self.definition.extra_models {
             if let Some(id) = non_empty(id)
@@ -485,9 +486,8 @@ impl Agent {
     }
 
     fn native(&self, config: &RunConfig) -> Native {
-        let own = self.offered().map_or(&[][..], Vec::as_slice);
-        let default = self.default_model();
-        models::native(self.definition.driver, own, default.as_deref(), config)
+        let (own, default) = self.offered();
+        models::native(self.definition.driver, own, default, config)
     }
 
     fn status(&self) -> AgentStatus {
@@ -514,7 +514,7 @@ impl Agent {
             status: self.status(),
             version: probe.and_then(|probe| probe.version.clone()),
             models: self.models(),
-            default_model: self.default_model(),
+            default_model: self.offered().1.map(str::to_owned),
             commands: commands
                 .as_ref()
                 .or(probe.map(|probe| &probe.commands))
@@ -733,6 +733,39 @@ mod tests {
     }
 
     #[test]
+    fn the_models_of_an_updated_program_replace_those_of_a_session() {
+        let ids = |agent: &Agent| -> Vec<String> {
+            agent.info().models.into_iter().map(|m| m.id).collect()
+        };
+        for at in [0, 1] {
+            let mut agent = Agent::new(definitions(&Settings::default()).remove(at));
+            agent.learned.update(Some(vec![model("old")]), None);
+            assert_eq!(ids(&agent), ["old"], "nothing else is known");
+            agent.probe = Some(Probe {
+                default_model: Some("new".into()),
+                ..ready(&["new"])
+            });
+            agent.learned.update(Some(vec![model("old")]), None);
+            assert_eq!(ids(&agent), ["new"]);
+            let kept = agent.to_keep().expect("it answered");
+            assert_eq!(kept.models, agent.info().models);
+            assert_eq!(kept.default_model.as_deref(), Some("new"));
+        }
+        // The default of one list says nothing about another one.
+        let mut agent = opencode(AgentSettings::default());
+        agent.probe = Some(Probe {
+            default_model: Some("probed".into()),
+            ..ready(&["probed"])
+        });
+        agent.learned.update(Some(vec![model("live")]), None);
+        assert_eq!(agent.info().default_model, None);
+        agent
+            .learned
+            .update(Some(vec![model("live"), model("probed")]), None);
+        assert_eq!(agent.info().default_model.as_deref(), Some("probed"));
+    }
+
+    #[test]
     fn claude_runs_what_is_shown_and_a_typed_model_has_its_levels() {
         let user = AgentSettings {
             extra_models: vec!["claude-next".into(), "opus".into()],
@@ -756,7 +789,8 @@ mod tests {
         let shown = agent.info();
         let ids: Vec<_> = shown.models.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids, ["claude-opus-5-6", "claude-next"]);
-        assert_eq!(shown.default_model, agent.native(&config).model);
+        assert_eq!(shown.default_model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(agent.native(&config).model, None, "left to the program");
         assert_eq!(shown.models[1].efforts.len(), 2);
 
         let ask = |model: &str, effort: &str| {

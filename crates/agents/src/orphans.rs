@@ -37,7 +37,8 @@ pub fn end_orphans(owner: &str) -> usize {
         .iter()
         .flat_map(|process| family::descendants(process.pid()));
     let all: HashSet<ProcessId> = agents.iter().copied().chain(below).collect();
-    all.iter().for_each(ProcessId::kill);
+    // The agents first: one that sees its program end would go on with something else.
+    agents.iter().chain(&all).for_each(ProcessId::kill);
     all.len()
 }
 
@@ -96,7 +97,13 @@ mod tests {
         if owner.is_none() {
             command.arg("600").env_remove(OWNER).env_remove(SESSION);
         }
-        command.spawn().unwrap()
+        let child = command.spawn().unwrap();
+        // `spawn` returns a moment before the environment of the new program can be read.
+        let environment = format!("/proc/{}/environ", child.id());
+        while std::fs::read(&environment).unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        child
     }
 
     #[test]
@@ -107,7 +114,6 @@ mod tests {
         let mut ours = sleeper(Some(owner));
         let longer = format!("{owner}-other");
         let mut others = [sleeper(None), sleeper(Some(&longer))];
-        // The child has its environment once `spawn` returned.
         assert_eq!(end_orphans(owner), 1);
         assert_eq!(ours.wait().unwrap().signal(), Some(9));
         for other in &mut others {

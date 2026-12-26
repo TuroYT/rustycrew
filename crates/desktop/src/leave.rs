@@ -29,7 +29,7 @@ impl Losses {
 }
 
 /// Asks if there is a reason to, then calls `answer` with whether to quit.
-pub fn confirm(window: &Window, losses: Losses, answer: impl Fn(bool) + 'static) {
+pub fn confirm(window: &Window, losses: Losses, answer: impl Fn(bool) + Send + 'static) {
     match losses.question() {
         Some(question) => ask(window, &question, answer),
         None => answer(true),
@@ -63,24 +63,38 @@ fn ask(window: &Window, question: &str, answer: impl Fn(bool) + 'static) {
 
 #[cfg(target_os = "macos")]
 fn ask(window: &Window, question: &str, answer: impl Fn(bool) + 'static) {
-    use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+    answer(is_quit(&dialog(window, question).show()));
+}
 
-    let quit = "Quit".to_owned();
-    let result = MessageDialog::new()
+/// On a thread of its own, so that the window goes on meanwhile.
+#[cfg(windows)]
+fn ask(window: &Window, question: &str, answer: impl Fn(bool) + Send + 'static) {
+    let dialog = dialog(window, question);
+    std::thread::spawn(move || answer(is_quit(&dialog.show())));
+}
+
+#[cfg(not(target_os = "linux"))]
+const QUIT: &str = "Quit";
+
+#[cfg(not(target_os = "linux"))]
+fn dialog(window: &Window, question: &str) -> rfd::MessageDialog {
+    use rfd::{MessageButtons, MessageDialog, MessageLevel};
+    MessageDialog::new()
         .set_parent(window)
         .set_level(MessageLevel::Warning)
         .set_title(TITLE)
         .set_description(question)
-        .set_buttons(MessageButtons::OkCancelCustom(
-            quit.clone(),
-            "Cancel".into(),
-        ))
-        .show();
-    answer(match result {
-        MessageDialogResult::Ok => true,
-        MessageDialogResult::Custom(button) => button == quit,
+        .set_buttons(MessageButtons::OkCancelCustom(QUIT.into(), "Cancel".into()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_quit(answer: &rfd::MessageDialogResult) -> bool {
+    use rfd::MessageDialogResult::{Custom, Ok};
+    match answer {
+        Ok => true,
+        Custom(button) => button == QUIT,
         _ => false,
-    });
+    }
 }
 
 #[cfg(test)]

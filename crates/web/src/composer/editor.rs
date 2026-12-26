@@ -3,7 +3,6 @@
 
 use super::attachments::{Attachments, ReviewChips};
 use super::blocker::Blocker;
-use super::config::effective_model;
 use super::desk::{After, Answering, Desk, Way};
 use super::draft::{Draft, Pending};
 use super::field::FieldView;
@@ -354,11 +353,6 @@ fn Footer(desk: Desk, in_thread: Option<InThread>) -> impl IntoView {
             input.click();
         }
     });
-    let window = Signal::derive(move || {
-        let model = desk.config.with(|config| config.model.clone());
-        desk.agent
-            .with(|agent| effective_model(agent.as_ref()?, model.as_deref())?.context_window)
-    });
     let read_only = Signal::derive(move || desk.blocker.with(|b| *b == Some(Blocker::ReadOnly)));
     let now = Memo::new(move |_| Situation {
         running: in_thread.is_some_and(|thread| thread.stopper.is_running()),
@@ -401,7 +395,7 @@ fn Footer(desk: Desk, in_thread: Option<InThread>) -> impl IntoView {
                 on:click=move |_| { app.commands.run("composer.attach"); }
             />
             <div class="composer-controls">
-                {in_thread.map(|thread| view! { <Meter usage=thread.context fallback_window=window/> })}
+                {in_thread.map(|thread| view! { <Meter usage=thread.context/> })}
                 <ModelButton agent=desk.agent config=desk.config on_change=desk.on_config/>
                 {in_thread.is_some().then(|| view! { <OtherMode desk/> })}
             </div>
