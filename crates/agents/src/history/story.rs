@@ -32,6 +32,9 @@ pub struct PastRow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Place(usize);
 
+/// A row that never was.
+const PASSED_OVER: Place = Place(usize::MAX);
+
 struct Row {
     turn: usize,
     bytes: usize,
@@ -47,6 +50,8 @@ struct Span {
 
 pub(crate) struct Story<'a> {
     trim: &'a dyn Fn(&mut ItemBody),
+    /// Turns that began earlier are passed over.
+    since: Millis,
     max_rows: usize,
     max_bytes: usize,
     spans: Vec<Span>,
@@ -61,13 +66,17 @@ pub(crate) struct Story<'a> {
 }
 
 impl<'a> Story<'a> {
-    pub fn new(trim: &'a dyn Fn(&mut ItemBody)) -> Self {
-        Self::within(trim, MAX_ROWS, MAX_BYTES)
+    pub fn new(trim: &'a dyn Fn(&mut ItemBody), since: Millis) -> Self {
+        Self {
+            since,
+            ..Self::within(trim, MAX_ROWS, MAX_BYTES)
+        }
     }
 
     fn within(trim: &'a dyn Fn(&mut ItemBody), max_rows: usize, max_bytes: usize) -> Self {
         Self {
             trim,
+            since: Millis::MIN,
             max_rows,
             max_bytes,
             spans: Vec::new(),
@@ -110,6 +119,12 @@ impl<'a> Story<'a> {
         self.user(text, MessageState::Read, images);
     }
 
+    fn is_passed_over(&self) -> bool {
+        self.spans
+            .last()
+            .is_some_and(|span| span.started_at < self.since)
+    }
+
     fn begin(&mut self) {
         self.spans.push(Span {
             started_at: self.now,
@@ -136,6 +151,9 @@ impl<'a> Story<'a> {
     fn add(&mut self, mut body: ItemBody, images: Vec<PromptImage>) -> Place {
         if self.spans.is_empty() {
             self.begin();
+        }
+        if self.is_passed_over() {
+            return PASSED_OVER;
         }
         (self.trim)(&mut body);
         let row = PastRow {
@@ -367,13 +385,39 @@ mod tests {
     }
 
     #[test]
+    fn only_turns_since_a_date_are_kept_and_counted() {
+        let told = |since, max_rows| {
+            let mut story = Story {
+                since,
+                ..Story::within(&|_| {}, max_rows, usize::MAX)
+            };
+            for (at, turn) in [(10, "a"), (20, "b")] {
+                story.at(Some(at));
+                story.prompt(turn.into(), Vec::new());
+                let place = story.push(said("1"));
+                story.at(Some(at + 5));
+                story.complete(place, |_| assert!(at >= since, "it was passed over"));
+            }
+            texts(&story.finish())
+        };
+        let whole = [["> a", "1"], ["> b", "1"]];
+        assert_eq!(told(10, 9), whole);
+        assert_eq!(told(11, 9), whole[1..]);
+        assert_eq!(told(20, 9), whole[1..]);
+        // What was passed over leaves its room to the rest, and nothing is said of it.
+        assert_eq!(told(20, 2), whole[1..]);
+        assert_eq!(told(20, 1)[0], ["> b", "1"]);
+        assert!(told(21, 9).is_empty());
+    }
+
+    #[test]
     fn an_empty_story_has_no_turns() {
-        assert!(Story::new(&|_| {}).finish().is_empty());
+        assert!(Story::new(&|_| {}, 0).finish().is_empty());
     }
 
     #[test]
     fn dates_and_open_calls() {
-        let mut story = Story::new(&|_| {});
+        let mut story = Story::new(&|_| {}, 0);
         story.at(Some(10));
         story.prompt("a".into(), Vec::new());
         story.at(Some(20));

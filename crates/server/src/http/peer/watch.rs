@@ -198,6 +198,7 @@ mod tests {
             path: "/srv".into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         };
         let config = Settings::default().default_config;
         let mut thread = Thread::new(id.into(), "p".into(), "é", config, workspace, 0);

@@ -32,6 +32,7 @@ mod usage;
 
 use db::Db;
 use rustycrew_proto::*;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -194,6 +195,11 @@ impl Store {
     pub async fn import_save(&self, import: &Import) -> Result<()> {
         let import = import.clone();
         self.db.run(move |c| past::import_save(c, &import)).await
+    }
+    /// The native conversations that began here, whatever became of their threads. An import
+    /// has to be saved before its conversation is set, or it counts as one of them.
+    pub async fn own_sessions(&self) -> Result<HashSet<String>> {
+        self.db.run(|c| past::own_sessions(c)).await
     }
     /// The native conversation of every thread that has one.
     pub async fn sessions(&self) -> Result<Vec<(ThreadId, NativeSession)>> {

@@ -2,6 +2,7 @@
 //! after the one it ran in.
 
 use super::{
+    branches,
     machine::is_quiet,
     tasks::{self, Tasks},
     text::cut,
@@ -364,9 +365,16 @@ pub(crate) fn read(path: &Path, folder: &Path, story: Story<'_>) -> io::Result<H
         todo: None,
         model: None,
     };
+    let gone = branches::taken_back(path)?;
+    let is_gone = |record: &Value| {
+        let id = record["uuid"].as_str().and_then(|id| id.parse().ok());
+        id.is_some_and(|id| gone.contains(&id))
+    };
     let mut lines = Lines::open(path, 0)?;
     while let Some(record) = lines.record(|_| true)? {
-        reader.note(&record);
+        if gone.is_empty() || !is_gone(&record) {
+            reader.note(&record);
+        }
     }
     Ok(History {
         turns: reader.story.finish(),
@@ -646,7 +654,7 @@ mod tests {
         }
 
         fn turns(&self) -> Vec<PastTurn> {
-            let story = Story::new(&|_| {});
+            let story = Story::new(&|_| {}, 0);
             let read = read(&self.file.path, Path::new("/work/app"), story);
             read.unwrap().turns
         }
@@ -907,6 +915,33 @@ mod tests {
             matches!(rows[3], ItemBody::Notice { level: NoticeLevel::Error, text } if text == "API Error")
         );
         assert_eq!(rows.len(), 4);
+    }
+
+    #[test]
+    fn what_was_taken_back_is_not_part_of_the_conversation() {
+        let linked = |mut record: Value, name: u128, before: Option<u128>| {
+            record["uuid"] = json!(uuid::Uuid::from_u128(name));
+            record["parentUuid"] = json!(before.map(uuid::Uuid::from_u128));
+            record
+        };
+        let turns = session(&[
+            linked(user(1, "Start"), 1, None),
+            linked(text(2, "Ok"), 2, Some(1)),
+            linked(user(3, "Wrong"), 3, Some(2)),
+            linked(text(4, "Taken back"), 4, Some(3)),
+            linked(user(5, "Right"), 5, Some(2)),
+            linked(text(6, "Good"), 6, Some(5)),
+        ])
+        .turns();
+        let said: Vec<&str> = turns
+            .iter()
+            .flat_map(|turn| &turn.rows)
+            .filter_map(|row| match &row.body {
+                ItemBody::User { text, .. } | ItemBody::Assistant { text, .. } => Some(&**text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Start", "Ok", "Right", "Good"]);
     }
 
     #[test]

@@ -113,6 +113,7 @@ impl Demo {
                 path: project.path,
                 branch: project.default_branch.clone(),
                 base_branch: project.default_branch,
+                borrowed: false,
             };
         })
     }

@@ -3,6 +3,7 @@
 mod fresh;
 
 use crate::Shared;
+use fresh::{Miss, Rounds};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use rustycrew_agents::{
     Launch, capabilities,
@@ -10,17 +11,15 @@ use rustycrew_agents::{
     probe::Probe,
 };
 use rustycrew_proto::*;
-use rustycrew_store::{KnownAgent, Store};
+use rustycrew_store::{KnownAgent, Store, StoreError};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
 };
-use tokio::{sync::Notify, time::sleep};
-
-/// Between two looks at what is published, and after one that failed.
-const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
-const LOOK_AGAIN: Duration = Duration::from_secs(5 * 60);
+use tokio::{
+    sync::Notify,
+    time::{Instant, sleep_until},
+};
 
 struct BuiltIn {
     id: &'static str,
@@ -241,17 +240,14 @@ impl Catalog {
         if fresh::is_offline() {
             return;
         }
+        let mut rounds = Rounds::default();
         loop {
-            let pause = match self.look(app).await {
-                Ok(()) => LOOK_EVERY,
-                Err(error) => {
-                    tracing::debug!("could not look for newer models and versions: {error}");
-                    LOOK_AGAIN
-                }
-            };
+            if let Err(error) = self.look(app, &mut rounds).await {
+                tracing::warn!("cannot read what may be looked for: {error}");
+            }
             tokio::select! {
-                () = sleep(pause) => {}
-                () = self.look.notified() => {}
+                () = sleep_until(rounds.next(Instant::now())) => {}
+                () = self.look.notified() => rounds = Rounds::default(),
             }
         }
     }
@@ -261,8 +257,9 @@ impl Catalog {
         self.look.notify_one();
     }
 
-    async fn look(&self, app: &Shared) -> Result<(), String> {
-        let settings = app.store.settings().await.map_err(|e| e.to_string())?;
+    /// Asks the addresses whose turn it is.
+    async fn look(&self, app: &Shared, rounds: &mut Rounds) -> Result<(), StoreError> {
+        let settings = app.store.settings().await?;
         if !settings.agent_updates {
             self.change(app, |state| {
                 state.manifest = Manifest::bundled();
@@ -271,36 +268,50 @@ impl Catalog {
             return Ok(());
         }
         let home = &app.config.home;
+        let now = Instant::now();
         let newest = async {
+            if !rounds.is_due(fresh::MODELS, now) {
+                return None;
+            }
             let remembered = fresh::remembered(home);
             self.take_manifest(app, remembered);
-            self.take_manifest(app, fresh::manifest(home).await?);
-            Ok(())
+            let read = fresh::manifest(home).await;
+            Some((fresh::MODELS, read.map(|new| self.take_manifest(app, new))))
         };
         let mut versions = definitions(&settings)
             .into_iter()
             .filter_map(|definition| {
                 let source = fresh::source(&definition.launch()?)?;
-                Some((definition, source))
+                rounds
+                    .is_due(source.latest, now)
+                    .then_some((definition, source))
             })
             .map(async |(definition, source)| {
-                let version = fresh::latest(&source).await?;
-                let update = source.update;
-                let published = Published { version, update };
-                self.change(app, |state| publish(state, &definition, published));
-                Ok(())
+                let read = fresh::latest(&source).await;
+                let (address, update) = (source.latest, source.update);
+                let publish = |version| {
+                    let published = Published { version, update };
+                    self.change(app, |state| publish(state, &definition, published));
+                };
+                (address, read.map(publish))
             })
             .collect::<FuturesUnordered<_>>();
         let versions = async {
-            let mut all = Ok(());
+            let mut all = Vec::new();
             while let Some(one) = versions.next().await {
-                all = all.and(one);
+                all.push(one);
             }
             all
         };
-        let (models, versions): (Result<(), String>, Result<(), String>) =
-            tokio::join!(newest, versions);
-        models.and(versions)
+        let (models, versions) = tokio::join!(newest, versions);
+        for (address, read) in models.into_iter().chain(versions) {
+            if let Err(error) = &read {
+                tracing::debug!("could not look for newer models and versions: {error}");
+            }
+            let was_reached = !matches!(read, Err(Miss::Unreached(_)));
+            rounds.note(address, was_reached, now);
+        }
+        Ok(())
     }
 
     fn take_manifest(&self, app: &Shared, manifest: Manifest) {

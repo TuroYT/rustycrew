@@ -955,6 +955,7 @@ async fn stored_thread(server: &TestServer) -> Thread {
         path: "/shop".into(),
         branch: None,
         base_branch: None,
+        borrowed: false,
     };
     let config = Settings::default().default_config;
     let thread = Thread::new("t".into(), "p".into(), "Été", config, workspace, 0);

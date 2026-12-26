@@ -316,6 +316,7 @@ async fn numbers_are_per_thread_and_come_back_when_a_terminal_closes() {
             path: fixture.folder.path().to_str().unwrap().into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         };
         let config = RunConfig {
             agent: "fake".into(),

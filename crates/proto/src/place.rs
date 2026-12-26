@@ -159,6 +159,7 @@ mod tests {
             path: "/work".into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         };
         let config = Settings::default().default_config;
         Thread::new("t".into(), "p".into(), "T", config, workspace, 1)

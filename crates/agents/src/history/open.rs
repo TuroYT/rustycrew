@@ -1,11 +1,17 @@
-//! Which conversations a running Claude Code has open. Each process describes itself in a file
-//! named after its number, which stays behind when it is killed.
+//! Which conversations are open in a running agent.
+//!
+//! Each Claude Code describes itself in a file named after the number of its process, which
+//! stays behind when it is killed. Codex says nothing, but keeps the file of its conversation
+//! open, which only Linux shows.
 
 use rustycrew_proto::SessionHolder;
 use serde_json::Value;
 use std::{collections::HashMap, fs, path::Path};
 
-pub(super) fn claude(folder: &Path) -> HashMap<String, SessionHolder> {
+pub(super) fn claude(
+    folder: &Path,
+    is_ours: impl Fn(u32) -> bool,
+) -> HashMap<String, SessionHolder> {
     let mut open = HashMap::new();
     for path in super::entries(folder) {
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -15,13 +21,63 @@ pub(super) fn claude(folder: &Path) -> HashMap<String, SessionHolder> {
         let Some(id) = process["sessionId"].as_str() else {
             continue;
         };
-        if is_running(&process) {
+        let pid = process["pid"].as_u64().and_then(|pid| pid.try_into().ok());
+        if is_running(&process) && !pid.is_some_and(&is_ours) {
             let holder = match process["entrypoint"].as_str() {
                 Some("cli") => SessionHolder::Terminal,
                 _ => SessionHolder::Program,
             };
             open.insert(id.to_owned(), holder);
         }
+    }
+    open
+}
+
+/// Only looks at programs called like Codex: the others hold thousands of files.
+#[cfg(target_os = "linux")]
+pub(super) fn codex(
+    folder: &Path,
+    is_ours: impl Fn(u32) -> bool,
+) -> HashMap<String, SessionHolder> {
+    let mut open = HashMap::new();
+    // The system names files by their real place.
+    let Ok(folder) = fs::canonicalize(folder) else {
+        return open;
+    };
+    for process in super::entries(Path::new("/proc")) {
+        let name = fs::read_to_string(process.join("comm")).unwrap_or_default();
+        let pid = process
+            .file_name()
+            .and_then(|pid| pid.to_str()?.parse().ok());
+        let Some(pid) = pid.filter(|_| name.starts_with("codex")) else {
+            continue;
+        };
+        let files = super::entries(&process.join("fd"));
+        let files = files.iter().filter_map(|file| fs::read_link(file).ok());
+        let held: Vec<String> = files
+            .filter(|file| file.starts_with(&folder))
+            .filter_map(|file| {
+                let id = crate::codex::history::id_of(file.file_stem()?.to_str()?)?;
+                Some(id.to_owned())
+            })
+            .collect();
+        if held.is_empty() || is_ours(pid) {
+            continue;
+        }
+        let input = fs::read_link(process.join("fd/0"));
+        let in_terminal = input.is_ok_and(|file| {
+            ["/dev/pts/", "/dev/tty"].iter().any(|place| {
+                file.as_os_str()
+                    .as_encoded_bytes()
+                    .starts_with(place.as_bytes())
+            })
+        });
+        let holder = if in_terminal {
+            SessionHolder::Terminal
+        } else {
+            SessionHolder::Program
+        };
+        open.extend(held.into_iter().map(|id| (id, holder)));
     }
     open
 }
@@ -97,7 +153,7 @@ mod tests {
         );
         write("5.json", json!({"sessionId": "no pid"}));
         fs::write(dir.path().join("6.json"), "{\"pid\":").unwrap();
-        let open = claude(dir.path());
+        let open = claude(dir.path(), |_| false);
         assert_eq!(
             open,
             HashMap::from([
@@ -105,6 +161,44 @@ mod tests {
                 ("b".to_owned(), SessionHolder::Program),
             ])
         );
-        assert!(claude(&dir.path().join("missing")).is_empty());
+        assert!(claude(&dir.path().join("missing"), |_| false).is_empty());
+        // Our own agents do not count.
+        assert!(claude(dir.path(), |pid| i64::from(pid) == i64::from(own)).is_empty());
+    }
+
+    #[test]
+    fn a_codex_that_runs_holds_the_file_it_writes() {
+        const ID: &str = "11111111-2222-4333-8444-555555555555";
+        let dir = tempfile::tempdir().unwrap();
+        let day = dir.path().join("sessions/2026/12/01");
+        fs::create_dir_all(&day).unwrap();
+        let file = day.join(format!("rollout-2026-12-01T10-00-00-{ID}.jsonl"));
+        fs::write(&file, "{}\n").unwrap();
+        // A program called like it, which keeps the file open.
+        let program = dir.path().join("codex");
+        std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
+        let hold = || fs::File::options().append(true).open(&file).unwrap();
+        let mut child = std::process::Command::new(&program)
+            .arg("60")
+            .stdin(std::process::Stdio::null())
+            .stdout(hold())
+            .spawn()
+            .unwrap();
+        let sessions = dir.path().join("sessions");
+        // Its name changes once it is started, which takes a moment.
+        let open = (0..500).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            Some(codex(&sessions, |_| false)).filter(|open| !open.is_empty())
+        });
+        let ours = codex(&sessions, |pid| pid == child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(
+            open,
+            Some(HashMap::from([(ID.to_owned(), SessionHolder::Program)]))
+        );
+        assert!(ours.is_empty());
+        assert!(codex(&sessions, |_| false).is_empty());
+        assert!(codex(&dir.path().join("missing"), |_| false).is_empty());
     }
 }
