@@ -298,10 +298,23 @@ fn follow_keyboard() {
 }
 
 /// The screen the address asks for. It stays where it was under the settings.
+///
+/// Every address gets a screen of its own. Drawn over the one before, a component would keep
+/// the handlers put on it there next to the new ones (`AnyViewWithAttrs::rebuild` in tachys
+/// 0.2), and the first of them reads what went away with the other thread.
 #[component]
 fn Screen() -> impl IntoView {
     let app = use_app();
-    move || match app.router.workspace.get() {
+    let shown = move || [app.router.workspace.get()];
+    view! {
+        <For each=shown key=Route::clone let:route>
+            {screen(app, route)}
+        </For>
+    }
+}
+
+fn screen(app: App, route: Route) -> AnyView {
+    match route {
         Route::New { project } => {
             view! { <crate::new_thread::NewThread project_id=project/> }.into_any()
         }
@@ -310,14 +323,17 @@ fn Screen() -> impl IntoView {
         }
         Route::PullRequests => view! { <crate::pull_requests::PullRequests/> }.into_any(),
         // Those two open over a screen: `Router::workspace` never names them.
-        Route::Settings(_) | Route::Usage | Route::NotFound => view! {
-            <WorkspaceHeader crumbs=|| view! { <Crumb>"Page not found"</Crumb> }/>
-            <div class="empty">
-                <h2>"Nothing lives at this address."</h2>
-                <p>"The thread may have been deleted, or the link is not complete."</p>
-                <a class="button" href="/">"Start a new thread"</a>
-            </div>
+        Route::Settings(_) | Route::Usage | Route::NotFound => {
+            let home = app.router.href(Route::New { project: None });
+            view! {
+                <WorkspaceHeader crumbs=|| view! { <Crumb>"Page not found"</Crumb> }/>
+                <div class="empty">
+                    <h2>"Nothing lives at this address."</h2>
+                    <p>"The thread may have been deleted, or the link is not complete."</p>
+                    <a class="button" href=home>"Start a new thread"</a>
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
     }
 }
