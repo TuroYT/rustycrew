@@ -86,7 +86,7 @@ pauseWhile(() => p > 0 && p < 1 && busy());
 function measure() {
   const W = stage.clientWidth, H = stage.clientHeight, tiny = small.matches, edge = clamp(W * 0.034, 20, 64);
   const u = tiny ? Math.min(W * 0.0045, H * 0.0021) : Math.min(W * 0.0025, H * 0.004);
-  Object.assign(G, tiny ? (W < 640 ? { cx: W * 0.36, cy: H * (H <= 700 ? 0.8 : 0.76) } : { cx: W * 0.5, cy: H * 0.68 }) : { cx: W * 0.674, cy: H * 0.526 }, { u0: u, W, H, edge });
+  Object.assign(G, tiny ? (W < 640 ? { cx: W * 0.36, cy: H * (H <= 700 ? 0.84 : 0.77) } : { cx: W * 0.5, cy: H * 0.68 }) : { cx: W * 0.674, cy: H * 0.526 }, { u0: u, W, H, edge });
   let w, t, top;
   if (tiny) { top = told.offsetHeight + 14; const ww = Math.min(W - 2 * edge, 620); w = { x: (W - ww) / 2, y: top, w: ww, h: Math.min(H - top - 20, ww * 1.24) }; t = null; }
   else if (held) {

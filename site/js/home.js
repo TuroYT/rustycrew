@@ -4,6 +4,7 @@ import * as stage from './stage.js';
 import * as parts from './parts.js';
 import * as name from './name.js';
 import * as clients from './clients.js';
+import './weight.js';
 import './copy.js';
 
 crew.start(await fetch(new URL('crew.json', import.meta.url)).then((r) => r.json()));

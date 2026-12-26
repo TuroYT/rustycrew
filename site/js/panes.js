@@ -1,4 +1,4 @@
-// Keeps every pane on the page in step with its thread, and the headline with all of them.
+// Keeps every pane on the page in step with its thread, and the line under the title with all of them.
 import { $, $$, root } from './tools.js';
 import * as crew from './crew.js';
 import { STATE, age, feed } from './pane.js';
@@ -32,7 +32,7 @@ function paint() {
 /** The buttons of an answered question, until the server says what came of it. */
 export const spend = (id) => { for (const p of panes[id]) for (const b of $$('.card button', p)) b.disabled = true; };
 
-const said = $$('[data-say]'), drums = $$('.drum'), words = { needs: $('.needs'), you: $('.you') };
+const said = $$('[data-say]'), words = { needs: $('.needs'), you: $('.you') };
 const title = document.title;
 let last = '';
 function tally() {
@@ -40,7 +40,6 @@ function tally() {
   for (const id of crew.ORDER) { const s = crew.views[id].thread.status; if (s.startsWith('needs')) m++; else if (s === 'running' || s === 'starting') n++; }
   if (last === `${n}/${m}`) return; last = `${n}/${m}`;
   [n, m || ''].forEach((x, i) => { said[i].textContent = x; });
-  [n, m].forEach((x, i) => { drums[i].firstElementChild.style.transform = `translateY(${-x * 0.88}em)`; });
   words.needs.textContent = m === 0 ? 'You are' : m === 1 ? 'needs' : 'need'; words.you.textContent = m === 0 ? 'free.' : 'you.';
   root.classList.toggle('free', !m);
   document.title = m ? `(${m}) ${title}` : title;

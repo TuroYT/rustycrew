@@ -6,7 +6,8 @@
 </h1>
 
 <p align="center">
-  Runs coding agents on your own machine. You answer them from a browser, a desktop window or a paired phone.
+  <b>An unofficial, lighter T3 Code in Rust, without telemetry.</b><br>
+  It runs Claude Code, Codex and other coding agents on your own machine. You answer them from a browser, a desktop window or a paired phone.
 </p>
 
 <p align="center">
@@ -25,10 +26,21 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
 </p>
 
-RustyCrew is an unofficial Rust transcription of [T3 Code](https://github.com/pingdotgg/t3code).
-It is not affiliated with T3 Tools and is not endorsed by them. The screens and their
-behaviour are ported from T3 Code. The server is written in Rust, and so is the web client,
-which is compiled to WebAssembly.
+RustyCrew is an unofficial port of [T3 Code](https://github.com/pingdotgg/t3code) to Rust. It is
+not affiliated with T3 Tools and is not endorsed by them. The server is written in Rust, and so
+is the web client, which is compiled to WebAssembly.
+
+On Linux the desktop app is one file of 34 MB. T3 Code 0.1.16 takes 723 MB there, 288 of them for
+Electron, the browser and the Node that it brings along. RustyCrew uses the web view of the system
+instead: WebKitGTK, a package of 145 MB that other programs share.
+
+RustyCrew has no code for telemetry. T3 Code sends usage events by default, without your prompts,
+the responses or the contents of files, and lets you turn them off:
+[its page on telemetry](https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md).
+
+T3 Code does more. It has a built-in browser, voice input, access through its own cloud, apps for
+iOS and Android, and support of its own for more agents.
+[What is missing here](docs/guide/differences-from-t3-code.md)
 
 **Status: work in progress.** The screens were rewritten recently and are still being
 compared with the original. There is no release yet, so you have to build it.
@@ -43,8 +55,6 @@ compared with the original. There is no release yet, so you have to build it.
 - A terminal, a file editor, search in project files, commits and GitHub pull requests.
 - Scheduled prompts, and token usage per agent and per model.
 - Pairing, to open the same threads from a phone or another computer on your network.
-
-T3 Code's cloud relay and built-in browser are not ported.
 
 ## State of each platform
 
@@ -109,10 +119,11 @@ RustyCrew runs commands with your rights, so access to it is access to your mach
 listens on 127.0.0.1 unless you ask otherwise. Another device needs a pairing code that
 works once and expires after 15 minutes. The agents are not sandboxed by RustyCrew.
 
-There is no telemetry, and the server calls no address on the internet by itself, unless you link it
-to a RustyCrew Connect server, which is off by default and not released. The agents do send your
-messages to the company that runs their model. [The guide](docs/guide/security.md) says what leaves
-the computer and what is stored. To report a vulnerability, read [SECURITY.md](SECURITY.md).
+There is no telemetry. By itself the server only reads public files, once an hour: a list of models
+from this repository, and the newest version of Claude Code and Codex. **Settings > Providers** turns
+that off. It can also be linked to a RustyCrew Connect server, which is off by default and not
+released. The agents do send your messages to the company that runs their model.
+[The guide](docs/guide/security.md) says what leaves the computer and what is stored. To report a vulnerability, read [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
@@ -124,6 +135,6 @@ are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 [MIT](LICENSE). The interface and parts of the behaviour come from
 [T3 Code](https://github.com/pingdotgg/t3code), which is MIT too. [NOTICE](NOTICE) has the
-licences of T3 Code, the Lucide icons and the Inter font, and says whose marks the agent logos
+licences of T3 Code, the Lucide icons and the fonts, and says whose marks the agent logos
 are. Every release archive will carry `THIRD_PARTY_LICENSES.txt`, the licences of the Rust
 crates inside the program.

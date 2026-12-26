@@ -1,19 +1,20 @@
 ---
 title: What RustyCrew is
-description: A server on your computer that runs coding agents, and a web page to follow and steer them.
+description: An unofficial, lighter T3 Code in Rust, without telemetry. It runs coding agents on your computer, and you steer them from a web page.
 group: Start
 order: 1
 ---
 
 # What RustyCrew is
 
-RustyCrew runs coding agents such as Claude Code and Codex on your computer and shows their
+RustyCrew is an unofficial port of [T3 Code](https://github.com/pingdotgg/t3code) to Rust. It takes
+less room than the original, has no telemetry, and does less. It is not affiliated with T3 Tools and
+is not endorsed by them. [Differences from T3 Code](differences-from-t3-code.md) says what each of
+the two has.
+
+It runs coding agents such as Claude Code and Codex on your computer and shows their
 work in a browser. You write to them there, approve or refuse what they want to do, read
 their changes and commit them. A paired phone or another computer shows the same threads.
-
-It is an unofficial Rust transcription of [T3 Code](https://github.com/pingdotgg/t3code).
-RustyCrew is not affiliated with T3 Tools and is not endorsed by them. What the two do
-differently is in [Differences from T3 Code](differences-from-t3-code.md).
 
 There is no release yet. You [build it from source](getting-started.md), on Linux, macOS or
 Windows.

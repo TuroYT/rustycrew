@@ -1,17 +1,18 @@
 <!doctype html>
 <meta charset="utf-8"><title>The metal of the site, for photographs</title>
-<!-- pictures.py opens this with ?gear, ?stack, ?plate or ?name and photographs the canvas. -->
+<!-- pictures.py opens this with ?gear, ?stack, ?plate, ?name or ?cog-steel-a and photographs the canvas. -->
 <style>body{margin:0}canvas{position:absolute;left:0;top:0;width:100vw;height:100vh}.sparks{visibility:hidden}#place{position:absolute;aspect-ratio:1052.7/612}</style>
 <canvas id="c"></canvas><canvas class="sparks"></canvas><div id="place"></div>
 <script type="module">
-import { forge, mount, tower } from '../js/gear.js';
+import { forge, mount, tower, cog } from '../js/gear.js';
 import { makePlate } from '../js/plate.js';
 const what = location.search.slice(1), c = document.getElementById('c'), place = document.getElementById('place');
 const gl = c.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
 const W = innerWidth, H = innerHeight;
-if (what === 'gear' || what === 'stack') {
+if (/^(gear|stack|cog)/.test(what)) {
   const on = forge(c, gl); on.size(); on.clear();
   if (what === 'gear') mount(on, { x: W / 2, y: H / 2, u: W / 320, rot: 0, tilt: [0, 0], far: 900 });
+  else if (what.startsWith('cog')) { const [, coat, n] = what.split('-'); cog(on, { x: W / 2, y: W * 0.27, u: W / 256 }, coat, coat === 'mark' ? 0 : n === 'a' ? 0.19 : -0.19); }
   else tower(on, { x: W / 2, y: H / 2, u: 2.45 * W / 900, q: 1 });
 } else {
   // The bare plate has its letters far outside the picture.

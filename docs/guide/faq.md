@@ -1,11 +1,34 @@
 ---
 title: Questions
-description: Cost, subscriptions, local models, closing the page, and other things people ask first.
+description: T3 Code, telemetry, cost, subscriptions, local models, closing the page, and other things people ask first.
 group: Help
 order: 42
 ---
 
 # Questions
+
+## Why use this and not T3 Code?
+
+For its weight, or because you want no telemetry. On Linux the desktop app is one file of 34 MB, and
+T3 Code 0.1.16 takes 723 MB there, 288 of them for Electron, the browser and the Node that it brings
+along. RustyCrew uses the web view of the system, WebKitGTK, a package of 145 MB that other programs
+share.
+
+T3 Code does more: it has a built-in browser, voice input, access through its own cloud, and apps for
+iOS and Android. It also has releases, which RustyCrew does not have yet. If you need one of these,
+take T3 Code. [The whole list](differences-from-t3-code.md)
+
+## Is it made by the people of T3 Code?
+
+No. RustyCrew is unofficial, and T3 Tools has nothing to do with it. Please report its bugs
+[here](https://github.com/TuroYT/rustycrew/issues), not to them.
+
+## Does it have telemetry?
+
+No, there is no code for it. T3 Code sends usage events by default, with hashed ids and without your
+prompts, the responses or the contents of files, and you can turn them off:
+[its page on telemetry](https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md) says
+what is in them. [What leaves the computer](security.md#what-leaves-the-computer) with RustyCrew.
 
 ## What does it cost?
 

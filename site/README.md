@@ -10,14 +10,21 @@ web client with a made-up server inside. HTML, CSS, JavaScript and Rust, all in 
 3. A press on Approve on the phone lets the desktop go on. If the visitor does not press, the page does
    after six seconds, with a drawn pointer, and says so. Whoever starts to use it is left alone.
 4. Metal is for what is built: the gear, the parts of the program and the plate the name is cut from.
-5. Orange is hot metal, or the one line that needs you. Never a button, a link or a background.
-6. The app is dark on this page in both themes. The page around it follows the system.
-7. Crewcut, drawn from the letters of the icon, is for titles. Its C is a gear in the name only.
-   B612 is for text, Inter for the app.
+5. Orange is hot metal, or what needs you: the line under the title and Approve in the app. Never a
+   link or a background.
+6. The colours and the fonts are those of the app: RC Cut for titles, Atkinson Hyperlegible for the
+   rest. The app is dark on this page in both themes. The page around it follows the system.
+7. The letters on the plate are drawings after the logo, and no font. They are what the scene cuts,
+   down to the gear in place of the C.
 8. Scenes follow the scroll and never take it. Nothing scrolls the page by itself.
 9. Every scene has a still that tells the same: for reduced motion, without JavaScript, at first paint.
 10. The text comes first and alone. The rest loads after it, moves nothing and never takes the
     keyboard. Everything can be reached with it.
+
+11. The title says what this is: unofficial, lighter, T3 Code, Rust, no telemetry. The same sentence
+    is in `<title>`, in the picture for links and at the top of the README.
+12. A figure stands beside what explains it. T3 Code is compared with respect, and what it does more
+    is said in the same place.
 
 ## Build
 
@@ -68,12 +75,14 @@ page `demo/` plays the same story and opens on the thread `migrations`.
 | `js/clients.js` | The two frames of the desktop and the phone |
 | `js/hand.js` | The pointer that presses when nobody does |
 | `js/metal.js`, `gear.js`, `plate.js` | One WebGL canvas, lent to one scene at a time |
+| `js/weight.js` | Lets the gears of the stacks drop into place |
 | `js/guide.js` | The menu and the search of the guide |
 | `tools/pictures.py` | Makes the stills and the pictures for links again. Run it when the client looks different. |
 | `tools/check.py` | Opens every page in Chrome: console, width, contrast, requests. Then uses the home page: keyboard, focus, the right thread, small windows |
-| `tools/letters.py`, `crewcut.py` | Draw the letters of the plate and the font from the icon |
+| `tools/letters.py` | Draws the letters of the plate from the icon |
+| `weight.json` | The sizes of both programs, which the stacks and the text beside them are made from. `README.md` and `docs/guide/faq.md` name some of them too: change them together. |
 
-The fonts are served from here. B612 and Inter are under the SIL Open Font License, next to them.
+The fonts are served from here. They are under the SIL Open Font License, next to them.
 
 ## Publish
 

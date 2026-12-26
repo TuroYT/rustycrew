@@ -3,12 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>RustyCrew: coding agents at work on your machine</title>
-<meta name="description" content="RustyCrew runs coding agents on your own machine, each on a thread of its own. Follow and answer them from a browser, a desktop window or a paired phone.">
+<title>RustyCrew: an unofficial, lighter T3 Code in Rust, without telemetry</title>
+<meta name="description" content="An unofficial port of T3 Code to Rust: lighter, and without telemetry. It runs Claude Code, Codex and other coding agents on your own machine. Not affiliated with T3 Tools.">
 <!--head-->
-<link rel="preload" href="fonts/crewcut.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/rc-cut.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/site.css">
 <link rel="stylesheet" href="css/home.css">
 <script>document.documentElement.classList.add('js')</script>
@@ -16,7 +15,7 @@
 </head>
 <body>
 <!--sprite-->
-<a class="skip" href="#parts">Skip the demo</a>
+<a class="skip" href="#weight">Skip the demo</a>
 <!--nav-->
 
 <main>
@@ -27,13 +26,11 @@
       <div class="slot"></div>
       <div class="world" role="group" aria-label="Eight threads of the demo. The arrow keys turn the gear."><!--panes--></div>
       <div class="say">
-        <h1><span class="line"><span class="vh" data-say>7</span><span class="drum" aria-hidden="true"><span style="transform:translateY(-6.16em)"><!--digits--></span></span> agents</span> <span class="line">work.</span>
-          <span class="line ask"><span class="vh" data-say>1</span><span class="drum" aria-hidden="true"><span style="transform:translateY(-.88em)"><!--digits--></span></span> <span class="needs">needs</span></span> <span class="line ask you">you.</span></h1>
-        <p class="lead">RustyCrew runs coding agents on your own machine.</p>
-        <p class="more">Claude Code, Codex and agents that speak ACP<span class="wide">, each on a thread of its own. You follow and answer them from a browser, a desktop window or a paired phone.</span><span class="narrow">. Answer them from your phone.</span></p>
-        <p class="acts"><a class="press try" href="demo/">Try the demo</a><a class="press second" href="#build">Build it</a><a class="quiet" href="https://github.com/TuroYT/rustycrew">Read the code</a></p>
-        <p class="hint"><span class="wide">Live demo, made-up projects.</span><span class="narrow">Made-up demo.</span> Press <b>Approve</b>.</p>
-        <p class="fine">Open source, MIT. No release yet.</p>
+        <h1><span class="line">An unofficial,</span> <span class="line">lighter T3 Code</span> <span class="line">in Rust, without</span> <span class="line">telemetry.</span></h1>
+        <p class="lead">RustyCrew runs Claude Code, Codex and other coding agents on your own machine. <span class="tail">You answer them from <span class="wide">a browser, a desktop window or a paired phone.</span><span class="narrow">a browser or your phone.</span></span></p>
+        <p class="acts"><a class="press try" href="demo/">Try the demo</a><a class="press second" href="#weight">See what it weighs</a><a class="quiet" href="#build">Build it</a></p>
+        <p class="hint"><span data-say>7</span> agents work here, <b class="ask"><span data-say>1</span> <span class="needs">needs</span> <span class="you">you.</span></b> <span class="do">Press Approve.</span></p>
+        <p class="fine">Not affiliated with T3 Tools. <span class="wide">MIT licence, no</span><span class="narrow">No</span> release yet.</p>
       </div>
     </div>
 
@@ -49,11 +46,11 @@
           <div class="open"><h2>It waits until you answer.</h2>
           <p>The question stands on every device you paired, and the other agents go on meanwhile.<span class="use-it"> Press <b>Approve</b> or <b>Decline</b> on either of the two.</span></p></div>
         </div>
-        <div class="reach"><button type="button" class="quiet again" hidden>Ask again</button><button type="button" class="press use"><span class="wide">Use the app</span><span class="narrow">Open the app, <!--size--></span></button><a class="skip on" href="#parts">Go on to the parts of the program</a></div>
+        <div class="reach"><button type="button" class="quiet again" hidden>Ask again</button><button type="button" class="press use"><span class="wide">Use the app</span><span class="narrow">Open the app, <!--size--></span></button><a class="skip on" href="#weight">Go on to what it weighs</a></div>
       </div>
       <div class="lens">
         <div class="phone"><img src="img/phone-asks.webp" alt="The same thread on a phone" width="780" height="1634" loading="lazy"></div>
-        <a class="skip on" href="#parts">Go on to the parts of the program</a>
+        <a class="skip on" href="#weight">Go on to what it weighs</a>
         <div class="window">
           <!--near-->
           <picture><source media="(max-aspect-ratio:17/10)" srcset="img/square-asks.webp"><img src="img/desktop-asks.webp" alt="The desktop client on a thread that waits for an approval" width="1600" height="1000" loading="lazy"></picture>
@@ -65,6 +62,20 @@
         <div><button type="button" class="no">Decline</button><button type="button" class="yes">Approve</button></div>
       </div>
     </div>
+  </div>
+</section>
+
+<section class="weight" id="weight" aria-labelledby="weighs">
+  <div class="tell">
+    <h2 id="weighs"><!--ours-->, where T3 Code takes <!--total-->.</h2>
+    <p>One gear stands for <!--ours-->, all that the desktop app of RustyCrew puts on a Linux disk. The stacks are true to that scale.</p>
+  </div>
+  <!--stacks-->
+  <div class="more">
+    <p>T3 Code carries its own browser and Node, so it is the same on every system. RustyCrew is one Rust program and shows itself in the web view of the system, WebKitGTK: a package of <!--webview--> that other programs use too.</p>
+    <h3>T3 Code does more with it</h3>
+    <p>A browser inside the app, voice input, access from anywhere through its own cloud, apps for iOS and Android, more agents with support of their own. RustyCrew has none of these. <a href="guide/differences-from-t3-code/">All that is missing here</a></p>
+    <p class="how">T3 Code <!--version-->, <!--day-->. <a href="https://github.com/TuroYT/rustycrew/blob/main/docs/PERFORMANCE.md">How it was measured</a></p>
   </div>
 </section>
 
@@ -120,10 +131,12 @@
   </div>
   <div class="block leaves">
     <h2>What leaves your machine.</h2>
-    <p class="big">From RustyCrew itself, nothing: no telemetry, and no service behind it.</p>
+    <p class="big">RustyCrew has no telemetry. No part of it reports on you or on what you do.</p>
     <div>
+      <p>T3 Code sends usage events unless you turn them off, with hashed ids and without your prompts, the answers or the contents of files. <a href="https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md">Its own page says what is in them</a>.</p>
+      <p>RustyCrew does read public files once an hour: a list of models from its repository, and the newest version of Claude Code and Codex. Nothing about you is in the request, and a switch in the settings stops it.</p>
       <p>The agents send your messages, and what they read, to the company that runs their model. Git talks to your remotes, and the GitHub command line to GitHub.</p>
-      <p>Only the machine itself can reach the server, until you open it to your network. The one exception is RustyCrew Connect, a relay you would host yourself: it is off by default and not released. <a href="guide/security/">What is protected, and what is not</a></p>
+      <p>Only the machine itself can reach the server, until you open it to your network or link it to RustyCrew Connect, a relay you would host yourself, off by default and not released. <a href="guide/security/">What is protected, and what is not</a></p>
     </div>
   </div>
   <div class="block today" id="where">

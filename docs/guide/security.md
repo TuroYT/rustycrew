@@ -41,9 +41,15 @@ on a network you trust, through Tailscale, or put HTTPS in front:
 
 ## What leaves the computer
 
-RustyCrew has no telemetry, and the project has no server of its own that it could talk to. Your
-server calls no address on the internet by itself, unless you link it to a Connect server: see
-below. These programs do, when they are used:
+RustyCrew has no telemetry, and the project has no server of its own that it could talk to.
+
+By itself your server only reads public files, once an hour: a list of models from the repository of
+RustyCrew on GitHub, and the newest version of Claude Code and Codex from where they are published.
+Nothing about you is in the request. **Look for new models and versions** in **Settings >
+Providers** turns it off. If you link the server to a Connect server, it talks to that one too: see
+below.
+
+These programs use the network when you use them:
 
 - **The agents** send your messages and what they read to the company that runs their model,
   under the terms you have with it. Commands that an agent starts can use the network too.

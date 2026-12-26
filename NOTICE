@@ -180,6 +180,17 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ================================================================================
+Fonts of the website: Atkinson Hyperlegible Next and Mono, RC Cut
+https://github.com/googlefonts/atkinson-hyperlegible-next
+https://github.com/googlefonts/atkinson-hyperlegible-next-mono
+https://github.com/zesstype/Black-Han-Sans
+================================================================================
+
+The files atkinson-*.woff2 in site/fonts, reduced to Latin letters, and rc-cut.woff2, the
+Latin letters of Black Han Sans in a modified version under the name "RC Cut". Their
+licences, the SIL Open Font License 1.1, are the files *-OFL.txt in the same folder.
+
+================================================================================
 Names and marks of agents and services
 ================================================================================
 

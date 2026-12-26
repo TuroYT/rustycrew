@@ -1,0 +1,7 @@
+{
+  "about": "What the scene \"What it weighs\" of the home page draws, in bytes. build.py reads it. How each was measured: docs/PERFORMANCE.md. A size that is null is left out.",
+  "day": "26 December 2026",
+  "rustycrew": { "disk": 33671656, "download": null, "memory": null },
+  "t3code": { "version": "0.1.16", "disk": 722516128, "electron": 288084065, "download": null, "memory": null },
+  "webview": 145344000
+}

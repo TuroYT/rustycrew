@@ -130,7 +130,7 @@ export function forge(canvas, gl) {
     gl.uniform2f(at.uRes, W, H); gl.uniform2f(at.uC, o.x, o.y); gl.uniform1f(at.uU, o.u); gl.uniform1f(at.uRot, o.rot || 0);
     gl.uniform2f(at.uTilt, ...(o.tilt || [0, 0])); gl.uniform1f(at.uZ, o.z || 0); gl.uniform1f(at.uD, o.far || 900); gl.uniform2f(at.uOff, ...(o.off || [0, 0])); gl.uniform1f(at.uGrow, o.grow || 1);
     if (at.uHi) { const [a, b] = o.paint || RUST; gl.uniform3f(at.uHi, ...a); gl.uniform3f(at.uLo, ...b); gl.uniform3f(at.uSun, ...sun); gl.uniform1f(at.uSpark, o.spark ?? 0.35); gl.uniform1f(at.uFade, o.fade ?? 1); }
-    if (at.uSoft) { gl.uniform1f(at.uSoft, o.soft); gl.uniform1f(at.uDark, o.dark); gl.uniform3f(at.uInk, 0.07, 0.09, 0.07); }
+    if (at.uSoft) { gl.uniform1f(at.uSoft, o.soft); gl.uniform1f(at.uDark, o.dark); gl.uniform3f(at.uInk, 0.05, 0.06, 0.07); }
     gl.drawArrays(gl.TRIANGLES, 0, m.n);
   };
   return {
@@ -148,7 +148,7 @@ export function forge(canvas, gl) {
 }
 
 /* ---- The two things the page draws with it ---- */
-const PEARL = [[1, 0.99, 0.95], [0.93, 0.9, 0.84]];
+const PEARL = [[0.97, 0.955, 0.91], [0.84, 0.81, 0.75]];
 /** The gear with its star, over its shadow on the ground. */
 export function mount(on, o, star = 0, pulse = 0) {
   const flat = { ...o, tilt: [0, 0] };
@@ -158,7 +158,7 @@ export function mount(on, o, star = 0, pulse = 0) {
   on.star({ ...o, off: [10 * Math.cos(o.rot), 10 * Math.sin(o.rot)], rot: star, grow: 1 + pulse * 0.22, z: 0, paint: PEARL, spark: 0.3 + pulse });
 }
 
-const DARK = [[0.24, 0.25, 0.24], [0.07, 0.075, 0.07]], PALE = [[0.93, 0.95, 0.91], [0.68, 0.74, 0.67]];
+const DARK = [[0.24, 0.255, 0.27], [0.07, 0.078, 0.086]], PALE = [[0.92, 0.94, 0.955], [0.66, 0.7, 0.735]];
 const COAT = [DARK, RUST, PALE, RUST, DARK, PALE], LEAN = 1.02;
 const clamp = (x) => Math.min(1, Math.max(0, x)), mix = (a, b, t) => a + (b - a) * t, ease = (t) => t * t * (3 - 2 * t);
 /** Six gears on one axis, `q` from together to apart. */
@@ -169,4 +169,13 @@ export function tower(on, { x, y, u, q }, each) {
     on.gear({ ...base, rot, z, paint: COAT[i], spark: 0.3 }); each?.(i, y - z * Math.sin(LEAN) * u);
   }
   on.star({ ...base, z: 2.5 * step + 22 + q * 20, rot: 0, paint: [[1, 0.99, 0.95], [0.9, 0.86, 0.8]], spark: 0.4 });
+}
+
+const COG = { steel: [[0.88, 0.9, 0.92], [0.57, 0.61, 0.65]], iron: [[0.5, 0.53, 0.56], [0.3, 0.325, 0.35]], rust: RUST, mark: RUST };
+/** One gear lying flat, `mark` with the star of the logo, for the stacks of the scene that compares sizes. Without perspective, so
+    that every gear of a stack can be the same picture. `cogs` in build.py knows its measures too. */
+export function cog(on, { x, y, u }, coat, turn) {
+  const o = { x, y, u, tilt: [LEAN, 0], far: 1e6, spark: 0.3 };
+  on.gear({ ...o, rot: turn, paint: COG[coat] });
+  if (coat === 'mark') on.star({ ...o, off: [10, 0], rot: 0, z: 0, paint: PEARL });
 }

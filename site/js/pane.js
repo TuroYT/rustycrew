@@ -26,7 +26,7 @@ const patch = (change) => `<kbd class="patch">${lines(change.patch).filter((l) =
 function card(request) {
   const b = request.body, file = b.changes?.length > 0;
   const what = file ? patch(b.changes[0]) : `<kbd>${esc(b.title || '')}</kbd>`;
-  return `<div class="card"><h3>${ico(file ? 'edit' : 'shield')}${file ? `File change <em>${esc(b.title)}</em>` : 'Command approval'}</h3>${what}<div><span>${esc(b.reason || '')}</span><button type="button" class="no">Decline</button><button type="button" class="yes">Approve</button></div></div>`;
+  return `<div class="card"><h3>${file ? `File change <em>${esc(b.title)}</em>` : 'Command approval'}</h3>${b.reason ? `<p>${esc(b.reason)}</p>` : ''}${what}<div><button type="button" class="yes">Approve</button><button type="button" class="no">Decline</button></div></div>`;
 }
 
 /** `near`: with the changes below each edit. */

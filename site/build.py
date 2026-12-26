@@ -10,6 +10,7 @@ import argparse
 import gzip
 import html
 import json
+import math
 import os
 import pathlib
 import re
@@ -25,7 +26,7 @@ GUIDE = ROOT / "docs/guide"
 HOME = "https://turoyt.github.io/rustycrew/"
 REPO = "https://github.com/TuroYT/rustycrew"
 GROUPS = ["Start", "Work", "Set up", "Reference", "Help"]
-CREWCUT = set(" &',-./0123456789:?’") | {chr(c) for c in range(65, 91)} | {chr(c) for c in range(97, 123)}
+CUT = {chr(c) for c in range(32, 127)} | set("‘’“”")  # what a title may be written with
 
 args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 args.add_argument("--app", type=pathlib.Path)
@@ -52,8 +53,8 @@ def write(path, text):
 def head(root, path, title, about, image="img/share.png"):
     """`root` leads from the page to the home page, `path` is the address of the page."""
     robots = '<meta name="robots" content="noindex">' if path is None else f'<link rel="canonical" href="{HOME}{path}">'
-    return f"""<meta name="theme-color" content="#cbd3c9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1c2722" media="(prefers-color-scheme: dark)">
+    return f"""<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181b1f" media="(prefers-color-scheme: dark)">
 {robots}
 <link rel="icon" href="{root}img/icon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
@@ -64,7 +65,7 @@ def head(root, path, title, about, image="img/share.png"):
 <meta property="og:image" content="{HOME}{image}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The open gear of RustyCrew with threads of agents around it">
+<meta property="og:image:alt" content="An unofficial, lighter T3 Code in Rust, without telemetry. Beside the words, the gear of RustyCrew and its desktop app">
 <meta name="twitter:card" content="summary_large_image">"""
 
 
@@ -95,9 +96,8 @@ def page(root, path, title, about, body, styles=(), scripts=(), here="", classes
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(about)}">
 {head(root, path, title, about)}
-<link rel="preload" href="{root}fonts/crewcut.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="{root}fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="{root}fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{root}fonts/rc-cut.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{root}fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin>
 {links}<script>document.documentElement.classList.add('js')</script>
 {code}</head>
 <body{f' class="{classes}"' if classes else ''}>
@@ -147,7 +147,7 @@ def pane(part, i, classes):
     asks = asks.get("ask") if isinstance(asks, dict) else None
     feed = "".join(row(b) for b in beats[-(4 if asks else 5):])
     if asks:
-        feed += f'<div class="card"><h3>{icon("shield")}Command approval</h3><kbd>{esc(asks[0])}</kbd><div><span>{esc(asks[1])}</span><button type="button" class="no">Decline</button><button type="button" class="yes">Approve</button></div></div>'
+        feed += f'<div class="card"><h3>Command approval</h3><p>{esc(asks[1])}</p><kbd>{esc(asks[0])}</kbd><div><button type="button" class="yes">Approve</button><button type="button" class="no">Decline</button></div></div>'
     brand = {"claude": ("claude", "0 0 256 257"), "codex": ("openai", "100 100 411 411")}.get(part["agent"])
     logo = f'<svg class="logo {brand[0]}" viewBox="{brand[1]}" aria-hidden="true"><use href="#i-{brand[0]}"/></svg>' if brand else icon("bot")
     lone = "lone" in classes or "near" in classes
@@ -157,6 +157,85 @@ def pane(part, i, classes):
 <header><span class="tile {part['project']}" aria-hidden="true">{MARK[part['project']]}</span>{title}{logo}</header>
 <div class="feed">{feed}</div>
 <footer><svg class="cog" viewBox="230 132 248 248" aria-hidden="true"><use href="#i-cog"/></svg><span class="state">{'Approval' if asks else 'Working'}</span><time></time>{go}</footer></article>"""
+
+
+# ---- What it weighs ---------------------------------------------------------------------------
+
+# A gear in the pictures img/cog-*.webp: `cog` in js/gear.js draws it on 256 units, seen from above
+# at an angle of 1.02. STEP is its thickness as seen, FOOT the empty rim under it.
+WIDE, THICK, LEAN = 256, 26, 1.02
+STEP = THICK * math.sin(LEAN)
+FOOT, HIGH = 14.5, 170
+
+
+def cogs(parts, unit, under=0.0):
+    """A stack as high as its parts together, one gear for each `unit`. A gear that is only part of
+    one is sunk into the gear below, so the height is exact."""
+    out, done = "", under
+    for coat, size in parts:
+        n = size / unit
+        for i in range(math.ceil(n - 0.02)):
+            k = done + min(i, max(n - 1, 0))
+            top = coat == "rust" and i + 1 >= n - 0.02
+            name = "mark-a" if top else f"{coat}-{'ab'[(i + (coat != 'steel')) % 2]}"
+            out += f'<img src="img/cog-{name}.webp" alt="" width="512" height="340" loading="lazy" style="--k:{k:.3f}">'
+        done += n
+    return out, done
+
+
+def ghosts(size, unit):
+    """What is not ours but needed: gears in outline, under ours."""
+    n, w, c = size / unit, (2 * math.pi - 1.32) / 13, math.cos(LEAN)
+    edge, a = [(101, .66)], .66
+    for t in range(7):
+        s, e = a + (0.16 * w if t else 0), a + w - (0.16 * w if t < 6 else 0)
+        edge += [(124, s + (e - s) * i / 5) for i in range(6)] + [(101, a + w)]
+        a += w
+        if t < 6:
+            edge += [(101, a + w * i / 5) for i in range(1, 6)]
+            a += w
+    edge += [(59, a - (a - .66) * i / 40) for i in range(41)]
+    high = n * STEP + HIGH - STEP
+
+    def face(at, turn, more=""):
+        points = " ".join(f"{128 + r * math.cos(b + turn):.1f},{high - FOOT - 124 * c - 1 - at * STEP + r * math.sin(b + turn) * c:.1f}" for r, b in edge)
+        return f'<polygon points="{points}"{more}/>'
+
+    out = ""
+    for i in range(math.ceil(n - 0.02)):
+        k, turn = min(i, n - 1), 0.19 if i % 2 else -0.19
+        out += face(k, turn) + "".join(face(k + j / 8, turn, ' class="in"') for j in range(1, 8)) + face(k + 1, turn)
+    return f'<svg class="ghosts" viewBox="0 0 {WIDE} {high:.0f}" aria-hidden="true">{out}</svg>', n
+
+
+def weights():
+    """The stacks of the home page and the figures in its text, all from weight.json."""
+    w = json.loads(read("weight.json"))
+    ours, theirs, unit = w["rustycrew"], w["t3code"], w["rustycrew"]["disk"]
+    mb = lambda n: f"{n / 1e6:.0f} MB"
+
+    def stack(parts, extra=0, more=""):
+        below, high = ghosts(extra, unit) if extra else ("", 0.0)
+        inside, high = cogs(parts, unit, high)
+        return f'<div class="stack" style="--n:{high:.3f}">{below}{inside}{more}</div>'
+
+    pairs = []
+    for key, title in (("disk", "On disk"), ("memory", "In memory, idle"), ("download", "To download")):
+        if not (ours[key] and theirs[key]):
+            continue
+        steel, borrowed, names = [("steel", theirs[key])], "", ""
+        if key == "disk":
+            app = theirs["disk"] - theirs["electron"]
+            steel = [("iron", app), ("steel", theirs["electron"])]
+            borrowed = f'<span>and {mb(w["webview"])} it borrows, in outline</span>'
+            for text, size, at in (("Electron, which is a browser and Node", theirs["electron"], app + theirs["electron"] / 2), ("T3 Code itself", app, app - unit)):
+                names += f'<p class="part" style="--at:{at / unit:.2f}"><b>{mb(size)}</b> {text}</p>'
+        pairs.append(f"""<div class="pair {key}">
+{stack(steel)}{stack([("rust", ours[key])], w["webview"] if borrowed else 0, names)}
+<h3>{title}</h3>
+<p>T3 Code<b>{mb(theirs[key])}</b></p><p>RustyCrew<b>{mb(ours[key])}</b>{borrowed}</p>
+</div>""")
+    return {"stacks": f'<div class="stacks" data-n="{len(pairs)}">' + "\n".join(pairs) + "</div>", "ours": mb(unit), "total": f'{theirs["disk"] / 1e6:.0f}', "webview": mb(w["webview"]), "version": theirs["version"], "day": w["day"]}
 
 
 # ---- The client -------------------------------------------------------------------------------
@@ -185,8 +264,11 @@ def app():
         text = text.replace(old, new)
     file.write_text(text, encoding="utf-8")
     loaded = [f for f in (OUT / "app").rglob("*") if f.suffix in (".wasm", ".js", ".css", ".html")]
-    size = sum(len(gzip.compress(f.read_bytes(), 6)) for f in loaded) + sum(f.stat().st_size for f in (OUT / "app/fonts").glob("*latin-wght-normal.woff2"))
+    size = sum(len(gzip.compress(f.read_bytes(), 6)) for f in loaded) + sum(f.stat().st_size for f in (OUT / "app/fonts").glob("*.woff2") if re.search(r"latin-wght-normal|^rc-cut|^atkinson-(next|mono)\.", f.name))
     return f"{size / 1e6:.1f} MB"
+
+
+FONTS = {"rc-cut-OFL.txt": "RC Cut", "atkinson-next-OFL.txt": "Atkinson Hyperlegible Next", "atkinson-mono-OFL.txt": "Atkinson Hyperlegible Mono"}
 
 
 def licences():
@@ -194,7 +276,7 @@ def licences():
     third = OUT / "licences/THIRD_PARTY_LICENSES.txt"
     more = '<li><a href="THIRD_PARTY_LICENSES.txt">The Rust crates</a><span>The libraries compiled into the program and into the demo of this site.</span></li>' if third.exists() else ""
     text = "\n".join(f'<section><h2 id="{name.lower()}">{title}</h2><pre class="legal">{esc((ROOT / name).read_text(encoding="utf-8").strip())}</pre></section>' for name, title in (("LICENSE", "RustyCrew"), ("NOTICE", "What it is ported from")))
-    fonts = "".join(f'<li><a href="../fonts/{file.name}">{file.stem.removesuffix("-OFL").capitalize()}</a><span>The font, under the SIL Open Font License.</span></li>' for file in sorted((SITE / "fonts").glob("*.txt")))
+    fonts = "".join(f'<li><a href="../fonts/{file.name}">{FONTS[file.name]}</a><span>The font, under the SIL Open Font License.</span></li>' for file in sorted((SITE / "fonts").glob("*.txt")))
     write("licences/index.html", page("../", "licences/", "Licences: RustyCrew", "The licences of RustyCrew and of what it is made of.", f"""<a class="skip" href="#text">Skip the menu</a>
 {nav('../')}
 <main id="text" class="shelf"><div class="top"><h1>Licences</h1></div>
@@ -228,7 +310,7 @@ def front(file):
             raise SystemExit(f"{file}: no {key}")
     if meta["group"] not in GROUPS:
         raise SystemExit(f"{file}: the group {meta['group']} is not known")
-    if odd := set(meta["title"]) - CREWCUT:
+    if odd := set(meta["title"]) - CUT:
         raise SystemExit(f"{file}: the font of the titles has no {' '.join(odd)}")
     return meta | {"slug": file.stem, "order": int(meta["order"]), "text": text[m.end():], "file": file}
 
@@ -404,9 +486,8 @@ def main():
 
     home = read("index.html")
     title, about = (html.unescape(re.search(p, home)[1]) for p in (r"<title>(.*?)</title>", r'name="description" content="(.*?)"'))
-    digits = "".join(f'<i data-d="{n}"></i>' for n in range(9))
     for mark, text in {
-        "head": head("", "", title, about), "sprite": read("parts/sprite.svg"), "nav": nav(""), "footer": foot(""), "digits": digits, "size": size,
+        "head": head("", "", title, about), "sprite": read("parts/sprite.svg"), "nav": nav(""), "footer": foot(""), "size": size, **weights(),
         "letters": read("parts/letters.svg"),
         "panes": "\n".join(pane(p, i, " chosen" if i == 0 else "") for i, p in enumerate(crew)),
         "lone": "".join(pane(p, 0, " lone") for p in crew if p["id"] == "name"),

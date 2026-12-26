@@ -115,7 +115,7 @@ async def behaves(base):
         expect(await tab(c, "document.activeElement.matches('.on')", 12), "Tab leaves the phone again")
         await c.key("Enter")
         await asyncio.sleep(0.5)
-        expect(await c.js("Math.abs(document.querySelector('.parts').getBoundingClientRect().top) < 5"), "a link goes on to the next part")
+        expect(await c.js("Math.abs(document.querySelector('.weight').getBoundingClientRect().top) < 5"), "a link goes on to the next part")
 
     for size, calm in (((1440, 900), False), ((390, 844), False), ((1440, 900), True)):
         async with Chrome(size, calm=calm, mobile=size[0] < 900) as c:

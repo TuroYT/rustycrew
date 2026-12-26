@@ -4,29 +4,29 @@
      themes (1200x700). -->
 <link rel="stylesheet" href="../css/site.css">
 <style>
-body{width:100vw;height:100vh;overflow:hidden;position:relative;background:#cbd3c9;color:#17120e}
-.gear{position:absolute;width:800px;height:800px;max-width:none;left:478px;top:-150px}
-.app{position:absolute;left:700px;top:196px;width:800px;border-radius:12px;box-shadow:0 0 0 1px #0008,0 40px 60px -20px #0a0f0cb0}
-.words{position:absolute;left:56px;top:48px;width:430px}
-.mark{font-size:30px;gap:14px}.mark img{width:50px}
-h1{font-size:84px;margin-top:80px;white-space:nowrap}h1 span{display:block}h1 .you{color:#a62c08}
-p{font-size:22px;font-weight:700;line-height:1.35;margin-top:26px}
+body{width:100vw;height:100vh;overflow:hidden;position:relative;background:#181b1f;color:#eef1f3}
+.gear{position:absolute;width:800px;height:800px;max-width:none;left:566px;top:-150px}
+.app{position:absolute;left:780px;top:206px;width:800px;border-radius:6px;box-shadow:0 0 0 1px #eef1f324,0 40px 60px -20px #0a0f0cb0}
+.words{position:absolute;left:56px;top:48px;width:560px}
+.mark{font-size:36px;gap:14px}.mark img{width:50px}
+h1{font-size:68px;line-height:1;margin-top:70px;white-space:nowrap}h1 span{display:block}
+p{font-size:24px;line-height:1.35;margin-top:30px;color:#a7b0b8}
 .readme{display:none}
 /* The top of README.md: the name, then the question on the phone beside what came of it on the desktop. */
 html:has(.of-readme),.of-readme{background:none}
 .of-readme>:not(.readme){display:none}
 .of-readme .readme{display:block;position:absolute;inset:0;border-radius:20px;background:var(--ground);color:var(--ink);overflow:hidden}
-.readme .mark{position:absolute;left:43px;top:44px;font-size:188px;line-height:1;display:block;height:150px}
-.readme .mark span{padding:0;display:block;margin-top:-24px;white-space:nowrap}
-.readme .desk{position:absolute;left:48px;top:222px;width:872px;border-radius:12px;box-shadow:0 0 0 1px #0008,0 30px 50px -18px #0a0f0c85}
+.readme .mark{position:absolute;left:43px;top:44px;font-size:182px;line-height:1;display:block;height:150px}
+.readme .mark span{padding:0;display:block;margin-top:-32px;white-space:nowrap}
+.readme .desk{position:absolute;left:48px;top:222px;width:872px;border-radius:6px;box-shadow:0 0 0 1px #0008,0 30px 50px -18px #0a0f0c85}
 .readme .tel{position:absolute;left:896px;top:206px;width:256px;border-radius:32px;box-shadow:0 0 0 1px #3b3b3b,0 0 0 8px #111,0 0 0 9px #ffffff30,0 34px 50px -10px #0a0f0c}
 </style>
 <script>addEventListener('DOMContentLoaded', () => { document.body.className = location.search.replace('?', 'of-'); });</script>
 <body>
 <img class="gear" src="../img/gear.webp" alt=""><img class="app" src="../img/desktop-asks.webp" alt="">
 <div class="words"><div class="mark"><img src="../../assets/icon.svg" alt=""><span>RustyCrew</span></div>
-<h1><span>7 agents</span><span>work.</span><span class="you">1 needs</span><span class="you">you.</span></h1>
-<p>Runs coding agents on your own machine. Open source, in Rust.</p></div>
+<h1><span>An unofficial,</span><span>lighter T3 Code</span><span>in Rust, without</span><span>telemetry.</span></h1>
+<p>Runs coding agents on your own machine.<br>Not affiliated with T3 Tools.</p></div>
 <div class="readme"><div class="mark"><span>RustyCrew</span></div>
 <img class="desk" src="../img/desktop-done.webp" alt=""><img class="tel" src="../img/phone-asks.webp" alt=""></div>
 </body>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the still pictures of the site again, with the same code that draws the page.
 
-pictures.py metal            gear, stack, plate and name: after a change of gear.js or plate.js
+pictures.py metal            gear, stack, cogs, plate and name: after a change of gear.js or plate.js
 pictures.py app              the clients, from a built site (build.py --app ...)
 pictures.py share            the pictures for links to the site and to the repository, and the top of README.md
 Needs Chrome, ImageMagick and the Python package websockets.
@@ -24,9 +24,13 @@ def webp(png, name, quality=84, *more):
     print(name, (IMG / name).stat().st_size // 1024, "KB")
 
 
+# Two turns of each, so that the teeth of a stack do not run into one another.
+COGS = ("cog-steel-a", "cog-steel-b", "cog-iron-a", "cog-iron-b", "cog-rust-a", "cog-rust-b", "cog-mark-a")
+
+
 async def metal():
     base = serve(SITE, under="/")
-    for what, size in {"gear": (1000, 1000), "stack": (900, 1200), "plate": (1600, 1400), "name": (1600, 986)}.items():
+    for what, size in {"gear": (1000, 1000), "stack": (900, 1200), "plate": (1600, 1400), "name": (1600, 986), **{cog: (512, 340) for cog in COGS}}.items():
         async with Chrome(size) as c:
             await c.open(f"{base}tools/stills.html?{what}", 1)
             while await c.js("document.title") != "ready":
@@ -35,6 +39,8 @@ async def metal():
             if c.problems:
                 print(c.problems)
     webp(TMP / "gear.png", "gear.webp")
+    for cog in COGS:
+        webp(TMP / f"{cog}.png", f"{cog}.webp", 82)
     webp(TMP / "stack.png", "stack.webp")
     webp(TMP / "plate.png", "plate.webp", 60)
     # Around the letters the picture fades, so that it lies on any plate.

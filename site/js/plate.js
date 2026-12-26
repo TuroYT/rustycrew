@@ -1,4 +1,4 @@
-// The plate of the name: brushed steel under dark green lacquer, scribed, then cut by four heads.
+// The plate of the name: brushed steel under a dark lacquer, scribed, then cut by four heads.
 // One quad, one shader, drawn only while something moves.
 const FRAG = `#version 300 es
 precision highp float;
@@ -51,8 +51,8 @@ vec3 dyed(vec2 p, float d, float cutAge){
   float lap = stroke(q + 400., 760., 46.) * .5 + stroke(q + 77., 420., 9.) * .3 + stroke(q, 190., 1.6) * .2;
   float thin = .05 + smoothstep(.52, .88, lap) * .22;
   float lum = dot(m, vec3(.33));
-  vec3 dye = mix(vec3(.030, .048, .040), vec3(.105, .155, .130), smoothstep(.10, .92, lum)) + vec3(.55, .66, .60) * shine * .14;
-  vec3 c = mix(dye, m * vec3(.62, .74, .68), clamp(thin, 0., 1.));
+  vec3 dye = mix(vec3(.036, .042, .049), vec3(.118, .135, .154), smoothstep(.10, .92, lum)) + vec3(.58, .63, .68) * shine * .14;
+  vec3 c = mix(dye, m * vec3(.66, .70, .74), clamp(thin, 0., 1.));
   // Heat takes the dye off beside a cut and colours the steel.
   if (cutAge > 0.) {
     float b = smoothstep(4.6 * px, 1.8 * px, d + n(q * .021) * 1.6 * px) * smoothstep(0., .25, cutAge);
@@ -83,7 +83,7 @@ void main(){
   bool loose = t > 0. && since > 0.;
   float cutAge = t > 0. && s.y < t ? age : -1.;
   vec3 c = dyed(p, abs(d), cutAge);
-  c = mix(c, vec3(.86, .90, .84), scribed(p, d) * .92);
+  c = mix(c, vec3(.86, .89, .92), scribed(p, d) * .92);
 
   if (loose) {
     // The rust under the sheet, in the shadow of the edge.
@@ -124,7 +124,7 @@ void main(){
   float open_ = loose ? clamp(1. - since * 7., 0., 1.) : 1.;   // the cut stays black until the piece moves
   if (cutAge >= 0. && open_ > 0.) {
     float hot = exp(-age * 2.3);
-    vec3 kerf = mix(vec3(.02, .025, .02), mix(vec3(1., .30, .05), vec3(1., .93, .75), smoothstep(.55, 1., hot)), smoothstep(.04, .5, hot));
+    vec3 kerf = mix(vec3(.02, .022, .025), mix(vec3(1., .30, .05), vec3(1., .93, .75), smoothstep(.55, 1., hot)), smoothstep(.04, .5, hot));
     c = mix(c, kerf, near(d, 2.6 * px) * open_);
     c += vec3(1., .38, .10) * exp(-abs(d) / (3.5 * px)) * hot * hot * .55 * open_;
   }
