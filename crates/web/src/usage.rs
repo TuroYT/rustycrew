@@ -538,6 +538,14 @@ fn ChartView(chart: Memo<Chart>, range: Range, metric: Signal<Metric>) -> impl I
                 <p class="usage-readout" aria-live="off">{readout}</p>
             </figcaption>
             <svg viewBox=format!("0 0 {WIDTH} {HEIGHT}") role="img" aria-label=summary>
+                <defs>
+                    <pattern id="usage-hatch" width="4" height="4" patternUnits="userSpaceOnUse">
+                        <path class="chart-hatch" d="M-1 1L1 -1M0 4L4 0M3 5L5 3"/>
+                    </pattern>
+                    <pattern id="usage-hatch-back" width="4" height="4" patternUnits="userSpaceOnUse">
+                        <path class="chart-hatch" d="M-1 3L1 5M0 0L4 4M3 -1L5 1"/>
+                    </pattern>
+                </defs>
                 {move || chart.with(|chart| chart_body(chart, metric.get(), hovered))}
             </svg>
         </figure>

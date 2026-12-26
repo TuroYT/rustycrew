@@ -10,13 +10,20 @@ use crate::fuzzy;
 use crate::router::{Route, Section};
 use crate::settings::save::change_settings;
 use crate::ui::float::{Align, Side};
-use crate::ui::{AgentLogo, Button, Glyph, Icon, Kind, Popover, Size, Switch};
+use crate::ui::{
+    AgentLogo, Button, Glyph, Icon, Kind, MenuButton, MenuEntry, Popover, Segmented, Size, Switch,
+};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::AgentsRefresh;
-use rustycrew_proto::{AgentId, AgentInfo, AgentStatus, EffortInfo, FavoriteModel, RunConfig};
+use rustycrew_proto::{
+    AgentId, AgentInfo, AgentStatus, EffortInfo, FavoriteModel, ModelOption, RunConfig,
+};
 use std::collections::HashSet;
+
+/// The option that stands at the foot of the panel, as a pair of buttons.
+const FAST: &str = "fast";
 
 /// What the rail stands on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +49,10 @@ struct Row {
     /// The company, for an agent that offers the models of several.
     group: String,
     favorite: bool,
+    /// Older, and folded away unless it is a favorite.
+    legacy: bool,
+    /// Other names, to search by.
+    aliases: String,
     /// Why it cannot be chosen.
     off: Option<String>,
 }
@@ -57,6 +68,8 @@ fn rows_of(agent: &AgentInfo, favorites: &[FavoriteModel]) -> Vec<Row> {
         name: "Default".into(),
         group: String::new(),
         favorite: false,
+        legacy: false,
+        aliases: String::new(),
         off: off.clone(),
     });
     let models = models.into_iter().map(|model| Row {
@@ -66,7 +79,9 @@ fn rows_of(agent: &AgentInfo, favorites: &[FavoriteModel]) -> Vec<Row> {
         group: model_group(&model.id).to_owned(),
         favorite: favorites
             .iter()
-            .any(|star| star.agent == agent.id && star.model == model.id),
+            .any(|star| star.agent == agent.id && model.is(&star.model)),
+        legacy: model.legacy,
+        aliases: model.aliases.join(" "),
         off: off.clone(),
     });
     unnamed_default.into_iter().chain(models).collect()
@@ -77,7 +92,8 @@ fn rows(agents: &[AgentInfo], tab: &Tab, query: &str, favorites: &[FavoriteModel
     let all = || agents.iter().flat_map(|agent| rows_of(agent, favorites));
     if !query.trim().is_empty() {
         return fuzzy::rank(query.trim(), all(), |row| {
-            format!("{} {}", row.name, row.model.as_deref().unwrap_or_default())
+            let id = row.model.as_deref().unwrap_or_default();
+            format!("{} {id} {}", row.name, row.aliases)
         })
         .into_iter()
         .map(|(row, _)| Row {
@@ -90,8 +106,10 @@ fn rows(agents: &[AgentInfo], tab: &Tab, query: &str, favorites: &[FavoriteModel
         Tab::Favorites => {
             let all: Vec<Row> = all().collect();
             let find = |star: &FavoriteModel| {
+                let agent = agents.iter().find(|agent| agent.id == star.agent)?;
+                let model = agent.model(&star.model)?;
                 let same =
-                    |row: &&Row| row.agent == star.agent && row.model.as_ref() == Some(&star.model);
+                    |row: &&Row| row.agent == star.agent && row.model.as_ref() == Some(&model.id);
                 all.iter().find(same).cloned()
             };
             favorites
@@ -120,9 +138,46 @@ enum Line {
         open: bool,
     },
     Model(Row),
+    /// Shows the older models, or folds them away again.
+    More {
+        open: bool,
+    },
+    /// Runs what was typed, which no list has.
+    Typed {
+        agent: AgentId,
+        model: String,
+    },
 }
 
-fn lines(rows: Vec<Row>, closed: &HashSet<String>) -> Vec<Line> {
+/// The whole list. `more` shows the older models, which stand aside in the tab of an agent.
+fn lines(rows: Vec<Row>, closed: &HashSet<String>, more: Option<bool>) -> Vec<Line> {
+    let aside = |row: &Row| more.is_some() && row.legacy && !row.favorite;
+    let (older, current): (Vec<_>, Vec<_>) = rows.into_iter().partition(aside);
+    if current.is_empty() {
+        return grouped(older, closed);
+    }
+    let mut out = grouped(current, closed);
+    if !older.is_empty() {
+        let open = more.unwrap_or_default();
+        out.push(Line::More { open });
+        out.extend(older.into_iter().filter(|_| open).map(Line::Model));
+    }
+    out
+}
+
+/// What was typed, when it can be a model of `agent` that its list does not have.
+fn typed(agent: &AgentInfo, query: &str) -> Option<Line> {
+    let model = query.trim();
+    let is_id = model.chars().count() >= 3
+        && !model.contains(char::is_whitespace)
+        && !agent.models.is_empty();
+    (is_id && agent.model(model).is_none()).then(|| Line::Typed {
+        agent: agent.id.clone(),
+        model: model.to_owned(),
+    })
+}
+
+fn grouped(rows: Vec<Row>, closed: &HashSet<String>) -> Vec<Line> {
     let mut out = Vec::new();
     let mut group = String::new();
     for row in &rows {
@@ -142,8 +197,10 @@ fn lines(rows: Vec<Row>, closed: &HashSet<String>) -> Vec<Line> {
 }
 
 /// Whether this row is what the next turn uses.
-fn is_chosen(row: &Row, config: &RunConfig, default: Option<&str>) -> bool {
-    row.agent == config.agent && row.model.as_deref() == config.model.as_deref().or(default)
+fn is_chosen(row: &Row, config: &RunConfig, agent: Option<&AgentInfo>) -> bool {
+    let chosen = config.model.as_deref();
+    let known = agent.and_then(|agent| effective_model(agent, chosen));
+    row.agent == config.agent && row.model.as_deref() == known.map(|model| &*model.id).or(chosen)
 }
 
 fn toggle_favorite(app: App, row: &Row) {
@@ -171,6 +228,31 @@ fn toggle_favorite(app: App, row: &Row) {
     });
 }
 
+/// Adds a model to the settings of the agent, so that every list has it from now on.
+fn remember_model(app: App, agent: &AgentId, model: String) {
+    let agent = agent.clone();
+    let saved = change_settings(app, |settings| {
+        let own = &mut settings.agents.entry(agent).or_default().extra_models;
+        if !own.contains(&model) {
+            own.push(model);
+        }
+    });
+    spawn_local(async move {
+        match saved.await {
+            Ok(settings) => app.shell.settings.set(settings),
+            Err(error) => app.ui.toasts.error(error.message),
+        }
+    });
+}
+
+/// The name of a model next to the logo of its agent, which says the rest.
+fn short_name(name: &str) -> &str {
+    name.strip_prefix("Claude ")
+        .map(str::trim_start)
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(name)
+}
+
 /// The next one in a list, going round.
 fn around(at: usize, count: usize, by: isize) -> usize {
     let count = count.max(1) as isize;
@@ -189,12 +271,40 @@ impl Picker {
     fn efforts(self) -> Vec<EffortInfo> {
         let model = self.config.with(|config| config.model.clone());
         self.agent.with(|agent| {
-            agent
-                .as_ref()
-                .and_then(|agent| effective_model(agent, model.as_deref()))
-                .map(|model| model.efforts.clone())
-                .unwrap_or_default()
+            let efforts = agent.as_ref().map(|agent| agent.efforts(model.as_deref()));
+            efforts.unwrap_or_default()
         })
+    }
+
+    fn options(self) -> Vec<ModelOption> {
+        let model = self.config.with(|config| config.model.clone());
+        self.agent.with(|agent| {
+            let model = agent
+                .as_ref()
+                .and_then(|agent| effective_model(agent, model.as_deref()));
+            model.map(|model| model.options.clone()).unwrap_or_default()
+        })
+    }
+
+    fn set_option(self, option: &ModelOption, value: String) {
+        let config = self.config.get_untracked();
+        self.on_change
+            .run(config::with_option(&config, option, value));
+    }
+
+    /// Runs a model that is in no list. The program says so if it does not know it either.
+    fn choose_typed(self, agent: &AgentId, model: String) {
+        let Some(agent) = self.app.shell.agent_untracked(agent) else {
+            return;
+        };
+        remember_model(self.app, &agent.id, model.clone());
+        let config = config::with_agent(&self.config.get_untracked(), &agent);
+        self.on_change.run(RunConfig {
+            model: Some(model),
+            effort: None,
+            options: Default::default(),
+            ..config
+        });
     }
 
     fn choose(self, row: &Row) {
@@ -213,7 +323,7 @@ impl Picker {
 
     fn choose_effort(self, effort: String) {
         self.on_change.run(RunConfig {
-            effort: Some(effort),
+            effort: Some(effort).filter(|effort| !effort.is_empty()),
             ..self.config.get_untracked()
         });
     }
@@ -342,7 +452,7 @@ pub fn ModelButton(
             }
         >
             <AgentLogo agent/>
-            <span class="control-label">{move || model.get()}</span>
+            <span class="control-label">{move || model.with(|name| short_name(name).to_owned())}</span>
             {move || mark.get().map(|mark| match mark {
                 Mark::Word(word) => view! { <span class="control-effort">{word}</span> }.into_any(),
                 Mark::Bars { count, filled } => {
@@ -426,15 +536,22 @@ fn Panel(picker: Picker, start: Start, close: Callback<()>) -> impl IntoView {
     let to_rail = Callback::new(move |()| focus_first(".model-rail [aria-selected=true]"));
     let on_efforts = Callback::new(move |()| to_efforts());
     let back = Callback::new(move |()| to_search());
-    let has_column = Memo::new(move |_| !picker.efforts().is_empty() || picker.can_plan());
+    let options = Memo::new(move |_| picker.options());
+    let fast = Memo::new(move |_| {
+        options.with(|options| options.iter().find(|option| option.id == FAST).cloned())
+    });
+    let has_column = Memo::new(move |_| {
+        !picker.efforts().is_empty() || picker.can_plan() || !options.with(Vec::is_empty)
+    });
     view! {
         <div class="model-picker" on:keydown=on_key>
             <Rail app agents tab tabs on_turn=turn on_right=back/>
-            <Models picker agents tab query search on_pick=pick on_left=to_rail on_right=on_efforts/>
+            <Models picker agents tab query search on_pick=pick on_left=to_rail on_right=on_efforts close/>
             <Show when=move || has_column.get()>
-                <Efforts picker on_left=back/>
+                <Efforts picker options on_left=back/>
             </Show>
             <footer class="model-foot">
+                {move || fast.get().map(|option| view! { <Speed picker option/> })}
                 <PermissionsButton
                     agent=picker.agent config=picker.config on_change=picker.on_change
                     class="control control-xs" chevron=true
@@ -529,33 +646,48 @@ fn Models(
     on_pick: Callback<Row>,
     on_left: Callback<()>,
     on_right: Callback<()>,
+    close: Callback<()>,
 ) -> impl IntoView {
     let app = picker.app;
     let closed = RwSignal::new(HashSet::<String>::new());
+    // Open from the start when the model in use is one of the older ones.
+    let more = RwSignal::new(untrack(|| {
+        let model = picker.config.with(|config| config.model.clone());
+        let is_older = |agent: &AgentInfo| {
+            effective_model(agent, model.as_deref()).is_some_and(|model| model.legacy)
+        };
+        picker
+            .agent
+            .with(|agent| agent.as_ref().is_some_and(is_older))
+    }));
+    // The agent on show, or the one in use while the favorites are.
+    let shown = Memo::new(move |_| match tab.get() {
+        Tab::Agent(id) => app.shell.agent(&id),
+        Tab::Favorites => picker.agent.get(),
+    });
     let lines = Memo::new(move |_| {
         let rows = app.shell.settings.with(|settings| {
             agents.with(|agents| {
                 query.with(|query| rows(agents, &tab.get(), query, &settings.favorite_models))
             })
         });
-        closed.with(|closed| lines(rows, closed))
-    });
-    let default = Memo::new(move |_| {
-        picker
-            .agent
-            .with(|agent| agent.as_ref().and_then(|agent| agent.default_model.clone()))
+        let is_listed = query.with(|query| query.trim().is_empty())
+            && tab.with(|tab| matches!(tab, Tab::Agent(_)));
+        let more = is_listed.then(|| more.get());
+        let mut lines = closed.with(|closed| lines(rows, closed, more));
+        lines.extend(shown.with(|agent| query.with(|query| typed(agent.as_ref()?, query))));
+        lines
     });
     let chosen = move |row: &Row| {
-        picker
-            .config
-            .with(|config| default.with(|default| is_chosen(row, config, default.as_deref())))
+        let (config, agent) = (picker.config, picker.agent);
+        config.with(|config| agent.with(|agent| is_chosen(row, config, agent.as_ref())))
     };
     let at = RwSignal::new(0usize);
     // A new list starts on the model in use, a search on its best result.
     Effect::new(move |_| {
         let searched = query.with(|query| !query.is_empty());
         tab.track();
-        let start = lines.with(|lines| {
+        let start = lines.with_untracked(|lines| {
             let same = |line: &Line| matches!(line, Line::Model(row) if untrack(|| chosen(row)));
             let first = lines.iter().position(|line| matches!(line, Line::Model(_)));
             let own = lines.iter().position(same).filter(|_| !searched);
@@ -583,6 +715,11 @@ fn Models(
         Line::Group { name, .. } => toggle_group(&name),
         Line::Model(row) if row.off.is_none() => on_pick.run(row),
         Line::Model(_) => {}
+        Line::More { .. } => more.update(|more| *more = !*more),
+        Line::Typed { agent, model } => {
+            picker.choose_typed(&agent, model);
+            close.run(());
+        }
     };
     let on_key = move |event: web_sys::KeyboardEvent| {
         if event.is_composing() || event.ctrl_key() || event.meta_key() || event.alt_key() {
@@ -645,18 +782,19 @@ fn Models(
                 let is_current = Memo::new(move |_| at.get() == place);
                 let class = match &line {
                     Line::Group { .. } => "model-row model-group",
-                    Line::Model(_) => "model-row",
+                    Line::More { .. } => "model-row model-more",
+                    Line::Model(_) | Line::Typed { .. } => "model-row",
                 };
                 let is_on = match &line {
                     Line::Model(row) => {
                         let row = row.clone();
                         Signal::derive(move || chosen(&row))
                     }
-                    Line::Group { .. } => Signal::stored(false),
+                    _ => Signal::stored(false),
                 };
                 let off = match &line {
                     Line::Model(row) => row.off.clone(),
-                    Line::Group { .. } => None,
+                    _ => None,
                 };
                 let is_off = off.is_some();
                 view! {
@@ -684,6 +822,17 @@ fn Models(
                                 }.into_any()
                             }
                             Line::Model(row) => view! { <ModelLine app row is_on/> }.into_any(),
+                            Line::More { open } => view! {
+                                <span class="model-name">{if open { "Show less" } else { "Show more" }}</span>
+                            }.into_any(),
+                            Line::Typed { agent, model } => {
+                                let agent = app.shell.agent_untracked(&agent);
+                                view! {
+                                    <AgentLogo agent=Signal::derive(move || agent.clone())/>
+                                    <span class="model-name" dir="auto">{format!("Use {model}")}</span>
+                                    <small>"Not in the list"</small>
+                                }.into_any()
+                            }
                         }}
                     </div>
                 }
@@ -761,15 +910,108 @@ fn ModelLine(app: App, row: Row, is_on: Signal<bool>) -> impl IntoView {
     }
 }
 
-/// The levels of the model, and whether the agent plans first.
+/// How fast the model answers, for a price.
 #[component]
-fn Efforts(picker: Picker, on_left: Callback<()>) -> impl IntoView {
-    let levels = Memo::new(move |_| picker.efforts());
+fn Speed(picker: Picker, option: ModelOption) -> impl IntoView {
+    let hint = option.description.clone();
+    let is_on = {
+        let option = option.clone();
+        Signal::derive(move || {
+            picker
+                .config
+                .with(|config| option.value(&config.options) == ModelOption::ON)
+        })
+    };
+    view! {
+        <span class="model-speed" data-tip=hint>
+            <Segmented
+                label="Speed" options=vec![(false, "Standard"), (true, "Fast")] value=is_on
+                on_change=move |on: bool| {
+                    let value = if on { ModelOption::ON } else { ModelOption::OFF };
+                    picker.set_option(&option, value.to_owned());
+                }
+            />
+        </span>
+    }
+}
+
+/// An option of the model: a switch, or a value to choose from a menu.
+#[component]
+fn OptionLine(picker: Picker, option: ModelOption) -> impl IntoView {
+    let option = StoredValue::new(option);
+    let value = Memo::new(move |_| {
+        picker
+            .config
+            .with(|config| option.with_value(|option| option.value(&config.options).to_owned()))
+    });
+    let set = move |value: String| option.with_value(|option| picker.set_option(option, value));
+    let label = option.with_value(|option| option.label.clone());
+    if option.with_value(ModelOption::is_switch) {
+        let hint = option.with_value(|option| option.description.clone());
+        return view! {
+            <span data-tip=hint>
+                <Switch
+                    label checked=Signal::derive(move || value.with(|value| value == ModelOption::ON))
+                    on_change=move |on: bool| {
+                        set(if on { ModelOption::ON } else { ModelOption::OFF }.to_owned());
+                    }
+                />
+            </span>
+        }
+        .into_any();
+    }
+    let entries = move || {
+        let choices = option.with_value(|option| option.choices.clone());
+        let entry = |choice: EffortInfo| {
+            let id = choice.id.clone();
+            let own = choice.id.clone();
+            let is_on = Signal::derive(move || value.with(|value| *value == own));
+            let entry = MenuEntry::item(choice.label, move || set(id.clone())).chosen(is_on);
+            MenuEntry::from(match choice.description {
+                Some(description) => entry.hint(description),
+                None => entry,
+            })
+        };
+        choices.into_iter().map(entry).collect()
+    };
+    let shown = move || {
+        option.with_value(|option| {
+            value.with(|value| {
+                let choice = option.choices.iter().find(|choice| choice.id == *value);
+                choice.map_or(value.clone(), |choice| choice.label.clone())
+            })
+        })
+    };
+    view! {
+        <MenuButton label=label.clone() entries class="model-row model-option" side=Side::Beside>
+            <span class="model-name">
+                <small>{label.clone()}</small>
+                <span>{shown}</span>
+            </span>
+            <Glyph icon=Icon::ChevronRight/>
+        </MenuButton>
+    }
+    .into_any()
+}
+
+/// The levels of the model, its options, and whether the agent plans first.
+#[component]
+fn Efforts(
+    picker: Picker,
+    options: Memo<Vec<ModelOption>>,
+    on_left: Callback<()>,
+) -> impl IntoView {
+    let options = move || {
+        let mut options = options.get();
+        options.retain(|option| option.id != FAST);
+        options
+    };
+    let levels = Memo::new(move |_| effort::choices(picker.efforts()));
     let name = move || {
         let model = picker.config.with(|config| config.model.clone());
         picker.agent.with(|agent| {
-            let agent = agent.as_ref()?;
-            effective_model(agent, model.as_deref()).map(|model| model.name.clone())
+            let known = effective_model(agent.as_ref()?, model.as_deref());
+            known.map(|model| model.name.clone()).or(model)
         })
     };
     let chosen = Memo::new(move |_| {
@@ -824,7 +1066,7 @@ fn Efforts(picker: Picker, on_left: Callback<()>) -> impl IntoView {
                             on:click=move |_| picker.choose_effort(id.clone())
                         >
                             <span class="model-name">{level.label.clone()}</span>
-                            {level.default.then(|| view! { <small>"Default"</small> })}
+                            {(level.default && !level.id.is_empty()).then(|| view! { <small>"Default"</small> })}
                             <Show when=move || is_on.get()>
                                 <span class="model-check"><Glyph icon=Icon::Check/></span>
                             </Show>
@@ -835,15 +1077,18 @@ fn Efforts(picker: Picker, on_left: Callback<()>) -> impl IntoView {
                     <p class="picker-empty">"No effort levels"</p>
                 </Show>
             </div>
-            <Show when=move || picker.can_plan()>
-                <div class="model-plan">
+            <div class="model-options">
+                <For each=options key=|option| option.id.clone() let:option>
+                    <OptionLine picker option/>
+                </For>
+                <Show when=move || picker.can_plan()>
                     <Switch
                         label="Plan first"
                         checked=Signal::derive(move || picker.config.with(|config| config.plan))
                         on_change=move |plan: bool| picker.set_plan(plan)
                     />
-                </div>
-            </Show>
+                </Show>
+            </div>
         </div>
     }
 }
@@ -852,6 +1097,15 @@ fn Efforts(picker: Picker, on_left: Callback<()>) -> impl IntoView {
 mod tests {
     use super::*;
     use rustycrew_proto::{Capabilities, Driver, ModelInfo};
+
+    #[test]
+    fn the_button_leaves_out_what_the_logo_says() {
+        assert_eq!(short_name("Claude Opus 5.6"), "Opus 5.6");
+        assert_eq!(short_name("GPT-5.5 Codex"), "GPT-5.5 Codex");
+        assert_eq!(short_name("claude-custom"), "claude-custom");
+        assert_eq!(short_name("Claude"), "Claude");
+        assert_eq!(short_name("Claude "), "Claude ");
+    }
 
     fn agent(id: &str, models: &[&str], default: Option<&str>) -> AgentInfo {
         AgentInfo {
@@ -863,11 +1117,8 @@ mod tests {
             models: models
                 .iter()
                 .map(|model| ModelInfo {
-                    id: (*model).into(),
                     name: model.to_uppercase(),
-                    description: None,
-                    efforts: Vec::new(),
-                    context_window: None,
+                    ..ModelInfo::new(*model)
                 })
                 .collect(),
             default_model: default.map(Into::into),
@@ -938,7 +1189,7 @@ mod tests {
         models.push("local");
         let agents = [agent("a", &models, Some("local"))];
         let all = rows(&agents, &Tab::Agent("a".into()), "", &[]);
-        let open = lines(all.clone(), &HashSet::new());
+        let open = lines(all.clone(), &HashSet::new(), Some(false));
         assert_eq!(open.len(), 403);
         assert!(matches!(&open[0], Line::Model(row) if row.name == "LOCAL"));
         assert_eq!(
@@ -951,14 +1202,53 @@ mod tests {
         );
         // Each group keeps the order of the agent.
         assert!(matches!(&open[2], Line::Model(row) if row.name == "GOOGLE/M1"));
-        let folded = lines(all, &HashSet::from(["google".to_owned()]));
+        let folded = lines(all, &HashSet::from(["google".to_owned()]), None);
         assert_eq!(folded.len(), 203);
-        assert!(lines(Vec::new(), &HashSet::new()).is_empty());
+        assert!(lines(Vec::new(), &HashSet::new(), Some(true)).is_empty());
+    }
+
+    #[test]
+    fn older_models_stand_aside_until_asked_for() {
+        let mut one = agent("a", &["new", "old", "older"], Some("new"));
+        one.models[1].legacy = true;
+        one.models[2].legacy = true;
+        let stars = [star("a", "older")];
+        let all = rows(&[one.clone()], &Tab::Agent("a".into()), "", &stars);
+        let named = |more: Option<bool>| -> Vec<String> {
+            let name = |line: Line| match line {
+                Line::Model(row) => row.name,
+                Line::More { open } => format!("more {open}"),
+                other => format!("{other:?}"),
+            };
+            let lines = lines(all.clone(), &HashSet::new(), more);
+            lines.into_iter().map(name).collect()
+        };
+        // A favorite stays in sight, and a search looks through all of them.
+        assert_eq!(named(Some(false)), ["NEW", "OLDER", "more false"]);
+        assert_eq!(named(Some(true)), ["NEW", "OLDER", "more true", "OLD"]);
+        assert_eq!(named(None), ["NEW", "OLD", "OLDER"]);
+
+        one.models[0].legacy = true;
+        let all = rows(&[one], &Tab::Agent("a".into()), "", &[]);
+        assert_eq!(lines(all, &HashSet::new(), Some(false)).len(), 3);
+    }
+
+    #[test]
+    fn what_no_list_has_can_be_typed() {
+        let mut one = agent("a", &["claude-new"], None);
+        one.models[0].aliases.push("new".into());
+        let is_offered = |agent: &AgentInfo, query: &str| typed(agent, query).is_some();
+        assert!(is_offered(&one, " claude-newer "));
+        for query in ["", "op", "claude new", "claude-new", "new"] {
+            assert!(!is_offered(&one, query), "{query}");
+        }
+        assert!(!is_offered(&agent("b", &[], None), "claude-newer"));
     }
 
     #[test]
     fn the_model_in_use_is_marked_even_when_it_is_the_default() {
-        let agents = [agent("a", &["x", "y"], Some("y"))];
+        let mut agents = [agent("a", &["x", "y"], Some("y"))];
+        agents[0].models[0].aliases.push("other".into());
         let found = rows(&agents, &Tab::Agent("a".into()), "", &[]);
         let mut config = RunConfig {
             agent: "a".into(),
@@ -966,13 +1256,23 @@ mod tests {
             effort: None,
             mode: rustycrew_proto::PermissionMode::Auto,
             plan: false,
+            options: Default::default(),
         };
-        assert!(!is_chosen(&found[0], &config, Some("y")));
-        assert!(is_chosen(&found[1], &config, Some("y")));
-        config.model = Some("x".into());
-        assert!(is_chosen(&found[0], &config, Some("y")));
+        assert!(!is_chosen(&found[0], &config, agents.first()));
+        assert!(is_chosen(&found[1], &config, agents.first()));
+        for name in ["x", "other"] {
+            config.model = Some(name.into());
+            assert!(is_chosen(&found[0], &config, agents.first()), "{name}");
+        }
+        config.model = Some("gone".into());
+        assert!(
+            !found
+                .iter()
+                .any(|row| is_chosen(row, &config, agents.first()))
+        );
         config.agent = "b".into();
-        assert!(!is_chosen(&found[0], &config, Some("y")));
+        config.model = Some("x".into());
+        assert!(!is_chosen(&found[0], &config, None));
     }
 
     #[test]

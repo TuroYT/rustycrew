@@ -22,6 +22,10 @@ pub enum State {
         name: String,
         address: String,
     },
+    /// Still open, on another route. A fresh `Hello` follows.
+    Moved {
+        address: String,
+    },
     /// The core tries again by itself.
     Waiting {
         retry_in_ms: u32,
@@ -156,6 +160,12 @@ mod tests {
             Some(State::Waiting {
                 retry_in_ms: 500,
                 problem: "p".into()
+            })
+        );
+        assert_eq!(
+            read(r#"{"state":"moved","address":"http://desk:4577","route":"direct"}"#),
+            Some(State::Moved {
+                address: "http://desk:4577".into()
             })
         );
         assert_eq!(read(r#"{"state":"later"}"#), None);

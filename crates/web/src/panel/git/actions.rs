@@ -314,7 +314,6 @@ fn Options(repo: Repo) -> impl IntoView {
         untrack(|| repo.read(|status| entries(repo, status))).unwrap_or_default()
     };
     view! {
-        <span class="git-separator" aria-hidden="true"></span>
         <MenuButton
             label="Git action options" class="git-options" align=Align::End entries=list
             disabled=Signal::derive(move || repo.read(|_| ()).is_none())
@@ -415,6 +414,9 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
         });
     });
     let label = move || shown.with(|totals| totals.as_ref()?.label.clone());
+    let lines = move |of: fn(&Totals) -> u32| {
+        Signal::derive(move || shown.with(|totals| totals.as_ref().map_or(0, of)))
+    };
     view! {
         <button
             type="button" class="details-row"
@@ -425,19 +427,18 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
             {move || label().map(|label| view! {
                 <span class="git-base truncate" data-tip=label.clone()><bdi>{label.clone()}</bdi></span>
             })}
-            {move || match shown.get() {
-                Some(totals) => view! {
-                    <Counts additions=totals.additions deletions=totals.deletions/>
-                }.into_any(),
-                None if failed.get() => ().into_any(),
-                None => view! {
+            <Show
+                when=move || shown.with(Option::is_some)
+                fallback=move || (!failed.get()).then(|| view! {
                     <span class="git-counting">
                         <Skeleton width="1.25rem" height="0.75rem"/>
                         <Skeleton width="1.25rem" height="0.75rem"/>
                         <span class="unseen">"Loading totals"</span>
                     </span>
-                }.into_any(),
-            }}
+                })
+            >
+                <Counts additions=lines(|totals| totals.additions) deletions=lines(|totals| totals.deletions)/>
+            </Show>
         </button>
     }
 }

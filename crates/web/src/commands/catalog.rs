@@ -142,6 +142,7 @@ pub const CATALOG: &[Spec] = &[
         &[("mod+shift+f", PAGE)],
     ),
     spec("project.add", "Project", "Add a project", &[]),
+    spec("sessions.import", "Project", "Import Claude sessions", &[]),
     spec(
         "drawer.toggle",
         "Terminal",

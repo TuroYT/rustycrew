@@ -22,6 +22,7 @@ use crate::app::{App, use_app};
 use crate::connection::Banner;
 use crate::panel::Surface;
 use crate::router::Route;
+use crate::ui::{Kind, Size, button_classes};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
 
@@ -44,7 +45,13 @@ struct Frame {
     details_fit: RwSignal<bool>,
     /// Whether the card shows on the start screen.
     start_details: RwSignal<bool>,
+    /// The sidebar gives its place to the screen. It follows what the user asked for once
+    /// everything knows where it slides from.
+    sidebar_closed: RwSignal<bool>,
 }
+
+/// What gives way when something opens or closes beside it.
+const BESIDE: &str = ".main .lane, .main .topbar .crumbs";
 
 impl Frame {
     fn start(app: App) -> Self {
@@ -63,6 +70,7 @@ impl Frame {
             details: RwSignal::new(None),
             details_fit: RwSignal::new(false),
             start_details: RwSignal::new(true),
+            sidebar_closed: RwSignal::new(false),
         }
     }
 
@@ -81,6 +89,16 @@ impl Frame {
 
     fn panel_shown(&self) -> bool {
         self.app.panels.is_open()
+    }
+
+    /// The text makes room for the details card. A screen without one does as the start screen,
+    /// so that its text starts where that of the others does.
+    fn makes_room(&self) -> bool {
+        if self.app.router.workspace.with(has_buttons) {
+            self.details.get() == Some(details::Details::Beside)
+        } else {
+            self.details_fit.get() && self.start_details.get()
+        }
     }
 
     /// The panel floats over the conversation instead of standing beside it.
@@ -159,7 +177,9 @@ pub fn is_covered() -> bool {
 pub fn Layout() -> impl IntoView {
     let app = use_app();
     let frame = Frame::start(app);
+    frame.sidebar_closed.set(untrack(|| !frame.sidebar_shown()));
     provide_context(frame);
+    crate::ui::motion::watch_presses();
     commands(frame);
     back::follow(frame);
     follow_keyboard();
@@ -175,16 +195,14 @@ pub fn Layout() -> impl IntoView {
     app.ui.nav_open.set(at_start && has_threads);
     // Settings keep their window when going from one page to the next.
     let modal = Memo::new(move |_| app.router.route.with(std::mem::discriminant));
-    let sidebar_width = app.prefs.memo(|p| p.sidebar_width);
     let has_thread = Memo::new(move |_| app.router.thread().is_some());
     let maximized = Memo::new(move |_| app.panels.read(|panel| panel.open && panel.maximized));
 
     view! {
         <div
             class="app"
-            class:sidebar-closed=move || !frame.phone.get() && !frame.sidebar_shown()
+            class:sidebar-closed=move || !frame.phone.get() && frame.sidebar_closed.get()
             class:sidebar-open=move || frame.nav_covers()
-            style:--sidebar-width=move || format!("{}px", sidebar_width.get())
         >
             <sidebar::SidebarFrame/>
             <div
@@ -193,7 +211,7 @@ pub fn Layout() -> impl IntoView {
             >
                 <main
                     class="main" class:covered=move || maximized.get()
-                    class:details-beside=move || frame.details.get() == Some(details::Details::Beside)
+                    class:details-beside=move || frame.makes_room()
                     data-area="Conversation" tabindex="-1"
                     inert=move || frame.panel_shown() && frame.panel_is_sheet()
                 >
@@ -329,10 +347,10 @@ fn screen(app: App, route: Route) -> AnyView {
             let home = app.router.href(Route::New { project: None });
             view! {
                 <WorkspaceHeader crumbs=|| view! { <Crumb>"Page not found"</Crumb> }/>
-                <div class="empty">
+                <div class="empty-page lane">
                     <h2>"Nothing lives at this address."</h2>
                     <p>"The thread may have been deleted, or the link is not complete."</p>
-                    <a class="button" href=home>"Start a new thread"</a>
+                    <a class=button_classes(Kind::Primary, Size::Normal) href=home>"Start a new thread"</a>
                 </div>
             }
             .into_any()

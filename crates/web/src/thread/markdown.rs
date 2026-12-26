@@ -203,10 +203,9 @@ fn block_view(block: Block, place: Place) -> AnyView {
             let children = inlines(children, place);
             // The page has its title already.
             match level {
-                1 => view! { <h2>{children}</h2> }.into_any(),
-                2 => view! { <h3>{children}</h3> }.into_any(),
-                3 => view! { <h4>{children}</h4> }.into_any(),
-                4 | 5 => view! { <h5>{children}</h5> }.into_any(),
+                1 => view! { <h3>{children}</h3> }.into_any(),
+                2 => view! { <h4>{children}</h4> }.into_any(),
+                3 => view! { <h5>{children}</h5> }.into_any(),
                 _ => view! { <h6>{children}</h6> }.into_any(),
             }
         }

@@ -35,7 +35,7 @@ fn prompt(machine: &mut Machine, text: &str) {
 
 /// A machine that asked for its conversation, and that request.
 fn opening(mode: PermissionMode) -> (Machine, Call) {
-    let config = Config::new(None, None, mode);
+    let config = Config::new(None, None, None, mode);
     let mut machine = Machine::new(Path::new("/work"), config, Start::default());
     machine.connect();
     let (tag, ..) = call(&mut machine, "initialize");
@@ -100,6 +100,7 @@ fn a_mode_chosen_while_the_conversation_opens_applies_to_its_first_turn() {
         machine.command(AgentCommand::Configure {
             model: None,
             effort: None,
+            tuning: Default::default(),
             mode: then,
             plan: false,
         });
@@ -121,6 +122,7 @@ fn what_codex_applies_is_compared_with_what_it_was_asked() {
     machine.command(AgentCommand::Configure {
         model: None,
         effort: None,
+        tuning: Default::default(),
         mode: PermissionMode::Supervised,
         plan: false,
     });

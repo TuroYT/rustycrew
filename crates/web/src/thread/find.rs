@@ -214,7 +214,7 @@ fn Bar(
         }
     });
     Effect::new(move || {
-        window.shown();
+        window.track();
         chat.drawn.track();
         hits.track();
         current.track();

@@ -14,6 +14,16 @@ const UNTITLED: &str = "New thread";
 /// Files named in a body or in the status part of a prompt.
 const LISTED_FILES: usize = 20;
 
+/// Whether a message begins like one of the prompts here: agents keep those conversations too.
+pub fn is_prompt(message: &str) -> bool {
+    [
+        "Write a git commit message for",
+        "Write the title and the description of a pull request",
+    ]
+    .iter()
+    .any(|start| message.starts_with(start))
+}
+
 pub fn commit_prompt(instructions: &str, files: &[FileStatus], diff: &str) -> String {
     let mut prompt = String::from(
         "Write a git commit message for the changes below. \
@@ -391,5 +401,8 @@ mod tests {
         assert!(with.contains("Use French.") && with.contains("added: a"));
         assert!(!commit_prompt("  ", &[], "diff").contains("instructions"));
         assert!(pull_request_prompt("", "b", "main", "T", "d").contains("`b` into `main`"));
+        assert!(is_prompt(&commit_prompt("", &[], "diff")));
+        assert!(is_prompt(&pull_request_prompt("", "b", "main", "T", "d")));
+        assert!(!is_prompt("Write a git"));
     }
 }

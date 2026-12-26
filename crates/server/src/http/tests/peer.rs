@@ -913,6 +913,158 @@ async fn a_phone_that_lagged_gets_a_new_hello() {
     while !hello(&phone.frame(circuit).await.1) {}
 }
 
+impl Phone {
+    /// Comes back to be told what needs the user, and nothing else.
+    async fn watching(server: &TestServer, seed: u8) -> (Self, u32) {
+        let mut phone = Self::dial(server, seed).await;
+        phone.about = WATCH;
+        let circuit = phone.enter(to(server)).await.unwrap();
+        (phone, circuit)
+    }
+
+    async fn told(&mut self, circuit: u32) -> WatchFrame {
+        match self.next(circuit).await {
+            Some(Event::Message {
+                lane: Lane::Watch,
+                bytes,
+            }) => serde_json::from_slice(&bytes).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+async fn stored_thread(server: &TestServer) -> Thread {
+    let project = Project {
+        id: "p".into(),
+        name: "Shop".into(),
+        path: "/shop".into(),
+        is_git: false,
+        default_branch: None,
+        missing: false,
+        position: 0,
+        pinned: false,
+        created_at: 0,
+        default_config: None,
+        default_workspace: None,
+        scratch: false,
+        actions: Vec::new(),
+    };
+    server.app.store.project_save(&project).await.unwrap();
+    let workspace = Workspace {
+        kind: WorkspaceKind::Local,
+        path: "/shop".into(),
+        branch: None,
+        base_branch: None,
+        borrowed: false,
+    };
+    let config = Settings::default().default_config;
+    let thread = Thread::new("t".into(), "p".into(), "Été", config, workspace, 0);
+    server.app.store.thread_save(&thread).await.unwrap();
+    thread
+}
+
+#[tokio::test]
+async fn a_phone_that_waits_is_told_what_needs_the_user_and_nothing_else() {
+    let server = TestServer::start().await;
+    drop(Phone::paired(&server, 1, Access::ReadOnly).await);
+    let mut thread = stored_thread(&server).await;
+    let (mut phone, circuit) = Phone::watching(&server, 1).await;
+    let WatchFrame::Now { at, notices } = phone.told(circuit).await else {
+        panic!("another frame first")
+    };
+    assert!((now() - at).abs() < 10_000 && notices.is_empty());
+
+    let tell = async |thread: &Thread| {
+        server.app.store.thread_save(thread).await.unwrap();
+        let thread = thread.clone();
+        server.app.hub.shell(ShellChange::Thread { thread });
+    };
+    thread.status = ThreadStatus::Running;
+    tell(&thread).await;
+    thread.status = ThreadStatus::NeedsApproval;
+    let request = rustycrew_proto::Request {
+        id: "r".into(),
+        thread_id: "t".into(),
+        turn_id: "u".into(),
+        item_id: None,
+        created_at: 5,
+        body: RequestBody::Approval {
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            title: "ls".into(),
+            reason: None,
+            input: json!({ "command": "ls" }),
+            changes: Vec::new(),
+            can_allow_session: false,
+            can_allow_project: false,
+        },
+    };
+    server.app.store.request_save(&request).await.unwrap();
+    tell(&thread).await;
+    let notice = Notice {
+        thread_id: "t".into(),
+        title: thread.title.clone(),
+        news: News::Approval,
+        at: 5,
+        request: Some("r".into()),
+        // It may only watch.
+        command: None,
+    };
+    let told = WatchFrame::Told {
+        notice: notice.clone(),
+    };
+    assert_eq!(phone.told(circuit).await, told);
+
+    // Another connection starts with what is still true.
+    let (mut again, second) = Phone::watching(&server, 1).await;
+    let WatchFrame::Now { notices, .. } = again.told(second).await else {
+        panic!("another frame first")
+    };
+    assert_eq!(notices, [notice]);
+    thread.last_visited_at = Some(6);
+    tell(&thread).await;
+    let seen = WatchFrame::Seen {
+        thread_id: "t".into(),
+        request: Some("r".into()),
+    };
+    assert_eq!(phone.told(circuit).await, seen);
+    assert_eq!(again.told(second).await, seen);
+
+    // It has nothing to say itself.
+    again.call(second, 1, Ping {});
+    assert!(matches!(again.end(second).await, Some(Event::Closed(_))));
+    let device = devices(&server).await.remove(0);
+    Auth::revoke(&server.app, &device.id).await.unwrap();
+    assert_eq!(
+        phone.end(circuit).await,
+        Some(Event::Refused(Refusal::NotApproved))
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_was_held_up_on_its_way_is_refused() {
+    let server = TestServer::start().await;
+    let (mut phone, circuit) = Phone::paired(&server, 1, Access::Full).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    for (within_ms, is_late) in [(Some(10), true), (Some(60_000), false), (None, false)] {
+        let answer = RequestAnswer::Deny { feedback: None };
+        phone.call(
+            circuit,
+            1,
+            RequestRespond {
+                thread_id: "t".into(),
+                request_id: "r".into(),
+                answer,
+                within_ms,
+            },
+        );
+        let (_, _, outcome) = phone.reply(circuit).await;
+        let was_late =
+            matches!(&outcome, Outcome::Err(error) if error.message.contains("came too late"));
+        assert_eq!(was_late, is_late, "{within_ms:?}: {outcome:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_silent_phone_is_dropped_but_answering_pings_is_enough() {
     let server = TestServer::start().await;

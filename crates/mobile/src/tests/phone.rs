@@ -112,6 +112,7 @@ impl Phone {
         let link = PairingLink {
             address: address.into(),
             code: code.into(),
+            machine: None,
         };
         self.core.pair(link, replace).await
     }

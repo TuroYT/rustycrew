@@ -1,5 +1,6 @@
 //! The pages shown while there is no server to show: starting, and could not start.
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rustycrew_proto::PRODUCT;
 use std::{borrow::Cow, path::Path};
 use wry::http::{Response, header};
@@ -31,7 +32,7 @@ pub fn serve(path: &str, failure: &Failure, logs: &Path) -> Response<Cow<'static
         (header::CACHE_CONTROL, "no-store"),
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'",
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:",
         ),
     ];
     for (name, value) in fixed {
@@ -85,13 +86,17 @@ copy.onclick = async () => {{
 }
 
 fn page(title: &str, body: &str) -> String {
+    let (cut, text) = (STANDARD.encode(CUT), STANDARD.encode(TEXT));
     format!(
         r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>{title}</title>
-<style>{STYLE}</style>
+<style>
+@font-face {{ font-family: "RC Cut"; src: url("data:font/woff2;base64,{cut}"); }}
+@font-face {{ font-family: "Atkinson Hyperlegible Next"; font-weight: 200 800; src: url("data:font/woff2;base64,{text}"); }}
+{STYLE}</style>
 </head>
 <body>{body}</body>
 </html>"#
@@ -99,6 +104,9 @@ fn page(title: &str, body: &str) -> String {
 }
 
 const STYLE: &str = include_str!("local.css");
+/// The faces of the app, whose server is not there to give them.
+const CUT: &[u8] = include_bytes!("../../web/public/fonts/rc-cut.woff2");
+const TEXT: &[u8] = include_bytes!("../../web/public/fonts/atkinson-next.woff2");
 
 fn escape(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());

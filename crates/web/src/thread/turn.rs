@@ -11,7 +11,10 @@ use crate::composer::meter::compact;
 use crate::panel::Surface;
 use crate::router::Route;
 use crate::state::thread::Row;
-use crate::ui::{Badge, BadgeKind, Button, Choice, Glyph, Icon, IconButton, Kind, Question, Size};
+use crate::ui::{
+    Badge, BadgeKind, Button, Choice, Glyph, Icon, IconButton, Kind, Mark, MarkState, Question,
+    Size,
+};
 use crate::usage::data::money;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -82,6 +85,7 @@ pub fn TurnHead(head: ArcRwSignal<Head>) -> impl IntoView {
             let from = head.from;
             return view! {
                 <p class="turn-head" role="status">
+                    <Mark state=MarkState::Working/>
                     {move || if preparing.get() {
                         view! { <span class="shine" data-text="Setting up worktree…">"Setting up worktree…"</span> }.into_any()
                     } else {
@@ -145,6 +149,7 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
     };
     view! {
         <footer class="turn-footer" class:always=apart>
+            <Changed turn/>
             {has_text.then(|| view! {
                 <span class="quiet">
                     {status}
@@ -162,7 +167,6 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
                     </Show>
                 </span>
             })}
-            <Changed turn/>
             <span class="quiet">
                 {move || turn.with(|turn| turn.as_ref().and_then(|turn| turn.ended_at)).map(|at| view! {
                     <Timestamp at/>
@@ -336,7 +340,10 @@ pub fn Failure(turn: TurnId) -> impl IntoView {
             view! {
                 <section class=format!("failure {}", look.class()) role="status">
                     <header>
-                        <Glyph icon=look.icon()/>
+                        {match look.mark() {
+                            Some(state) => view! { <Mark state/> }.into_any(),
+                            None => view! { <Glyph icon=Icon::CircleStop/> }.into_any(),
+                        }}
                         <strong dir="auto">{title}</strong>
                         {turn.ended_at.map(|at| view! { <span class="failure-time"><Timestamp at/></span> })}
                     </header>
@@ -368,10 +375,12 @@ impl Look {
         }
     }
 
-    fn icon(self) -> Icon {
+    /// The same as that of the thread in the list.
+    fn mark(self) -> Option<MarkState> {
         match self {
-            Self::Error | Self::Warning => Icon::CircleAlert,
-            Self::Quiet => Icon::CircleStop,
+            Self::Error => Some(MarkState::Failed),
+            Self::Warning => Some(MarkState::Limited),
+            Self::Quiet => None,
         }
     }
 }

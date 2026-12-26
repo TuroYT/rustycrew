@@ -2,9 +2,10 @@
 //! sheet over it in a narrow window.
 
 use super::Frame;
-use super::titlebar::{PANEL_TOGGLE, focus, focus_is_lost};
+use super::titlebar::{PANEL_TOGGLE, focus, focus_is_lost, has_focus};
 use crate::panel::tabs::{PanelBody, TabStrip, title};
 use crate::prefs::PrefsData;
+use crate::ui::motion::{Edge, Slide};
 use crate::ui::{Axis, Splitter};
 use leptos::prelude::*;
 use rustycrew_proto::ThreadId;
@@ -20,28 +21,49 @@ fn widest(window: f64, sidebar: f64) -> f64 {
 pub fn PanelFrame() -> impl IntoView {
     let frame = expect_context::<Frame>();
     let app = frame.app;
-    let thread = Memo::new(move |_| app.router.thread().filter(|_| frame.panel_shown()));
-    // The panel had the focus and took it along.
-    Effect::new(move |before: Option<bool>| {
-        let open = thread.with(Option::is_some);
-        if before == Some(true) && !open {
-            request_animation_frame(|| {
-                if focus_is_lost() {
-                    focus(PANEL_TOGGLE);
-                }
-            });
+    let shown = Memo::new(move |_| (app.router.thread(), frame.panel_shown()));
+    let slide = Slide::new(
+        untrack(|| frame.panel_shown()),
+        ".workspace > .panel",
+        Edge::Right,
+    );
+    Effect::new(move |before: Option<(Option<ThreadId>, bool)>| {
+        let now = shown.get();
+        if let Some((thread, was_open)) = before
+            && was_open != now.1
+        {
+            // Going to another thread shows it as it was left.
+            slide.set(now.1, thread == now.0, super::BESIDE);
+            // The panel had the focus and took it along.
+            if was_open {
+                request_animation_frame(|| {
+                    if focus_is_lost() || has_focus(".panel") {
+                        focus(PANEL_TOGGLE);
+                    }
+                });
+            }
         }
-        open
+        now
+    });
+    // Closed, it is still drawn on its way out, but not in the place of another thread.
+    let thread = Memo::new(move |before: Option<&Option<ThreadId>>| {
+        let (thread, open) = shown.get();
+        let stays = open || before == Some(&thread);
+        thread.filter(|_| stays && slide.drawn.get())
     });
     super::on_escape(
         move || frame.panel_shown() && frame.panel_is_sheet() && !frame.has_modal(),
         move || app.panels.update_current(|panel| panel.open = false),
     );
-    move || thread.get().map(|thread_id| view! { <Panel thread_id/> })
+    move || {
+        thread
+            .get()
+            .map(|thread_id| view! { <Panel thread_id slide/> })
+    }
 }
 
 #[component]
-fn Panel(thread_id: ThreadId) -> impl IntoView {
+fn Panel(thread_id: ThreadId, slide: Slide) -> impl IntoView {
     let frame = expect_context::<Frame>();
     let app = frame.app;
     let id = StoredValue::new(thread_id.clone());
@@ -81,19 +103,17 @@ fn Panel(thread_id: ThreadId) -> impl IntoView {
             |tab| format!("Workspace panel: {}", title(app, &tab.surface)),
         )
     };
-    // Only what the user opens slides in, not what was open when the page loaded.
-    let animated = app.prefs.with_untracked(|p| p.panel_animation_ms > 0);
     view! {
         <Show when=move || sheet.get()>
             <div
-                class="scrim"
+                class="scrim" class:leaving=slide.leaving
                 on:click=move |_| app.panels.update_current(|panel| panel.open = false)
             ></div>
         </Show>
         <aside
             class="panel" class:maximized=move || maximized.get()
             class:sheet-panel=move || sheet.get()
-            class:panel-opening=animated
+            class:leaving=slide.leaving inert=slide.leaving
             style:--panel-width=move || format!("{}px", width.get())
             data-area="Panel" aria-label=label tabindex="-1"
         >

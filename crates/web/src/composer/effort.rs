@@ -6,15 +6,7 @@ use leptos::prelude::*;
 use rustycrew_proto::EffortInfo;
 
 /// Levels that are no step of a scale keep their name.
-const NAMED: [&str; 7] = [
-    "max",
-    "ultra",
-    "ultracode",
-    "persistent",
-    "default",
-    "auto",
-    "",
-];
+const NAMED: [&str; 6] = ["max", "ultra", "persistent", "default", "auto", ""];
 const OFF: [&str; 2] = ["off", "none"];
 /// More bars than this do not fit the height in whole pixels.
 const MAX_BARS: usize = 7;
@@ -26,12 +18,25 @@ pub enum Mark {
     Bars { count: usize, filled: usize },
 }
 
-/// The level a turn runs with: the one chosen, else the default of the model.
+/// The level a turn runs with: the one chosen if the model has it, else its default.
 pub fn current<'a>(efforts: &'a [EffortInfo], chosen: Option<&str>) -> Option<&'a EffortInfo> {
-    match chosen {
-        Some(id) => efforts.iter().find(|effort| effort.id == id),
-        None => efforts.iter().find(|effort| effort.default),
+    let own = efforts.iter().find(|effort| Some(&*effort.id) == chosen);
+    own.or_else(|| efforts.iter().find(|effort| effort.default))
+}
+
+/// The levels to choose from. Where the agent does not say which one it uses by itself, to
+/// leave that to it is one more choice, with an empty id.
+pub fn choices(mut efforts: Vec<EffortInfo>) -> Vec<EffortInfo> {
+    if !efforts.is_empty() && !efforts.iter().any(|effort| effort.default) {
+        let own = EffortInfo {
+            label: "Default".to_owned(),
+            description: Some("The agent decides".to_owned()),
+            default: true,
+            ..EffortInfo::new("")
+        };
+        efforts.insert(0, own);
     }
+    efforts
 }
 
 /// The level `by` steps away. `None` at the ends, and for a model without levels.
@@ -121,9 +126,22 @@ mod tests {
         let efforts = levels(&["low", "medium", "high"], "medium");
         assert_eq!(current(&efforts, None).unwrap().id, "medium");
         assert_eq!(current(&efforts, Some("high")).unwrap().id, "high");
-        assert!(current(&efforts, Some("gone")).is_none());
+        assert_eq!(current(&efforts, Some("gone")).unwrap().id, "medium");
         assert!(current(&levels(&["low"], ""), None).is_none());
         assert!(current(&[], None).is_none());
+    }
+
+    #[test]
+    fn no_choice_is_a_choice_when_nobody_knows_the_default() {
+        let ids = |efforts: Vec<EffortInfo>| -> Vec<String> {
+            choices(efforts).into_iter().map(|e| e.id).collect()
+        };
+        assert_eq!(ids(levels(&["low", "high"], "")), ["", "low", "high"]);
+        assert_eq!(ids(levels(&["low", "high"], "high")), ["low", "high"]);
+        assert!(ids(Vec::new()).is_empty());
+        let open = choices(levels(&["low", "high"], ""));
+        assert_eq!(current(&open, None).unwrap().label, "Default");
+        assert_eq!(current(&open, Some("high")).unwrap().id, "high");
     }
 
     #[test]

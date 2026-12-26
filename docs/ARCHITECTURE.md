@@ -295,6 +295,64 @@ Access to RustyCrew is access to the machine. The version for users is in the
 - Environment variables of agents are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.
+- Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`, `SkillsList`,
+  `ProjectsScan`, `SessionsList`, `PrSearch`, `FilesResolve`) need a full-access device.
+
+### Models
+
+RustyCrew keeps no list of models and downloads none. It offers what the agent reports when it is
+started without a prompt (`agents/probe`), and any id the user types.
+
+- Claude Code answers `initialize` with its rows. A name such as `opus` and the model it stands for
+  are one row, under the id of the model. On a cloud or a gateway the row keeps the value that the
+  program gave, since the other id may be refused there. Names, levels, fast mode and thinking
+  come from the fields of the row; an option it does not mention is not shown. Rows marked
+  `overflow` are `legacy`.
+- Codex answers `model/list`, with its default, the default level and the service tiers of each
+  model. One with an `upgrade` is `legacy`.
+- `agents/models` turns a `RunConfig` into the words of the program (`Native`). A level or an option
+  that the model does not have is left out. A model that is not listed goes as it is, with its
+  level when another model of the agent has that level.
+- A new thread starts with the default model that the program names. If it names none, nothing is sent.
+
+### Network
+
+RustyCrew calls no address on the internet by itself. The server opens connections to the Connect
+server that the user linked (`server/connect/dial`) and to nothing else. Agents, `git` and `gh` are
+programs of their own. The Android app asks GitHub for a new version when the user presses the button.
+
+A thread can change its project (`ThreadMove`): it goes on in the folder of that project and
+tells the agent the conversation again. `ProjectFromThread` makes a project of the folder of a
+thread that has none, which keeps its session.
+
+### Past sessions
+
+`agents/history` reads what Claude Code and Codex keep on disk; `server/api/sessions` lists it
+by project and `engine/import` makes threads of it.
+
+- A list looks at the head and the tail of each file. The result is kept in `session_files` by
+  size and date, so that the next list only asks for the dates. Messages are counted in the
+  background (`counting`), from where the last count stopped.
+- Files are read line by line. An import keeps the first message, the newest 4,000 rows and at
+  most 48 MB, and says how much was left out. Lines over 32 MB and broken ones are skipped.
+- An imported thread arrives read. The ten newest of the last three days stay among the active
+  threads, the others arrive settled. What was taken back in Claude Code (a branch that no longer
+  leads to the last message) is left out.
+- Before each message, what was said elsewhere since is brought in. Then the message resumes the
+  same session. If the session is open somewhere else at that moment, the agent goes on with a
+  copy, and the thread says so, even when an agent of the thread was still running here.
+- That a session is open is known from `~/.claude/sessions` for Claude Code, and on Linux from the
+  files that running `codex` programs hold. On macOS and Windows an open Codex is not noticed.
+  The agents of this server do not count.
+- `imports` remembers the session of each thread: importing it again gives that thread, with
+  what was said elsewhere since then. Agents that share their files count as one.
+- Sessions started here (`own_sessions`, which outlives their threads), those of a worktree of the
+  data folder and one-shot prompts of this server are not listed.
+- A worktree that is gone counts for its repository. Sessions whose folder is gone, and that no
+  project can be found for, are listed together at the end, and are imported into a project of
+  the user's choice or into none.
+- A thread that works in a worktree the user made has `workspace.borrowed`: deleting the thread
+  never removes that worktree.
 
 ### Data folder
 

@@ -10,7 +10,13 @@ use std::{collections::HashMap, path::Path};
 const SESSION: &str = include_str!("../../tests/fixtures/claude.jsonl");
 
 fn machine() -> Machine {
-    let config = Config::new(None, None, PermissionMode::Supervised, false);
+    let config = Config::new(
+        None,
+        None,
+        Tuning::default(),
+        PermissionMode::Supervised,
+        false,
+    );
     Machine::new(Path::new("/work"), config, false)
 }
 
@@ -93,6 +99,7 @@ fn client(machine: &mut Machine, frame: &Value, recorded: &mut HashMap<String, S
         (_, "set_permission_mode") => machine.command(AgentCommand::Configure {
             model: None,
             effort: None,
+            tuning: Default::default(),
             mode: PermissionMode::Supervised,
             plan: true,
         }),
@@ -171,9 +178,16 @@ fn recorded_session_events() {
         _ => None,
     });
     let (models, current) = models.unwrap();
-    assert_eq!(current.as_deref(), Some("opus"));
+    assert_eq!(current.as_deref(), Some("claude-opus-5-5"));
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
-    assert_eq!(ids, ["opus", "haiku", "claude-haiku-4-5-20251001"]);
+    assert_eq!(
+        ids,
+        [
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-haiku-4-5-20251001"
+        ]
+    );
     assert_eq!(models[0].efforts.len(), 5);
     assert!(models[2].efforts.is_empty());
 
@@ -984,6 +998,7 @@ fn configure(machine: &mut Machine, effort: Option<&str>, mode: PermissionMode) 
     machine.command(AgentCommand::Configure {
         model: None,
         effort: effort.map(str::to_owned),
+        tuning: Default::default(),
         mode,
         plan: false,
     });
@@ -1109,4 +1124,48 @@ fn todo_write_updates_one_row_per_turn() {
     prompt(&mut machine, "again");
     seen.extend(events(&mut machine, assistant("3", None, write("pending"))));
     assert_eq!(rows(&seen).len(), 2);
+}
+
+#[test]
+fn choices_without_a_flag_go_through_the_settings() {
+    let tuned = |fast, thinking| AgentCommand::Configure {
+        model: None,
+        effort: None,
+        tuning: Tuning {
+            fast,
+            thinking,
+            ..Tuning::default()
+        },
+        mode: PermissionMode::Supervised,
+        plan: false,
+    };
+    let mut machine = connected();
+    machine.command(tuned(Some(true), None));
+    let sent = machine.take().frames;
+    assert_eq!(sent.len(), 1);
+    let settings = &sent[0]["request"]["settings"];
+    assert_eq!(settings["fastMode"], true);
+    assert!(!machine.wants_restart());
+
+    machine.command(tuned(None, None));
+    let settings = &machine.take().frames[0]["request"]["settings"];
+    assert_eq!(settings["fastMode"], false, "null would leave it on");
+
+    machine.command(tuned(None, Some(false)));
+    assert!(machine.take().frames.is_empty());
+    assert!(
+        machine.wants_restart(),
+        "thinking is read at the start only"
+    );
+
+    machine.ask_settings_at_start();
+    machine.connect();
+    let sent = machine.take().frames;
+    let settings = |frame: &Value| frame["request"]["settings"].clone();
+    assert_eq!(
+        settings(sent.last().unwrap()),
+        json!({ "alwaysThinkingEnabled": false })
+    );
+    let asks = |frame: &Value| frame["request"]["subtype"] == "set_max_thinking_tokens";
+    assert!(!sent.iter().any(asks), "it would turn thinking on again");
 }

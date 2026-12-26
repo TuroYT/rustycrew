@@ -1,12 +1,11 @@
 //! The settings of the app itself: they live in the phone, and the shell applies them.
 
-use super::{Phone, ToShell, get};
-use crate::app::App;
-use crate::router::{Route, Section};
+use super::notices::{NoticeRows, Watching};
+use super::{Phone, ToShell};
 use crate::settings::controls::{Binding, Block, Ctx, Row, SwitchRow};
 use crate::settings::index;
 use crate::settings::save::Status;
-use crate::ui::{Button, Size, Toast};
+use crate::ui::{Button, Size};
 use leptos::prelude::*;
 use serde::Deserialize;
 
@@ -14,14 +13,14 @@ use serde::Deserialize;
 pub struct AppState {
     pub version: String,
     pub lock: bool,
-    pub checks: bool,
     /// A newer version, once one was found.
     pub update: Option<String>,
-    /// It was found just now.
-    pub news: bool,
     pub step: Step,
     /// How the last check or update ended, in words to show.
     pub note: String,
+    /// The notifications of the phone.
+    #[serde(default)]
+    pub watch: Watching,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -51,11 +50,11 @@ impl AppState {
 
 /// A switch that the shell keeps.
 #[derive(Clone, Copy)]
-struct Kept {
-    phone: Phone,
-    initial: bool,
-    field: fn(&mut AppState) -> &mut bool,
-    message: fn(bool) -> ToShell<'static>,
+pub(super) struct Kept {
+    pub phone: Phone,
+    pub initial: bool,
+    pub field: fn(&mut AppState) -> &mut bool,
+    pub message: fn(bool) -> ToShell<'static>,
 }
 
 impl Binding<bool> for Kept {
@@ -89,12 +88,6 @@ pub fn AppRows(phone: Phone) -> impl IntoView {
         field: |app| &mut app.lock,
         message: |on| ToShell::Lock { on },
     };
-    let checks = Kept {
-        phone,
-        initial: true,
-        field: |app| &mut app.checks,
-        message: |on| ToShell::Checks { on },
-    };
     let act = move |_| {
         let known = phone
             .app
@@ -108,8 +101,8 @@ pub fn AppRows(phone: Phone) -> impl IntoView {
     let busy = Signal::derive(move || state().step != Step::Idle);
     view! {
         <Block title="This phone">
+            <NoticeRows phone/>
             <SwitchRow entry=&index::APP_LOCK binding=lock/>
-            <SwitchRow entry=&index::APP_CHECKS binding=checks/>
             <Row
                 words=&index::APP_VERSION
                 note=move || view! {
@@ -127,33 +120,6 @@ pub fn AppRows(phone: Phone) -> impl IntoView {
             </Row>
         </Block>
     }
-}
-
-/// Says once that a new version was found.
-pub fn follow(app: App) {
-    let Some(phone) = get() else {
-        return;
-    };
-    let found = Memo::new(move |_| {
-        phone.app.with(|app| {
-            let app = app.as_ref().filter(|app| app.news)?;
-            app.update.clone()
-        })
-    });
-    Effect::new(move || {
-        if let Some(version) = found.get() {
-            let update = move || {
-                phone.tell(&ToShell::Update);
-                // The download and what may go wrong with it are shown there.
-                app.router.go(Route::Settings(Section::General));
-            };
-            app.ui.toasts.show(
-                Toast::info(format!("Version {version} of the app is available"))
-                    .action("Update", update)
-                    .stay(),
-            );
-        }
-    });
 }
 
 #[cfg(test)]
@@ -174,12 +140,12 @@ mod tests {
     fn the_state_is_what_the_shell_writes() {
         let read = |step: &str| {
             let json = format!(
-                r#"{{"version":"0.1.0","lock":true,"checks":false,"update":null,"news":false,"step":{step},"note":""}}"#
+                r#"{{"version":"0.1.0","lock":true,"update":null,"step":{step},"note":""}}"#
             );
             serde_json::from_str::<AppState>(&json).unwrap()
         };
         let idle = read(r#""idle""#);
-        assert!(idle.lock && !idle.checks && idle.update.is_none());
+        assert!(idle.lock && idle.update.is_none());
         assert_eq!(idle.step, Step::Idle);
         assert_eq!(read(r#"{"loading":40}"#).step, Step::Loading(40));
         assert_eq!(read(r#""installing""#).step, Step::Installing);

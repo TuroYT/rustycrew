@@ -4,6 +4,7 @@
 mod crew;
 mod data;
 mod repo;
+mod sessions;
 mod story;
 mod talk;
 mod threads;
@@ -57,6 +58,7 @@ pub fn start(app: App) {
         edited_by_others: Cell::new(asks_for("edited")),
         last_id: Cell::new(0),
         connect: RefCell::default(),
+        sessions: Default::default(),
     });
     let mut hello = match plays {
         true => crew::hello(now()),
@@ -118,6 +120,7 @@ struct Demo {
     edited_by_others: Cell<bool>,
     last_id: Cell<u32>,
     connect: RefCell<ConnectStatus>,
+    sessions: sessions::Sessions,
 }
 
 fn ok(value: impl Serialize) -> Answer {
@@ -290,6 +293,7 @@ impl Demo {
                 });
                 ok(project)
             }
+            Call::ProjectFromThread(call) => self.project_from(&call.thread_id),
             Call::ProjectUpdate(call) => {
                 self.shell(ShellChange::Project {
                     project: call.project.clone(),
@@ -309,6 +313,8 @@ impl Demo {
                 }
                 ok(())
             }
+            Call::SessionsList(_) => self.sessions(),
+            Call::SessionImport(call) => self.import_session(call),
             Call::SourceToolsGet(_) => ok(data::source_tools()),
             Call::ProjectsScan(_) => ok(data::repositories(now)),
 
@@ -329,6 +335,7 @@ impl Demo {
             Call::ThreadVisit(call) => self.edit_thread(&call.id, |thread| thread.see(now)),
             Call::ThreadReorder(call) => self.reorder(now, call),
             Call::ThreadRetitle(call) => self.retitle(&call.id),
+            Call::ThreadMove(call) => self.move_thread(&call.id, &call.project_id),
             Call::ThreadFork(call) => self.fork(now, &call.id, &call.turn_id),
             Call::ThreadDelete(call) => {
                 self.shell(ShellChange::ThreadRemoved { id: call.id });

@@ -230,6 +230,7 @@ pub fn run_config(agent: &str, mode: PermissionMode) -> RunConfig {
         effort: None,
         mode,
         plan: false,
+        options: Default::default(),
     }
 }
 

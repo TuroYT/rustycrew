@@ -239,6 +239,7 @@ impl Machine {
                 effort,
                 mode,
                 plan,
+                ..
             } => self.configure(Wanted::new(model, effort, plan), mode),
             // Ending the process is the caller's work.
             AgentCommand::Shutdown => self.farewell(),

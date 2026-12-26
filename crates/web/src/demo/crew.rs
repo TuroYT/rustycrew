@@ -195,14 +195,16 @@ fn thread(part: &Part, now: Millis, since: Millis) -> Thread {
         path: format!("/home/ada/.local/share/rustycrew/worktrees/{branch}"),
         branch: Some(branch),
         base_branch: Some("main".into()),
+        borrowed: false,
     };
     let is_claude = part.agent == "claude";
     thread.config = RunConfig {
         agent: part.agent.as_str().into(),
-        model: is_claude.then(|| "opus".into()),
+        model: is_claude.then(|| "claude-opus-5-6".into()),
         effort: is_claude.then(|| "high".into()),
         mode: PermissionMode::Supervised,
         plan: false,
+        options: Default::default(),
     };
     thread.status = ThreadStatus::Running;
     thread.last_activity_at = since;

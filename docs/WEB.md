@@ -65,7 +65,10 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
 | `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/` |
 | `sidebar/`, `palette/`, `fuzzy.rs` | The list of threads, the command palette, ranking |
-| `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs`, `welcome/` | The other pages |
+| `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows`. `offer` is the line of the sidebar about the past sessions of projects nobody was asked about yet: the answer is `Prefs::sessions_offered` |
+| `settings/`, `schedules.rs`, `usage.rs`, `pull_requests.rs` | The other pages |
+| `welcome/` | The first visit: agents to set up, projects and recent sessions to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
+| `clock.rs`, `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Times and dates, code colours, notifications, lost connection, pairing |
 | `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
 | `remote/` | A machine opened through Connect: `line` (the encrypted session on a WebSocket), `link` (calls, files and pairing over it), `vault` (the keys of this browser, in IndexedDB), `switcher` |
 | `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
@@ -298,19 +301,37 @@ A floating layer that handles its own keys carries `data-layer`, which turns sho
 
 ## CSS
 
-- Plain CSS, one file for each area, each linked in `index.html`. A new file needs its link.
-- Colours, sizes and durations come from `styles/tokens.css`. `light-dark()` handles both themes.
-- Sizes are in `rem`, or the interface size setting does not reach them. Only lines, focus rings and
-  blurs are in `px`.
-- `--raw-*` and `--side-*` are inputs. Use the name without the prefix.
-- Text is `--foreground` or `--muted-foreground`. A tone is written with its `-foreground` variant.
-- Something that floats has `.surface-glass`, `.dropdown-glass` or `.dialog-glass`, and a layer from
-  `--z-…`.
-- `.lane` is the column of the conversation. Put it on whatever must line up with the messages.
+- Plain CSS, one file per area, each linked in `index.html`. A new file needs its link.
+- Colours, sizes and durations come from `styles/tokens.css`. No raw colour elsewhere.
+  `light-dark()` handles both themes, so there is no dark block to write.
+- Sizes are in `rem`, or the interface size setting does not reach them. Only lines and focus
+  rings are in `px`.
+- A palette only replaces the eleven colours at the top of `tokens.css`, from `--page` to
+  `--turn-ink`. Everything else is made from them.
+- `--raw-*` and `--side-*` are inputs. Use the name without the prefix: inside
+  `[data-app-sidebar]` it already is the colour of the sidebar.
+- `--primary` and `--turn-text` mean "your turn". What is only chosen, open or on uses
+  `--accent`, `--chosen` or `--foreground`.
+- Text is `--foreground` or `--muted-foreground`; a tone is written with `--x-foreground`,
+  never with `--x`.
+- Something that floats has `.floating`, and a layer from `--z-…`, in the order of
+  `tokens.css`. Nothing else has a shadow.
+- `<Mark state=…/>` is the gear, for the state of a thread or a turn, with its word beside it.
+- `.cut`, `.cut-lg` and `.cut-xl` write the few big words. `.tooth-list` and `.tooth-answer`
+  are the two teeth.
+- `.lane` is the column of the conversation. Put it on whatever must line up with the messages
+  and the composer. It handles the chat width, the margins and the room of the details card.
 - `--control-height`, `-sm` and `-xs` are larger under 640px. `.button` keeps 44px for fingers.
-- Class names are flat and start with the component: `.row`, `.row-title`. States are ARIA attributes where
-  possible: `[aria-selected="true"]`.
-- Nothing animates on load. `base.css` removes motion when the system asks for it.
+- Class names are flat and start with the component: `.row`, `.row-title`. States are
+  separate classes or, better, ARIA attributes: `[aria-selected="true"]`.
+- Set `--icon` where icons need another size than 1rem.
+- Nothing animates on load, and no width or height is ever animated. Things that come and go
+  are in `motion.css`, which also removes motion when `data-motion` on the page says so. What
+  changes place goes through `ui/motion.rs`: `Places` notes where things are, the page
+  changes, `after_layout` plays the way there. `Slide` is for what comes from an edge,
+  `leave` for what fades once it is gone. From Rust, ask `motion::moves()` first.
+  What scrolls by the place of a row measures it with `motion::at_rest`, which leaves out the way
+  it still has to go.
 - Widths that matter are 980, 767 and 639px.
 - What touches an edge of the screen adds `--safe-top`, `-right`, `-bottom` or `-left`: the notch, the
   bars and the buttons of a phone.

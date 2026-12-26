@@ -14,12 +14,14 @@ pub fn thread(
         effort: None,
         mode,
         plan: false,
+        options: Default::default(),
     };
     let workspace = Workspace {
         kind: WorkspaceKind::Local,
         path: "/x".into(),
         branch: None,
         base_branch: None,
+        borrowed: false,
     };
     Thread {
         status,

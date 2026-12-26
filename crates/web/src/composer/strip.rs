@@ -365,6 +365,7 @@ mod tests {
             path: path.into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         }
     }
 
@@ -375,6 +376,7 @@ mod tests {
             effort: None,
             mode: rustycrew_proto::PermissionMode::default(),
             plan: false,
+            options: Default::default(),
         };
         let workspace = Workspace {
             branch: branch.map(str::to_owned),

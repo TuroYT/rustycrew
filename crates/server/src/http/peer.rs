@@ -4,10 +4,12 @@
 //! guards its link, [`run`] drives it over a socket, and each circuit is a task of its own (see
 //! [`circuit`]) that does for its device what a WebSocket does for a browser.
 
+mod asked;
 mod circuit;
 mod port;
 mod requests;
 mod tally;
+mod watch;
 
 pub(super) use requests::Carried;
 

@@ -1,27 +1,31 @@
 :root {
   color-scheme: light dark;
-  --bg: #fcfcfc;
-  --fg: #262626;
-  --muted: #6b6b6b;
-  --line: #e2e2e2;
-  --code: #f4f4f4;
+  --page: #ffffff;
+  --ink: #171b1f;
+  --ink-2: #515a62;
+  --well: #eff1f3;
+  --quiet: #edeeee;
+  --quiet-hover: #e1e1e2;
+  --turn: #f56a2c;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0a0a0a;
-    --fg: #f5f5f5;
-    --muted: #a3a3a3;
-    --line: #2b2b2b;
-    --code: #141414;
+    --page: #181b1f;
+    --ink: #eef1f3;
+    --ink-2: #a7b0b8;
+    --well: #0c0e10;
+    --quiet: #272a2e;
+    --quiet-hover: #34373b;
+    --turn: #ff7a3c;
   }
 }
 html,
 body {
   height: 100%;
   margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font: 14px/1.5 "DM Sans", system-ui, sans-serif;
+  background: var(--page);
+  color: var(--ink);
+  font: 14px/1.5 "Atkinson Hyperlegible Next", system-ui, sans-serif;
 }
 body {
   display: grid;
@@ -38,15 +42,14 @@ main {
 }
 h1 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  font: 400 32px/36px "RC Cut", system-ui, sans-serif;
 }
 p {
   margin: 0;
   overflow-wrap: anywhere;
 }
 .muted {
-  color: var(--muted);
+  color: var(--ink-2);
   font-size: 12px;
 }
 .late {
@@ -65,9 +68,8 @@ pre {
   min-height: 40px;
   max-height: 40vh;
   overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--code);
+  border-radius: 4px;
+  background: var(--well);
   font: 12px/1.5 ui-monospace, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -79,22 +81,23 @@ pre {
 }
 button {
   padding: 6px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fg);
+  border: 0;
+  border-radius: 4px;
+  background: var(--quiet);
+  color: var(--ink);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
 button:hover {
-  background: var(--code);
+  background: var(--quiet-hover);
 }
 button.primary {
-  border-color: var(--fg);
-  background: var(--fg);
-  color: var(--bg);
+  background: var(--turn);
+  color: #1d0b03;
+  font-weight: 700;
 }
 :focus-visible {
-  outline: 2px solid #5cc4ba;
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }

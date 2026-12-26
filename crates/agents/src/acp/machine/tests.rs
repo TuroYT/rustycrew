@@ -1464,6 +1464,7 @@ mod settings_flow {
         rig.machine.command(AgentCommand::Configure {
             model: Some("b".to_owned()),
             effort: None,
+            tuning: Default::default(),
             mode: PermissionMode::Supervised,
             plan: false,
         });

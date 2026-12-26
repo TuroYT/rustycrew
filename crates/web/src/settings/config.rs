@@ -53,7 +53,10 @@ pub fn model_options(
         }
     }
     if let Some(current) = current.filter(|c| !options.iter().any(|o| o.value == *c)) {
-        options.push(SelectOption::new(current, current));
+        // Chosen under another name, such as `opus`.
+        let known = agent.and_then(|agent| agent.model(current));
+        let name = known.map_or(current, |model| &model.name);
+        options.push(SelectOption::new(current, name));
     }
     options
 }
@@ -84,21 +87,13 @@ pub fn switch_agent(config: &RunConfig, agent: &AgentInfo) -> RunConfig {
             PermissionMode::Supervised
         },
         plan: config.plan && agent.capabilities.plan,
+        options: Default::default(),
     }
 }
 
 /// Reasoning levels of the chosen model.
 pub fn efforts_of(agent: Option<&AgentInfo>, model: Option<&str>) -> Vec<EffortInfo> {
-    let Some(agent) = agent else {
-        return Vec::new();
-    };
-    let wanted = model.or(agent.default_model.as_deref());
-    agent
-        .models
-        .iter()
-        .find(|m| Some(m.id.as_str()) == wanted)
-        .map(|m| m.efforts.clone())
-        .unwrap_or_default()
+    agent.map(|agent| agent.efforts(model)).unwrap_or_default()
 }
 
 fn mode_choices(modes: &[PermissionMode]) -> Vec<(PermissionMode, &'static str)> {
@@ -147,6 +142,7 @@ pub fn ConfigPicker(
         let mut next = value.get_untracked();
         next.model = (!model.is_empty()).then_some(model);
         next.effort = None;
+        next.options.clear();
         on_change.run(next);
     };
     let pick_effort = move |effort: String| {
@@ -156,7 +152,7 @@ pub fn ConfigPicker(
     };
     view! {
         <div class="config-picker">
-            <div class="field">
+            <div class="config-row">
                 <span class="setting-label">"Agent"</span>
                 <Select
                     options=agents label="Agent" disabled
@@ -164,7 +160,7 @@ pub fn ConfigPicker(
                     on_change=pick_agent
                 />
             </div>
-            <div class="field">
+            <div class="config-row">
                 <span class="setting-label">"Model"</span>
                 <Select
                     options=models label="Model" disabled
@@ -173,7 +169,7 @@ pub fn ConfigPicker(
                 />
             </div>
             <Show when=move || !efforts.with(Vec::is_empty)>
-                <div class="field">
+                <div class="config-row">
                     <span class="setting-label">"Reasoning effort"</span>
                     <Select
                         label="Reasoning effort" disabled
@@ -187,13 +183,14 @@ pub fn ConfigPicker(
                     />
                 </div>
             </Show>
-            <div class="field">
-                <span class="setting-label">"Permissions"</span>
+            <div class="config-row">
+                <div>
+                    <span class="setting-label">"Permissions"</span>
+                    <p class="note">{move || value.with(|c| c.mode).hint()}</p>
+                </div>
                 // Rebuilt when the agent changes, since each agent offers its own modes.
                 {move || {
                     let modes = agent.with(|agent| modes_for(agent.as_ref()));
-                    let shown = value.with(|c| c.mode);
-                    let hint = shown.hint();
                     view! {
                         <Segmented
                             label="Permissions" options=mode_choices(&modes) disabled
@@ -204,7 +201,6 @@ pub fn ConfigPicker(
                                 on_change.run(next);
                             }
                         />
-                        <p class="note">{hint}</p>
                     }
                 }}
             </div>
@@ -241,6 +237,9 @@ mod tests {
                 description: None,
                 efforts: vec![EffortInfo::new("low"), EffortInfo::new("high")],
                 context_window: None,
+                aliases: Vec::new(),
+                legacy: false,
+                options: Vec::new(),
             }],
             default_model: Some("m1".into()),
             commands: vec![],
@@ -259,6 +258,7 @@ mod tests {
             effort: Some("high".into()),
             mode,
             plan: true,
+            options: Default::default(),
         }
     }
 
@@ -356,7 +356,7 @@ mod tests {
         };
         assert_eq!(ids(None), ["low", "high"]);
         assert_eq!(ids(Some("m1")), ["low", "high"]);
-        assert!(efforts_of(Some(&info), Some("other")).is_empty());
+        assert_eq!(ids(Some("other")), ["low", "high"], "it may have them");
         assert!(efforts_of(None, None).is_empty());
     }
 }

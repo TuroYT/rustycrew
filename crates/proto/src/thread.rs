@@ -128,6 +128,9 @@ pub struct Thread {
     pub turn_started_at: Option<Millis>,
     pub last_turn_ended_at: Option<Millis>,
     pub last_turn_outcome: Option<TurnOutcome>,
+    /// When it last asked for an approval or an answer. Stays after that.
+    #[serde(default)]
+    pub waiting_since: Option<Millis>,
 
     /// Subagents at work right now.
     pub subagent_count: u32,
@@ -174,6 +177,7 @@ impl Thread {
             turn_started_at: None,
             last_turn_ended_at: None,
             last_turn_outcome: None,
+            waiting_since: None,
             subagent_count: 0,
             queue_paused: false,
             pull_request: None,
@@ -208,11 +212,6 @@ impl Thread {
         self.status == ThreadStatus::Idle
             && self.last_turn_outcome == Some(TurnOutcome::Completed)
             && self.unseen(self.last_turn_ended_at)
-    }
-
-    /// Failed, and the user has not looked yet.
-    pub fn has_failed(&self) -> bool {
-        self.status == ThreadStatus::Failed && self.unseen(self.last_turn_ended_at)
     }
 
     /// Back from a snooze, and the user has not looked yet.
@@ -362,6 +361,7 @@ mod tests {
             path: "/work".into(),
             branch: None,
             base_branch: None,
+            borrowed: false,
         };
         let config = Settings::default().default_config;
         Thread::new(
@@ -394,7 +394,7 @@ mod tests {
         thread.status = ThreadStatus::Failed;
         thread.last_turn_ended_at = Some(20);
         thread.last_turn_outcome = Some(TurnOutcome::Failed);
-        assert!(thread.has_failed() && !thread.is_done());
+        assert!(thread.is_unread() && !thread.is_done());
     }
 
     #[test]

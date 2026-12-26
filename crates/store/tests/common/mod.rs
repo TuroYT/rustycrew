@@ -44,6 +44,7 @@ pub fn config() -> RunConfig {
         effort: None,
         mode: PermissionMode::Supervised,
         plan: false,
+        options: Default::default(),
     }
 }
 
@@ -75,6 +76,7 @@ pub fn thread(id: &str, project: &str) -> Thread {
         path: "/work/p".into(),
         branch: None,
         base_branch: None,
+        borrowed: false,
     };
     Thread::new(
         id.into(),

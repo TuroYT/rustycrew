@@ -26,7 +26,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let options = Options::parse(args);
     let session = match &options.resume {
         None => Session::new(),
-        Some(id) => match Session::load(id) {
+        Some(id) => match Session::load(id).or_else(|| Session::from_transcript(id)) {
             Some(session) if options.fork => session.fork(),
             Some(session) => session,
             None => return refuse_resume(id),
@@ -350,6 +350,7 @@ impl Claude {
     fn model(&self) -> String {
         match self.options.model.as_deref() {
             None => "claude-fake-large".to_owned(),
+            Some(model) if model.starts_with("claude-") => model.to_owned(),
             Some(model) => format!("claude-fake-{model}"),
         }
     }
@@ -411,7 +412,11 @@ impl Claude {
                 "current_permission_mode": self.options.mode,
             })),
             "set_model" => match text("model") {
-                Some(model) if !models().iter().any(|known| known["value"] == model.as_str()) => {
+                Some(model)
+                    if !models().iter().any(|known| {
+                        known["value"] == model.as_str() || known["resolvedModel"] == model.as_str()
+                    }) =>
+                {
                     Err(format!("Model '{model}' not found"))
                 }
                 model => {

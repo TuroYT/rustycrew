@@ -73,8 +73,11 @@ pub fn General() -> impl IntoView {
     view! {
         {crate::phone::get().map(|phone| view! { <crate::phone::settings::AppRows phone/> })}
         <Block title="Notifications">
-            <ThreadNotifications/>
-            <SwitchRow entry=&index::NOTIFY_WAITING binding=Pref::new(|p| p.notify_only_waiting, |p, v| p.notify_only_waiting = v)/>
+            // The app has its own, which do not need an open page.
+            {crate::phone::get().is_none().then(|| view! {
+                <ThreadNotifications/>
+                <SwitchRow entry=&index::NOTIFY_WAITING binding=Pref::new(|p| p.notify_only_waiting, |p, v| p.notify_only_waiting = v)/>
+            })}
             <SwitchRow entry=&index::NOTIFY_IN_APP binding=Pref::new(|p| p.notify_in_app, |p, v| p.notify_in_app = v)/>
         </Block>
         <Block title="Sidebar">

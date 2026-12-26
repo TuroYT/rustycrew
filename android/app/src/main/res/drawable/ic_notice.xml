@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shapes of ic_launcher_foreground.xml without the room that a launcher wants. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="440"
+    android:viewportHeight="440">
+    <group
+        android:translateX="-28"
+        android:translateY="-36">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:strokeWidth="6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineJoin="round"
+            android:pathData="M44 140H140A72 72 0 0 1 172 276.5L220 372H150L112 291H106V372H44zM106 192V239H136A23.5 23.5 0 0 0 136 192z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:strokeWidth="6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineJoin="round"
+            android:pathData="M400.6 292.2L433.8 317.9L452 332A124 124 0 0 1 423 359L405 343.2A101 101 0 0 1 368.8 355.9L364.7 379.5A124 124 0 0 1 332.6 378.1L330.5 354.2A101 101 0 0 1 295.6 338.4L276.3 352.6A124 124 0 0 1 254.1 329.4L269.1 310.7A101 101 0 0 1 254.8 275.2L231 272.1A124 124 0 0 1 231 239.9L254.8 236.8A101 101 0 0 1 269.1 201.3L254.1 182.6A124 124 0 0 1 276.3 159.4L295.6 173.6A101 101 0 0 1 330.5 157.8L332.6 133.9A124 124 0 0 1 364.7 132.5L368.8 156.1A101 101 0 0 1 405 168.8L423 153A124 124 0 0 1 452 180L433.8 194.1L400.6 219.8A59 59 0 1 0 400.6 292.2z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M364 214Q372.8 247.2 406 256Q372.8 264.8 364 298Q355.2 264.8 322 256Q355.2 247.2 364 214z" />
+    </group>
+</vector>

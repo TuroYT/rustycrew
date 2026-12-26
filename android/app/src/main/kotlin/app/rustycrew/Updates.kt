@@ -10,7 +10,6 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import androidx.core.content.edit
 import app.rustycrew.core.CoreException
 import app.rustycrew.core.Update
 import app.rustycrew.core.newerRelease
@@ -33,9 +32,6 @@ import java.net.URL
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
-private const val CHECKS = "checks"
-private const val CHECKED_AT = "checked_at"
-private const val DAY_MS = 24 * 60 * 60 * 1000L
 private const val MOST_ANSWER = 1024 * 1024
 private const val ANSWERED = "app.rustycrew.INSTALLED"
 
@@ -46,52 +42,41 @@ sealed interface Step {
     data object Installing : Step
 }
 
-/** `isNews`: found by the daily check, so nobody has been told. `note`: how the last try ended. */
+/** `note`: how the last try ended. */
 data class UpdateState(
     val update: Update? = null,
-    val isNews: Boolean = false,
     val step: Step = Step.Idle,
     val note: String = "",
 )
 
-/** Looks for new versions among the releases on GitHub, and hands them to Android's installer. */
+/**
+ * Looks for new versions among the releases on GitHub, only when the user asks, and hands them to
+ * Android's installer.
+ */
 class Updates(private val app: RustyCrewApp, private val scope: CoroutineScope) {
-    private val preferences = app.preferences()
     private val now = MutableStateFlow(UpdateState())
     val state: StateFlow<UpdateState> get() = now
 
-    var isOn: Boolean
-        get() = preferences.getBoolean(CHECKS, true)
-        set(on) = preferences.edit { putBoolean(CHECKS, on) }
-
-    /** The app came to the screen. */
-    fun opened() {
-        val last = preferences.getLong(CHECKED_AT, 0)
-        if (isOn && isDue(System.currentTimeMillis(), last)) check(isAsked = false)
-    }
-
-    /** What goes wrong is only told to someone who asked. */
-    fun check(isAsked: Boolean) {
+    fun check() {
         if (now.value.step != Step.Idle) return
         now.update { it.copy(step = Step.Checking, note = "") }
         scope.launch {
             val note = try {
                 val found = find()
-                now.update { it.copy(update = found, isNews = found != null && !isAsked) }
+                now.update { it.copy(update = found) }
                 app.getString(R.string.newest).takeIf { found == null }
             } catch (error: IOException) {
                 app.getString(R.string.check_failed, error.message)
             } catch (error: CoreException) {
                 error.message
             }
-            now.update { it.copy(step = Step.Idle, note = note.takeIf { isAsked }.orEmpty()) }
+            now.update { it.copy(step = Step.Idle, note = note.orEmpty()) }
         }
     }
 
     private suspend fun find(): Update? {
         app.core.await()
         val answer = withContext(Dispatchers.IO) { ask() }
-        preferences.edit { putLong(CHECKED_AT, System.currentTimeMillis()) }
         return answer?.let { newerRelease(it, BuildConfig.VERSION_NAME) }
     }
 
@@ -208,9 +193,6 @@ private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection)
     setRequestProperty("User-Agent", "RustyCrew")
 }
 
-/** Also due when the clock was set back, or it could wait for years. */
-internal fun isDue(now: Long, last: Long): Boolean = now - last !in 0 until DAY_MS
-
 internal fun InputStream.readAtMost(most: Int): String {
     val text = ByteArrayOutputStream()
     val part = ByteArray(16 * 1024)
@@ -253,9 +235,7 @@ fun appMessage(lock: AppLock, updates: Updates): JSONObject {
     return JSONObject().put("type", "app")
         .put("version", BuildConfig.VERSION_NAME)
         .put("lock", lock.isOn)
-        .put("checks", updates.isOn)
         .put("update", state.update?.version ?: JSONObject.NULL)
-        .put("news", state.isNews)
         .put("step", step)
         .put("note", state.note)
 }

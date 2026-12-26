@@ -25,6 +25,7 @@ use super::{Latest, Load, count, once_there, workspace_changes};
 use crate::app::{App, use_app};
 use crate::composer::meter::compact;
 use crate::prefs::storage;
+use crate::ui::motion::Rolling;
 use crate::ui::{Button, InlineButton, Size, Skeleton};
 use leptos::html;
 use leptos::prelude::*;
@@ -657,12 +658,19 @@ fn FindInFiles(changes: Changes) -> impl IntoView {
 
 /// `+12 -3`, each short once it is large.
 #[component]
-pub fn Counts(additions: u32, deletions: u32) -> impl IntoView {
-    let label = format!("{additions} additions, {deletions} deletions");
+pub fn Counts(
+    #[prop(into)] additions: Signal<u32>,
+    #[prop(into)] deletions: Signal<u32>,
+) -> impl IntoView {
+    let label = move || {
+        let (additions, deletions) = (additions.get(), deletions.get());
+        format!("{additions} additions, {deletions} deletions")
+    };
+    let short = |count: u32| compact(count.into());
     view! {
         <span class="diff-counts" role="img" aria-label=label>
-            <span class="diff-counts-added">{format!("+{}", compact(additions.into()))}</span>
-            <span class="diff-counts-removed">{format!("-{}", compact(deletions.into()))}</span>
+            <span class="diff-counts-added">"+"<Rolling value=additions text=short/></span>
+            <span class="diff-counts-removed">"-"<Rolling value=deletions text=short/></span>
         </span>
     }
 }

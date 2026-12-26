@@ -9,9 +9,17 @@
 //! N+1 before the snapshot at N.
 
 use super::{READ_ONLY, Web};
-use crate::{Shared, auth::Session, hub::ClientId, util::internal};
+use crate::{
+    Shared,
+    auth::Session,
+    hub::ClientId,
+    util::{internal, now},
+};
 use futures_util::FutureExt;
-use rustycrew_proto::{rpc::Call, *};
+use rustycrew_proto::{
+    rpc::{Call, RequestRespond},
+    *,
+};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
@@ -22,7 +30,7 @@ use std::{
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc},
-    time::{Interval, MissedTickBehavior, interval},
+    time::{Instant, Interval, MissedTickBehavior, interval},
 };
 
 /// Calls one client may have running, waiting or answered without having read the answer.
@@ -30,6 +38,8 @@ use tokio::{
 const MAX_CALLS: usize = 256;
 /// Changes held back for one snapshot. Beyond, the client sees a gap and subscribes again.
 const MAX_HELD: usize = 1024;
+
+const TOO_LATE: &str = "This answer came too late and was not used.";
 
 /// Why the server ends a connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +95,35 @@ fn parse(text: &[u8]) -> Result<ClientFrame, Option<(u64, RpcError)>> {
         );
         Some((id, RpcError::new(ErrorCode::Invalid, message)))
     })
+}
+
+/// When a client was let in. The first clock stops while the computer sleeps, the second one can be
+/// set: the longer time counts.
+struct Opened {
+    steady: Instant,
+    wall: Millis,
+}
+
+impl Opened {
+    fn now() -> Self {
+        Self {
+            steady: Instant::now(),
+            wall: now(),
+        }
+    }
+
+    /// Whether the client has given this call up meanwhile.
+    fn is_too_long_ago(&self, call: &Call) -> bool {
+        let Call::RequestRespond(RequestRespond {
+            within_ms: Some(within),
+            ..
+        }) = call
+        else {
+            return false;
+        };
+        let wall = u64::try_from(now() - self.wall).unwrap_or_default();
+        self.steady.elapsed() > Duration::from_millis(*within) || wall > *within
+    }
 }
 
 /// Calls that act on the same thing, in the order the user made them.
@@ -164,6 +203,7 @@ pub(super) struct Calls {
     device: Device,
     replies: mpsc::UnboundedSender<Reply>,
     slots: Arc<Semaphore>,
+    opened: Opened,
     /// Calls waiting in each busy lane.
     lanes: Mutex<HashMap<Lane, VecDeque<Job>>>,
     /// Frames of subscriptions whose reply was not written yet.
@@ -185,6 +225,7 @@ impl Calls {
             device,
             replies,
             slots: Arc::new(Semaphore::new(MAX_CALLS)),
+            opened: Opened::now(),
             lanes: Mutex::default(),
             held: Mutex::default(),
             session,
@@ -262,7 +303,11 @@ impl Calls {
         if let Some(source) = &started {
             lock(&self.held).insert(source.clone(), Vec::new());
         }
-        let outcome = execute(&self.web, self.client, &self.device, call).await;
+        let outcome = if self.opened.is_too_long_ago(&call) {
+            Outcome::Err(RpcError::new(ErrorCode::Conflict, TOO_LATE))
+        } else {
+            execute(&self.web, self.client, &self.device, call).await
+        };
         self.reply(id, outcome, started, job.slot);
     }
 

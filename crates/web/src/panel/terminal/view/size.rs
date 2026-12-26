@@ -152,6 +152,15 @@ pub fn follow_look(view: View) {
             view.measure();
         });
     });
+    // Until the font is there, another one is measured in its place.
+    leptos::task::spawn_local(async move {
+        let font = document()
+            .fonts()
+            .load("12px \"Atkinson Hyperlegible Mono\"");
+        if wasm_bindgen_futures::JsFuture::from(font).await.is_ok() {
+            view.measure();
+        }
+    });
 }
 
 pub fn follow_size(view: View) {

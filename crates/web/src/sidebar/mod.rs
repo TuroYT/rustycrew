@@ -81,7 +81,7 @@ pub fn Sidebar() -> impl IntoView {
         format!("New thread{new}\nIn the current project: Shift+click{here}")
     };
     view! {
-        <div class="sidebar" class:selecting=move || app.sidebar.selected.with(|s| !s.is_empty())>
+        <div class="sidebar">
             <header class="sidebar-top">
                 {match (crate::phone::get(), crate::remote::get()) {
                     (Some(phone), _) => view! { <crate::phone::Switcher phone/> }.into_any(),

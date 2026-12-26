@@ -5,7 +5,7 @@
 //! the socket from then on. What travels on it is what `/peer` carries, encrypted end to end.
 
 mod adding;
-mod dial;
+pub(crate) mod dial;
 mod upkeep;
 
 pub(crate) use adding::start;

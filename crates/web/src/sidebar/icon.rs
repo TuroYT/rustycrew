@@ -13,38 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Colours of the initials, on a light and on a dark background.
-const COLOURS: [(&str, &str); 18] = [
-    ("#4a5565", "#99a1af"),
-    ("#e7000b", "#ff6467"),
-    ("#f54900", "#ff8904"),
-    ("#e17100", "#ffb900"),
-    ("#d08700", "#fdc700"),
-    ("#5ea500", "#9ae600"),
-    ("#00a63e", "#05df72"),
-    ("#009966", "#00d492"),
-    ("#009689", "#00d5be"),
-    ("#0092b8", "#00d3f2"),
-    ("#0084d1", "#00bcff"),
-    ("#155dfc", "#51a2ff"),
-    ("#4f39f6", "#7c86ff"),
-    ("#7f22fe", "#a684ff"),
-    ("#9810fa", "#c27aff"),
-    ("#c800de", "#ed6aff"),
-    ("#e60076", "#fb64b6"),
-    ("#ec003f", "#ff637e"),
-];
-
-/// The colour of a name, always the same one.
-fn colour(name: &str) -> (&'static str, &'static str) {
-    let seed = name.trim().to_lowercase();
-    let seed = if seed.is_empty() { "project" } else { &seed };
-    let index = seed
-        .chars()
-        .fold(0, |index, c| (index * 31 + c as usize) % COLOURS.len());
-    COLOURS[index]
-}
-
 /// Ideographs, kana and hangul: one of them is a mark already.
 fn stands_alone(c: char) -> bool {
     matches!(c as u32, 0x1100..=0x11FF | 0x3005..=0x30FF | 0x3130..=0x318F | 0x3400..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0x20000..=0x3FFFF)
@@ -129,7 +97,6 @@ pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
     let address = RwSignal::from(found(app.net, &id));
     let name = Memo::new(move |_| app.shell.project(&id).map(|p| p.name).unwrap_or_default());
     let monogram = move || {
-        let (light, dark) = name.with(|name| colour(name));
         let letters = name.with(|name| initials(name));
         let width = if letters.chars().count() == 1 {
             "6"
@@ -137,7 +104,7 @@ pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
             "12"
         };
         view! {
-            <svg viewBox="0 0 16 16" style:color=format!("light-dark({light}, {dark})")>
+            <svg viewBox="0 0 16 16">
                 <text x="8" y="10.8" textLength=width lengthAdjust="spacingAndGlyphs">{letters}</text>
             </svg>
         }
@@ -187,13 +154,5 @@ mod tests {
         assert!(is_due(None, 0));
         assert!(!is_due(Some(10), 10 + FRESH_MS - 1));
         assert!(is_due(Some(10), 10 + FRESH_MS));
-    }
-
-    #[test]
-    fn a_name_keeps_its_colour() {
-        // The one of the reference picture.
-        assert_eq!(colour("demo2"), COLOURS[3]);
-        assert_eq!(colour(" Demo2 "), COLOURS[3]);
-        assert_eq!(colour(""), colour("project"));
     }
 }

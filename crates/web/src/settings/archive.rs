@@ -149,8 +149,7 @@ pub fn Archive() -> impl IntoView {
 fn Nothing() -> impl IntoView {
     view! {
         <div class="archive-empty">
-            <span class="archive-empty-icon"><Glyph icon=Icon::Archive/></span>
-            <h2>"No archived threads"</h2>
+            <h2 class="cut">"No archived threads"</h2>
             <p>"Threads you archive stay here and can be restored at any time."</p>
             <div class="archive-tiles">
                 <div><strong>"Archive a thread"</strong><span>"From its menu in the sidebar."</span></div>

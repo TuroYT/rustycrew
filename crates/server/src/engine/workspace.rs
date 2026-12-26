@@ -79,6 +79,7 @@ pub(super) async fn plan(
         path: project.path.clone(),
         branch,
         base_branch,
+        borrowed: false,
     })
 }
 
@@ -128,6 +129,7 @@ pub(super) async fn scratch(
                     path: folder.to_string_lossy().into_owned(),
                     branch: None,
                     base_branch: None,
+                    borrowed: false,
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -231,6 +233,7 @@ pub(super) async fn create(
                         path: worktree.root().to_string_lossy().into_owned(),
                         branch: Some(branch),
                         base_branch: Some(base.to_owned()),
+                        borrowed: false,
                     },
                     commands: commands(&project),
                     progress,
@@ -422,6 +425,16 @@ pub(super) async fn remote_base(project: &Project, branch: Option<String>) -> Re
 }
 
 impl Engine {
+    /// A new folder for a thread without a project, called `title`.
+    pub(crate) async fn scratch_folder(
+        &self,
+        app: &Shared,
+        project: &Project,
+        title: &str,
+    ) -> Reply<Workspace> {
+        scratch(app, project, None, title, WorkspaceKind::Local).await
+    }
+
     /// Another thread working in this folder, the busy ones first.
     pub(super) async fn neighbour(&self, app: &Shared, thread: &Thread) -> Reply<Option<Thread>> {
         let mut threads = app.store.threads(false).await.map_err(internal)?;

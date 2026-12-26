@@ -1,5 +1,6 @@
 use crate::AgentId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The protocol used to talk to an agent process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,6 +141,101 @@ pub struct ModelInfo {
     pub efforts: Vec<EffortInfo>,
     #[serde(default)]
     pub context_window: Option<u64>,
+    /// Other ids that mean this model, such as `opus`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// The agent has newer ones: listed apart.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub legacy: bool,
+    /// What it can be asked besides an effort.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ModelOption>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+impl ModelInfo {
+    /// A model known only by its id.
+    pub fn new(id: impl Into<String>) -> Self {
+        let id = id.into();
+        Self {
+            name: id.clone(),
+            id,
+            description: None,
+            efforts: Vec::new(),
+            context_window: None,
+            aliases: Vec::new(),
+            legacy: false,
+            options: Vec::new(),
+        }
+    }
+
+    /// Whether `id` means this model.
+    pub fn is(&self, id: &str) -> bool {
+        self.id == id || self.aliases.iter().any(|own| own.eq_ignore_ascii_case(id))
+    }
+
+    /// The model `id` means, by its own id first.
+    pub fn find<'a>(models: &'a [Self], id: &str) -> Option<&'a Self> {
+        let exact = models.iter().find(|model| model.id == id);
+        exact.or_else(|| models.iter().find(|model| model.is(id)))
+    }
+}
+
+/// Every level that one of these models has, for a model that is not one of them.
+pub fn every_effort(models: &[ModelInfo]) -> Vec<EffortInfo> {
+    // The longest list first, since it has the others in their right order.
+    let mut models: Vec<_> = models.iter().collect();
+    models.sort_by_key(|model| std::cmp::Reverse(model.efforts.len()));
+    let mut all: Vec<EffortInfo> = Vec::new();
+    for effort in models.into_iter().flat_map(|model| &model.efforts) {
+        if all.iter().all(|known| known.id != effort.id) {
+            all.push(EffortInfo {
+                default: false,
+                ..effort.clone()
+            });
+        }
+    }
+    all
+}
+
+/// Something a model can be asked besides an effort, chosen in [`RunConfig::options`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Empty for a switch, whose values are [`ModelOption::ON`] and [`ModelOption::OFF`].
+    #[serde(default)]
+    pub choices: Vec<EffortInfo>,
+    /// The value when none is chosen.
+    pub default: String,
+}
+
+impl ModelOption {
+    pub const ON: &str = "on";
+    pub const OFF: &str = "off";
+
+    pub fn is_switch(&self) -> bool {
+        self.choices.is_empty()
+    }
+
+    /// Whether it has this value.
+    pub fn accepts(&self, value: &str) -> bool {
+        if self.is_switch() {
+            return value == Self::ON || value == Self::OFF;
+        }
+        self.choices.iter().any(|choice| choice.id == value)
+    }
+
+    /// The value in force: the one chosen if it is one of this option, else the default.
+    pub fn value<'a>(&'a self, chosen: &'a BTreeMap<String, String>) -> &'a str {
+        let chosen = chosen.get(&self.id).filter(|value| self.accepts(value));
+        chosen.unwrap_or(&self.default)
+    }
 }
 
 /// A reasoning level of a model.
@@ -206,6 +302,23 @@ pub struct AgentInfo {
     pub capabilities: Capabilities,
 }
 
+impl AgentInfo {
+    /// The model `id` means, see [`ModelInfo::find`].
+    pub fn model(&self, id: &str) -> Option<&ModelInfo> {
+        ModelInfo::find(&self.models, id)
+    }
+
+    /// The levels to choose from with this model, or with the agent's own. One it does not list
+    /// may take any of those the others have.
+    pub fn efforts(&self, chosen: Option<&str>) -> Vec<EffortInfo> {
+        let Some(id) = chosen.or(self.default_model.as_deref()) else {
+            return Vec::new();
+        };
+        let known = self.model(id).map(|model| model.efforts.clone());
+        known.unwrap_or_else(|| every_effort(&self.models))
+    }
+}
+
 /// Everything that shapes a turn, chosen per thread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunConfig {
@@ -219,11 +332,93 @@ pub struct RunConfig {
     /// Plan first, change nothing until the plan is approved.
     #[serde(default)]
     pub plan: bool,
+    /// Values of the options of the model, see [`ModelOption`]. One the model does not have
+    /// is ignored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_answers_to_its_aliases_and_an_exact_id_wins() {
+        let model = |id: &str, aliases: &[&str]| ModelInfo {
+            aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+            ..ModelInfo::new(id)
+        };
+        let agent = AgentInfo {
+            id: "a".into(),
+            name: "A".into(),
+            driver: Driver::Claude,
+            status: AgentStatus::Ready,
+            version: None,
+            models: vec![
+                model("claude-opus-9", &["opus", "small"]),
+                model("small", &[]),
+            ],
+            default_model: None,
+            commands: Vec::new(),
+            capabilities: Capabilities::default(),
+        };
+        let id = |asked: &str| agent.model(asked).map(|model| model.id.as_str());
+        assert_eq!(id("Opus"), Some("claude-opus-9"));
+        assert_eq!(id("small"), Some("small"));
+        assert_eq!(id(""), None);
+    }
+
+    #[test]
+    fn an_option_falls_back_to_its_default() {
+        let switch = ModelOption {
+            id: "fast".into(),
+            label: "Fast mode".into(),
+            description: None,
+            choices: Vec::new(),
+            default: ModelOption::OFF.into(),
+        };
+        let window = ModelOption {
+            id: "context".into(),
+            choices: vec![EffortInfo::new("200k"), EffortInfo::new("1m")],
+            default: "1m".into(),
+            ..switch.clone()
+        };
+        let chosen = |value: &str| {
+            BTreeMap::from([
+                ("fast".to_owned(), value.to_owned()),
+                ("context".to_owned(), value.to_owned()),
+            ])
+        };
+        assert_eq!(switch.value(&chosen("on")), "on");
+        assert_eq!(switch.value(&chosen("200k")), "off");
+        assert_eq!(window.value(&chosen("200k")), "200k");
+        assert_eq!(window.value(&chosen("on")), "1m");
+        assert_eq!(window.value(&BTreeMap::new()), "1m");
+    }
+
+    #[test]
+    fn a_model_that_is_not_listed_may_take_any_level() {
+        let model = |id: &str, levels: &[&str]| ModelInfo {
+            efforts: levels
+                .iter()
+                .map(|id| EffortInfo {
+                    default: true,
+                    ..EffortInfo::new(*id)
+                })
+                .collect(),
+            ..ModelInfo::new(id)
+        };
+        let models = [
+            model("none", &[]),
+            model("some", &["low", "ultra"]),
+            model("most", &["low", "medium", "high"]),
+        ];
+        let all = every_effort(&models);
+        let ids: Vec<_> = all.iter().map(|effort| effort.id.as_str()).collect();
+        assert_eq!(ids, ["low", "medium", "high", "ultra"]);
+        assert!(all.iter().all(|effort| !effort.default));
+        assert!(every_effort(&[]).is_empty());
+    }
 
     #[test]
     fn effort_levels_read_as_titles() {

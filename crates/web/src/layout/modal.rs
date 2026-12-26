@@ -2,6 +2,7 @@
 
 use super::Frame;
 use crate::connection::Banner;
+use crate::ui::motion::{grow_from_press, leave_on_cleanup};
 use crate::ui::{Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
@@ -16,6 +17,13 @@ pub fn RouteModal(
 ) -> impl IntoView {
     let app = expect_context::<Frame>().app;
     let node = NodeRef::<html::Section>::new();
+    let scrim = NodeRef::<html::Div>::new();
+    leave_on_cleanup(scrim);
+    Effect::new(move || {
+        if let Some(node) = node.get() {
+            grow_from_press(&node);
+        }
+    });
     let before = StoredValue::new_local(crate::ui::focused());
     let take_focus = move || {
         if let Some(node) = node.get_untracked() {
@@ -39,7 +47,7 @@ pub fn RouteModal(
         .on("modal.close", move || app.router.close_modal());
     view! {
         <div
-            class="route-modal-scrim"
+            class="route-modal-scrim" node_ref=scrim
             on:pointerdown=move |event| {
                 if event.target() == event.current_target() {
                     event.prevent_default();

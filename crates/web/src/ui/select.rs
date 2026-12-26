@@ -321,7 +321,7 @@ fn Picker(
     let active = move || format!("option-{id}-{}", current.get());
     view! {
         <div
-            class="layer picker dropdown-glass"
+            class="layer picker floating"
             class:combobox=searchable
             popover="manual"
             data-layer="picker"

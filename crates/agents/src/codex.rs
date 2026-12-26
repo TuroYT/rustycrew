@@ -6,6 +6,7 @@
 //! A turn that started always ends with `TurnEnded`, before `Exited` when the process
 //! dies.
 
+pub(crate) mod history;
 mod items;
 mod machine;
 mod patch;
@@ -53,7 +54,12 @@ pub fn capabilities() -> Capabilities {
 
 pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
     let process = launch(&spec)?;
-    let config = Config::new(spec.model.clone(), spec.effort.clone(), spec.mode);
+    let config = Config::new(
+        spec.model.clone(),
+        spec.effort.clone(),
+        spec.tuning.service_tier.clone(),
+        spec.mode,
+    );
     let begin = Start {
         resume: spec.resume.clone(),
         fork: spec.fork,

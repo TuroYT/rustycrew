@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
 import app.rustycrew.core.Machine
+import app.rustycrew.core.RouteKind
 import app.rustycrew.core.shareLimits
 import java.io.IOException
 
@@ -58,7 +59,7 @@ class ShareActivity : Screen() {
                 content.add(title(getString(R.string.share_where)), above = 12)
                 for (machine in machines) {
                     // Two machines may have one name.
-                    val label = listOfNotNull(machine.name, machine.addresses.firstOrNull())
+                    val label = listOfNotNull(machine.name, machine.addresses.firstOrNull() ?: words(RouteKind.CONNECT))
                     val open = outlineButton(label.joinToString("\n")) { act { give(share, machine) } }
                     content.add(open, above = 8)
                 }
@@ -93,8 +94,8 @@ class ShareActivity : Screen() {
         // A page that is open keeps its files under way: it is not opened anew.
         val open = app.openMachine != null
         startActivity(
-            if (open) MachineActivity.intent(this, machine).addFlags(TO_THE_APP)
-            else MachinesActivity.intent(this, machine),
+            if (open) MachineActivity.intent(this, machine.id).addFlags(TO_THE_APP)
+            else MachinesActivity.intent(this, machine.id),
         )
         finish()
     }

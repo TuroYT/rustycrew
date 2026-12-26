@@ -54,6 +54,7 @@ async fn an_approved_edit_in_a_worktree_is_compared_then_committed() {
             thread_id: id.clone(),
             request_id: request.id.clone(),
             answer: allow(),
+            within_ms: None,
         })
         .await;
     let turn = client.turn_end(id, 1).await;
@@ -125,6 +126,7 @@ async fn a_refused_edit_changes_nothing_and_is_answered_once() {
         answer: RequestAnswer::Deny {
             feedback: Some("Not é this one".into()),
         },
+        within_ms: None,
     };
     client.call(refuse.clone()).await;
     let turn = client.turn_end(id, 1).await;
@@ -168,6 +170,7 @@ async fn questions_reach_the_user_and_answers_the_agent() {
                 ]
                 .into(),
             },
+            within_ms: None,
         })
         .await;
     let turn = client.turn_end(id, 1).await;
