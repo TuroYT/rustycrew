@@ -23,9 +23,9 @@ December 2026.
 
 ## Not here
 
-- The mobile apps. An Android app is in progress and not available. A phone can use the web page.
+- The mobile apps. An Android app is in progress and not released. A phone can use the web page.
 - Access from anywhere through T3's cloud. A relay to host yourself, RustyCrew Connect, is in
-  progress and not available. Until then: [Tailscale or a reverse proxy](pairing.md).
+  progress and not released. Until then: [Tailscale or a reverse proxy](pairing.md).
 - The built-in browser and what depends on it.
 - Voice input.
 - Workflows, and visual replies made by tools.

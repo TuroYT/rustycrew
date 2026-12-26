@@ -59,12 +59,12 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement through GitHub.
-Open an issue titled "Conduct report" that says only which issue, pull request or
-comment it is about, and not what happened: the maintainer, [TuroYT](https://github.com/TuroYT),
-will then arrange a private way to talk. You can also use "Report content" on
-GitHub, on the comment itself. All complaints will be reviewed and investigated
-promptly and fairly.
+reported with "Report content", in the menu of the comment, issue or pull request
+on GitHub. That report is private. It goes to GitHub, which acts on its own rules, and
+not to the maintainer of this project, [TuroYT](https://github.com/TuroYT). The project
+has no private address of its own for such reports yet. Please do not describe
+an incident in a public issue. All complaints that reach the maintainer will be
+reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.

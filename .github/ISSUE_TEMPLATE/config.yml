@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Report a vulnerability
-    url: https://github.com/TuroYT/rustycrew/security/advisories/new
-    about: Do not open a public issue for a security problem. Read SECURITY.md first.
+  - name: Report a vulnerability in private
+    url: https://github.com/TuroYT/rustycrew/security/policy
+    about: Do not describe a security problem in an issue. SECURITY.md says how to report it.
   - name: Read the guide
     url: https://github.com/TuroYT/rustycrew/tree/main/docs/guide
-    about: Installing, pairing a device and the usual problems.
+    about: Building, pairing a device and the usual problems.

@@ -1,31 +1,28 @@
+<h1 align="center">
+  <a href="https://turoyt.github.io/rustycrew/demo/"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/app-dark.webp">
+    <img src="assets/readme/app-light.webp" alt="RustyCrew. On a phone, an agent asks before it runs a command. On the desktop beside it, the diff of what it changed after the approval, and the tests below. The projects are made up." width="1000">
+  </picture></a>
+</h1>
+
 <p align="center">
-  <img src="assets/icon.svg" alt="" width="72" height="72">
+  Runs coding agents on your own machine. You answer them from a browser, a desktop window or a paired phone.
 </p>
 
-<h1 align="center">RustyCrew</h1>
+<p align="center">
+  <b><a href="https://turoyt.github.io/rustycrew/demo/">Try the demo in your browser</a></b>, with made-up projects and no agent behind it
+</p>
 
 <p align="center">
-  Run coding agents on your own machine and follow them from a browser, a desktop window or a paired phone.
+  <a href="https://turoyt.github.io/rustycrew/">Site</a> |
+  <a href="docs/guide/">Guide</a> |
+  <a href="#build-and-run">Build it</a> |
+  <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/TuroYT/rustycrew/actions/workflows/ci.yml"><img src="https://github.com/TuroYT/rustycrew/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
-</p>
-
-<p align="center">
-  <a href="https://turoyt.github.io/rustycrew/">Site</a> |
-  <a href="https://turoyt.github.io/rustycrew/demo/">Live demo</a> |
-  <a href="docs/guide/">Guide</a> |
-  <a href="CONTRIBUTING.md">Contributing</a>
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/app-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="assets/readme/app-light.webp">
-    <img src="assets/readme/app-light.webp" alt="A thread in RustyCrew: the list of threads on the left, a plan, a steering message and the answer of the agent in the middle, and the message box below. The data is made up, from the demo." width="900">
-  </picture>
 </p>
 
 RustyCrew is an unofficial Rust transcription of [T3 Code](https://github.com/pingdotgg/t3code).
@@ -54,38 +51,53 @@ T3 Code's cloud relay and built-in browser are not ported.
 | | Server and command line | Desktop window | Notes |
 |---|---|---|---|
 | Linux | Developed and used here | Tried by hand | |
-| macOS | Tested on GitHub's macOS machines | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
+| macOS | Tested on GitHub's machines only | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
 | Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's Windows machines only | Not built | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
 | Android | In progress, not released | | See [docs/ANDROID.md](docs/ANDROID.md) |
 | RustyCrew Connect | In progress, not released | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
 
 ## Build and run
 
-There is no release yet, so nothing to download. You need Git, a stable Rust toolchain
-(rustup reads `rust-toolchain.toml`) and [Trunk](https://trunkrs.dev). On Linux for x86_64,
-the build links with `lld`. Pull requests also need the GitHub CLI, `gh`.
+There is no release yet, so nothing to download. You need:
+
+- Git, and [rustup](https://rustup.rs), which fetches the Rust version that the repository asks for.
+- A C compiler, and on Linux for x86_64 the linker `lld`. On Debian and Ubuntu:
+  `sudo apt install build-essential lld`. The [guide](docs/guide/getting-started.md) has the other systems.
+- [Trunk](https://trunkrs.dev), which builds the web client: `cargo install --locked trunk`.
+- For pull requests, the GitHub CLI, `gh`.
 
 ```sh
 git clone https://github.com/TuroYT/rustycrew
 cd rustycrew/crates/web && trunk build --release && cd ../..
-cargo run --release -p rustycrew
+cargo build --release -p rustycrew
+target/release/rustycrew
 ```
 
-This starts the server and opens the browser. `rustycrew doctor` checks what is
-installed on the machine, and `rustycrew pair` prints a link for another device.
+The first build compiles more than 500 libraries and can take many minutes. The last line starts
+the server and opens the browser. While it runs, in a second terminal in the same folder:
+
+```sh
+target/release/rustycrew doctor    # checks what is installed on the machine
+target/release/rustycrew pair      # prints a link and a QR code for another device
+```
+
+The result is one file. Copy it to a folder of your `PATH`, such as `~/.local/bin`, to call it
+`rustycrew` as the guide does.
 
 To keep the server running in the background, `rustycrew service install` sets up a systemd
 user service on Linux, a launchd agent on macOS or a scheduled task on Windows, none of which
-needs an administrator (`--dry-run` shows what it would do). The desktop window, built after
-the web client with `cargo run --release -p rustycrew-desktop`, needs the development files of
-GTK 3, WebKitGTK 4.1 and D-Bus on Linux (macOS needs nothing more):
+needs an administrator (`--dry-run` shows what it would do).
+
+The desktop window is a program of its own. Build it after the web client, with
+`cargo run --release -p rustycrew-desktop`. On Linux it needs the development files of GTK 3,
+WebKitGTK 4.1 and D-Bus (macOS needs nothing more):
 
 - Debian and Ubuntu: `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev`
 - Fedora: `sudo dnf install gtk3-devel webkit2gtk4.1-devel dbus-devel`
 - Arch: `sudo pacman -S --needed gtk3 webkit2gtk-4.1 dbus`
 
-On Linux, `rustycrew-desktop --add-to-menu` adds it to your applications menu. The other options
-are in the [guide](docs/guide/).
+On Linux, `target/release/rustycrew-desktop --add-to-menu` adds it to your applications menu. The
+other options are in the [guide](docs/guide/desktop-window.md).
 
 The project is set up to publish archives for Linux and macOS, with checksums and build
 attestations, when a version is tagged. Until the first release exists, `scripts/install.sh`
@@ -95,8 +107,12 @@ stops with "there is no release yet".
 
 RustyCrew runs commands with your rights, so access to it is access to your machine. It
 listens on 127.0.0.1 unless you ask otherwise. Another device needs a pairing code that
-works once and expires after 15 minutes. The agents are not sandboxed by RustyCrew. To
-report a vulnerability, read [SECURITY.md](SECURITY.md).
+works once and expires after 15 minutes. The agents are not sandboxed by RustyCrew.
+
+There is no telemetry, and the server calls no address on the internet by itself, unless you link it
+to a RustyCrew Connect server, which is off by default and not released. The agents do send your
+messages to the company that runs their model. [The guide](docs/guide/security.md) says what leaves
+the computer and what is stored. To report a vulnerability, read [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

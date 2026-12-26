@@ -7,10 +7,14 @@ release, the latest release and `main` are supported.
 
 ## Reporting a vulnerability
 
-Use GitHub's private report: open the
-[Security tab](https://github.com/TuroYT/rustycrew/security/advisories/new) of the repository and
-choose "Report a vulnerability". Please do not open a public issue or pull request for it, and
-do not send details by any other channel.
+Use GitHub's private report: open
+[a new report](https://github.com/TuroYT/rustycrew/security/advisories/new), which only you and the
+maintainer can read. Please do not describe the problem in a public issue or pull request.
+
+If GitHub does not offer you the form, open an
+[issue](https://github.com/TuroYT/rustycrew/issues/new/choose) titled "Private security report" that
+says only that you have one: no file, no steps, no guess of the impact. The maintainer then opens a
+private channel for it and answers there.
 
 Say what you found, the version or commit, your system, and the steps to reproduce it. A
 short proof is better than a long theory. Do not include real tokens, pairing links or private

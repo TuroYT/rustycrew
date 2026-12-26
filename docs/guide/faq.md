@@ -29,8 +29,8 @@ or letting the computer sleep does stop it.
 
 ## Can two people use one server?
 
-Several devices can, and they all see the same threads. There are no accounts: everybody with full
-access acts as the user who runs the server.
+Several devices can, and they all see the same threads. The server has no accounts of its own:
+everybody with full access acts as the user who runs it.
 
 ## Can it run on a server without a screen?
 

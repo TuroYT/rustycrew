@@ -39,6 +39,9 @@ This list is made from the program.
 | Time format | System default follows your browser or OS clock preference. |
 | Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
 | Shell for terminals | A path or a command name. Empty uses your login shell, or PowerShell on Windows. |
+| App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. |
+| Look for new versions of the app | Asks GitHub once a day, when the app opens. Nothing is installed before you agree. |
+| Version of the app |  |
 
 ### Appearance
 
@@ -108,6 +111,13 @@ This list is made from the program.
 | Branch prefix | Put before the name of the branches that threads create. |
 | Worktree folder | Where worktrees go. Empty uses the RustyCrew data folder. |
 
+### Sharing & access
+
+| Setting | What it does |
+|---|---|
+| Connect server | Lists this machine on your own Connect server, where you sign in from any device. |
+| Browsers through Connect | A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it. |
+
 <!-- end of settings -->
 
 ## The data folder
@@ -129,6 +139,8 @@ folder is in use.
 | `scratch/<name>/` | The folders of threads without a project |
 | `logs/` | One file a day, 7 of them |
 | `server.json` | The address and the key of the running server. It is gone when none runs. |
+| `machine.key` | The private key of this machine, for devices that come through Connect. If you delete it, they have to be paired again. |
+| `connect.token` | Only when the machine is linked to a Connect server: the key it signs in with there. |
 
 The database is private to your user but not encrypted. It holds everything agents said and the
 output of their commands, so treat it like your source code.

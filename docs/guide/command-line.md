@@ -67,11 +67,46 @@ Show every paired device.
 
 ### `rustycrew devices revoke`
 
-Cut a device off at once.
+Cut devices off at once.
 
 | Option | What it does |
 |---|---|
-| `<ID>` | Id shown by `rustycrew devices list`, or its last characters. |
+| `<IDS>` | Ids shown by `rustycrew devices list`, or their last characters. |
+| `--approved` | Also the devices that they approved, and those that these approved. |
+| `--home <FOLDER>` | Data folder. Default: ~/.local/share/rustycrew. Environment: `RUSTYCREW_HOME`. |
+
+### `rustycrew connect link`
+
+Put this machine in the list of your Connect server.
+
+| Option | What it does |
+|---|---|
+| `<URL>` | Address of the server, e.g. https://connect.example.com. |
+| `--home <FOLDER>` | Data folder. Default: ~/.local/share/rustycrew. Environment: `RUSTYCREW_HOME`. |
+
+### `rustycrew connect status`
+
+Tell which server this machine is linked to, and whether it is online.
+
+| Option | What it does |
+|---|---|
+| `--home <FOLDER>` | Data folder. Default: ~/.local/share/rustycrew. Environment: `RUSTYCREW_HOME`. |
+
+### `rustycrew connect unlink`
+
+Take this machine off its Connect server, also when that server is down.
+
+| Option | What it does |
+|---|---|
+| `--home <FOLDER>` | Data folder. Default: ~/.local/share/rustycrew. Environment: `RUSTYCREW_HOME`. |
+
+### `rustycrew connect browsers`
+
+Decide what browsers may do here that come through Connect. Apps are not concerned.
+
+| Option | What it does |
+|---|---|
+| `<RULE>` | Left out, the command tells the rule of now. |
 | `--home <FOLDER>` | Data folder. Default: ~/.local/share/rustycrew. Environment: `RUSTYCREW_HOME`. |
 
 ### `rustycrew service install`

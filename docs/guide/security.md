@@ -41,8 +41,9 @@ on a network you trust, through Tailscale, or put HTTPS in front:
 
 ## What leaves the computer
 
-RustyCrew has no telemetry, no account and no service of its own. The server does not call any
-address on the internet by itself. These programs do, when they are used:
+RustyCrew has no telemetry, and the project has no server of its own that it could talk to. Your
+server calls no address on the internet by itself, unless you link it to a Connect server: see
+below. These programs do, when they are used:
 
 - **The agents** send your messages and what they read to the company that runs their model,
   under the terms you have with it. Commands that an agent starts can use the network too.
@@ -51,6 +52,23 @@ address on the internet by itself. These programs do, when they are used:
   from time to time.
 - **Links and images** in a conversation: a link opens when you click it. Images from other
   sites are not loaded.
+
+## If you link it to a Connect server
+
+RustyCrew Connect is a relay that somebody hosts, you for instance, to reach your machine from
+outside. It is in progress and not released, although the program already has the commands and the
+settings for it. It is off until you run `rustycrew connect link` or link the machine in
+**Settings > Sharing & access**. From then on:
+
+- Your machine keeps a connection open to that server.
+- You have an account there, with a name and a password.
+- That server sees the names of accounts and machines, network addresses, times and the size of
+  what passes. What you and the agents write is encrypted between the device and the machine.
+- In a browser, the page itself comes from that server. Whoever controls the server could change
+  the page, and then do on your machine what that browser may do. **Browsers through Connect** in the
+  same settings limits browsers to watching, or blocks them.
+
+[The design of Connect](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md) has the whole list.
 
 ## What is stored
 

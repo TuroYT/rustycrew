@@ -76,7 +76,10 @@ The web client is in `crates/web`.
   [Conventional Commits](https://www.conventionalcommits.org): `feat:`, `fix:`, `docs:`,
   `test:`, `chore:`, `refactor:`, `perf:`, `ci:`, with an optional scope such as
   `fix(web):`. Use `feat!:` for a breaking change. Branches look like `fix/short-name`.
-- Release notes and versions come from those prefixes. Do not change a version by hand.
+- Leave the version alone. The maintainer makes a release: a new `version` in the `Cargo.toml` at the
+  top, a section in `CHANGELOG.md`, then a tag such as `v0.2.0`, which must be that version
+  (`scripts/check-tag.sh`). The tag builds the archives and opens a draft release.
+- If people who use RustyCrew will notice your change, add a line under "Unreleased" in `CHANGELOG.md`.
 - English everywhere: code, comments, messages and docs. Comments say why, not what.
 - Pure logic goes in plain functions with tests, including the edges: empty input, one
   item, the limit and one past it, multi-byte characters where text is cut.

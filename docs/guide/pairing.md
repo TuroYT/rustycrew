@@ -87,4 +87,7 @@ The end of the id is enough. Both commands also work while the server is stopped
 ## From anywhere, without Tailscale
 
 RustyCrew Connect is meant for that: a relay you host yourself. It is in progress and not
-available. Its [design](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md) is public.
+released. You already see its settings under **Sharing & access**, and the command
+`rustycrew connect`; both need such a relay and do nothing until you link one. Its
+[design](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md) is public, and
+[Security](security.md#if-you-link-it-to-a-connect-server) says what the relay gets to see.
