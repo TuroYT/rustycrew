@@ -265,3 +265,90 @@ fn why_something_was_refused_is_told_before_the_refusal() {
         "{out:?}"
     );
 }
+
+#[test]
+fn a_command_is_shown_with_everything_that_changes_it() {
+    // As Codex 0.120 sends it, from the source of its protocol.
+    let usual = json!({
+        "kind": "command", "threadId": "t", "turnId": "1", "itemId": "i", "startedAtMs": 5,
+        "approvalId": null, "environmentId": "local", "reason": "Why", "command": "ls",
+        "cwd": "/shop", "commandActions": [{ "type": "unknown", "command": "ls" }],
+        "additionalPermissions": null, "proposedExecpolicyAmendment": ["ls"],
+        "proposedNetworkPolicyAmendments": null, "availableDecisions": ["accept", "cancel"],
+    });
+    let shown = json!({ "command": "ls", "cwd": "/shop" });
+    assert_eq!(asked_command(&usual), shown);
+    let more = [
+        (
+            "additionalPermissions",
+            json!({ "network": { "enabled": true } }),
+        ),
+        ("environmentId", json!("devbox")),
+        ("kind", json!("writeStdin")),
+        ("somethingNew", json!(false)),
+    ];
+    for (key, value) in more {
+        let mut params = usual.clone();
+        params[key] = value.clone();
+        let mut shown = shown.clone();
+        shown[key] = value;
+        assert_eq!(asked_command(&params), shown, "{key}");
+    }
+    assert_eq!(asked_command(&Value::Null), json!({ "command": "" }));
+}
+
+/// The model that the first turn asks for, and the one after the choice is taken back.
+fn asked_models(chosen: Option<&str>, resume: Option<&str>, usual: Value) -> [Value; 2] {
+    let config = |model: Option<&str>| {
+        let model = model.map(str::to_owned);
+        Config::new(model, None, None, PermissionMode::Supervised)
+    };
+    let start = Start {
+        resume: resume.map(str::to_owned),
+        ..Start::default()
+    };
+    let mut machine = Machine::new(Path::new("/work"), config(chosen), start);
+    machine.connect();
+    let (tag, ..) = call(&mut machine, "initialize");
+    machine.answered(tag, Ok(json!({})));
+    let (tag, ..) = call(&mut machine, "account/read");
+    machine.answered(tag, Ok(json!({})));
+    let models = json!({ "data": [{ "model": "best", "isDefault": true }, { "model": "old" }] });
+    let opened = json!({ "thread": { "id": "t" }, "model": "old" });
+    for (tag, method, _) in calls(&mut machine) {
+        let answer = match method {
+            "model/list" => Ok(models.clone()),
+            "config/read" if usual.is_null() => {
+                Err(CallError::Rpc(RpcError::method_not_found(method)))
+            }
+            "config/read" => Ok(json!({ "config": usual })),
+            "thread/start" | "thread/resume" => Ok(opened.clone()),
+            _ => continue,
+        };
+        machine.answered(tag, answer);
+    }
+    [0, 1].map(|turn| {
+        machine.config = config(chosen.filter(|_| turn == 0));
+        prompt(&mut machine, "hi");
+        let (.., params) = call(&mut machine, "turn/start");
+        machine.turn = None;
+        params["model"].clone()
+    })
+}
+
+#[test]
+fn without_a_choice_codex_runs_the_model_of_its_configuration() {
+    let none = Value::Null;
+    // What it opened a new conversation with is that one already.
+    assert_eq!(
+        asked_models(None, None, json!({})),
+        [none.clone(), none.clone()]
+    );
+    // An older conversation goes on with its own model unless told otherwise.
+    let house = json!({ "model": "house" });
+    assert_eq!(asked_models(None, Some("t"), house.clone())[0], "house");
+    assert_eq!(asked_models(None, Some("t"), json!({}))[0], "best");
+    assert_eq!(asked_models(Some("old"), None, house)[1], "house");
+    // Not known: left as it is.
+    assert_eq!(asked_models(None, Some("t"), none.clone())[0], none);
+}

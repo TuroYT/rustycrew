@@ -33,9 +33,9 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-pub use address::{PairingLink, is_local_network, read_pairing_link};
+pub use address::{PairingLink, is_local_network, is_this_phone, read_pairing_link};
 pub use answer::{Answered, TextPart, visible_text};
-pub use connect::{ConnectAccount, ConnectMachine, ConnectMachines};
+pub use connect::{ConnectAccount, ConnectMachine, ConnectMachines, SignedIn};
 pub use core::{Core, Forgotten};
 pub use error::CoreError;
 pub use machines::Machine;

@@ -123,7 +123,11 @@ only if the server listens beyond 127.0.0.1.
 encrypted file, not the password. It sends the server's own address as `Origin`, as a page would. The list
 is a long request that ends when something changes. When the server says that the session has ended,
 the app keeps the approvals and asks to sign in again; only then does the server say whether the account
-is disabled. Signing in to another server ends the session at the first.
+is disabled. Signing in to another server asks first and ends the session at the other one, or says that it
+could not be told. When a pairing link leads to a server that is not the one of the account, the form shows
+its address as a fixed line with a warning, fills in no name and asks no password manager. A link to the
+phone itself is refused, except by a debug build. What a server says about a refusal is cut to 300
+characters and shown as its own words, with its address.
 
 ## Phone behaviour
 
@@ -217,18 +221,23 @@ needs you" and the like appear. The app lock comes before the thread.
   **Open**. Questions, plans and file changes always open the app. So does a command that comes with a
   parameter which the machine does not know as harmless (`crates/server/src/http/peer/asked.rs`), such as
   rights outside the sandbox or variables, one whose folder is not clear, and one with a reason of more
-  than 1,000 characters.
+  than 1,000 characters. The folder is clear only when the agent names it: a shell keeps the folder of an
+  earlier `cd`. Claude Code tells it through a `PreToolUse` hook, which changes nothing else.
 - **Approve** opens a small native screen (`ApproveActivity.kt`), on an unlocked phone, with the machine,
-  the thread, the folder, the whole command and what the agent says about it, hidden characters made
-  visible, and one button below all of it. The button wakes up after 0.7 s, and no window of another app
-  may lie over the screen. The notification itself may show only the start of a command, and it is never
+  the thread, what the agent says about it, the folder and the whole command, hidden characters made
+  visible, and one button right below the command. The words of the agent are one paragraph with a bar
+  beside it, so they cannot draw a second command. Hebrew and Arabic words keep their place among the
+  others. The button wakes up 0.7 s after the command can be seen: not behind the app lock, and anew after
+  each return. No window of another app may lie over this or any other screen of the app. The notification itself may show only the start of a command, and it is never
   proof that the end was read. It always means `AllowScope::Once`. The app lock comes before this screen.
 - **Decline** acts at once but asks for the unlock (`setAuthenticationRequired`, Android 12). It does not
-  ask for the app lock.
+  ask for the app lock. An app that may read the notifications can press the button without the unlock, so
+  the service does nothing while the phone is locked, and the notice stays.
 - One notification per request, never replaced by another request, and local to the phone so that a watch
   does not repeat it. Hidden characters are made visible in the title too. On a locked phone that hides
   private content, only "An agent needs you" is visible, without buttons. By default Android hides
-  nothing there; the buttons then ask for the unlock first.
+  nothing there. So the command is left out while the phone is locked or the app lock is on, also from the
+  notices that were there when the screen went off. The title and the name of the machine stay.
 - The answer names the request on that screen. The machine already refuses one that was answered or
   closed, and the phone then says "No longer waiting".
 - It travels in the device's own session, on a short connection of its own over the usual routes
@@ -238,9 +247,11 @@ needs you" and the like appear. The app lock comes before the thread.
   reached it tries again each second. It is never sent later: the answer says how much of the 20 s is
   left (`within_ms`), and the machine refuses it when more has passed since it opened the connection. So a
   network, a proxy or a Connect server that holds the answer back cannot have it used afterwards. Both sides
-  also look at the time of day, since their other clock stops while they sleep.
+  also look at the time of day, since their other clock stops while they sleep. A refusal for this reason
+  has a code of its own (`too_late`): the request still waits, so the phone says "Not sent".
 - When the answer left and no word came back, nobody can know whether it arrived. The phone then says "No
-  answer from the machine" and offers **Open**, not that it was not sent.
+  answer from the machine" and offers **Open**, not that it was not sent. It says the same after an error
+  inside the machine, since the agent may have the answer then.
 
 ## Threats
 
@@ -250,11 +261,13 @@ needs you" and the like appear. The app lock comes before the thread.
 | Hostile Wi-Fi | Encrypted session over plain HTTP | Blocking |
 | Stolen unlocked phone | App lock, revocation on the machine | Use until revoked |
 | Another app takes a pairing link | The link names our package | None known |
-| Another app sends a pairing link | The app shows the address and asks | A user who accepts a false machine |
+| Another app sends a pairing link | The app shows the address and asks. Before a password is typed for an unknown server, it says so | A user who accepts a false machine or server |
 | Another app shares content | Copied, 20 files of 20 MiB at most, shown before sending | None known |
 | Text from an agent attacks the page | Content policy, no remote content, narrow bridge | A flaw in the WebView |
-| Another app covers the command to approve | Android hides its windows there, and the button waits 0.7 s | None known |
-| A command that hides what it does | Shown whole with hidden characters as codes, above the button | A user who approves without reading |
+| Another app covers what is approved or typed | Android hides its windows over every screen and question of the app, and the button waits 0.7 s | None known |
+| Another app that may read the notifications | It can press Decline only while the phone is unlocked, and never Approve | It reads the notices, commands included, and can decline |
+| Stolen locked phone | The command is left out of the notices | The titles of threads, unless Android hides private content |
+| A command that hides what it does | Shown whole with hidden characters as codes and its words in order, right above the button | A user who approves without reading |
 | False update | HTTPS and Android's own signature check | Theft of the signing key |
 
 ## Build, release, update
@@ -264,18 +277,35 @@ needs you" and the like appear. The app lock comes before the thread.
   like them. Its name, `rustycrew-v0.2.13-android.apk`, must end in `-android.apk`: that is how the app finds it.
 - A second job signs it, on a machine where nothing of the build has run. Without the two secrets both
   jobs are skipped, the run says so in a notice, and the release has no APK. With only one of them, or
-  when the APK cannot be built or signed, no draft is made.
+  when the APK cannot be built or signed, no draft is made. A manual run builds the APK and leaves it
+  unsigned, in the artifact `unsigned-android`.
 - Android's version number comes from the one of the workspace: 0.2.13 gives 2013.
-- The signing key is held in two secrets of the repository, `ANDROID_KEYSTORE` (a PKCS12 file in base64,
-  with the key under the name `rustycrew`) and `ANDROID_KEYSTORE_PASSWORD`. The owner makes them once, on
-  their own computer, with JDK and `gh`. The password is asked for twice, first to make it, then to store it:
+- The signing key is held in two secrets, `ANDROID_KEYSTORE` (a PKCS12 file in base64, with the key under
+  the name `rustycrew`) and `ANDROID_KEYSTORE_PASSWORD`. They belong to the GitHub environment `release`,
+  which only tags `v*` may use. As secrets of the repository, a changed workflow on any branch could read
+  them. The owner makes all this once, on their own computer, with JDK and `gh`. First the environment
+  (GitHub has it for public repositories, and for private ones with a paid plan):
+
+  ```
+  gh api -X PUT repos/TuroYT/rustycrew/environments/release \
+    -F 'deployment_branch_policy[protected_branches]=false' \
+    -F 'deployment_branch_policy[custom_branch_policies]=true' &&
+  gh api -X POST repos/TuroYT/rustycrew/environments/release/deployment-branch-policies \
+    -f name='v*' -f type=tag
+  ```
+
+  Then the key. The password is asked for twice, first to make it, then to store it:
 
   ```
   keytool -genkeypair -storetype PKCS12 -keystore rustycrew-release.p12 -alias rustycrew \
     -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=RustyCrew" &&
-  base64 -w0 rustycrew-release.p12 | gh secret set ANDROID_KEYSTORE --repo TuroYT/rustycrew &&
-  gh secret set ANDROID_KEYSTORE_PASSWORD --repo TuroYT/rustycrew
+  base64 -w0 rustycrew-release.p12 | gh secret set ANDROID_KEYSTORE --env release --repo TuroYT/rustycrew &&
+  gh secret set ANDROID_KEYSTORE_PASSWORD --env release --repo TuroYT/rustycrew
   ```
+
+  Secrets of the same names in the repository itself have to go: `gh secret delete NAME --repo
+  TuroYT/rustycrew`. Whoever may push a tag `v*` can still have an app signed, so a tag ruleset should
+  leave that to the owner.
 
   On macOS it is `base64 -i rustycrew-release.p12`. Then keep the file and the password in two safe places
   that are not GitHub, which never gives a secret back, and delete the file here. **Losing the key means
@@ -380,7 +410,10 @@ approved a command. On the host: an answer to a request already closed, two requ
 back on its way, and one whose reply never comes.
 An emulator that draws without a graphics card shows parts of the page twice. This is its own fault: it
 stops with `--disable-gpu-rasterization` in `/data/local/tmp/webview-command-line`.
-Not verified: the release jobs on GitHub with a real key, two devices answering at the same instant, another app's window over the approval screen, an update signed by another key, an update from GitHub itself, a fingerprint or a face
+Not tried on a device yet: the notices without their command on a locked phone, Decline sent by another app,
+the form for the server of a link, the question before leaving a server, the order of the approval screen,
+and Hebrew or Arabic in a command.
+Not verified: the release jobs on GitHub with a real key and the environment `release`, two devices answering at the same instant, another app's window over the approval screen, an update signed by another key, an update from GitHub itself, a fingerprint or a face
 instead of the PIN, the lock on Android 12 where the whole window is kept out of pictures, a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
 a real Tailscale network, the battery cost, the wake-up of a sleeping phone by incoming packets, what phone
 makers do to a service, notifications on Android 17 and on 12 to 15, approving on other versions than 16, and the binary bridge under load.
