@@ -154,9 +154,14 @@ async fn a_session_of_a_terminal_is_found_imported_continued_and_brought_up_to_d
         })
         .await;
     let turn = client.turn_end(id, 3).await;
-    let answer = assistant_text(&client.view(id), &turn.id);
+    let view = client.view(id);
+    let answer = assistant_text(&view, &turn.id);
     for said in ["Shut the door", "And the window", "history"] {
-        assert!(answer.contains(said), "the agent knows {said}: {answer}");
+        let rows = &view.items;
+        assert!(
+            answer.contains(said),
+            "the agent knows {said}: {turn:#?} {rows:#?}"
+        );
     }
     client
         .check_copy(&server.pair(&world, false).await, id)

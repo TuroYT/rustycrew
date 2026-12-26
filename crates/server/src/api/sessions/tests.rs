@@ -597,3 +597,46 @@ async fn agents_with_the_same_files_count_as_one_and_the_installed_one_goes_on()
     };
     assert_eq!(sessions.world.call(call).await.unwrap().id, thread.id);
 }
+
+#[tokio::test]
+async fn a_session_listed_before_the_agents_answered_is_imported_with_one_that_is_there() {
+    let sessions = Sessions::new().await;
+    let folder = sessions.project();
+    sessions.write(&folder, FIRST, &[asked(&folder, 1, "One")]);
+    let app = &sessions.world.app;
+    // Saved a moment ago: nobody has looked at either of them yet.
+    sessions
+        .world
+        .set(|settings| {
+            let fake = settings.agents.get_mut(&"fake".into()).unwrap();
+            fake.env.insert("NEW".into(), "1".into());
+            let mut gone = fake.clone();
+            gone.command = "/nowhere/claude".into();
+            settings.agents.insert("gone".into(), gone);
+            settings.default_config.agent = "gone".into();
+        })
+        .await;
+    let (_, session) = sessions.only().await;
+    assert_eq!(
+        session.agent.as_str(),
+        "gone",
+        "nothing is known against it"
+    );
+    let call = SessionImport {
+        agent: session.agent,
+        id: FIRST.into(),
+        project_id: None,
+    };
+    let import = sessions.world.call(call);
+    let look = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        app.catalog.refresh(app).await
+    };
+    let (thread, _) = tokio::join!(import, look);
+    let thread = thread.unwrap();
+    assert_eq!(thread.config.agent.as_str(), "fake");
+    let view = sessions.send(&thread.id, "history").await;
+    assert!(texts(&view).last().unwrap().contains("One"));
+    // Known by now, whatever was listed.
+    assert_eq!(sessions.only().await.1.agent.as_str(), "fake");
+}

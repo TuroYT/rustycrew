@@ -116,33 +116,59 @@ impl Keeper {
 }
 
 /// How well an agent can go on with a session: lower is better.
-fn rank(agent: &AgentInfo, settings: &Settings) -> (u8, bool) {
-    let status = match agent.status {
+fn rank(id: &AgentId, status: &AgentStatus, settings: &Settings) -> (u8, bool) {
+    let status = match status {
         AgentStatus::Ready => 0,
         AgentStatus::Missing { .. } => 2,
         _ => 1,
     };
-    (status, agent.id != settings.default_config.agent)
+    (status, *id != settings.default_config.agent)
 }
 
 fn keepers(app: &Shared, settings: &Settings) -> Vec<Keeper> {
-    let mut agents = app.catalog.list();
-    agents.sort_by_key(|agent| rank(agent, settings));
+    let mut agents = app.catalog.startable(settings);
+    agents.sort_by_key(|(id, _, status)| rank(id, status, settings));
     let mut keepers: Vec<Keeper> = Vec::new();
-    for agent in agents {
-        let launch = app.catalog.launch(&agent.id, settings);
-        let Some(source) = launch.as_ref().and_then(Source::of) else {
+    for (id, launch, _) in agents {
+        let Some(source) = Source::of(&launch) else {
             continue;
         };
         match keepers.iter_mut().find(|keeper| keeper.source == source) {
-            Some(keeper) => keeper.agents.push(agent.id),
+            Some(keeper) => keeper.agents.push(id),
             None => keepers.push(Keeper {
-                agents: vec![agent.id],
+                agents: vec![id],
                 source,
             }),
         }
     }
     keepers
+}
+
+fn keeper_of(app: &Shared, settings: &Settings, agent: &AgentId) -> Option<Keeper> {
+    let mut keepers = keepers(app, settings).into_iter();
+    keepers.find(|keeper| keeper.agents.contains(agent))
+}
+
+/// The agent to go on with a session that `wanted` was listed under. The list may have been
+/// made before it was known which of the agents with the same sessions are there at all.
+async fn able(app: &Shared, settings: &Settings, keeper: &Keeper, wanted: AgentId) -> AgentId {
+    if keeper.agents.len() == 1 {
+        return wanted;
+    }
+    let catalog = &app.catalog;
+    catalog
+        .answers(settings, std::slice::from_ref(&wanted))
+        .await;
+    let is_ready = |id: &AgentId| {
+        let mut all = catalog.startable(settings).into_iter();
+        all.any(|(one, _, status)| one == *id && status == AgentStatus::Ready)
+    };
+    if is_ready(&wanted) {
+        return wanted;
+    }
+    catalog.answers(settings, &keeper.agents).await;
+    let best = keeper_of(app, settings, &wanted).map(|keeper| keeper.agents[0].clone());
+    best.unwrap_or(wanted)
 }
 
 /// Applies `work` to every element, on a few threads.
@@ -439,8 +465,7 @@ pub async fn import(app: &Shared, call: SessionImport) -> Reply<Thread> {
     let _alone = IMPORTING.lock().await;
     let store = &app.store;
     let settings = store.settings().await.map_err(internal)?;
-    let mut keepers = keepers(app, &settings).into_iter();
-    let Some(keeper) = keepers.find(|keeper| keeper.agents.contains(&call.agent)) else {
+    let Some(keeper) = keeper_of(app, &settings, &call.agent) else {
         return Err(invalid(format!(
             "The agent {} is turned off or not set up. Check it in the settings.",
             call.agent
@@ -497,15 +522,16 @@ pub async fn import(app: &Shared, call: SessionImport) -> Reply<Thread> {
     if history.turns.is_empty() {
         return Err(invalid("Nothing was said in this session."));
     }
+    let agent = able(app, &settings, &keeper, call.agent).await;
     let (project, workspace) = destination(app, call.project_id, &glance, &title).await?;
     let default = project.default_config.clone();
     let default = default.unwrap_or_else(|| settings.default_config.clone());
     let model = history.model.or(glance.model.clone());
-    let config = config(app, &call.agent, model.as_deref(), default);
+    let config = config(app, &agent, model.as_deref(), default);
     let id: ThreadId = new_id("thr").into();
     let import = Import {
         thread_id: id.clone(),
-        agent: call.agent,
+        agent,
         native_id,
         last_turn: 0,
         seen_at: glance.last_active,
