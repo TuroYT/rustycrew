@@ -162,7 +162,8 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - WebSocket close codes: 4401 the session ended or the machine was removed, 4408 silence, 4409
   another process with the same identity came, 4410 sent by a machine that unlinks itself, which
   Connect then removes from the list, 4403 the account is disabled (423 when the socket is opened):
-  the machine tries again every 30 s, so it is back soon after the account is enabled. 1001 and 1002 have their usual meaning.
+  the machine tries again every 30 s, so it is back soon after the account is enabled. A client of such
+  an account gets 4401, since its session is gone; the next sign-in tells why. 1001 and 1002 have their usual meaning.
 - The list is a long question: `GET /api/machines?known={tag}` is answered when the list differs from
   the one with this tag, or after 25 s. It answers 401 as soon as the session ends.
 - Rights are read again when a client opens a machine and every 10 minutes. Removing a machine or
@@ -186,6 +187,9 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 - In the handshake, a device that pairs says its name and a machine always says its own, both as
   plain UTF-8 text.
 - Such a client is never "on this machine", so `EditorOpen` stays unavailable.
+- A phone that only waits for notices says `watch` in the `about` of its proof. It gets no `Hello` and no
+  changes, only the JSON `WatchFrame`s of `crates/proto` on `watch`, and it may send nothing: a message
+  from it closes its circuit.
 - Only the machine speaks on `terminals` and `watch`. A client says everything on `main`: a frame
   on another lane closes its circuit.
 - The sender picks `terminals` first, then `main`, `watch`, and the `http` streams in turn. One of
