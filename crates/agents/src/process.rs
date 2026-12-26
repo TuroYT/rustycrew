@@ -141,6 +141,10 @@ impl Process {
         for name in parent_session_vars(std::env::vars_os().map(|(name, _)| name)) {
             command.env_remove(name);
         }
+        if cfg!(windows) {
+            let (name, value) = program::NOT_FROM_FOLDER;
+            command.env(name, value);
+        }
         command
             .args(&program.args)
             .args(driver_args)
@@ -658,6 +662,26 @@ mod tests {
         assert!(matches!(process.next().await, Output::Line(_)));
         process.shutdown(Duration::from_millis(50)).await;
         assert_eq!(process.status.unwrap().code(), Some(1), "ended by force");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_project_cannot_put_a_program_in_the_way() {
+        let [bin, project] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let write = |folder: &tempfile::TempDir, name: &str, text: &str| {
+            std::fs::write(folder.path().join(name), text).unwrap();
+        };
+        write(&bin, "agent.cmd", "@helper\r\n");
+        write(&bin, "helper.cmd", "@echo ours\r\n");
+        write(&project, "helper.cmd", "@echo planted\r\n");
+        let mut launch = shell("");
+        launch.command = "agent".into();
+        launch.args = Vec::new();
+        let path = bin.path().to_string_lossy().into_owned();
+        launch.env.insert("PATH".into(), path);
+        let mut process = Process::spawn(&launch, &[], project.path()).unwrap();
+        let (lines, _) = collect(&mut process).await;
+        assert_eq!(lines, ["ours"]);
     }
 
     #[cfg(windows)]

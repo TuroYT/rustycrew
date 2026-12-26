@@ -361,6 +361,7 @@ fn component(text: &str) -> Result<String> {
 }
 
 /// Checkpoints share the working tree; what rewrites it waits for them and works alone.
+/// The folder can also be the one git keeps a repository in, see [`Repo::worktrees_lock`].
 pub(crate) fn tree_lock(top: &Path) -> Arc<RwLock<()>> {
     static LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<RwLock<()>>>>> =
         LazyLock::new(Mutex::default);

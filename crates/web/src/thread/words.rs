@@ -54,32 +54,101 @@ fn creates(call: &ToolCall) -> bool {
 /// The command without what a shell or an agent puts around it.
 pub fn bare_command(command: &str) -> &str {
     let mut text = command.trim();
-    for shell in [
-        "bash -lc ",
-        "bash -c ",
-        "sh -c ",
-        "sh -lc ",
-        "zsh -lc ",
-        "zsh -c ",
-    ] {
-        let inner = text
-            .strip_prefix("/bin/")
-            .unwrap_or(text)
-            .strip_prefix(shell)
-            .map(str::trim);
-        if let Some(inner) = inner {
-            let quoted = ['\'', '"'].iter().find_map(|quote| {
-                let inner = inner.strip_prefix(*quote)?.strip_suffix(*quote)?;
-                Some(inner.trim())
-            });
-            text = quoted.unwrap_or(inner);
-            break;
-        }
+    if let Some(inner) = inside_shell(text) {
+        text = inner;
     }
     while let Some(rest) = without_first_step(text) {
         text = rest;
     }
     text
+}
+
+/// What a shell was started for, when that is one command: `git status` of
+/// `bash -lc 'git status'`, `pwsh.exe -NoProfile -Command "git status"` or
+/// `cmd /c git status`.
+fn inside_shell(text: &str) -> Option<&str> {
+    let (shell, mut rest) = first_word(text)?;
+    let takes: fn(&str) -> Taken = match program_name(shell).to_ascii_lowercase().as_str() {
+        "bash" | "sh" | "zsh" => posix_option,
+        "powershell" | "pwsh" => powershell_option,
+        "cmd" => cmd_option,
+        _ => return None,
+    };
+    loop {
+        let (option, after) = first_word(rest)?;
+        rest = match takes(&option.to_ascii_lowercase()) {
+            Taken::Alone => after,
+            Taken::WithValue => first_word(after)?.1,
+            Taken::Command => {
+                let inner = without_quotes(after);
+                // A single dash reads the command from somewhere else.
+                return (!inner.is_empty() && inner != "-").then_some(inner);
+            }
+            Taken::Unknown => return None,
+        };
+    }
+}
+
+/// What an option of a shell stands for.
+enum Taken {
+    Alone,
+    WithValue,
+    /// The command is all that follows.
+    Command,
+    Unknown,
+}
+
+fn posix_option(option: &str) -> Taken {
+    match option {
+        "-l" | "--login" => Taken::Alone,
+        "-c" | "-lc" => Taken::Command,
+        _ => Taken::Unknown,
+    }
+}
+
+/// PowerShell takes the start of a name for the whole of it.
+fn powershell_option(option: &str) -> Taken {
+    let Some(name) = option.strip_prefix('-').filter(|name| !name.is_empty()) else {
+        return Taken::Unknown;
+    };
+    let starts = |least: usize, whole: &str| name.len() >= least && whole.starts_with(name);
+    if starts(1, "command") {
+        Taken::Command
+    } else if starts(3, "noprofile") || starts(3, "nologo") || starts(4, "noninteractive") {
+        Taken::Alone
+    } else if name == "ep" || starts(2, "executionpolicy") {
+        Taken::WithValue
+    } else {
+        Taken::Unknown
+    }
+}
+
+fn cmd_option(option: &str) -> Taken {
+    match option {
+        "/d" | "/s" | "/q" => Taken::Alone,
+        "/c" => Taken::Command,
+        _ => Taken::Unknown,
+    }
+}
+
+/// The first word, without the quotes that hold one with spaces together, and what follows.
+fn first_word(text: &str) -> Option<(&str, &str)> {
+    let quoted = ['\'', '"']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.split_once(quote));
+    let (word, rest) = match quoted {
+        Some(parts) => parts,
+        None => text.split_once(char::is_whitespace)?,
+    };
+    Some((word, rest.trim_start()))
+}
+
+fn without_quotes(text: &str) -> &str {
+    ['\'', '"']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(text)
+        .trim()
 }
 
 /// What follows `cd somewhere &&` or `NAME=value`, if there is something.
@@ -100,10 +169,35 @@ fn without_first_step(text: &str) -> Option<&str> {
     (!rest.is_empty()).then_some(rest)
 }
 
+/// `python` of `/usr/bin/python`, `C:\Python\python.exe` or `.\venv\python.exe`.
+fn program_name(word: &str) -> &str {
+    let name = match word.strip_prefix(r".\") {
+        Some(inside) => inside.rsplit(['/', '\\']).next().unwrap_or(inside),
+        None => file_name(word),
+    };
+    let ending = name.len().checked_sub(4).and_then(|at| name.get(at..));
+    match ending {
+        Some(ending) if ending.eq_ignore_ascii_case(".exe") => &name[..name.len() - 4],
+        _ => name,
+    }
+}
+
 /// The first program of a command that says something about it.
 pub fn program(command: &str) -> Option<&str> {
-    const DULL: [&str; 12] = [
-        "cd", "env", "bash", "sh", "zsh", "echo", "date", "mkdir", "printf", "pwd", "export", "set",
+    const DULL: [&str; 13] = [
+        "cd",
+        "env",
+        "bash",
+        "sh",
+        "zsh",
+        "echo",
+        "date",
+        "mkdir",
+        "printf",
+        "pwd",
+        "export",
+        "set",
+        "Set-Location",
     ];
     let steps = bare_command(command).split(['\n', ';', '&', '|']);
     steps
@@ -112,7 +206,7 @@ pub fn program(command: &str) -> Option<&str> {
             let word = words.find(|word| {
                 !word.contains('=') && !matches!(*word, "env" | "sudo" | "time" | "nohup")
             })?;
-            Some(file_name(word))
+            Some(program_name(word))
         })
         .find(|word| !DULL.contains(word) && word.starts_with(|c: char| c.is_ascii_alphanumeric()))
 }
@@ -395,6 +489,38 @@ mod tests {
             ),
             ("sudo pacman -Syu", "sudo pacman -Syu", Some("pacman")),
             ("A='b c' run", "A='b c' run", None),
+            (r"C:\bin\Rg.EXE é", r"C:\bin\Rg.EXE é", Some("Rg")),
+            (r".\a\run.ps1", r".\a\run.ps1", Some("run.ps1")),
+            ("é.exe", "é.exe", None),
+            ("/usr/bin/bash -lc 'ls é'", "ls é", Some("ls")),
+            ("bash -c ''", "bash -c ''", None),
+            ("bash run.sh", "bash run.sh", None),
+            (
+                r#""C:\Program Files\PowerShell\7\pwsh.exe" -Command "Get-Date -Format 'yyyy'""#,
+                "Get-Date -Format 'yyyy'",
+                Some("Get-Date"),
+            ),
+            (
+                "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command 'cargo é'",
+                "cargo é",
+                Some("cargo"),
+            ),
+            (
+                "PowerShell -NoP -ep bypass -c git status",
+                "git status",
+                Some("git"),
+            ),
+            (
+                r"pwsh -c 'Set-Location C:\a; git log'",
+                r"Set-Location C:\a; git log",
+                Some("git"),
+            ),
+            ("pwsh -Command -", "pwsh -Command -", Some("pwsh")),
+            ("pwsh -File a.ps1", "pwsh -File a.ps1", Some("pwsh")),
+            ("pwsh", "pwsh", Some("pwsh")),
+            (r#"cmd.exe /d /s /c "npm test""#, "npm test", Some("npm")),
+            ("cmd /c dir", "dir", Some("dir")),
+            ("cmd /k dir", "cmd /k dir", Some("cmd")),
         ] {
             assert_eq!(bare_command(command), bare, "{command}");
             if !command.starts_with("A='") {

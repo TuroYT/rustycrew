@@ -60,7 +60,10 @@ fn check_folder(text: &str) -> Result<String, String> {
     if folder.is_empty() || is_known {
         Ok(folder.to_owned())
     } else {
-        Err("Use an absolute path such as /home/you/worktrees, or leave it empty.".to_owned())
+        Err(
+            "Use an absolute path such as /home/you/worktrees or D:\\worktrees, or leave it empty."
+                .to_owned(),
+        )
     }
 }
 
@@ -184,6 +187,10 @@ fn Tools() -> impl IntoView {
 /// Names and places of the branches that threads work on.
 #[component]
 pub fn Worktrees() -> impl IntoView {
+    let example = match untrack(|| use_app().shell.is_on_windows()) {
+        true => r"D:\worktrees",
+        false => "/home/you/worktrees",
+    };
     view! {
         <Block title="Branches and worktrees">
             <TextRow
@@ -191,7 +198,7 @@ pub fn Worktrees() -> impl IntoView {
                 binding=Server::new(|s| s.branch_prefix.clone(), |s, v| s.branch_prefix = v)
             />
             <TextRow
-                words=&index::GIT_WORKTREE_ROOT placeholder="/home/you/worktrees" mono=true check=check_folder
+                words=&index::GIT_WORKTREE_ROOT placeholder=example mono=true check=check_folder
                 binding=Server::new(|s| s.worktree_root.clone(), |s, v| s.worktree_root = v)
             />
         </Block>

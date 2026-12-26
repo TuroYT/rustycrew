@@ -5,3 +5,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 # builds faster.
 [target.wasm32-unknown-unknown]
 rustflags = ["--cfg", "erase_components"]
+
+# The programs must start on a Windows that never had the C runtime of Visual Studio.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
