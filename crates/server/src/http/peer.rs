@@ -8,6 +8,7 @@ mod circuit;
 mod port;
 mod requests;
 mod tally;
+mod watch;
 
 pub(super) use requests::Carried;
 

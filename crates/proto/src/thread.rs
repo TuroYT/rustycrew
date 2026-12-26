@@ -128,6 +128,9 @@ pub struct Thread {
     pub turn_started_at: Option<Millis>,
     pub last_turn_ended_at: Option<Millis>,
     pub last_turn_outcome: Option<TurnOutcome>,
+    /// When it began to need an approval or an answer. Stays after that.
+    #[serde(default)]
+    pub waiting_since: Option<Millis>,
 
     /// Subagents at work right now.
     pub subagent_count: u32,
@@ -174,6 +177,7 @@ impl Thread {
             turn_started_at: None,
             last_turn_ended_at: None,
             last_turn_outcome: None,
+            waiting_since: None,
             subagent_count: 0,
             queue_paused: false,
             pull_request: None,
