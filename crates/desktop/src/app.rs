@@ -484,7 +484,10 @@ fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Re
 
 #[cfg(windows)]
 fn prepare_windows() {
-    if let Err(error) = rustycrew_platform::set_app_id(windows::APP_ID) {
+    // Without the entry in the Start menu, the taskbar finds no icon for the name.
+    if windows::is_installed()
+        && let Err(error) = rustycrew_platform::set_app_id(windows::APP_ID)
+    {
         tracing::warn!("Windows does not know the name of this program: {error}");
     }
     // Before anything is started.

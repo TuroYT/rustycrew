@@ -19,6 +19,8 @@ use wry::{WebView, WebViewExtWindows};
 
 /// Also in the installer, which gives it to the entry of the Start menu.
 pub const APP_ID: &str = "TuroYT.RustyCrew";
+/// What the installer leaves next to the program.
+const UNINSTALLER: &str = "unins000.exe";
 const GET_WEBVIEW2: &str = "https://developer.microsoft.com/microsoft-edge/webview2/#download";
 
 /// Whether Windows has what shows web pages in a window. If not, says so and where to get
@@ -44,6 +46,11 @@ pub fn has_web_view() -> bool {
         links::open(GET_WEBVIEW2);
     }
     false
+}
+
+/// Whether this program comes from the installer, and not from an archive.
+pub fn is_installed() -> bool {
+    std::env::current_exe().is_ok_and(|program| program.with_file_name(UNINSTALLER).exists())
 }
 
 /// Which part of the web view ended by itself.
