@@ -3,7 +3,7 @@
 
 pictures.py metal            gear, stack, plate and name: after a change of gear.js or plate.js
 pictures.py app              the clients, from a built site (build.py --app ...)
-pictures.py share            the pictures for links to the site and to the repository
+pictures.py share            the pictures for links to the site and to the repository, and the top of README.md
 Needs Chrome, ImageMagick and the Python package websockets.
 """
 import asyncio
@@ -41,29 +41,59 @@ async def metal():
     webp(TMP / "name.png", "name-cut.webp", 80, "(", "-size", "1600x986", "xc:black", "-fill", "white", "-draw", "roundrectangle 34,34 1566,952 30,30", "-blur", "0x14", ")", "-alpha", "off", "-compose", "CopyOpacity", "-composite")
 
 
+PRESS = "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==={!r}).click()"
+BOX = "(e=>{{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}})(document.querySelector({!r}))"
+
+
+async def approved(c, room):
+    """Approves the command, and waits until the diff and the terminal show what came of it."""
+    await c.js(PRESS.format("Approve"))
+    await c.js(f"new BroadcastChannel('rustycrew-demo-{room}').postMessage(JSON.stringify({{t:'review',thread:'migrations'}}))")
+    await asyncio.sleep(9)
+
+
 async def app():
     base = serve(SITE.parent / "target/site")
-    thread = "app/?crew=1&lead=1&theme=dark&room={}&at=/t/migrations"
-    approve = "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Approve').click()"
-    # The window of the page is 16:10, or taller on a screen that is. On a small screen the desktop is seen from nearer: the conversation, then the diff.
-    for name, size, dpr, asks, done in (
-        ("desktop", (1330, 831), 1.3, None, None),
-        ("square", (1262, 866), 1.3, None, None),
-        ("small", (870, 780), 1.7, (248, 0, 622, 777), None),
-        ("small", (1320, 770), 1.7, None, (780, 0, 540, 675)),
-        ("phone", (390, 817), 2, None, None),
-    ):
+    client = "app/?crew=1&lead=1&theme=dark&room={}&at={}"
+    # The window of the page is 16:10, or taller on a screen that is.
+    for name, size, dpr in (("desktop", (1300, 812), 1.33), ("square", (1262, 866), 1.3), ("phone", (390, 817), 2)):
         async with Chrome(size, theme="dark", dpr=dpr, mobile=name == "phone") as c:
-            await c.open(base + thread.format(name), 4)
-            if not done:
-                await c.shot(TMP / f"{name}-asks.png", asks)
-                webp(TMP / f"{name}-asks.png", f"{name}-asks.webp", 80)
-            if done or name in ("desktop", "square"):
-                await c.js(approve)
-                await c.js(f"new BroadcastChannel('rustycrew-demo-{name}').postMessage(JSON.stringify({{t:'review',thread:'migrations'}}))")
-                await asyncio.sleep(9)
-                await c.shot(TMP / f"{name}-done.png", done)
+            await c.open(base + client.format(name, "/t/migrations"), 4)
+            await c.shot(TMP / f"{name}-asks.png")
+            webp(TMP / f"{name}-asks.png", f"{name}-asks.webp", 80)
+            if name != "phone":
+                await approved(c, name)
+                await c.shot(TMP / f"{name}-done.png")
                 webp(TMP / f"{name}-done.png", f"{name}-done.webp", 80)
+    # A comment on a line of the diff.
+    async with Chrome((1420, 760), theme="dark", dpr=2.6) as c:
+        await c.open(base + client.format("comment", "/t/migrations"), 4)
+        await c.js("window.mayFocus = () => true")
+        await approved(c, "comment")
+        x, y, w, h = await c.js("(e=>{const r=e.querySelector('.ln').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})([...document.querySelectorAll('.hunks [data-line]')].find(e=>e.dataset.line==='3'))")
+        for kind in ("mousePressed", "mouseReleased"):
+            await c.cdp("Input.dispatchMouseEvent", type=kind, x=x + w / 2, y=y + h / 2, button="left", clickCount=1)
+        await asyncio.sleep(0.6)
+        await c.js("(e=>{e.spellcheck=false;e.focus()})(document.querySelector('[aria-label=\"Comment on the selected lines\"]'))")
+        await c.cdp("Input.insertText", text="Name the oldest version we still open in the error message.")
+        await asyncio.sleep(0.6)
+        x, y, w, h = await c.js(BOX.format(".hunks"))
+        await c.shot(TMP / "comment.png", (x, y - 32, w, h + 32))
+        webp(TMP / "comment.png", "comment.webp", 82)
+    # The code that lets a phone in, and what the phone shows then.
+    async with Chrome((430, 900), theme="dark", dpr=3, mobile=True) as c:
+        await c.open(base + client.format("pairing", "/settings/access"), 3)
+        await c.js(PRESS.format("Create link"))
+        await asyncio.sleep(1)
+        await c.js("document.querySelector('.pairing').scrollIntoView({block:'center'})")
+        await asyncio.sleep(0.6)
+        x, y, w, h = await c.js(BOX.format(".pairing"))
+        await c.shot(TMP / "pairing.png", (x - 12, y - 12, 232, 262))
+        webp(TMP / "pairing.png", "pairing.webp", 84)
+    async with Chrome((390, 817), theme="dark", dpr=2, mobile=True) as c:
+        await c.open(base + client.format("list", "/"), 4)
+        await c.shot(TMP / "list.png")
+        webp(TMP / "list.png", "phone-list.webp", 80)
 
 
 async def share():
@@ -74,6 +104,11 @@ async def share():
             await c.shot(TMP / f"{name}.png")
             subprocess.run(["magick", TMP / f"{name}.png", "-strip", "-define", "png:compression-level=9", to], check=True)
             print(to, to.stat().st_size // 1024, "KB", c.problems or "")
+    for theme in ("light", "dark"):
+        async with Chrome((1200, 700), theme=theme, dpr=2) as c:
+            await c.open(f"{base}site/tools/share.html?readme", 2.5)
+            await c.shot(TMP / f"{theme}.png", clear=True)
+            webp(TMP / f"{theme}.png", SITE.parent / f"assets/readme/app-{theme}.webp", 82)
 
 
 for part in sys.argv[1:] or sys.exit(__doc__):

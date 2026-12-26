@@ -30,33 +30,35 @@
         <h1><span class="line"><span class="vh" data-say>7</span><span class="drum" aria-hidden="true"><span style="transform:translateY(-6.16em)"><!--digits--></span></span> agents</span> <span class="line">work.</span>
           <span class="line ask"><span class="vh" data-say>1</span><span class="drum" aria-hidden="true"><span style="transform:translateY(-.88em)"><!--digits--></span></span> <span class="needs">needs</span></span> <span class="line ask you">you.</span></h1>
         <p class="lead">RustyCrew runs coding agents on your own machine.</p>
-        <p class="more">Claude Code, Codex and agents that speak ACP, each on a thread of its own. You follow and answer them from a browser, a desktop window or a paired phone.</p>
-        <p class="acts"><a class="press" href="#build">Build it from source</a><a class="quiet" href="https://github.com/TuroYT/rustycrew">Read the code</a></p>
+        <p class="more">Claude Code, Codex and agents that speak ACP<span class="wide">, each on a thread of its own. You follow and answer them from a browser, a desktop window or a paired phone.</span><span class="narrow">. Answer them from your phone.</span></p>
+        <p class="acts"><a class="press try" href="demo/">Try the demo</a><a class="press second" href="#build">Build it</a><a class="quiet" href="https://github.com/TuroYT/rustycrew">Read the code</a></p>
+        <p class="hint"><span class="wide">Live demo, made-up projects.</span><span class="narrow">Made-up demo.</span> Press <b>Approve</b>.</p>
         <p class="fine">Open source, MIT. No release yet.</p>
       </div>
-      <p class="hint">A demo with made-up projects, running in this page. Approve the command, turn the gear, or open a thread.</p>
     </div>
 
     <div class="both" data-answer="open">
       <div class="told">
         <div class="one">
-          <h2>Answer on the phone.</h2>
-          <p class="story" aria-live="polite">The agent asks before it runs a command. Press <b>Approve</b> on the phone, and watch the desktop go on.</p>
+          <h2 tabindex="-1">Answer on the phone.</h2>
+          <p class="story" aria-live="polite">The agent asks before it runs a command. Approve it on the phone, and the desktop goes on.</p>
         </div>
         <div class="two">
           <div class="yes"><h2>Read what changed.</h2>
           <p>Each turn has its own diff. Comment on a line, and the agent gets it with your next message. If the turn went wrong, put the files back as they were before it.</p></div>
           <div class="open"><h2>It waits until you answer.</h2>
-          <p>The question stands on every device you paired, and the other agents go on meanwhile. Press <b>Approve</b> or <b>Decline</b> on either of the two.</p></div>
+          <p>The question stands on every device you paired, and the other agents go on meanwhile.<span class="use-it"> Press <b>Approve</b> or <b>Decline</b> on either of the two.</span></p></div>
         </div>
-        <button type="button" class="press use"><span class="wide">Use the app</span><span class="narrow">Open the app, <!--size--></span></button>
+        <div class="reach"><button type="button" class="quiet again" hidden>Ask again</button><button type="button" class="press use"><span class="wide">Use the app</span><span class="narrow">Open the app, <!--size--></span></button><a class="skip on" href="#parts">Go on to the parts of the program</a></div>
       </div>
       <div class="lens">
-        <div class="window">
-          <picture><source media="(max-width:900px)" srcset="img/small-asks.webp"><source media="(max-aspect-ratio:17/10)" srcset="img/square-asks.webp"><img src="img/desktop-asks.webp" alt="The desktop client on a thread that waits for an approval" width="1600" height="1000" loading="lazy"></picture>
-          <picture class="after"><source media="(max-width:900px)" srcset="img/small-done.webp"><source media="(max-aspect-ratio:17/10)" srcset="img/square-done.webp"><img src="img/desktop-done.webp" alt="The desktop client after the approval: the diff of the change beside the conversation" width="1600" height="1000" loading="lazy"></picture>
-        </div>
         <div class="phone"><img src="img/phone-asks.webp" alt="The same thread on a phone" width="780" height="1634" loading="lazy"></div>
+        <a class="skip on" href="#parts">Go on to the parts of the program</a>
+        <div class="window">
+          <!--near-->
+          <picture><source media="(max-aspect-ratio:17/10)" srcset="img/square-asks.webp"><img src="img/desktop-asks.webp" alt="The desktop client on a thread that waits for an approval" width="1600" height="1000" loading="lazy"></picture>
+          <picture class="after"><source media="(max-aspect-ratio:17/10)" srcset="img/square-done.webp"><img src="img/desktop-done.webp" alt="The desktop client after the approval: the diff of the change beside the conversation" width="1600" height="1000" loading="lazy"></picture>
+        </div>
       </div>
       <div class="notice" role="group" aria-label="A question of the agent">
         <p><b>Remove the unused migrations</b><span>Claude Code wants to run <code>rm -r migrations/2024</code></span></p>
@@ -76,7 +78,7 @@
     </div>
     <svg class="leads" aria-hidden="true"></svg>
     <ol class="list">
-      <li><b>web</b><span>The client you just used. Rust, compiled to WebAssembly.</span></li>
+      <li><b>web</b><span>The client above, on the desktop and on the phone. Rust, compiled to WebAssembly.</span></li>
       <li><b>server</b><span>HTTP, one WebSocket for each client, and one actor for each active thread.</span></li>
       <li><b>agents</b><span>Starts Claude Code, Codex and ACP agents as child processes. You install and sign in to them yourself.</span></li>
       <li><b>git</b><span>A worktree for a thread if you want one, and a checkpoint for each turn, so you can see and undo what it changed.</span></li>
@@ -87,13 +89,20 @@
 </section>
 
 <section class="plain">
-  <div class="block">
+  <div class="block uses">
     <h2>What you do with it.</h2>
+    <figure class="remark">
+      <img src="img/comment.webp" alt="A diff in the client. Below a removed line somebody writes a comment for the agent" width="1401" height="952" loading="lazy">
+      <figcaption><b>Comment on a line.</b> The agent gets it with your next message. When the work is right, commit it, push it and open the pull request from the same page.</figcaption>
+    </figure>
+    <figure class="pairing">
+      <div class="handing"><img src="img/pairing.webp" alt="A QR code with the link that lets one device in. It works once, for 15 minutes" width="696" height="786" loading="lazy"><img class="held-in-hand" src="img/phone-list.webp" alt="The list of threads on a phone" width="780" height="1634" loading="lazy"></div>
+      <figcaption><b>Leave the desk.</b> Scan the code once, and the phone has the same threads. It works on your network, or through Tailscale.</figcaption>
+    </figure>
     <dl>
-      <div><dt>Run several at once</dt><dd>Give each task its own thread, and each thread its own git worktree, so that two agents never write in the same folder.</dd></div>
+      <div><dt>Run several at once</dt><dd>Each task has its own thread, and each thread its own git worktree if you want one, so that two agents never write in the same folder.</dd></div>
       <div><dt>Decide how much they ask</dt><dd>From asking before every edit and command to full access. You can change it between two messages.</dd></div>
-      <div><dt>Bring the work home</dt><dd>Read the diff, comment on lines, commit, push and open a pull request from the same page.</dd></div>
-      <div><dt>Leave the desk</dt><dd>Pair a phone with a QR code. Queue a message for later, or start a task at a set hour.</dd></div>
+      <div><dt>Leave work for later</dt><dd>Queue a message while the agent is busy, or start a task at a set hour.</dd></div>
     </dl>
   </div>
   <div class="block">
@@ -109,20 +118,22 @@
       <p>RustyCrew does not come with an agent and sells no access to one. It starts those you have installed, with the sign-in and the settings they already have.</p>
     </div>
   </div>
-  <div class="block">
+  <div class="block leaves">
     <h2>What leaves your machine.</h2>
+    <p class="big">From RustyCrew itself, nothing: no telemetry, and no service behind it.</p>
     <div>
-      <p class="big">From RustyCrew itself, nothing: no telemetry, no account and no service behind it.</p>
-      <p>The agents send your messages, and what they read, to the company that runs their model. Git talks to your remotes, and the GitHub command line to GitHub. By default only the machine itself can reach the server. <a href="guide/security/">Read what it protects and what it does not.</a></p>
+      <p>The agents send your messages, and what they read, to the company that runs their model. Git talks to your remotes, and the GitHub command line to GitHub.</p>
+      <p>Only the machine itself can reach the server, until you open it to your network. The one exception is RustyCrew Connect, a relay you would host yourself: it is off by default and not released. <a href="guide/security/">What is protected, and what is not</a></p>
     </div>
   </div>
-  <div class="block" id="where">
+  <div class="block today" id="where">
     <h2>What runs today.</h2>
     <dl>
-      <div><dt>Server and web client</dt><dd>Linux, macOS and Windows 10 (1809) or later. On Windows it is native, without WSL, needs Git for Windows, and has only been tested on GitHub's machines.</dd></div>
-      <div><dt>Desktop window</dt><dd>Linux, tried by hand. On macOS it compiles; nobody has run it yet. There is none for Windows.</dd></div>
+      <div><dt>Linux</dt><dd>Developed and used here. The desktop window was tried by hand.</dd></div>
+      <div><dt>macOS</dt><dd>The server has only been tested on GitHub's machines. The desktop window compiles; nobody has run it yet.</dd></div>
+      <div><dt>Windows 10 (1809) or later</dt><dd>Native, without WSL, with Git for Windows. It has only been tested on GitHub's machines, and has no desktop window. <a href="guide/windows-and-macos/">More on both systems</a></dd></div>
       <div><dt>Phone</dt><dd>The browser of a phone that you pair with your machine.</dd></div>
-      <div class="soon"><dt>In progress</dt><dd>RustyCrew Connect, to reach your machine from outside through a relay you host yourself, and an Android app.</dd></div>
+      <div class="soon"><dt>In progress</dt><dd>RustyCrew Connect, to reach your machine from outside through a relay you host yourself, and an Android app. Neither is released.</dd></div>
     </dl>
   </div>
 </section>
@@ -146,10 +157,11 @@
   <div class="build" id="build">
     <div>
       <h2>Build it.</h2>
-      <p>There is no release to download yet. You need Git, a stable Rust toolchain and <a href="https://trunkrs.dev">Trunk</a>, which builds the web client.</p>
+      <p>There is no release to download yet. You need Git, <a href="https://rustup.rs">rustup</a>, a C compiler and, on Linux for x86_64, the linker <code>lld</code>. The first build takes many minutes.</p>
       <p><a href="guide/getting-started/">The guide goes through it step by step.</a></p>
     </div>
-    <div class="code"><pre><code>git clone https://github.com/TuroYT/rustycrew
+    <div class="code"><pre><code>cargo install --locked trunk
+git clone https://github.com/TuroYT/rustycrew
 cd rustycrew/crates/web &amp;&amp; trunk build --release &amp;&amp; cd ../..
 cargo run --release -p rustycrew</code></pre></div>
   </div>

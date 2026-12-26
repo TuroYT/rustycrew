@@ -11,6 +11,11 @@ on:
       - site/**
       - docs/guide/**
       - assets/**
+      - LICENSE
+      - NOTICE
+      - about.toml
+      - about.hbs
+      - scripts/third-party-licenses.sh
       - crates/web/**
       - crates/proto/**
       - Cargo.lock
@@ -48,15 +53,17 @@ jobs:
           key: wasm-demo
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: trunk@0.22.3
+          tool: trunk@0.22.3,cargo-about@0.9.3
       # The web client with the made-up server inside. Releases are built without it.
       - run: trunk build --release --locked --features demo --public-url ./ --dist "$GITHUB_WORKSPACE/target/site-app"
         working-directory: crates/web
+      # The site hands out the client, so it hands out the licences of what is compiled into it.
+      - run: sh scripts/third-party-licenses.sh target/THIRD_PARTY_LICENSES.txt
       # Stops at a link that leads nowhere.
       - run: |
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet --require-hashes -r site/requirements.txt
-          "$RUNNER_TEMP/python/bin/python" site/build.py --app target/site-app --out target/site
+          "$RUNNER_TEMP/python/bin/python" site/build.py --app target/site-app --licenses target/THIRD_PARTY_LICENSES.txt --out target/site
       - name: Is GitHub Pages on?
         id: pages
         env:

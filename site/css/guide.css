@@ -55,6 +55,7 @@ article blockquote{padding:14px 20px;background:var(--lit)}article blockquote>:l
 .shelf ul{list-style:none;padding:0}
 .shelf li{padding:15px 0;border-top:2px solid var(--ink);display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:2px 24px}
 .shelf li a{font-weight:700}.shelf li span{color:var(--soft)}
+.legal{font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid var(--ink);padding-top:18px}
 .lost{min-height:calc(100vh - 184px);padding:22vh var(--edge) 10vh;display:grid;gap:22px;align-content:start}
 .lost h1{font-size:clamp(44px,8vw,120px)}.lost .press+a{margin-left:18px}
 

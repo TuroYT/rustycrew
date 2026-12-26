@@ -18,7 +18,7 @@ function paint() {
   if (hold()) return setTimeout(paint, 120);
   for (const id of dirty) for (const p of panes[id] ?? []) {
     const v = crew.views[id]; if (!v) continue;
-    const f = $('.feed', p), html = feed(v);
+    const f = $('.feed', p), html = feed(v, p.classList.contains('near'));
     // Written only when it changed: a button must not vanish between press and release.
     if (seen.get(f) !== html) {
       const had = document.activeElement?.closest?.('.card') && p.contains(document.activeElement);

@@ -31,6 +31,7 @@ img{max-width:100%}
 button{font:inherit;color:inherit}
 code,pre,kbd{font-family:var(--mono);font-size:.92em}
 .sprite{position:absolute;width:0;height:0}
+.narrow{display:none}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .skip{position:absolute;left:var(--edge);top:-80px;z-index:20;background:var(--press);color:var(--press-ink);padding:10px 14px}
 .skip:focus{top:12px}
@@ -38,11 +39,13 @@ code,pre,kbd{font-family:var(--mono);font-size:.92em}
 .nav{position:absolute;z-index:10;inset:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px var(--edge);pointer-events:none}
 .nav>*{pointer-events:auto}
 .mark{display:flex;gap:11px;align-items:center;text-decoration:none;font-size:21px;line-height:1}
+.mark span,.letters h2{font-feature-settings:"ss01"}
 .mark img{display:block}.mark span{padding-top:2px}
 .nav nav{display:flex;gap:4px;font-size:15px;margin-right:-10px}
 .nav nav a{text-decoration:none;padding:8px 10px}.nav nav a:hover,.nav nav a[aria-current]{text-decoration:underline}
 
 .press{display:inline-block;background:var(--press);color:var(--press-ink);text-decoration:none;padding:12px 18px 11px;border:0;border-radius:7px;font-weight:700;font-size:15px;line-height:1.5;cursor:pointer;box-shadow:inset 0 1px #ffffff2e,0 2px 0 #0006;transition:background .15s}
+.press.second{background:none;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}.press.second:hover{background:var(--lit)}
 .press:hover{background:var(--press-on)}.press:active{translate:0 2px;box-shadow:inset 0 1px #0006}
 
 .code{position:relative;background:#000;color:#f5f5f5;border-radius:10px}

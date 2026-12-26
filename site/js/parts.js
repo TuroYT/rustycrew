@@ -19,7 +19,8 @@ function spread(at, high, top, bottom) {
 export function scrolled(force) {
   if (!metal || small.matches) return;
   const r = parts.getBoundingClientRect(), H = stage.clientHeight, W = stage.clientWidth;
-  if (r.top > H * 0.98 || r.bottom < 0) return;
+  // From below, the canvas is made ready while only text is in view.
+  if (r.top > H * 0.98 || r.bottom < -0.5 * H) return;
   if (lend(slot)) { metal.size(); force = true; }
   const q = calm.matches ? 1 : clamp(-r.top / (r.height - H) / 0.72 + 0.04); if (q === apart && !force) return; apart = q;
   const u = Math.min(W * 0.00118, H * 0.00178), x = W * 0.535, y = H * 0.54, at = [];

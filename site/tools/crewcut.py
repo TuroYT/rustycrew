@@ -1,4 +1,6 @@
-"""Capitals and digits cut with the measures of the icon: stem 62, height 232, the R and the gear C as they are there.
+"""Capitals and digits cut with the measures of the icon: stem 62, height 232, the R as it is there.
+
+The C of the icon, a gear with a star, is for the name alone: the feature ss01 puts it there.
 
 crewcut.py site/fonts/crewcut.woff2
 Needs shapely, fonttools and brotli.
@@ -49,12 +51,13 @@ def B():
     top=U([box(0,112,104,H),C(104,172,60)]); low=U([box(0,0,110,128),C(110,66,66)])
     return U([top,low]).difference(U([box(62,152,100,186),C(100,169,17),box(62,48,104,88),C(104,68,20)]))
 g('B',B(),12,6)
-g('C',U([gear(),star()]),2,-2)
 D=U([box(0,0,88,H),C(88,116,116)]).intersection(box(0,0,400,H)).difference(U([box(62,54,88,178),C(88,116,62)]).intersection(box(62,0,400,H)))
 g('D',D,12,5)
 g('E',U([stem(),box(0,0,150,T),box(0,H-T,150,H),box(0,92,138,140)]),12,8)
 g('F',U([stem(),box(0,H-T,148,H),box(0,82,134,130)]),12,4)
 ring=lambda:C(118,116,118).difference(C(118,116,56))
+g('C',ring().difference(P((112,116),(262,16),(262,216))),4,0)
+GEAR=(U([gear(),star()]),5,1)
 GG=ring().difference(P((118,116),(260,116),(260,206),(200,206))); g('G',U([GG,box(118,72,236,126).intersection(C(118,116,118)),]),4,6)
 g('H',U([stem(),stem(128),box(0,90,190,142)]),12,12)
 g('I',stem(),12,12)
@@ -117,11 +120,12 @@ glyphs={'.notdef':TTGlyphPen(None).glyph(),'space':TTGlyphPen(None).glyph()}; me
 for c,(s,l,r) in G.items():
     n=nm(c); glyphs[n]=draw(s,l); wd=s.bounds[2]; met[n]=(round((wd+l+r)*k),0); cmap[ord(c)]=n
     if c.isalpha(): cmap[ord(c.lower())]=n
+s,l,r=GEAR; glyphs['C.gear']=draw(s,l); met['C.gear']=(round((s.bounds[2]+l+r)*k),0)
 cmap[0x2019]='quotesingle'
 fb=FontBuilder(UPM,isTTF=True); fb.setupGlyphOrder(list(glyphs)); fb.setupCharacterMap(cmap); fb.setupGlyf(glyphs)
 gl=fb.font['glyf']; fb.setupHorizontalMetrics({n:(a,getattr(gl[n],'xMin',0) or 0) for n,(a,_) in met.items()})
 fb.setupHorizontalHeader(ascent=760,descent=-140); fb.setupNameTable({'familyName':'Crewcut','styleName':'Regular'}); fb.setupOS2(sTypoAscender=760,sTypoDescender=-140,usWinAscent=800,usWinDescent=200,sCapHeight=700,sxHeight=700); fb.setupPost()
 kern={('A','T'):-62,('T','A'):-62,('Y','O'):-30,('O','Y'):-26,('A','Y'):-60,('Y','A'):-60,('W','O'):-18,('O','W'):-16,('A','V'):-56,('V','A'):-56,('A','W'):-40,('W','A'):-40,('L','T'):-52,('L','Y'):-56,('L','V'):-50,('R','T'):-16,('R','Y'):-20,('R','W'):-10,('F','A'):-40,('P','A'):-46,('T','O'):-24,('O','T'):-24,('K','O'):-24,('R','O'):-8,('T','period'):-50,('Y','period'):-60,('W','period'):-36,('P','period'):-60,('F','period'):-50,('A','C'):-16,('T','C'):-20,('Y','S'):-20,('O','A'):-18,('A','O'):-18,('C','O'):0,('X','T'):-10,('one','one'):-20,('seven','period'):-50}
-fea='languagesystem DFLT dflt;languagesystem latn dflt;feature kern {'+''.join(f'pos {a} {b} {v};' for (a,b),v in kern.items())+'} kern;'
+fea='languagesystem DFLT dflt;languagesystem latn dflt;feature kern {'+''.join(f'pos {a} {b} {v};' for (a,b),v in kern.items())+'} kern;feature ss01 {sub C by C.gear;} ss01;'
 addOpenTypeFeaturesFromString(fb.font,fea)
 fb.font.flavor='woff2'; fb.save(sys.argv[1])

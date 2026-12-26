@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Builds the site into one folder that GitHub Pages can serve. See README.md.
 
-build.py [--app DIR] [--out DIR]
+build.py [--app DIR --licenses FILE] [--out DIR]
 --app  the web client built with its feature `demo` (see README.md). Without it the pages are
        built all the same, and the demo says that it is missing.
+--licenses  the licences of the crates in the client, from scripts/third-party-licenses.sh.
 """
 import argparse
 import gzip
@@ -28,6 +29,7 @@ CREWCUT = set(" &',-./0123456789:?’") | {chr(c) for c in range(65, 91)} | {chr
 
 args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 args.add_argument("--app", type=pathlib.Path)
+args.add_argument("--licenses", type=pathlib.Path)
 args.add_argument("--out", type=pathlib.Path, default=ROOT / "target/site")
 args = args.parse_args()
 OUT = args.out.resolve()
@@ -78,7 +80,7 @@ def foot(root):
     return f"""<footer class="foot">
   <img src="{root}img/icon-dark.svg" alt="" width="72" height="72" loading="lazy">
   <p>RustyCrew is an unofficial port of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> to Rust. It is not affiliated with T3 Tools and not endorsed by them. MIT licence.</p>
-  <p class="links"><a href="{REPO}">Source</a><a href="{root}guide/">Docs</a><a href="{REPO}/issues">Issues</a></p>
+  <p class="links"><a href="{REPO}">Source</a><a href="{root}guide/">Docs</a><a href="{REPO}/issues">Issues</a><a href="{root}licences/">Licences</a></p>
 </footer>"""
 
 
@@ -148,7 +150,7 @@ def pane(part, i, classes):
         feed += f'<div class="card"><h3>{icon("shield")}Command approval</h3><kbd>{esc(asks[0])}</kbd><div><span>{esc(asks[1])}</span><button type="button" class="no">Decline</button><button type="button" class="yes">Approve</button></div></div>'
     brand = {"claude": ("claude", "0 0 256 257"), "codex": ("openai", "100 100 411 411")}.get(part["agent"])
     logo = f'<svg class="logo {brand[0]}" viewBox="{brand[1]}" aria-hidden="true"><use href="#i-{brand[0]}"/></svg>' if brand else icon("bot")
-    lone = "lone" in classes
+    lone = "lone" in classes or "near" in classes
     title = f'<b>{esc(part["title"])}</b>' if lone else f'<b><button type="button" class="pick">{esc(part["title"])}</button></b>'
     go = "" if lone else '<button type="button" class="go">Open thread</button>'
     return f"""<article class="pane{classes}" data-id="{part['id']}" data-state="{'needs_approval' if asks else 'running'}" style="--i:{i}">
@@ -165,13 +167,18 @@ def app():
         write("app/index.html", "<!doctype html><title>RustyCrew</title><p>The site was built without the web client. See site/README.md.</p>")
         return "missing"
     shutil.copytree(args.app, OUT / "app", ignore=shutil.ignore_patterns(".trunk-lock"))
+    # Whoever hands out the client hands out its licences.
+    if not args.licenses:
+        raise SystemExit("--app needs --licenses FILE: write it with scripts/third-party-licenses.sh")
+    write("licences/THIRD_PARTY_LICENSES.txt", args.licenses.read_text(encoding="utf-8"))
     file = OUT / "app/index.html"
     text = file.read_text(encoding="utf-8")
     # This client keeps its settings in memory, and takes its look from the address.
     for old, new in [
         ('href="/icon.svg"', 'href="./icon.svg"'),
         ('JSON.parse(localStorage.getItem("rustycrew.prefs")) ?? {}', '{ theme: new URLSearchParams(location.search).get("theme") }'),
-        ("<title>RustyCrew</title>", '<title>RustyCrew, a demo with made-up data</title>\n    <meta name="robots" content="noindex" />'),
+        # Beside the home page the client may take the keyboard only when js/clients.js lets it.
+        ("<title>RustyCrew</title>", '<title>RustyCrew, a demo with made-up data</title>\n    <meta name="robots" content="noindex" />\n    <script>if (/[?&]crew=1/.test(location.search)) { const focus = HTMLElement.prototype.focus; HTMLElement.prototype.focus = function (o) { if (window.mayFocus?.()) focus.call(this, { ...o, preventScroll: true }); }; }</script>'),
     ]:
         if old not in text:
             raise SystemExit(f"{file}: {old} is not there any more")
@@ -180,6 +187,21 @@ def app():
     loaded = [f for f in (OUT / "app").rglob("*") if f.suffix in (".wasm", ".js", ".css", ".html")]
     size = sum(len(gzip.compress(f.read_bytes(), 6)) for f in loaded) + sum(f.stat().st_size for f in (OUT / "app/fonts").glob("*latin-wght-normal.woff2"))
     return f"{size / 1e6:.1f} MB"
+
+
+def licences():
+    """The licence of RustyCrew, those of what it is ported from and of what the client is made of."""
+    third = OUT / "licences/THIRD_PARTY_LICENSES.txt"
+    more = '<li><a href="THIRD_PARTY_LICENSES.txt">The Rust crates</a><span>The libraries compiled into the program and into the demo of this site.</span></li>' if third.exists() else ""
+    text = "\n".join(f'<section><h2 id="{name.lower()}">{title}</h2><pre class="legal">{esc((ROOT / name).read_text(encoding="utf-8").strip())}</pre></section>' for name, title in (("LICENSE", "RustyCrew"), ("NOTICE", "What it is ported from")))
+    fonts = "".join(f'<li><a href="../fonts/{file.name}">{file.stem.removesuffix("-OFL").capitalize()}</a><span>The font, under the SIL Open Font License.</span></li>' for file in sorted((SITE / "fonts").glob("*.txt")))
+    write("licences/index.html", page("../", "licences/", "Licences: RustyCrew", "The licences of RustyCrew and of what it is made of.", f"""<a class="skip" href="#text">Skip the menu</a>
+{nav('../')}
+<main id="text" class="shelf"><div class="top"><h1>Licences</h1></div>
+<section><h2>In files</h2><ul>{more}{fonts}</ul></section>
+{text}
+</main>
+{foot('../')}""", ["guide"]))
 
 
 # ---- The guide --------------------------------------------------------------------------------
@@ -388,6 +410,7 @@ def main():
         "letters": read("parts/letters.svg"),
         "panes": "\n".join(pane(p, i, " chosen" if i == 0 else "") for i, p in enumerate(crew)),
         "lone": "".join(pane(p, 0, " lone") for p in crew if p["id"] == "name"),
+        "near": pane(crew[0], 0, " near"),
     }.items():
         if f"<!--{mark}-->" not in home:
             raise SystemExit(f"index.html has no place for {mark}")
@@ -400,6 +423,7 @@ def main():
 <main class="lost"><h1>Nothing is mounted here.</h1><p>This address leads nowhere. The page may have moved.</p>
 <p><a class="press" href="/rustycrew/">Go to the home page</a> <a href="/rustycrew/guide/">Search the guide</a></p></main>
 {foot('/rustycrew/')}""", ["guide"]))
+    licences()
     pages = guide()
     urls = ["", "demo/", "guide/", *(f"guide/{p['slug']}/" for p in pages)]
     write("sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(f"<url><loc>{HOME}{u}</loc></url>\n" for u in urls) + "</urlset>\n")

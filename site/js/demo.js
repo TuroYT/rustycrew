@@ -1,8 +1,8 @@
 // The whole client in a frame. The address of this page follows the screen of the client, so that
 // a reload, a bookmark and the back button do what they should.
 const main = document.querySelector('.client'), wide = matchMedia('(min-width: 761px)').matches;
-// It opens on a thread that waits for an answer; on a phone, on the list of threads.
-const at = new URLSearchParams(location.search).get('at') ?? (wide ? '/t/approve' : null);
+// It opens on the thread that asks first; on a phone, on the list of threads.
+const at = new URLSearchParams(location.search).get('at') ?? (wide ? '/t/migrations' : null);
 const f = document.createElement('iframe'); f.title = 'RustyCrew with a made-up server';
 f.src = `../app/${at ? `?at=${encodeURIComponent(at)}` : ''}`;
 f.addEventListener('load', () => {

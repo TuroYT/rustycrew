@@ -3,11 +3,12 @@ import { $, calm, root } from './tools.js';
 import { canvas, gl, has, lend } from './metal.js';
 import { makePlate } from './plate.js';
 import * as crew from './crew.js';
+import { patience, press } from './hand.js';
 
-const section = $('.name'), slot = $('.name .slot'), place = $('.letters'), title = $('.letters h2'), verdict = $('.verdict'), again = $('.again');
+const section = $('.name'), slot = $('.name .slot'), place = $('.letters'), title = $('.letters h2'), verdict = $('.verdict'), again = $('.name .again'), aside = $('.aside');
 const TEXT = {
   marked: 'The name is only marked out on the plate. The agent asks before it changes index.html.',
-  cut: 'You approved, and one word changed in index.html. Four heads cut the nine letters and the star.',
+  cut: 'One word changed in index.html. Four heads cut the nine letters and the star.',
   no: 'The name stays marked.',
 };
 let plate = null, item = null, wanted = 'marked', shown = false, near = false;
@@ -30,8 +31,9 @@ export function scrolled() {
 export const resized = () => { if (has(slot)) plate?.resize(); };
 
 function write() {
-  if (verdict.textContent !== TEXT[wanted]) verdict.textContent = TEXT[wanted];
-  again.hidden = wanted !== 'no' || crew.waits('name'); title.className = wanted === 'cut' ? 'cut' : 'marked';
+  const text = (wanted !== 'cut' ? '' : byPage ? 'Nobody answered, so this page pressed Approve. ' : 'You approved. ') + TEXT[wanted];
+  if (verdict.textContent !== text) verdict.textContent = text;
+  again.hidden = wanted === 'marked' || crew.waits('name'); title.className = wanted === 'cut' ? 'cut' : 'marked';
 }
 /** The cut is played when it can be seen. */
 function show() {
@@ -46,7 +48,16 @@ crew.listen((id, what) => {
   const s = crew.outcome('name', item); if (s !== 'completed' && s !== 'cancelled') return;
   item = null; wanted = s === 'completed' ? 'cut' : 'no'; show();
 });
-again.addEventListener('click', () => { again.hidden = true; crew.cue('name'); });
+again.addEventListener('click', () => { byPage = false; own = true; wanted = 'marked'; plate?.mark(); write(); crew.cue('name'); });
+// Nobody presses: the page does, once.
+let byPage = false, own = false, calledOff = () => {};
+const wait = patience(6000, () => {
+  if (own || !crew.waits('name')) return; own = true;
+  calledOff = press(section, () => { const r = $('.yes', aside)?.getBoundingClientRect(); return r && [r.x + r.width / 2, r.y + r.height / 2]; }, () => { if (crew.waits('name')) { byPage = true; crew.answer('name', true); } });
+});
+const visitorActs = () => { own = true; wait.stop(); calledOff(); };
+section.addEventListener('click', visitorActs); section.addEventListener('keydown', visitorActs);
+new IntersectionObserver(([e]) => { if (e.isIntersecting && !own && !calm.matches) wait.start(); else wait.stop(); }, { threshold: 0.9 }).observe(aside);
 section.addEventListener('click', (e) => {
   const b = e.target.closest('.card button'); if (!b) return;
   for (const x of section.querySelectorAll('.card button')) x.disabled = true;
