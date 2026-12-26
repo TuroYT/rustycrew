@@ -1,11 +1,11 @@
 # RustyCrew for Android
 
-Status: steps A1, A2 and A3 are built, apart from the release. The app pairs by QR code, by link or by
+Status: every step is built. The app pairs by QR code, by link or by
 address and code, on the LAN, on Tailscale and through Connect, takes the best of these routes by itself,
 and shows the whole web client for each machine. It takes what other apps share, can ask for the
-fingerprint, and updates itself. No release workflow signs an APK yet: `android/` builds a debug one.
-With notifications turned on it stays connected and says when a thread needs the user or has ended.
-Step A5 is designed only.
+fingerprint, and updates itself. With notifications turned on it stays connected, says when a thread needs
+the user or has ended, and lets a short command be approved or declined from there. The release workflow
+signs the APK once its key exists, see "Build, release, update".
 
 The app carries the web client and a Rust core that holds the keys and the connections. Every
 route uses the session of `crates/peer`, described in [CONNECT.md](CONNECT.md). Code served by
@@ -205,7 +205,8 @@ LAN alone.
 
 **What is notified:** finished, stopped by a restart, failed, needs an approval, needs an answer. The rules are
 `News::of` in `crates/proto`, for the machine and the browser alike. There is one notification for each
-thread. Opening the thread on any device removes it, and so does an answer. A switch leaves
+request that waits, or for the end of a turn. Opening the thread on any device removes them, and an
+answer removes its own. A switch leaves
 finished turns out. While a machine is on the screen, its notices
 make no sound: the page tells them itself. On a locked phone that hides private content, only "An agent
 needs you" and the like appear. The app lock comes before the thread.
@@ -213,19 +214,31 @@ needs you" and the like appear. The app lock comes before the thread.
 **Approve and decline**
 
 - The buttons appear only for one command of at most 300 characters. Otherwise the only action is
-  **Open**. Questions, plans and file changes always open the app.
-- **Approve** opens a small native screen, on an unlocked phone, with the machine, the folder and the
-  whole command, hidden characters made visible, and one button. The notification itself may
-  show only the start of a command, and it is never proof that the end was read.
-  It always means `AllowScope::Once`.
-- **Decline** acts at once but asks for the unlock (`setAuthenticationRequired`, Android 12).
-- One notification per request, never replaced in place, and local to the phone so that a watch does
-  not repeat it. On the lock screen only "An agent needs you" is visible.
+  **Open**. Questions, plans and file changes always open the app. So does a command that comes with a
+  parameter which the machine does not know as harmless (`crates/server/src/http/peer/asked.rs`), such as
+  rights outside the sandbox or variables, one whose folder is not clear, and one with a reason of more
+  than 1,000 characters.
+- **Approve** opens a small native screen (`ApproveActivity.kt`), on an unlocked phone, with the machine,
+  the thread, the folder, the whole command and what the agent says about it, hidden characters made
+  visible, and one button below all of it. The button wakes up after 0.7 s, and no window of another app
+  may lie over the screen. The notification itself may show only the start of a command, and it is never
+  proof that the end was read. It always means `AllowScope::Once`. The app lock comes before this screen.
+- **Decline** acts at once but asks for the unlock (`setAuthenticationRequired`, Android 12). It does not
+  ask for the app lock.
+- One notification per request, never replaced by another request, and local to the phone so that a watch
+  does not repeat it. On the lock screen only "An agent needs you" is visible.
 - The answer names the request on that screen. The machine already refuses one that was answered or
   closed, and the phone then says "No longer waiting".
-- It travels in the device's own session, so Connect cannot create, change or replay it. A
-  watch-only device gets no buttons.
-- If it cannot be delivered within 20 s, the phone says "Not sent. Open". It is never sent later.
+- It travels in the device's own session, on a short connection of its own over the usual routes
+  (`crates/mobile/src/answer.rs`), so Connect cannot create, change or replay it. The machine sends the
+  command only to a device with full access: a watch-only device gets no buttons.
+- If it cannot be delivered within 20 s, the phone says "Not sent" and offers **Open**. Until the machine is
+  reached it tries again each second. It is never sent later: the answer says how much of the 20 s is
+  left (`within_ms`), and the machine refuses it when more has passed since it opened the connection. So a
+  network, a proxy or a Connect server that holds the answer back cannot have it used afterwards. Both sides
+  also look at the time of day, since their other clock stops while they sleep.
+- When the answer left and no word came back, nobody can know whether it arrived. The phone then says "No
+  answer from the machine" and offers **Open**, not that it was not sent.
 
 ## Threats
 
@@ -238,14 +251,33 @@ needs you" and the like appear. The app lock comes before the thread.
 | Another app sends a pairing link | The app shows the address and asks | A user who accepts a false machine |
 | Another app shares content | Copied, 20 files of 20 MiB at most, shown before sending | None known |
 | Text from an agent attacks the page | Content policy, no remote content, narrow bridge | A flaw in the WebView |
+| Another app covers the command to approve | Android hides its windows there, and the button waits 0.7 s | None known |
+| A command that hides what it does | Shown whole with hidden characters as codes, above the button | A user who approves without reading |
 | False update | HTTPS and Android's own signature check | Theft of the signing key |
 
 ## Build, release, update
 
-- CI builds the web bundle, the core with `cargo ndk`, then Gradle. The signed APK goes into the same
-  GitHub release as the binaries. Its name must end in `-android.apk`, which is how the app finds it.
+- The release workflow builds the APK with Gradle, which builds the web bundle and the core itself. The
+  signed APK goes into the same GitHub release as the binaries, in `SHA256SUMS` and with an attestation
+  like them. Its name, `rustycrew-v0.2.13-android.apk`, must end in `-android.apk`: that is how the app finds it.
+- A second job signs it, on a machine where nothing of the build has run. Without the two secrets both
+  jobs are skipped, the run says so in a notice, and the release has no APK. With only one of them, or
+  when the APK cannot be built or signed, no draft is made.
 - Android's version number comes from the one of the workspace: 0.2.13 gives 2013.
-- The signing key is a CI secret with an offline copy. Losing it means that every user reinstalls.
+- The signing key is held in two secrets of the repository, `ANDROID_KEYSTORE` (a PKCS12 file in base64,
+  with the key under the name `rustycrew`) and `ANDROID_KEYSTORE_PASSWORD`. The owner makes them once, on
+  their own computer, with JDK and `gh`. The password is asked for twice, first to make it, then to store it:
+
+  ```
+  keytool -genkeypair -storetype PKCS12 -keystore rustycrew-release.p12 -alias rustycrew \
+    -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=RustyCrew" &&
+  base64 -w0 rustycrew-release.p12 | gh secret set ANDROID_KEYSTORE --repo TuroYT/rustycrew &&
+  gh secret set ANDROID_KEYSTORE_PASSWORD --repo TuroYT/rustycrew
+  ```
+
+  On macOS it is `base64 -i rustycrew-release.p12`. Then keep the file and the password in two safe places
+  that are not GitHub, which never gives a secret back, and delete the file here. **Losing the key means
+  that every user has to uninstall the app and pair again.** Whoever has it can make an update that phones accept.
 - **Update check:** at most once a day when the app opens, against the GitHub releases API. It can be
   turned off. The app compares the versions, downloads the file, checks its size and the SHA-256 that
   GitHub computed for it, and opens Android's installer. Drafts and prereleases are not seen. Settings >
@@ -294,11 +326,11 @@ Sizes as in CONNECT.md. New code goes to `crates/mobile` and `android/`.
 
 | Step | Needs | Delivers | Existing files touched | Size |
 |---|---|---|---|---|
-| A1 | C2, C3 | Built but for the signed APK: scan or open a link, several machines with a switcher, the whole app on LAN and Tailscale, back, keyboard, safe areas | `web/src/{net/,pairing.rs,layout}`, `web/styles`, `Cargo.toml`, release workflow (none exists yet) | L |
+| A1 | C2, C3 | Built: scan or open a link, several machines with a switcher, the whole app on LAN and Tailscale, back, keyboard, safe areas | `web/src/{net/,pairing.rs,layout}`, `web/styles`, `Cargo.toml`, release workflow | L |
 | A2 | A1, C5 | Built: sign in to Connect, its machines in the list, pairing through it, automatic choice of route | `web/src/phone/{frames,link,mod}.rs` | M |
 | A3 | A1 | Built: sharing, terminal key row, app lock, update check | `web/src/{composer,palette,new_thread,panel/terminal,settings,ui}` | M |
 | A4 | A1, A2 for Connect | Built: service and notifications with **Open** only. The battery of a real phone is not measured | `web/src/notify.rs`, `proto/src`, `server/src` (`watch` stream) | L |
-| A5 | A4 | Approve and decline | None planned | S |
+| A5 | A4 | Built: approve and decline, and the signed APK in the release | `proto/src`, `server/src` (requests on the `watch` stream, `within_ms`), `web/src/thread/approval.rs` | S |
 
 A1 starts with a small proof: the core built for Android, one TLS connection, one signature from
 the Keystore. The Kotlin shell and `crates/mobile` can then be written in parallel, as can A3 and A4.
