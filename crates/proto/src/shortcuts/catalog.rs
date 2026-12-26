@@ -128,6 +128,7 @@ pub const CATALOG: &[Spec] = &[
         &[("mod+d", PAGE)],
     ),
     spec("panel.files", "Layout", "Show or hide files", &[]),
+    spec("panel.crew", "Layout", "Show or hide the crew", &[]),
     spec(
         "details.toggle",
         "Layout",

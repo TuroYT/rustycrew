@@ -96,11 +96,17 @@ fn is_interruption(text: &str) -> bool {
 
 /// Part of the conversation the user had: not a subagent's, nor written for the model only.
 fn is_shown(record: &Value) -> bool {
-    let is = |value: &Value| value.as_bool().unwrap_or(false);
-    !["isSidechain", "isMeta", "isCompactSummary"]
-        .iter()
-        .any(|flag| is(&record[flag]))
-        && !is(&record["attachment"]["isMeta"])
+    !is_set(&record["isSidechain"]) && !is_meta(record)
+}
+
+fn is_meta(record: &Value) -> bool {
+    is_set(&record["isMeta"])
+        || is_set(&record["isCompactSummary"])
+        || is_set(&record["attachment"]["isMeta"])
+}
+
+fn is_set(value: &Value) -> bool {
+    value.as_bool().unwrap_or(false)
 }
 
 /// One line of the file, as far as the conversation is concerned.
@@ -118,6 +124,10 @@ impl<'a> Record<'a> {
         if !is_shown(record) {
             return None;
         }
+        Self::any(record)
+    }
+
+    fn any(record: &'a Value) -> Option<Self> {
         let attachment = &record["attachment"];
         match record["type"].as_str()? {
             "user" => Some(Self::User(&record["message"]["content"])),
@@ -356,15 +366,7 @@ struct Reader<'a> {
 }
 
 pub(crate) fn read(path: &Path, folder: &Path, story: Story<'_>) -> io::Result<History> {
-    let mut reader = Reader {
-        story,
-        root: Root::new(folder),
-        calls: HashMap::new(),
-        quiet: HashMap::new(),
-        tasks: Tasks::default(),
-        todo: None,
-        model: None,
-    };
+    let mut reader = Reader::new(folder, story);
     let gone = branches::taken_back(path)?;
     let is_gone = |record: &Value| {
         let id = record["uuid"].as_str().and_then(|id| id.parse().ok());
@@ -372,7 +374,7 @@ pub(crate) fn read(path: &Path, folder: &Path, story: Story<'_>) -> io::Result<H
     };
     let mut lines = Lines::open(path, 0)?;
     while let Some(record) = lines.record(|_| true)? {
-        if gone.is_empty() || !is_gone(&record) {
+        if is_shown(&record) && (gone.is_empty() || !is_gone(&record)) {
             reader.note(&record);
         }
     }
@@ -382,9 +384,33 @@ pub(crate) fn read(path: &Path, folder: &Path, story: Story<'_>) -> io::Result<H
     })
 }
 
-impl Reader<'_> {
+/// The transcript of a subagent, which has a file of its own.
+pub(crate) fn work<'a>(path: &Path, folder: &Path, story: Story<'a>) -> io::Result<Story<'a>> {
+    let mut reader = Reader::new(folder, story);
+    let mut lines = Lines::open(path, 0)?;
+    while let Some(record) = lines.record(|_| true)? {
+        if !is_meta(&record) {
+            reader.note(&record);
+        }
+    }
+    Ok(reader.story)
+}
+
+impl<'a> Reader<'a> {
+    fn new(folder: &Path, story: Story<'a>) -> Self {
+        Self {
+            story,
+            root: Root::new(folder),
+            calls: HashMap::new(),
+            quiet: HashMap::new(),
+            tasks: Tasks::default(),
+            todo: None,
+            model: None,
+        }
+    }
+
     fn note(&mut self, record: &Value) {
-        let Some(entry) = Record::of(record) else {
+        let Some(entry) = Record::any(record) else {
             return;
         };
         self.story.at(date(record));
@@ -478,7 +504,7 @@ impl Reader<'_> {
         let kind = tools::kind(name);
         let call = ToolCall {
             changes: tools::recorded(name, &input, &self.root),
-            agent: (kind == ToolKind::Subagent).then(|| tools::subagent(&input)),
+            agent: (kind == ToolKind::Subagent).then(|| tools::subagent(name, &input)),
             ..ToolCall::new(name, kind, tools::title(name, &input, &self.root))
         };
         let row = ItemBody::Tool(ToolCall { input, ..call });

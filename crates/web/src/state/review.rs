@@ -1,11 +1,12 @@
 //! What the panel shares with the conversation: comments waiting to be sent, and which
-//! file or change to show.
+//! file, change or member of the crew to show.
 //!
 //! The composer shows [`Review::comments`] as chips, puts them in
 //! `MessageInput::comments`, and calls [`Review::sent`] once the message was accepted.
 
+use crate::crew::Place;
 use leptos::prelude::*;
-use rustycrew_proto::{DiffScope, ReviewComment, ThreadId};
+use rustycrew_proto::{DiffScope, Millis, ReviewComment, ThreadId};
 use std::collections::BTreeMap;
 
 /// A file to show in the Files tab. Set by `panel::open`.
@@ -36,6 +37,10 @@ pub struct Review {
     pub file: RwSignal<Option<FileTarget>>,
     /// Taken by the Changes tab, which sets it back to `None`.
     pub diff: RwSignal<Option<DiffTarget>>,
+    /// Who the crew panel shows, in each thread where somebody was chosen.
+    crew: RwSignal<BTreeMap<ThreadId, Place>>,
+    /// When the crew of a thread was last on screen.
+    crew_seen: StoredValue<BTreeMap<ThreadId, Millis>>,
 }
 
 fn drop_sent(waiting: &mut Vec<ReviewComment>, sent: &[ReviewComment]) {
@@ -52,7 +57,29 @@ impl Review {
             drafts: RwSignal::new(Drafts::new()),
             file: RwSignal::new(None),
             diff: RwSignal::new(None),
+            crew: RwSignal::default(),
+            crew_seen: StoredValue::default(),
         }
+    }
+
+    /// Tracked.
+    pub fn crew_place(&self, id: &ThreadId) -> Place {
+        self.crew
+            .with(|places| places.get(id).cloned().unwrap_or_default())
+    }
+
+    pub fn go_to_crew(&self, id: &ThreadId, place: Place) {
+        self.crew
+            .update(|places| drop(places.insert(id.clone(), place)));
+    }
+
+    pub fn crew_seen(&self, id: &ThreadId) -> Option<Millis> {
+        self.crew_seen.with_value(|seen| seen.get(id).copied())
+    }
+
+    pub fn set_crew_seen(&self, id: &ThreadId, at: Millis) {
+        self.crew_seen
+            .try_update_value(|seen| seen.insert(id.clone(), at));
     }
 
     /// Comments not sent yet, oldest first. Tracked.

@@ -910,6 +910,7 @@ fn a_subagent_shows_its_title_model_and_progress() {
         model: Some("m".into()),
         tokens: Some(7),
         progress: Some("Reading src".into()),
+        ..SubagentInfo::default()
     };
     assert_eq!(shown.as_ref(), Some(&expected));
 
@@ -1252,4 +1253,125 @@ fn choices_without_a_flag_go_through_the_settings() {
     );
     let asks = |frame: &Value| frame["request"]["subtype"] == "set_max_thinking_tokens";
     assert!(!sent.iter().any(asks), "it would turn thinking on again");
+}
+
+fn started(task: &str, call: Option<&str>) -> Value {
+    json!({ "type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": call,
+        "task_type": "local_workflow", "workflow_name": "review", "description": "All of it" })
+}
+
+fn working(task: &str, index: u32, agent: &str) -> Value {
+    json!({ "type": "system", "subtype": "task_progress", "task_id": task, "workflow_progress": [
+        { "type": "workflow_agent", "index": index, "label": "one", "state": "progress",
+          "startedAt": 5, "agentId": agent }] })
+}
+
+fn crew(events: &[AgentEvent]) -> Crew {
+    let mut crew = Crew::default();
+    for event in events {
+        if let AgentEvent::Crew(changes) = event {
+            crew.apply(changes.crew.clone());
+        }
+    }
+    crew
+}
+
+/// A workflow that was started by a call, whose turn is over.
+fn workflow() -> (Machine, Vec<AgentEvent>) {
+    let mut machine = connected();
+    prompt(&mut machine, "go");
+    let input = json!({ "script": "export const meta = { name: 'draft' }" });
+    let mut said = events(&mut machine, tool_use("t1", "Workflow", input));
+    said.extend(events(&mut machine, started("w1", Some("t1"))));
+    let ack = json!({ "status": "async_launched", "taskId": "w1", "taskType": "local_workflow",
+        "workflowName": "review", "runId": "wf_1", "transcriptDir": "/c/wf_1" });
+    said.extend(events(
+        &mut machine,
+        tool_result("t1", "Launched".into(), false, ack),
+    ));
+    said.extend(events(&mut machine, working("w1", 1, "a1")));
+    said.extend(events(&mut machine, result(json!({}))));
+    (machine, said)
+}
+
+#[test]
+fn a_workflow_outlives_its_turn_and_can_be_stopped() {
+    let (mut machine, mut said) = workflow();
+    let known = crew(&said);
+    assert_eq!(known.runs[0].row.as_str(), "t1");
+    assert_eq!(known.members[0].state, CrewState::Running);
+    assert!(known.members[0].can_open && known.runs[0].can_stop);
+    let shown = rows(&said);
+    let row = tool(&shown.iter().find(|(key, _)| key == "t1").unwrap().1);
+    assert_eq!((row.title.as_str(), row.background), ("review", true));
+    assert!(row.agent.as_ref().unwrap().run);
+
+    machine.command(AgentCommand::StopTask { key: "none".into() });
+    assert!(machine.take().frames.is_empty());
+    machine.command(AgentCommand::StopTask { key: "t1".into() });
+    let frames = machine.take().frames;
+    let request = &frames[0]["request"];
+    assert_eq!(
+        (&request["subtype"], &request["task_id"]),
+        (&"stop_task".into(), &"w1".into())
+    );
+    said.extend(events(
+        &mut machine,
+        answer(&frames[0]["request_id"], json!({})),
+    ));
+    let end = json!({ "type": "system", "subtype": "task_notification", "task_id": "w1",
+        "tool_use_id": "t1", "status": "failed", "summary": "Aborted" });
+    said.extend(events(&mut machine, end));
+    let known = crew(&said);
+    assert_eq!(known.runs[0].state, CrewState::Stopped);
+    assert_eq!(known.members[0].state, CrewState::Stopped);
+    let shown = rows(&said);
+    let row = tool(&shown.iter().find(|(key, _)| key == "t1").unwrap().1);
+    assert_eq!(
+        (row.status, row.output.as_str()),
+        (ToolStatus::Cancelled, "Aborted")
+    );
+}
+
+#[test]
+fn a_member_of_a_workflow_is_asked_for_after_the_turn() {
+    let (mut machine, _) = workflow();
+    let request = json!({ "type": "control_request", "request_id": "q1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "inner",
+        "agent_id": "a1", "input": { "command": "ls" } } });
+    let said = events(&mut machine, request);
+    assert!(matches!(&said[0], AgentEvent::Request { item_key: Some(key), .. } if key == "t1"));
+    let member = &crew(&said).members[0];
+    assert_eq!(
+        (member.state, &member.request),
+        (CrewState::Waiting, &Some("q1".into()))
+    );
+    // A turn that begins and ends meanwhile does not answer for the user.
+    prompt(&mut machine, "and?");
+    let said = events(&mut machine, result(json!({})));
+    assert_eq!(questions(&said), ["ended", "asked"]);
+    machine.command(AgentCommand::Respond {
+        request_id: "q1".into(),
+        answer: allow(AllowScope::Once),
+    });
+    assert_eq!(
+        crew(&machine.take().events).members[0].state,
+        CrewState::Running
+    );
+}
+
+#[test]
+fn a_workflow_ends_with_its_process_and_one_without_a_call_has_a_row() {
+    let mut machine = connected();
+    let mut said = events(&mut machine, working("w2", 1, "a1"));
+    said.extend(events(&mut machine, started("w2", None)));
+    assert_eq!(rows(&said).len(), 1);
+    machine.end(None);
+    said.extend(machine.take().events);
+    assert!(matches!(said.last(), Some(AgentEvent::Exited { .. })));
+    let known = crew(&said);
+    assert_eq!((known.runs.len(), known.members.len()), (1, 1));
+    assert_eq!(known.runs[0].state, CrewState::Stopped);
+    assert_eq!(known.members[0].state, CrewState::Stopped);
+    assert_eq!(tool(&rows(&said)[0].1).status, ToolStatus::Cancelled);
 }

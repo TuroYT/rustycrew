@@ -141,6 +141,8 @@ pub struct ThreadState {
     pub turns: ArcRwSignal<Vec<Turn>>,
     pub requests: ArcRwSignal<Vec<Request>>,
     pub queue: ArcRwSignal<Vec<QueuedMessage>>,
+    /// The subagents and workflows of the whole conversation, also of rows not loaded.
+    pub crew: ArcRwSignal<Crew>,
     /// Goes up each time files of the workspace may have changed: a tool ended, or turns
     /// were taken back.
     pub worked: ArcRwSignal<u64>,
@@ -161,6 +163,7 @@ impl ThreadState {
             turns: ArcRwSignal::new(Vec::new()),
             requests: ArcRwSignal::new(Vec::new()),
             queue: ArcRwSignal::new(Vec::new()),
+            crew: ArcRwSignal::new(Crew::default()),
             worked: ArcRwSignal::new(0),
             has_older: ArcRwSignal::new(false),
             loading_older: ArcRwSignal::new(false),
@@ -263,6 +266,7 @@ impl ThreadState {
         put(&self.turns, view.turns);
         put(&self.requests, view.requests);
         put(&self.queue, view.queue);
+        put(&self.crew, view.crew);
         put(&self.phase, Phase::Ready);
     }
 
@@ -299,6 +303,7 @@ impl ThreadState {
             ThreadChange::Append { item_id, text } => return self.append(item_id, &text),
             ThreadChange::ItemsRemoved { ids } => {
                 self.remove_rows(&ids);
+                self.crew.maybe_update(|crew| crew.forget(&ids));
                 // Files are restored before the rows go.
                 self.has_worked();
             }
@@ -322,6 +327,7 @@ impl ThreadState {
                 }
             }
             ThreadChange::Queue { queue } => put(&self.queue, queue),
+            ThreadChange::Crew { crew } => self.crew.update(|known| known.apply(crew)),
             ThreadChange::Unknown => {}
         }
         Applied::Done
@@ -560,6 +566,7 @@ mod tests {
             has_older,
             requests: Vec::new(),
             queue: Vec::new(),
+            crew: Crew::default(),
         }
     }
 

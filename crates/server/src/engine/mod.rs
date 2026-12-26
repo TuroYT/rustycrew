@@ -3,6 +3,7 @@
 mod actor;
 mod alarm;
 mod checkpoint;
+mod crew;
 mod events;
 mod fork;
 mod housekeeping;
@@ -538,6 +539,7 @@ impl Engine {
             has_older,
             requests,
             queue,
+            crew: Crew::default(),
         })
     }
 

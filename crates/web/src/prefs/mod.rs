@@ -70,6 +70,10 @@ choices! {
     DiffLayout, Unified { Unified = "Unified", Split = "Split", }
 }
 choices! {
+    /// How the panel of the crew shows who works.
+    CrewView, Workshop { Workshop = "Workshop", Time = "Time", }
+}
+choices! {
     /// Colours of added and removed lines.
     DiffColors, RedGreen { RedGreen = "Red and green", BlueOrange = "Blue and orange", }
 }
@@ -228,6 +232,8 @@ pub struct PrefsData {
     pub diff_tree_width: f64,
     /// Opens the changes or the pull request after a turn made some.
     pub proactive_panels: bool,
+    /// `None` until the user chooses one.
+    pub crew_view: Option<CrewView>,
 
     // Notifications
     /// Notify when a thread needs the user or ends while the page is hidden.
@@ -304,6 +310,7 @@ impl Default for PrefsData {
             diff_tree_open: false,
             diff_tree_width: 256.0,
             proactive_panels: false,
+            crew_view: None,
             notifications: false,
             notify_only_waiting: false,
             notify_in_app: false,

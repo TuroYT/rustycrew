@@ -438,9 +438,29 @@ impl Demo {
             self.end_tool(id, &item, denied);
         }
         self.edit_thread(id, |thread| thread.status = ThreadStatus::Running)?;
-        if !self.go_on(id, denied) {
-            self.speak(id, asked.turn_id);
+        let went_on = {
+            let views = self.views.borrow();
+            views
+                .get(id)
+                .and_then(|view| super::members::answered(view, request))
+        };
+        match went_on {
+            Some(crew) => self.change(id, ThreadChange::Crew { crew }),
+            None if self.go_on(id, denied) => {}
+            None => self.speak(id, asked.turn_id),
         }
+        ok(())
+    }
+
+    pub(super) fn stop_crew(&self, id: &ThreadId, who: &CrewId) -> Answer {
+        let stopped = {
+            let views = self.views.borrow();
+            views
+                .get(id)
+                .and_then(|view| super::members::stopped(view, who, now()))
+        };
+        let crew = stopped.ok_or_else(|| missing("agent"))?;
+        self.change(id, ThreadChange::Crew { crew });
         ok(())
     }
 
@@ -512,9 +532,13 @@ fn record(view: &mut ThreadView, change: &ThreadChange) {
         }
         ThreadChange::Request { request } => view.requests.push(request.clone()),
         ThreadChange::RequestClosed { id } => view.requests.retain(|known| known.id != *id),
-        ThreadChange::ItemsRemoved { ids } => view.items.retain(|item| !ids.contains(&item.id)),
+        ThreadChange::ItemsRemoved { ids } => {
+            view.items.retain(|item| !ids.contains(&item.id));
+            view.crew.forget(ids);
+        }
         ThreadChange::TurnsRemoved { ids } => view.turns.retain(|turn| !ids.contains(&turn.id)),
         ThreadChange::Queue { queue } => view.queue.clone_from(queue),
+        ThreadChange::Crew { crew } => view.crew.apply(crew.clone()),
         ThreadChange::Unknown => {}
     }
 }

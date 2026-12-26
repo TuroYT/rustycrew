@@ -4,6 +4,7 @@
 mod crew;
 mod data;
 mod import;
+mod members;
 mod repo;
 mod sessions;
 mod story;
@@ -89,7 +90,11 @@ pub fn start(app: App) {
 /// somebody else changes while it is being edited, `&no-t3=1` without T3 Code on the machine
 /// and `&t3-away=1` for a browser on another one.
 fn asks_for(state: &str) -> bool {
-    query(state).as_deref() == Some("1")
+    asks_for_value(state, "1")
+}
+
+fn asks_for_value(state: &str, value: &str) -> bool {
+    query(state).as_deref() == Some(value)
 }
 
 /// A plain value of the address.
@@ -551,6 +556,14 @@ impl Demo {
             Call::DevicesStatus(_) => ok(data::device_status(&data::devices(now))),
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),
             Call::ServerAddresses(_) => ok(["http://127.0.0.1:4577", "http://192.168.1.4:4577"]),
+            Call::CrewWorkGet(call) => {
+                let views = self.views.borrow();
+                let view = views
+                    .get(&call.thread_id)
+                    .ok_or_else(|| missing("thread"))?;
+                ok(members::work(view, &call.id, call.from).ok_or_else(|| missing("agent"))?)
+            }
+            Call::CrewStop(call) => self.stop_crew(&call.thread_id, &call.id),
             Call::DeviceRevoke(_) => Err(conflict("The demo keeps its devices.")),
             Call::ImportFind(_) => ok(import::source()),
             Call::ImportPreview(call) => import::preview(call.folder.as_deref()),
