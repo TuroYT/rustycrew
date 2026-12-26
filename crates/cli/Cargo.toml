@@ -34,7 +34,7 @@ futures-util.workspace = true
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 rusqlite.workspace = true
 tempfile.workspace = true
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 
 [[bin]]
 name = "rustycrew"

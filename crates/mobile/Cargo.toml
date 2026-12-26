@@ -36,7 +36,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 uniffi = "0.33"
 url = "2.5"
 
