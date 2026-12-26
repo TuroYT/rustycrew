@@ -388,17 +388,26 @@ async fn take_time(client: &Client) {
 /// How far the message that has `PART` in it is under the top of the conversation, for each frame
 /// of the next seconds, in which the answer gets a second line:
 /// `[milliseconds, pixels]`.
+///
+/// As drawn: the client puts the message back in place after the layout of a frame, when
+/// `requestAnimationFrame` has run already. An `IntersectionObserver` looks after that.
 const WATCH_SENT: &str = "new Promise((done) => {
   const start = performance.now(), seen = [];
   const look = () => {
     const at = performance.now() - start;
+    const view = document.querySelector('.timeline');
     const said = [...document.querySelectorAll('.timeline-column > [data-part]')]
       .find((row) => row.innerText.includes('PART'));
     if (said) {
-      const top = document.querySelector('.timeline').getBoundingClientRect().top;
-      seen.push([Math.round(at), Math.round(said.getBoundingClientRect().top - top)]);
+      const drawn = new IntersectionObserver((both) => {
+        drawn.disconnect();
+        const top = (element) => both.find((one) => one.target === element).boundingClientRect.top;
+        seen.push([Math.round(at), Math.round(top(said) - top(view))]);
+      });
+      drawn.observe(view);
+      drawn.observe(said);
     }
-    at < 4000 ? requestAnimationFrame(look) : done(seen);
+    at < 4000 ? requestAnimationFrame(look) : setTimeout(done, 200, seen);
   };
   look();
 })";
