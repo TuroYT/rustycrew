@@ -9,6 +9,7 @@ orange for the application, dark and light for pages in these colours.
 
 import math
 import pathlib
+import struct
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -112,12 +113,25 @@ def svg(tile, scale=1.0, full=False):
     )
 
 
+def render(drawing, size):
+    command = ["rsvg-convert", "-w", str(size), "-h", str(size)]
+    return subprocess.run(command, input=drawing.encode(), stdout=subprocess.PIPE, check=True).stdout
+
+
 def png(drawing, size, target):
-    subprocess.run(
-        ["rsvg-convert", "-w", str(size), "-h", str(size), "-o", ROOT / target],
-        input=drawing.encode(),
-        check=True,
-    )
+    (ROOT / target).write_bytes(render(drawing, size))
+
+
+def ico(drawing, target, sizes=(16, 20, 24, 32, 40, 48, 64, 128, 256)):
+    """Every size that Windows shows somewhere, each drawn from the vectors."""
+    pictures = [render(drawing, size) for size in sizes]
+    start = 6 + 16 * len(sizes)
+    head = struct.pack("<HHH", 0, 1, len(sizes))
+    for size, picture in zip(sizes, pictures):
+        # A side of 256 is written 0.
+        head += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(picture), start)
+        start += len(picture)
+    (ROOT / target).write_bytes(head + b"".join(pictures))
 
 
 ANDROID = ROOT / "android/app/src/main/res"
@@ -172,6 +186,7 @@ def main():
     png(svg("icon", scale=0.8, full=True), 512, f"{public}/icon-maskable-512.png")
     png(svg("icon", scale=0.9, full=True), 180, f"{public}/apple-touch-icon.png")
     png(svg("icon"), 256, "crates/desktop/icons/rustycrew.png")
+    ico(svg("icon"), "crates/desktop/windows/rustycrew.ico")
     if ANDROID.is_dir():
         android()
 

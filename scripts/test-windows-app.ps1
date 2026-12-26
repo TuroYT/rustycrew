@@ -42,7 +42,7 @@ function Get-Place($App) {
 }
 
 function Wait-End($App, [string]$What) {
-    if (-not $App.WaitForExit(30000)) { throw "$What does not end the program" }
+    if (-not $App.WaitForExit(30000)) { Save-Picture 'failed'; throw "$What does not end the program" }
     Assert "$What ends the program" $true
     Assert 'its server ended politely' (-not (Test-Path (Join-Path $data 'server.json')))
     Assert 'no process of it is left' (-not (Get-Process rustycrew-desktop -ErrorAction SilentlyContinue))

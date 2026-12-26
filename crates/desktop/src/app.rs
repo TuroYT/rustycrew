@@ -130,7 +130,12 @@ pub fn run(folder: Folder, instance: Instance) -> anyhow::Result<ExitCode> {
             // Also when the session ends, or an installer replaces our files. Then this is
             // the last thing that the program does.
             #[cfg(windows)]
-            Happened::LoopDestroyed => desktop.end_at_once(),
+            Happened::LoopDestroyed => {
+                desktop.end_at_once();
+                tracing::info!("the window is closed");
+                // The event loop would take everything apart first, and wait for the web view.
+                std::process::exit(0);
+            }
             _ => {}
         }
     })
@@ -472,7 +477,9 @@ fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Re
 
 #[cfg(windows)]
 fn prepare_windows() {
-    if let Err(error) = rustycrew_platform::set_app_id(windows::APP_ID) {
+    if windows::is_in_start_menu()
+        && let Err(error) = rustycrew_platform::set_app_id(windows::APP_ID)
+    {
         tracing::warn!("Windows does not know the name of this program: {error}");
     }
     // Before anything is started.
@@ -481,7 +488,7 @@ fn prepare_windows() {
     }
 }
 
-/// The icon of the program, whose small sizes are drawn for themselves.
+/// The icon of the program, which has every size.
 #[cfg(windows)]
 fn icon(size: f64) -> Option<Icon> {
     use tao::{dpi::PhysicalSize, platform::windows::IconExtWindows};
