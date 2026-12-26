@@ -10,7 +10,13 @@ use std::{collections::HashMap, path::Path};
 const SESSION: &str = include_str!("../../tests/fixtures/claude.jsonl");
 
 fn machine() -> Machine {
-    let config = Config::new(None, None, PermissionMode::Supervised, false);
+    let config = Config::new(
+        None,
+        None,
+        Tuning::default(),
+        PermissionMode::Supervised,
+        false,
+    );
     Machine::new(Path::new("/work"), config, false)
 }
 
@@ -93,6 +99,7 @@ fn client(machine: &mut Machine, frame: &Value, recorded: &mut HashMap<String, S
         (_, "set_permission_mode") => machine.command(AgentCommand::Configure {
             model: None,
             effort: None,
+            tuning: Default::default(),
             mode: PermissionMode::Supervised,
             plan: true,
         }),
@@ -984,6 +991,7 @@ fn configure(machine: &mut Machine, effort: Option<&str>, mode: PermissionMode) 
     machine.command(AgentCommand::Configure {
         model: None,
         effort: effort.map(str::to_owned),
+        tuning: Default::default(),
         mode,
         plan: false,
     });
@@ -1109,4 +1117,50 @@ fn todo_write_updates_one_row_per_turn() {
     prompt(&mut machine, "again");
     seen.extend(events(&mut machine, assistant("3", None, write("pending"))));
     assert_eq!(rows(&seen).len(), 2);
+}
+
+#[test]
+fn choices_without_a_flag_go_through_the_settings() {
+    let tuned = |fast, ultracode, thinking| AgentCommand::Configure {
+        model: None,
+        effort: None,
+        tuning: Tuning {
+            fast,
+            ultracode,
+            thinking,
+            ..Tuning::default()
+        },
+        mode: PermissionMode::Supervised,
+        plan: false,
+    };
+    let mut machine = connected();
+    machine.command(tuned(Some(true), Some(true), None));
+    let sent = machine.take().frames;
+    assert_eq!(sent.len(), 1);
+    let settings = &sent[0]["request"]["settings"];
+    assert_eq!(settings["fastMode"], true);
+    assert_eq!(settings["ultracode"], true);
+    assert!(!machine.wants_restart());
+
+    machine.command(tuned(None, None, None));
+    let settings = &machine.take().frames[0]["request"]["settings"];
+    assert_eq!(settings["fastMode"], false, "null would leave it on");
+
+    machine.command(tuned(None, None, Some(false)));
+    assert!(machine.take().frames.is_empty());
+    assert!(
+        machine.wants_restart(),
+        "thinking is read at the start only"
+    );
+
+    machine.ask_settings_at_start();
+    machine.connect();
+    let sent = machine.take().frames;
+    let settings = |frame: &Value| frame["request"]["settings"].clone();
+    assert_eq!(
+        settings(sent.last().unwrap()),
+        json!({ "alwaysThinkingEnabled": false })
+    );
+    let asks = |frame: &Value| frame["request"]["subtype"] == "set_max_thinking_tokens";
+    assert!(!sent.iter().any(asks), "it would turn thinking on again");
 }

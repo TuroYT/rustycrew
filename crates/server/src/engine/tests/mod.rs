@@ -3,6 +3,7 @@
 mod calls;
 mod history;
 mod list;
+mod moving;
 mod queue;
 mod stops;
 mod turns;
@@ -86,6 +87,7 @@ fn config(mode: PermissionMode) -> RunConfig {
         effort: None,
         mode,
         plan: false,
+        options: Default::default(),
     }
 }
 

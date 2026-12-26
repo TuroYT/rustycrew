@@ -10,6 +10,7 @@ use super::{
     usage::{self, Meter, now},
 };
 use crate::{
+    probe::codex_model,
     rpc::{CallError, Incoming, RpcError},
     *,
 };
@@ -32,15 +33,22 @@ const NOTICE_CHARS: usize = 600;
 pub(super) struct Config {
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub service_tier: Option<String>,
     pub mode: PermissionMode,
 }
 
 impl Config {
-    pub fn new(model: Option<String>, effort: Option<String>, mode: PermissionMode) -> Self {
+    pub fn new(
+        model: Option<String>,
+        effort: Option<String>,
+        service_tier: Option<String>,
+        mode: PermissionMode,
+    ) -> Self {
         let chosen = |value: Option<String>| value.filter(|value| !value.is_empty());
         Self {
             model: chosen(model),
             effort: chosen(effort),
+            service_tier: chosen(service_tier),
             mode,
         }
     }
@@ -138,6 +146,7 @@ struct Applied {
     mode: Option<PermissionMode>,
     model: Option<String>,
     effort: Option<String>,
+    service_tier: Option<String>,
 }
 
 /// What the conversation was created with.
@@ -369,9 +378,10 @@ impl Machine {
             AgentCommand::Configure {
                 model,
                 effort,
+                tuning,
                 mode,
                 ..
-            } => self.config = Config::new(model, effort, mode),
+            } => self.config = Config::new(model, effort, tuning.service_tier, mode),
             // Ending the process is the driver's work.
             AgentCommand::Shutdown => {
                 if self.turn.as_ref().is_some_and(|turn| turn.sent) {
@@ -473,6 +483,12 @@ impl Machine {
         {
             over.insert("effort".into(), effort.clone().into());
             self.applied.effort = Some(effort);
+        }
+        if let Some(tier) = &self.config.service_tier
+            && self.applied.service_tier.as_ref() != Some(tier)
+        {
+            over.insert("serviceTier".into(), tier.clone().into());
+            self.applied.service_tier = Some(tier.clone());
         }
         over
     }
@@ -741,6 +757,7 @@ impl Machine {
             mode: Some(self.asked_mode),
             model: self.base.model.clone(),
             effort: self.base.effort.clone(),
+            service_tier: text("serviceTier"),
         };
         self.thread = Some(id.to_owned());
         self.check_policy(&response);
@@ -910,25 +927,12 @@ fn compacted(state: CompactState, before: Option<u64>) -> ItemBody {
 }
 
 fn entry(model: &Value) -> Option<Entry> {
-    if model["hidden"] == true {
-        return None;
-    }
-    let id = model["model"].as_str().or(model["id"].as_str())?;
-    fn text(value: &Value) -> Option<&str> {
-        value.as_str().filter(|text| !text.is_empty())
-    }
+    let effort = model["defaultReasoningEffort"].as_str();
     Some(Entry {
-        info: ModelInfo {
-            id: id.to_owned(),
-            name: text(&model["displayName"]).unwrap_or(id).to_owned(),
-            description: text(&model["description"]).map(str::to_owned),
-            efforts: efforts::read(
-                &model["supportedReasoningEfforts"],
-                &model["defaultReasoningEffort"],
-            ),
-            context_window: None,
-        },
-        default_effort: text(&model["defaultReasoningEffort"]).map(str::to_owned),
+        info: codex_model(model)?,
+        default_effort: effort
+            .filter(|effort| !effort.is_empty())
+            .map(str::to_owned),
     })
 }
 

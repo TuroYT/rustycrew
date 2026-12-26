@@ -114,6 +114,7 @@ async fn opencode_answers_with_a_free_model_and_reopens_its_conversation() {
         cwd: world.project.path().to_owned(),
         model: Some(free.clone()),
         effort: None,
+        tuning: Default::default(),
         mode: PermissionMode::Supervised,
         plan: false,
         resume,

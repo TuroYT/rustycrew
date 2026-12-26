@@ -56,16 +56,17 @@ fn system_tls() -> Result<ClientConfig, rustls::Error> {
         .with_no_client_auth())
 }
 
+fn tls_of_this_machine() -> Result<ClientConfig, DialError> {
+    system_tls().map_err(|error| {
+        DialError::Failed(format!(
+            "The certificates of this machine cannot be read: {error}"
+        ))
+    })
+}
+
 /// Opens `path` at the address `origin`, with messages up to `most` bytes.
 pub async fn open(origin: &str, path: &str, token: &str, most: usize) -> Result<Socket, DialError> {
-    let tls = || {
-        system_tls().map_err(|error| {
-            DialError::Failed(format!(
-                "The certificates of this machine cannot be read: {error}"
-            ))
-        })
-    };
-    let opening = open_with(origin, path, token, most, tls);
+    let opening = open_with(origin, path, token, most, tls_of_this_machine);
     match timeout(PATIENCE, opening).await {
         Ok(opened) => opened,
         Err(_) => Err(DialError::Failed(format!("{origin} does not answer."))),
@@ -81,18 +82,8 @@ async fn open_with(
 ) -> Result<Socket, DialError> {
     let wrong = || DialError::Failed(format!("{origin} is not an address."));
     let url = Url::parse(origin).map_err(|_| wrong())?;
-    let host = url.host().ok_or_else(wrong)?.to_owned();
-    let port = url.port_or_known_default().ok_or_else(wrong)?;
-    let is_tls = url.scheme() == "https";
-    let tcp = connect(&host, port)
-        .await
-        .map_err(|error| unreachable(origin, &error))?;
-    let stream: Box<dyn Bytes> = if is_tls {
-        encrypt(origin, host, tls()?, tcp).await?
-    } else {
-        Box::new(tcp)
-    };
-    let scheme = if is_tls { "wss" } else { "ws" };
+    let stream = reach(origin, &url, tls).await?;
+    let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
     let mut request = format!("{scheme}://{rest}{path}")
         .into_client_request()
@@ -118,6 +109,30 @@ async fn open_with(
         .await
         .map(|(socket, _)| socket)
         .map_err(|error| refused(origin, error))
+}
+
+/// A connection to the server of `url`, encrypted when the address says so. `origin` is how to
+/// call it in an error.
+pub(crate) async fn stream(origin: &str, url: &Url) -> Result<Box<dyn Bytes>, DialError> {
+    reach(origin, url, tls_of_this_machine).await
+}
+
+async fn reach(
+    origin: &str,
+    url: &Url,
+    tls: impl FnOnce() -> Result<ClientConfig, DialError>,
+) -> Result<Box<dyn Bytes>, DialError> {
+    let wrong = || DialError::Failed(format!("{origin} is not an address."));
+    let host = url.host().ok_or_else(wrong)?.to_owned();
+    let port = url.port_or_known_default().ok_or_else(wrong)?;
+    let tcp = connect(&host, port)
+        .await
+        .map_err(|error| unreachable(origin, &error))?;
+    if url.scheme() == "https" {
+        encrypt(origin, host, tls()?, tcp).await
+    } else {
+        Ok(Box::new(tcp))
+    }
 }
 
 async fn connect(host: &Host, port: u16) -> io::Result<TcpStream> {

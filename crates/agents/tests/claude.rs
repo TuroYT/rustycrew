@@ -23,6 +23,7 @@ fn configure(model: Option<&str>, effort: Option<&str>, mode: PermissionMode) ->
     AgentCommand::Configure {
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
+        tuning: Default::default(),
         mode,
         plan: false,
     }
@@ -659,6 +660,7 @@ async fn real_claude_code() {
         .send(AgentCommand::Configure {
             model: Some("haiku".into()),
             effort: Some("low".into()),
+            tuning: Default::default(),
             mode: PermissionMode::Supervised,
             plan: true,
         })

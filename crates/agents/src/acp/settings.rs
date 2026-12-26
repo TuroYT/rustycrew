@@ -220,6 +220,9 @@ impl Settings {
                     (_, false) => self.efforts.clone(),
                 },
                 context_window: None,
+                aliases: Vec::new(),
+                legacy: false,
+                options: Vec::new(),
             })
             .collect();
         Some((models, Some(setting.current.clone())))

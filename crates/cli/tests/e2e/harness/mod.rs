@@ -118,6 +118,7 @@ impl World {
         for folder in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
             command.env(folder, self.path("user"));
         }
+        command.env("RUSTYCREW_OFFLINE", "1");
         command
     }
 
@@ -230,6 +231,7 @@ pub fn run_config(agent: &str, mode: PermissionMode) -> RunConfig {
         effort: None,
         mode,
         plan: false,
+        options: Default::default(),
     }
 }
 
