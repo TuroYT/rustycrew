@@ -519,6 +519,21 @@ async fn messages_are_counted_in_the_background_and_again_when_the_file_grows() 
     counted(2).await;
 }
 
+#[test]
+fn counting_is_free_again_when_its_task_is_dropped() {
+    static FLAG: AtomicBool = AtomicBool::new(false);
+    let only = Only::take(&FLAG).unwrap();
+    assert!(Only::take(&FLAG).is_none());
+    let runtime = tokio::runtime::Builder::new_current_thread().build();
+    let runtime = runtime.unwrap();
+    runtime.spawn(async move {
+        let _only = only;
+        std::future::pending::<()>().await;
+    });
+    drop(runtime);
+    assert!(Only::take(&FLAG).is_some());
+}
+
 #[tokio::test]
 async fn what_this_server_wrote_and_what_is_unknown_is_refused() {
     let sessions = Sessions::new().await;

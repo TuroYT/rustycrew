@@ -16,6 +16,7 @@ use crate::{
 use places::Places;
 use rustycrew_agents::history::{Glance, SessionFile, Source, Tally};
 use rustycrew_git::Repo;
+use rustycrew_platform::path::is_same;
 use rustycrew_proto::{rpc::*, *};
 use rustycrew_store::{Import, KnownFile};
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,21 @@ const NOWHERE: &str = "Folders that no longer exist";
 static IMPORTING: Mutex<()> = Mutex::const_new(());
 static LISTING: Mutex<()> = Mutex::const_new(());
 static COUNTING: AtomicBool = AtomicBool::new(false);
+
+/// Holds a flag that only one can have, until it is dropped: also when its task ends early.
+struct Only(&'static AtomicBool);
+
+impl Only {
+    fn take(flag: &'static AtomicBool) -> Option<Self> {
+        (!flag.swap(true, Ordering::AcqRel)).then_some(Self(flag))
+    }
+}
+
+impl Drop for Only {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 /// What the store keeps of a file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -347,7 +363,7 @@ fn arrange(
             last_active: glance.last_active,
             messages: (known.entry.counted > 0).then_some(known.entry.tally.messages),
             branch: glance.branch.clone(),
-            ran_in: (ran_in != path).then(|| ran_in.to_owned()),
+            ran_in: (!is_same(&glance.folder, &folder)).then(|| ran_in.to_owned()),
             open_in: open[at].get(&id).copied(),
             thread_id: import.map(|import| import.thread_id.clone()),
             behind: import.is_some_and(|import| {
@@ -385,11 +401,15 @@ fn arrange(
 
 /// Counts messages in the background, unless that is being done already.
 fn count(app: &Shared, mut uncounted: Vec<Known>) {
-    if uncounted.is_empty() || COUNTING.swap(true, Ordering::AcqRel) {
+    if uncounted.is_empty() {
         return;
     }
+    let Some(only) = Only::take(&COUNTING) else {
+        return;
+    };
     let store = app.store.clone();
     tokio::spawn(async move {
+        let _only = only;
         while !uncounted.is_empty() {
             let rest = uncounted.split_off(BATCH.min(uncounted.len()));
             let mut batch = std::mem::replace(&mut uncounted, rest);
@@ -403,7 +423,6 @@ fn count(app: &Shared, mut uncounted: Vec<Known>) {
                 break;
             }
         }
-        COUNTING.store(false, Ordering::Release);
     });
 }
 
