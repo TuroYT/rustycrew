@@ -6,6 +6,7 @@
 
 pub mod git;
 pub mod open;
+pub mod pages;
 pub mod review;
 pub mod shell;
 pub mod sidebar;

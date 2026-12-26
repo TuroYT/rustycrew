@@ -4,10 +4,12 @@ use super::controls::{Block, ChoiceRow, Pref, Row, Server, SwitchRow, TextRow, c
 use super::index;
 use crate::app::use_app;
 use crate::notify;
-use crate::prefs::{ProjectOrder, TimeFormat};
+use crate::prefs::{LocalLinks, ProjectOrder, TimeFormat};
 use crate::ui::{Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_proto::rpc::BrowserHostGet;
+use rustycrew_proto::{BrowserHost, BrowserSettings};
 
 /// What the browser lets this page do about notifications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +104,20 @@ pub fn General() -> impl IntoView {
                 options=choices(TimeFormat::ALL, TimeFormat::label)
             />
         </Block>
+        <Block title="Browser">
+            <SwitchRow entry=&index::BROWSER_AGENTS binding=Server::new(|s| s.browser.agents, |s, v| s.browser.agents = v)/>
+            <ChoiceRow
+                entry=&index::BROWSER_LINKS
+                binding=Pref::new(|p| p.local_links, |p, v| p.local_links = v)
+                options=choices(LocalLinks::ALL, LocalLinks::label)
+            />
+            <ChoiceRow
+                entry=&index::BROWSER_SEARCH
+                binding=Server::new(|s| search_of(&s.browser), |s, v| set_search(&mut s.browser, v))
+                options=searches()
+            />
+            <BrowserProgram/>
+        </Block>
         <Block title="Agents and terminals">
             <SwitchRow entry=&index::AGENT_TOOLS binding=Server::new(|s| s.agent_tools, |s, v| s.agent_tools = v)/>
             <TextRow
@@ -110,6 +126,55 @@ pub fn General() -> impl IntoView {
                 mono=true placeholder="/bin/zsh"
             />
         </Block>
+    }
+}
+
+/// Which of the known searches is chosen.
+fn search_of(browser: &BrowserSettings) -> usize {
+    BrowserSettings::SEARCHES
+        .iter()
+        .position(|(_, address)| *address == browser.search)
+        .unwrap_or(0)
+}
+
+fn set_search(browser: &mut BrowserSettings, choice: usize) {
+    if let Some((_, address)) = BrowserSettings::SEARCHES.get(choice) {
+        browser.search = (*address).to_owned();
+    }
+}
+
+fn searches() -> Vec<(usize, &'static str)> {
+    let known = BrowserSettings::SEARCHES.iter().enumerate();
+    known.map(|(at, (name, _))| (at, *name)).collect()
+}
+
+/// The program to show pages with, and which one that is now.
+#[component]
+fn BrowserProgram() -> impl IntoView {
+    let app = use_app();
+    let path = Memo::new(move |_| app.shell.settings.with(|s| s.browser.path.clone()));
+    let host = RwSignal::new(None::<BrowserHost>);
+    Effect::new(move || {
+        path.track();
+        if !app.shell.full_access() {
+            return;
+        }
+        app.net.call_then(BrowserHostGet {}, move |reply| {
+            let _ = host.try_set(reply.ok());
+        });
+    });
+    let state = move || {
+        let host = host.get()?;
+        host.problem
+            .or_else(|| Some(format!("Uses {} at {}", host.name?, host.path?)))
+    };
+    view! {
+        <TextRow
+            words=&index::BROWSER_PATH
+            binding=Server::new(|s| s.browser.path.clone(), |s, v| s.browser.path = v)
+            mono=true placeholder="/usr/bin/chromium"
+        />
+        {move || state().map(|text| view! { <p class="srow-plain" role="status">{text}</p> })}
     }
 }
 
@@ -155,6 +220,18 @@ fn ThreadNotifications() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_is_kept_as_its_address() {
+        let mut browser = BrowserSettings::default();
+        for (at, (_, address)) in BrowserSettings::SEARCHES.iter().enumerate() {
+            set_search(&mut browser, at);
+            assert_eq!(browser.search, *address);
+            assert_eq!(search_of(&browser), at);
+        }
+        set_search(&mut browser, 99);
+        assert_eq!(search_of(&browser), searches().len() - 1);
+    }
 
     #[test]
     fn permission_follows_the_browser() {

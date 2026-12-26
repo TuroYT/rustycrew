@@ -31,6 +31,23 @@ fn workspace_from(value: &str) -> Option<WorkspaceKind> {
     }
 }
 
+/// `"on"`, `"off"`, or empty for "like the general setting".
+fn browser_value(own: Option<bool>) -> &'static str {
+    match own {
+        None => SAME,
+        Some(true) => "on",
+        Some(false) => "off",
+    }
+}
+
+fn browser_from(value: &str) -> Option<bool> {
+    match value {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
 /// Switching own defaults on starts from the general ones, so nothing jumps; switching
 /// them off forgets them.
 fn with_own_config(project: &mut Project, own: bool, general: &RunConfig) {
@@ -180,6 +197,14 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
             });
         }
     };
+    let on_browser = {
+        let id = id.clone();
+        move |value: String| {
+            update(app, &id, status, |project| {
+                project.agent_browser = browser_from(&value)
+            });
+        }
+    };
     let remove = {
         let id = id.clone();
         move |_| {
@@ -296,6 +321,22 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
                 />
             </Row>
         </Block>
+        <Block title="Browser">
+            <Row words=name_words("Agents may use the browser", "Agents of this project can open pages in the panel of their thread and act on them.")>
+                <Select
+                    label="Agents may use the browser" disabled=busy size=Size::Sm
+                    options=vec![
+                        SelectOption::new(SAME, "Like the general setting"),
+                        SelectOption::new("on", "On"),
+                        SelectOption::new("off", "Off"),
+                    ]
+                    value=Signal::derive(move || {
+                        browser_value(project.with(|p| p.as_ref().and_then(|p| p.agent_browser))).to_owned()
+                    })
+                    on_change=on_browser
+                />
+            </Row>
+        </Block>
         <Block title="Actions">
             <Row words=name_words("Project actions", "Commands that run in the project folder, with an icon and a shortcut.")>
                 <Button size=Size::Sm on:click=edit_actions disabled=locked>
@@ -376,6 +417,14 @@ mod tests {
             assert_eq!(workspace_from(workspace_value(kind)), kind);
         }
         assert_eq!(workspace_from("nonsense"), None);
+    }
+
+    #[test]
+    fn browser_choices_round_trip() {
+        for own in [None, Some(true), Some(false)] {
+            assert_eq!(browser_from(browser_value(own)), own);
+        }
+        assert_eq!(browser_from("nonsense"), None);
     }
 
     #[test]

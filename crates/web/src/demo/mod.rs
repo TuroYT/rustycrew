@@ -2,6 +2,7 @@
 //! page with `?demo=1`.
 
 mod data;
+mod pages;
 mod repo;
 mod sessions;
 mod talk;
@@ -44,6 +45,7 @@ pub fn start(app: App) {
         last_id: Cell::new(0),
         connect: RefCell::default(),
         sessions: Default::default(),
+        pages: Default::default(),
     });
     let mut hello = data::hello(now());
     if asks_for("readonly") {
@@ -88,6 +90,7 @@ struct Demo {
     last_id: Cell<u32>,
     connect: RefCell<ConnectStatus>,
     sessions: sessions::Sessions,
+    pages: pages::Pages,
 }
 
 fn ok(value: impl Serialize) -> Answer {
@@ -220,6 +223,10 @@ impl Demo {
                 "This device may only read.",
             ));
         }
+        let call = match self.browse(now, call) {
+            Ok(answer) => return answer,
+            Err(other) => other,
+        };
         match call {
             Call::Ping(_)
             | Call::ThreadUnsubscribe(_)
@@ -459,6 +466,8 @@ impl Demo {
             Call::PairingCreate(call) => ok(data::pairing(now, &call.origin)),
             Call::ServerAddresses(_) => ok(["http://127.0.0.1:4577", "http://192.168.1.4:4577"]),
             Call::DeviceRevoke(_) => Err(conflict("The demo keeps its devices.")),
+            // Those about pages were answered above.
+            _ => ok(()),
         }
     }
 

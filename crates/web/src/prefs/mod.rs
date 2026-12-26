@@ -85,6 +85,10 @@ choices! {
     TimeFormat, System { System = "System default", Twelve = "12-hour", TwentyFour = "24-hour", }
 }
 choices! {
+    /// Where links to servers of the machine open.
+    LocalLinks, Panel { Panel = "The browser panel", Own = "Your own browser", }
+}
+choices! {
     /// Which tool calls the conversation shows.
     ToolCalls, All {
         All = "Show all",
@@ -211,6 +215,7 @@ pub struct PrefsData {
     pub tool_calls: ToolCalls,
     /// Opens a thread at the last message sent instead of its end.
     pub open_at_last_message: bool,
+    pub local_links: LocalLinks,
     /// Id of the editor "Open in" uses.
     pub default_editor: Option<String>,
     /// Blocks of the details card the user showed or hid.
@@ -293,6 +298,7 @@ impl Default for PrefsData {
             composer_context: false,
             tool_calls: ToolCalls::All,
             open_at_last_message: false,
+            local_links: LocalLinks::Panel,
             default_editor: None,
             details_items: BTreeMap::new(),
             details_order: Vec::new(),

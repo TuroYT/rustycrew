@@ -240,7 +240,24 @@ pub fn hello(now: Millis) -> Hello {
             last_status: RunStatus::Succeeded,
         }],
         terminals: vec![terminal(now, "term-1", "ledger", "zsh")],
+        browser_tabs: vec![
+            super::pages::tab(now - MINUTE, "page-a", "review"),
+            BrowserTab {
+                agent_acts: true,
+                ..super::pages::tab(now, "page-b", "review")
+            },
+        ],
     }
+}
+
+pub fn dev_servers() -> Vec<DevServer> {
+    [(5173, "node"), (8000, "python3")]
+        .into_iter()
+        .map(|(port, program)| DevServer {
+            port,
+            program: program.into(),
+        })
+        .collect()
 }
 
 pub fn folders(path: Option<&str>) -> FolderListing {

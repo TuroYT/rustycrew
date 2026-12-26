@@ -12,24 +12,32 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_proto::rpc::TerminalOpen;
-use rustycrew_proto::{PrState, TerminalId, ThreadId};
+use rustycrew_proto::{BrowserTabId, PrState, TerminalId, ThreadId};
 use wasm_bindgen::JsCast;
 
 /// What the `+` menu and the launcher offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Offer {
     Terminal,
+    Browser,
     Files,
     Diff,
     PullRequest,
 }
 
 impl Offer {
-    const ALL: [Self; 4] = [Self::Terminal, Self::Files, Self::Diff, Self::PullRequest];
+    const ALL: [Self; 5] = [
+        Self::Terminal,
+        Self::Browser,
+        Self::Files,
+        Self::Diff,
+        Self::PullRequest,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Self::Terminal => "Terminal",
+            Self::Browser => "Browser",
             Self::Files => "Files",
             Self::Diff => "Diff",
             Self::PullRequest => "Pull request",
@@ -38,6 +46,7 @@ impl Offer {
     fn letter(self) -> char {
         match self {
             Self::Terminal => 'T',
+            Self::Browser => 'B',
             Self::Files => 'F',
             Self::Diff => 'D',
             Self::PullRequest => 'P',
@@ -46,6 +55,7 @@ impl Offer {
     fn icon(self) -> Icon {
         match self {
             Self::Terminal => Icon::SquareTerminal,
+            Self::Browser => Icon::Globe,
             Self::Files => Icon::Files,
             Self::Diff => Icon::FileDiff,
             Self::PullRequest => Icon::GitPullRequestArrow,
@@ -63,7 +73,7 @@ impl Offer {
             .is_some_and(|p| p.is_git);
         match self {
             // They show more of the machine than a read-only device may see.
-            Self::Terminal | Self::Files if !app.shell.full_access() => {
+            Self::Terminal | Self::Browser | Self::Files if !app.shell.full_access() => {
                 Some("This device is read-only.")
             }
             Self::Diff if !is_git => Some("Available for Git repositories."),
@@ -89,6 +99,7 @@ impl Offer {
                     super::open(app, Surface::PullRequest(request.number));
                 }
             }
+            Self::Browser => super::browser::open(app, None),
             Self::Terminal => {
                 let call = TerminalOpen {
                     project_id: thread.project_id,
@@ -107,10 +118,13 @@ impl Offer {
     }
 }
 
-/// The title of a tab. Tracked: that of a terminal follows the program in it.
+/// The title of a tab. Tracked: that of a terminal follows the program in it, and that of a
+/// page where it goes.
 pub fn title(app: App, surface: &Surface) -> String {
-    let Surface::Terminal(id) = surface else {
-        return surface.title();
+    let id = match surface {
+        Surface::Terminal(id) => id,
+        Surface::Browser(id) => return super::browser::title(app, id),
+        _ => return surface.title(),
     };
     let terminals = super::terminal::in_tab(app, id);
     let first = terminals.into_iter().next();
@@ -129,7 +143,7 @@ fn tabs(app: App) -> Vec<Tab> {
     tabs.unwrap_or_default()
 }
 
-/// Closes tabs, and the terminals in them. Asks first when something runs there.
+/// Closes tabs, and the terminals and pages in them. Asks first when something runs there.
 fn close(app: App, ids: Vec<String>) {
     let Some(thread) = app.router.thread_untracked() else {
         return;
@@ -140,7 +154,16 @@ fn close(app: App, ids: Vec<String>) {
             terminals.extend(untrack(|| super::terminal::in_tab(app, id)));
         }
     }
+    let pages: Vec<BrowserTabId> = tabs(app)
+        .into_iter()
+        .filter(|tab| ids.contains(&tab.id()))
+        .filter_map(|tab| match tab.surface {
+            Surface::Browser(id) => Some(id),
+            _ => None,
+        })
+        .collect();
     super::terminal::close(app, terminals, move || {
+        super::browser::close(app, &pages);
         app.panels.update(&thread, |panel| panel.close(&ids));
     });
 }
@@ -169,6 +192,13 @@ fn tab_menu(app: App, tab: &Tab, selected: Vec<String>) -> Vec<MenuEntry> {
     if let Surface::File { path, .. } = &tab.surface {
         let path = path.clone();
         entries.push(MenuEntry::item("Copy path", move || copy(app, path.clone(), "Path")).into());
+    }
+    if let Surface::Browser(id) = &tab.surface
+        && let Some(url) = untrack(|| super::browser::address(app, id))
+    {
+        entries.push(
+            MenuEntry::item("Copy address", move || copy(app, url.clone(), "Address")).into(),
+        );
     }
     if !entries.is_empty() {
         entries.push(MenuEntry::Separator);
@@ -564,6 +594,7 @@ fn TabIcon(surface: Surface) -> impl IntoView {
             })
             .into_any()
         }
+        Surface::Browser(id) => view! { <super::browser::PageIcon id/> }.into_any(),
         other => view! { <Glyph icon=other.icon()/> }.into_any(),
     }
 }
@@ -681,6 +712,7 @@ pub fn PanelBody(thread_id: ThreadId) -> impl IntoView {
                 view! { <super::files::FilesPanel thread_id/> }.into_any()
             }
             Some(Surface::Terminal(id)) => view! { <TerminalSurface id/> }.into_any(),
+            Some(Surface::Browser(id)) => view! { <super::browser::BrowserPanel id/> }.into_any(),
             Some(Surface::PullRequest(number)) => {
                 view! { <super::git::PullRequestPanel thread_id number/> }.into_any()
             }

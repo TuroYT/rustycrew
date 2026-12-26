@@ -59,6 +59,12 @@ impl View {
         true
     }
 
+    /// The web address under the pointer.
+    fn link(self, spot: Spot) -> Option<String> {
+        self.with(|live| live.emulator.link_at(spot.row, spot.col))
+            .flatten()
+    }
+
     pub(super) fn mouse_down(self, event: &MouseEvent) {
         // Keeps the focus in the hidden field.
         event.prevent_default();
@@ -67,6 +73,17 @@ impl View {
             return;
         };
         let button = u8::try_from(event.button()).unwrap_or(0);
+        let opens = if self.app.commands.is_mac() {
+            event.meta_key()
+        } else {
+            event.ctrl_key()
+        };
+        if opens
+            && button == 0
+            && let Some(url) = self.link(spot)
+        {
+            return crate::panel::browser::open_link(self.app, &url);
+        }
         if button <= 2 && self.report(Pointer::Press(button), spot, event) {
             let drag = Drag::Report(button, (spot.col, spot.row));
             self.with(|live| live.drag = Some(drag));
@@ -244,6 +261,20 @@ impl View {
             Some(format!("{prefix}{key}"))
         };
         let mut entries: Vec<MenuEntry> = Vec::new();
+        if let Some(url) = self.locate(event).and_then(|spot| self.link(spot)) {
+            let open = url.clone();
+            entries.extend([
+                MenuEntry::item("Open link", move || {
+                    crate::panel::browser::open_link(self.app, &open);
+                })
+                .into(),
+                MenuEntry::item("Copy link", move || {
+                    crate::ui::copy(self.app, url.clone(), "Link");
+                })
+                .into(),
+                MenuEntry::Separator,
+            ]);
+        }
         if let Some(text) = self.selected() {
             entries.extend([
                 MenuEntry::item("Add to chat", move || self.add_to_chat(&text)).into(),

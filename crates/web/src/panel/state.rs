@@ -4,7 +4,7 @@ use crate::prefs::storage;
 use crate::router::{Route, Router};
 use crate::ui::Icon;
 use leptos::prelude::*;
-use rustycrew_proto::{DiffScope, Millis, ProjectId, TerminalId, ThreadId};
+use rustycrew_proto::{BrowserTabId, DiffScope, Millis, ProjectId, TerminalId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -29,6 +29,8 @@ pub enum Surface {
     },
     Terminal(TerminalId),
     PullRequest(u64),
+    /// A page of the browser.
+    Browser(BrowserTabId),
 }
 
 impl Surface {
@@ -45,10 +47,11 @@ impl Surface {
             Self::File { path, .. } => format!("file:{path}"),
             Self::Terminal(id) => format!("terminal:{id}"),
             Self::PullRequest(number) => format!("pull-request:{number}"),
+            Self::Browser(id) => format!("browser:{id}"),
         }
     }
 
-    /// The title of the tab. That of a terminal is live: see `tabs::title`.
+    /// The title of the tab. Those of terminals and pages are live: see `tabs::title`.
     pub fn title(&self) -> String {
         match self {
             Self::Diff { .. } => "Diff".into(),
@@ -56,6 +59,7 @@ impl Surface {
             Self::File { path, .. } => super::split_path(path).1.to_owned(),
             Self::Terminal(_) => "Terminal".into(),
             Self::PullRequest(number) => format!("#{number}"),
+            Self::Browser(_) => "Browser".into(),
         }
     }
 
@@ -66,6 +70,7 @@ impl Surface {
             Self::File { .. } => Icon::File,
             Self::Terminal(_) => Icon::SquareTerminal,
             Self::PullRequest(_) => Icon::GitPullRequestArrow,
+            Self::Browser(_) => Icon::Globe,
         }
     }
 }
@@ -137,9 +142,41 @@ impl ThreadPanel {
         self.open = true;
     }
 
+    /// Adds a tab at the end without showing it.
+    pub fn add(&mut self, surface: Surface) {
+        if self.position(&surface.id()).is_none() {
+            self.tabs.push(Tab {
+                surface,
+                preview: false,
+            });
+        }
+    }
+
     pub fn activate(&mut self, id: &str) {
         if self.position(id).is_some() {
             self.active = Some(id.to_owned());
+        }
+    }
+
+    /// Has a tab for each of these pages and for no other. The one that just arrived shows,
+    /// unless something else than a page is being looked at.
+    pub fn match_pages(&mut self, pages: &[BrowserTabId], arrived: Option<&BrowserTabId>) {
+        let gone: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| matches!(&tab.surface, Surface::Browser(id) if !pages.contains(id)))
+            .map(Tab::id)
+            .collect();
+        if !gone.is_empty() {
+            self.close(&gone);
+        }
+        for id in pages {
+            self.add(Surface::Browser(id.clone()));
+        }
+        let is_free = |tab: &Tab| matches!(tab.surface, Surface::Browser(_));
+        let is_free = !self.open || self.active().is_none_or(is_free);
+        if let Some(id) = arrived.filter(|_| is_free) {
+            self.show(Surface::Browser(id.clone()), false);
         }
     }
 
@@ -162,10 +199,11 @@ impl ThreadPanel {
             .into_iter()
             .partition(|tab| ids.contains(&tab.id()));
         self.tabs = kept;
-        // A closed terminal is gone.
+        // A closed terminal or page is gone.
         let gone = gone.into_iter().map(|tab| tab.surface);
-        self.closed
-            .extend(gone.filter(|surface| !matches!(surface, Surface::Terminal(_))));
+        self.closed.extend(
+            gone.filter(|surface| !matches!(surface, Surface::Terminal(_) | Surface::Browser(_))),
+        );
         let excess = self.closed.len().saturating_sub(REMEMBERED);
         self.closed.drain(..excess);
         if self.active().is_none() {
@@ -282,6 +320,24 @@ impl Panels {
             change(panel);
             panel.used_at = crate::clock::now();
         });
+    }
+
+    /// See [`ThreadPanel::match_pages`].
+    pub fn match_pages(
+        &self,
+        thread: &ThreadId,
+        pages: &[BrowserTabId],
+        arrived: Option<&BrowserTabId>,
+    ) {
+        let before = self
+            .all
+            .with_untracked(|all| all.get(thread).cloned())
+            .unwrap_or_default();
+        let mut after = before.clone();
+        after.match_pages(pages, arrived);
+        if after != before {
+            self.update(thread, |panel| *panel = after);
+        }
     }
 
     /// Changes the panel of the thread on screen. Nothing happens without one.
@@ -432,6 +488,35 @@ mod tests {
         panel.close(&[id("a")]);
         assert_eq!(look(&panel), ":");
         assert!(!panel.open && !panel.maximized);
+    }
+
+    #[test]
+    fn pages_opened_and_closed_elsewhere_are_followed() {
+        let page = |id: &str| Surface::Browser(id.into());
+        let mut panel = ThreadPanel::default();
+        // Those found when the thread is opened do not open the panel.
+        panel.match_pages(&["a".into()], None);
+        assert!(!panel.open && panel.tabs.len() == 1);
+        // The agent opens one.
+        panel.match_pages(&["a".into(), "b".into()], Some(&"b".into()));
+        assert!(panel.open);
+        assert_eq!(panel.active, Some(page("b").id()));
+        // Not over a file that is being read.
+        panel.show(Surface::Files, false);
+        panel.match_pages(&["a".into(), "b".into(), "c".into()], Some(&"c".into()));
+        assert_eq!(panel.active, Some(Surface::Files.id()));
+        assert_eq!(panel.tabs.len(), 4);
+        // Nothing of it can be reopened, and what else is there stays.
+        panel.match_pages(&[], None);
+        assert_eq!(panel.tabs.len(), 1);
+        assert!(panel.open && !panel.reopen());
+        // Without a page there is nothing to close.
+        let mut empty = ThreadPanel {
+            open: true,
+            ..ThreadPanel::default()
+        };
+        empty.match_pages(&[], None);
+        assert!(empty.open);
     }
 
     #[test]

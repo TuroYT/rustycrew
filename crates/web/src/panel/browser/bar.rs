@@ -1,0 +1,246 @@
+//! The bar over a page: where it is, where it goes, and how it is shown.
+
+use super::{Page, attach};
+use crate::ui::{Icon, IconButton, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
+use leptos::html;
+use leptos::prelude::*;
+use rustycrew_proto::rpc::{BrowserHold, BrowserLookSet};
+use rustycrew_proto::{BrowserLook, BrowserMove, BrowserState, Viewport};
+use web_sys::KeyboardEvent;
+
+const ZOOMS: [u16; 9] = [50, 67, 80, 90, 100, 110, 125, 150, 200];
+
+const VIEWPORTS: [(Viewport, &str, Icon); 3] = [
+    (Viewport::Fill, "Fill the panel", Icon::Monitor),
+    (Viewport::Phone, "Phone", Icon::Smartphone),
+    (Viewport::Tablet, "Tablet", Icon::Laptop),
+];
+
+#[component]
+pub fn Bar(page: Page) -> impl IntoView {
+    let back = page.read(|tab| tab.can_go_back);
+    let forward = page.read(|tab| tab.can_go_forward);
+    let loading = page.read(|tab| tab.state == BrowserState::Loading);
+    let blank = page.read(|tab| tab.is_blank());
+    let reload = move |_| {
+        page.go(if loading.get_untracked() {
+            BrowserMove::Stop
+        } else {
+            BrowserMove::Reload
+        });
+    };
+    view! {
+        <div class="browser-bar" role="toolbar" aria-label="Page">
+            <IconButton
+                icon=Icon::ArrowLeft label="Back" size=Size::SmTouch
+                disabled=Signal::derive(move || !back.get())
+                on:click=move |_| page.go(BrowserMove::Back)
+            />
+            <span class="browser-forward">
+                <IconButton
+                    icon=Icon::ArrowRight label="Forward" size=Size::SmTouch
+                    disabled=Signal::derive(move || !forward.get())
+                    on:click=move |_| page.go(BrowserMove::Forward)
+                />
+            </span>
+            <IconButton
+                icon=Signal::derive(move || if loading.get() { Icon::X } else { Icon::RotateCw })
+                label=Signal::derive(move || if loading.get() { "Stop" } else { "Reload" }.to_owned())
+                size=Size::SmTouch disabled=blank
+                on:click=reload
+            />
+            <Address page/>
+            <span class="browser-keys">
+                <IconButton
+                    icon=Icon::Keyboard label="Keyboard" size=Size::SmTouch disabled=blank
+                    on:click=move |_| page.focus()
+                />
+            </span>
+            <MenuButton
+                label="Page options"
+                class=format!("{} button-icon", button_classes(Kind::Ghost, Size::SmTouch))
+                entries=move || entries(page)
+            >
+                <crate::ui::Glyph icon=Icon::Ellipsis/>
+            </MenuButton>
+        </div>
+    }
+}
+
+fn set_look(page: Page, look: BrowserLook) {
+    page.app.run(BrowserLookSet {
+        id: page.id(),
+        look,
+    });
+}
+
+fn entries(page: Page) -> Vec<MenuEntry> {
+    let (blank, held, dark, zoom, shown) = page.now(|tab| {
+        (
+            tab.is_blank(),
+            tab.held,
+            tab.dark,
+            tab.zoom,
+            Some(tab.viewport),
+        )
+    });
+    let app = page.app;
+    let viewports = move || {
+        let entry = |(viewport, label, icon): (Viewport, &str, Icon)| {
+            let look = BrowserLook {
+                viewport: Some(viewport),
+                ..BrowserLook::default()
+            };
+            MenuEntry::item(label, move || set_look(page, look))
+                .icon(icon)
+                .chosen(shown == Some(viewport))
+                .into()
+        };
+        VIEWPORTS.into_iter().map(entry).collect()
+    };
+    let zooms = move || {
+        let entry = |percent: u16| {
+            let look = BrowserLook {
+                zoom: Some(percent),
+                ..BrowserLook::default()
+            };
+            MenuEntry::item(format!("{percent}%"), move || set_look(page, look))
+                .chosen(zoom == percent)
+                .into()
+        };
+        ZOOMS.into_iter().map(entry).collect()
+    };
+    let look = BrowserLook {
+        dark: Some(!dark),
+        ..BrowserLook::default()
+    };
+    let size = VIEWPORTS
+        .iter()
+        .find(|(viewport, ..)| shown == Some(*viewport));
+    vec![
+        MenuEntry::item("Add a screenshot to the message", move || {
+            attach::screenshot(page);
+        })
+        .icon(Icon::Image)
+        .disabled(blank)
+        .into(),
+        MenuEntry::item("Pick an element for the message", move || {
+            page.picking.set(true)
+        })
+        .icon(Icon::Target)
+        .disabled(blank)
+        .into(),
+        MenuEntry::Separator,
+        MenuEntry::submenu("Page size", viewports)
+            .icon(Icon::Smartphone)
+            .detail(size.map_or("Custom", |(_, label, _)| *label))
+            .into(),
+        MenuEntry::submenu("Zoom", zooms)
+            .icon(Icon::Search)
+            .detail(format!("{zoom}%"))
+            .into(),
+        MenuEntry::item("Dark appearance", move || set_look(page, look))
+            .icon(Icon::Moon)
+            .checked(dark)
+            .into(),
+        MenuEntry::Separator,
+        MenuEntry::item(
+            if held {
+                "Give control back"
+            } else {
+                "Keep the agent from acting"
+            },
+            move || {
+                app.run(BrowserHold {
+                    id: page.id(),
+                    held: !held,
+                });
+            },
+        )
+        .icon(Icon::UserCheck)
+        .into(),
+        MenuEntry::item("Copy address", move || {
+            copy(app, page.now(|tab| tab.url.clone()), "Address");
+        })
+        .icon(Icon::Copy)
+        .disabled(blank)
+        .into(),
+        MenuEntry::item("Open in your own browser", move || page.open_outside())
+            .icon(Icon::ExternalLink)
+            .disabled(blank)
+            .into(),
+    ]
+}
+
+/// The address, which also takes words to search for.
+#[component]
+fn Address(page: Page) -> impl IntoView {
+    let field = NodeRef::<html::Input>::new();
+    let url = page.read(|tab| {
+        if tab.is_blank() {
+            String::new()
+        } else {
+            tab.url.clone()
+        }
+    });
+    let text = RwSignal::new(url.get_untracked());
+    let editing = RwSignal::new(false);
+    Effect::new(move || {
+        let url = url.get();
+        if !editing.get() {
+            text.set(url);
+        }
+    });
+    Effect::new(move || {
+        let shown = field.get();
+        if let Some(field) = shown.filter(|_| page.app.pages.takes_focus(&page.id())) {
+            let _ = field.focus();
+        }
+    });
+    let leave = move || {
+        if let Some(field) = field.get_untracked() {
+            let _ = field.blur();
+        }
+        page.focus();
+    };
+    let on_key = move |event: KeyboardEvent| {
+        if event.is_composing() {
+            return;
+        }
+        match event.key().as_str() {
+            "Enter" => {
+                let to = text.get_untracked().trim().to_owned();
+                if !to.is_empty() {
+                    page.go(BrowserMove::To { text: to });
+                    leave();
+                }
+            }
+            "Escape" => {
+                text.set(url.get_untracked());
+                leave();
+            }
+            _ => return,
+        }
+        event.prevent_default();
+        event.stop_propagation();
+    };
+    view! {
+        <input
+            node_ref=field type="text" inputmode="url" enterkeyhint="go"
+            class="input input-sm browser-address" aria-label="Address"
+            placeholder="Address or search" maxlength="8192"
+            autocomplete="off" autocapitalize="none" spellcheck="false"
+            bind:value=text
+            on:keydown=on_key
+            on:focus=move |_| {
+                editing.set(true);
+                if let Some(field) = field.get_untracked() {
+                    field.select();
+                }
+            }
+            on:blur=move |_| {
+                editing.try_set(false);
+            }
+        />
+    }
+}

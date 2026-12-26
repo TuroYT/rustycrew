@@ -9,6 +9,7 @@ use crate::router::{Route, Router, Section};
 use crate::sidebar::SidebarState;
 use crate::state::git::GitWork;
 use crate::state::open::OpenThreads;
+use crate::state::pages::Pages;
 use crate::state::review::Review;
 use crate::state::shell::Shell;
 use crate::state::sidebar::page_title;
@@ -31,6 +32,8 @@ pub struct App {
     pub open: OpenThreads,
     /// Terminal output.
     pub terminals: Terminals,
+    /// Pictures of the pages of the browser.
+    pub pages: Pages,
     /// Pushes, pulls and clones under way.
     pub git: GitWork,
     /// Comments waiting to be sent, and what the panel should show.
@@ -171,6 +174,7 @@ fn assemble(net: Net) -> App {
         shell,
         open: OpenThreads::new(net, shell),
         terminals: Terminals::new(net),
+        pages: Pages::new(net),
         git: GitWork::new(),
         review: Review::new(),
         prefs,
@@ -202,6 +206,7 @@ fn boot() -> App {
     let (net, woken) = way();
     let app = assemble(net);
     app.router.intercept_links();
+    crate::panel::browser::follow_links(app);
     app.commands.listen(move || app.key_context());
     #[cfg(debug_assertions)]
     if app.router.is_demo() && crate::remote::get().is_none() {
@@ -284,6 +289,7 @@ fn Main() -> impl IntoView {
         crate::sessions::follow(app);
     }
     crate::thread_actions::commands(app);
+    crate::panel::browser::follow(app);
     follow_title(app);
     mark_read(app);
     crate::notify::follow(app);

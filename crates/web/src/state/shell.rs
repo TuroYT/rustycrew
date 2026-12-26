@@ -33,6 +33,8 @@ pub struct Shell {
     pub schedules: RwSignal<Vec<Schedule>>,
     /// Oldest first.
     pub terminals: RwSignal<Vec<TerminalInfo>>,
+    /// Pages of the browser, oldest first.
+    pub browser_tabs: RwSignal<Vec<BrowserTab>>,
 }
 
 impl Default for Shell {
@@ -46,6 +48,7 @@ impl Default for Shell {
             settings: RwSignal::new(Settings::default()),
             schedules: RwSignal::new(Vec::new()),
             terminals: RwSignal::new(Vec::new()),
+            browser_tabs: RwSignal::new(Vec::new()),
         }
     }
 }
@@ -72,6 +75,10 @@ fn by_position(project: &Project) -> (i64, Millis) {
 
 fn by_age(terminal: &TerminalInfo) -> (Millis, String) {
     (terminal.created_at, terminal.id.to_string())
+}
+
+fn by_opening(tab: &BrowserTab) -> (Millis, String) {
+    (tab.created_at, tab.id.to_string())
 }
 
 impl Shell {
@@ -109,6 +116,9 @@ impl Shell {
         let mut terminals = hello.terminals;
         terminals.sort_by_key(by_age);
         put(&self.terminals, terminals);
+        let mut pages = hello.browser_tabs;
+        pages.sort_by_key(by_opening);
+        put(&self.browser_tabs, pages);
         let server = ServerInfo {
             name: hello.server_name,
             version: hello.server_version,
@@ -159,7 +169,33 @@ impl Shell {
             ShellChange::TerminalRemoved { id } => {
                 self.terminals.update(|list| list.retain(|t| t.id != id));
             }
+            ShellChange::BrowserTab { tab } => {
+                let id = tab.id.clone();
+                upsert(self.browser_tabs, tab, |t| t.id == id, by_opening);
+            }
+            ShellChange::BrowserTabRemoved { id } => self.forget_page(&id),
             ShellChange::Unknown => {}
+        }
+    }
+
+    /// A page that was just opened, unless its news came first.
+    pub fn know_page(&self, tab: BrowserTab) {
+        let known = self
+            .browser_tabs
+            .with_untracked(|list| list.iter().any(|known| known.id == tab.id));
+        if !known {
+            self.apply(ShellChange::BrowserTab { tab });
+        }
+    }
+
+    /// A page that is closed, or is about to be.
+    pub fn forget_page(&self, id: &BrowserTabId) {
+        let known = self
+            .browser_tabs
+            .with_untracked(|list| list.iter().any(|tab| tab.id == *id));
+        if known {
+            self.browser_tabs
+                .update(|list| list.retain(|tab| tab.id != *id));
         }
     }
 
@@ -239,6 +275,7 @@ mod tests {
             agents: Vec::new(),
             settings: Settings::default(),
             schedules: Vec::new(),
+            browser_tabs: Vec::new(),
             terminals: Vec::new(),
         }
     }
