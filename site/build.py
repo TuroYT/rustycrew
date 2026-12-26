@@ -219,11 +219,12 @@ def weights():
         inside, high = cogs(parts, unit, high)
         return f'<div class="stack" style="--n:{high:.3f}">{below}{inside}{more}</div>'
 
-    pairs = []
+    pairs, tall = [], 0.0  # of the highest stack, in gears
     for key, title in (("disk", "On disk"), ("memory", "In memory, idle"), ("download", "To download")):
         if not (ours[key] and theirs[key]):
             continue
         steel, borrowed, names = [("steel", theirs[key])], "", ""
+        tall = max(tall, theirs[key] / unit, ours[key] / unit)
         if key == "disk":
             app = theirs["disk"] - theirs["electron"]
             steel = [("iron", app), ("steel", theirs["electron"])]
@@ -235,7 +236,7 @@ def weights():
 <h3>{title}</h3>
 <p>T3 Code<b>{mb(theirs[key])}</b></p><p>RustyCrew<b>{mb(ours[key])}</b>{borrowed}</p>
 </div>""")
-    return {"stacks": f'<div class="stacks" data-n="{len(pairs)}">' + "\n".join(pairs) + "</div>", "ours": mb(unit), "total": f'{theirs["disk"] / 1e6:.0f}', "webview": mb(w["webview"]), "version": theirs["version"], "day": w["day"]}
+    return {"stacks": f'<div class="stacks" data-n="{len(pairs)}" style="--tall:{tall * STEP / WIDE + 0.52:.3f}">' + "\n".join(pairs) + "</div>", "ours": mb(unit), "total": f'{theirs["disk"] / 1e6:.0f}', "webview": mb(w["webview"]), "version": theirs["version"], "day": w["day"]}
 
 
 # ---- The client -------------------------------------------------------------------------------

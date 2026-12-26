@@ -129,9 +129,9 @@ h1 .line{display:block}
 .weight h3{margin-top:1.4rem}.more h3+p{margin-top:.35rem}
 .how{margin-top:.9rem;font-size:15px;color:var(--soft)}
 .stacks{grid-area:1/2/3/3;align-self:start;position:sticky;top:12svh;container-type:inline-size;display:flex;justify-content:space-between;align-items:end}
-.pair{--g:min(15.4cqw,(100svh - 330px)/2.5);--step:calc(var(--g)*.08654);display:grid;grid-template-columns:repeat(2,calc(var(--g)*1.02));align-items:end}
-[data-n="2"] .pair{--g:min(23cqw,(100svh - 330px)/2.5)}
-[data-n="1"]{justify-content:center}[data-n="1"] .pair{--g:min(36cqw,(100svh - 330px)/2.5)}
+.pair{--g:min(15.4cqw,(100svh - 400px)/var(--tall));--step:calc(var(--g)*.08654);display:grid;grid-template-columns:repeat(2,calc(var(--g)*1.02));align-items:end}
+[data-n="2"] .pair{--g:min(23cqw,(100svh - 400px)/var(--tall))}[data-n="3"] .part{width:calc(var(--g)*1.05)}
+[data-n="1"]{justify-content:center}[data-n="1"] .pair{--g:min(36cqw,(100svh - 330px)/var(--tall))}
 .stack{position:relative;height:calc(var(--n)*var(--step) + var(--g)*.52)}
 .stack img{position:absolute;left:1%;bottom:calc(var(--k)*var(--step) - var(--g)*.045);width:var(--g);max-width:none;height:auto}
 .waits .stack img,.waits .part{opacity:0}
@@ -143,11 +143,25 @@ h1 .line{display:block}
 .ghosts .in{stroke:none}
 .pair h3{grid-column:1/-1;border-top:2px solid var(--ink);padding-top:12px;margin:6px 0 8px}
 .pair>p{align-self:start;padding-right:10px;line-height:1.3}
-.pair>p b{display:block;font:400 clamp(24px,2.3vw,40px)/1.15 var(--cut)}
+.pair>p b{display:block;font:400 clamp(23px,calc(var(--g)*.2),40px)/1.15 var(--cut);white-space:nowrap}
 .pair>p span{display:block;font-size:14.5px;color:var(--soft);margin-top:2px}
 .part{position:absolute;left:5%;width:calc(var(--g)*1.5);bottom:calc(var(--at)*var(--step) + var(--g)*.06);translate:0 50%;padding-left:18px;font-size:15px;line-height:1.3}
 .part::before{content:"";position:absolute;left:-6px;top:.65em;width:18px;border-top:1.5px solid var(--soft)}
 .part b{display:block}
+
+/* With more than one pair the stacks take the whole width, and the words stand above and below. */
+@media (min-width:901px){
+  .weight:has([data-n="2"],[data-n="3"]){grid-template-rows:none;padding-top:9vh}
+  .weight:has([data-n="2"],[data-n="3"]) :is(.tell,.stacks,.more){grid-area:auto;grid-column:1/-1}
+  .weight:has([data-n="2"],[data-n="3"]) .stacks{position:static;padding-bottom:26px}
+  /* Out of the way, so that every pair stands on the same floor. */
+  .weight:has([data-n="2"],[data-n="3"]) .pair>p{position:relative}
+  .weight:has([data-n="2"],[data-n="3"]) .pair>p span{position:absolute;top:100%}
+  .weight:has([data-n="2"],[data-n="3"]) :is(.tell,.more){display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);column-gap:clamp(40px,5vw,90px);align-items:end}
+  .weight:has([data-n="2"],[data-n="3"]) .more{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .weight:has([data-n="2"],[data-n="3"]) .more>p:first-child{grid-row:1/4}
+  .weight:has([data-n="2"],[data-n="3"]) :is(.tell p,h3){margin-top:0}
+}
 
 /* 4. The parts */
 .parts{position:relative;height:250svh;background:var(--deep);color:#eef1f3}
@@ -255,8 +269,7 @@ h1 .line{display:block}
   .list,.list li{position:static;translate:none}.list{display:grid;gap:22px}
   .weight{grid-template-columns:minmax(0,1fr);grid-template-rows:none;padding-block:84px 76px;gap:40px}
   .stacks{grid-area:auto;position:static;flex-wrap:wrap;gap:36px 0}
-  .stacks .pair,[data-n] .pair{--g:min(26cqw,190px)}
-  .stacks .disk{--g:min(38cqw,230px);width:100%}
+  .stacks .pair,[data-n] .pair{--g:min(38cqw,230px);width:100%}
   .plain{padding-block:80px;gap:76px}
   .block{grid-template-columns:minmax(0,1fr)}.block>h2{position:static}
   .block dl>div{grid-template-columns:1fr}
