@@ -22,8 +22,11 @@ class Watching(private val context: Context) {
     val machines = MutableStateFlow(emptyList<Watched>())
 
     /** The service, while it runs. */
-    @Volatile
     var service: WatchService? = null
+        private set
+
+    /** Android was asked for a service that is not there yet. */
+    private var isStarting = false
 
     val isOn: Boolean get() = preferences.getBoolean(ON, false)
 
@@ -48,19 +51,34 @@ class Watching(private val context: Context) {
 
     fun turnOff() {
         preferences.edit { putBoolean(ON, false) }
-        context.stopService(Intent(context, WatchService::class.java))
+        // One that has yet to start ends itself: Android stops an app that calls it off.
+        service?.stopSelf()
+        // It ends a moment later. Turned on again before that, another one has to start.
+        service = null
         Notices(context).removeAll()
     }
 
     /** Starts the service if it is wanted: on opening the app, after a reboot or an update. */
     fun start() {
-        if (!isOn || service != null) return
+        if (!isOn || isStarting || service != null) return
+        isStarting = true
         try {
             context.startForegroundService(Intent(context, WatchService::class.java))
         } catch (_: IllegalStateException) {
             // Android refuses this from the background, apart from a few moments. The next opening
             // of the app or the next alarm that may do it starts the service.
+            isStarting = false
         }
+    }
+
+    fun started(service: WatchService) {
+        this.service = service
+        isStarting = false
+    }
+
+    fun ended(service: WatchService) {
+        if (this.service === service) this.service = null
+        machines.value = emptyList()
     }
 }
 

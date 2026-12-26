@@ -219,7 +219,8 @@ class MachineActivity : Screen(), PageHost {
                 scope.launch { tellMachines() }
                 tellApp()
                 tellShare()
-                connect()
+                // A hidden page asks again too, after the farewell. It is connected in onStart.
+                if (session != null || app.machineInFront != null) connect()
             }
             "back" -> back.isEnabled = message.getBoolean("closes")
             "look" -> look(message.getBoolean("dark"))

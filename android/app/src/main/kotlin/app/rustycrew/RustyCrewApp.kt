@@ -39,8 +39,7 @@ class RustyCrewApp : Application() {
     /** The machine that has a page now, on the screen or behind another app. */
     var openMachine: MachineActivity? = null
 
-    /** The machine on the screen now, for the thread that shows notifications. */
-    @Volatile
+    /** The machine on the screen now. */
     var machineInFront: String? = null
 
     /** How many screens of the app are shown. */
