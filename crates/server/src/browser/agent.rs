@@ -138,9 +138,9 @@ impl Browser {
             .filter(|tab| tab.info.thread_id == me.id);
         own.map(|tab| {
             let mut told = told(&tab.info);
-            told["tab_id"] = tab.info.id.as_str().into();
-            told["seen_by_the_user"] = tab.is_watched().into();
-            told["controlled_by_the_user"] = tab.info.held.into();
+            told["tabId"] = tab.info.id.as_str().into();
+            told["seenByUser"] = tab.is_watched().into();
+            told["controlledByUser"] = tab.info.held.into();
             told
         })
         .collect()
@@ -311,7 +311,7 @@ impl Browser {
                 self.settle(app, &id).await?
             }
         };
-        told["tab_id"] = id.as_str().into();
+        told["tabId"] = id.as_str().into();
         Ok(told)
     }
 
@@ -729,7 +729,7 @@ fn told(info: &BrowserTab) -> Value {
         told["dialog"] = json!({
             "kind": dialog.kind,
             "message": dialog.message,
-            "answer_with": "preview_dialog",
+            "answerWith": "preview_dialog",
         });
     }
     told

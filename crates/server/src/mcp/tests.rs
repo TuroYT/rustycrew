@@ -124,7 +124,7 @@ async fn a_request_without_a_handshake_is_served_in_the_newest_revision() {
         reply["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         "rustycrew"
     );
-    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 24);
     // Without the version the result stays plain.
     let plain = rpc(&world, &me, request(2, "tools/list", json!({}))).await;
     assert!(plain["result"].get("resultType").is_none());

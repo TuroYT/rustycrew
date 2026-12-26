@@ -17,7 +17,7 @@ mod tab;
 #[cfg(test)]
 mod tests;
 
-pub use agent::{Refusal, Use};
+pub use agent::{Place, Refusal, Use, Wanted};
 
 use crate::{
     Shared,
@@ -96,12 +96,6 @@ impl Browser {
             .values()
             .map(|tab| tab.info.clone())
             .collect()
-    }
-
-    fn of_thread(&self, thread: &ThreadId) -> Vec<BrowserTab> {
-        let mut tabs = self.list();
-        tabs.retain(|tab| tab.thread_id == *thread);
-        tabs
     }
 
     /// Changes a tab and tells the clients. `None` when it is closed.
