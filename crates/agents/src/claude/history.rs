@@ -572,18 +572,24 @@ mod tests {
     use std::fs;
 
     const ID: &str = "11111111-2222-4333-8444-555555555555";
+    /// A folder that is absolute on this system.
+    const WORK: &str = if cfg!(windows) {
+        r"C:\work\app"
+    } else {
+        "/work/app"
+    };
 
     fn stamp(second: u32) -> String {
         format!("2026-12-01T10:00:{second:02}.000Z")
     }
 
     fn user(second: u32, content: impl Into<Value>) -> Value {
-        json!({"type": "user", "cwd": "/work/app", "gitBranch": "main", "timestamp": stamp(second),
+        json!({"type": "user", "cwd": WORK, "gitBranch": "main", "timestamp": stamp(second),
             "message": {"role": "user", "content": content.into()}})
     }
 
     fn assistant(second: u32, blocks: Value) -> Value {
-        json!({"type": "assistant", "cwd": "/work/app", "gitBranch": "main",
+        json!({"type": "assistant", "cwd": WORK, "gitBranch": "main",
             "timestamp": stamp(second),
             "message": {"id": "m", "model": "claude-test-1", "content": blocks}})
     }
@@ -647,7 +653,7 @@ mod tests {
 
         fn turns(&self) -> Vec<PastTurn> {
             let story = Story::new(&|_| {});
-            let read = read(&self.file.path, Path::new("/work/app"), story);
+            let read = read(&self.file.path, Path::new(WORK), story);
             read.unwrap().turns
         }
 
@@ -706,7 +712,7 @@ mod tests {
         .glance()
         .unwrap();
         assert_eq!(found.title, "Fix the é");
-        assert_eq!(found.folder, Path::new("/work/app"));
+        assert_eq!(found.folder, Path::new(WORK));
         assert_eq!(found.branch.as_deref(), Some("main"));
         assert_eq!(found.model.as_deref(), Some("claude-test-1"));
         assert_eq!(found.last_active - found.started_at, 4_000);
@@ -826,7 +832,7 @@ mod tests {
                 "b",
                 "ok",
                 false,
-                json!({"filePath": "/work/app/a.rs", "structuredPatch": [{"oldStart": 7,
+                json!({"filePath": Path::new(WORK).join("a.rs"), "structuredPatch": [{"oldStart": 7,
                     "oldLines": 1, "newStart": 7, "newLines": 1, "lines": ["-x", "+y"]}]}),
             ),
             call(7, "c", "Read", json!({"file_path": "/work/app/b.rs"})),

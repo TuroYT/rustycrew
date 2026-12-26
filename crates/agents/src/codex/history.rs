@@ -542,6 +542,12 @@ mod tests {
     use std::fs;
 
     const ID: &str = "11111111-2222-4333-8444-555555555555";
+    /// A folder that is absolute on this system.
+    const WORK: &str = if cfg!(windows) {
+        r"C:\work\app"
+    } else {
+        "/work/app"
+    };
 
     fn line(second: u32, kind: &str, payload: Value) -> String {
         let stamp = format!("2026-12-01T10:00:{second:02}Z");
@@ -589,7 +595,7 @@ mod tests {
         line(
             0,
             "session_meta",
-            json!({"id": ID, "cwd": "/work/app", "source": source, "git": {"branch": "dev"},
+            json!({"id": ID, "cwd": WORK, "source": source, "git": {"branch": "dev"},
                 "instructions": "é".repeat(50_000)}),
         )
     }
@@ -652,7 +658,7 @@ mod tests {
         assert_eq!(found.last_active - found.started_at, 6_000);
         let tally = count(&file.path, Tally::default()).unwrap();
         assert_eq!((tally.messages, tally.bytes), (3, file.size));
-        let told = read(&file.path, Path::new("/work/app"), Story::new(&|_| {})).unwrap();
+        let told = read(&file.path, Path::new(WORK), Story::new(&|_| {})).unwrap();
         assert_eq!(told.model.as_deref(), Some("gpt-test"));
         assert_eq!(told.turns.len(), 2);
         assert!(!told.turns[0].interrupted && told.turns[1].interrupted);

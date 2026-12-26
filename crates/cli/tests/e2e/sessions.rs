@@ -154,6 +154,7 @@ async fn a_session_of_a_terminal_is_found_imported_continued_and_brought_up_to_d
         })
         .await;
     let turn = client.turn_end(id, 3).await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{turn:?}");
     let answer = assistant_text(&client.view(id), &turn.id);
     for said in ["Shut the door", "And the window", "history"] {
         assert!(answer.contains(said), "the agent knows {said}: {answer}");
