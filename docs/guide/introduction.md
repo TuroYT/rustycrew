@@ -28,7 +28,9 @@ Windows.
 - **The agents** are programs you install and sign in to yourself. RustyCrew starts them
   the way you would in a terminal, with your account and your configuration.
 
-An optional [desktop window](desktop-window.md) shows the same page outside of the browser.
+An optional [desktop window](desktop-window.md) shows the same page outside of the browser. There are
+also an [Android app](pairing.md#with-the-android-app) and a [relay to host
+yourself](pairing.md#from-anywhere-without-tailscale), for when you are away.
 
 Closing the page does not stop an agent. Stopping the server does.
 

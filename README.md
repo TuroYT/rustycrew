@@ -38,12 +38,12 @@ RustyCrew has no code for telemetry. T3 Code sends usage events by default, with
 the responses or the contents of files, and lets you turn them off:
 [its page on telemetry](https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md).
 
-T3 Code does more. It has a built-in browser, voice input, access through its own cloud, apps for
-iOS and Android, and support of its own for more agents.
+T3 Code does more. It has a built-in browser, voice input, access through its own cloud with no server
+to set up, an app for iOS, and support of its own for more agents.
 [What is missing here](docs/guide/differences-from-t3-code.md)
 
-**Status: work in progress.** The screens were rewritten recently and are still being
-compared with the original. There is no release yet, so you have to build it.
+**Status: before the first release.** You have to build it yourself. The look was redone in December
+2026 and much of the program is as new as that, so expect bugs.
 
 ## What it does
 
@@ -54,7 +54,9 @@ compared with the original. There is no release yet, so you have to build it.
 - One git worktree per thread if you want it, a diff for each turn, and revert.
 - A terminal, a file editor, search in project files, commits and GitHub pull requests.
 - Scheduled prompts, and token usage per agent and per model.
+- Past sessions of Claude Code and Codex, imported from your terminal and continued.
 - Pairing, to open the same threads from a phone or another computer on your network.
+- Away from home: a relay you host yourself, and an Android app.
 
 ## State of each platform
 
@@ -63,8 +65,8 @@ compared with the original. There is no release yet, so you have to build it.
 | Linux | Developed and used here | Tried by hand | |
 | macOS | Tested on GitHub's machines only | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
 | Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's Windows machines only | Not built | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
-| Android | In progress, not released | | See [docs/ANDROID.md](docs/ANDROID.md) |
-| RustyCrew Connect | In progress, not released | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
+| Android app | | | Built from source, tried on emulators and not on a real phone: [android/README.md](android/README.md) |
+| RustyCrew Connect | A container for Linux, built from source | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
 
 ## Build and run
 
@@ -109,8 +111,8 @@ WebKitGTK 4.1 and D-Bus (macOS needs nothing more):
 On Linux, `target/release/rustycrew-desktop --add-to-menu` adds it to your applications menu. The
 other options are in the [guide](docs/guide/desktop-window.md).
 
-The project is set up to publish archives for Linux and macOS, with checksums and build
-attestations, when a version is tagged. Until the first release exists, `scripts/install.sh`
+The project is set up to publish archives for Linux and macOS, and the Android app once it has a
+signing key, with checksums and build attestations, when a version is tagged. Until the first release exists, `scripts/install.sh`
 stops with "there is no release yet".
 
 ## Security in short
@@ -119,11 +121,11 @@ RustyCrew runs commands with your rights, so access to it is access to your mach
 listens on 127.0.0.1 unless you ask otherwise. Another device needs a pairing code that
 works once and expires after 15 minutes. The agents are not sandboxed by RustyCrew.
 
-There is no telemetry. By itself the server only reads public files, once an hour: a list of models
-from this repository, and the newest version of Claude Code and Codex. **Settings > Providers** turns
-that off. It can also be linked to a RustyCrew Connect server, which is off by default and not
-released. The agents do send your messages to the company that runs their model.
-[The guide](docs/guide/security.md) says what leaves the computer and what is stored. To report a vulnerability, read [SECURITY.md](SECURITY.md).
+There is no telemetry, and by itself the server calls no address on the internet: it looks for no
+updates and downloads no list of models. If you link it to a RustyCrew Connect server, it connects to
+that one. The agents do send your messages to the company that runs their model.
+[The guide](docs/guide/security.md) says what leaves the computer and what is stored. To report a
+vulnerability, read [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
@@ -133,7 +135,7 @@ are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Licence and origin
 
-[MIT](LICENSE). The interface and parts of the behaviour come from
+[MIT](LICENSE). The features, their places and parts of the behaviour come from
 [T3 Code](https://github.com/pingdotgg/t3code), which is MIT too. [NOTICE](NOTICE) has the
 licences of T3 Code, the Lucide icons and the fonts, and says whose marks the agent logos
 are. Every release archive will carry `THIRD_PARTY_LICENSES.txt`, the licences of the Rust

@@ -315,6 +315,9 @@ fn dress(app: App) {
         prefs.working_shelf = false;
         prefs.diff_files_collapsed = false;
         prefs.notify_in_app = false;
+        // The line about past sessions would push the list down under the pointer.
+        let projects = CREW.iter().map(|part| part.project.as_str().into());
+        prefs.sessions_offered.extend(projects);
     });
 }
 

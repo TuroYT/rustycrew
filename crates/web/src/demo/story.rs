@@ -144,7 +144,7 @@ impl Demo {
             committed_at: now - data::DAY,
             pr: None,
         };
-        let mut branches = vec![branch("main".into(), false)];
+        let mut branches = vec![branch("main".into(), open.is_none())];
         for thread in self
             .threads()
             .into_iter()

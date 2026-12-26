@@ -39,9 +39,13 @@ This list is made from the program.
 | Time format | System default follows your browser or OS clock preference. |
 | Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
 | Shell for terminals | A path or a command name. Empty uses your login shell, or PowerShell on Windows. |
+| Notifications on this phone | News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later. |
+| Android blocks these notifications | Allow notifications for RustyCrew in the settings of Android. |
+| Only when a thread needs you | Approvals, questions and failures. Finished turns stay quiet. |
+| Battery optimization | Many phones stop apps that stay in the background, to save battery. An exemption keeps RustyCrew connected. |
+| Machines |  |
 | App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. |
-| Look for new versions of the app | Asks GitHub once a day, when the app opens. Nothing is installed before you agree. |
-| Version of the app |  |
+| Version of the app | The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree. |
 
 ### Appearance
 
@@ -50,11 +54,10 @@ This list is made from the program.
 | Color scheme |  |
 | Themes | Pick a palette for light mode and one for dark mode. |
 | Contrast | Adjust the contrast of colors and borders across the interface. |
-| Glass opacity | Higher values make menus, dialogs, and the composer more solid. |
 | Shared panel width | Use one right panel width in every thread. When off, each thread keeps its own width. |
 | Chat width | Set how wide messages and the composer can grow on large screens. |
 | Effort display | Show reasoning effort in the composer as its name, such as High, or as bars. |
-| Panel animations | Set how fast panels open and close. 0 opens and closes them at once. |
+| Motion | How much panels, menus and messages move. Reduced only lets them fade. It is off while your system asks for less movement. |
 | Composer context | Keep branch and worktree controls below the composer after a thread starts. |
 | Interface text size | Scales the whole interface. |
 | Message text size | The size of messages and of what you type in the composer. |

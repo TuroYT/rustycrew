@@ -54,9 +54,9 @@ flowchart TD
 | `cli`, `desktop` | The two programs that start a server. |
 | `platform` | What differs between Unix and Windows, used by most native crates. The diagram leaves it out. |
 | `fake-agent` | A scripted agent that speaks the three protocols, for tests. |
-| `connect` | The `rustycrew-connect` server, to reach machines from anywhere: [CONNECT.md](CONNECT.md). In progress, not released. `connect/api` has the types it shares with the page. |
+| `connect` | The `rustycrew-connect` server, to reach machines from anywhere: [CONNECT.md](CONNECT.md). `connect/api` has the types it shares with the page. |
 | `peer` | The encrypted channel between a machine and its clients, through Connect. |
-| `mobile` | The core of the Android app: [ANDROID.md](ANDROID.md). In progress, not released. |
+| `mobile` | The core of the Android app: [ANDROID.md](ANDROID.md). |
 
 `store`, `agents`, `git` and `term` never depend on each other or on `server`.
 

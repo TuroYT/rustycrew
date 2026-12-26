@@ -84,10 +84,29 @@ rustycrew devices revoke dev_…
 
 The end of the id is enough. Both commands also work while the server is stopped.
 
+## With the Android app
+
+The app shows the same page, and adds what a browser on plain HTTP cannot do: notifications while it is
+closed, several machines in one list, a lock with the fingerprint or the PIN, and an encrypted
+connection on any network. You build it from the folder
+[`android`](https://github.com/TuroYT/rustycrew/blob/main/android/README.md), since there is no release
+yet. It was tried on Android emulators, not on a real phone.
+
+In the app, choose **Scan a code** and scan the one that **Create link** or `rustycrew pair` shows.
+
 ## From anywhere, without Tailscale
 
-RustyCrew Connect is meant for that: a relay you host yourself. It is in progress and not
-released. You already see its settings under **Sharing & access**, and the command
-`rustycrew connect`; both need such a relay and do nothing until you link one. Its
-[design](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md) is public, and
+RustyCrew Connect is meant for that. It is a relay you host yourself, in one container on a server with
+a domain name. Your machine opens a connection to it, so no port has to be open at home.
+
+1. Build the container and start it behind your proxy, as
+   [Deployment](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md#deployment) says. No
+   finished image is published yet.
+2. Open its address. The log of the container has the code for the first account.
+3. On your machine, run `rustycrew connect link https://connect.example.com`, or enter the address in
+   **Settings > Sharing & access**. Open the link it gives, sign in and press **Add machine**, then
+   confirm on the machine.
+4. From another browser or the Android app, sign in at the same address and choose the machine. The
+   first time it asks for a code of `rustycrew pair`.
+
 [Security](security.md#if-you-link-it-to-a-connect-server) says what the relay gets to see.

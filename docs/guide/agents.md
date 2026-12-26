@@ -60,10 +60,15 @@ command; the message of a signed-out agent says which.
 
 The button next to the send button shows the model. Its menu lists the models each agent
 reports, with a search field and stars for favourites. A model that has reasoning levels shows
-them there too. `Ctrl+Shift+M` opens the menu, `Ctrl+Shift+E` the effort.
+them there too, and so does **Speed** where the agent offers a fast mode for it. `Ctrl+Shift+M` opens
+the menu, `Ctrl+Shift+E` the effort. **Show more** lists the older models.
 
-A model that exists but is not listed can be added in **Settings > Providers**, under **More
-models**: one id per line, as the agent expects it.
+RustyCrew has no list of models of its own and downloads none. After an update of an agent, press
+**Check again** to see its new models.
+
+A model that exists but is not listed can be typed in full in the search field: **Use …** takes it as
+it is. To keep it in the menu, add it in **Settings > Providers**, under **More models**: one id per
+line, as the agent expects it.
 
 You can change the model in the middle of a thread. If you change to another agent, the new one
 starts with a copy of the conversation, shortened when it is long.

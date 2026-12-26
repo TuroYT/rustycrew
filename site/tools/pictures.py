@@ -3,6 +3,7 @@
 
 pictures.py metal            gear, stack, cogs, plate and name: after a change of gear.js or plate.js
 pictures.py app              the clients, from a built site (build.py --app ...)
+pictures.py guide            the pictures of docs/guide, from the same built site
 pictures.py share            the pictures for links to the site and to the repository, and the top of README.md
 Needs Chrome, ImageMagick and the Python package websockets.
 """
@@ -11,6 +12,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 
 from chrome import Chrome, serve
 
@@ -51,11 +53,18 @@ PRESS = "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==={
 BOX = "(e=>{{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}})(document.querySelector({!r}))"
 
 
+async def tidy(c):
+    """Answers the line about past sessions, which would push the list down between two pictures."""
+    await c.js("document.querySelector('[aria-label=\"Not now\"]')?.click()")
+    await asyncio.sleep(0.8)
+
+
 async def approved(c, room):
     """Approves the command, and waits until the diff and the terminal show what came of it."""
     await c.js(PRESS.format("Approve"))
     await c.js(f"new BroadcastChannel('rustycrew-demo-{room}').postMessage(JSON.stringify({{t:'review',thread:'migrations'}}))")
-    await asyncio.sleep(9)
+    await asyncio.sleep(8)
+    await tidy(c)
 
 
 async def app():
@@ -97,9 +106,28 @@ async def app():
         await c.shot(TMP / "pairing.png", (x - 12, y - 12, 232, 262))
         webp(TMP / "pairing.png", "pairing.webp", 84)
     async with Chrome((390, 817), theme="dark", dpr=2, mobile=True) as c:
-        await c.open(base + client.format("list", "/"), 4)
+        await c.open(base + client.format("list", "/"), 8)
+        await tidy(c)
         await c.shot(TMP / "list.png")
         webp(TMP / "list.png", "phone-list.webp", 80)
+
+
+async def guide():
+    base = serve(SITE.parent / "target/site")
+    for theme in ("light", "dark"):
+        for name, at, box, above, high in (("approval", "/t/migrations", ".timeline-column", 0, 445), ("new-thread", "/?project=ledger", ".hero h2", 28, 350)):
+            async with Chrome((1300, 812), theme=theme, dpr=2) as c:
+                await c.open(f"{base}app/?crew=1&lead=1&theme={theme}&room=guide&at={quote(at)}", 4)
+                await tidy(c)
+                if name == "new-thread":
+                    await c.js(PRESS.format("Select ref"))
+                    await asyncio.sleep(1)
+                    await c.js("[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim().startsWith('main')).click()")
+                    await asyncio.sleep(0.8)
+                y = (await c.js(BOX.format(box)))[1] - above
+                x, _, w, _ = await c.js(BOX.format(".lane"))
+                await c.shot(TMP / f"{name}.png", (x, y, w, high))
+                webp(TMP / f"{name}.png", SITE.parent / f"docs/guide/images/{name}-{theme}.webp", 84)
 
 
 async def share():
@@ -118,4 +146,4 @@ async def share():
 
 
 for part in sys.argv[1:] or sys.exit(__doc__):
-    asyncio.run({"metal": metal, "app": app, "share": share}[part]())
+    asyncio.run({"metal": metal, "app": app, "guide": guide, "share": share}[part]())

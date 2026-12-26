@@ -43,16 +43,17 @@ on a network you trust, through Tailscale, or put HTTPS in front:
 
 RustyCrew has no telemetry, and the project has no server of its own that it could talk to.
 
-By itself your server only reads public files, once an hour: a list of models from the repository of
-RustyCrew on GitHub, and the newest version of Claude Code and Codex from where they are published.
-Nothing about you is in the request. **Look for new models and versions** in **Settings >
-Providers** turns it off. If you link the server to a Connect server, it talks to that one too: see
-below.
+By itself the server calls no address on the internet. It does not look for new versions of itself or
+of the agents, and it downloads no list of models: the menu shows those that your agent reports. If
+you link the server to a Connect server, it connects to that one and to nothing else: see below. The
+Android app asks GitHub for a newer version only when you press the button for it.
 
-These programs use the network when you use them:
+Other programs do use the network:
 
 - **The agents** send your messages and what they read to the company that runs their model,
-  under the terms you have with it. Commands that an agent starts can use the network too.
+  under the terms you have with it. Commands that an agent starts can use the network too. RustyCrew
+  also starts an agent without a message, to ask for its models and its state. What the agent's own
+  program sends then, or at any other time, is up to that program.
 - **git** talks to your remotes when you fetch, push or clone.
 - **`gh`** talks to GitHub about pull requests. While pages are open, their state is read again
   from time to time.
@@ -62,9 +63,8 @@ These programs use the network when you use them:
 ## If you link it to a Connect server
 
 RustyCrew Connect is a relay that somebody hosts, you for instance, to reach your machine from
-outside. It is in progress and not released, although the program already has the commands and the
-settings for it. It is off until you run `rustycrew connect link` or link the machine in
-**Settings > Sharing & access**. From then on:
+outside. The project hosts none. It is off until you run `rustycrew connect link` or link the machine
+in **Settings > Sharing & access**. From then on:
 
 - Your machine keeps a connection open to that server.
 - You have an account there, with a name and a password.

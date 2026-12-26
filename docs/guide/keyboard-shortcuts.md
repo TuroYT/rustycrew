@@ -61,6 +61,7 @@ first.
 | Go to a file | `Ctrl+P` |
 | Search in the project's files | `Ctrl+Shift+F` |
 | Add a project | none |
+| Import Claude sessions | none |
 
 ### Terminal
 

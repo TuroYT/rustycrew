@@ -14,9 +14,9 @@ T3 Code 0.1.16 takes 723 MB there, 288 of them for Electron, the browser and the
 along. RustyCrew uses the web view of the system, WebKitGTK, a package of 145 MB that other programs
 share.
 
-T3 Code does more: it has a built-in browser, voice input, access through its own cloud, and apps for
-iOS and Android. It also has releases, which RustyCrew does not have yet. If you need one of these,
-take T3 Code. [The whole list](differences-from-t3-code.md)
+T3 Code does more: it has a built-in browser, voice input, access through its own cloud without a
+server to set up, and an app for iOS. It also has releases, which RustyCrew does not have yet. If you
+need one of these, take T3 Code. [The whole list](differences-from-t3-code.md)
 
 ## Is it made by the people of T3 Code?
 
@@ -43,7 +43,12 @@ the same sign-in. If you do use a key, put it in the page of the agent in **Sett
 ## Can I use a local model?
 
 It depends on the agent, since RustyCrew never calls a model itself. If your agent can use a local
-model, set it up there. The model then shows in the menu if the agent lists it, or after you add its id under **More models**.
+model, set it up there. The model then shows in the menu if the agent lists it, or after you add its id
+under **More models**.
+
+## Can I go on with a conversation from the terminal?
+
+Yes, for Claude Code and Codex: [Import past sessions](threads.md#go-on-with-a-session-from-the-terminal).
 
 ## Can I close the page while an agent works?
 
@@ -69,5 +74,6 @@ when you choose **New worktree**. It commits and pushes only when you press the 
 
 ## Why is it called a transcription?
 
-Because the design is T3 Code's, written again in another language. See
+Because the features, their places and the shortcuts are T3 Code's, written again in another language.
+The look is our own. See
 [Differences from T3 Code](differences-from-t3-code.md).

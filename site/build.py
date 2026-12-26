@@ -256,6 +256,8 @@ def app():
     # This client keeps its settings in memory, and takes its look from the address.
     for old, new in [
         ('href="/icon.svg"', 'href="./icon.svg"'),
+        ('href="/fonts/atkinson-next.woff2"', 'href="./fonts/atkinson-next.woff2"'),
+        ('href="/fonts/rc-cut.woff2"', 'href="./fonts/rc-cut.woff2"'),
         ('JSON.parse(localStorage.getItem("rustycrew.prefs")) ?? {}', '{ theme: new URLSearchParams(location.search).get("theme") }'),
         # Beside the home page the client may take the keyboard only when js/clients.js lets it.
         ("<title>RustyCrew</title>", '<title>RustyCrew, a demo with made-up data</title>\n    <meta name="robots" content="noindex" />\n    <script>if (/[?&]crew=1/.test(location.search)) { const focus = HTMLElement.prototype.focus; HTMLElement.prototype.focus = function (o) { if (window.mayFocus?.()) focus.call(this, { ...o, preventScroll: true }); }; }</script>'),
@@ -265,7 +267,7 @@ def app():
         text = text.replace(old, new)
     file.write_text(text, encoding="utf-8")
     loaded = [f for f in (OUT / "app").rglob("*") if f.suffix in (".wasm", ".js", ".css", ".html")]
-    size = sum(len(gzip.compress(f.read_bytes(), 6)) for f in loaded) + sum(f.stat().st_size for f in (OUT / "app/fonts").glob("*.woff2") if re.search(r"latin-wght-normal|^rc-cut|^atkinson-(next|mono)\.", f.name))
+    size = sum(len(gzip.compress(f.read_bytes(), 6)) for f in loaded) + sum(f.stat().st_size for f in (OUT / "app/fonts").glob("*.woff2") if re.search(r"^rc-cut|^atkinson-(next|mono)\.", f.name))
     return f"{size / 1e6:.1f} MB"
 
 

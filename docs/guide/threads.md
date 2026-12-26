@@ -115,6 +115,17 @@ After going back, the agent starts a new session with the messages that remain.
 **Fork from this response**, under an answer, makes a new thread with the conversation up to
 there and leaves the first one alone.
 
+## Go on with a session from the terminal
+
+Claude Code and Codex keep their conversations on the computer. **Import past sessions**, in the menu
+of the project list and in the command palette, shows them by folder. Tick the ones you want: each becomes a
+thread, and your next message goes on in the same session.
+
+Importing changes nothing in the files of the agent. A long session arrives with its first message
+and its newest part, and the thread says what was left out. If you write more in the terminal later,
+that part is brought in before your next message here. If the session is still open in a terminal,
+the thread goes on in a copy of it.
+
 ## Type less
 
 In the message field:

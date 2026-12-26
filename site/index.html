@@ -74,7 +74,7 @@
   <div class="more">
     <p>T3 Code carries its own browser and Node, so it is the same on every system. RustyCrew is one Rust program and shows itself in the web view of the system, WebKitGTK: a package of <!--webview--> that other programs use too.</p>
     <h3>T3 Code does more with it</h3>
-    <p>A browser inside the app, voice input, access from anywhere through its own cloud, apps for iOS and Android, more agents with support of their own. RustyCrew has none of these. <a href="guide/differences-from-t3-code/">All that is missing here</a></p>
+    <p>A browser inside the app, voice input, access from anywhere through its own cloud, an app for iOS, more agents with support of their own. RustyCrew has none of these. <a href="guide/differences-from-t3-code/">All that is missing here</a></p>
     <p class="how">T3 Code <!--version-->, <!--day-->. <a href="https://github.com/TuroYT/rustycrew/blob/main/docs/PERFORMANCE.md">How it was measured</a></p>
   </div>
 </section>
@@ -108,11 +108,12 @@
     </figure>
     <figure class="pairing">
       <div class="handing"><img src="img/pairing.webp" alt="A QR code with the link that lets one device in. It works once, for 15 minutes" width="696" height="786" loading="lazy"><img class="held-in-hand" src="img/phone-list.webp" alt="The list of threads on a phone" width="780" height="1634" loading="lazy"></div>
-      <figcaption><b>Leave the desk.</b> Scan the code once, and the phone has the same threads. It works on your network, or through Tailscale.</figcaption>
+      <figcaption><b>Leave the desk.</b> Scan the code once, and the phone has the same threads. It works on your network, through Tailscale, or through a relay of your own.</figcaption>
     </figure>
     <dl>
       <div><dt>Run several at once</dt><dd>Each task has its own thread, and each thread its own git worktree if you want one, so that two agents never write in the same folder.</dd></div>
       <div><dt>Decide how much they ask</dt><dd>From asking before every edit and command to full access. You can change it between two messages.</dd></div>
+      <div><dt>Go on from the terminal</dt><dd>Import past sessions of Claude Code and Codex. The next message continues the same session.</dd></div>
       <div><dt>Leave work for later</dt><dd>Queue a message while the agent is busy, or start a task at a set hour.</dd></div>
     </dl>
   </div>
@@ -134,9 +135,9 @@
     <p class="big">RustyCrew has no telemetry. No part of it reports on you or on what you do.</p>
     <div>
       <p>T3 Code sends usage events unless you turn them off, with hashed ids and without your prompts, the answers or the contents of files. <a href="https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md">Its own page says what is in them</a>.</p>
-      <p>RustyCrew does read public files once an hour: a list of models from its repository, and the newest version of Claude Code and Codex. Nothing about you is in the request, and a switch in the settings stops it.</p>
+      <p>By itself the server of RustyCrew calls no address on the internet. It looks for no updates and downloads no list of models: you see those that your agent reports.</p>
       <p>The agents send your messages, and what they read, to the company that runs their model. Git talks to your remotes, and the GitHub command line to GitHub.</p>
-      <p>Only the machine itself can reach the server, until you open it to your network or link it to RustyCrew Connect, a relay you would host yourself, off by default and not released. <a href="guide/security/">What is protected, and what is not</a></p>
+      <p>Only the machine itself can reach the server, until you open it to your network or link it to RustyCrew Connect, a relay you host yourself. <a href="guide/security/">What is protected, and what is not</a></p>
     </div>
   </div>
   <div class="block today" id="where">
@@ -145,8 +146,8 @@
       <div><dt>Linux</dt><dd>Developed and used here. The desktop window was tried by hand.</dd></div>
       <div><dt>macOS</dt><dd>The server has only been tested on GitHub's machines. The desktop window compiles; nobody has run it yet.</dd></div>
       <div><dt>Windows 10 (1809) or later</dt><dd>Native, without WSL, with Git for Windows. It has only been tested on GitHub's machines, and has no desktop window. <a href="guide/windows-and-macos/">More on both systems</a></dd></div>
-      <div><dt>Phone</dt><dd>The browser of a phone that you pair with your machine.</dd></div>
-      <div class="soon"><dt>In progress</dt><dd>RustyCrew Connect, to reach your machine from outside through a relay you host yourself, and an Android app. Neither is released.</dd></div>
+      <div><dt>Phone</dt><dd>The browser of any phone that you pair. The Android app is built from source, and was tried on emulators only.</dd></div>
+      <div class="soon"><dt>From outside</dt><dd>RustyCrew Connect, a relay you host yourself in one container. <a href="guide/pairing/#from-anywhere-without-tailscale">How to set it up</a></dd></div>
     </dl>
   </div>
 </section>

@@ -21,7 +21,8 @@ enough. **Start without an agent** lets you look around first.
 As soon as an agent is ready, **Find my projects** appears below. It reads the session history
 of Claude Code and Codex and the usual folders for code in your home, and lists the git
 repositories it finds. Nothing is changed on disk. Tick the ones you want, then press the
-button at the bottom, **Import 2 projects and start** for instance.
+button at the bottom, **Import 2 projects and start** for instance. **Also bring in their
+conversations of the last 30 days** imports your past sessions with them.
 
 ## Add a project by hand
 
@@ -47,7 +48,7 @@ way to restore files when you go back in a conversation.
 Look at four things around the message field before you send:
 
 1. **The project** is in the title, "What should we build in …?". Click its name to change it.
-   **start without a project** gives the thread an empty folder of its own.
+   **or start without a project** gives the thread an empty folder of its own.
 2. **The model**, next to the send button, chooses the agent too. The same menu has the
    reasoning effort and **Plan first**.
 3. **Where it works**, under the field: **Current checkout** is the project folder, **New

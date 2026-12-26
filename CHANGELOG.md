@@ -14,6 +14,8 @@ There is no release yet.
   `doctor`) and a web client compiled to WebAssembly, ported from T3 Code.
 - Claude Code, Codex, OpenCode, Gemini CLI and other Agent Client Protocol agents.
 - A desktop window, `rustycrew-desktop`, that shows the same client.
+- Past sessions of Claude Code and Codex can be imported and continued.
+- RustyCrew Connect, a relay to host yourself, and an Android app.
 - A native Windows server, started as a scheduled task with `rustycrew service install`.
 - Release archives for Linux and macOS, built on a version tag with checksums and build
   attestations. Each carries `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES.txt`.
