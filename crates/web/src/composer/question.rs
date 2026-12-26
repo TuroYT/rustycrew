@@ -337,7 +337,7 @@ pub fn QuestionDrawer(
                 data-takes-digits=move || (!folded.get()).then_some("")
             >
                 <div class="question-head">
-                    <button
+                    <h2 class="question-heading"><button
                         type="button" class="question-fold" aria-expanded=move || if folded.get() { "false" } else { "true" }
                         aria-controls=format!("question-{id}")
                         data-tip=move || if folded.get() {
@@ -347,7 +347,7 @@ pub fn QuestionDrawer(
                         }
                         on:click=move |_| folded.update(|folded| *folded = !*folded)
                     >
-                        <span class="question-title cut truncate" dir="auto">{question.header.clone()}</span>
+                        <span class="question-title cut" class:truncate=move || folded.get() dir="auto">{question.header.clone()}</span>
                         {move || folded.get().then(|| view! {
                             <span class="question-folded" dir="auto">{text.clone()}</span>
                         })}
@@ -359,7 +359,7 @@ pub fn QuestionDrawer(
                                 <Glyph icon=Icon::ChevronDown/>
                             </span>
                         </span>
-                    </button>
+                    </button></h2>
                     <IconButton
                         icon=Icon::X label="Dismiss question without answering" kind=Kind::Ghost size=Size::Xs
                         disabled=locked on:click=move |_| on_dismiss.run(())

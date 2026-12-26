@@ -18,7 +18,6 @@ pub enum BadgeKind {
     /// The word alone.
     Outline,
     Error,
-    Info,
     Success,
     Warning,
 }
@@ -36,7 +35,6 @@ pub fn Badge(
         BadgeKind::Secondary => "badge",
         BadgeKind::Outline => "badge badge-outline",
         BadgeKind::Error => "badge badge-error",
-        BadgeKind::Info => "badge badge-info",
         BadgeKind::Success => "badge badge-success",
         BadgeKind::Warning => "badge badge-warning",
     };

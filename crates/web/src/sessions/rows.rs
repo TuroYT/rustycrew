@@ -213,10 +213,7 @@ fn Row(
     let open = session.open_in.map(|holder| {
         let (words, meaning) = open_words(holder);
         view! {
-            <span class="badge badge-info sessions-open" data-tip=meaning tabindex="0" aria-description=meaning>
-                <Glyph icon=Icon::Terminal/>
-                {words}
-            </span>
+            <span class="sessions-state" data-tip=meaning tabindex="0" aria-description=meaning>{words}</span>
         }
     });
     let branch = session.branch.clone().map(|branch| {
@@ -285,18 +282,18 @@ fn Row(
             <div class="sessions-words">
                 <span class="truncate" dir="auto">{title}</span>
                 <small>
+                    {open}
+                    {session.behind.then(|| view! {
+                        <span class="sessions-state" data-tip="It went on elsewhere since it was imported">
+                            "New messages"
+                        </span>
+                    })}
                     <span data-tip=exact>{when}</span>
                     {count}
                     {branch}
                     {ran_in}
                 </small>
             </div>
-            {open}
-            {session.behind.then(|| view! {
-                <span class="badge badge-warning" data-tip="It went on elsewhere since it was imported">
-                    "New messages"
-                </span>
-            })}
             {button}
         </li>
     }

@@ -153,7 +153,14 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
         } else {
             ""
         };
-        format!("{}{state}{draft}", title.get())
+        // Only the icon of the project is on such a row, or nothing for one in a folder.
+        let project = row.thread.with(|thread| thread.project_id.clone());
+        let place = (!in_folder && !app.shell.is_scratch(&project))
+            .then(|| app.shell.project(&project))
+            .flatten()
+            .map(|project| format!(", {}", project.name))
+            .unwrap_or_default();
+        format!("{}{place}{state}{draft}", title.get())
     };
     let steps_back = move || {
         let looked_at = row.current.get() || selected.get() || row.unsent.get();
@@ -256,7 +263,7 @@ fn plural(count: u32, what: &str) -> String {
     }
 }
 
-/// One line: 36 pixels.
+/// One line: 32 pixels.
 #[component]
 fn Line(row: Row, in_folder: bool) -> impl IntoView {
     let project = row.read(|t| t.project_id.clone());

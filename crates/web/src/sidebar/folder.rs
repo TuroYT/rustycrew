@@ -129,6 +129,7 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                         let (state, tone) = match dot {
                             Dot::NeedsYou => (MarkState::Waiting, "turn"),
                             Dot::Failed => (MarkState::Failed, "error"),
+                            Dot::Limited => (MarkState::Limited, "warning"),
                             Dot::Done => (MarkState::Done, "success"),
                             Dot::Working => (MarkState::Working, "muted"),
                         };

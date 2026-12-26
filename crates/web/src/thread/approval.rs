@@ -294,7 +294,7 @@ fn Approval(id: RequestId, body: RequestBody) -> impl IntoView {
     view! {
         <section class="approval" aria-label=label>
             <header>
-                <strong class="cut">{label}</strong>
+                <h2 class="cut">{label}</h2>
                 {named.then(|| view! { <span class="muted truncate">{tool}</span> })}
             </header>
             {reason.map(|reason| view! { <p class="approval-reason" dir="auto">{reason}</p> })}

@@ -197,7 +197,8 @@ fn Row(relative: Relative) -> impl IntoView {
     };
     let class = match label {
         Some(Label::Approval | Label::Input) => "details-end needs-you",
-        Some(Label::Failed | Label::Limited) => "details-end failed",
+        Some(Label::Failed) => "details-end failed",
+        Some(Label::Limited) => "details-end limited",
         _ => "details-end",
     };
     view! {

@@ -11,6 +11,7 @@
   --ink: light-dark(#211a20, #f3eff3);
   --ink-2: light-dark(#625763, #b8acb7);
   --turn: light-dark(#de6aac, #e98ac0);
+  --turn-mark: light-dark(#d74999, #e98ac0);
   --turn-text: light-dark(#9c2a68, #ee9aca);
   --turn-ink: #240a18;
 }
@@ -24,6 +25,7 @@
   --ink: light-dark(#171e1a, #eef3f0);
   --ink-2: light-dark(#505f56, #a7b5ad);
   --turn: light-dark(#b5c63f, #c3d354);
+  --turn-mark: light-dark(#7c8828, #c3d354);
   --turn-text: light-dark(#566200, #cbda63);
   --turn-ink: #151903;
 }
@@ -37,6 +39,7 @@
   --ink: light-dark(#161d21, #edf2f5);
   --ink-2: light-dark(#4f5e68, #a4b2bc);
   --turn: light-dark(#35acc4, #4fc3d9);
+  --turn-mark: light-dark(#2b8ca0, #4fc3d9);
   --turn-text: light-dark(#0d6273, #66cee1);
   --turn-ink: #03171c;
 }
@@ -50,6 +53,7 @@
   --ink: light-dark(#211b18, #f4f0ee);
   --ink-2: light-dark(#645852, #b9aeaa);
   --turn: light-dark(#eba02f, #f0a63a);
+  --turn-mark: light-dark(#b47311, #f0a63a);
   --turn-text: light-dark(#7d4e00, #f3b252);
   --turn-ink: #1f1200;
 }
@@ -63,6 +67,7 @@
   --ink: light-dark(#1a1a22, #f0f0f5);
   --ink-2: light-dark(#585868, #adadbc);
   --turn: light-dark(#9381ee, #a99bf5);
+  --turn-mark: light-dark(#826deb, #a99bf5);
   --turn-text: light-dark(#5440b0, #b7abf7);
   --turn-ink: #0f0a26;
 }

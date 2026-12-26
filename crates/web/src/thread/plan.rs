@@ -118,7 +118,7 @@ pub fn PlanCard(
         <section class="plan" aria-label="Proposed plan">
             <header>
                 <span class="plan-word" class:cut=asked>"Plan"</span>
-                <strong dir="auto">{title.unwrap_or_else(|| "Proposed plan".to_owned())}</strong>
+                <h2 dir="auto">{title.unwrap_or_else(|| "Proposed plan".to_owned())}</h2>
                 <MenuButton
                     label="Plan actions" entries=actions align=Align::End
                     class=format!("{} button-icon", button_classes(Kind::GhostMuted, Size::Sm))

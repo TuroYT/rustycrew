@@ -229,7 +229,7 @@ fn css(style: Style) -> String {
             3 => "var(--syntax-number)".to_owned(),
             4 => "var(--syntax-function)".to_owned(),
             5 => "var(--syntax-keyword)".to_owned(),
-            6 => "var(--info-foreground)".to_owned(),
+            6 => "var(--syntax-type)".to_owned(),
             _ if index == 15 => "var(--foreground)".to_owned(),
             _ => "var(--muted-foreground)".to_owned(),
         },

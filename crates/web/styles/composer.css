@@ -59,6 +59,18 @@
     padding-top: 1rem;
   }
 }
+/* A phone with large text: the choices have a line of their own. */
+@media (max-width: 18.75rem) {
+  .composer-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .composer-controls {
+    order: -1;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+  }
+}
 
 /* On a phone an empty message takes one line until it is touched, to leave the room to the
    conversation. */
@@ -208,6 +220,9 @@
 .control > .icon {
   flex: none;
 }
+.control-model > .icon-brand {
+  color: var(--foreground);
+}
 .control:hover:not(:disabled),
 .control[aria-expanded="true"] {
   background: var(--accent);
@@ -275,6 +290,11 @@
 }
 .send:hover {
   background: var(--message-action-hover);
+}
+/* Around it: Stop is as dark as the ring. */
+.send:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 .send[aria-disabled="true"] {
   background: var(--raised);
@@ -625,17 +645,21 @@
   gap: 0.25rem;
 }
 .question-fold {
-  flex: 1;
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-width: 0;
+  width: 100%;
   min-height: 2rem;
   text-align: start;
+}
+.question-heading {
+  flex: 1;
+  min-width: 0;
 }
 .question-title {
   flex: 0 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .question-folded {
   flex: 1;
@@ -1443,15 +1467,22 @@
   min-height: 0;
   overflow-y: auto;
 }
-.hero-space {
-  flex: 0 0 max(12rem, 50% - 5.5rem);
+/* What is asked starts at the same height whatever it says, and gives that room back when the
+   window is low. All of it can be scrolled to. */
+.hero::before,
+.hero::after,
+.empty-page::before {
+  content: "";
+  flex: 0 1 calc(50% - 15.25rem);
+  min-height: 1rem;
+}
+.hero::after {
+  flex: none;
 }
 .hero-stack {
-  position: relative;
+  flex: none;
 }
 .hero-heading {
-  position: absolute;
-  inset: auto 0 100%;
   padding-bottom: 0.875rem;
 }
 .hero-else {
@@ -1465,23 +1496,29 @@
 }
 .hero-headline {
   max-width: 34rem;
+  overflow-wrap: anywhere;
 }
-/* The descenders stand on the line. */
 .hero-project {
   display: inline;
   max-width: 100%;
-  background: linear-gradient(var(--turn), var(--turn)) 0 100% / 100% 0.08em no-repeat;
   font: inherit;
   letter-spacing: inherit;
   text-align: start;
-  overflow-wrap: anywhere;
 }
-.hero-project:is(:hover, [aria-expanded="true"]) {
+/* The descenders stand on the line. */
+.hero-project > span {
+  background: linear-gradient(var(--turn), var(--turn)) 0 100% / 100% 0.08em no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.hero-project:is(:hover, [aria-expanded="true"]) > span {
   background-size: 100% 0.14em;
 }
 .hero-else .hero-project {
-  background-size: 100% 2px;
   font-weight: 600;
+}
+.hero-else .hero-project > span {
+  background-size: 100% 2px;
 }
 /* Notices go under the card here, where there is room: the headline stands on it. */
 .hero .dock-row {
@@ -1490,22 +1527,11 @@
   z-index: 2;
   margin-inline: 0;
 }
-@media (max-height: 544px) {
-  .hero-space {
-    flex-basis: max(9.5rem, 100% - 12rem);
-  }
-}
 /* No room for large text over the card. */
 @media (max-height: 448px) {
-  .hero-heading {
-    position: static;
-  }
   .hero-headline {
     font-size: var(--text-cut);
     line-height: 1.75rem;
-  }
-  .hero-space {
-    flex-basis: 0;
   }
 }
 /* Where the question of the first screen stands when there is a project. */

@@ -26,8 +26,8 @@
 }
 .files:not(.has-file) > .explorer {
   grid-area: 1 / 1 / -1 / -1;
+  --background: var(--page);
   width: auto !important; /* The width is that of the list beside a file. */
-  border: 0;
 }
 .files:not(.has-file) > .explorer > .splitter {
   display: none;

@@ -57,6 +57,9 @@ pub fn ProjectPicker(
     on_pick: Callback<ProjectId>,
     /// Starts without a project.
     on_none: Callback<()>,
+    /// Ends the sentence. It never goes to a line of its own.
+    #[prop(optional)]
+    after: &'static str,
 ) -> impl IntoView {
     let name = move || {
         project
@@ -77,7 +80,7 @@ pub fn ProjectPicker(
             tip=Signal::derive(path)
             content=move |close| view! { <ProjectList project on_pick on_none close/> }.into_any()
         >
-            <span dir="auto">{name}</span>
+            <span dir="auto">{name}</span>{after}
         </Popover>
     }
 }

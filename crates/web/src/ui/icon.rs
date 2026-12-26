@@ -288,7 +288,7 @@ impl Brand {
 pub fn Logo(brand: Brand) -> impl IntoView {
     let (view_box, path) = brand.drawing();
     view! {
-        <svg class="icon icon-brand" class:brand-claude=brand == Brand::Claude viewBox=view_box aria-hidden="true">
+        <svg class="icon icon-brand" viewBox=view_box aria-hidden="true">
             <path fill-rule="evenodd" d=path/>
         </svg>
     }

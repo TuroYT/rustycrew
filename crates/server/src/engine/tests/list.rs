@@ -111,9 +111,9 @@ async fn a_visit_ends_done_and_failed() {
     assert!(!world.patch(&id, unread(false)).await.is_unread());
 
     let failed = world.turn(&id, "fail").await.thread;
-    assert!(failed.has_failed());
+    assert!(failed.is_unread() && !failed.is_done());
     assert_eq!(failed.last_turn_outcome, Some(TurnOutcome::Failed));
-    assert!(!engine.visit(&world.app, &id).await.unwrap().has_failed());
+    assert!(!engine.visit(&world.app, &id).await.unwrap().is_unread());
 }
 
 #[tokio::test]

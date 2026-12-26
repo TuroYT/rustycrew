@@ -1,7 +1,7 @@
 /* The values every other stylesheet reads. DESIGN.md says what each one is for.
-   Everything starts from ten colours: the grounds, the inks and the colour of "your turn".
-   palettes.css replaces those ten and nothing else.
-   A colour the contrast setting moves is written twice: --raw-* comes from the ten, the name
+   Everything starts from eleven colours: the grounds, the inks and the colour of "your turn".
+   palettes.css replaces those eleven and nothing else.
+   A colour the contrast setting moves is written twice: --raw-* comes from them, the name
    without the prefix is the one to use. Inside [data-app-sidebar] the same names stand on
    the ground of the list. */
 
@@ -17,8 +17,9 @@
   --raised: light-dark(#dfe3e6, #2b3035);
   --ink: light-dark(#171b1f, #eef1f3);
   --ink-2: light-dark(#515a62, #a7b0b8);
-  /* Your turn: filled, as text, and the text on it. */
+  /* Your turn: filled, as a small mark on the list, as text, and the text on it. */
   --turn: light-dark(#f56a2c, #ff7a3c);
+  --turn-mark: light-dark(#e64e0b, #ff7a3c);
   --turn-text: light-dark(#b93a0a, #ff8a52);
   --turn-ink: #1d0b03;
 
@@ -43,7 +44,8 @@
   /* Surfaces */
   --background: var(--page);
   --card: var(--part);
-  --popover: light-dark(var(--page), var(--part));
+  /* Not the ground of a part, which menus open over. */
+  --popover: light-dark(var(--page), color-mix(in srgb, var(--part), var(--raised)));
   --secondary: color-mix(in srgb, var(--ink) 7%, transparent);
   --muted: color-mix(in srgb, var(--ink) 4%, transparent);
   --message-surface: var(--part);
@@ -75,16 +77,12 @@
   --destructive-foreground: light-dark(#a51d3b, #f593a2);
   --error-surface: color-mix(in srgb, var(--destructive) var(--tint), transparent);
   --tool-error-icon: var(--destructive-foreground);
-  --info: light-dark(#5a5f8c, #b9bfe6);
-  --info-foreground: light-dark(#4b5077, #b9bfe6);
-  --info-surface: color-mix(in srgb, var(--info) var(--tint), transparent);
   --success: light-dark(#2e7d46, #8ecb9b);
   --success-foreground: light-dark(#22693a, #8ecb9b);
   --success-surface: color-mix(in srgb, var(--success) var(--tint), transparent);
   --warning: light-dark(#8f6b00, #dcc077);
   --warning-foreground: light-dark(#6f5200, #dcc077);
   --warning-surface: color-mix(in srgb, var(--warning) var(--tint), transparent);
-  --question-foreground: var(--turn-text);
   --tint: 9%;
 
   /* Changes in files */
@@ -92,7 +90,7 @@
   --diff-addition-foreground: var(--success-foreground);
   --diff-deletion: var(--destructive);
   --diff-deletion-foreground: var(--destructive-foreground);
-  --diff-modified-icon: var(--info-foreground);
+  --diff-modified-icon: var(--ink-2);
 
   /* Pull requests */
   --pr-open: var(--success-foreground);
@@ -112,17 +110,15 @@
   --search-match-active: light-dark(#dfb63f, #dcc077);
   --search-match-active-foreground: #1c1604;
   --command-selected: color-mix(in srgb, var(--foreground) 6%, transparent);
-  --command-highlight: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --command-highlight: color-mix(in srgb, var(--foreground) 11%, transparent);
   --chosen: color-mix(in srgb, var(--foreground) 8%, transparent);
   --scrollbar: color-mix(in srgb, var(--ink) 20%, transparent);
   --scrollbar-hover: color-mix(in srgb, var(--ink) 34%, transparent);
 
   /* The list of threads */
   --sidebar: var(--list);
-  --side-foreground: var(--ink);
   --side-muted-foreground: var(--ink-2);
   --side-row-hover: color-mix(in srgb, var(--ink) 6%, transparent);
-  --side-row-active: transparent;
   --side-row-selected: color-mix(in srgb, var(--ink) 10%, transparent);
 
   /* Code. Each colour reads on a tinted line of a diff. */
@@ -309,7 +305,6 @@
     var(--foreground) var(--contrast-line-boost)
   );
   --sidebar-row-hover: var(--side-row-hover);
-  --sidebar-row-active: var(--side-row-active);
   --sidebar-row-selected: var(--side-row-selected);
   --sidebar-icon: color-mix(in srgb, var(--side-muted-foreground) 85%, var(--sidebar));
 }

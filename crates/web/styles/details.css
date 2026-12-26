@@ -128,6 +128,9 @@ button.details-row:active:not([aria-disabled], :disabled) {
 .details-end.failed {
   color: var(--destructive-foreground);
 }
+.details-end.limited {
+  color: var(--warning-foreground);
+}
 .details-row > .chevron {
   --icon: 0.75rem;
   flex: none;

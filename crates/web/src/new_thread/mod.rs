@@ -297,18 +297,22 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
         Callback::new(move |()| start_without_project(app, Some(from.clone())))
     };
     let project_id = Signal::stored(Some(id));
+    let has_long_name = Memo::new(move |_| {
+        project.with(|project| project.as_ref().is_some_and(|p| is_long(&p.name)))
+    });
     view! {
         <div class="hero">
-            <div class="hero-space"></div>
             <div class="hero-stack">
                 <div class="hero-heading lane">
                     <Show
                         when=move || is_scratch.get()
                         fallback=move || view! {
-                            <h2 class="hero-headline cut-xl">
+                            <h2
+                                class="hero-headline"
+                                class:cut-xl=move || !has_long_name.get() class:cut-lg=has_long_name
+                            >
                                 "What should we build in "
-                                <ProjectPicker project on_pick on_none/>
-                                "?"
+                                <ProjectPicker project on_pick on_none after="?"/>
                             </h2>
                         }
                     >
@@ -350,6 +354,13 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
         </div>
         <StartDetails><SetupDetails setup/></StartDetails>
     }
+}
+
+/// Characters of a project name that the question still holds in its largest type.
+const LONG_NAME: usize = 16;
+
+fn is_long(name: &str) -> bool {
+    name.chars().count() > LONG_NAME
 }
 
 /// What the first turn uses: the choice of the user, else what the project, the last thread
@@ -443,6 +454,13 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_long_from_seventeen_characters() {
+        assert!(!is_long(""));
+        assert!(!is_long(&"é".repeat(16)));
+        assert!(is_long(&"é".repeat(17)));
+    }
     use rustycrew_proto::{MessageInput, PermissionMode, rpc::Delivery};
 
     fn project(id: &str) -> Project {

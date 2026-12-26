@@ -109,7 +109,6 @@ pub fn Projects() -> impl IntoView {
     let add = move |_| app.ui.show(Overlay::AddProject);
     view! {
         <Block
-            title="Projects"
             description="Choose a project to manage its name, defaults and actions."
             actions=move || view! {
                 <Button size=Size::Sm icon=Icon::Plus on:click=add disabled=locked>"Add project"</Button>

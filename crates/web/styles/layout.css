@@ -276,6 +276,21 @@
   margin: 0 auto;
   padding: 1.5rem 1.25rem 3rem;
 }
+/* A page of the workspace stands where the conversation does. */
+.page-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding-block: 1.25rem 3rem;
+}
+.page-scroll:has(> .page-lane) {
+  scrollbar-gutter: stable both-edges;
+}
+.page-lane > .empty {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
 .page-expanded {
   max-width: 72rem;
 }
@@ -294,7 +309,7 @@
   flex-direction: column;
   width: clamp(360px, var(--panel-width), max(360px, min(70vw, 100% - 360px)));
   min-width: 0;
-  border-inline-start: 1px solid var(--border);
+  border-inline-start: 0.375rem solid var(--list);
   background: var(--background);
 }
 .panel.maximized {
@@ -313,13 +328,13 @@
 }
 .panel > .splitter {
   position: absolute;
-  inset: 0 auto 0 -1px;
-  width: 1px;
+  inset: 0 auto 0 -0.375rem;
+  width: 0.375rem;
   z-index: var(--z-rail);
   background: transparent;
 }
 .panel > .splitter:hover {
-  background: var(--border);
+  background: var(--accent);
 }
 .panel > .splitter.dragging,
 .panel > .splitter:focus-visible {
@@ -331,6 +346,7 @@
   z-index: var(--z-sheet);
   width: min(42vw, 28rem);
   min-width: 320px;
+  border: 0;
   background: var(--popover);
   box-shadow: var(--shadow-float);
 }
@@ -381,7 +397,6 @@
   z-index: var(--z-drawer);
   flex: none;
   height: clamp(180px, var(--drawer-height), max(180px, 75%));
-  border-top: 1px solid var(--border);
   background: var(--background);
 }
 .drawer.leaving {
@@ -396,7 +411,7 @@
 }
 .drawer > .splitter {
   position: absolute;
-  inset: -1px 0 auto;
+  inset: 0 0 auto;
   z-index: var(--z-rail);
   background: transparent;
 }
@@ -504,16 +519,20 @@
 }
 /* The column of the conversation, of its composer and of what stands above it: centred, or
    as far to the right as the details card allows. Its padding is the margin, so that what
-   scrolls takes the whole width. */
+   scrolls takes the whole width. --bar is the room of a scroll bar on each side of it. */
 .lane,
 .hero .dock-row {
   --lane-end: max(
-    var(--lane-gutter),
-    var(--details-room, 0rem),
+    var(--lane-gutter) - var(--bar, 0px),
+    var(--details-room, 0rem) - var(--bar, 0px),
     (100% - var(--chat-width)) / 2
   );
   width: 100%;
-  padding-inline: max(var(--lane-gutter), 100% - var(--chat-width) - var(--lane-end)) var(--lane-end);
+  padding-inline: max(
+      var(--lane-gutter) - var(--bar, 0px),
+      100% - var(--chat-width) - var(--lane-end)
+    )
+    var(--lane-end);
 }
 .main.details-beside {
   --details-room: calc(var(--details-width) + var(--floating-inset) + 2rem);
@@ -562,7 +581,7 @@
   user-select: all;
 }
 
-/* A screen or a panel with little to show. */
+/* A panel, or a part of a page, with little to show. */
 .empty {
   flex: 1;
   display: grid;
@@ -575,16 +594,28 @@
   padding: 3rem 2rem;
   color: var(--muted-foreground);
 }
-.empty h2 {
+:is(.empty, .empty-page) h2 {
   color: var(--foreground);
   font: 400 var(--text-cut) / 1.75rem var(--font-cut);
   text-wrap: balance;
 }
-.main > .empty h2 {
+/* A screen with little to show, where the first screen asks its question. */
+.empty-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-height: 0;
+  padding-bottom: 1rem;
+  color: var(--muted-foreground);
+  overflow-y: auto;
+}
+.empty-page h2 {
   font-size: var(--text-cut-lg);
   line-height: 2.25rem;
 }
-.empty > .button {
+:is(.empty, .empty-page) > .button {
   margin-top: 1rem;
 }
 

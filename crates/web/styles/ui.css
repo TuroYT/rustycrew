@@ -17,9 +17,6 @@
   fill: currentColor;
   stroke: none;
 }
-.brand-claude {
-  color: #d97757;
-}
 
 /* The gear: see mark.rs. Its sign is a hole, so it stands on any ground. */
 
@@ -44,7 +41,7 @@
   color: color-mix(in srgb, var(--muted-foreground) 75%, transparent);
 }
 .mark-waiting {
-  color: var(--turn);
+  color: var(--turn-mark);
 }
 .mark-done {
   color: var(--success-foreground);
@@ -55,12 +52,13 @@
 .mark-limited {
   color: var(--warning-foreground);
 }
-/* In steps, 15 pictures a second: at this size nobody sees them, and an agent may work for
-   hours. */
-.mark-working {
-  animation: spin 8s steps(120) infinite;
+/* In steps, 8 pictures a second, since an agent may work for hours. The path turns and not
+   the svg: WebKit would make a layer of that and draw it at every frame of the screen. */
+.mark-working > path:first-child {
+  transform-origin: 0 0;
+  animation: spin 8s steps(64) infinite;
 }
-:root[data-motion] .mark-working {
+:root[data-motion] .mark-working > path {
   animation: none;
 }
 
@@ -188,6 +186,12 @@
 }
 .button-primary:hover {
   background: var(--message-action-hover);
+}
+/* It is nobody's turn while it cannot be pressed. */
+.button-primary:is(:disabled, [aria-disabled="true"]) {
+  background: var(--raised);
+  color: var(--muted-foreground);
+  opacity: 1;
 }
 .button-outline,
 .button-secondary,
@@ -557,10 +561,6 @@ kbd:not(.kbd) {
   background: var(--error-surface);
   color: var(--destructive-foreground);
 }
-.badge-info {
-  background: var(--info-surface);
-  color: var(--info-foreground);
-}
 .badge-success {
   background: var(--success-surface);
   color: var(--success-foreground);
@@ -704,12 +704,12 @@ kbd:not(.kbd) {
   background: var(--chosen);
 }
 .menu-item.current {
-  background: var(--accent);
+  background: var(--command-highlight);
   color: var(--accent-foreground);
   outline: none;
 }
 .menu-item.chosen.current {
-  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  background: color-mix(in srgb, var(--foreground) 16%, transparent);
 }
 .menu-item:focus {
   outline: none;
@@ -762,10 +762,9 @@ kbd:not(.kbd) {
   --icon: 1rem;
   margin-inline: auto -0.125rem;
 }
+/* Between two groups there is only room. */
 .menu-line {
-  height: 1px;
-  margin: 0.25rem 0.5rem;
-  background: var(--border);
+  height: 0.5rem;
 }
 .menu-heading {
   padding: 0.375rem 0.5rem;
@@ -1059,7 +1058,7 @@ body:has(.dialog-alert[open]) .dialog:not(.dialog-alert) {
 .toast > .spinner {
   margin-top: 0.125rem;
 }
-.toast-info > .icon { color: var(--info-foreground); }
+.toast-info > .icon { color: var(--muted-foreground); }
 .toast-success > .icon { color: var(--success-foreground); }
 .toast-warning > .icon { color: var(--warning-foreground); }
 .toast-error > .icon { color: var(--destructive-foreground); }
@@ -1230,4 +1229,41 @@ body:has(.dialog-alert[open]) .dialog:not(.dialog-alert) {
 }
 .pr-closed {
   color: var(--pr-closed);
+}
+
+/* High contrast of Windows takes every ground away, and with them the shape of what is only
+   told by its ground. */
+@media (forced-colors: active) {
+  :is(.button, .send, .pill, .input, .toggle, .segmented, .composer-card, .approval-asked, .floating, .question-option) {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+  :is(.menu-item, .palette-row, .model-row, .filter-row, .tree-row, .result).current,
+  .segment input:checked + span,
+  .toggle:checked,
+  .button[aria-pressed="true"],
+  .settings-nav a[aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .toggle::before {
+    border: 1px solid;
+    background: ButtonText;
+  }
+  .thread.current .thread-box {
+    outline: 2px solid Highlight;
+  }
+  .tooth-list::after,
+  .tooth-answer::before {
+    display: none;
+  }
+  .drawer,
+  .panel,
+  .explorer,
+  .sidebar-content {
+    border: 1px solid;
+  }
+  :is(*, .button, .send, .input, .toggle):focus-visible {
+    outline: 3px solid Highlight;
+  }
 }

@@ -157,7 +157,7 @@ pub fn ConfigPicker(
     };
     view! {
         <div class="config-picker">
-            <div class="field">
+            <div class="config-row">
                 <span class="setting-label">"Agent"</span>
                 <Select
                     options=agents label="Agent" disabled
@@ -165,7 +165,7 @@ pub fn ConfigPicker(
                     on_change=pick_agent
                 />
             </div>
-            <div class="field">
+            <div class="config-row">
                 <span class="setting-label">"Model"</span>
                 <Select
                     options=models label="Model" disabled
@@ -174,7 +174,7 @@ pub fn ConfigPicker(
                 />
             </div>
             <Show when=move || !efforts.with(Vec::is_empty)>
-                <div class="field">
+                <div class="config-row">
                     <span class="setting-label">"Reasoning effort"</span>
                     <Select
                         label="Reasoning effort" disabled
@@ -188,13 +188,14 @@ pub fn ConfigPicker(
                     />
                 </div>
             </Show>
-            <div class="field">
-                <span class="setting-label">"Permissions"</span>
+            <div class="config-row">
+                <div>
+                    <span class="setting-label">"Permissions"</span>
+                    <p class="note">{move || value.with(|c| c.mode).hint()}</p>
+                </div>
                 // Rebuilt when the agent changes, since each agent offers its own modes.
                 {move || {
                     let modes = agent.with(|agent| modes_for(agent.as_ref()));
-                    let shown = value.with(|c| c.mode);
-                    let hint = shown.hint();
                     view! {
                         <Segmented
                             label="Permissions" options=mode_choices(&modes) disabled
@@ -205,7 +206,6 @@ pub fn ConfigPicker(
                                 on_change.run(next);
                             }
                         />
-                        <p class="note">{hint}</p>
                     }
                 }}
             </div>

@@ -176,12 +176,14 @@
 .icon-segments > button:hover {
   color: var(--foreground);
 }
-.icon-segments > button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--foreground);
-}
+/* What is on is written in ink. Several are on at once, and a fill for each would be louder
+   than the names of the files. */
+.icon-segments > button[aria-pressed="true"],
 .diff-tools .button[aria-pressed="true"] > .icon {
   color: var(--foreground);
+}
+.diff-tools .button[aria-pressed="true"]:not(:hover) {
+  background: none;
 }
 .icon-segments > button:focus-visible {
   outline-offset: -2px;
@@ -521,11 +523,17 @@
 }
 
 /* The list of files on the right */
+/* On the ground of the list, which tells it from what it is beside. */
 .explorer {
+  --background: var(--list);
   position: relative;
   flex: none;
   display: flex;
   min-width: 0;
+  background: var(--background);
+}
+.explorer > .splitter:not(:hover, .dragging, :focus-visible) {
+  background: transparent;
 }
 .explorer-body {
   flex: 1;
@@ -534,7 +542,7 @@
   min-width: 0;
 }
 .explorer-head {
-  margin-bottom: 0.25rem;
+  margin-block: 0.25rem;
   padding-inline: 0.75rem 0.5rem;
   color: var(--muted-foreground);
   font-size: var(--text-xs);

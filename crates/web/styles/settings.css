@@ -6,8 +6,13 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  flex-wrap: wrap;
   min-height: 3.5rem;
-  padding-inline: 1.25rem 3.5rem;
+  padding: 0.5rem 3.5rem 0.5rem 1.25rem;
+}
+/* With large text the controls go under the title before it is cut. */
+.modal-bar .crumbs {
+  flex: 1 1 auto;
 }
 .modal-bar .crumbs ol {
   align-items: baseline;
@@ -248,6 +253,10 @@
 .sblock-head > :first-child {
   flex: 1 1 8rem;
   min-width: 0;
+}
+/* Alone on its line. */
+.sblock-actions:only-child {
+  justify-content: flex-end;
 }
 .sblock-actions {
   display: flex;
@@ -732,7 +741,7 @@
   background: var(--success);
 }
 .dot-checking {
-  background: var(--info);
+  background: var(--foreground);
 }
 .dot-warning {
   background: var(--warning);
@@ -814,12 +823,24 @@
 }
 .config-picker {
   display: grid;
-  gap: 0.75rem;
+  gap: 1.25rem;
+  min-width: 0;
+}
+.config-row {
+  display: grid;
+  gap: 0.5rem;
   justify-items: start;
   min-width: 0;
 }
-.config-picker .field {
-  justify-items: start;
+.config-row .note {
+  margin-top: 0.125rem;
+}
+@container (min-width: 32rem) {
+  .srow .config-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 2rem;
+  }
 }
 .setting-label,
 .field-label {

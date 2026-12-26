@@ -119,6 +119,42 @@ mod tests {
         }
     }
 
+    fn luminance(colour: &str) -> f64 {
+        let channel = |at: usize| {
+            let value = u8::from_str_radix(&colour[at..at + 2], 16).expect("two digits");
+            let value = f64::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+    }
+
+    fn contrast(one: &str, other: &str) -> f64 {
+        let (one, other) = (luminance(one) + 0.05, luminance(other) + 0.05);
+        one.max(other) / one.min(other)
+    }
+
+    #[test]
+    fn the_mark_of_your_turn_stands_out_on_the_list() {
+        assert!((contrast("#ffffff", "#000000") - 21.0).abs() < 0.001);
+        for palette in Palette::ALL {
+            let rules = sheet(*palette);
+            let start = rules.find("--turn-mark: light-dark(").expect("a mark") + 24;
+            let (light, rest) = rules[start..].split_once(", ").expect("two colours");
+            let dark = rest.split_once(')').expect("the end of the colours").0;
+            for (mark, list) in [
+                (light, of(*palette, false).sidebar),
+                (dark, of(*palette, true).sidebar),
+            ] {
+                let ratio = contrast(mark, list);
+                assert!(ratio >= 3.0, "{palette:?} {mark} on {list}: {ratio:.2}");
+            }
+        }
+    }
+
     #[test]
     fn the_two_modes_of_a_palette_differ() {
         for palette in Palette::ALL {

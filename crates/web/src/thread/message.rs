@@ -19,6 +19,7 @@ use rustycrew_proto::{
     Attachment, ItemBody, MessageState, OriginKind, ReviewComment, TurnId, TurnStatus,
 };
 use std::sync::Arc;
+use wasm_bindgen::JsCast;
 
 /// A message this tall is folded, to that height: see `.said-body.folded`.
 const TALL: i32 = 352;
@@ -73,13 +74,14 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
         let (heading, rest) = heading(&text);
         let (heading, rest) = (heading.to_owned(), rest.to_owned());
         let copied = StoredValue::new(text);
+        let touched = RwSignal::new(false);
         let source = if state.is_steer() {
             None
         } else {
             source(chat, turn)
         };
         Some(view! {
-            <article class="said" aria-label="You">
+            <article class="said" class:touched=touched aria-label="You">
                 {steer(state)}
                 {source.is_some().then(|| view! { <p class="said-by">"Sent by RustyCrew"</p> })}
                 {fresh.then(|| view! {
@@ -88,10 +90,12 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
                 {(!pictures.is_empty()).then(|| view! { <Pictures pictures/> })}
                 {(!files.is_empty()).then(|| view! { <Files files/> })}
                 {has_words.then(|| view! {
-                    <div class="said-words">
+                    <div class="said-words" on:click=move |event| if is_plain_touch(&event) {
+                        touched.update(|touched| *touched = !*touched);
+                    }>
                         <Folded key=key.get_value() source>
                             {(!heading.is_empty()).then(|| view! {
-                                <div class="said-heading"><Lite text=heading/></div>
+                                <h2 class="said-heading"><Lite text=heading/></h2>
                             })}
                             {(!rest.is_empty()).then(|| view! { <Lite text=rest/> })}
                             <Comments comments/>
@@ -110,6 +114,20 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
             </article>
         })
     }
+}
+
+/// Not on something in the message that has its own answer, nor the end of a selection.
+fn is_plain_touch(event: &web_sys::MouseEvent) -> bool {
+    let target = event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+    let answers = target.is_none_or(|target| matches!(target.closest("a, button"), Ok(Some(_))));
+    let selected = window()
+        .get_selection()
+        .ok()
+        .flatten()
+        .is_some_and(|selection| !selection.is_collapsed());
+    !answers && !selected
 }
 
 /// The first paragraph of a message when it is short enough to head the turn, then the rest.

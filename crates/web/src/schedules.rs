@@ -87,7 +87,6 @@ pub fn Schedules() -> impl IntoView {
             fallback=move || view! { <Empty editing locked/> }
         >
             <Block
-                title="Scheduled tasks"
                 description="Each task sends its prompt to an agent on its own, and shows up in the sidebar as a thread when it runs."
                 actions=move || view! {
                     <Button
@@ -187,7 +186,7 @@ fn target_text(app: App, target: &ScheduleTarget) -> String {
 fn badge_kind(status: RunStatus) -> BadgeKind {
     match status {
         RunStatus::Never | RunStatus::Queued | RunStatus::Unknown => BadgeKind::Outline,
-        RunStatus::Running => BadgeKind::Info,
+        RunStatus::Running => BadgeKind::Secondary,
         RunStatus::Succeeded => BadgeKind::Success,
         RunStatus::Failed => BadgeKind::Error,
     }

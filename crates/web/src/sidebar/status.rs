@@ -26,7 +26,7 @@ fn tone(label: Label) -> &'static str {
     match label {
         Label::Approval | Label::Input => "status-label turn",
         Label::Limited => "status-label warning",
-        Label::Woke => "status-label info",
+        Label::Woke => "status-label",
         Label::SettingUp | Label::Working | Label::Waiting => "status-label muted",
         Label::Failed => "status-label error",
         Label::Done => "status-label success",

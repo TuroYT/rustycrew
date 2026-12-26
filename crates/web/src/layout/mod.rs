@@ -323,7 +323,7 @@ fn Screen() -> impl IntoView {
         // Those two open over a screen: `Router::workspace` never names them.
         Route::Settings(_) | Route::Usage | Route::NotFound => view! {
             <WorkspaceHeader crumbs=|| view! { <Crumb>"Page not found"</Crumb> }/>
-            <div class="empty">
+            <div class="empty-page lane">
                 <h2>"Nothing lives at this address."</h2>
                 <p>"The thread may have been deleted, or the link is not complete."</p>
                 <a class=button_classes(Kind::Primary, Size::Normal) href=app.router.href(Route::New { project: None })>"Start a new thread"</a>

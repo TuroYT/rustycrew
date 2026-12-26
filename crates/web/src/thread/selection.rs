@@ -109,9 +109,11 @@ fn add(piece: &Piece, out: &mut Blocks) {
             // `Insight` and the others are written as they are named.
             out.push(format!("[!{}]", piece.plain().trim().to_uppercase()));
         }
-        "p" => out.push(line(inside)),
-        "h2" | "h3" | "h4" | "h5" | "h6" => {
-            let level = usize::from(piece.tag.as_bytes()[1] - b'1');
+        // The second is what a message, a request or a plan is called.
+        "p" | "h2" => out.push(line(inside)),
+        "h3" | "h4" | "h5" | "h6" => {
+            // One in an answer stands two levels under the title of the page.
+            let level = usize::from(piece.tag.as_bytes()[1] - b'2');
             out.push(format!("{} {}", "#".repeat(level), line(inside).trim()));
         }
         "ul" | "ol" => out.push(list(piece)),
@@ -506,7 +508,8 @@ mod tests {
             vec![of("thead", vec![row("th")]), of("tbody", vec![row("td")])],
         );
         let pieces = [
-            of("h2", vec![text("T")]),
+            of("h2", vec![text("Q")]),
+            of("h3", vec![text("T")]),
             numbered,
             code,
             alert,
@@ -515,7 +518,7 @@ mod tests {
         ];
         assert_eq!(
             markdown(&pieces),
-            "# T\n\n\
+            "Q\n\n# T\n\n\
              9. a\n   - [x] b\n   - [ ] b\n10. c\n\n\
              ````rust\n```\n````\n\n\
              > [!NOTE]\n> d\n\n\
