@@ -280,7 +280,12 @@ fn upload(size: usize, answer: impl Fn(&mut Machine) -> bool) -> Result<Answer, 
     let progress = Cell::new(0);
     let read = async |from: u64, to: u64| Ok(vec![5; (to - from) as usize]);
     let sent = |bytes| progress.set(bytes);
-    let mut asking = Box::pin(line.request(("POST", "/api/x"), size as u64, read, sent));
+    let mut asking = Box::pin(line.request(
+        r#"{"method":"POST","path":"/api/x"}"#,
+        size as u64,
+        read,
+        sent,
+    ));
     for _ in 0..5_000 {
         if let Some(answered) = (&mut asking).now_or_never() {
             if answered.is_ok() && machine.bodies() == size {
@@ -347,7 +352,7 @@ fn an_early_answer_stops_the_upload() {
 fn a_dropped_request_is_given_up_at_the_machine() {
     let (mut machine, line, _frames) = opened();
     let read = async |_, _| Ok(Vec::new());
-    let mut asking = Box::pin(line.request(("GET", "/api/x"), 0, read, |_| {}));
+    let mut asking = Box::pin(line.request(r#"{"method":"GET","path":"/api/x"}"#, 0, read, |_| {}));
     assert!((&mut asking).now_or_never().is_none());
     settle(&mut machine, &line);
     drop(asking);
@@ -369,7 +374,14 @@ fn more_requests_than_fit_wait_for_their_turn() {
     let (mut machine, line, _frames) = opened();
     let read = async |_, _| Ok(Vec::new());
     let mut all: Vec<_> = (0..rustycrew_peer::MAX_STREAMS + 5)
-        .map(|_| Some(Box::pin(line.request(("GET", "/x"), 0, read, |_| {}))))
+        .map(|_| {
+            Some(Box::pin(line.request(
+                r#"{"method":"GET","path":"/x"}"#,
+                0,
+                read,
+                |_| {},
+            )))
+        })
         .collect();
     let mut done = 0;
     for _ in 0..200 {
@@ -417,7 +429,7 @@ fn a_full_socket_gets_nothing_more_until_it_empties() {
 fn the_end_of_the_line_fails_what_waits_and_says_goodbye() {
     let (mut machine, line, frames) = opened();
     let read = async |_, _| Ok(Vec::new());
-    let mut asking = Box::pin(line.request(("GET", "/api/x"), 0, read, |_| {}));
+    let mut asking = Box::pin(line.request(r#"{"method":"GET","path":"/api/x"}"#, 0, read, |_| {}));
     assert!((&mut asking).now_or_never().is_none());
     drop(frames);
     assert!(asking.now_or_never().unwrap().is_err());

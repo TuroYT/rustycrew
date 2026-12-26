@@ -29,6 +29,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use link::{Channel, Link, Outbox, Refusal};
 use pictures::Pictures;
+use rustycrew_peer::MAX_CLIENT_MESSAGE;
 use rustycrew_proto::rpc::{Ping, Rpc};
 use rustycrew_proto::version::Offer;
 use rustycrew_proto::*;
@@ -83,6 +84,8 @@ struct Inner {
     transport: RefCell<Transport>,
     pending: RefCell<HashMap<u64, Waiter>>,
     last_id: Cell<u64>,
+    /// Who waits for the connection.
+    arrivals: RefCell<Vec<oneshot::Sender<()>>>,
     wake: mpsc::UnboundedSender<()>,
 }
 
@@ -108,6 +111,22 @@ fn dropped() -> RpcError {
         ErrorCode::External,
         "The connection dropped before the server answered. Check whether it was done before trying again.",
     )
+}
+
+/// Whether a message of so many bytes can leave.
+fn check_size(bytes: usize) -> Result<(), RpcError> {
+    if bytes <= MAX_CLIENT_MESSAGE {
+        return Ok(());
+    }
+    let size = |bytes: usize| bytes.div_ceil(1024 * 1024);
+    Err(RpcError::new(
+        ErrorCode::Invalid,
+        format!(
+            "This is too large to be sent at once ({} MiB, and at most {} MiB pass). Nothing was changed.",
+            size(bytes),
+            size(MAX_CLIENT_MESSAGE)
+        ),
+    ))
 }
 
 /// The call repeats something this page read but did not understand.
@@ -136,6 +155,7 @@ impl Net {
                 transport: RefCell::default(),
                 pending: RefCell::default(),
                 last_id: Cell::new(0),
+                arrivals: RefCell::default(),
                 wake,
             })),
         };
@@ -156,6 +176,16 @@ impl Net {
         self.status
             .try_with_untracked(|status| *status == Connection::Live)
             .unwrap_or(false)
+    }
+
+    /// Waits until calls can be sent.
+    pub async fn once_live(&self) {
+        if self.is_live() {
+            return;
+        }
+        let (arrival, arrived) = oneshot::channel();
+        self.inner().arrivals.borrow_mut().push(arrival);
+        let _ = arrived.await;
     }
 
     fn is_unpaired(&self) -> bool {
@@ -209,6 +239,10 @@ impl Net {
         let Ok(text) = serde_json::to_string(&ClientFrame { id, call }) else {
             return waiter(Err(too_old()));
         };
+        // The server would end the connection, and every call that waits with it.
+        if let Err(error) = check_size(text.len()) {
+            return waiter(Err(error));
+        }
         inner.last_id.set(id);
         if outbox.send(&text) {
             inner.pending.borrow_mut().insert(id, waiter);
@@ -315,6 +349,7 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
             }
             // A connection that opened and broke, which the link is already repairing.
             End::Lost { .. } if net.link().returns_by_itself() => {
+                put(&net.problem, None);
                 net.hang_up(Connection::Retrying);
             }
             End::Later { wait_ms, problem } => {
@@ -322,6 +357,8 @@ async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
                 pause(net, &mut woken, wait_ms).await;
             }
             End::Lost { lived } => {
+                // An earlier reason is not the one of now.
+                put(&net.problem, None);
                 attempt = if lived >= HEALTHY_MS { 0 } else { attempt + 1 };
                 let wait = backoff::delay_ms(attempt, js_sys::Math::random());
                 pause(net, &mut woken, wait as u32).await;
@@ -388,6 +425,9 @@ pub fn greet(app: App, hello: Hello) {
     app.git.clear();
     app.net.status.set(Connection::Live);
     put(&app.net.problem, None);
+    for arrival in app.net.inner().arrivals.take() {
+        let _ = arrival.send(());
+    }
     app.open.resume();
     app.terminals.resume();
 }
@@ -473,6 +513,14 @@ mod tests {
 
     fn with_net(test: impl FnOnce(Net)) {
         Owner::new().with(|| test(Net::new(Direct).0));
+    }
+
+    #[test]
+    fn only_a_message_over_the_limit_stays_here() {
+        assert_eq!(check_size(0), Ok(()));
+        assert_eq!(check_size(MAX_CLIENT_MESSAGE), Ok(()));
+        let error = check_size(MAX_CLIENT_MESSAGE + 1).unwrap_err();
+        assert!(error.message.contains("(9 MiB, and at most 8 MiB pass)"));
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod switcher;
 pub use link::Native;
 pub use switcher::Switcher;
 
+use crate::prefs::storage;
 use frames::State;
 use futures_channel::oneshot;
 use leptos::prelude::*;
@@ -24,6 +25,8 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::MessageEvent;
 
 const OBJECT: &str = "rustycrewShell";
+/// Holds the key of the machine whose page this is. The shell adds it.
+const MACHINE: &str = "meta[name=rustycrew-machine]";
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -184,6 +187,11 @@ pub fn start() -> Option<Native> {
     if !shell.is_object() {
         return None;
     }
+    // Before anything reads what was kept: all machines share the origin of the page.
+    let machine = document().query_selector(MACHINE).ok().flatten();
+    if let Some(machine) = machine.and_then(|meta| meta.get_attribute("content")) {
+        storage::use_scope(&machine);
+    }
     let phone = Phone {
         shell: StoredValue::new_local(shell.clone()),
         machines: RwSignal::new(Machines::default()),
@@ -255,6 +263,8 @@ impl Phone {
                 ("--safe-left", left),
             ]),
             Ok(ToPage::Machines { current, list }) => {
+                let known = list.iter().map(|machine| machine.id.as_str());
+                storage::keep_machines(known.chain([current.as_str()]));
                 self.machines.set(Machines { current, list });
             }
             Ok(ToPage::Back) => self.back(),

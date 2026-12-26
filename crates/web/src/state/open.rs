@@ -1,5 +1,6 @@
 //! Which conversations are open, and their subscriptions.
 
+use super::put;
 use super::shell::Shell;
 use super::thread::{Applied, Phase, ThreadState};
 use crate::net::Net;
@@ -257,8 +258,12 @@ impl OpenThreads {
             limit: PAGE,
         };
         self.net.call_then(call, move |reply| {
-            if let Ok(page) = reply {
-                state.prepend(page);
+            match reply {
+                Ok(page) => {
+                    put(&state.older_problem, None);
+                    state.prepend(page);
+                }
+                Err(error) => put(&state.older_problem, Some(error.message)),
             }
             state.loading_older.set(false);
         });

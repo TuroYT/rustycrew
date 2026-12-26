@@ -18,6 +18,15 @@ class PageTest {
         assertTrue(contentPolicy("<script>x</script><script>x</script>").contains("sha256-LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE='"))
     }
 
+    @Test
+    fun `the page says whose it is`() {
+        val meta = { key: String -> "<head><meta name=\"rustycrew-machine\" content=\"$key\" />" }
+        val page = "<html><head><title>é</title></head><pre><head></pre>"
+        assertEquals("<html>${meta("0af9")}<title>é</title></head><pre><head></pre>", pageOf("0af9", page))
+        assertEquals("${meta("ab")}", pageOf("a\">b", "<head>"))
+        assertEquals(contentPolicy("<head><script>x</script>"), contentPolicy(pageOf("ab", "<head><script>x</script>")))
+    }
+
     private fun message(length: Int, rest: ByteArray) =
         byteArrayOf(SAVE, 0, 0, 0, length.toByte()) + rest
 

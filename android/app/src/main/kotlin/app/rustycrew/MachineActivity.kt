@@ -52,9 +52,11 @@ private const val CRASH_MS = 5_000L
 // `canShowPage` checks them before there is a page.
 @SuppressLint("RequiresFeature")
 class MachineActivity : Screen(), PageHost {
+    /** Also read by the thread that answers the page. */
+    @Volatile
     private lateinit var id: String
     private lateinit var frame: FrameLayout
-    private val assets by lazy { PageAssets(applicationContext.assets, app.shares) }
+    private val assets by lazy { PageAssets(applicationContext.assets, app.shares) { id } }
     private var web: PageView? = null
     private var url = PAGE
     private var loadedAt = 0L

@@ -12,11 +12,33 @@ use web_sys::{Blob, BlobPropertyBag};
 struct RequestHead<'a> {
     method: &'a str,
     path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_type: Option<&'a str>,
 }
 
 /// The first part of a request.
 pub fn head(method: &str, path: &str) -> Result<String, RpcError> {
-    serde_json::to_string(&RequestHead { method, path })
+    write_head(method, path, None)
+}
+
+/// The first part of an upload. The type is a hint for the agent, as the browser gives it to a
+/// server that it reaches directly.
+pub fn upload_head(path: &str, file: &Blob) -> Result<String, RpcError> {
+    let mime = file.type_();
+    write_head(
+        "POST",
+        path,
+        Some(mime.as_str()).filter(|mime| !mime.is_empty()),
+    )
+}
+
+fn write_head(method: &str, path: &str, content_type: Option<&str>) -> Result<String, RpcError> {
+    let head = RequestHead {
+        method,
+        path,
+        content_type,
+    };
+    serde_json::to_string(&head)
         .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))
 }
 
@@ -95,4 +117,21 @@ pub fn too_many() -> RpcError {
         ErrorCode::Conflict,
         "Too many files are on their way. Try again in a moment.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_type_is_said_only_when_it_is_known() {
+        assert_eq!(
+            head("GET", "/é").unwrap(),
+            r#"{"method":"GET","path":"/é"}"#
+        );
+        assert_eq!(
+            write_head("POST", "/a", Some("application/pdf")).unwrap(),
+            r#"{"method":"POST","path":"/a","content_type":"application/pdf"}"#
+        );
+    }
 }
