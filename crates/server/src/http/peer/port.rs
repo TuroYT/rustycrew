@@ -1,7 +1,7 @@
 //! One link and what its circuits share. Whoever touches the link goes through [`Port::act`],
 //! which hands out what came of it, so nothing waits unread inside.
 
-use super::{Web, tally::Share};
+use super::{Place, Web, tally::Share};
 use crate::{Shared, hub::ClientId};
 use rustycrew_peer::{
     Circuit, CloseCode, Event, FRAME_COST, Lane, Link, LinkEvent, OpenRequest, PING_EVERY, Side,
@@ -9,7 +9,6 @@ use rustycrew_peer::{
 use rustycrew_proto::DeviceId;
 use std::{
     collections::HashMap,
-    net::IpAddr,
     pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -47,7 +46,7 @@ struct State {
     link: Link,
     seats: HashMap<u32, Seat>,
     /// Only for an accepted socket: one that this machine dialled has the limit of its link.
-    place: Option<Share<IpAddr>>,
+    place: Option<Place>,
 }
 
 impl State {
@@ -107,7 +106,7 @@ struct Member {
 
 impl Port {
     /// The end that accepted a socket. `place` counts it among those of its address.
-    pub fn accept(web: &Web, place: Share<IpAddr>) -> (Arc<Self>, mpsc::UnboundedReceiver<Asked>) {
+    pub fn accept(web: &Web, place: Place) -> (Arc<Self>, mpsc::UnboundedReceiver<Asked>) {
         let link = Link::accept(Side::Machine, web.peers.greeting());
         Self::new(web, link, Some(place))
     }
@@ -121,7 +120,7 @@ impl Port {
     fn new(
         web: &Web,
         link: Link,
-        place: Option<Share<IpAddr>>,
+        place: Option<Place>,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<Asked>) {
         let (asked, waiting) = mpsc::unbounded_channel();
         let port = Self {

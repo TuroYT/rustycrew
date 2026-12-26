@@ -1,7 +1,11 @@
 //! Calls on threads that need more than a hand-over to the engine.
 
 use super::{Reply, not_found};
-use crate::{Shared, engine::NewThread, util::internal};
+use crate::{
+    Shared,
+    engine::{NewThread, limits},
+    util::internal,
+};
 use rustycrew_proto::{rpc::*, *};
 
 /// Most hits a search returns, and most items one page holds.
@@ -64,7 +68,7 @@ pub async fn items_before(app: &Shared, call: ItemsBefore) -> Reply<ItemPage> {
     {
         return Err(not_found("This thread no longer exists."));
     }
-    let (items, has_older) = app
+    let (mut items, mut has_older) = app
         .store
         .items_before(
             &call.thread_id,
@@ -73,5 +77,6 @@ pub async fn items_before(app: &Shared, call: ItemsBefore) -> Reply<ItemPage> {
         )
         .await
         .map_err(internal)?;
+    has_older |= limits::page(&mut items);
     Ok(ItemPage { items, has_older })
 }

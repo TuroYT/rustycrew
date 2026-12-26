@@ -1525,6 +1525,52 @@ async fn threads_are_subscribed_searched_and_paged() {
 }
 
 #[tokio::test]
+async fn long_rows_come_in_pages_that_a_connection_can_carry() {
+    const ROWS: i64 = 200;
+    let world = World::new().await;
+    let thread = world.thread(PermissionMode::FullAccess, None).await;
+    let rows = (0..ROWS).map(|at| Item {
+        id: format!("row{at}").into(),
+        turn_id: None,
+        parent_id: None,
+        ordinal: 1_000 + at,
+        created_at: 0,
+        ended_at: Some(0),
+        body: ItemBody::Assistant {
+            text: "é".repeat(30_000),
+            streaming: false,
+        },
+    });
+    let store = &world.app.store;
+    store.items_save(&thread.id, rows.collect()).await.unwrap();
+
+    let (client, _frames) = world.app.hub.connect();
+    let id = thread.id.clone();
+    let device = device(Access::Full);
+    let view = world.call_from(client, &device, ThreadSubscribe { id });
+    let view = view.await.unwrap();
+    let sent = serde_json::to_vec(&view).unwrap().len();
+    assert!(sent < rustycrew_peer::MAX_MESSAGE, "{sent} bytes");
+    let mut has_older = view.has_older;
+    let mut seen: Vec<i64> = view.items.iter().map(|item| item.ordinal).collect();
+    assert!(has_older && *seen.last().unwrap() == 1_000 + ROWS - 1);
+    while has_older {
+        let page = world.call(ItemsBefore {
+            thread_id: thread.id.clone(),
+            ordinal: seen[0],
+            limit: 500,
+        });
+        let page = page.await.unwrap();
+        assert!(serde_json::to_vec(&page).unwrap().len() < rustycrew_peer::MAX_MESSAGE);
+        assert!(!page.items.is_empty());
+        seen.splice(..0, page.items.iter().map(|item| item.ordinal));
+        has_older = page.has_older;
+    }
+    seen.retain(|ordinal| *ordinal >= 1_000);
+    assert!(seen.into_iter().eq(1_000..1_000 + ROWS), "none is missing");
+}
+
+#[tokio::test]
 async fn calls_pass_through_to_the_engine() {
     let world = World::new().await;
     let created = world

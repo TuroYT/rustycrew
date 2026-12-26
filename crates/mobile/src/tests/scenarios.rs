@@ -331,7 +331,9 @@ async fn too_much_is_refused_without_harm_to_the_rest() {
         .send(frame(BODY, 1, &vec![0; 256 * 1024 + 1]));
     assert_eq!(screen.frame(RESET).await, too_large(1));
     // A message over the limit of a client.
-    screen.session.send(vec![MESSAGE; 2 * 1024 * 1024 + 2]);
+    screen
+        .session
+        .send(vec![MESSAGE; rustycrew_peer::MAX_CLIENT_MESSAGE + 2]);
     assert_eq!(screen.frame(RESET).await, too_large(0));
     // A head over the limit.
     screen

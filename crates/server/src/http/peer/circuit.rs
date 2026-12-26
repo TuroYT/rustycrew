@@ -176,8 +176,8 @@ async fn enter(
     let (registration, frames) = Registration::new(&web.app);
     let client = registration.client;
     let session = Auth::socket_opened(&web.app, &device.id, client, Identity::Key(key));
-    // It may have been revoked just before it was registered.
-    session.check().await.map_err(|end| match end {
+    // It may have been revoked, or got another access, just before it was registered.
+    let device = session.check().await.map_err(|end| match end {
         End::Revoked => Turned::Away(Refusal::NotApproved),
         End::Barred => Turned::Away(Refusal::NotAllowed),
         _ => Turned::Closed(CloseCode::Busy),

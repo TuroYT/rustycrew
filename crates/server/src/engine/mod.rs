@@ -6,7 +6,7 @@ mod checkpoint;
 mod events;
 mod fork;
 mod housekeeping;
-mod limits;
+pub(crate) mod limits;
 mod message;
 mod organize;
 mod queue;
@@ -516,12 +516,13 @@ impl Engine {
         };
         let turns = store.turns(id).await.map_err(internal)?;
         let page = store.items_before(id, None, PAGE).await;
-        let (mut items, has_older) = page.map_err(internal)?;
+        let (mut items, mut has_older) = page.map_err(internal)?;
         for live in gate.live() {
             if let Some(item) = items.iter_mut().find(|item| item.id == live.id) {
                 *item = live;
             }
         }
+        has_older |= limits::page(&mut items);
         let requests = store.requests(id).await.map_err(internal)?;
         let queue = store.queue(id).await.map_err(internal)?;
         if let Some(client) = subscriber {

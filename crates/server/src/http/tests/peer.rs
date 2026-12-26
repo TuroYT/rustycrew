@@ -1,6 +1,7 @@
 //! `/peer` over a real port, with a client that speaks the protocol of the app.
 
 use super::*;
+use crate::http::peer::MAX_THROUGH_PROXY;
 use crate::util::{now, sha256_hex};
 use futures_util::FutureExt;
 use p256::ecdsa::{self, SigningKey, signature::Signer};
@@ -241,11 +242,25 @@ async fn dial(
     server: &TestServer,
     origin: Option<&str>,
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, u16> {
+    dial_with(server, origin.map(|origin| ("Origin", origin))).await
+}
+
+/// As a proxy on this machine passes a visitor on.
+async fn dial_for(
+    server: &TestServer,
+    forwarded: &str,
+) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, u16> {
+    dial_with(server, Some(("X-Forwarded-For", forwarded))).await
+}
+
+async fn dial_with(
+    server: &TestServer,
+    header: Option<(&'static str, &str)>,
+) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, u16> {
     let url = format!("ws://{}/peer", server.address);
     let mut request = url.into_client_request().unwrap();
-    if let Some(origin) = origin {
-        let headers = request.headers_mut();
-        headers.insert("Origin", origin.parse().unwrap());
+    if let Some((name, value)) = header {
+        request.headers_mut().insert(name, value.parse().unwrap());
     }
     match connect_async(request).await {
         Ok((socket, _)) => Ok(socket),
@@ -725,6 +740,61 @@ async fn eight_unfinished_handshakes_fill_an_address() {
 }
 
 #[tokio::test]
+async fn visitors_behind_a_proxy_are_counted_apart() {
+    let server = TestServer::start().await;
+    let mut waiting = Vec::new();
+    for _ in 0..MAX_UNFINISHED {
+        // Only the last address is the proxy's word.
+        waiting.push(
+            dial_for(&server, "198.51.100.9, 203.0.113.1")
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(dial_for(&server, "203.0.113.1:4000").await.err(), Some(429));
+    waiting.push(dial_for(&server, "203.0.113.1, 203.0.113.2").await.unwrap());
+    // Without a proxy, the address of the socket counts.
+    waiting.push(dial(&server, None).await.unwrap());
+    let nonsense = dial_for(&server, "unknown").await.unwrap();
+
+    // Invented addresses do not help past the limit of the proxy.
+    for at in MAX_UNFINISHED + 1..MAX_THROUGH_PROXY {
+        let visitor = format!("2001:db8:{at:x}::1");
+        waiting.push(dial_for(&server, &visitor).await.unwrap());
+    }
+    assert_eq!(dial_for(&server, "192.0.2.1").await.err(), Some(429));
+    drop((waiting, nonsense));
+    let start = Instant::now();
+    while dial_for(&server, "192.0.2.1").await.is_err() {
+        assert!(start.elapsed() < SOON);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_changed_access_ends_what_was_let_in_before() {
+    let mut timing = socket::Timing::default();
+    timing.renew = Duration::from_millis(50);
+    let server = TestServer::with(timing, &[]).await;
+    let mut browser = Phone::dial(&server, 1).await;
+    browser.about = "Firefox\nbrowser";
+    let code = server.code(Access::Full).await;
+    let circuit = browser.enter(pairing(&code)).await.unwrap();
+    assert_eq!(granted(&mut browser, circuit).await, Access::Full);
+    // As when the rule changes just before the circuit is registered: nobody cuts it.
+    let store = &server.app.store;
+    store
+        .connect_browsers_set(BrowserRule::Watch)
+        .await
+        .unwrap();
+    server.app.connect.set_rule(BrowserRule::Watch);
+    let done = Some(Event::Closed(CloseCode::Done));
+    assert_eq!(browser.end(circuit).await, done);
+    let circuit = browser.enter(to(&server)).await.unwrap();
+    assert_eq!(granted(&mut browser, circuit).await, Access::ReadOnly);
+}
+
+#[tokio::test]
 async fn a_handshake_that_stops_halfway_is_closed_in_time() {
     let server = with_handshake(Duration::from_millis(300)).await;
     let (mut phone, open) = Phone::paired(&server, 1, Access::Full).await;
@@ -743,8 +813,8 @@ async fn messages_that_never_end_are_limited_for_each_device() {
     let server = TestServer::start().await;
     let (mut first, circuit) = Phone::paired(&server, 1, Access::Full).await;
     let mut phones = Vec::new();
-    // Eight messages without their end stay just under 16 MiB.
-    for _ in 0..8 {
+    // Two messages without their end stay just under 16 MiB.
+    for _ in 0..2 {
         let mut phone = Phone::dial(&server, 1).await;
         let circuit = phone.enter(to(&server)).await.unwrap();
         assert_eq!(phone.send_unfinished(circuit).await, None);
