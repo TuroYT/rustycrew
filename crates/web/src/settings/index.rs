@@ -53,6 +53,15 @@ entries! {
     SHELL = General, "shell", "Shell for terminals",
         "A path or a command name. Empty uses your login shell, or PowerShell on Windows.";
 
+    APP_NOTICES = General, "app-notices", "Notifications on this phone",
+        "News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later.";
+    APP_NOTICES_BLOCKED = General, "app-notices-blocked", "Android blocks these notifications",
+        "Allow notifications for RustyCrew in the settings of Android.";
+    APP_NOTICES_WAITING = General, "app-notices-waiting", "Only when a thread needs you",
+        "Approvals, questions and failures. Finished turns stay quiet.";
+    APP_BATTERY = General, "app-battery", "News while the phone lies still",
+        "Android cuts the network of an app then, unless you exempt it from battery optimization.";
+    APP_WATCHED = General, "app-watched", "Machines", "";
     APP_LOCK = General, "app-lock", "App lock",
         "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it.";
     APP_CHECKS = General, "app-checks", "Look for new versions of the app",
@@ -141,7 +150,16 @@ entries! {
 }
 
 /// Rows that only the Android app has.
-const OF_APP: [&Entry; 3] = [&APP_LOCK, &APP_CHECKS, &APP_VERSION];
+const OF_APP: [&Entry; 4] = [&APP_NOTICES, &APP_LOCK, &APP_CHECKS, &APP_VERSION];
+/// Rows that the app has only after a choice in another one.
+const HIDDEN_ROWS: [&Entry; 4] = [
+    &APP_NOTICES_BLOCKED,
+    &APP_NOTICES_WAITING,
+    &APP_BATTERY,
+    &APP_WATCHED,
+];
+/// Rows about what a browser does and the app does itself.
+const OF_BROWSER: [&Entry; 2] = [&NOTIFICATIONS, &NOTIFY_WAITING];
 
 /// Rows that match `query`, the best first: a title that starts with the words, then any
 /// title, then a description or the name of the page. Every word must be found.
@@ -152,7 +170,10 @@ pub fn search(query: &str, in_app: bool) -> Vec<&'static Entry> {
     }
     let mut found: Vec<(u8, &'static Entry)> = ALL
         .iter()
-        .filter(|entry| in_app || !OF_APP.contains(entry))
+        .filter(|entry| {
+            let others = if in_app { &OF_BROWSER[..] } else { &OF_APP };
+            !others.contains(entry) && !HIDDEN_ROWS.contains(entry)
+        })
         .filter_map(|entry| {
             let title = entry.title.to_lowercase();
             let rest = format!("{} {}", entry.hint, entry.section.label()).to_lowercase();
@@ -238,6 +259,12 @@ mod tests {
     fn rows_of_the_app_are_found_only_there() {
         let has = |in_app| search("app lock", in_app).contains(&&APP_LOCK);
         assert!(has(true) && !has(false));
+        // Each has its own notifications.
+        let first = |in_app| search("notifications", in_app)[0].id;
+        assert_eq!(
+            (first(true), first(false)),
+            ("app-notices", "notifications")
+        );
     }
 
     #[test]
