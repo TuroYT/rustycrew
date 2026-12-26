@@ -67,8 +67,8 @@ function Wait-End($App, [string]$What) {
     Assert 'no process of it is left' (-not (Get-Process rustycrew-desktop -ErrorAction SilentlyContinue))
 }
 
-# The value of a script, run in the page.
-function Invoke-Page([string]$Script) {
+# The value of a script, run in the page. $Pressed: as if the user had just pressed something.
+function Invoke-Page([string]$Script, [bool]$Pressed = $false) {
     $page = Wait-For 'the page to take scripts' 20 {
         $pages = Invoke-RestMethod "http://127.0.0.1:$debug/json"
         $pages | Where-Object { $_.type -eq 'page' -and $_.url -like 'http://127.0.0.1:*' } | Select-Object -First 1
@@ -77,7 +77,7 @@ function Invoke-Page([string]$Script) {
     $socket = [Net.WebSockets.ClientWebSocket]::new()
     try {
         [void]$socket.ConnectAsync($page.webSocketDebuggerUrl, $limit.Token).GetAwaiter().GetResult()
-        $ask = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Script; awaitPromise = $true; returnByValue = $true } }
+        $ask = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Script; awaitPromise = $true; returnByValue = $true; userGesture = $Pressed } }
         $bytes = [Text.Encoding]::UTF8.GetBytes(($ask | ConvertTo-Json -Compress -Depth 5))
         [void]$socket.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true, $limit.Token).GetAwaiter().GetResult()
         $answer = [IO.MemoryStream]::new()
@@ -100,7 +100,21 @@ function Invoke-Page([string]$Script) {
 # Files that the page makes, two in a row, and the clipboard for the terminal.
 function Test-PageRights {
     Set-Clipboard "pasted $PID"
-    [void](Wait-For 'the page to read the clipboard' 10 { (Invoke-Page 'navigator.clipboard.readText()') -eq "pasted $PID" })
+    # Says why when it does not work: refused, without an answer, or another text.
+    $read = @'
+(async () => {
+    const wait = new Promise((done) => setTimeout(done, 3000, 'no answer'));
+    const text = navigator.clipboard.readText().then((text) => 'read ' + text, (error) => 'refused: ' + error);
+    const said = await Promise.race([text, wait]);
+    const asked = await navigator.permissions.query({ name: 'clipboard-read' }).then((is) => is.state, String);
+    return [said, 'permission ' + asked, 'focus ' + document.hasFocus(), document.visibilityState].join(', ');
+})()
+'@
+    [void](Wait-For 'the page to read the clipboard' 10 {
+        $said = Invoke-Page $read
+        if ($said -like "read pasted $PID,*") { return $true }
+        Write-Host "the clipboard: $said; after a click: $(Invoke-Page $read $true)"
+    })
     Write-Host 'ok   the page reads the clipboard'
 
     $downloads = (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path
