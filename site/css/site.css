@@ -1,0 +1,66 @@
+/* What every page shares: the ground, the type, the bar at the top and the foot.
+   The ground is the grey green that machine tools are painted with. Rust orange is a metal, or the
+   one line that needs you; never a button, a link or a background. Black belongs to the app. */
+@font-face{font-family:Crewcut;src:url(../fonts/crewcut.woff2) format("woff2");font-display:block}
+@font-face{font-family:B612;src:url(../fonts/b612-latin-400-normal.woff2) format("woff2");font-display:swap}
+@font-face{font-family:B612;font-weight:700;src:url(../fonts/b612-latin-700-normal.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Inter;font-weight:100 900;src:url(../fonts/inter-latin-wght-normal.woff2) format("woff2");font-display:swap}
+/* Verdana as wide as B612, so that the lines break where they will. */
+@font-face{font-family:"B612 before";src:local(Verdana);size-adjust:95%}
+@font-face{font-family:"B612 before";font-weight:700;src:local(Verdana Bold),local(Verdana-Bold);size-adjust:85.3%}
+:root{
+  color-scheme:light;
+  --ground:#cbd3c9;--lit:#dde3da;--line:#9ba79a;--deep:#22302a;--deep-soft:#c3cbc0;--ink:#17120e;--soft:#43463e;--needs:#a62c08;
+  --press:#17120e;--press-ink:#dde3da;--press-on:#2f2620;
+  --edge:clamp(20px,3.4vw,64px);
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  color-scheme:dark;
+  --ground:#1c2722;--lit:#26332d;--line:#485850;--deep:#111814;--deep-soft:#a9b4aa;--ink:#e3e8e0;--soft:#a9b4aa;--needs:#ff7a3c;
+  --press:#e3e8e0;--press-ink:#17201b;--press-on:#fff;
+}}
+*{box-sizing:border-box;margin:0}
+html{background:var(--ground);color:var(--ink);-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{font:17px/1.55 B612,"B612 before",Verdana,sans-serif;overflow-x:clip}
+h1,h2,.mark,.list b{font-family:Crewcut,Impact,sans-serif;font-weight:400;text-transform:uppercase;line-height:.88;text-wrap:balance}
+a{color:inherit;text-underline-offset:.22em;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px;border-radius:4px}
+img{max-width:100%}
+button{font:inherit;color:inherit}
+code,pre,kbd{font-family:var(--mono);font-size:.92em}
+.sprite{position:absolute;width:0;height:0}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.skip{position:absolute;left:var(--edge);top:-80px;z-index:20;background:var(--press);color:var(--press-ink);padding:10px 14px}
+.skip:focus{top:12px}
+
+.nav{position:absolute;z-index:10;inset:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px var(--edge);pointer-events:none}
+.nav>*{pointer-events:auto}
+.mark{display:flex;gap:11px;align-items:center;text-decoration:none;font-size:21px;line-height:1}
+.mark img{display:block}.mark span{padding-top:2px}
+.nav nav{display:flex;gap:4px;font-size:15px;margin-right:-10px}
+.nav nav a{text-decoration:none;padding:8px 10px}.nav nav a:hover,.nav nav a[aria-current]{text-decoration:underline}
+
+.press{display:inline-block;background:var(--press);color:var(--press-ink);text-decoration:none;padding:12px 18px 11px;border:0;border-radius:7px;font-weight:700;font-size:15px;line-height:1.5;cursor:pointer;box-shadow:inset 0 1px #ffffff2e,0 2px 0 #0006;transition:background .15s}
+.press:hover{background:var(--press-on)}.press:active{translate:0 2px;box-shadow:inset 0 1px #0006}
+
+.code{position:relative;background:#000;color:#f5f5f5;border-radius:10px}
+.code pre{padding:20px 96px 20px 22px;font-size:14.5px;line-height:1.75;overflow-x:auto;scrollbar-color:#555 #000}
+.code pre code{font-size:1em}
+.code :focus-visible{outline-color:#f5f5f5}
+.copy{position:absolute;right:11px;top:11px;min-width:66px;font:500 13px/1.3 Inter,system-ui,sans-serif;color:#f5f5f5;background:#1c1c1c;border:1px solid #3a3a3a;border-radius:7px;padding:8px 12px;cursor:pointer}
+.copy:hover{background:#2a2a2a}
+
+.foot{background:var(--deep);color:var(--deep-soft);padding:56px var(--edge);display:grid;grid-template-columns:72px minmax(0,36em) auto;gap:32px;align-items:center;font-size:15px}
+.foot .links{display:flex;flex-wrap:wrap;gap:4px 22px;justify-self:end}
+.foot .links a{padding:6px 0}
+.foot :focus-visible{outline-color:var(--deep-soft)}
+@media (max-width:900px){
+  .nav{padding-block:14px}
+  .foot{grid-template-columns:1fr;gap:22px}.foot .links{justify-self:start}
+}
+@media (max-width:480px){.nav{gap:6px}.mark{font-size:18px;gap:8px}.nav nav{gap:0;font-size:14.5px}.nav nav a{padding:10px 8px}}
+@media (max-width:359px){.mark span{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media print{.nav,.foot,.copy{display:none}}

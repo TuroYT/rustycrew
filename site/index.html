@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RustyCrew: coding agents at work on your machine</title>
+<meta name="description" content="RustyCrew runs coding agents on your own machine, each on a thread of its own. Follow and answer them from a browser, a desktop window or a paired phone.">
+<!--head-->
+<link rel="preload" href="fonts/crewcut.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="css/home.css">
+<script>document.documentElement.classList.add('js')</script>
+<script type="module" src="js/home.js"></script>
+</head>
+<body>
+<!--sprite-->
+<a class="skip" href="#parts">Skip the demo</a>
+<!--nav-->
+
+<main>
+<section class="crew" aria-label="The crew">
+  <div class="stage">
+    <div class="hero">
+      <img class="still" src="img/gear.webp" alt="" width="1000" height="1000" fetchpriority="high">
+      <div class="slot"></div>
+      <div class="world" role="group" aria-label="Eight threads of the demo. The arrow keys turn the gear."><!--panes--></div>
+      <div class="say">
+        <h1><span class="line"><span class="vh" data-say>7</span><span class="drum" aria-hidden="true"><span style="transform:translateY(-6.16em)"><!--digits--></span></span> agents</span> <span class="line">work.</span>
+          <span class="line ask"><span class="vh" data-say>1</span><span class="drum" aria-hidden="true"><span style="transform:translateY(-.88em)"><!--digits--></span></span> <span class="needs">needs</span></span> <span class="line ask you">you.</span></h1>
+        <p class="lead">RustyCrew runs coding agents on your own machine.</p>
+        <p class="more">Claude Code, Codex and agents that speak ACP, each on a thread of its own. You follow and answer them from a browser, a desktop window or a paired phone.</p>
+        <p class="acts"><a class="press" href="#build">Build it from source</a><a class="quiet" href="https://github.com/TuroYT/rustycrew">Read the code</a></p>
+        <p class="fine">Open source, MIT. No release yet.</p>
+      </div>
+      <p class="hint">A demo with made-up projects, running in this page. Approve the command, turn the gear, or open a thread.</p>
+    </div>
+
+    <div class="both" data-answer="open">
+      <div class="told">
+        <div class="one">
+          <h2>Answer on the phone.</h2>
+          <p class="story" aria-live="polite">The agent asks before it runs a command. Press <b>Approve</b> on the phone, and watch the desktop go on.</p>
+        </div>
+        <div class="two">
+          <div class="yes"><h2>Read what changed.</h2>
+          <p>Each turn has its own diff. Comment on a line, and the agent gets it with your next message. If the turn went wrong, put the files back as they were before it.</p></div>
+          <div class="open"><h2>It waits until you answer.</h2>
+          <p>The question stands on every device you paired, and the other agents go on meanwhile. Press <b>Approve</b> or <b>Decline</b> on either of the two.</p></div>
+        </div>
+        <button type="button" class="press use"><span class="wide">Use the app</span><span class="narrow">Open the app, <!--size--></span></button>
+      </div>
+      <div class="lens">
+        <div class="window">
+          <picture><source media="(max-width:900px)" srcset="img/small-asks.webp"><source media="(max-aspect-ratio:17/10)" srcset="img/square-asks.webp"><img src="img/desktop-asks.webp" alt="The desktop client on a thread that waits for an approval" width="1600" height="1000" loading="lazy"></picture>
+          <picture class="after"><source media="(max-width:900px)" srcset="img/small-done.webp"><source media="(max-aspect-ratio:17/10)" srcset="img/square-done.webp"><img src="img/desktop-done.webp" alt="The desktop client after the approval: the diff of the change beside the conversation" width="1600" height="1000" loading="lazy"></picture>
+        </div>
+        <div class="phone"><img src="img/phone-asks.webp" alt="The same thread on a phone" width="780" height="1634" loading="lazy"></div>
+      </div>
+      <div class="notice" role="group" aria-label="A question of the agent">
+        <p><b>Remove the unused migrations</b><span>Claude Code wants to run <code>rm -r migrations/2024</code></span></p>
+        <div><button type="button" class="no">Decline</button><button type="button" class="yes">Approve</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="parts" id="parts">
+  <div class="stage">
+    <div class="slot"></div>
+    <img class="still" src="img/stack.webp" alt="" width="900" height="1200" loading="lazy">
+    <div class="told">
+      <h2>One program, taken apart.</h2>
+      <p>The server is one binary, with the web client packed inside it. It starts the agents, keeps the conversations in a file on your disk and answers every device you paired.</p>
+    </div>
+    <svg class="leads" aria-hidden="true"></svg>
+    <ol class="list">
+      <li><b>web</b><span>The client you just used. Rust, compiled to WebAssembly.</span></li>
+      <li><b>server</b><span>HTTP, one WebSocket for each client, and one actor for each active thread.</span></li>
+      <li><b>agents</b><span>Starts Claude Code, Codex and ACP agents as child processes. You install and sign in to them yourself.</span></li>
+      <li><b>git</b><span>A worktree for a thread if you want one, and a checkpoint for each turn, so you can see and undo what it changed.</span></li>
+      <li><b>term</b><span>Terminals that replay their recent output when you come back from another device.</span></li>
+      <li><b>store</b><span>SQLite, with one thread that writes.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section class="plain">
+  <div class="block">
+    <h2>What you do with it.</h2>
+    <dl>
+      <div><dt>Run several at once</dt><dd>Give each task its own thread, and each thread its own git worktree, so that two agents never write in the same folder.</dd></div>
+      <div><dt>Decide how much they ask</dt><dd>From asking before every edit and command to full access. You can change it between two messages.</dd></div>
+      <div><dt>Bring the work home</dt><dd>Read the diff, comment on lines, commit, push and open a pull request from the same page.</dd></div>
+      <div><dt>Leave the desk</dt><dd>Pair a phone with a QR code. Queue a message for later, or start a task at a set hour.</dd></div>
+    </dl>
+  </div>
+  <div class="block">
+    <h2>Bring your own agent.</h2>
+    <div>
+      <ul class="brands">
+        <li><svg class="logo claude" viewBox="0 0 256 257" aria-hidden="true"><use href="#i-claude"/></svg>Claude Code</li>
+        <li><svg class="logo" viewBox="100 100 411 411" aria-hidden="true"><use href="#i-openai"/></svg>Codex</li>
+        <li>OpenCode</li>
+        <li>Gemini CLI</li>
+        <li>Any agent that speaks ACP</li>
+      </ul>
+      <p>RustyCrew does not come with an agent and sells no access to one. It starts those you have installed, with the sign-in and the settings they already have.</p>
+    </div>
+  </div>
+  <div class="block">
+    <h2>What leaves your machine.</h2>
+    <div>
+      <p class="big">From RustyCrew itself, nothing: no telemetry, no account and no service behind it.</p>
+      <p>The agents send your messages, and what they read, to the company that runs their model. Git talks to your remotes, and the GitHub command line to GitHub. By default only the machine itself can reach the server. <a href="guide/security/">Read what it protects and what it does not.</a></p>
+    </div>
+  </div>
+  <div class="block" id="where">
+    <h2>What runs today.</h2>
+    <dl>
+      <div><dt>Server and web client</dt><dd>Linux, macOS and Windows 10 (1809) or later. On Windows it is native, without WSL, needs Git for Windows, and has only been tested on GitHub's machines.</dd></div>
+      <div><dt>Desktop window</dt><dd>Linux, tried by hand. On macOS it compiles; nobody has run it yet. There is none for Windows.</dd></div>
+      <div><dt>Phone</dt><dd>The browser of a phone that you pair with your machine.</dd></div>
+      <div class="soon"><dt>In progress</dt><dd>RustyCrew Connect, to reach your machine from outside through a relay you host yourself, and an Android app.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="name" aria-label="The name, and how to build it">
+  <img class="still plate" src="img/plate.webp" alt="" width="1600" height="1400" loading="lazy">
+  <div class="slot"></div>
+  <canvas class="sparks" aria-hidden="true"></canvas>
+  <div class="cutting">
+    <div class="letters">
+      <h2 class="marked">RustyCrew</h2>
+      <img class="still" src="img/name-cut.webp" alt="" width="1600" height="974" loading="lazy">
+      <!--letters-->
+    </div>
+    <div class="aside">
+      <!--lone-->
+      <p class="verdict" aria-live="polite">Nine letters and a star, cut out of one plate.</p>
+      <button type="button" class="again" hidden>Ask again</button>
+    </div>
+  </div>
+  <div class="build" id="build">
+    <div>
+      <h2>Build it.</h2>
+      <p>There is no release to download yet. You need Git, a stable Rust toolchain and <a href="https://trunkrs.dev">Trunk</a>, which builds the web client.</p>
+      <p><a href="guide/getting-started/">The guide goes through it step by step.</a></p>
+    </div>
+    <div class="code"><pre><code>git clone https://github.com/TuroYT/rustycrew
+cd rustycrew/crates/web &amp;&amp; trunk build --release &amp;&amp; cd ../..
+cargo run --release -p rustycrew</code></pre></div>
+  </div>
+</section>
+</main>
+
+<!--footer-->
+<dialog class="drawer" aria-label="The app"><div class="bar"><span>Demo with made-up data</span><button type="button" class="shut">Close</button></div><div class="full"><p>Loading the app, <!--size-->.</p></div></dialog>
+</body>
+</html>
