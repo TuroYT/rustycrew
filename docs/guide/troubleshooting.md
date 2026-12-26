@@ -26,7 +26,7 @@ Start with `rustycrew doctor`. It names what is missing on the computer.
 |---|---|
 | `The server runs, but its web client was not built` | Run `trunk build --release` in `crates/web`, then `cargo build --release -p rustycrew`. |
 | `RustyCrew does not answer` | The server is stopped, or the network is down. The page goes on by itself when it answers. |
-| `The server is reconnecting` | The same, while a page is open. What you typed is kept. |
+| `Reconnecting to the server` | The same, while a page is open. What you typed is kept. |
 | `This page and RustyCrew do not match` | One of them was updated. Press **Reload the page**. |
 | `This host name is not accepted. Start RustyCrew with --allow-host to add it.` | You use a name instead of an address. `rustycrew --allow-host NAME` accepts it. |
 | `This request comes from another site.` | A reverse proxy changes the `Host` header. Make it pass the original one. |

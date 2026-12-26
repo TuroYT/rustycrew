@@ -150,9 +150,9 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
     view! {
         <footer class="turn-footer" class:always=apart>
             <Changed turn/>
+            {has_text.then_some(status)}
             {has_text.then(|| view! {
                 <span class="quiet">
-                    {status}
                     <CopyButton label="Copy message" text=read/>
                     <Show when=move || chat.can_act()>
                         <IconButton
