@@ -108,7 +108,9 @@ impl Timeline {
         body: ItemBody,
     ) -> Item {
         if let Some(place) = self.places.get_mut(key) {
-            place.ended_at = body.ended_at(place.ended_at, now());
+            // The agent takes its own time, which can be before this row was written.
+            let ended_at = body.ended_at(place.ended_at, now());
+            place.ended_at = ended_at.map(|end| end.max(place.created_at));
             let place = place.clone();
             return Item {
                 id: place.id,
