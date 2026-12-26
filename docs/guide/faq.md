@@ -14,7 +14,7 @@ T3 Code 0.1.16 takes 723 MB there, 288 of them for Electron, the browser and the
 along. RustyCrew uses the web view of the system, WebKitGTK, a package of 145 MB that other programs
 share.
 
-T3 Code does more: it has a built-in browser, voice input, access through its own cloud without a
+T3 Code does more: it has voice input, access through its own cloud without a
 server to set up, and an app for iOS. It also has releases, which RustyCrew does not have yet. If you
 need one of these, take T3 Code. [The whole list](differences-from-t3-code.md)
 

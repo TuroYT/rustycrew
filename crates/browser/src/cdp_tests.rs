@@ -106,3 +106,45 @@ async fn a_page_that_hangs_is_not_waited_for_for_ever() {
     fake.say(&json!({ "id": late["id"], "result": {} })).await;
     assert!(!cdp.is_closed());
 }
+
+/// What Chrome 156 said while it opened a page that asks a question, offers a file and crashes.
+const RECORDED: &str = include_str!("recorded.jsonl");
+
+#[tokio::test]
+async fn a_recorded_visit_is_read_in_its_order() {
+    let (mut fake, cdp, mut events) = Fake::new();
+    let messages: Vec<Value> = RECORDED
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let session = messages[0]["sessionId"].as_str().unwrap().to_owned();
+    let visit = tokio::spawn({
+        let session = session.clone();
+        async move {
+            let to = json!({ "url": "http://127.0.0.1:36515/" });
+            cdp.call(Some(&session), "Page.navigate", to).await
+        }
+    });
+    let command = fake.command().await;
+    assert_eq!(command["sessionId"], session.as_str());
+    let mut told = Vec::new();
+    for mut message in messages {
+        if message["id"].is_null() {
+            told.push(message["method"].as_str().unwrap().to_owned());
+        } else {
+            message["id"] = command["id"].clone();
+        }
+        fake.say(&message).await;
+    }
+    let answer = visit.await.unwrap().unwrap();
+    assert_eq!(answer["isDownload"], false);
+    let mut heard = Vec::new();
+    for _ in &told {
+        let event = events.recv().await.unwrap();
+        // Downloads and crashes are told for the whole browser, the rest by the page.
+        let of_page = event.method.starts_with("Page.") || event.method.starts_with("Inspector.");
+        assert_eq!(event.session.is_some(), of_page, "{}", event.method);
+        heard.push(event.method);
+    }
+    assert_eq!(heard, told);
+}

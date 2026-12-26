@@ -39,7 +39,7 @@ RustyCrew has no code for telemetry. T3 Code sends usage events by default, with
 the responses or the contents of files, and lets you turn them off:
 [its page on telemetry](https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md).
 
-T3 Code does more. It has a built-in browser, voice input, access through its own cloud with no server
+T3 Code does more. It has voice input, access through its own cloud with no server
 to set up, an app for iOS, and support of its own for more agents.
 [What is missing here](docs/guide/differences-from-t3-code.md)
 
