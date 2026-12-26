@@ -2,6 +2,7 @@
 //!
 //! Frames have the shape recorded from Claude Code 2.1. `RUSTYCREW_FAKE_OLD=1` acts
 //! like a version that takes the effort only at start and reports only running totals.
+//! `RUSTYCREW_FAKE_MODEL` is the model that the user set in the program.
 
 use crate::{
     scenario::{
@@ -352,7 +353,8 @@ impl Claude {
 
     fn model(&self) -> String {
         match self.options.model.as_deref() {
-            None => "claude-fake-large".to_owned(),
+            None => std::env::var("RUSTYCREW_FAKE_MODEL")
+                .unwrap_or_else(|_| "claude-fake-large".to_owned()),
             Some(model) if model.starts_with("claude-") => model.to_owned(),
             Some(model) => format!("claude-fake-{model}"),
         }
@@ -444,6 +446,9 @@ impl Claude {
                 let effort = &request["settings"]["effortLevel"];
                 self.options.effort = effort.as_str().map(str::to_owned);
                 Ok(Value::Null)
+            }
+            "get_settings" => {
+                Ok(json!({ "effective": {}, "applied": { "model": self.model() } }))
             }
             "get_context_usage" => {
                 let used = 20_000 + self.session.output_tokens;

@@ -471,9 +471,15 @@ impl Machine {
 
     fn configure(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
-        if old.model != self.config.model {
-            let request = json!({ "subtype": "set_model", "model": self.config.model });
-            self.control(Control::Model, request);
+        if let Some(model) = self.config.model.clone() {
+            if old.model.as_ref() != Some(&model) {
+                let request = json!({ "subtype": "set_model", "model": model });
+                self.control(Control::Model, request);
+            }
+        } else if old.model.is_some() {
+            // `set_model` without a model means the default of the account, not the one that
+            // the user set for this program. Only a new process takes that one.
+            self.restart = true;
         }
         if old.native_mode() != self.config.native_mode() {
             self.set_mode();
@@ -484,7 +490,8 @@ impl Machine {
             self.control(Control::Settings, request);
         }
         // Read when the process starts, and never again.
-        self.restart |= old.tuning.thinking != self.config.tuning.thinking;
+        let is_off = |config: &Config| config.tuning.thinking == Some(false);
+        self.restart |= is_off(&old) != is_off(&self.config);
     }
 
     fn set_mode(&mut self) {

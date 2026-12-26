@@ -1184,6 +1184,27 @@ fn todo_write_updates_one_row_per_turn() {
 }
 
 #[test]
+fn a_model_that_is_taken_back_needs_a_new_process() {
+    let run = |model: Option<&str>| AgentCommand::Configure {
+        model: model.map(str::to_owned),
+        effort: None,
+        tuning: Tuning::default(),
+        mode: PermissionMode::Supervised,
+        plan: false,
+    };
+    let mut machine = connected();
+    machine.command(run(None));
+    assert!(machine.take().frames.is_empty() && !machine.wants_restart());
+    machine.command(run(Some("opus")));
+    assert_eq!(machine.take().frames[0]["request"]["model"], "opus");
+    assert!(!machine.wants_restart());
+    // Without a model `set_model` means the one of the account, not the one the user set.
+    machine.command(run(None));
+    assert!(machine.take().frames.is_empty());
+    assert!(machine.wants_restart());
+}
+
+#[test]
 fn choices_without_a_flag_go_through_the_settings() {
     let tuned = |fast, thinking| AgentCommand::Configure {
         model: None,
@@ -1197,6 +1218,12 @@ fn choices_without_a_flag_go_through_the_settings() {
         plan: false,
     };
     let mut machine = connected();
+    let is_same = |machine: &mut Machine| machine.take().frames.is_empty();
+    machine.command(tuned(None, Some(true)));
+    assert!(
+        is_same(&mut machine) && !machine.wants_restart(),
+        "on is on"
+    );
     machine.command(tuned(Some(true), None));
     let sent = machine.take().frames;
     assert_eq!(sent.len(), 1);

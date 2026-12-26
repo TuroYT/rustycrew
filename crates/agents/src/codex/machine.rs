@@ -106,6 +106,8 @@ pub(super) enum Tag {
     Initialize,
     Account,
     Models(u32),
+    /// The configuration of the user.
+    Usual,
     Limits,
     Thread,
     StartTurn,
@@ -160,6 +162,8 @@ struct Base {
 struct Entry {
     info: ModelInfo,
     default_effort: Option<String>,
+    /// What Codex runs when its configuration names no model.
+    is_default: bool,
 }
 
 #[derive(Debug)]
@@ -232,6 +236,8 @@ pub(super) struct Machine {
     start: Start,
     thread: Option<String>,
     base: Base,
+    /// The model that the user's configuration names, once Codex told it: `Some(None)` if none.
+    usual: Option<Option<String>>,
     applied: Applied,
     catalog: Vec<Entry>,
     models: Catalog,
@@ -243,6 +249,8 @@ pub(super) struct Machine {
     given_back: BTreeSet<u64>,
     /// The mode the conversation was asked to start with.
     asked_mode: PermissionMode,
+    /// The conversation was not opened with the usual model, as far as is known.
+    may_differ: bool,
     /// Keyed by `turn id/item id`.
     rows: BTreeMap<String, Row>,
     asks: BTreeMap<String, Ask>,
@@ -259,10 +267,12 @@ impl Machine {
             root: Root::new(cwd),
             cwd: cwd.to_string_lossy().into_owned(),
             asked_mode: config.mode,
+            may_differ: false,
             config,
             start,
             thread: None,
             base: Base::default(),
+            usual: None,
             applied: Applied::default(),
             catalog: Vec::new(),
             models: Catalog::Loading,
@@ -471,6 +481,7 @@ impl Machine {
             .config
             .model
             .clone()
+            .or_else(|| self.usual_model())
             .or_else(|| self.base.model.clone());
         if let Some(model) = &model
             && self.applied.model.as_ref() != Some(model)
@@ -491,6 +502,19 @@ impl Machine {
             self.applied.service_tier = Some(tier.clone());
         }
         over
+    }
+
+    /// What Codex runs without a choice, where the conversation itself may have another one:
+    /// it was resumed, or began with a choice that was taken back.
+    fn usual_model(&self) -> Option<String> {
+        if !self.may_differ {
+            return None;
+        }
+        let own = self.usual.as_ref()?.clone();
+        own.or_else(|| {
+            let default = self.catalog.iter().find(|entry| entry.is_default)?;
+            Some(default.info.id.clone())
+        })
     }
 
     /// The chosen effort when the model has it, otherwise what the model starts with.
@@ -646,6 +670,13 @@ impl Machine {
             Tag::Initialize => self.initialized(answer),
             Tag::Account => self.account(answer),
             Tag::Models(page) => self.model_page(page, answer),
+            Tag::Usual => {
+                if let Ok(answer) = answer {
+                    let own = answer["config"]["model"].as_str();
+                    let own = own.filter(|own| !own.is_empty());
+                    self.usual = Some(own.map(str::to_owned));
+                }
+            }
             Tag::Limits => {
                 if let Ok(result) = answer {
                     self.limits(&result["rateLimits"]);
@@ -692,6 +723,11 @@ impl Machine {
             "model/list",
             json!({ "limit": 100, "includeHidden": false }),
         );
+        self.call(
+            Tag::Usual,
+            "config/read",
+            json!({ "cwd": self.cwd, "includeLayers": false }),
+        );
         self.call(Tag::Limits, "account/rateLimits/read", Value::Null);
         let (method, params) = self.thread_request();
         self.call(Tag::Thread, method, params);
@@ -699,6 +735,7 @@ impl Machine {
 
     fn thread_request(&mut self) -> (&'static str, Value) {
         self.asked_mode = self.config.mode;
+        self.may_differ = self.config.model.is_some() || self.start.resume.is_some();
         let policy = policy(self.config.mode);
         let mut params = json!({
             "cwd": self.cwd,
@@ -933,6 +970,7 @@ fn entry(model: &Value) -> Option<Entry> {
         default_effort: effort
             .filter(|effort| !effort.is_empty())
             .map(str::to_owned),
+        is_default: model["isDefault"] == true,
     })
 }
 
