@@ -65,8 +65,8 @@ Turned on, it applies to new threads: one that began without it goes on without 
 thread leaves it with its next message.
 
 Claude Code lets an "off" of your own win over this switch. If the thread says that Code Mode is not
-available because of an off value, remove `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` from
-`~/.claude/settings.json`, or from the environment that RustyCrew is started in.
+available because of an off value, remove the line `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` from
+`~/.claude/settings.json`, on the computer that runs RustyCrew.
 
 Claude Code says that its browser and Code Mode do not go together yet. You can turn on both, and a line
 in the thread tells you if the browser was left out.
