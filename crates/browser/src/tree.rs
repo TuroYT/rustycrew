@@ -182,12 +182,12 @@ fn show(node: &Value, step: &Step<'_>, last: u32, tree: &mut Tree) -> bool {
         // Quoted, so that a page cannot make up lines of its own.
         let _ = write!(text, " {}", Value::from(cut(name)));
     }
-    if is_focusable || role == "Iframe" {
-        if let Some(element) = node["backendDOMNodeId"].as_i64() {
-            let number = last + tree.refs.len() as u32 + 1;
-            tree.refs.insert(number, element);
-            let _ = write!(text, " [ref=e{number}]");
-        }
+    if (is_focusable || role == "Iframe")
+        && let Some(element) = node["backendDOMNodeId"].as_i64()
+    {
+        let number = last + tree.refs.len() as u32 + 1;
+        tree.refs.insert(number, element);
+        let _ = write!(text, " [ref=e{number}]");
     }
     marks(node, &mut text);
     let value = &node["value"]["value"];
