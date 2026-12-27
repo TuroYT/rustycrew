@@ -79,6 +79,7 @@ to set up, an app for iOS, and support of its own for more agents.
 | Windows 10 (1809) and 11 | Run `rustycrew-…-setup.exe` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest). It needs no administrator. |
 | Linux, desktop window | Unpack `rustycrew-desktop-….tar.gz` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest), put the program where it can stay, and run `rustycrew-desktop --add-to-menu`. It needs GTK 3 and WebKitGTK 4.1. |
 | Android 12 or later | Open `rustycrew-…-android.apk` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest) on the phone, and allow your browser to install apps. |
+| Arch Linux | From the [AUR](https://aur.archlinux.org): `yay -S rustycrew-desktop-bin` for the window, `yay -S rustycrew-bin` for the server and command line. |
 | Linux and macOS, server and command line | `curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh \| sh` |
 
 The Linux programs need glibc 2.35 or newer. The Windows programs are not signed, so SmartScreen may

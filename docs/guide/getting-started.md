@@ -14,6 +14,13 @@ order: 2
   adds the [desktop window](desktop-window.md) to the Start menu. It is not signed, so SmartScreen may
   warn: choose **More info**, then **Run anyway**.
 - **Linux, desktop window**: see [Desktop window](desktop-window.md).
+- **Arch Linux**: the [AUR](https://aur.archlinux.org) has `rustycrew-desktop-bin`, the window, and
+  `rustycrew-bin`, the server and command line. With `yay`, or another AUR helper:
+
+  ```sh
+  yay -S rustycrew-desktop-bin rustycrew-bin
+  ```
+
 - **Linux and macOS, server and command line**:
 
 ```sh
