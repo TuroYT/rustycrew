@@ -40,6 +40,112 @@ async fn add(page: &mut Page, world: &World, connect: &Connect) -> Exit {
     done
 }
 
+/// Nothing is wider than the phone.
+async fn fits(page: &mut Page) {
+    let width = page.eval("document.documentElement.scrollWidth").await;
+    assert_eq!(width, 390, "{}", page.text().await);
+}
+
+#[tokio::test]
+async fn a_stranger_signs_up_from_a_phone_adds_a_machine_and_leaves() {
+    let (Some(at_desk), Some(phone)) = (Chrome::start().await, Chrome::start().await) else {
+        return;
+    };
+    let world = World::new();
+    let connect = Connect::start().await;
+    let ada = connect.owner("ada").await;
+    let (_server, client) = world.start().await;
+    world.add_project(&client).await;
+
+    // The owner says who runs the server, then opens it.
+    let mut desk = at_desk.open(&connect.url()).await;
+    sign_in(&mut desk, "ada").await;
+    desk.loses("Sign in to reach your machines.").await;
+    desk.go(&format!("{}/settings", connect.url())).await;
+    desk.sees("This server sees you as 127.0.0.1").await;
+    desk.press("Anyone").await;
+    desk.sees("Fill in the publisher and the contact").await;
+    let form = "form.legal-form label:nth-of-type";
+    desk.type_in(&format!("{form}(1) textarea"), "Example Org")
+        .await;
+    desk.type_in(&format!("{form}(2) input"), "admin@example.com")
+        .await;
+    desk.type_in(&format!("{form}(4) input"), "30").await;
+    desk.press("Save notice").await;
+    desk.sees("Saved").await;
+    desk.press("Anyone").await;
+    let is_open = "fetch('/api/public').then((r) => r.json()).then((p) => p.sign_up)";
+    desk.until("an open server", is_open).await;
+    desk.picture_everywhere("owner").await;
+
+    // A phone that knows nothing follows the code of a new machine.
+    let mut page = phone.open("about:blank").await;
+    page.as_phone(true).await;
+    let linking = Linking::start(&world, &connect).await;
+    page.go(&linking.link()).await;
+    page.sees("Create an account to add your computer.").await;
+    page.picture("phone-sign-up").await;
+    fits(&mut page).await;
+    page.type_in("input[autocomplete=username]", "bob").await;
+    page.type_in("input[autocomplete=new-password]", PASSWORD)
+        .await;
+    page.press("Create account").await;
+    page.sees("The machine then also lets this browser in.")
+        .await;
+    page.picture("phone-add").await;
+    fits(&mut page).await;
+    page.press("Add machine").await;
+    linking.question().await;
+    let _done = linking.answer("y").await;
+    page.sees("this browser is approved on it").await;
+    page.picture("phone-added").await;
+    fits(&mut page).await;
+    page.press("Open ").await;
+    page.sees("shop").await;
+    assert!(page.path().await.starts_with("/m/"));
+    page.picture("phone-opened").await;
+
+    // The legal pages, loaded on their own.
+    for (path, shown, picture) in [
+        ("mentions-legales", "Example Org", "phone-notice"),
+        ("confidentialite", "Cookies", "phone-privacy"),
+        ("conditions", "admin@example.com", "phone-terms"),
+    ] {
+        page.go(&format!("{}/{path}", connect.url())).await;
+        page.sees(shown).await;
+        page.picture(picture).await;
+        fits(&mut page).await;
+    }
+
+    // Bob leaves, and all of it goes.
+    page.go(&format!("{}/settings", connect.url())).await;
+    page.press("Delete my account").await;
+    let password = "dialog input[type=password]";
+    page.type_in(password, "not the password").await;
+    page.press("Delete account").await;
+    page.sees("The password is wrong.").await;
+    page.picture("phone-delete").await;
+    fits(&mut page).await;
+    page.eval("document.querySelector('dialog input').select()")
+        .await;
+    page.type_in(password, PASSWORD).await;
+    page.press("Delete account").await;
+    page.sees("Sign in to reach your machines.").await;
+    let left: serde_json::Value = ada.send("GET /api/overview", None).await.json();
+    assert_eq!(
+        (&left["accounts"], &left["machines"]),
+        (&1.into(), &0.into())
+    );
+
+    desk.as_phone(true).await;
+    desk.go(&format!("{}/settings", connect.url())).await;
+    desk.sees("This server sees you as").await;
+    desk.picture("phone-owner").await;
+    fits(&mut desk).await;
+    desk.check();
+    page.check();
+}
+
 async fn browser_rule(world: &World, rule: &str) {
     let set = run(world, &["connect", "browsers", rule]).await;
     assert!(set.status.success(), "{set:?}");
