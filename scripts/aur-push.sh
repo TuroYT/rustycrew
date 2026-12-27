@@ -53,7 +53,7 @@ version_in() {
 }
 
 for package in rustycrew-bin rustycrew-desktop-bin; do
-    [ -f "$packages/$package/PKGBUILD" ] && [ -f "$packages/$package/.SRCINFO" ] ||
+    { [ -f "$packages/$package/PKGBUILD" ] && [ -f "$packages/$package/.SRCINFO" ]; } ||
         die "$package is not in $packages. Run scripts/aur-packages.sh first."
 done
 

@@ -1,0 +1,13 @@
+name: rustup
+description: Installs rustup where the runner has none. GitHub's own runners already have it.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        command -v rustup && exit 0
+        installer=$(mktemp)
+        curl --proto '=https' --tlsv1.2 -sSf --retry 5 https://sh.rustup.rs -o "$installer"
+        sh "$installer" -y --profile minimal --default-toolchain none
+        echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"

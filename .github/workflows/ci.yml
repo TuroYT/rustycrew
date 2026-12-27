@@ -7,6 +7,11 @@ on:
   # For a branch without a pull request.
   workflow_dispatch:
 
+# Some Linux jobs run on the runners of the repository variable PITLANE_RUNNER (self-hosted, see
+# Pitlane) and on GitHub's where it is not set. The expressions below also send pull requests from
+# forks to GitHub, but that only routes well-behaved ones: a fork can edit this file. What protects
+# a self-hosted runner is the approval that the repository asks before running a fork's workflows.
+
 permissions:
   contents: read
 
@@ -21,6 +26,8 @@ env:
 jobs:
   check:
     name: Format, lints and tests
+    # Stays on GitHub: on a Pitlane runner, with cold caches and five other jobs beside it, the tests
+    # took 24 minutes and a SQLite lock test timed out.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -41,7 +48,7 @@ jobs:
 
   licenses:
     name: Licences and advisories
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || vars.PITLANE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,6 +59,7 @@ jobs:
         with:
           command: check licenses advisories bans sources
       # The file that the release archives carry: it must still build with what we use.
+      - uses: ./.github/actions/rustup
       - run: rustup toolchain install
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
@@ -60,12 +68,13 @@ jobs:
 
   scripts:
     name: Install and release scripts
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || vars.PITLANE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: command -v shellcheck || { sudo apt-get update && sudo apt-get install --yes --no-install-recommends shellcheck; }
       - run: shellcheck -s sh scripts/*.sh
       - run: sh scripts/test-install.sh
       # makepkg checks the packages of the AUR.
@@ -74,7 +83,7 @@ jobs:
 
   desktop:
     name: Desktop app on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || vars.PITLANE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -89,15 +98,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev desktop-file-utils
           desktop-file-validate crates/desktop/linux/*.desktop
+      - uses: ./.github/actions/rustup
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: desktop
+          key: desktop-${{ runner.environment }}
       - run: cargo clippy -p rustycrew-desktop --all-targets -- -D warnings
       - run: cargo test -p rustycrew-desktop
 
   web:
     name: Web client
+    # Stays on GitHub: in a Pitlane container Chrome cannot start its sandbox ("failed to move to new
+    # namespaces"), and three browser tests failed.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
