@@ -1,8 +1,8 @@
 # Design
 
 RustyCrew is quiet. Two plain grounds, almost no lines, no boxes: things are told apart by
-where they stand, by the space around them and by the weight of their words. One colour says
-"your turn" and nothing else is that colour. The places, features and shortcuts are those of
+where they stand, by the space around them and by the weight of their words. Colour is kept
+for where a thing stands and whose it is. The places, features and shortcuts are those of
 T3 Code (MIT); the look, the name and the icon are our own. The logos of agents are only used
 to name them.
 
@@ -51,6 +51,19 @@ shadow alone does not show.
   it. That is why some colours exist twice, `--raw-…` and the one to use.
 - Added and removed lines also carry `+` and `-`, and can be blue and orange.
 - A state is never told by colour alone: it has a sign and a word.
+
+Colour answers two questions, each in its own place, and widens what the colours above are
+used for:
+
+- **Where does it stand?** On the gear, the words and the wash of a row. Blue (`--busy`) is at
+  work, green is finished, red has failed, and the colour of "your turn" is you: what you said
+  and what waits for you. Rows of the sidebar and of the crew, the phases of a workflow and
+  the bars of its hours take it. Ocean and Iris ask in a colour close to the blue, so work
+  takes another one there.
+- **Who is it?** On the name and a small square before it: a project, or a member of the crew
+  (`[data-tone]` in `tokens.css`, numbered by `src/tone.rs`). Six quiet hues that keep away
+  from those of the states. A project keeps its colour on every device. A gear or a wash never
+  takes it.
 
 ## Type
 

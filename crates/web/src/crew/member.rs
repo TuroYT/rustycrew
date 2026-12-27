@@ -115,8 +115,9 @@ pub fn MemberCard(id: CrewId) -> impl IntoView {
             </li>
         }
     };
+    let tone = Memo::new(move |_| own.with_value(|id| board.roster.tone(id)));
     Some(view! {
-        <article class="crew-card" aria-label=title>
+        <article class="crew-card" data-tone=tone aria-label=title>
             <header>
                 <Gear state/>
                 <h3 dir="auto">{title}</h3>

@@ -124,6 +124,11 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
     let label = row.read(Label::of);
     let waits = Memo::new(move |_| label.get().is_some_and(Label::needs_user));
     let recedes = row.read(recedes);
+    // A thread without a project has no colour.
+    let tone = Memo::new(move |_| {
+        let project = row.thread.with(|thread| thread.project_id.clone());
+        (!app.shell.is_scratch(&project)).then(|| crate::tone::of_project(&project))
+    });
     let selected = Memo::new(move |_| {
         app.sidebar
             .selected
@@ -178,6 +183,7 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
             class:parked=matches!(place, Place::Settled | Place::Snoozed)
             class:current=row.current class:selected=selected class:receding=steps_back
             class:dragged=move || dragged.get().is_some() class:lands-above=lands_above
+            data-tone=tone
             data-row-id=move || row.id.get_value().into_string()
             style:translate=move || dragged.get().map(|by| format!("0 {by}px"))
             on:pointerdown=move |event| handle.press(&event)

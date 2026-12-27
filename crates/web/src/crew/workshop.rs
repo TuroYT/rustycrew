@@ -26,10 +26,12 @@ pub fn Item(
     } else {
         roster.face(&id)
     };
+    let own = id.clone();
+    let tone = Memo::new(move |_| roster.tone(&own));
     face.map(|face| {
         view! {
             <button
-                type="button" class=format!("crew-item {class}") data-crew=name_of(&id)
+                type="button" class=format!("crew-item {class}") data-crew=name_of(&id) data-tone=tone
                 data-state=move || face.with(|face| slug(face.state))
                 aria-current=move || chosen.get().then_some("true")
                 on:click=move |_| on_press.run(())

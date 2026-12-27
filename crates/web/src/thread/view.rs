@@ -62,10 +62,16 @@ pub fn ThreadView(
         .into_any(),
         Phase::Ready => view! { <Timeline/> }.into_any(),
     };
+    let tone = Memo::new(move |_| {
+        let project = chat
+            .thread
+            .with(|thread| thread.as_ref().map(|t| t.project_id.clone()))?;
+        (!app.shell.is_scratch(&project)).then(|| crate::tone::of_project(&project))
+    });
     let dropping = RwSignal::from(crate::composer::dropping());
     view! {
         <Header/>
-        <div class="conversation" style=move || format!("--foot-height: {}px", height.get())>
+        <div class="conversation" data-tone=tone style=move || format!("--foot-height: {}px", height.get())>
             {content}
             <div class="conversation-foot" node_ref=foot>
                 <crate::composer::Composer state/>

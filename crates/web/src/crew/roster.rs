@@ -62,6 +62,14 @@ impl Roster {
         })
     }
 
+    /// The colour of a member, by its place among all, so that neighbours differ. A workflow
+    /// has none. Tracked.
+    pub fn tone(self, id: &CrewId) -> Option<usize> {
+        self.crew
+            .with(|crew| crew.members.iter().position(|member| member.id == *id))
+            .map(|at| at % crate::tone::TONES)
+    }
+
     /// What to show of a member. `None` for somebody nobody knows.
     pub fn face(self, id: &CrewId) -> Option<Memo<Face>> {
         let member = self.member(id)?;

@@ -186,10 +186,12 @@ fn Called(id: ItemId, face: Memo<Face>) -> impl IntoView {
 #[component]
 fn Way(id: CrewId, face: Memo<Face>, class: &'static str) -> impl IntoView {
     let chat = Chat::expect();
+    let own = id.clone();
+    let tone = Memo::new(move |_| chat.crew.tone(&own));
     let id = StoredValue::new(id);
     view! {
         <button
-            type="button" class=format!("crew-item {class}")
+            type="button" class=format!("crew-item {class}") data-tone=tone
             data-state=move || face.with(|face| slug(face.state))
             on:click=move |_| super::open(chat.app, &chat.id(), id.get_value())
         >

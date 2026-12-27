@@ -1165,3 +1165,46 @@
     grid-area: 2 / 1 / 3 / -1;
   }
 }
+
+/* The open thread wears the colour of what it is doing. */
+.thread.current .thread-box {
+  background: var(--sidebar-row-selected);
+}
+.thread.current:has(.mark-working) .thread-box {
+  background: color-mix(in srgb, var(--busy) 18%, transparent);
+}
+.thread.current:has(.mark-waiting) .thread-box {
+  background: color-mix(in srgb, var(--turn) 18%, transparent);
+}
+.thread:has(.mark-waiting) .thread-box {
+  background: var(--turn-surface);
+}
+.thread:has(.mark-done) .thread-box {
+  background: var(--done-surface);
+}
+.thread:has(.mark-failed) .thread-box {
+  background: var(--error-surface);
+}
+
+/* Whose it is: the project, on its name. */
+.thread[data-tone] .row-note > .truncate {
+  color: var(--tone-text);
+  font-weight: 600;
+}
+.thread[data-tone] .row-note > .truncate::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.3125rem;
+  border-radius: var(--radius-sm);
+  background: var(--tone);
+}
+.project-icon[data-tone] > svg {
+  background: color-mix(in srgb, var(--tone) var(--tint), transparent);
+  color: var(--tone-text);
+}
+/* On the wash of a row that waits, the word needs a deeper shade to read. */
+.thread .status-label.turn {
+  color: color-mix(in oklab, var(--turn-text) 82%, var(--ink));
+}

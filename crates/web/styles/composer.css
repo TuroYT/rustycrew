@@ -1876,3 +1876,8 @@
     grid-template-columns: 6rem minmax(0, 1fr);
   }
 }
+
+.crumb-project[data-tone] a {
+  color: var(--tone-text);
+  font-weight: 600;
+}

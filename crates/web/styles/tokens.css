@@ -315,3 +315,36 @@
 .syntax-comment { color: var(--syntax-comment); }
 .syntax-function { color: var(--syntax-function); }
 .syntax-type { color: var(--syntax-type); }
+
+/* Colour says where things stand: blue is at work, green is finished, red has failed, and
+   the colour of "your turn" is you, both what you said and what waits for you. */
+:root {
+  --busy: light-dark(#1c6aa8, #62c1f2);
+  --busy-text: light-dark(#14568c, #8ad1f6);
+  --busy-surface: color-mix(in srgb, var(--busy) var(--tint), transparent);
+  --done-surface: color-mix(in srgb, var(--success) var(--tint), transparent);
+  --turn-surface: color-mix(in srgb, var(--turn) var(--tint), transparent);
+}
+/* Ocean already asks in cyan and Iris in violet: the work takes another colour there. */
+:root[data-palette="ocean"] {
+  --busy: light-dark(#6a4fc0, #b3a1f7);
+  --busy-text: light-dark(#553aa8, #c4b7f9);
+}
+:root[data-palette="iris"] {
+  --busy: light-dark(#0f7280, #5fd0d8);
+  --busy-text: light-dark(#0b5f6b, #86dde3);
+}
+
+/* Colour also says who: a project, or a member of the crew, on its name and a small square
+   before it. src/tone.rs gives each its number. The hues keep away from those of the states
+   (blue, green, red, orange), and gears and washes never take them. */
+[data-tone="0"] { --tone-hue: 115; --tone-chroma: 0.115; }
+[data-tone="1"] { --tone-hue: 185; --tone-chroma: 0.115; }
+[data-tone="2"] { --tone-hue: 290; --tone-chroma: 0.115; }
+[data-tone="3"] { --tone-hue: 330; --tone-chroma: 0.115; }
+[data-tone="4"] { --tone-hue: 75; --tone-chroma: 0.05; }
+[data-tone="5"] { --tone-hue: 355; --tone-chroma: 0.045; }
+[data-tone] {
+  --tone: light-dark(oklch(0.6 var(--tone-chroma) var(--tone-hue)), oklch(0.8 var(--tone-chroma) var(--tone-hue)));
+  --tone-text: light-dark(oklch(0.43 var(--tone-chroma) var(--tone-hue)), oklch(0.85 var(--tone-chroma) var(--tone-hue)));
+}

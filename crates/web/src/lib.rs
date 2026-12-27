@@ -38,6 +38,7 @@ pub mod state;
 mod t3_import;
 pub mod thread;
 pub mod thread_actions;
+mod tone;
 pub mod ui;
 mod usage;
 mod welcome;

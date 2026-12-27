@@ -1277,3 +1277,7 @@ body:has(.dialog-alert[open]) .dialog:not(.dialog-alert) {
     outline: 3px solid Highlight;
   }
 }
+
+.mark-working {
+  color: var(--busy);
+}

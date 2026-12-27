@@ -58,9 +58,10 @@ fn Project() -> impl IntoView {
             } else {
                 format!("New thread in {name}")
             };
+            let tone = (!app.shell.is_scratch_untracked(&id)).then(|| crate::tone::of_project(&id));
             let href = app.router.href(Route::New { project: Some(id) });
             view! {
-                <li class="crumb-project">
+                <li class="crumb-project" data-tone=tone>
                     <a href=href data-tip=tip>
                         <span class="truncate" dir="auto">{name}</span>
                     </a>

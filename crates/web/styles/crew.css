@@ -802,3 +802,86 @@ button.crew-phase-name:hover {
     forced-color-adjust: none;
   }
 }
+
+/* Colour of where each one stands. Every state keeps its sign and its words. */
+.gear[data-state="running"] {
+  color: var(--busy);
+}
+.crew-item[data-state="running"] > .crew-doing,
+.crew-plate[data-state="running"] > .crew-doing {
+  color: var(--busy-text);
+}
+.crew-counts > strong:first-child {
+  color: var(--busy-text);
+}
+:is(.crew-row, .crew-plate, .crew-line-item)[data-state="running"] {
+  background: var(--busy-surface);
+}
+:is(.crew-row, .crew-plate, .crew-line-item)[data-state="waiting"] {
+  background: var(--turn-surface);
+}
+:is(.crew-row, .crew-plate, .crew-line-item)[data-state="done"] {
+  background: var(--done-surface);
+}
+:is(.crew-row, .crew-plate)[data-state="failed"] {
+  background: var(--error-surface);
+}
+.crew-line-item:hover {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.crew-row[aria-current] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+/* A phase says how far it is: filled blue now, green once over, bare while to come. */
+.crew-phase-name {
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-md);
+}
+.crew-phase-now .crew-phase-name {
+  background: var(--busy-surface);
+  color: var(--busy-text);
+}
+.crew-phase:not(.crew-phase-now):not(:has(.crew-item:is([data-state="queued"], [data-state="running"], [data-state="waiting"]))):not(:has(.crew-nobody)) .crew-phase-name {
+  background: var(--done-surface);
+  color: var(--success-foreground);
+}
+.crew-phase:not(.crew-phase-now):has(.crew-item[data-state="queued"]) .crew-phase-name {
+  background: none;
+  color: var(--muted-foreground);
+}
+.crew-bar {
+  background: var(--busy);
+}
+[data-state="waiting"] > .crew-bar {
+  background: var(--turn-mark);
+}
+:is([data-state="done"], [data-state="stopped"]) > .crew-bar {
+  background: color-mix(in srgb, var(--success) 60%, transparent);
+}
+[data-state="failed"] > .crew-bar {
+  background: var(--destructive);
+}
+[data-state="queued"] > .crew-bar {
+  background: none;
+}
+
+/* Who: the name and the square before it. The gear and the wash stay those of the state. */
+.crew-item[data-tone] .crew-name,
+.crew-card[data-tone] > header > h3 {
+  color: var(--tone-text);
+}
+.crew-item[data-tone] .crew-name::before,
+.crew-card[data-tone] > header > h3::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: -0.1875rem;
+  border-radius: var(--radius-sm);
+  background: var(--tone);
+}
+.crew-card[data-tone] > header > h3::before {
+  margin-inline-end: 0.3125rem;
+}

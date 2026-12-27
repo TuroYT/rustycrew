@@ -95,6 +95,7 @@ pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
         .into_any();
     }
     let address = RwSignal::from(found(app.net, &id));
+    let tone = crate::tone::of_project(&id);
     let name = Memo::new(move |_| app.shell.project(&id).map(|p| p.name).unwrap_or_default());
     let monogram = move || {
         let letters = name.with(|name| initials(name));
@@ -110,7 +111,7 @@ pub fn ProjectIcon(id: ProjectId) -> impl IntoView {
         }
     };
     view! {
-        <span class="project-icon" aria-hidden="true">
+        <span class="project-icon" aria-hidden="true" data-tone=tone>
             {move || match address.get() {
                 // One the browser cannot draw is no icon.
                 Some(source) => view! {

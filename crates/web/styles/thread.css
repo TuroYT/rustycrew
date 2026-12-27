@@ -1539,3 +1539,8 @@ button.read-path:hover {
     display: none;
   }
 }
+
+/* What you said, in your colour. */
+.said > .said-words {
+  background: var(--turn-surface);
+}
