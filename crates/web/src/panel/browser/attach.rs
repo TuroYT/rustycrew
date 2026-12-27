@@ -4,7 +4,6 @@ use super::{Page, short};
 use crate::app::App;
 use crate::composer::draft::{Draft, Given};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use leptos::prelude::*;
 use rustycrew_proto::rpc::BrowserPicture;
 use rustycrew_proto::{PageElement, ThreadId};
 use wasm_bindgen::JsCast;

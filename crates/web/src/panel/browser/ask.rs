@@ -94,6 +94,7 @@ fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
     } else {
         page.now(|tab| format!("{} says", super::short(&tab.url)))
     };
+    let label = title.clone();
     let message = if dialog.kind == DialogKind::Leave && dialog.message.is_empty() {
         "What you changed on it may be lost.".to_owned()
     } else {
@@ -128,7 +129,7 @@ fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
     view! {
         <div class="browser-shade">
             <div
-                class="browser-question" role="alertdialog" aria-label=title.clone() tabindex="-1"
+                class="browser-question" role="alertdialog" aria-label=label tabindex="-1"
                 node_ref=panel on:keydown=on_key
             >
                 <h2 class="truncate">{title}</h2>

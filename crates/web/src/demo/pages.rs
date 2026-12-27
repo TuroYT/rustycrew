@@ -210,7 +210,7 @@ impl Demo {
     }
 
     /// The calls about pages. Gives back those that are about something else.
-    pub(super) fn browse(&self, now: Millis, call: Call) -> Result<Answer, Call> {
+    pub(super) fn browse(&self, now: Millis, call: Call) -> Result<Answer, Box<Call>> {
         Ok(match call {
             Call::BrowserHostGet(_) if super::asks_for("nobrowser") => ok(BrowserHost {
                 name: None,
@@ -296,7 +296,7 @@ impl Demo {
                 html: format!("<button class=\"{}\">{label}</button>", label.to_lowercase()),
                 area: *area,
             })),
-            other => return Err(other),
+            other => return Err(Box::new(other)),
         })
     }
 }

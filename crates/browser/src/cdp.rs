@@ -164,7 +164,8 @@ async fn read_all(
         }
         message.pop();
         match serde_json::from_slice(&message) {
-            Ok(value) => receive(value, &waiting, &events),
+            Ok(value @ Value::Object(_)) => receive(value, &waiting, &events),
+            Ok(_) => tracing::warn!("the browser sent something that is no message"),
             Err(error) => tracing::warn!("the browser sent something unreadable: {error}"),
         }
     }

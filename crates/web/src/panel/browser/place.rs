@@ -130,7 +130,7 @@ mod tests {
     fn the_pointer_finds_its_place_in_the_page() {
         let (picture, page) = ((195.0, 422.0), (390.0, 844.0));
         assert_eq!(in_page((0.0, 0.0), picture, page), (0.0, 0.0));
-        assert_eq!(in_page((100.0, 50.0), picture, page), (200.0, 100.0));
+        assert_eq!(in_page((97.5, 105.5), picture, page), (195.0, 211.0));
         assert_eq!(in_page((195.0, 9999.0), picture, page), (389.0, 843.0));
         assert_eq!(in_page((-3.0, -3.0), picture, page), (0.0, 0.0));
         assert_eq!(in_page((3.0, 3.0), (0.0, 0.0), page), (0.0, 0.0));

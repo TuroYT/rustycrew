@@ -285,7 +285,7 @@ impl Demo {
         }
         let call = match self.browse(now, call) {
             Ok(answer) => return answer,
-            Err(other) => other,
+            Err(other) => *other,
         };
         match call {
             Call::Ping(_)
