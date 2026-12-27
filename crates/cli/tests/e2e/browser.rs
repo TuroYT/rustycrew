@@ -639,6 +639,14 @@ async fn a_web_page_in_the_size_of_a_phone_is_pressed_where_it_shows() {
         "/^…x+\\.localhost:\\d+$/.test(document.querySelector('.browser-address').value)",
     )
     .await;
+    let end = "(() => {
+        const field = document.querySelector('.browser-address');
+        return field.value.startsWith('…x') && field.scrollWidth <= field.clientWidth;
+    })()";
+    page.until("room for it", end).await;
+    page.as_phone(true).await;
+    page.until("room for it on a phone", end).await;
+    page.as_phone(false).await;
     page.picture_everywhere("long-host").await;
     page.check();
 }

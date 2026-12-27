@@ -104,21 +104,26 @@ const LONG_HOST: usize = 40;
 
 /// What a page without a title is called: its address without what goes for every one.
 fn short(url: &str) -> String {
+    short_in(url, LONG_HOST)
+}
+
+/// The same where a host has room for so many characters.
+fn short_in(url: &str, room: usize) -> String {
     let url = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or(url);
-    shown(url.strip_suffix('/').unwrap_or(url))
+    shown(url.strip_suffix('/').unwrap_or(url), room)
 }
 
 /// An address after its scheme, as it can be trusted at a glance. The name of somebody before
 /// the host may pass for another site, and so may the beginning of a long one: its owner is
 /// named at its end.
-fn shown(address: &str) -> String {
+fn shown(address: &str, room: usize) -> String {
     let end = address.find(['/', '?', '#']).unwrap_or(address.len());
     let (host, rest) = address.split_at(end);
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
-    let over = host.chars().count().saturating_sub(LONG_HOST);
+    let over = host.chars().count().saturating_sub(room);
     if over == 0 {
         return format!("{host}{rest}");
     }

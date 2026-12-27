@@ -1,6 +1,7 @@
 //! The bar over a page: where it is, where it goes, and how it is shown.
 
-use super::{Page, attach, is_local, short, shown};
+use super::{LONG_HOST, Page, attach, is_local, short_in, shown};
+use crate::ui::float::on_resize;
 use crate::ui::{Icon, IconButton, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
 use leptos::html;
 use leptos::prelude::*;
@@ -29,8 +30,9 @@ pub fn Bar(page: Page) -> impl IntoView {
             BrowserMove::Reload
         });
     };
+    let bar = NodeRef::new();
     view! {
-        <div class="browser-bar" role="toolbar" aria-label="Page">
+        <div class="browser-bar" role="toolbar" aria-label="Page" node_ref=bar>
             <IconButton
                 icon=Icon::ArrowLeft label="Back" size=Size::SmTouch
                 disabled=Signal::derive(move || !back.get())
@@ -49,7 +51,7 @@ pub fn Bar(page: Page) -> impl IntoView {
                 size=Size::SmTouch disabled=blank
                 on:click=reload
             />
-            <Address page/>
+            <Address page bar/>
             <span class="browser-keys">
                 <IconButton
                     icon=Icon::Keyboard label="Keyboard" size=Size::SmTouch disabled=blank
@@ -174,17 +176,43 @@ fn entries(page: Page) -> Vec<MenuEntry> {
 
 /// The address while nobody edits it. The scheme is told only where it is a warning: there is
 /// little room on a phone.
-fn at_rest(url: &str) -> String {
-    match url.strip_prefix("http://") {
-        Some(rest) if !is_local(url) => format!("http://{}", shown(rest)),
-        _ => short(url),
+fn at_rest(url: &str, room: usize) -> String {
+    const OPEN: &str = "http://";
+    match url.strip_prefix(OPEN) {
+        Some(rest) if !is_local(url) => {
+            format!("{OPEN}{}", shown(rest, room.saturating_sub(OPEN.len())))
+        }
+        _ => short_in(url, room),
     }
+}
+
+/// How many characters of a host are sure to be seen in a field.
+fn room_in(width: f64, font: f64) -> usize {
+    // The padding, the mark for what is left out, and letters that are rather wide.
+    let letters = (width / font.max(1.0) - 2.0) / 0.55;
+    (letters.max(0.0) as usize).clamp(10, LONG_HOST)
+}
+
+fn measure(field: &web_sys::HtmlInputElement) -> usize {
+    let style = window().get_computed_style(field).ok().flatten();
+    let font = style.and_then(|style| style.get_property_value("font-size").ok());
+    let font = font.and_then(|size| size.trim_end_matches("px").parse().ok());
+    room_in(field.client_width().into(), font.unwrap_or(16.0))
 }
 
 /// The address, which also takes words to search for.
 #[component]
-fn Address(page: Page) -> impl IntoView {
+fn Address(page: Page, bar: NodeRef<html::Div>) -> impl IntoView {
     let field = NodeRef::<html::Input>::new();
+    let room = RwSignal::new(LONG_HOST);
+    on_resize(bar, move || {
+        if let Some(Some(field)) = field.try_get_untracked() {
+            room.maybe_update(|room| {
+                let measured = measure(&field);
+                std::mem::replace(room, measured) != measured
+            });
+        }
+    });
     let url = page.read(|tab| {
         if tab.is_blank() {
             String::new()
@@ -192,12 +220,12 @@ fn Address(page: Page) -> impl IntoView {
             tab.url.clone()
         }
     });
-    let text = RwSignal::new(url.with_untracked(|url| at_rest(url)));
+    let text = RwSignal::new(url.with_untracked(|url| at_rest(url, LONG_HOST)));
     let editing = RwSignal::new(false);
     Effect::new(move || {
-        let url = url.get();
+        let (url, room) = (url.get(), room.get());
         if !editing.get() {
-            text.set(at_rest(&url));
+            text.set(at_rest(&url, room));
         }
     });
     Effect::new(move || {
@@ -263,14 +291,30 @@ mod tests {
 
     #[test]
     fn an_address_at_rest_is_short_unless_it_is_open_to_others() {
-        assert_eq!(at_rest("http://localhost:5173/"), "localhost:5173");
-        assert_eq!(at_rest("https://a.org/b?c"), "a.org/b?c");
-        assert_eq!(at_rest("http://a.org/"), "http://a.org/");
         assert_eq!(
-            at_rest("http://google.com@evil.example/"),
+            at_rest("http://localhost:5173/", LONG_HOST),
+            "localhost:5173"
+        );
+        assert_eq!(at_rest("https://a.org/b?c", LONG_HOST), "a.org/b?c");
+        assert_eq!(at_rest("http://a.org/", LONG_HOST), "http://a.org/");
+        assert_eq!(
+            at_rest("http://google.com@evil.example/", LONG_HOST),
             "http://evil.example/"
         );
-        assert_eq!(at_rest("https://google.com@evil.example/"), "evil.example");
-        assert_eq!(at_rest(""), "");
+        assert_eq!(
+            at_rest("https://google.com@evil.example/", LONG_HOST),
+            "evil.example"
+        );
+        assert_eq!(at_rest("", LONG_HOST), "");
+    }
+
+    #[test]
+    fn the_end_of_a_host_shows_however_narrow_the_field() {
+        assert_eq!(room_in(390.0, 14.0), LONG_HOST);
+        let phone = room_in(189.0, 16.0);
+        assert!((10..20).contains(&phone), "{phone}");
+        assert_eq!(room_in(0.0, 0.0), 10);
+        let url = "http://accounts.google.com.evil.example/a";
+        assert_eq!(at_rest(url, 19), "http://…evil.example/a");
     }
 }

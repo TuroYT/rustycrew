@@ -75,6 +75,9 @@ fn answers(kind: DialogKind) -> (Option<&'static str>, &'static str) {
     }
 }
 
+/// The characters of a host that fit in the title of a question, on a phone too.
+const ROOM: usize = 24;
+
 #[component]
 fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
     let app = page.app;
@@ -92,7 +95,7 @@ fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
     let title = if dialog.kind == DialogKind::Leave {
         "Leave this page?".to_owned()
     } else {
-        page.now(|tab| format!("{} says", super::short(&tab.url)))
+        page.now(|tab| format!("{} says", super::short_in(&tab.url, ROOM)))
     };
     let label = title.clone();
     let message = if dialog.kind == DialogKind::Leave && dialog.message.is_empty() {

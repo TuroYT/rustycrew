@@ -331,12 +331,20 @@ impl Page {
             return;
         };
         let folder = Path::new(&folder);
-        let phone = json!({"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true});
-        self.ask("Emulation.setDeviceMetricsOverride", phone).await;
+        self.as_phone(true).await;
         self.capture(&folder.join(format!("{name}-phone.png")))
             .await;
-        self.ask("Emulation.clearDeviceMetricsOverride", json!({}))
-            .await;
+        self.as_phone(false).await;
+    }
+
+    /// Gives the window the size of a phone, or its own again.
+    pub async fn as_phone(&mut self, is_phone: bool) {
+        let phone = json!({"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true});
+        let (method, size) = match is_phone {
+            true => ("Emulation.setDeviceMetricsOverride", phone),
+            false => ("Emulation.clearDeviceMetricsOverride", json!({})),
+        };
+        self.ask(method, size).await;
     }
 
     async fn capture(&mut self, file: &Path) {
