@@ -5,6 +5,7 @@ pub mod confirm;
 pub mod dialog;
 pub mod field;
 pub mod float;
+pub mod highlights;
 pub mod icon;
 pub mod mark;
 pub mod menu;

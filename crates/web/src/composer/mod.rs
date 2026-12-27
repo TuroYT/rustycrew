@@ -19,6 +19,7 @@ pub mod gate;
 pub mod input;
 mod intake;
 mod limits;
+pub mod markup;
 mod mentions;
 mod menu;
 pub mod meter;

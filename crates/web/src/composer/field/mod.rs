@@ -1,23 +1,34 @@
-//! The field a message is written in: text with chips for files and skills, and blocks of
-//! code. Styles: `styles/composer.css`.
+//! The field a message is written in: text with chips for files and skills, Markdown that
+//! shows as it is typed, and blocks of code. Styles: `styles/composer.css`, `styles/markup.css`.
 //!
 //! The text is a plain `String`, the page only shows it. Typing a letter in a text is left
-//! to the browser, with its spelling checker and input methods, and read back. Whatever
-//! changes the shape of the message is prevented, applied to the text and drawn again.
+//! to the browser, with its spelling checker and input methods, and checked afterwards.
+//! Whatever changes the shape of the message is prevented, applied to the text and drawn again.
 
 mod dom;
+mod draw;
+mod glide;
 mod history;
 mod layout;
+mod lists;
+mod spot;
+mod typing;
+mod view;
+
+pub use view::{Completion, FieldView};
 
 use super::text::token_at;
+use dom::Reading;
+use draw::Drawing;
 use history::{Change, History, Moment};
 use layout::{Block, Edited, Known};
 use leptos::html;
 use leptos::prelude::*;
 use std::collections::HashSet;
 use std::ops::Range;
-use wasm_bindgen::{JsCast, closure::Closure};
-use web_sys::{Element, HtmlElement, InputEvent, KeyboardEvent};
+use std::rc::Rc;
+use wasm_bindgen::JsCast;
+use web_sys::{Element, HtmlElement, KeyboardEvent};
 
 #[derive(Default)]
 struct Inner {
@@ -26,8 +37,16 @@ struct Inner {
     history: History,
     known: Known,
     composing: bool,
-    /// How things were before a change left to the browser.
+    /// How things were before the composition under way.
     before: Option<(Moment, Change)>,
+    /// What the browser was left to write, until it says it did.
+    pending: Option<typing::Pending>,
+    drawing: Drawing,
+    /// `shown` cut into blocks, until it or `known` changes.
+    blocks: Option<Rc<Vec<Block>>>,
+    /// The page as last read, until it changes.
+    reading: Option<Reading>,
+    observer: Option<web_sys::MutationObserver>,
 }
 
 /// The field and what can be done to it from outside. `Copy`, made with [`Field::new`] and
@@ -43,6 +62,8 @@ pub struct Field {
     /// more, even with the caret next to it.
     pub typing: RwSignal<Option<usize>>,
     inner: StoredValue<Inner, LocalStorage>,
+    /// The caret that is drawn over the text.
+    glide: glide::Glide,
 }
 
 impl Field {
@@ -55,6 +76,7 @@ impl Field {
             focused: RwSignal::new(false),
             typing: RwSignal::new(None),
             inner: StoredValue::new_local(Inner::default()),
+            glide: glide::Glide::new(),
         }
     }
 
@@ -88,11 +110,15 @@ impl Field {
     pub fn know_path(&self, path: &str) {
         self.inner.update_value(|inner| {
             inner.known.paths.insert(path.to_owned());
+            inner.blocks = None;
         });
     }
 
     pub fn know_skills(&self, names: HashSet<String>) {
-        self.inner.update_value(|inner| inner.known.skills = names);
+        self.inner.update_value(|inner| {
+            inner.known.skills = names;
+            inner.blocks = None;
+        });
         self.redraw();
     }
 
@@ -131,17 +157,56 @@ impl Field {
     }
 
     fn set_typing(&self, typing: Option<usize>) {
-        self.inner.update_value(|inner| inner.known.typing = typing);
+        self.inner.update_value(|inner| {
+            if inner.known.typing != typing {
+                inner.known.typing = typing;
+                inner.blocks = None;
+            }
+        });
         if self.typing.get_untracked() != typing {
             self.typing.set(typing);
         }
     }
 
+    fn set_shown(&self, text: &str) {
+        self.inner.update_value(|inner| {
+            if inner.shown != text {
+                text.clone_into(&mut inner.shown);
+                inner.blocks = None;
+            }
+        });
+    }
+
+    fn blocks(&self) -> Rc<Vec<Block>> {
+        self.inner
+            .try_update_value(|inner| {
+                inner
+                    .blocks
+                    .get_or_insert_with(|| Rc::new(layout::blocks(&inner.shown, &inner.known)))
+                    .clone()
+            })
+            .unwrap_or_default()
+    }
+
     fn with_layout<T>(&self, read: impl FnOnce(&str, &[Block]) -> T) -> T {
-        self.inner.with_value(|inner| {
-            let blocks = layout::blocks(&inner.shown, &inner.known);
-            read(&inner.shown, &blocks)
-        })
+        let blocks = self.blocks();
+        self.inner.with_value(|inner| read(&inner.shown, &blocks))
+    }
+
+    /// Reads the page, or takes what was read when it did not change since.
+    fn with_reading<T>(&self, element: &Element, f: impl FnOnce(&Reading) -> T) -> T {
+        let reading = self.take_reading(element);
+        let out = f(&reading);
+        self.inner
+            .update_value(|inner| inner.reading = Some(reading));
+        out
+    }
+
+    fn take_reading(&self, element: &Element) -> Reading {
+        self.inner
+            .try_update_value(|inner| inner.reading.take())
+            .flatten()
+            .unwrap_or_else(|| dom::read(element))
     }
 
     fn moment(&self) -> Moment {
@@ -151,21 +216,25 @@ impl Field {
         }
     }
 
+    fn record(&self, before: Moment, change: Change) {
+        self.inner.update_value(|inner| {
+            inner.history.record(before, change, crate::clock::now());
+        });
+    }
+
     /// Applies a change that can be undone.
     fn commit(&self, edited: Edited, change: Change) {
         let before = self.moment();
         if edited.text != before.text {
-            self.inner.update_value(|inner| {
-                inner.history.record(before, change, crate::clock::now());
-            });
+            self.record(before, change);
         }
         self.show(edited.text, edited.caret..edited.caret);
     }
 
     /// Shows a text and puts the selection.
     fn show(&self, text: String, selection: Range<usize>) {
-        self.inner
-            .update_value(|inner| inner.shown.clone_from(&text));
+        self.inner.update_value(|inner| inner.pending = None);
+        self.set_shown(&text);
         self.redraw();
         self.selection.set(selection);
         if self.text.with_untracked(|now| *now != text) {
@@ -174,6 +243,7 @@ impl Field {
         if let Some(element) = self.element().filter(|_| self.focused.get_untracked()) {
             self.place(&element);
         }
+        self.move_caret();
     }
 
     fn redraw(&self) {
@@ -183,47 +253,40 @@ impl Field {
         if self.is_composing() {
             return;
         }
-        self.with_layout(|text, blocks| dom::draw(&element, text, blocks));
-    }
-
-    /// Puts the caret of the page where ours is.
-    fn place(&self, element: &HtmlElement) {
-        let reading = dom::read(element);
-        dom::select(element, &reading, &self.selection.get_untracked());
-    }
-
-    /// Takes over what the browser wrote.
-    fn adopt(&self) {
-        let Some(element) = self.element() else {
+        let blocks = self.blocks();
+        // Taken out: removing a list of languages that has the focus calls back into us.
+        let Some((mut drawing, text)) = self
+            .inner
+            .try_update_value(|inner| (std::mem::take(&mut inner.drawing), inner.shown.clone()))
+        else {
             return;
         };
-        let reading = dom::read(&element);
-        let selection =
-            dom::selection(&element, &reading).unwrap_or(reading.text.len()..reading.text.len());
+        let changed = drawing.draw(&element, &text, blocks);
         self.inner.update_value(|inner| {
-            if let Some((before, change)) = inner.before.take()
-                && before.text != reading.text
-            {
-                inner.history.record(before, change, crate::clock::now());
+            inner.drawing = drawing;
+            if changed {
+                inner.reading = None;
             }
-            inner.shown.clone_from(&reading.text);
         });
-        self.selection.set(selection);
-        if self.text.with_untracked(|now| *now != reading.text) {
-            self.text.set(reading.text);
-        }
+        self.forget_mutations();
     }
 
-    /// Takes over a text that came without an input event, as from the voice control of a phone.
-    fn notice(&self) {
-        let Some(element) = self.element().filter(|_| !self.is_composing()) else {
-            return;
-        };
-        let text = dom::read(&element).text;
-        if self.inner.with_value(|inner| inner.shown != text) {
-            self.adopt();
-            self.follow_typing();
-        }
+    /// What we did to the page is no news.
+    fn forget_mutations(&self) {
+        self.inner.with_value(|inner| {
+            if let Some(observer) = &inner.observer {
+                observer.take_records();
+            }
+        });
+    }
+
+    /// Puts the caret of the page where ours is, and brings it into view.
+    fn place(&self, element: &HtmlElement) {
+        let range = self.selection.get_untracked();
+        self.with_reading(element, |reading| {
+            dom::select(reading, &range);
+            dom::reveal(element, reading, range.end);
+        });
     }
 
     /// A word that begins like a mention stays text while the caret is in it.
@@ -250,15 +313,23 @@ impl Field {
         let Some(element) = self.element().filter(|_| !self.is_composing()) else {
             return;
         };
-        let reading = dom::read(&element);
-        let Some(selection) = dom::selection(&element, &reading) else {
+        let found = self.with_reading(&element, |reading| dom::selection(&element, reading));
+        let Some(selection) = found else {
+            self.move_caret();
             return;
         };
-        if self.selection.with_untracked(|now| *now == selection) {
-            return;
+        let is_new = self.selection.with_untracked(|now| *now != selection);
+        if is_new {
+            self.selection.set(selection);
         }
-        self.selection.set(selection);
-        self.leave_word();
+        // Between the lines a browser would write a line of its own: into the nearest text.
+        if dom::is_between_lines(&element) {
+            self.place(&element);
+        }
+        if is_new {
+            self.leave_word();
+        }
+        self.move_caret();
     }
 
     /// The caret left the word that was being typed: it can become a chip.
@@ -288,6 +359,9 @@ impl Field {
     }
 
     fn travel(&self, step: impl FnOnce(&mut History, Moment) -> Option<Moment>) {
+        if self.is_composing() {
+            return;
+        }
         let now = self.moment();
         self.set_typing(None);
         let moment = self
@@ -333,30 +407,31 @@ impl Field {
         taken
     }
 
+    /// Tab in a block of code or in a list.
     fn indent(&self, back: bool) -> bool {
         let range = self.selection.get_untracked();
         let moved = self.with_layout(|text, blocks| {
-            let block = layout::code_around(blocks, range.start)?;
-            let Block::Code { body, .. } = block else {
-                return None;
-            };
-            if range.end > body.end {
-                return None;
-            }
-            let inside = range.start - body.start..range.end - body.start;
-            let (code, kept) = layout::indent(&text[body.clone()], inside, back);
-            let text = format!("{}{code}{}", &text[..body.start], &text[body.end..]);
-            Some((text, kept.start + body.start..kept.end + body.start))
+            let code = layout::code_around(blocks, range.start).and_then(|block| {
+                let Block::Code { body, .. } = block else {
+                    return None;
+                };
+                if range.end > body.end {
+                    return None;
+                }
+                let inside = range.start - body.start..range.end - body.start;
+                let (code, kept) = layout::indent(&text[body.clone()], inside, back);
+                let text = format!("{}{code}{}", &text[..body.start], &text[body.end..]);
+                Some((text, kept.start + body.start..kept.end + body.start))
+            });
+            code.or_else(|| layout::shift(text, blocks, range.clone(), back))
         });
         let Some((text, selection)) = moved else {
             return false;
         };
         let before = self.moment();
-        self.inner.update_value(|inner| {
-            inner
-                .history
-                .record(before, Change::Other, crate::clock::now());
-        });
+        if before.text != text {
+            self.record(before, Change::Other);
+        }
         self.show(text, selection);
         true
     }
@@ -395,146 +470,6 @@ impl Field {
         found
     }
 
-    fn before_input(&self, event: &InputEvent, locked: bool) {
-        if locked {
-            event.prevent_default();
-            return;
-        }
-        let kind = event.input_type();
-        if self.is_composing() || event.is_composing() || kind.contains("Composition") {
-            return;
-        }
-        let Some(element) = self.element() else {
-            return;
-        };
-        match kind.as_str() {
-            "historyUndo" => self.undo(),
-            "historyRedo" => self.redo(),
-            "insertLineBreak" | "insertParagraph" => self.break_line(),
-            _ => {
-                let reading = dom::read(&element);
-                let selected = self.selection.get_untracked();
-                let range = dom::target(&element, &reading, event)
-                    .filter(|range| !range.is_empty())
-                    .unwrap_or_else(|| selected.clone());
-                if kind.starts_with("delete") {
-                    if self.erase(&kind, range, selected.is_empty()) {
-                        return;
-                    }
-                } else if kind.starts_with("insert") {
-                    let typed = event.data().or_else(|| {
-                        let transfer = event.data_transfer()?;
-                        transfer.get_data("text/plain").ok()
-                    });
-                    let typed = typed.unwrap_or_default().replace("\r\n", "\n");
-                    if self.insert(&kind, range, &typed) {
-                        return;
-                    }
-                }
-            }
-        }
-        event.prevent_default();
-    }
-
-    /// Erases a range. True when the browser can do it.
-    fn erase(&self, kind: &str, range: Range<usize>, caret_only: bool) -> bool {
-        let caret = self.selection.get_untracked().start;
-        let special = caret_only
-            .then(|| {
-                self.with_layout(|text, blocks| {
-                    if kind.ends_with("Backward") {
-                        layout::backspace(text, blocks, caret)
-                    } else {
-                        layout::delete_forward(text, blocks, caret)
-                    }
-                })
-            })
-            .flatten();
-        if let Some(edited) = special {
-            self.commit(edited, Change::Other);
-            return false;
-        }
-        // The browser gave no range: one character.
-        let range = if range.is_empty() {
-            self.with_layout(|text, _| {
-                if kind.ends_with("Backward") {
-                    let back = text[..caret].chars().next_back().map_or(0, char::len_utf8);
-                    caret - back..caret
-                } else {
-                    let next = text[caret..].chars().next().map_or(0, char::len_utf8);
-                    caret..caret + next
-                }
-            })
-        } else {
-            range
-        };
-        self.change(range, "", Change::Erase, kind != "deleteByDrag")
-    }
-
-    /// Writes over a range. True when the browser can do it.
-    fn insert(&self, kind: &str, range: Range<usize>, typed: &str) -> bool {
-        let spaced = range.is_empty()
-            && self.with_layout(|_, blocks| layout::needs_space(blocks, range.start, typed));
-        if spaced {
-            return self.change(range, &format!(" {typed}"), Change::Type, false);
-        }
-        let is_typing = kind == "insertText";
-        let change = if is_typing {
-            Change::Type
-        } else {
-            Change::Other
-        };
-        self.change(range, typed, change, is_typing)
-    }
-
-    /// Changes the text, or lets the browser do it when it may and the drawing stays as it
-    /// is but for the letters. True when it was left to the browser.
-    fn change(&self, range: Range<usize>, with: &str, change: Change, may: bool) -> bool {
-        let simple = may && !with.contains('\n');
-        let edited = self.with_layout(|text, blocks| layout::splice(text, blocks, range, with));
-        let before = self.moment();
-        let was = self.inner.with_value(|inner| inner.known.clone());
-        // Where the word being typed starts decides what is a chip after the change.
-        let typing = token_at(&edited.text, edited.caret)
-            .filter(|token| edited.text[token.start..].starts_with(['@', '$']))
-            .map(|token| token.start);
-        let was_chip = typing.is_some_and(|start| {
-            was.typing != Some(start)
-                && self.with_layout(|_, blocks| {
-                    start < before.text.len()
-                        && layout::whole_chips(blocks, start..start + 1).len() > 1
-                })
-        });
-        let known = Known {
-            typing: typing.filter(|_| !was_chip),
-            ..was.clone()
-        };
-        let same = simple
-            && dom::same_shape(
-                (&before.text, &layout::blocks(&before.text, &was)),
-                (&edited.text, &layout::blocks(&edited.text, &known)),
-            );
-        self.set_typing(known.typing);
-        if same {
-            self.inner
-                .update_value(|inner| inner.before = Some((before, change)));
-        }
-        if !same {
-            self.commit(edited, change);
-        }
-        same
-    }
-
-    fn pasted(&self, text: &str) {
-        let range = self.selection.get_untracked();
-        self.change(range, text, Change::Other, false);
-    }
-
-    /// Writes pasted text as it is.
-    pub fn paste(&self, text: &str) {
-        self.pasted(&text.replace("\r\n", "\n").replace('\r', "\n"));
-    }
-
     fn selected(&self) -> Option<String> {
         let range = self.selection.get_untracked();
         (!range.is_empty()).then(|| self.with_layout(|text, _| text[range].to_owned()))
@@ -568,153 +503,5 @@ impl Field {
             self.commit(edited, Change::Other);
             self.focus();
         }
-    }
-}
-
-/// Calls `f` after each change in what the node holds.
-fn on_mutation(node: NodeRef<html::Div>, f: impl Fn() + 'static) {
-    let changed = Closure::<dyn Fn()>::new(f);
-    let observer = web_sys::MutationObserver::new(changed.as_ref().unchecked_ref()).ok();
-    let options = web_sys::MutationObserverInit::new();
-    options.set_child_list(true);
-    options.set_character_data(true);
-    options.set_subtree(true);
-    // Both live as long as the observation.
-    let kept = StoredValue::new_local((observer, changed));
-    Effect::new(move || {
-        if let Some(node) = node.get() {
-            kept.with_value(|(observer, _)| {
-                if let Some(observer) = observer {
-                    let _ = observer.observe_with_options(&node, &options);
-                }
-            });
-        }
-    });
-    on_cleanup(move || {
-        kept.try_with_value(|(observer, _)| {
-            if let Some(observer) = observer {
-                observer.disconnect();
-            }
-        });
-    });
-}
-
-/// The list that completes the word being typed, for screen readers: its id and the id of
-/// the line the keys are on.
-pub type Completion = Option<(String, String)>;
-
-/// Shows a [`Field`]. Handlers put on it also hear what bubbles from the text.
-#[component]
-pub fn FieldView(
-    field: Field,
-    /// Nothing can be written for a moment. The focus stays.
-    #[prop(into)]
-    locked: Signal<bool>,
-    /// Nothing can be written at all.
-    #[prop(into)]
-    disabled: Signal<bool>,
-    #[prop(into)] placeholder: Signal<String>,
-    #[prop(into)] label: Signal<String>,
-    #[prop(into)] completion: Signal<Completion>,
-    /// What a keyboard on the screen writes on its Enter key.
-    #[prop(into)]
-    enter: Signal<&'static str>,
-) -> impl IntoView {
-    Effect::new(move |_| {
-        // The draft can be filled or emptied from outside.
-        let text = field.text.get();
-        if field.node.get().is_none() {
-            return;
-        }
-        let shown = field.inner.with_value(|inner| inner.shown == text);
-        if !shown {
-            field.inner.update_value(|inner| inner.history.forget());
-            field.set_typing(None);
-            let end = text.len();
-            field.show(text, end..end);
-        } else {
-            field.redraw();
-        }
-    });
-    crate::ui::on_selection_change(move || {
-        if field.focused.try_get_untracked() == Some(true) {
-            field.follow_selection();
-        }
-    });
-    on_mutation(field.node, move || field.notice());
-    let on_copy = move |event: &web_sys::ClipboardEvent| {
-        let (Some(text), Some(data)) = (field.selected(), event.clipboard_data()) else {
-            return false;
-        };
-        let _ = data.set_data("text/plain", &text);
-        event.prevent_default();
-        true
-    };
-    view! {
-        <div class="message-field">
-            <div
-                class="field-text" role="textbox" aria-multiline="true"
-                aria-label=label
-                aria-autocomplete="list" aria-haspopup="listbox"
-                aria-expanded=move || if completion.with(Option::is_some) { "true" } else { "false" }
-                aria-controls=move || completion.get().map(|(list, _)| list)
-                aria-activedescendant=move || completion.get().map(|(_, line)| line)
-                enterkeyhint=move || enter.get()
-                contenteditable=move || if disabled.get() { "false" } else { "true" }
-                aria-disabled=move || disabled.get().then_some("true")
-                aria-placeholder=move || placeholder.get()
-                autocapitalize="sentences" spellcheck="true"
-                node_ref=field.node
-                on:beforeinput=move |event| {
-                    let event: InputEvent = event.unchecked_into();
-                    field.before_input(&event, locked.get_untracked());
-                }
-                on:input=move |event| {
-                    if event.target() == event.current_target() {
-                        field.adopt();
-                        field.follow_typing();
-                    }
-                }
-                on:change=move |event| {
-                    let list = event.target().and_then(|target| target.dyn_into::<Element>().ok());
-                    if let Some(list) = list.filter(|_| !locked.get_untracked()) {
-                        event.stop_propagation();
-                        field.set_language(&list);
-                    }
-                }
-                on:compositionstart=move |_| {
-                    let before = (field.moment(), Change::Other);
-                    field.inner.update_value(|inner| {
-                        inner.composing = true;
-                        inner.before = Some(before);
-                    });
-                }
-                on:compositionend=move |_| {
-                    field.inner.update_value(|inner| inner.composing = false);
-                    field.adopt();
-                    field.follow_typing();
-                    field.redraw();
-                    if let Some(element) = field.element() {
-                        field.place(&element);
-                    }
-                }
-                on:copy=move |event| { on_copy(&event); }
-                on:cut=move |event| {
-                    if on_copy(&event) && !locked.get_untracked() {
-                        field.pasted("");
-                    }
-                }
-                on:focus=move |_| field.focused.set(true)
-                on:blur=move |_| {
-                    let _ = field.focused.try_set(false);
-                    if !field.inner.is_disposed() {
-                        field.leave_word();
-                    }
-                }
-            ></div>
-            <Show when=move || field.text.with(String::is_empty)>
-                <div class="field-placeholder" aria-hidden="true">{move || placeholder.get()}</div>
-            </Show>
-        </div>
     }
 }

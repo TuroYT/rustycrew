@@ -7,13 +7,14 @@ use super::timeline::Window;
 use crate::panel::find::{FindBar, step};
 use crate::state::put;
 use crate::state::thread::Row;
+use crate::ui::highlights::paint;
 use crate::ui::{InlineButton, Spinner};
 use leptos::prelude::*;
 use rustycrew_proto::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsCast;
 
 /// More than this many places are not coloured: the arrows still go to them.
 const MOST: usize = 2_000;
@@ -389,29 +390,6 @@ fn colour(
     let within = range.get_bounding_client_rect().top() - part.get_bounding_client_rect().top();
     paint(CURRENT, &[range]);
     Some((part, within))
-}
-
-/// Gives ranges the colours of `::highlight(name)`. Browsers without them only scroll.
-fn paint(name: &str, ranges: &[web_sys::Range]) {
-    let get = |of: &JsValue, name: &str| js_sys::Reflect::get(of, &name.into()).ok();
-    let page: JsValue = window().into();
-    let registry = get(&page, "CSS")
-        .and_then(|css| get(&css, "highlights"))
-        .filter(JsValue::is_object);
-    let make = get(&page, "Highlight").and_then(|make| make.dyn_into::<js_sys::Function>().ok());
-    let (Some(registry), Some(make)) = (registry, make) else {
-        return;
-    };
-    // It has the methods of a map.
-    let registry: js_sys::Map = registry.unchecked_into();
-    if ranges.is_empty() {
-        registry.delete(&name.into());
-        return;
-    }
-    let ranges: js_sys::Array = ranges.iter().collect();
-    if let Ok(highlight) = js_sys::Reflect::construct(&make, &ranges) {
-        registry.set(&name.into(), &highlight);
-    }
 }
 
 /// The places of the needle in what is displayed of a part.

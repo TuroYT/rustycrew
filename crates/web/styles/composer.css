@@ -144,9 +144,6 @@
     font-size: max(var(--text-prompt), 1rem);
   }
 }
-.field-lines {
-  min-height: 1lh;
-}
 .field-code {
   position: relative;
   margin-block: 0.25rem;

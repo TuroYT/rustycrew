@@ -84,6 +84,18 @@
   animation: fade-in var(--leave) ease-out calc(var(--spring-time) * 0.6) backwards;
 }
 
+/* It leaves the field small and takes its size on the way. */
+[data-landing] .said-words {
+  transform-origin: 100% 100%;
+  animation: take-off var(--spring-time) var(--spring);
+}
+@keyframes take-off {
+  from {
+    opacity: 0.3;
+    scale: 0.86;
+  }
+}
+
 /* The picture of something that is no longer there: see `leave` in src/ui/motion.rs. */
 
 .ghost {
