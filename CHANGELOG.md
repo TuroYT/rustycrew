@@ -6,8 +6,21 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+Not tried yet: the Android app on a real phone, dictation with a real OpenRouter key, and recording
+with a real microphone in the desktop window.
+
 ### Added
 
+- Dictation: speak a message and the words appear while you talk, in the browser, the desktop window
+  and the Android app. It is off until you save an OpenRouter key, and OpenRouter charges that key.
+- An Ultracode switch beside the effort levels, for the Claude Code models that have it.
+- Lists and quotes in the message field continue by themselves, and your own messages sit on the right.
+- Colours for what each thing is doing (working, finished, failed, waiting for you), and a colour for
+  each project and crew member.
+- Packages on the AUR for Arch Linux: `rustycrew-bin` and `rustycrew-desktop-bin`.
+- A ready image of RustyCrew Connect, `ghcr.io/turoyt/rustycrew-connect`.
 - Threads of Claude Code get a title written by its Haiku model when no writer is chosen. It uses a
   little of your plan or API credit. A chosen writer still comes first, and commit messages do not
   change.
@@ -24,6 +37,7 @@ All notable changes to this project are written here. The format follows
 
 - A title written by a chosen Claude Code writer no longer leaves a session that shows up among the
   ones you can import.
+- On Linux, the icon of the desktop window shows in the menu even when an older icon cache is there.
 
 ## [0.2.0] - 2026-12-27
 

@@ -39,11 +39,11 @@ RustyCrew has no code for telemetry. T3 Code sends usage events by default, with
 the responses or the contents of files, and lets you turn them off:
 [its page on telemetry](https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md).
 
-T3 Code does more. It has voice input, access through its own cloud with no server
-to set up, an app for iOS, and support of its own for more agents.
+T3 Code does more. It has access through its own cloud with no server to set up, an app
+for iOS, and support of its own for more agents.
 [What is missing here](docs/guide/differences-from-t3-code.md)
 
-**Status: early, version 0.2.0.** Much of the program was written in December 2026, so expect bugs.
+**Status: early, version 0.3.0.** Much of the program was written in December 2026, so expect bugs.
 
 ## What it does
 
@@ -56,6 +56,7 @@ to set up, an app for iOS, and support of its own for more agents.
 - A browser beside the conversation, for you and the agent. It uses the Chrome, Chromium, Edge or Brave
   that you have.
 - Scheduled prompts, and token usage per agent and per model.
+- Dictation through your own OpenRouter key, off until you save one.
 - Past sessions of Claude Code and Codex, imported from your terminal and continued.
 - The subagents and workflows that an agent starts, each with its state and what it does.
 - The projects, agents, settings and shortcuts of T3 Code, imported after a preview.
@@ -70,7 +71,7 @@ to set up, an app for iOS, and support of its own for more agents.
 | macOS | Tested on GitHub's machines only | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
 | Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's machines only | Tested on GitHub's machines only | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
 | Android app | | | Tried on emulators with Android 16 and 17, not on a real phone: [android/README.md](android/README.md) |
-| RustyCrew Connect | A container for Linux, built from source | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
+| RustyCrew Connect | A container for Linux, as a ready image or built from source | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
 
 ## Install
 

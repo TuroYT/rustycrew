@@ -28,7 +28,6 @@ is about the versions we compared, in December 2026.
   host on a server of your own. [Tailscale or a reverse proxy](pairing.md) work as well.
 - In the [built-in browser](browser.md): recordings, cookies of your own browser, several profiles and a
   floating window.
-- Voice input.
 - Workflows of its own, and visual replies made by tools. The workflows and subagents that Claude Code
   starts are shown.
 - Issue trackers such as Jira and Linear, and secret managers.
