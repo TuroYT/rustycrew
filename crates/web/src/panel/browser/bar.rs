@@ -1,6 +1,6 @@
 //! The bar over a page: where it is, where it goes, and how it is shown.
 
-use super::{Page, attach};
+use super::{Page, attach, is_local, short};
 use crate::ui::{Icon, IconButton, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
 use leptos::html;
 use leptos::prelude::*;
@@ -172,6 +172,16 @@ fn entries(page: Page) -> Vec<MenuEntry> {
     ]
 }
 
+/// The address while nobody edits it. The scheme is told only where it is a warning: there is
+/// little room on a phone.
+fn at_rest(url: &str) -> &str {
+    if url.starts_with("https://") || is_local(url) {
+        short(url)
+    } else {
+        url
+    }
+}
+
 /// The address, which also takes words to search for.
 #[component]
 fn Address(page: Page) -> impl IntoView {
@@ -183,12 +193,12 @@ fn Address(page: Page) -> impl IntoView {
             tab.url.clone()
         }
     });
-    let text = RwSignal::new(url.get_untracked());
+    let text = RwSignal::new(url.with_untracked(|url| at_rest(url).to_owned()));
     let editing = RwSignal::new(false);
     Effect::new(move || {
         let url = url.get();
         if !editing.get() {
-            text.set(url);
+            text.set(at_rest(&url).to_owned());
         }
     });
     Effect::new(move || {
@@ -234,13 +244,29 @@ fn Address(page: Page) -> impl IntoView {
             on:keydown=on_key
             on:focus=move |_| {
                 editing.set(true);
+                let whole = url.get_untracked();
                 if let Some(field) = field.get_untracked() {
+                    field.set_value(&whole);
                     field.select();
                 }
+                text.set(whole);
             }
             on:blur=move |_| {
                 editing.try_set(false);
             }
         />
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_at_rest_is_short_unless_it_is_open_to_others() {
+        assert_eq!(at_rest("http://localhost:5173/"), "localhost:5173");
+        assert_eq!(at_rest("https://a.org/b?c"), "a.org/b?c");
+        assert_eq!(at_rest("http://a.org/"), "http://a.org/");
+        assert_eq!(at_rest(""), "");
     }
 }
