@@ -3,6 +3,7 @@
 use crate::{
     address::{household, network},
     codes,
+    util::now,
 };
 use rustycrew_connect_api::{
     Millis,
@@ -16,7 +17,8 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-/// Requests at once from one address, from one network, and in all.
+/// Requests at once from one address, from one network, and in all. Those that ended count as
+/// long as they are remembered, or one machine after the other would fill the list.
 const MOST_OF_ADDRESS: usize = 8;
 const MOST_OF_NETWORK: usize = 32;
 const MOST: usize = 500;
@@ -86,11 +88,11 @@ impl Links {
         now: Millis,
     ) -> Option<(String, Request, oneshot::Receiver<Asker>)> {
         let mut pending = self.pending(now);
-        let waiting = |of: fn(IpAddr) -> IpAddr| {
-            let waits = |p: &&Pending| p.outcome.is_none() && of(p.address) == of(address);
-            pending.values().filter(waits).count()
+        let held = |of: fn(IpAddr) -> IpAddr| {
+            let of_it = |p: &&Pending| of(p.address) == of(address);
+            pending.values().filter(of_it).count()
         };
-        if waiting(household) >= MOST_OF_ADDRESS || waiting(network) >= MOST_OF_NETWORK {
+        if held(household) >= MOST_OF_ADDRESS || held(network) >= MOST_OF_NETWORK {
             return None;
         }
         if pending.len() >= MOST {
@@ -128,8 +130,8 @@ impl Links {
     /// What the browser of an account sees of a request.
     pub fn look(&self, typed: &str, account: &str, now: Millis) -> Option<LinkOffer> {
         let mut pending = self.pending(now);
-        let waiting = |p: &&Pending| p.outcome.is_none() && p.seen_by.as_deref() == Some(account);
-        let has_room = pending.values().filter(waiting).count() < MOST_OF_ACCOUNT;
+        let seen = |p: &&Pending| p.seen_by.as_deref() == Some(account);
+        let has_room = pending.values().filter(seen).count() < MOST_OF_ACCOUNT;
         let request = pending.get_mut(&codes::canonical(typed))?;
         if request.account.as_deref().is_some_and(|a| a != account) {
             return None;
@@ -164,8 +166,7 @@ impl Links {
     /// Asks for a machine. False when there is no such request for this account.
     pub fn ask(&self, typed: &str, asker: Asker, now: Millis) -> bool {
         let mut pending = self.pending(now);
-        let claimed =
-            |p: &&Pending| p.outcome.is_none() && p.account.as_ref() == Some(&asker.account);
+        let claimed = |p: &&Pending| p.account.as_ref() == Some(&asker.account);
         let has_room = pending.values().filter(claimed).count() < MOST_OF_ACCOUNT;
         let Some(request) = pending.get_mut(&codes::canonical(typed)) else {
             return false;
@@ -183,8 +184,13 @@ impl Links {
     }
 }
 
-/// The code of the oldest request that nobody has looked at, of the network with the most.
+/// The code of the oldest request that has ended. Without one, of the oldest that nobody has
+/// looked at, of the network with the most.
 fn most_useless(pending: &HashMap<String, Pending>) -> Option<String> {
+    let ended = pending.iter().filter(|(_, p)| p.outcome.is_some());
+    if let Some((code, _)) = ended.min_by_key(|(_, p)| p.expires_at) {
+        return Some(code.clone());
+    }
     let unknown = || {
         pending
             .iter()
@@ -217,8 +223,11 @@ impl Drop for Request {
         };
         if request.account.is_none() {
             pending.remove(&self.code);
-        } else if request.outcome.is_none() {
-            request.outcome = Some(Err("The machine left before it answered.".into()));
+        } else {
+            if request.outcome.is_none() {
+                request.outcome = Some(Err("The machine left before it answered.".into()));
+            }
+            request.expires_at = request.expires_at.min(now() + REMEMBERED);
         }
     }
 }
@@ -348,6 +357,46 @@ mod tests {
         }
         let (last, ..) = &kept[MOST_OF_ACCOUNT];
         assert!(links.ask(last, asker("ada"), 0));
+    }
+
+    #[test]
+    fn what_has_ended_still_counts_and_leaves_first() {
+        let links = Arc::new(Links::default());
+        let ended = |address: IpAddr, account: &str| {
+            let (code, request, _) = links.add(machine(), address, 0)?;
+            assert!(links.look(&code, account, 0).is_some());
+            let taken = links.ask(&code, asker(account), 0);
+            request.finish(Ok("m1".into()), 0);
+            Some(taken)
+        };
+        for _ in 0..MOST_OF_ADDRESS {
+            assert_eq!(ended(HOME, "eve"), Some(true));
+        }
+        assert_eq!(ended(HOME, "ada"), None, "the address");
+        assert_eq!(ended(AWAY, "eve"), Some(false), "the account");
+
+        // A full list makes room with one that has ended.
+        let mut kept = Vec::new();
+        // Read on its own line: the list stays locked as long as the guard lives.
+        let held = links.pending(0).len();
+        for index in held..MOST {
+            let address = IpAddr::from([198, 51, (index / 8) as u8, 1]);
+            let (code, request, _) = links.add(machine(), address, 0).unwrap();
+            assert!(links.look(&code, &format!("ada{}", index / 8), 0).is_some());
+            kept.push(request);
+        }
+        assert!(links.add(machine(), AWAY, 0).is_some());
+    }
+
+    #[test]
+    fn a_machine_that_leaves_is_not_remembered_for_long() {
+        let links = Arc::new(Links::default());
+        let start = now();
+        let (code, request, _) = links.add(machine(), HOME, start).unwrap();
+        assert!(links.ask(&code, asker("ada"), start));
+        drop(request);
+        assert!(links.look(&code, "ada", now()).is_some());
+        assert!(links.look(&code, "ada", now() + REMEMBERED).is_none());
     }
 
     #[test]
