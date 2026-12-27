@@ -6,6 +6,7 @@ use anyhow::{Context, bail};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 const ENTRY: &str = include_str!("../linux/io.github.turoyt.RustyCrew.desktop");
@@ -56,6 +57,12 @@ fn write(data: &Path, program: &Path) -> anyhow::Result<()> {
             .and_then(|()| fs::write(path, content));
         written.with_context(|| format!("cannot write {}", path.display()))?;
     }
+    // A desktop trusts the icon cache of a theme for as long as the folder of the theme is not
+    // newer than it, and a file written deeper does not change that date.
+    let theme = data.join("icons/hicolor");
+    if let Err(error) = fs::File::open(&theme).and_then(|f| f.set_modified(SystemTime::now())) {
+        eprintln!("The menu may show the icon only after you sign in again: {error}");
+    }
     Ok(())
 }
 
@@ -105,6 +112,18 @@ mod tests {
         remove(data.path()).unwrap();
         assert!(!entry.exists() && !icon.exists());
         remove(data.path()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_icon_cache_is_made_stale() {
+        let data = tempfile::tempdir().unwrap();
+        let theme = data.path().join("icons/hicolor");
+        fs::create_dir_all(theme.join("scalable/apps")).unwrap();
+        let old = SystemTime::UNIX_EPOCH;
+        fs::File::open(&theme).unwrap().set_modified(old).unwrap();
+        write(data.path(), Path::new("/bin/rustycrew-desktop")).unwrap();
+        assert!(fs::metadata(&theme).unwrap().modified().unwrap() > old);
     }
 
     #[test]
