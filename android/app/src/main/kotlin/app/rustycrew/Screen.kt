@@ -266,6 +266,7 @@ abstract class Screen : ComponentActivity() {
             minHeight = dp(48)
             stateListAnimator = null
             background = pressable(shape)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener { onClick() }
         }
 
