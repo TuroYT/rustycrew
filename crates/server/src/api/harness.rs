@@ -31,7 +31,7 @@ pub struct World {
 }
 
 /// The fake agent, built when it is missing or older than its sources.
-fn fake_agent() -> &'static str {
+pub fn fake_agent() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
         let test = std::env::current_exe().unwrap();
@@ -145,6 +145,7 @@ impl World {
             connect: crate::connect::Connect::default(),
             dictation: crate::dictation::Dictation::default(),
             counting: Default::default(),
+            resets: Default::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });

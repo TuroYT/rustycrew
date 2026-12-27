@@ -19,6 +19,9 @@ pub struct Settings {
     pub branch_prefix: String,
     /// Where worktrees go. Empty means the RustyCrew data folder.
     pub worktree_root: String,
+    /// Look for Claude Code's rate limit resets and use them when asked, which reads its
+    /// sign-in on this machine and calls `api.anthropic.com`.
+    pub claude_resets: bool,
     /// Name new threads and draft commit messages with this agent. `None` uses plain heuristics.
     pub writer: Option<WriterConfig>,
     /// Extra instructions for commit messages and pull requests.
@@ -62,6 +65,7 @@ impl Default for Settings {
             default_workspace: WorkspaceKind::Local,
             branch_prefix: "crew/".into(),
             worktree_root: String::new(),
+            claude_resets: false,
             writer: None,
             commit_instructions: String::new(),
             settle_after_days: 7,

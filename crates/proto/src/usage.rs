@@ -54,6 +54,42 @@ pub struct UsageRow {
     pub unpriced: bool,
 }
 
+/// The rate limit resets that the subscription of an agent holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Resets {
+    /// They are not looked for: Claude Code's are only with `claude_resets` in the settings.
+    pub off: bool,
+    pub options: Vec<ResetOption>,
+    /// Why there is none to use, in words for the person.
+    pub none: Option<String>,
+}
+
+/// One kind of reset to use.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResetOption {
+    /// Names it to `usage_reset`. Empty when the agent picks one itself.
+    pub credit: String,
+    pub label: String,
+    pub description: String,
+    /// How many of this kind are left.
+    pub count: u32,
+    pub expires_at: Option<Millis>,
+}
+
+/// What became of a reset that was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResetOutcome {
+    Reset,
+    /// No limit is in a state to be reset: nothing was spent.
+    NothingToReset,
+    NoCredit,
+    /// This request was already answered with a reset.
+    AlreadyRedeemed,
+}
+
 /// A subscription limit reported by an agent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LimitWindow {

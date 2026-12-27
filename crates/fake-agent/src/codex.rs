@@ -584,7 +584,8 @@ impl Codex {
         if !self.ready {
             return fail(id, NOT_INITIALIZED, "Not initialized");
         }
-        if !params.is_object() {
+        // Codex takes this one without parameters.
+        if !params.is_object() && method != "account/rateLimits/read" {
             return fail(
                 id,
                 INVALID_PARAMS,
@@ -602,7 +603,11 @@ impl Codex {
                 let model = std::env::var("RUSTYCREW_FAKE_MODEL").ok();
                 Ok(json!({ "config": { "model": model }, "origins": {} }))
             }
-            "account/rateLimits/read" => Ok(json!({ "rateLimits": rate_limits() })),
+            "account/rateLimits/read" => Ok(json!({
+                "rateLimits": rate_limits(),
+                "rateLimitResetCredits": reset_credits(),
+            })),
+            "account/rateLimitResetCredit/consume" => Ok(consume_reset(params)),
             "thread/start" | "thread/resume" | "thread/fork" => self.open_thread(method, params),
             "turn/start" => self.start_turn(params),
             "turn/steer" => self.steer(params),
@@ -1352,6 +1357,38 @@ fn rate_limits() -> Value {
 
 fn notification(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
+}
+
+/// `$RUSTYCREW_FAKE_RESETS` is the summary of the reset credits, as JSON.
+fn reset_credits() -> Value {
+    let summary = std::env::var("RUSTYCREW_FAKE_RESETS").ok();
+    summary.map_or(Value::Null, |text| {
+        serde_json::from_str(&text).unwrap_or(Value::Null)
+    })
+}
+
+/// Notes what was asked in `resets.log` of the fake home, then answers
+/// `$RUSTYCREW_FAKE_RESET_OUTCOME`, or ends without an answer when that is `die`.
+fn consume_reset(params: &Value) -> Value {
+    if let Some(home) = std::env::var_os("RUSTYCREW_FAKE_HOME") {
+        let home = std::path::PathBuf::from(home);
+        let log = home.join("resets.log");
+        let written = std::fs::create_dir_all(&home).and_then(|()| {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)?;
+            std::io::Write::write_all(&mut file, format!("{params}\n").as_bytes())
+        });
+        if let Err(error) = written {
+            eprintln!("fake agent: {error}");
+        }
+    }
+    let outcome = std::env::var("RUSTYCREW_FAKE_RESET_OUTCOME").unwrap_or("reset".into());
+    if outcome == "die" {
+        std::process::exit(3);
+    }
+    json!({ "outcome": outcome })
 }
 
 fn fail(id: &Value, code: i64, message: &str) {

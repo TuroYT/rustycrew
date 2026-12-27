@@ -238,6 +238,8 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ImportApply(call) => done(import::apply(app, client, device, call).await),
         Call::AgentsRefresh(_) => done(Ok(app.catalog.refresh(app).await)),
         Call::UsageGet(call) => done(settings::usage(app, call).await),
+        Call::UsageResets(call) => done(crate::resets::list(app, &call.agent).await),
+        Call::UsageReset(call) => done(crate::resets::consume(app, &call.agent, call.credit).await),
         Call::DevicesList(_) => done(settings::devices(app, device).await),
         Call::DevicesStatus(_) => done(settings::devices_status(app).await),
         Call::DeviceRevoke(call) => done(crate::auth::Auth::revoke(app, &call.id).await),

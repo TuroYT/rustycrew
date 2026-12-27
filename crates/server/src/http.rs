@@ -131,6 +131,7 @@ impl Server {
             connect,
             dictation,
             counting: Default::default(),
+            resets: Default::default(),
             machine,
             config,
         });

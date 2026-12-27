@@ -350,6 +350,11 @@ rpcs! {
         #[serde(default)]
         bucket: UsageBucket,
     } -> UsageReport;
+    /// Asks the company behind `agent` which rate limit resets its subscription holds. Only
+    /// when the person asks: this reaches the internet.
+    write UsageResets { agent: AgentId } -> Resets;
+    /// Spends one reset. Only one that the last `UsageResets` named can be spent.
+    write UsageReset { agent: AgentId, credit: String } -> ResetOutcome;
     private DevicesList {} -> Vec<Device>;
     /// What kind each device is and which ones are connected now.
     private DevicesStatus {} -> Vec<DeviceStatus>;

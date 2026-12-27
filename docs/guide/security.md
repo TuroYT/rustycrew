@@ -48,8 +48,13 @@ of the agents, and it downloads no list of models: the menu shows those that you
 you link the server to a Connect server, it connects to that one and to nothing else: see below. The
 Android app asks GitHub for a newer version only when you press the button for it.
 
-There is one exception, [dictation](dictation.md), which is off until you save an OpenRouter key.
-With a key, the server calls `openrouter.ai` when you press the microphone, to send it what you say,
+There are two exceptions, and both are off until you turn them on.
+
+The first is [Claude rate limit resets](usage.md#rate-limit-resets). With **Look for Claude
+resets** on, the server calls `api.anthropic.com` when you press **Check for resets** or use a reset,
+with the sign-in that Claude Code keeps on the machine. It calls it at no other time.
+
+The second is [dictation](dictation.md), which is off until you save an OpenRouter key. With a key, the server calls `openrouter.ai` when you press the microphone, to send it what you say,
 and when you press **Get the list** in the settings, to read its models. It calls it at no other
 time.
 

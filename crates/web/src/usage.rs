@@ -2,6 +2,7 @@
 //! Styles: `styles/usage.css`.
 
 pub(crate) mod data;
+mod resets;
 
 use crate::app::{App, use_app};
 use crate::clock::{full_date, until};
@@ -14,6 +15,7 @@ use crate::ui::{
 use data::{Chart, LimitState, Metric, Range, Slot};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use resets::Resets;
 use rustycrew_proto::rpc::UsageGet;
 use rustycrew_proto::{AgentId, HistoryProgress, LimitWindow, UsageReport, UsageRow};
 use std::time::Duration;
@@ -852,6 +854,7 @@ fn Limits(app: App, limits: Memo<Vec<LimitWindow>>) -> impl IntoView {
                 }}
             </ul>
         </Show>
+        <Resets/>
     }
 }
 

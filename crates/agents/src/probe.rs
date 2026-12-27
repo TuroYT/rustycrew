@@ -436,6 +436,54 @@ fn service_tiers(model: &Value) -> Option<ModelOption> {
     })
 }
 
+/// Why Codex gave no answer about its account.
+#[derive(Debug)]
+pub struct AccountError {
+    pub message: String,
+    /// The request reached Codex, so it may have acted on it.
+    pub sent: bool,
+}
+
+/// Asks the app server of Codex one thing about the account, in a process of its own. The
+/// caller sets the time limit: dropping the future stops the process.
+pub async fn codex_account(
+    launch: &Launch,
+    method: &str,
+    params: Value,
+) -> Result<Value, AccountError> {
+    let unsent = |message: String| AccountError {
+        message,
+        sent: false,
+    };
+    let folder = tempfile::tempdir().map_err(|error| unsent(error.to_string()))?;
+    let mut found = Probe::new(AgentStatus::Checking);
+    let Some(mut talk) = Talk::start(launch, &["app-server"], folder.path(), false, &mut found)
+    else {
+        return Err(unsent("Codex could not be started.".into()));
+    };
+    let hello = json!({
+        "clientInfo": { "name": "rustycrew", "title": "RustyCrew", "version": env!("CARGO_PKG_VERSION") },
+        "capabilities": { "experimentalApi": true },
+    });
+    if talk.call("initialize", hello).await.is_err() {
+        return Err(unsent("Codex refused the connection.".into()));
+    }
+    talk.peer.notify("initialized", Value::Null);
+    let answer = talk.call(method, params).await;
+    talk.process.kill();
+    answer.map_err(|failed| match failed {
+        // Also for an error of its own: its request may have gone through first.
+        Failed::Refused(error) => AccountError {
+            message: format!("Codex refused: {}", error.message),
+            sent: true,
+        },
+        Failed::Ended(message) => AccountError {
+            message,
+            sent: true,
+        },
+    })
+}
+
 /// `codex_cli_rs/0.46.0 (Linux 6.1; x86_64) terminal` is the version after the slash.
 fn codex_version(user_agent: &Value) -> Option<String> {
     let agent = user_agent.as_str()?.split_whitespace().next()?;

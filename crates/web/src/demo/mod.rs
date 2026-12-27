@@ -538,6 +538,8 @@ impl Demo {
             }
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
             Call::UsageGet(call) => ok(data::usage(now, call.utc_offset_minutes, call.bucket)),
+            Call::UsageResets(call) => ok(data::resets(now, call.agent.as_str())),
+            Call::UsageReset(_) => ok(ResetOutcome::Reset),
             Call::ConnectStatusGet(_) => {
                 let status = self.connect.borrow().clone();
                 data::connect_goes_on(&mut self.connect.borrow_mut());

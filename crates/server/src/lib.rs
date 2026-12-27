@@ -12,6 +12,7 @@ pub mod engine;
 pub mod http;
 pub mod hub;
 pub mod mcp;
+pub mod resets;
 pub mod scheduler;
 pub mod t3;
 pub mod terminals;
@@ -39,6 +40,8 @@ pub struct App {
     pub dictation: dictation::Dictation,
     /// The count of what past conversations used.
     pub counting: counting::Counting,
+    /// What is known of the rate limit resets of each account.
+    pub resets: resets::Accounts,
     /// The private key by which devices recognise this machine.
     pub machine: rustycrew_peer::MachineSecret,
 }
@@ -62,6 +65,7 @@ impl App {
             dictation: dictation::Dictation::default(),
             counting: counting::Counting::default(),
             // Of nobody: no device connects to it.
+            resets: Default::default(),
             machine: rustycrew_peer::MachineSecret::generate()?,
             config,
         }))

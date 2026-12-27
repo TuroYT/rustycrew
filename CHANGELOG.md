@@ -16,6 +16,9 @@ All notable changes to this project are written here. The format follows
   token counts, models, ids and dates are read. What was done outside RustyCrew has no price, so it
   counts in tokens.
 - An "All time" range, with the chart by week or month over long spans.
+- Rate limit resets under Limits: see what your Claude Code and Codex subscriptions hold, and use one
+  after a confirmation. For Claude Code this is off until you turn it on, because it reads its
+  sign-in and calls `api.anthropic.com`.
 
 ### Fixed
 

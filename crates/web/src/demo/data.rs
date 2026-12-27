@@ -310,6 +310,41 @@ fn usage_slot(at: Millis, offset_minutes: i32, hourly: bool) -> String {
         .to_owned()
 }
 
+pub fn resets(now: Millis, agent: &str) -> Resets {
+    if agent != "claude" {
+        return Resets {
+            none: Some("This account has no reset left.".into()),
+            ..Resets::default()
+        };
+    }
+    let option = |credit: &str, label: &str, description: &str, count, days: i64| ResetOption {
+        credit: credit.into(),
+        label: label.into(),
+        description: description.into(),
+        count,
+        expires_at: Some(now + days * DAY),
+    };
+    Resets {
+        options: vec![
+            option(
+                "session",
+                "5-hour reset",
+                "Refills your 5-hour limit.",
+                2,
+                12,
+            ),
+            option(
+                "weekly",
+                "Weekly reset",
+                "Refills your weekly limit.",
+                1,
+                30,
+            ),
+        ],
+        ..Resets::default()
+    }
+}
+
 pub fn usage(now: Millis, offset_minutes: i32, bucket: UsageBucket) -> UsageReport {
     let hourly = bucket == UsageBucket::Hour;
     let (count, step) = if hourly { (26_i64, HOUR) } else { (420, DAY) };

@@ -366,7 +366,14 @@ RustyCrew calls no address on the internet by itself. The server opens connectio
 server that the user linked (`server/connect/dial`) and to nothing else. Agents, `git` and `gh` are
 programs of their own. The Android app asks GitHub for a new version when the user presses the button.
 
-The one exception is dictation (`server/dictation`), with an OpenRouter key that the owner saved:
+Rate limit resets (`server/resets`) reach the internet only when a device with full access asks.
+For Claude Code, and only with `claude_resets` on, the server reads the sign-in file and calls
+`api.anthropic.com`: `GET /api/oauth/usage?cedar_ember=1` to list, `POST
+/api/organizations/{id}/reset_rate_limits` to use one. For Codex it starts `codex app-server` and
+asks it, which talks to OpenAI by itself. Only a reset named by the last list can be used, one at a
+time for each sign-in, and a request without an answer keeps its id for the next try.
+
+The other exception is dictation (`server/dictation`), with an OpenRouter key that the owner saved:
 it calls `openrouter.ai` when a device with full access sends sound, or asks for the list of models.
 
 - A client sends 16 kHz samples through `DictationAudio` and gets `ServerFrame::Dictation` events.

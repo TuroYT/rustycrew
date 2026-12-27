@@ -114,6 +114,7 @@ fn open_app(data: PathBuf, timing: Timing) -> Shared {
         connect: crate::connect::Connect::default(),
         dictation: Default::default(),
         counting: Default::default(),
+        resets: Default::default(),
         machine: rustycrew_peer::MachineSecret::generate().unwrap(),
         config,
     })

@@ -31,6 +31,8 @@ pub struct Config {
     pub local_url: String,
     /// Where OpenRouter is. Another address only for tests.
     pub openrouter: String,
+    /// Where Anthropic is. Another address only for tests.
+    pub anthropic: String,
     /// Count the usage of every conversation the agents keep on this machine.
     pub count_history: bool,
 }
@@ -44,6 +46,7 @@ impl Config {
             server_name: gethostname::gethostname().to_string_lossy().into_owned(),
             local_url: String::new(),
             openrouter: "https://openrouter.ai".into(),
+            anthropic: "https://api.anthropic.com".into(),
             count_history: false,
         }
     }

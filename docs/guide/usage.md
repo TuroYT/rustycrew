@@ -21,5 +21,20 @@ in another program. RustyCrew reads their session files on this computer in the 
 only token counts, models, ids and dates from them. Those files hold no price, so that part is not
 in **Cost**. The first read can take a while, and the page shows how far it is.
 
+## Rate limit resets
+
+Some subscriptions hold resets: each one refills a limit once. Under **Limits**, **Check for
+resets** lists what Claude Code and Codex hold, and **Use** spends one after you confirm. A used
+reset cannot be taken back. This needs a device with full access.
+
+- **Codex** is asked itself, and talks to OpenAI as it always does.
+- **Claude Code** has no way to be asked. Turn on **Look for Claude resets** first: RustyCrew then
+  reads the sign-in that Claude Code keeps on the server and calls `api.anthropic.com` the way
+  Claude Code does, when you check or use a reset and at no other time. It does not work on macOS,
+  where that sign-in is in the Keychain, nor with an API key, another provider or another address
+  for the API.
+
+If an answer is lost, try the same reset again: the same request is sent, so it cannot use two.
+
 In a thread, the ring next to the model shows how full the context of the agent is. The command
 `/usage-limits` shows the limits without leaving the conversation.
