@@ -814,7 +814,13 @@ async fn a_thread_reads_as_working_while_its_background_agent_does() {
     let thread = client.call(started("bgagent")).await;
     client.follow(&thread.id).await;
     client.turn_end(&thread.id, 1).await;
-    // The turn is over, the work is not.
+    // The turn is over, the work is not. The shelf of working threads starts closed.
+    let shelf = "document.querySelector('[aria-label=\"Working threads\"] button')";
+    page.until(
+        "the working shelf",
+        &format!("(() => {{ const b = {shelf}; if (!b) return false; b.click(); return true }})()"),
+    )
+    .await;
     let working = format!("{LABELS}.includes('Working') && !{LABELS}.includes('Done')");
     page.until("a working thread", &working).await;
     page.picture_everywhere("background-list").await;
@@ -835,8 +841,11 @@ async fn a_thread_reads_as_working_while_its_background_agent_does() {
     page.picture_everywhere("background-server").await;
     page.press("Stop").await;
     page.loses("npm run dev running").await;
-    page.until("nothing left running", "!document.querySelector('.now-line')")
-        .await;
+    page.until(
+        "nothing left running",
+        "!document.querySelector('.now-line')",
+    )
+    .await;
     page.picture_everywhere("background-stopped").await;
     page.check();
 }

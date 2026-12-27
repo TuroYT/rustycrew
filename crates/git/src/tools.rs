@@ -70,6 +70,15 @@ mod tests {
             );
             std::fs::write(&path, body).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Another test that forks while the file is open for writing keeps it open for
+            // a moment, and Linux refuses to start it until then ("text file busy").
+            while std::process::Command::new(&path)
+                .arg("--version")
+                .output()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::ExecutableFileBusy)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
         path.to_string_lossy().into_owned()
     }
