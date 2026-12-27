@@ -2,6 +2,7 @@ package app.rustycrew
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Bundle
@@ -19,7 +20,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.isGone
 import androidx.core.view.isNotEmpty
+import androidx.core.view.isVisible
 import app.rustycrew.core.ConnectAccount
 import app.rustycrew.core.ConnectMachine
 import app.rustycrew.core.CoreException
@@ -92,7 +95,7 @@ class MachinesActivity : Screen() {
         update = primaryButton(R.string.update) { act { app.updates.install(this) } }
         updateNote = updateNote()
         column.add(update)
-        column.add(updateNote)
+        column.add(updateNote, above = 8)
         heading = title(getString(R.string.machines))
         column.add(heading)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -103,7 +106,7 @@ class MachinesActivity : Screen() {
         check = quietButton(R.string.check) { app.updates.check() }
         checkNote = updateNote()
         column.add(check, above = 24)
-        column.add(checkNote)
+        column.add(checkNote, above = 8)
         showUpdate(app.updates.state.value)
         scope.launch { app.updates.state.collect(::showUpdate) }
         if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN) openLast()
@@ -148,6 +151,7 @@ class MachinesActivity : Screen() {
 
     private fun showUpdate(state: UpdateState) {
         val version = state.update?.version
+        val isNews = version != null && update.isGone
         update.visibility = if (version == null) View.GONE else View.VISIBLE
         update.isEnabled = state.step == Step.Idle
         update.text = when (val step = state.step) {
@@ -159,6 +163,8 @@ class MachinesActivity : Screen() {
         check.visibility = if (version == null) View.VISIBLE else View.GONE
         check.isEnabled = state.step == Step.Idle
         checkNote.show(state.note.takeIf { version == null })
+        // The button is above the list, the question was asked below it.
+        if (isNews) update.bringIntoView()
     }
 
     private fun updateNote() = text("", 14f, R.color.muted_foreground).apply {
@@ -168,6 +174,12 @@ class MachinesActivity : Screen() {
     private fun TextView.show(note: String?) {
         text = note
         visibility = if (note.isNullOrEmpty()) View.GONE else View.VISIBLE
+        if (isVisible) bringIntoView()
+    }
+
+    /** Once it has its place on the screen. */
+    private fun View.bringIntoView() {
+        post { requestRectangleOnScreen(Rect(0, 0, width, height)) }
     }
 
     private fun buildForm(column: LinearLayout) {
