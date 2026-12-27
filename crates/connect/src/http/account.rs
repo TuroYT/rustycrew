@@ -131,6 +131,11 @@ pub(super) async fn save_registration(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What is saved, also while it is not enough to be shown to visitors.
+pub(super) async fn legal(State(app): State<Shared>, _: Owner) -> Reply<Json<Legal>> {
+    Ok(Json(app.store.legal().await?))
+}
+
 pub(super) async fn save_legal(
     State(app): State<Shared>,
     _: Owner,

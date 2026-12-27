@@ -189,7 +189,7 @@ fn router(app: Shared) -> Router {
             "/api/registration",
             get(account::registration).put(account::save_registration),
         )
-        .route("/api/legal", put(account::save_legal))
+        .route("/api/legal", get(account::legal).put(account::save_legal))
         .route("/api/setup", post(entry::set_up))
         .route("/api/reset", post(entry::reset))
         .route("/api/sign-in", post(entry::sign_in))

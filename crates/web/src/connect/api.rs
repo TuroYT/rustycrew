@@ -65,6 +65,10 @@ pub async fn save_registration(new: &Registration) -> Reply<()> {
     send(Method::PUT, "/api/registration", Some(new)).await
 }
 
+pub async fn legal() -> Reply<Legal> {
+    read(Method::GET, "/api/legal").await
+}
+
 pub async fn save_legal(legal: &Legal) -> Reply<()> {
     send(Method::PUT, "/api/legal", Some(legal)).await
 }

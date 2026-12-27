@@ -200,9 +200,34 @@ pub fn OpenRegistration() -> impl IntoView {
 #[component]
 pub fn LegalNotice() -> impl IntoView {
     let connect = use_connect();
+    // Not what visitors see: a notice that is not complete is saved and not shown.
+    let saved = RwSignal::new(None::<Result<Legal, String>>);
+    spawn_local(async move {
+        let answer = api::legal().await;
+        let answer = answer.map_err(|problem| connect.explain(problem));
+        let _ = saved.try_set(Some(answer));
+    });
+    view! {
+        <Block
+            title="Legal notice"
+            description="Shown in French on public pages: notice, privacy and terms, once publisher and contact are filled in."
+        >
+            {move || match saved.get() {
+                None => view! { <p class="srow-plain" role="status">"Loading the notice"</p> }.into_any(),
+                Some(Err(message)) => view! {
+                    <p class="srow-plain form-error" role="alert">{message}</p>
+                }.into_any(),
+                Some(Ok(now)) => view! { <LegalForm now/> }.into_any(),
+            }}
+        </Block>
+    }
+}
+
+#[component]
+fn LegalForm(now: Legal) -> impl IntoView {
+    let connect = use_connect();
     let text = || RwSignal::new(String::new());
     let (publisher, contact, host, days) = (text(), text(), text(), text());
-    let now = connect.public.get_untracked().legal.unwrap_or_default();
     publisher.set(now.publisher);
     contact.set(now.contact);
     host.set(now.host);
@@ -261,40 +286,35 @@ pub fn LegalNotice() -> impl IntoView {
         });
     };
     view! {
-        <Block
-            title="Legal notice"
-            description="Shown in French on public pages: notice, privacy and terms. Leave publisher and contact empty to show none."
-        >
-            <form class="srow-plain legal-form" novalidate on:submit=move |event| {
-                event.prevent_default();
-                save();
-            }>
-                <label class="field">
-                    <span>"Publisher"</span>
-                    <textarea class="input" rows="3" maxlength=MAX_PUBLISHER_CHARS bind:value=publisher></textarea>
-                    <span class="note">"Your name or company, and what the law asks you to say."</span>
-                </label>
-                <label class="field">
-                    <span>"Contact"</span>
-                    <input type="text" class="input" maxlength=MAX_CONTACT_CHARS autocomplete="off" bind:value=contact/>
-                    <span class="note">"Where people write, an e-mail address as a rule."</span>
-                </label>
-                <label class="field">
-                    <span>"Host"</span>
-                    <textarea class="input" rows="3" maxlength=MAX_HOST_CHARS bind:value=host></textarea>
-                    <span class="note">"Who hosts the server: name, address and telephone number."</span>
-                </label>
-                <label class="field">
-                    <span>"Days the logs are kept"</span>
-                    <input type="text" inputmode="numeric" class="input mono" autocomplete="off" bind:value=days/>
-                    <span class="note">"As your host or your proxy keeps them. Empty if you do not know."</span>
-                </label>
-                {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
-                <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">"Save notice"</Button>
-                    <span class="note" role="status">{move || saved.get().then_some("Saved")}</span>
-                </div>
-            </form>
-        </Block>
+        <form class="srow-plain legal-form" novalidate on:submit=move |event| {
+            event.prevent_default();
+            save();
+        }>
+            <label class="field">
+                <span>"Publisher"</span>
+                <textarea class="input" rows="3" maxlength=MAX_PUBLISHER_CHARS bind:value=publisher></textarea>
+                <span class="note">"Your name or company, and what the law asks you to say."</span>
+            </label>
+            <label class="field">
+                <span>"Contact"</span>
+                <input type="text" class="input" maxlength=MAX_CONTACT_CHARS autocomplete="off" bind:value=contact/>
+                <span class="note">"Where people write, an e-mail address as a rule."</span>
+            </label>
+            <label class="field">
+                <span>"Host"</span>
+                <textarea class="input" rows="3" maxlength=MAX_HOST_CHARS bind:value=host></textarea>
+                <span class="note">"Who hosts the server: name, address and telephone number."</span>
+            </label>
+            <label class="field">
+                <span>"Days the logs are kept"</span>
+                <input type="text" inputmode="numeric" class="input mono" autocomplete="off" bind:value=days/>
+                <span class="note">"As your host or your proxy keeps them. Empty if you do not know."</span>
+            </label>
+            {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
+            <div class="standalone-actions">
+                <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">"Save notice"</Button>
+                <span class="note" role="status">{move || saved.get().then_some("Saved")}</span>
+            </div>
+        </form>
     }
 }

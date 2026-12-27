@@ -59,6 +59,18 @@ async fn a_server_is_by_invitation_until_the_owner_says_who_runs_it_and_opens_it
     assert_eq!(stranger.public().await, Public::default());
     assert_eq!(stranger.sign_up("eve").await.status, StatusCode::FORBIDDEN);
 
+    // A notice that is not complete is kept for the owner and shown to nobody.
+    let half = json!({"publisher": "Example Org", "contact": "", "host": "", "log_days": null});
+    assert_eq!(
+        ada.put("/api/legal", half).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        ada.get("/api/legal").await.json()["publisher"],
+        "Example Org"
+    );
+    assert_eq!(stranger.public().await, Public::default());
+
     let early = ada.put("/api/registration", registration(true, 100)).await;
     assert_eq!(early.status, StatusCode::BAD_REQUEST);
     assert!(
@@ -115,6 +127,7 @@ async fn a_stranger_creates_an_account_and_is_a_member_only() {
         ("GET", "/api/members"),
         ("GET", "/api/overview"),
         ("GET", "/api/registration"),
+        ("GET", "/api/legal"),
         ("GET", "/api/settings"),
     ] {
         assert_eq!(
