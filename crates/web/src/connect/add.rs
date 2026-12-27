@@ -263,7 +263,7 @@ fn Offer(
         {match step {
             LinkStep::Refused { message } => view! {
                 <p class="form-error" role="alert">{message}</p>
-                <p class="muted">"Run the command again on the machine to get a new code."</p>
+                <p class="muted">"Start again on the machine to get a new code."</p>
             }.into_any(),
             LinkStep::Asked => view! {
                 <p class="connect-wait" role="status">
