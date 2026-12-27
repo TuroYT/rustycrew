@@ -309,7 +309,9 @@ It then shows in the palette and in the keyboard settings. The effect lasts as l
 several, the latest one runs. With none, the key goes to the next rule, then to the browser. The last
 rule that applies wins, and those of the user come after ours.
 
-Text zones say what they are, since shortcuts depend on it: `data-keys="composer"`, `"terminal"` or `"find"`.
+Text zones say what they are, since shortcuts depend on it: `data-keys="composer"`, `"terminal"`,
+`"browser"` or `"find"`. An area in which Escape goes back carries `data-takes-escape`, or the key stops
+the agent. With the value `everywhere` that holds wherever the focus is.
 A floating layer that handles its own keys carries `data-layer`, which turns shortcuts off.
 
 ## CSS

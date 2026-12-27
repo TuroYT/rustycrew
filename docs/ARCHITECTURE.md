@@ -279,7 +279,10 @@ the server.
 - The tools `preview_*` of `/mcp` see the tabs of their own thread only. Whether a person is asked first is
   up to the agent and the permission mode of the thread, as for every other tool. The server itself refuses
   them when the settings or the project say so, and refuses what acts on a page while the thread plans or a
-  person has control (`BrowserHold`).
+  person has control (`BrowserHold`). Taking control ends an act that waits. It ends by itself when the
+  page was on no screen for a minute.
+- From the first use by an agent, each request of a tab waits for a word of the server (`guard.rs`): those
+  of its frames, workers and popups too. What leads to the local network fails there.
 
 ### Windows
 
@@ -322,8 +325,11 @@ Access to RustyCrew is access to the machine. The version for users is in the
 - Pages of the browser are strangers. The browser has no session of RustyCrew, and a rule of its resolver
   keeps every page from the port of the server, on top of the `Origin` check. Only `http` and `https`
   addresses open. An agent may open this machine and the internet, not the local network, unless the person
-  opened that host in the same tab; the address that the page really came from is checked again before each
-  use. Texts of a page reach the agent marked as not to be trusted. Nothing of a page or an agent gets into
+  opened that host in the same tab, at the address it had then. The page of a tab that an agent uses can
+  load nothing from there either. The addresses that the page and what is in it really came from are
+  checked again before each use, which also finds a WebSocket and a name that changed in between: neither
+  can be stopped before it is sent. Texts of a page, those in errors included, reach the agent cut and
+  marked as not to be trusted. Nothing of a page or an agent gets into
   the arguments of the browser.
 - Environment variables of agents are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.

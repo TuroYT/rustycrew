@@ -32,14 +32,22 @@ const NOISE: &str = "<!doctype html><title>Noise</title><style>body{margin:0}</s
     for(let i=0;i<all.data.length;i++)all.data[i]=i%4==3?255:Math.random()*256;\
     pen.putImageData(all,0,0)</script>";
 
+/// Asks and warns by key, and has one that RustyCrew has too.
+const KEYS: &str = "<!doctype html><title>Keys</title><script>\
+    addEventListener('keydown',event=>{\
+    if(event.key=='w')alert('Careful');\
+    if(event.key=='q')document.title=confirm('Really?')?'yes':'no';\
+    if(event.key=='Escape')document.title='escaped';\
+    if(event.key=='b'&&event.ctrlKey){event.preventDefault();document.title='bold'}})</script>";
+
 /// A small local site.
-struct Site {
+pub struct Site {
     address: SocketAddr,
     requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl Site {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let requests = Arc::<Mutex<Vec<String>>>::default();
@@ -51,11 +59,10 @@ impl Site {
                     let mut request = vec![0; 8192];
                     let read = stream.read(&mut request).await.unwrap_or(0);
                     let request = String::from_utf8_lossy(&request[..read]).into_owned();
-                    let is_file = request.starts_with("GET /file.zip");
-                    let is_noise = request.starts_with("GET /noise");
-                    let (kind, body) = match (is_file, is_noise) {
-                        (true, _) => ("application/zip", "zip"),
-                        (_, true) => ("text/html", NOISE),
+                    let (kind, body) = match request.split(' ').nth(1) {
+                        Some("/file.zip") => ("application/zip", "zip"),
+                        Some("/noise") => ("text/html", NOISE),
+                        Some("/keys") => ("text/html", KEYS),
                         _ => ("text/html", SHOP),
                     };
                     seen.lock().unwrap().push(request);
@@ -71,13 +78,13 @@ impl Site {
         Self { address, requests }
     }
 
-    fn url(&self, path: &str) -> String {
+    pub fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.address)
     }
 }
 
 /// Lets the server find the browser, or says that there is none to test with.
-async fn offer_browser(client: &Client) -> bool {
+pub async fn offer_browser(client: &Client) -> bool {
     let forced = std::env::var_os("RUSTYCREW_BROWSER_TESTS").is_some();
     let path = match find::find(None) {
         Ok(found) => found.path.to_str().unwrap().to_owned(),

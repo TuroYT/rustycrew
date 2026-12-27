@@ -17,8 +17,8 @@ In a browser tab, the browser keeps `Ctrl+N`, `Ctrl+T`, `Ctrl+W` and `Ctrl+1` to
 itself. Use the second shortcut of the command where there is one, set another, or use the
 [desktop window](desktop-window.md).
 
-Unless a note says otherwise, a shortcut works everywhere but in a terminal, which gets the keys
-first.
+Unless a note says otherwise, a shortcut works everywhere but in a terminal and in a page of the
+[built-in browser](browser.md), which get the keys first.
 
 <!-- generated: shortcuts -->
 

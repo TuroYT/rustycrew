@@ -1,6 +1,9 @@
 //! The web client in a real browser: from its own server, and through the real Connect server.
 
-use crate::harness::*;
+use crate::{
+    harness::*,
+    pages::{Site, offer_browser},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustycrew_proto::{rpc::*, *};
 
@@ -370,13 +373,14 @@ async fn the_switcher_leads_from_one_machine_to_the_other() {
     page.check();
 }
 
-/// The agent answers as slowly as a real one: some words each fifth of a second.
-async fn take_time(client: &Client) {
+/// The agent answers this many times as fast as a real one, which has some words each fifth of a
+/// second.
+async fn answer_at(client: &Client, times: &str) {
     let seen = client.read(|state| state.hello.settings.clone());
     let mut settings = seen.clone();
     for agent in settings.agents.values_mut() {
         let speed = agent.env.get_mut("RUSTYCREW_FAKE_SPEED").unwrap();
-        *speed = "1".into();
+        *speed = times.into();
     }
     let changes = SettingsPatch::between(&seen, &settings).unwrap();
     client.call(SettingsSave { changes }).await;
@@ -417,7 +421,7 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
     let world = World::new();
     let (server, client) = world.start().await;
     let project = world.add_project(&client).await;
-    take_time(&client).await;
+    answer_at(&client, "1").await;
     let thread = client
         .call(ThreadCreate {
             message: Some(message("rows 60")),
@@ -461,6 +465,107 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
         page.until("the end of the turn", "!named('Stop generation')")
             .await;
     }
+    page.check();
+}
+
+async fn escape(page: &mut Page) {
+    page.key("Escape", "Escape", 27, false, false).await;
+}
+
+/// The only page of the panel, once it is as wanted.
+async fn until_page(client: &Client, what: &str, is_so: impl Fn(&BrowserTab) -> bool) {
+    client
+        .until(what, |state| {
+            let tabs = &state.hello.browser_tabs;
+            tabs.iter().any(&is_so).then_some(())
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_web_page_gets_its_keys_and_escape_there_leaves_the_agent_at_work() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    if !offer_browser(&client).await {
+        return;
+    }
+    let site = Site::start().await;
+    let project = world.add_project(&client).await;
+    answer_at(&client, "0.05").await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("a long story")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{}", thread.id)).await;
+    page.until("the turn", "!!named('Stop generation')").await;
+    page.key("b", "KeyB", 66, true, true).await;
+    page.press("Add panel surface").await;
+    page.press("Browser").await;
+    page.type_in(".browser-address", &site.url("/keys")).await;
+    page.enter().await;
+    until_page(&client, "the page", |tab| tab.title == "Keys").await;
+    let shown = "document.querySelector('.browser-picture img')?.naturalWidth > 0";
+    page.until("its picture", shown).await;
+    let focus = "(() => { const e = document.querySelector('.browser-keyboard'); e.focus(); return document.activeElement === e })()";
+    page.until("the focus on the page", focus).await;
+
+    // Ctrl+B is bold for the page, and the list of threads stays.
+    page.key("b", "KeyB", 66, true, false).await;
+    until_page(&client, "bold", |tab| tab.title == "bold").await;
+    page.sees("shop").await;
+
+    for (key, code, number) in [("w", "KeyW", 87), ("q", "KeyQ", 81)] {
+        page.key(key, code, number, false, false).await;
+        until_page(&client, "a question", |tab| tab.dialog.is_some()).await;
+        page.until("it", "!!document.querySelector('.browser-question')")
+            .await;
+        page.picture_everywhere(&format!("question-{key}")).await;
+        escape(&mut page).await;
+        until_page(&client, "the answer", |tab| tab.dialog.is_none()).await;
+        page.until("its end", "!document.querySelector('.browser-question')")
+            .await;
+    }
+    until_page(&client, "no", |tab| tab.title == "no").await;
+
+    page.press("Page options").await;
+    page.press("Pick an element for the message").await;
+    page.until("the picking", "!!document.querySelector('.browser-pick')")
+        .await;
+    page.until(
+        "the end of the menu",
+        "!document.querySelector('[role=menu]')",
+    )
+    .await;
+    page.picture("picking").await;
+    escape(&mut page).await;
+    page.until("its end", "!document.querySelector('.browser-pick')")
+        .await;
+
+    page.until("the focus on the page", focus).await;
+    escape(&mut page).await;
+    until_page(&client, "the key", |tab| tab.title == "escaped").await;
+    let turn = client.view(&thread.id).turns.pop().unwrap();
+    assert_eq!(turn.status, TurnStatus::Running, "none was for the agent");
+
+    // The way out, and the same key for the agent.
+    page.key("i", "KeyI", 73, true, false).await;
+    page.key("F6", "F6", 117, false, false).await;
+    let left = "!document.activeElement.closest('.browser-picture')";
+    page.until("the focus elsewhere", left).await;
+    page.type_in(MESSAGE, "").await;
+    escape(&mut page).await;
+    let turn = client.turn_end(&thread.id, 1).await;
+    assert_eq!(turn.status, TurnStatus::Interrupted, "{turn:?}");
     page.check();
 }
 

@@ -20,6 +20,9 @@ RustyCrew downloads none. It starts the first one it finds, without a window and
 own, so your bookmarks, passwords and sessions are not in it. To use another program, write its path in
 **Settings > General > Browser program**.
 
+A browser installed as a snap is found too, the one of Ubuntu included. One installed as a flatpak was not
+tried yet and is not supported.
+
 The browser starts with the first page and stops 5 minutes after the last use. Expect around 400 MB of
 memory while it runs.
 
@@ -45,6 +48,12 @@ The menu at the end of the bar has:
 `Ctrl+C`, `Ctrl+X` and `Ctrl+V` work between the page and your own clipboard. On a touch screen, the
 keyboard button in the bar brings up the keyboard.
 
+A page you clicked in gets the keys first, `Ctrl+B` and `Esc` too. These still belong to RustyCrew:
+
+- `F6` and `Shift+F6` lead to the next and the previous area.
+- `Ctrl+Alt+B` hides the panel, and `Ctrl+K` opens the command palette.
+- The shortcuts for the tabs of the panel, and `Ctrl+J` for the terminal.
+
 ## The agent and the page
 
 An agent can open pages, read them, press, type, scroll, run a script and read the console. Ask in plain
@@ -52,13 +61,19 @@ words: "Open the dev server and check that the form refuses an empty name." It s
 own thread and no others.
 
 While it uses a page, a line says so. **Take control** stops it from acting there until you press
-**Give back**. It can still look.
+**Give back**. It can still look. Something it had begun ends there as well. When you leave the page
+for a minute, on all your devices, the agent gets control back by itself.
 
 - Whether it asks you first depends on the [permission mode](threads.md#permission-modes), as for its
   other tools.
 - In plan mode it can look at a page that is open but not open one or act on it.
 - It can open addresses of this computer and of the internet. An address of your local network is refused,
-  unless you opened that machine in the same tab yourself.
+  unless you typed the address of that machine in the same tab yourself.
+- From the moment an agent uses a tab, the page in it cannot load anything of your local network either:
+  no frame, no picture, no script. That holds for what you do in this tab as well. Open the page in
+  another tab for yourself, or type the address.
+- One kind of connection, the WebSocket, cannot be stopped. A page that opens one to your local network
+  is refused to the agent from then on.
 
 What a page says is given to the agent with a note that it comes from a stranger. That lowers the risk that a page
 gives it orders, and does not remove it. To keep agents out, turn off **Agents may use the browser** in
@@ -68,6 +83,7 @@ gives it orders, and does not remove it. To keep agents out, turn off **Agents m
 
 - All threads share one profile. Signed in to a site in one thread, you are signed in for the agents of the others.
 - The pages close when the server restarts. Cookies stay.
+- A page of the internet cannot reach the servers of this computer. Your own pages on `localhost` can.
 - Downloads are refused, and the page says so. Open the page in your own browser to get the file.
 - There is no sound, and no camera or microphone.
 - Devices that may only read see no pages.

@@ -53,11 +53,6 @@ pub fn resume(cdp: &Cdp, session: &str) {
     cdp.tell(Some(session), "Runtime.runIfWaitingForDebugger", json!({}));
 }
 
-pub fn leave(cdp: &Cdp, session: &str) {
-    let session = json!({ "sessionId": session });
-    cdp.tell(None, "Target.detachFromTarget", session);
-}
-
 pub fn allow(cdp: &Cdp, session: &str, request: &str) {
     let request = json!({ "requestId": request });
     cdp.tell(Some(session), "Fetch.continueRequest", request);

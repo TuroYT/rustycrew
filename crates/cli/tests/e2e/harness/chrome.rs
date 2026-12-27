@@ -269,6 +269,14 @@ impl Page {
         self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
     }
 
+    /// Presses a key that types nothing, with Ctrl and Alt or without.
+    pub async fn key(&mut self, name: &str, code: &str, number: u32, ctrl: bool, alt: bool) {
+        let held = u8::from(alt) + 2 * u8::from(ctrl);
+        let key = |kind: &str| json!({"type": kind, "key": name, "code": code, "windowsVirtualKeyCode": number, "modifiers": held});
+        self.ask("Input.dispatchKeyEvent", key("rawKeyDown")).await;
+        self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
+    }
+
     /// Chooses a file in the field that a selector finds.
     pub async fn choose(&mut self, selector: &str, file: &Path) {
         let script = format!("!!document.querySelector({})", json!(selector));
