@@ -17,7 +17,7 @@ use tokio::{
 };
 
 const SHOP: &str = "<!doctype html><meta charset=utf-8><title>Shop</title>\
-    <style>body{margin:0}input,button,select{display:block;height:40px;width:300px}</style>\
+    <style>body{margin:0}input,button,select{display:block;box-sizing:border-box;margin:0;height:40px;width:300px}</style>\
     <input aria-label=Name id=i><button onclick=\"document.title='Hello '+i.value\">Greet</button>\
     <button onclick=\"document.title=confirm('Sure é?')?'yes':'no'\">Ask</button>\
     <select onchange=\"document.title=value\"><option>one<option>two</select>\
