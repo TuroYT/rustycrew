@@ -4375,6 +4375,7 @@ dependencies = [
 name = "rustycrew-browser"
 version = "0.1.1"
 dependencies = [
+ "gethostname",
  "rustycrew-platform",
  "serde_json",
  "tempfile",

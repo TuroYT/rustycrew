@@ -27,6 +27,10 @@ pub struct Key {
     pub modifiers: Modifiers,
     pub down: bool,
     pub repeat: bool,
+    /// `KeyboardEvent.keyCode`, where the keyboard told it. Else it is found from the names.
+    pub number: Option<u16>,
+    /// It types although Alt is held, as the Option key of a Mac has it.
+    pub alt_types: bool,
 }
 
 impl Key {
@@ -43,7 +47,7 @@ impl Key {
             "key": self.key,
             "code": self.code,
             "modifiers": self.modifiers.bits(),
-            "windowsVirtualKeyCode": virtual_key(&self.key, &self.code),
+            "windowsVirtualKeyCode": self.number(),
             "autoRepeat": self.repeat,
             "isKeypad": self.code.starts_with("Numpad"),
         });
@@ -58,13 +62,18 @@ impl Key {
         event
     }
 
+    fn number(&self) -> u16 {
+        let told = self.number.filter(|number| *number > 0);
+        told.unwrap_or_else(|| virtual_key(&self.key, &self.code))
+    }
+
     /// What the key types.
     fn text(&self) -> Option<&str> {
         let Modifiers {
             alt, ctrl, meta, ..
         } = self.modifiers;
         // AltGr comes as both of them on Windows.
-        if meta || (ctrl && !alt) {
+        if meta || (ctrl && !alt) || (alt && !ctrl && !self.alt_types) {
             return None;
         }
         match self.key.as_str() {
@@ -139,6 +148,8 @@ pub fn parse(text: &str) -> Result<Key, String> {
         modifiers,
         down: true,
         repeat: false,
+        number: None,
+        alt_types: false,
     })
 }
 
@@ -198,13 +209,34 @@ fn code_of(key: &str) -> String {
         }
         [digit] if digit.is_ascii_digit() => format!("Digit{}", *digit as char),
         b" " => "Space".into(),
-        [_] => String::new(),
+        [sign] => {
+            let found = SIGNS
+                .iter()
+                .find(|(signs, ..)| signs.contains(*sign as char));
+            found.map_or_else(String::new, |(_, code, _)| (*code).to_owned())
+        }
         _ if key.is_ascii() => key.to_owned(),
         _ => String::new(),
     }
 }
 
+/// The keys of signs: what an American keyboard types with them, their place and their number.
+const SIGNS: [(&str, &str, u16); 11] = [
+    (";:", "Semicolon", 186),
+    ("=+", "Equal", 187),
+    (",<", "Comma", 188),
+    ("-_", "Minus", 189),
+    (".>", "Period", 190),
+    ("/?", "Slash", 191),
+    ("`~", "Backquote", 192),
+    ("[{", "BracketLeft", 219),
+    ("\\|", "Backslash", 220),
+    ("]}", "BracketRight", 221),
+    ("'\"", "Quote", 222),
+];
+
 /// The number Windows gives the key, by which pages of before `KeyboardEvent.key` know it.
+/// A letter counts for itself, wherever the keyboard has it.
 fn virtual_key(key: &str, code: &str) -> u16 {
     if let Some((_, number)) = NAMED.iter().find(|(name, _)| *name == key) {
         return *number;
@@ -212,9 +244,17 @@ fn virtual_key(key: &str, code: &str) -> u16 {
     if let Some(number) = function_key(key) {
         return 111 + number;
     }
+    if let [one] = key.as_bytes()
+        && (one.is_ascii_alphanumeric() || *one == b' ')
+    {
+        return one.to_ascii_uppercase().into();
+    }
+    if let Some((_, _, number)) = SIGNS.iter().find(|(_, place, _)| *place == code) {
+        return *number;
+    }
     let place = code.strip_prefix("Key").or(code.strip_prefix("Digit"));
-    match place.unwrap_or(key).as_bytes() {
-        [one] if one.is_ascii_alphanumeric() || *one == b' ' => one.to_ascii_uppercase().into(),
+    match place.unwrap_or_default().as_bytes() {
+        [one] if one.is_ascii_alphanumeric() => one.to_ascii_uppercase().into(),
         _ => 0,
     }
 }
@@ -261,8 +301,11 @@ mod tests {
             ("f5", "F5", 116),
             ("Space", " ", 32),
             (" ", " ", 32),
-            ("+", "+", 0),
-            ("Control++", "+", 0),
+            ("+", "+", 187),
+            ("Control++", "+", 187),
+            ("Control+/", "/", 191),
+            (".", ".", 190),
+            ("é", "é", 0),
             ("9", "9", 57),
         ] {
             let event = event(text);
@@ -276,6 +319,54 @@ mod tests {
                 parse(wrong)
             );
         }
+    }
+
+    #[test]
+    fn a_key_counts_for_what_it_types_and_not_for_its_place() {
+        let number = |key: &str, code: &str, told: Option<u16>| {
+            let key = Key {
+                key: key.into(),
+                code: code.into(),
+                number: told,
+                ..parse("a").unwrap()
+            };
+            key.event()["windowsVirtualKeyCode"].clone()
+        };
+        for (key, code, expected) in [
+            // A French keyboard.
+            ("z", "KeyW", 90),
+            ("Q", "KeyA", 81),
+            ("&", "Digit1", 49),
+            ("m", "Semicolon", 77),
+            // An American one.
+            ("/", "Slash", 191),
+            ("?", "Slash", 191),
+            ("я", "KeyZ", 90),
+            ("ù", "", 0),
+        ] {
+            assert_eq!(number(key, code, None), expected, "{key} {code}");
+        }
+        // The keyboard knows best.
+        assert_eq!(number(",", "KeyM", Some(188)), 188);
+        assert_eq!(number("z", "KeyW", Some(0)), 90);
+    }
+
+    #[test]
+    fn alt_types_only_on_a_mac() {
+        let typed = |key: &str, alt_types| {
+            let key = Key {
+                key: key.into(),
+                alt_types,
+                ..parse("Alt+b").unwrap()
+            };
+            key.event().get("text").cloned()
+        };
+        assert_eq!(typed("b", false), None);
+        assert_eq!(typed("é", false), None);
+        assert_eq!(typed("∫", true), Some(json!("∫")));
+        assert_eq!(typed("|", true), Some(json!("|")));
+        // AltGr on Windows.
+        assert_eq!(event("Control+Alt+@")["text"], "@");
     }
 
     #[test]

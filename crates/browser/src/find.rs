@@ -29,23 +29,62 @@ pub enum Missing {
          Browser, or empty it to let RustyCrew look for one."
     )]
     Path(String),
+    /// What Ubuntu installs as `chromium-browser` is a script that starts a snap.
+    #[error(
+        "{path} only starts the snap {snap}, which is not installed. Install it with \
+         \"sudo snap install {snap}\", or install Google Chrome."
+    )]
+    Snap { path: String, snap: String },
 }
+
+/// Where the commands of snaps are.
+const SNAPS: &str = "/snap/bin";
+/// A script that starts a snap is shorter.
+const MAX_SCRIPT: u64 = 16 * 1024;
 
 /// The browser at the path of the settings, or the first one that is installed.
 pub fn find(configured: Option<&str>) -> Result<Found, Missing> {
     let configured = configured.map(str::trim).filter(|path| !path.is_empty());
     let search = program::search_path();
     let Some(path) = configured else {
-        return installed(&search).ok_or(Missing::None);
+        return installed(&search);
     };
     let program = inside_bundle(Path::new(path));
     let found = program::find(program.as_os_str(), &search);
-    found
-        .map(|path| Found {
-            name: name_of(&path),
-            path,
-        })
-        .ok_or_else(|| Missing::Path(path.to_owned()))
+    let found = found.ok_or_else(|| Missing::Path(path.to_owned()))?;
+    let path = behind(found, Path::new(SNAPS))?;
+    Ok(Found {
+        name: name_of(&path),
+        path,
+    })
+}
+
+/// The command of the snap that a script starts, or the program itself when it is none.
+fn behind(program: PathBuf, snaps: &Path) -> Result<PathBuf, Missing> {
+    let Some(snap) = started_snap(&program, snaps) else {
+        return Ok(program);
+    };
+    let command = snaps.join(&snap);
+    match command.exists() {
+        true => Ok(command),
+        false => Err(Missing::Snap {
+            path: program.to_string_lossy().into_owned(),
+            snap,
+        }),
+    }
+}
+
+/// The name in `exec /snap/bin/chromium "$@"`.
+fn started_snap(program: &Path, snaps: &Path) -> Option<String> {
+    let is_short = std::fs::metadata(program).is_ok_and(|file| file.len() <= MAX_SCRIPT);
+    let script = is_short.then(|| std::fs::read(program).ok()).flatten()?;
+    let script = String::from_utf8_lossy(&script);
+    let (_, rest) = script
+        .strip_prefix("#!")?
+        .split_once(&format!("{}/", snaps.to_str()?))?;
+    let is_name = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    let name = rest.split(|c| !is_name(c)).next()?;
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// The program of a macOS application, for somebody who gave its folder.
@@ -57,7 +96,7 @@ fn inside_bundle(path: &Path) -> PathBuf {
     }
 }
 
-fn installed(search: &OsStr) -> Option<Found> {
+fn installed(search: &OsStr) -> Result<Found, Missing> {
     let commands = COMMANDS.iter().filter_map(|(name, command)| {
         let path = program::find(OsStr::new(command), search)?;
         Some((*name, path))
@@ -65,16 +104,28 @@ fn installed(search: &OsStr) -> Option<Found> {
     let places = places()
         .into_iter()
         .filter(|(_, path)| program::find(path.as_os_str(), search).is_some());
-    let mut found: Vec<Found> = commands
-        .chain(places)
-        .map(|(name, path)| Found {
-            name: name.to_owned(),
-            path,
-        })
-        .collect();
+    first(commands.chain(places), Path::new(SNAPS))
+}
+
+/// The first of these that works.
+fn first(
+    programs: impl Iterator<Item = (&'static str, PathBuf)>,
+    snaps: &Path,
+) -> Result<Found, Missing> {
+    let mut missing = Missing::None;
+    let mut found = Vec::new();
+    for (name, path) in programs {
+        match behind(path, snaps) {
+            Ok(path) => found.push(Found {
+                name: name.to_owned(),
+                path,
+            }),
+            Err(error) => missing = error,
+        }
+    }
     // A snap may only write below its own folder: see `profile`.
-    found.sort_by_key(|found| is_snap(&found.path));
-    found.into_iter().next()
+    found.sort_by_key(|found| snap_of(&found.path).is_some());
+    found.into_iter().next().ok_or(missing)
 }
 
 /// What each one is called on `PATH`.
@@ -174,23 +225,36 @@ fn name_of(path: &Path) -> String {
         .map_or_else(|| stem.into_owned(), |(_, name)| (*name).to_owned())
 }
 
-fn is_snap(path: &Path) -> bool {
-    path.starts_with("/snap")
+/// The snap that a command belongs to.
+fn snap_of(path: &Path) -> Option<String> {
+    let is_snap = path.starts_with("/snap")
         || std::fs::canonicalize(path).is_ok_and(|real| {
             // The command of a snap leads to the program that starts every snap.
             real.ends_with("bin/snap")
-        })
+        });
+    // A snap with several commands calls them `snap.command`.
+    let command = path.file_name()?.to_str()?;
+    is_snap.then(|| command.split('.').next().unwrap_or(command).to_owned())
 }
 
 /// Where the browser keeps what it remembers: inside the data folder of RustyCrew, and for a
-/// snap below its own folder, the only one it may write to.
+/// snap below its own folder, the only one it may write to. There each data folder has a
+/// profile of its own, since two browsers cannot share one.
 pub fn profile(browser: &Path, data: &Path) -> PathBuf {
-    if is_snap(browser)
-        && let Some(home) = env::home_dir()
-    {
-        return home.join("snap/chromium/common/rustycrew");
+    match (snap_of(browser), env::home_dir()) {
+        (Some(snap), Some(home)) => home.join("snap").join(snap).join("common").join(format!(
+            "rustycrew-{:016x}",
+            fingerprint(data.as_os_str().as_encoded_bytes())
+        )),
+        _ => data.join("browser"),
     }
-    data.join("browser")
+}
+
+/// FNV-1a: the same in every build, unlike the hashes of the standard library.
+fn fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]
@@ -236,10 +300,55 @@ mod tests {
     }
 
     #[test]
-    fn the_profile_is_in_the_data_folder_except_for_a_snap() {
+    fn each_snap_and_each_data_folder_has_a_profile_of_its_own() {
         let data = Path::new("/data");
         assert_eq!(profile(Path::new("/usr/bin/x"), data), data.join("browser"));
-        let snap = profile(Path::new("/snap/bin/chromium"), data);
-        assert!(snap.ends_with("snap/chromium/common/rustycrew"));
+        let of = |snap: &str, data: &str| profile(Path::new(snap), Path::new(data));
+        let chromium = of("/snap/bin/chromium", "/data");
+        let folder = chromium.parent().unwrap();
+        assert!(folder.ends_with("snap/chromium/common"), "{chromium:?}");
+        assert_ne!(chromium, of("/snap/bin/chromium", "/other"));
+        assert_eq!(chromium, of("/snap/bin/chromium", "/data"));
+        let brave = of("/snap/bin/brave.stable", "/data");
+        assert!(brave.parent().unwrap().ends_with("snap/brave/common"));
+        assert_eq!(fingerprint(b"a"), 0xaf63_dc4c_8601_ec8c);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_that_starts_a_snap_is_taken_for_the_snap() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let snaps = folder.path().join("snap");
+        std::fs::create_dir(&snaps).unwrap();
+        let program = |path: PathBuf, text: &str| {
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+            path
+        };
+        let of_ubuntu = format!(
+            "#!/bin/sh\nif ! [ -x {0}/chromium ]; then\n    exit 1\nfi\nexec {0}/chromium \"$@\"\n",
+            snaps.display()
+        );
+        let script = program(folder.path().join("chromium-browser"), &of_ubuntu);
+        let own = program(
+            folder.path().join("chrome"),
+            "#!/bin/sh\nexec /opt/chrome\n",
+        );
+        let both = || [(NAMES[1], script.clone()), (NAMES[0], own.clone())].into_iter();
+
+        let Err(Missing::Snap { snap, .. }) = first(both().take(1), &snaps) else {
+            panic!("the snap is not there")
+        };
+        assert_eq!(snap, "chromium");
+        assert_eq!(first(both(), &snaps).unwrap().path, own);
+
+        let command = program(snaps.join("chromium"), "x");
+        assert_eq!(behind(script.clone(), &snaps), Ok(command));
+        assert_eq!(behind(own.clone(), &snaps), Ok(own));
+        // A real browser is not read, and one that cannot be read is left alone.
+        let large = program(folder.path().join("large"), &of_ubuntu.repeat(200));
+        assert_eq!(started_snap(&large, &snaps), None);
+        assert_eq!(started_snap(Path::new("/no/such"), &snaps), None);
     }
 }

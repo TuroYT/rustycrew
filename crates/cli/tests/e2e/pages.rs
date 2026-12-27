@@ -208,6 +208,8 @@ fn key(key: &str) -> Vec<PageInput> {
         down,
         repeat: false,
         held: HeldKeys::default(),
+        number: None,
+        alt_types: false,
     };
     vec![press(true), press(false)]
 }

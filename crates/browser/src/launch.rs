@@ -10,7 +10,7 @@ use std::{
     collections::VecDeque,
     ffi::OsString,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -55,6 +55,11 @@ pub enum LaunchError {
     Sandbox,
     #[error("The browser lacks a library of the system: {0}. Install it, or another browser.")]
     Library(String),
+    #[error(
+        "Another browser uses its profile, {0}. End that one, or the server of RustyCrew that \
+         started it."
+    )]
+    InUse(String),
     #[error("The browser ended at once. It said: {0}")]
     Ended(String),
     #[error("The browser did not answer within {} seconds.", START.as_secs())]
@@ -93,10 +98,10 @@ impl Running {
 }
 
 /// Starts the browser and waits until it answers.
-pub async fn start(
-    launch: &Launch,
-) -> Result<(Running, mpsc::UnboundedReceiver<Event>), LaunchError> {
+pub async fn start(launch: &Launch) -> Result<(Running, mpsc::Receiver<Event>), LaunchError> {
     private::create_dir(&launch.profile).map_err(LaunchError::Profile)?;
+    #[cfg(unix)]
+    unlock(&launch.profile);
     let pipes = pipes::start(&launch.program, &arguments(launch))
         .await
         .map_err(LaunchError::Start)?;
@@ -129,7 +134,7 @@ pub async fn start(
             // Its last words may still be on their way.
             let _ = tokio::time::timeout(Duration::from_secs(1), running.child.wait()).await;
             tokio::time::sleep(Duration::from_millis(50)).await;
-            return Err(explain(&said.text()));
+            return Err(explain(&said.text(), &launch.profile));
         }
     };
     let text = |key: &str| version[key].as_str().unwrap_or_default().to_owned();
@@ -138,10 +143,36 @@ pub async fn start(
     Ok((running, events))
 }
 
+/// A browser that had no time to end leaves its lock, which names the computer. It takes one of
+/// another computer for a browser that still runs there, and would never start again once a
+/// container was made anew or the computer got another name. The profile belongs to this server
+/// alone, so nobody runs there.
+#[cfg(unix)]
+fn unlock(profile: &Path) {
+    let Ok(lock) = std::fs::read_link(profile.join("SingletonLock")) else {
+        return;
+    };
+    let own = gethostname::gethostname();
+    let lock = lock.to_string_lossy();
+    // `name-of-the-host-1234`
+    let host = lock.rsplit_once('-').map_or(&*lock, |(host, _)| host);
+    if host == own.to_string_lossy() {
+        // It sees by itself whether that process is still there.
+        return;
+    }
+    tracing::info!(
+        host,
+        "the profile was locked under another name of this computer"
+    );
+    for name in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+        let _ = std::fs::remove_file(profile.join(name));
+    }
+}
+
 /// The browser keeps to itself: no window, no first steps, no sync, no updates, no sound, no
 /// question about a permission.
 fn arguments(launch: &Launch) -> Vec<OsString> {
-    const FIXED: [&str; 27] = [
+    const FIXED: [&str; 28] = [
         "--headless=new",
         "--disable-gpu",
         "--hide-scrollbars",
@@ -161,6 +192,8 @@ fn arguments(launch: &Launch) -> Vec<OsString> {
         "--disable-client-side-phishing-detection",
         "--disable-search-engine-choice-screen",
         "--disable-hang-monitor",
+        // A page brought back whole would not say again where it and its frames came from.
+        "--disable-back-forward-cache",
         "--disable-prompt-on-repost",
         "--disable-features=OptimizationHints,MediaRouter,Translate,HttpsUpgrades,GlobalMediaControls",
         "--metrics-recording-only",
@@ -212,8 +245,11 @@ impl Said {
     }
 }
 
-fn explain(said: &str) -> LaunchError {
+fn explain(said: &str, profile: &Path) -> LaunchError {
     let has = |words: &str| said.contains(words);
+    if has("profile appears to be in use") || has("avoid profile corruption") {
+        return LaunchError::InUse(profile.display().to_string());
+    }
     if has("No usable sandbox") || has("without --no-sandbox") || has("setuid_sandbox_host") {
         return LaunchError::Sandbox;
     }
@@ -231,7 +267,6 @@ fn explain(said: &str) -> LaunchError {
 #[cfg(unix)]
 mod pipes {
     use super::*;
-    use std::path::Path;
     use tokio::process::{ChildStdin, ChildStdout};
 
     pub struct Started {
@@ -270,7 +305,6 @@ mod pipes {
 mod pipes {
     use super::*;
     use rustycrew_platform::pipe::{self, Lent};
-    use std::path::Path;
     use tokio::net::windows::named_pipe::NamedPipeServer;
 
     pub struct Started {
@@ -341,14 +375,46 @@ mod tests {
 
     #[test]
     fn what_it_says_becomes_a_reason() {
+        let explain = |said: &str| super::explain(said, Path::new("/data/browser"));
         let sandbox = explain("x\n[1:FATAL] No usable sandbox! If you are running on Ubuntu");
         assert!(matches!(sandbox, LaunchError::Sandbox));
         let library = explain(
             "/opt/chrome: error while loading shared libraries: libnss3.so: cannot open shared",
         );
         assert!(matches!(library, LaunchError::Library(name) if name == "libnss3.so"));
+        let used = explain(
+            "[1:ERROR] The profile appears to be in use by another Chromium process (57) on \
+             another computer (old).\nError: Can't open display: \n",
+        );
+        assert!(used.to_string().contains("/data/browser"), "{used}");
         for (said, last) in [("", "nothing"), ("a\nb\n\n", "b")] {
             assert!(matches!(explain(said), LaunchError::Ended(text) if text == last));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_lock_of_another_computer_is_removed() {
+        use std::os::unix::fs::symlink;
+        let own = gethostname::gethostname().to_string_lossy().into_owned();
+        for (lock, stays) in [
+            (format!("{own}-57"), true),
+            (format!("x-{own}-57"), false),
+            ("old-container-57".into(), false),
+            ("odd".into(), false),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let names = ["SingletonLock", "SingletonSocket", "SingletonCookie"];
+            for name in names {
+                symlink(&lock, folder.path().join(name)).unwrap();
+            }
+            unlock(folder.path());
+            for name in names {
+                let is_there = folder.path().join(name).symlink_metadata().is_ok();
+                assert_eq!(is_there, stays, "{name} for {lock}");
+            }
+            // Nothing to remove.
+            unlock(&folder.path().join("none"));
         }
     }
 

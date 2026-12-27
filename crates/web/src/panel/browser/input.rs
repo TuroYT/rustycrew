@@ -267,6 +267,8 @@ impl Hands {
                 code: event.code(),
                 repeat: event.repeat(),
                 held: stroke.held,
+                number: number(event),
+                alt_types: self.page.app.commands.is_mac(),
             }),
         }
         event.prevent_default();
@@ -284,6 +286,8 @@ impl Hands {
             code: event.code(),
             repeat: false,
             held: stroke.held,
+            number: number(event),
+            alt_types: false,
         });
     }
 
@@ -295,6 +299,8 @@ impl Hands {
                 code: key.into(),
                 repeat: false,
                 held: HeldKeys::default(),
+                number: None,
+                alt_types: false,
             });
         }
     }
@@ -373,6 +379,11 @@ impl Hands {
             });
         });
     }
+}
+
+/// What the key counts for on this keyboard: only here is its layout known.
+fn number(event: &KeyboardEvent) -> Option<u16> {
+    u16::try_from(event.key_code()).ok()
 }
 
 fn held(event: &MouseEvent) -> HeldKeys {

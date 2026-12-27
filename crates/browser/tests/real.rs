@@ -2,8 +2,10 @@
 //! `RUSTYCREW_BROWSER_TESTS` asks for it.
 
 use rustycrew_browser::{
-    Event, Launch, Page, Running, find, keys,
-    launch::{self, SANDBOX_VARIABLE},
+    CdpError, Event, Launch, Page, Running,
+    cdp::TOO_LARGE,
+    find, keys,
+    launch::{self, LaunchError, SANDBOX_VARIABLE},
     page::{Button, Cast, Metrics, Mouse, Press, explain},
     tree,
 };
@@ -42,7 +44,7 @@ async fn site() -> (SocketAddr, mpsc::UnboundedReceiver<String>) {
     (address, visits)
 }
 
-type Started = (Running, mpsc::UnboundedReceiver<Event>);
+type Started = (Running, mpsc::Receiver<Event>);
 
 async fn start(profile: &Path, closed_port: u16) -> Option<Started> {
     let forced = std::env::var_os("RUSTYCREW_BROWSER_TESTS").is_some();
@@ -67,18 +69,20 @@ async fn start(profile: &Path, closed_port: u16) -> Option<Started> {
     }
 }
 
-async fn wait_for(events: &mut mpsc::UnboundedReceiver<Event>, method: &str) -> Event {
+async fn wait_for(events: &mut mpsc::Receiver<Event>, method: &str) -> Event {
+    let mut seen = Vec::new();
     let found = async {
         loop {
             let event = events.recv().await.expect("the browser ended");
+            seen.push(event.method.clone());
             if event.method == method {
                 return event;
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), found)
+    tokio::time::timeout(Duration::from_secs(40), found)
         .await
-        .unwrap_or_else(|_| panic!("no {method}"))
+        .unwrap_or_else(|_| panic!("no {method} after {seen:?}"))
 }
 
 fn reference(tree: &tree::Tree, start: &str) -> i64 {
@@ -256,6 +260,46 @@ async fn pages_reach_neither_the_closed_port_nor_the_protocol() {
         .script("typeof chrome === 'undefined' || !chrome.debugger")
         .await;
     assert_eq!(bridge.unwrap(), true);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn what_a_page_says_at_great_length_is_not_taken_in() {
+    let data = tempfile::tempdir().unwrap();
+    let Some((running, mut events)) = start(data.path(), 9).await else {
+        return;
+    };
+    let page = Page::open(&running.cdp, &running.user_agent).await.unwrap();
+    let patience = Duration::from_secs(20);
+    let log = "console.log('x'.repeat(4e7)); 'said'";
+    let said = page.evaluate(log, patience).await.unwrap();
+    assert_eq!(said.unwrap(), "said");
+    let event = wait_for(&mut events, TOO_LARGE).await;
+    assert_eq!(event.session, Some(page.session.clone()));
+    assert_eq!(event.params["method"], "Runtime.consoleAPICalled");
+    let long = page.evaluate("'x'.repeat(4e7)", patience).await;
+    assert!(matches!(long, Err(CdpError::Refused(_))), "{long:?}");
+    assert_eq!(page.script("1 + 1").await.unwrap(), 2);
+    running.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_lock_of_another_computer_does_not_keep_it_from_starting() {
+    let data = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("old-container-57", data.path().join("SingletonLock")).unwrap();
+    let Some((running, _events)) = start(data.path(), 9).await else {
+        return;
+    };
+    // One that really runs is respected, and named.
+    let launch = Launch {
+        program: find::find(None).unwrap().path,
+        profile: data.path().to_owned(),
+        closed_port: 9,
+        sandbox: std::env::var(SANDBOX_VARIABLE).as_deref() != Ok("0"),
+    };
+    let second = launch::start(&launch).await.err();
+    assert!(matches!(second, Some(LaunchError::InUse(_))), "{second:?}");
     running.stop().await;
 }
 

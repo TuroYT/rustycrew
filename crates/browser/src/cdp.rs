@@ -10,12 +10,23 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot},
 };
 
 /// How long the browser may take to answer, unless the caller knows better.
 pub const PATIENCE: Duration = Duration::from_secs(15);
+/// The method of the event that stands for a message too large to be read. Its `method` is the
+/// one of that message.
+pub const TOO_LARGE: &str = "RustyCrew.tooLarge";
+/// Far above every picture. What a page says may have any size.
+const MAX_MESSAGE: usize = 32 << 20;
+/// What is kept for the next message once a large one was read.
+const KEPT: usize = 1 << 20;
+/// How much of a message that is passed over is looked at, at both ends.
+const ENDS: usize = 256;
+/// Events that nobody took yet. The browser waits when there are more.
+const BACKLOG: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CdpError {
@@ -53,9 +64,9 @@ impl Cdp {
     pub fn new(
         from: impl AsyncRead + Send + Unpin + 'static,
         to: impl AsyncWrite + Send + Unpin + 'static,
-    ) -> (Self, mpsc::UnboundedReceiver<Event>) {
+    ) -> (Self, mpsc::Receiver<Event>) {
         let (out, messages) = mpsc::unbounded_channel();
-        let (events, received) = mpsc::unbounded_channel();
+        let (events, received) = mpsc::channel(BACKLOG);
         let cdp = Self {
             out,
             waiting: Arc::new(Mutex::new(Some(HashMap::new()))),
@@ -148,25 +159,116 @@ async fn write_all(
     }
 }
 
+/// The two ends of a message that is too large.
+#[derive(Debug, Default)]
+struct Passed {
+    head: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Passed {
+    fn pass(&mut self, part: &[u8]) {
+        self.tail
+            .extend_from_slice(&part[part.len().saturating_sub(ENDS)..]);
+        let extra = self.tail.len().saturating_sub(ENDS);
+        self.tail.drain(..extra);
+    }
+
+    /// The number of the command that it answers.
+    fn id(&self) -> Option<u64> {
+        let head = String::from_utf8_lossy(&self.head);
+        let (number, _) = head.strip_prefix("{\"id\":")?.split_once(',')?;
+        number.parse().ok()
+    }
+
+    /// The browser puts the method first and the session last. Quotes inside of a text come
+    /// with a backslash, so a page cannot write either.
+    fn event(&self) -> Option<Event> {
+        let (head, tail) = (
+            String::from_utf8_lossy(&self.head),
+            String::from_utf8_lossy(&self.tail),
+        );
+        let (method, _) = head.strip_prefix("{\"method\":\"")?.split_once('"')?;
+        let session = tail
+            .strip_suffix("\"}")
+            .and_then(|tail| tail.rsplit_once("\"sessionId\":\""));
+        Some(Event {
+            session: session.map(|(_, session)| session.to_owned()),
+            method: TOO_LARGE.to_owned(),
+            params: json!({ "method": method }),
+        })
+    }
+}
+
+/// Reads up to the next zero byte. `None` at the end, also in the middle of a message. What is
+/// longer than `limit` is passed over.
+async fn read_message(
+    from: &mut (impl AsyncBufRead + Unpin),
+    message: &mut Vec<u8>,
+    limit: usize,
+) -> Option<Result<(), Passed>> {
+    message.clear();
+    message.shrink_to(KEPT);
+    let mut passed: Option<Passed> = None;
+    loop {
+        let bytes = from
+            .fill_buf()
+            .await
+            .ok()
+            .filter(|bytes| !bytes.is_empty())?;
+        let end = bytes.iter().position(|byte| *byte == 0);
+        let part = &bytes[..end.unwrap_or(bytes.len())];
+        if passed.is_none() && message.len() + part.len() > limit {
+            let mut begun = Passed::default();
+            begun.pass(message);
+            message.extend_from_slice(&part[..part.len().min(ENDS)]);
+            message.truncate(ENDS);
+            begun.head = std::mem::take(message);
+            passed = Some(begun);
+        }
+        match &mut passed {
+            Some(passed) => passed.pass(part),
+            None => message.extend_from_slice(part),
+        }
+        let used = part.len() + usize::from(end.is_some());
+        from.consume(used);
+        if end.is_some() {
+            return Some(passed.map_or(Ok(()), Err));
+        }
+    }
+}
+
 async fn read_all(
     from: impl AsyncRead + Unpin,
     waiting: Arc<Mutex<Option<Waiting>>>,
-    events: mpsc::UnboundedSender<Event>,
+    events: mpsc::Sender<Event>,
 ) {
     let mut from = BufReader::with_capacity(256 * 1024, from);
     let mut message = Vec::new();
-    loop {
-        message.clear();
-        match from.read_until(0, &mut message).await {
-            Ok(1..) if message.last() == Some(&0) => {}
-            // The end, or a message cut off by it.
-            _ => break,
-        }
-        message.pop();
-        match serde_json::from_slice(&message) {
-            Ok(value @ Value::Object(_)) => receive(value, &waiting, &events),
-            Ok(_) => tracing::warn!("the browser sent something that is no message"),
-            Err(error) => tracing::warn!("the browser sent something unreadable: {error}"),
+    while let Some(read) = read_message(&mut from, &mut message, MAX_MESSAGE).await {
+        let event = match read {
+            Err(passed) => {
+                tracing::debug!("the browser sent a message that is too large");
+                let why = CdpError::Refused("the answer is too large".into());
+                match passed.id() {
+                    Some(id) => answer(&waiting, id, Err(why)),
+                    None => passed.event(),
+                }
+            }
+            Ok(()) => match serde_json::from_slice(&message) {
+                Ok(value @ Value::Object(_)) => receive(value, &waiting),
+                Ok(_) => {
+                    tracing::warn!("the browser sent something that is no message");
+                    None
+                }
+                Err(error) => {
+                    tracing::warn!("the browser sent something unreadable: {error}");
+                    None
+                }
+            },
+        };
+        if let Some(event) = event {
+            let _ = events.send(event).await;
         }
     }
     // Whoever waits is told by the end of its channel.
@@ -176,35 +278,38 @@ async fn read_all(
         .take();
 }
 
-fn receive(
-    mut message: Value,
+/// Hands an answer to whoever waits for it.
+fn answer(
     waiting: &Mutex<Option<Waiting>>,
-    events: &mpsc::UnboundedSender<Event>,
-) {
+    id: u64,
+    answer: Result<Value, CdpError>,
+) -> Option<Event> {
+    let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+    let reply = waiting.as_mut()?.remove(&id)?;
+    // Nobody may wait for it any more.
+    let _ = reply.send(answer);
+    None
+}
+
+/// Takes an answer to its command, and gives an event back.
+fn receive(mut message: Value, waiting: &Mutex<Option<Waiting>>) -> Option<Event> {
     if let Some(id) = message["id"].as_u64() {
-        let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(reply) = waiting.as_mut().and_then(|waiting| waiting.remove(&id)) else {
-            return;
-        };
-        let answer = match message.get("error") {
+        let result = match message.get("error") {
             Some(error) => Err(CdpError::Refused(
                 error["message"].as_str().unwrap_or("it failed").to_owned(),
             )),
             None => Ok(message["result"].take()),
         };
-        // Nobody waits for it any more.
-        let _ = reply.send(answer);
-        return;
+        return answer(waiting, id, result);
     }
     let Value::String(method) = message["method"].take() else {
-        return;
+        return None;
     };
-    let event = Event {
+    Some(Event {
         session: message["sessionId"].as_str().map(str::to_owned),
         method,
         params: message["params"].take(),
-    };
-    let _ = events.send(event);
+    })
 }
 
 #[cfg(test)]

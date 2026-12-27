@@ -8,7 +8,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn new() -> (Self, Cdp, mpsc::UnboundedReceiver<Event>) {
+    fn new() -> (Self, Cdp, mpsc::Receiver<Event>) {
         let (ours, theirs) = duplex(1 << 20);
         let (from, to) = split(ours);
         let (cdp, events) = Cdp::new(from, to);
@@ -105,6 +105,83 @@ async fn a_page_that_hangs_is_not_waited_for_for_ever() {
     let late = fake.command().await;
     fake.say(&json!({ "id": late["id"], "result": {} })).await;
     assert!(!cdp.is_closed());
+}
+
+#[tokio::test]
+async fn a_message_that_is_too_large_is_passed_over_and_told() {
+    let (mut fake, cdp, mut events) = Fake::new();
+    let asked = {
+        let cdp = cdp.clone();
+        tokio::spawn(async move { cdp.call(Some("S"), "A", json!({})).await })
+    };
+    let id = fake.command().await["id"].clone();
+    let far = "x".repeat(MAX_MESSAGE);
+    // A page that writes like the browser: its quotes come with a backslash.
+    let text = format!("{far}\"sessionId\":\"T\"}}");
+    let log = format!(
+        "{{\"method\":\"Runtime.consoleAPICalled\",\"params\":{{\"a\":{}}},\"sessionId\":\"S\"}}\0",
+        Value::from(text)
+    );
+    fake.write.write_all(log.as_bytes()).await.unwrap();
+    let event = events.recv().await.unwrap();
+    assert_eq!(event.method, TOO_LARGE);
+    assert_eq!(event.session.as_deref(), Some("S"));
+    assert_eq!(event.params["method"], "Runtime.consoleAPICalled");
+
+    let long = format!("{{\"id\":{id},\"result\":{{\"a\":\"{far}\"}},\"sessionId\":\"S\"}}\0");
+    fake.write.write_all(long.as_bytes()).await.unwrap();
+    assert!(matches!(asked.await.unwrap(), Err(CdpError::Refused(_))));
+    // The next one is read as before.
+    fake.say(&json!({ "method": "M", "params": {} })).await;
+    assert_eq!(events.recv().await.unwrap().method, "M");
+}
+
+#[tokio::test]
+async fn the_limit_of_a_message_is_exact_however_it_arrives() {
+    for piece in [1, 3, 64] {
+        for (text, fits) in [
+            ("", true),
+            ("1234567", true),
+            ("12345678", true),
+            ("123456789", false),
+        ] {
+            let stream = format!("{text}\0next\0cut");
+            let mut from = BufReader::with_capacity(piece, stream.as_bytes());
+            let mut message = Vec::new();
+            let first = read_message(&mut from, &mut message, 8).await.unwrap();
+            match first {
+                Ok(()) => assert!(fits && message == text.as_bytes(), "{text} by {piece}"),
+                Err(passed) => {
+                    assert!(!fits, "{text} by {piece}");
+                    assert_eq!(
+                        (passed.head.is_empty(), &*passed.tail),
+                        (false, text.as_bytes())
+                    );
+                    assert_eq!((passed.id(), passed.event()), (None, None));
+                }
+            }
+            assert!(
+                read_message(&mut from, &mut message, 8)
+                    .await
+                    .unwrap()
+                    .is_ok()
+            );
+            assert_eq!(message, b"next");
+            // One that is cut off by the end is none.
+            assert!(read_message(&mut from, &mut message, 8).await.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_large_message_leaves_no_large_memory() {
+    let stream = [vec![b'x'; 4 * KEPT], vec![0, b'y', 0]].concat();
+    let mut from = BufReader::new(&stream[..]);
+    let mut message = Vec::new();
+    let _ = read_message(&mut from, &mut message, MAX_MESSAGE).await;
+    assert_eq!(message.len(), 4 * KEPT);
+    let _ = read_message(&mut from, &mut message, MAX_MESSAGE).await;
+    assert!(message.capacity() <= KEPT && message == b"y");
 }
 
 /// What Chrome 156 said while it opened a page that asks a question, offers a file and crashes.

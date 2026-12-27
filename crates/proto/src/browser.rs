@@ -201,6 +201,12 @@ pub enum PageInput {
         repeat: bool,
         #[serde(default)]
         held: HeldKeys,
+        /// `KeyboardEvent.keyCode`: what the key counts for on this keyboard.
+        #[serde(default)]
+        number: Option<u16>,
+        /// It types although Alt is held, as the Option key of a Mac has it.
+        #[serde(default)]
+        alt_types: bool,
     },
     /// Pasted, or finished by an input method.
     Text { text: String },

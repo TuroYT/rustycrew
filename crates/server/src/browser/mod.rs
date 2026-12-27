@@ -373,7 +373,7 @@ impl Browser {
 }
 
 /// Follows a browser until it ends.
-async fn follow(app: Shared, steering: Steering, mut events: mpsc::UnboundedReceiver<Event>) {
+async fn follow(app: Shared, steering: Steering, mut events: mpsc::Receiver<Event>) {
     let mut ticked = tokio::time::Instant::now();
     let mut named = Instant::now();
     loop {
