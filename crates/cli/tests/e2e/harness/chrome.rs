@@ -269,6 +269,14 @@ impl Page {
         self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
     }
 
+    /// Presses a place of the window with the mouse.
+    pub async fn click(&mut self, x: f64, y: f64) {
+        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+            let mouse = json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1});
+            self.ask("Input.dispatchMouseEvent", mouse).await;
+        }
+    }
+
     /// Presses a key that types nothing, with Ctrl and Alt or without.
     pub async fn key(&mut self, name: &str, code: &str, number: u32, ctrl: bool, alt: bool) {
         let held = u8::from(alt) + 2 * u8::from(ctrl);

@@ -130,7 +130,7 @@ async fn a_message_that_is_too_large_is_passed_over_and_told() {
 
     let long = format!("{{\"id\":{id},\"result\":{{\"a\":\"{far}\"}},\"sessionId\":\"S\"}}\0");
     fake.write.write_all(long.as_bytes()).await.unwrap();
-    assert!(matches!(asked.await.unwrap(), Err(CdpError::Refused(_))));
+    assert_eq!(asked.await.unwrap(), Err(CdpError::TooLarge));
     // The next one is read as before.
     fake.say(&json!({ "method": "M", "params": {} })).await;
     assert_eq!(events.recv().await.unwrap().method, "M");

@@ -278,7 +278,7 @@ async fn what_a_page_says_at_great_length_is_not_taken_in() {
     assert_eq!(event.session, Some(page.session.clone()));
     assert_eq!(event.params["method"], "Runtime.consoleAPICalled");
     let long = page.evaluate("'x'.repeat(4e7)", patience).await;
-    assert!(matches!(long, Err(CdpError::Refused(_))), "{long:?}");
+    assert!(matches!(long, Err(CdpError::TooLarge)), "{long:?}");
     assert_eq!(page.script("1 + 1").await.unwrap(), 2);
     running.stop().await;
 }

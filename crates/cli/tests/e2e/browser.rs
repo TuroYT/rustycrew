@@ -569,6 +569,80 @@ async fn a_web_page_gets_its_keys_and_escape_there_leaves_the_agent_at_work() {
     page.check();
 }
 
+#[tokio::test]
+async fn a_web_page_in_the_size_of_a_phone_is_pressed_where_it_shows() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    if !offer_browser(&client).await {
+        return;
+    }
+    let site = Site::start().await;
+    let project = world.add_project(&client).await;
+    let new = thread_in(&project, ACP, PermissionMode::FullAccess);
+    let thread = client.call(new).await;
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{}", thread.id)).await;
+    page.until("the thread", "!!named('Submit message')").await;
+    page.key("b", "KeyB", 66, true, true).await;
+    page.press("Add panel surface").await;
+    page.press("Browser").await;
+    // The name of a person in front of the host, which could pass for the site.
+    let url = site.url("/").replacen("//", "//google.com@", 1);
+    page.type_in(".browser-address", &url).await;
+    page.enter().await;
+    until_page(&client, "the page", |tab| tab.title == "Shop").await;
+    let host = url.rsplit_once('@').unwrap().1.trim_end_matches('/');
+    let shown = format!("document.querySelector('.browser-address').value === '{host}'");
+    page.until("only the host", &shown).await;
+
+    let id = client.read(|state| state.hello.browser_tabs[0].id.clone());
+    let look = BrowserLook {
+        viewport: Some(Viewport::Phone),
+        ..BrowserLook::default()
+    };
+    client.call(BrowserLookSet { id, look }).await;
+    // The page says nothing about phones, so it is laid out 980 pixels wide, as on a real one.
+    let place = page
+        .until(
+            "the size of a phone",
+            "(() => {
+                const picture = document.querySelector('.browser-picture');
+                const drawn = picture.querySelector('img');
+                const box = picture.getBoundingClientRect();
+                return drawn.naturalHeight > drawn.naturalWidth * 2
+                    && Math.abs(box.width / box.height - 390 / 844) < 0.01
+                    && [box.left, box.top, box.width];
+            })()",
+        )
+        .await;
+    page.picture_everywhere("as-phone").await;
+    let [left, top, width] = serde_json::from_value(place).unwrap();
+    let scale: f64 = width / 980.0;
+    page.click(left + 100.0 * scale, top + 60.0 * scale).await;
+    until_page(&client, "the button", |tab| tab.title == "Hello ").await;
+
+    let long = format!("accounts.google.com.{}.localhost", "x".repeat(50));
+    let long = site.url("/").replacen("127.0.0.1", &long, 1);
+    page.type_in(".browser-address", "").await;
+    page.eval("document.querySelector('.browser-address').select()")
+        .await;
+    page.type_in(".browser-address", &long).await;
+    page.enter().await;
+    page.until(
+        "the end of the host",
+        "/^…x+\\.localhost:\\d+$/.test(document.querySelector('.browser-address').value)",
+    )
+    .await;
+    page.picture_everywhere("long-host").await;
+    page.check();
+}
+
 /// A picture of 800 x 600 that no compression makes small: more than a circuit may have in
 /// flight.
 async fn noise(page: &mut Page) -> Vec<u8> {

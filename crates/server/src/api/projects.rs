@@ -79,7 +79,6 @@ pub async fn scratch(app: &Shared) -> Reply<Project> {
         },
         None => Project {
             scratch: true,
-            agent_browser: None,
             ..new_project("No project".into(), path, next_position(&projects))
         },
     };
@@ -210,7 +209,7 @@ fn new_project(name: String, path: String, position: i64) -> Project {
         default_workspace: None,
         actions: Vec::new(),
         scratch: false,
-        agent_browser: None,
+        agent_browser: Some(AgentBrowser::General),
     }
 }
 
