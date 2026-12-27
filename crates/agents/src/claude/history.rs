@@ -908,6 +908,45 @@ mod tests {
     }
 
     #[test]
+    fn a_script_comes_back_with_the_calls_it_made() {
+        let ran = json!({"code": "await read('b.rs')", "result": "[1]", "stdout": "one file",
+            "stderr": "", "toolsUsed": ["Read"]});
+        let mut inner = call(
+            4,
+            "toolu_cc_1",
+            "Read",
+            json!({"file_path": in_folder("b.rs")}),
+        );
+        inner["isVirtual"] = json!(true);
+        let mut read = result(5, "toolu_cc_1", "", false, Value::Null);
+        read["isVirtual"] = json!(true);
+        read["hostContent"] = json!([{"type": "tool_result", "tool_use_id": "toolu_cc_1",
+            "content": "fn main() {}"}]);
+        let asked = json!({"code": "await read('b.rs')", "description": "Read a file"});
+        let rows = session(&[
+            user(1, "Go"),
+            call(2, "s", "REPL", asked),
+            result(3, "s", "[1]", false, ran),
+            inner,
+            read,
+        ])
+        .rows();
+        let [_, ItemBody::Tool(script), ItemBody::Tool(read)] = &rows[..] else {
+            panic!("{rows:?}")
+        };
+        assert_eq!(script.title, "Read a file");
+        assert_eq!(script.input["code"], "await read('b.rs')");
+        assert_eq!(
+            (script.status, script.output.as_str()),
+            (ToolStatus::Completed, "one file\n[1]")
+        );
+        assert_eq!(
+            (read.status, read.output.as_str()),
+            (ToolStatus::Completed, "fn main() {}")
+        );
+    }
+
+    #[test]
     fn stops_steers_compactions_and_errors() {
         let steer = json!({"type": "attachment", "timestamp": stamp(3), "attachment":
             {"type": "queued_command", "commandMode": "prompt", "prompt": "And this"}});

@@ -1,6 +1,6 @@
 //! Settings: agents.
 
-use super::controls::{Block, Dynamic, TextRow, Words, locked};
+use super::controls::{Block, Dynamic, SwitchRow, TextRow, Words, locked};
 use super::save::{Note, Status, use_saver};
 use crate::app::{App, use_app};
 use crate::ui::{
@@ -197,6 +197,23 @@ fn agent_text(
         String::new(),
         move |settings: &Settings| settings.agents.get(&reader).map(read).unwrap_or_default(),
         move |settings: &mut Settings, text: String| write(entry(settings, &writer), &text),
+    )
+}
+
+/// A switch of one agent.
+fn agent_switch(
+    id: &AgentId,
+    read: fn(&AgentSettings) -> bool,
+    write: fn(&mut AgentSettings, bool),
+) -> Dynamic<bool> {
+    let (reads, writes) = (id.clone(), id.clone());
+    Dynamic::new(
+        false,
+        move |settings| settings.agents.get(&reads).is_some_and(read),
+        move |settings, on| {
+            write(entry(settings, &writes), on);
+            Ok(())
+        },
     )
 }
 
@@ -410,6 +427,11 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
     let set_name_text = agent_text(&id, |a| a.name.clone(), set_name);
     let command_text = agent_text(&id, |a| a.command.clone(), set_command);
     let args_text = agent_text(&id, |a| a.args.join("\n"), set_args);
+    let is_claude = Memo::new(move |_| {
+        info.with(|info| info.as_ref().is_some_and(|i| i.driver == Driver::Claude))
+    });
+    let chrome = agent_switch(&id, |a| a.chrome, |a, on| a.chrome = on);
+    let code_mode = agent_switch(&id, |a| a.code_mode, |a, on| a.code_mode = on);
     let models_text = agent_text(&id, |a| a.extra_models.join("\n"), set_models);
     view! {
         <article class="provider-detail" aria-label=name>
@@ -450,6 +472,24 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     mono=true lines=3
                 />
             </Block>
+            <Show when=move || is_claude.get()>
+                <Block title="Claude Code">
+                    <SwitchRow
+                        entry=words(
+                            "Claude in Chrome",
+                            "Claude works in your own browser, with the accounts you are signed in to. It needs Chrome open on the computer that runs RustyCrew, with the Claude extension in it. A change counts from the next message of each thread.",
+                        )
+                        binding=chrome
+                    />
+                    <SwitchRow
+                        entry=words(
+                            "Code Mode",
+                            "Claude writes a short script that calls many tools in one go, where it otherwise makes one call at a time. Experimental. On, it counts for new threads. Off, it ends in every thread with the next message.",
+                        )
+                        binding=code_mode
+                    />
+                </Block>
+            </Show>
             <Block title="Environment">
                 <TextRow
                     words=words(

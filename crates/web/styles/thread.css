@@ -871,6 +871,20 @@ button.line:hover,
   color: var(--muted-foreground);
   user-select: none;
 }
+.script {
+  position: relative;
+}
+.script > .code {
+  max-height: 20rem;
+  padding: 0.625rem 2.5rem 0.375rem 0.75rem;
+  overflow: auto;
+  font-size: var(--text-xs);
+  overscroll-behavior: contain;
+}
+.script > .button {
+  position: absolute;
+  inset: 0.375rem 0.375rem auto auto;
+}
 .command-output {
   padding: 0.25rem 0.75rem 0.5rem;
 }

@@ -26,8 +26,14 @@ pub fn flat(text: &str) -> String {
     cut(&words.join(" "), LONGEST).to_owned()
 }
 
+/// A script that makes several tool calls, which Claude Code writes in Code Mode.
+pub fn is_script(call: &ToolCall) -> bool {
+    call.kind == ToolKind::Other && call.name == "REPL"
+}
+
 pub fn icon(call: &ToolCall) -> Icon {
     match call.kind {
+        _ if is_script(call) => Icon::CodeXml,
         ToolKind::Command => Icon::Terminal,
         ToolKind::Edit => Icon::SquarePen,
         ToolKind::Read => Icon::Eye,
@@ -215,6 +221,9 @@ pub fn program(command: &str) -> Option<&str> {
 pub fn done(call: &ToolCall) -> String {
     let stopped = call.status == ToolStatus::Cancelled;
     let text = match call.kind {
+        _ if is_script(call) => input(call, "description")
+            .unwrap_or("Ran a script")
+            .to_owned(),
         ToolKind::Command => input(call, "description")
             .unwrap_or_else(|| bare_command(input(call, "command").unwrap_or(&call.title)))
             .to_owned(),
@@ -246,6 +255,10 @@ pub fn done(call: &ToolCall) -> String {
 /// What a call is doing. Reads and searches are over before their verb matters.
 pub fn live(call: &ToolCall) -> String {
     match call.kind {
+        _ if is_script(call) => match input(call, "description") {
+            Some(description) => flat(&format!("Running · {description}")),
+            None => "Running a script".to_owned(),
+        },
         ToolKind::Command => {
             if let Some(description) = input(call, "description") {
                 return flat(&format!("Running · {description}"));
@@ -277,6 +290,7 @@ pub struct Deed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Sort {
+    Script,
     Command,
     Edit,
     Read,
@@ -292,7 +306,7 @@ impl Sort {
     fn rank(&self) -> usize {
         match self {
             Self::Server(_) => 0,
-            Self::Command | Self::Edit => 1,
+            Self::Script | Self::Command | Self::Edit => 1,
             Self::Read | Self::Code | Self::Files | Self::Web => 2,
             Self::Other => 3,
         }
@@ -302,6 +316,7 @@ impl Sort {
 impl Deed {
     pub fn of(call: &ToolCall) -> Self {
         let sort = match call.kind {
+            _ if is_script(call) => Sort::Script,
             ToolKind::Command => Sort::Command,
             ToolKind::Edit => Sort::Edit,
             ToolKind::Read => Sort::Read,
@@ -351,6 +366,7 @@ fn clause(sort: &Sort, deeds: &[&Deed]) -> String {
         count(files.len(), "file")
     };
     match sort {
+        Sort::Script => format!("Ran {}", count(times, "script")),
         Sort::Command => format!("Ran {}", count(times, "command")),
         Sort::Edit => format!("Changed {}", files()),
         Sort::Read => format!("Read {}", files()),
@@ -561,6 +577,18 @@ mod tests {
         let mut web = call("WebSearch", ToolKind::Web, "é");
         web.input = json!({ "query": "é" });
         assert_eq!(done(&web), "Web search é");
+
+        let mut script = call("REPL", ToolKind::Other, "Run a script");
+        assert_eq!(done(&script), "Ran a script");
+        assert_eq!(live(&script), "Running a script");
+        assert_eq!(icon(&script), Icon::CodeXml);
+        script.input = json!({ "code": "1", "description": "Count the\nlines" });
+        assert_eq!(done(&script), "Count the lines");
+        assert_eq!(live(&script), "Running · Count the lines");
+        script.status = ToolStatus::Cancelled;
+        assert_eq!(done(&script), "Stopped · Count the lines");
+        let other = call("REPL", ToolKind::Mcp, "repl: run");
+        assert!(!is_script(&other), "a tool of a server may have this name");
     }
 
     #[test]
@@ -588,6 +616,10 @@ mod tests {
                 "Ran 1 command and used git",
             ),
             (vec![deed("X", ToolKind::Other, "x")], "Used 1 tool"),
+            (
+                vec![deed("REPL", ToolKind::Other, "x"), read("a"), read("b")],
+                "Ran 1 script and read 2 files",
+            ),
         ] {
             assert_eq!(summary(&deeds, 3), expected);
         }

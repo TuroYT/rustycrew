@@ -312,3 +312,31 @@ pub(super) async fn wait(closing: Option<Closing>) {
         closing.await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_claude_code_starts_with_what_its_settings_turn_on() {
+        let on = AgentSettings {
+            chrome: true,
+            code_mode: true,
+            ..AgentSettings::default()
+        };
+        let both = ClaudeExtras {
+            chrome: true,
+            code_mode: true,
+        };
+        assert_eq!(extras(Driver::Claude, Some(&on)), both);
+        for driver in [Driver::Codex, Driver::Acp] {
+            assert_eq!(extras(driver, Some(&on)), ClaudeExtras::default());
+        }
+        let untouched = AgentSettings::default();
+        assert_eq!(
+            extras(Driver::Claude, Some(&untouched)),
+            ClaudeExtras::default()
+        );
+        assert_eq!(extras(Driver::Claude, None), ClaudeExtras::default());
+    }
+}

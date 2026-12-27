@@ -145,7 +145,7 @@ impl Browser {
             !matches!(server["status"].as_str(), Some("failed" | "disabled"))
         });
         if !is_there {
-            return Some("Claude in Chrome is turned on, but Claude Code started without it. It needs a sign-in with a Claude plan (not an API key or another provider), it does not work inside WSL, and an organization can turn it off.".to_owned());
+            return Some("Claude in Chrome is turned on, but Claude Code started without it. It needs a sign-in with a Claude plan (not an API key or another provider), it does not work inside WSL, Claude Code may leave it out in Code Mode, and an organization can turn it off.".to_owned());
         }
         (!self.has_extension).then(|| {
             format!("Claude in Chrome is turned on, but its extension was not found in a browser of the computer that runs RustyCrew. Install it from https://chromewebstore.google.com/detail/claude/{EXTENSION}, sign in to it with the account that Claude Code uses, and keep the browser open.")
