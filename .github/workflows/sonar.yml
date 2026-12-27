@@ -1,0 +1,36 @@
+name: SonarQube
+
+# Main and the pull requests from this repository. A fork gets no secrets, so its pull requests are
+# skipped. The server tells branches and pull requests apart with its branch plugin.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyse:
+    name: Analysis
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, to date each line.
+          fetch-depth: 0
+      # The server has no Rust analyzer for now, so the Rust code is not looked at here. No Clippy
+      # report either (ci.yml already refuses every warning), and no coverage: it would run the
+      # whole test suite a second time.
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
