@@ -135,7 +135,11 @@ impl Page {
             )
             .await?;
         let session = attached["sessionId"].as_str().unwrap_or_default();
-        Self::begin(cdp, target, session, user_agent).await
+        let page = Self::begin(cdp, target, session, user_agent).await?;
+        // Chromium 156 crashes the page when it goes somewhere before its process is up and knows
+        // that it has the focus. That takes a second when the program was not in memory yet.
+        page.view().await?;
+        Ok(page)
     }
 
     /// A page that another one opened. It was stopped before its first request, and waits for
