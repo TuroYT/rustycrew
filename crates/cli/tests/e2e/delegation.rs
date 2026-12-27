@@ -5,14 +5,21 @@ use rustycrew_proto::{rpc::*, *};
 use serde_json::{Value, json};
 
 /// What the agent of `thread` was given to reach the server: it says so when asked.
-async fn tool_token(client: &Client, thread: &ThreadId) -> String {
+pub async fn tool_token(client: &Client, thread: &ThreadId) -> String {
     let turn = client.turn_end(thread, 1).await;
     let answer = assistant_text(&client.view(thread), &turn.id);
     let (_, token) = answer.split_once("Bearer ").unwrap();
     token.split(']').next().unwrap().to_owned()
 }
 
-async fn tool(server: &Server, token: &str, name: &str, arguments: Value) -> Value {
+pub async fn tool(server: &Server, token: &str, name: &str, arguments: Value) -> Value {
+    let result = tool_result(server, token, name, arguments).await;
+    assert_ne!(result["isError"], true, "{result}");
+    let text = result["content"][0]["text"].as_str().unwrap();
+    serde_json::from_str(text).unwrap_or_else(|_| text.into())
+}
+
+pub async fn tool_result(server: &Server, token: &str, name: &str, arguments: Value) -> Value {
     let call = json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": name, "arguments": arguments },
@@ -22,10 +29,7 @@ async fn tool(server: &Server, token: &str, name: &str, arguments: Value) -> Val
         .await;
     assert_eq!(answer.status, 200, "{answer:?}");
     let answer: Value = answer.json();
-    let result = &answer["result"];
-    assert_ne!(result["isError"], true, "{answer}");
-    let text = result["content"][0]["text"].as_str().unwrap();
-    serde_json::from_str(text).unwrap_or_else(|_| text.into())
+    answer["result"].clone()
 }
 
 #[tokio::test]

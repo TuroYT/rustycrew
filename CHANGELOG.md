@@ -1,12 +1,38 @@
 # Changelog
 
 All notable changes to this project are written here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project will use
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it has a release.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-There is no release yet.
+## [0.2.0] - 2026-12-27
 
-## [Unreleased]
+### Added
+
+- A built-in browser in the right panel, shared by you and the agent. It uses the Chrome, Chromium,
+  Edge or Brave of the computer, with a profile of its own. A page, an element or a picture of it can go
+  into a message.
+- A switch for each Claude Code entry to start every session with Claude in Chrome.
+- A switch for Code Mode of Claude Code. Its scripts are shown as code, with the calls they made.
+- The Android app is in the release, signed.
+
+### Fixed
+
+- `Esc` closes a page question or a picker before it stops the agent.
+- Text written by accessibility tools could not be sent.
+- In the Android app: the password of Connect was shown while typed, fields sat under the keyboard,
+  and the web view asked a Google server about each field.
+
+## [0.1.1] - 2026-12-27
+
+### Fixed
+
+- Some answers of OpenCode, Gemini CLI and other Agent Client Protocol agents never ended, and the
+  conversation stayed at "Working": 8 of 1,200 in a test with many short turns. Claude Code and
+  Codex were not affected.
+- On Windows, `rustycrew service status` said that the background server was not running once it
+  had run for a minute, and `rustycrew service install` then refused to replace it.
+
+## [0.1.0] - 2026-12-27
 
 ### Added
 

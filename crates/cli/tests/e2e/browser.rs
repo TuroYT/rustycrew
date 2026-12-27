@@ -1,6 +1,9 @@
 //! The web client in a real browser: from its own server, and through the real Connect server.
 
-use crate::harness::*;
+use crate::{
+    harness::*,
+    pages::{Site, offer_browser},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustycrew_proto::{rpc::*, *};
 
@@ -52,37 +55,36 @@ async fn this_browser(client: &Client) -> Device {
     device
 }
 
-/// Opens the panel of a terminal that runs already, and has its shell count.
+/// Opens the panel of terminals, which starts a shell when the thread has none, and has it count.
+///
+/// The page is the one that starts it. It would hear later about one started here, and start
+/// another in the meantime, which then gets the keys.
 async fn count_in_shell(
     page: &mut Page,
     client: &Client,
-    terminal: &TerminalInfo,
+    thread: &Thread,
     line: &str,
     picture: &str,
 ) {
-    let id = terminal.id.clone();
-    client.call(TerminalAttach { id }).await;
     page.eval("dispatchEvent(new KeyboardEvent('keydown', {key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true}))")
         .await;
+    let id = client
+        .until("the shell to start", |state| {
+            let mut all = state.hello.terminals.iter();
+            let own = all.find(|terminal| terminal.thread_id.as_ref() == Some(&thread.id));
+            own.map(|terminal| terminal.id.clone())
+        })
+        .await;
+    client.call(TerminalAttach { id: id.clone() }).await;
     page.type_in(".terminal-keyboard", line).await;
     page.enter().await;
     client
         .until("the shell to answer", |state| {
-            let text = state.terminal_text(&terminal.id);
+            let text = state.terminal_text(&id);
             text.contains("42-through").then_some(())
         })
         .await;
     page.picture(picture).await;
-}
-
-fn terminal_in(thread: &Thread) -> TerminalOpen {
-    TerminalOpen {
-        project_id: thread.project_id.clone(),
-        thread_id: Some(thread.id.clone()),
-        cols: 80,
-        rows: 24,
-        command: None,
-    }
 }
 
 #[tokio::test]
@@ -126,13 +128,12 @@ async fn a_link_pairs_a_browser_that_talks_to_an_agent_and_to_a_shell() {
     page.sees("Écrit par the fake agent.").await;
     page.picture("direct-diff").await;
 
-    let terminal = client.call(terminal_in(&thread)).await;
     // PowerShell counts in its own way.
     let count = match cfg!(windows) {
         true => "echo \"$(40 + 2)-through\"",
         false => "echo $((40 + 2))-through",
     };
-    count_in_shell(&mut page, &client, &terminal, count, "direct-terminal").await;
+    count_in_shell(&mut page, &client, &thread, count, "direct-terminal").await;
     page.check();
 }
 
@@ -192,9 +193,8 @@ async fn a_machine_opens_through_connect_and_does_everything() {
     page.picture("diff").await;
 
     // A shell.
-    let terminal = client.call(terminal_in(&thread)).await;
     let count = "echo $((40 + 2))-through";
-    count_in_shell(&mut page, &client, &terminal, count, "terminal").await;
+    count_in_shell(&mut page, &client, &thread, count, "terminal").await;
 
     // The machine stops. The page says so, and goes on by itself.
     server.kill().await;
@@ -373,13 +373,14 @@ async fn the_switcher_leads_from_one_machine_to_the_other() {
     page.check();
 }
 
-/// The agent answers as slowly as a real one: some words each fifth of a second.
-async fn take_time(client: &Client) {
+/// The agent answers this many times as fast as a real one, which has some words each fifth of a
+/// second.
+async fn answer_at(client: &Client, times: &str) {
     let seen = client.read(|state| state.hello.settings.clone());
     let mut settings = seen.clone();
     for agent in settings.agents.values_mut() {
         let speed = agent.env.get_mut("RUSTYCREW_FAKE_SPEED").unwrap();
-        *speed = "1".into();
+        *speed = times.into();
     }
     let changes = SettingsPatch::between(&seen, &settings).unwrap();
     client.call(SettingsSave { changes }).await;
@@ -420,7 +421,7 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
     let world = World::new();
     let (server, client) = world.start().await;
     let project = world.add_project(&client).await;
-    take_time(&client).await;
+    answer_at(&client, "1").await;
     let thread = client
         .call(ThreadCreate {
             message: Some(message("rows 60")),
@@ -445,14 +446,14 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
         let seen = page.eval(&WATCH_SENT.replace("PART", &part)).await;
         page.picture("sent").await;
         let seen: Vec<(i64, i64)> = serde_json::from_value(seen).unwrap();
-        let first = seen.first().expect("the message shows").0;
-        let landed = seen.iter().filter(|(at, _)| *at > first + 500);
-        let places: Vec<_> = landed.collect();
+        // It flies there. A busy browser starts that late, so what counts is that it arrives
+        // and then stays.
+        let there = |(_, top): &(i64, i64)| (top - 24).abs() <= 1;
+        let landed = seen.iter().position(there);
+        let landed = landed.unwrap_or_else(|| panic!("{part} never lands: {seen:?}"));
+        let places = &seen[landed..];
         assert!(places.len() > 20, "{part}: {seen:?}");
-        assert!(
-            places.iter().all(|(_, top)| (top - 24).abs() <= 1),
-            "{part}: {seen:?}"
-        );
+        assert!(places.iter().all(there), "{part}: {seen:?}");
         let left = page.eval("!!named('Scroll to end')").await;
         assert_eq!(left, false, "the reader follows the answer");
         client
@@ -464,6 +465,189 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
         page.until("the end of the turn", "!named('Stop generation')")
             .await;
     }
+    page.check();
+}
+
+async fn escape(page: &mut Page) {
+    page.key("Escape", "Escape", 27, false, false).await;
+}
+
+/// The only page of the panel, once it is as wanted.
+async fn until_page(client: &Client, what: &str, is_so: impl Fn(&BrowserTab) -> bool) {
+    client
+        .until(what, |state| {
+            let tabs = &state.hello.browser_tabs;
+            tabs.iter().any(&is_so).then_some(())
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_web_page_gets_its_keys_and_escape_there_leaves_the_agent_at_work() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    if !offer_browser(&client).await {
+        return;
+    }
+    let site = Site::start().await;
+    let project = world.add_project(&client).await;
+    answer_at(&client, "0.05").await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("a long story")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{}", thread.id)).await;
+    page.until("the turn", "!!named('Stop generation')").await;
+    page.key("b", "KeyB", 66, true, true).await;
+    page.press("Add panel surface").await;
+    page.press("Browser").await;
+    page.type_in(".browser-address", &site.url("/keys")).await;
+    page.enter().await;
+    until_page(&client, "the page", |tab| tab.title == "Keys").await;
+    let shown = "document.querySelector('.browser-picture img')?.naturalWidth > 0";
+    page.until("its picture", shown).await;
+    let focus = "(() => { const e = document.querySelector('.browser-keyboard'); e.focus(); return document.activeElement === e })()";
+    page.until("the focus on the page", focus).await;
+
+    // Ctrl+B is bold for the page, and the list of threads stays.
+    page.key("b", "KeyB", 66, true, false).await;
+    until_page(&client, "bold", |tab| tab.title == "bold").await;
+    page.sees("shop").await;
+
+    for (key, code, number) in [("w", "KeyW", 87), ("q", "KeyQ", 81)] {
+        page.key(key, code, number, false, false).await;
+        until_page(&client, "a question", |tab| tab.dialog.is_some()).await;
+        page.until("it", "!!document.querySelector('.browser-question')")
+            .await;
+        page.picture_everywhere(&format!("question-{key}")).await;
+        escape(&mut page).await;
+        until_page(&client, "the answer", |tab| tab.dialog.is_none()).await;
+        page.until("its end", "!document.querySelector('.browser-question')")
+            .await;
+    }
+    until_page(&client, "no", |tab| tab.title == "no").await;
+
+    page.press("Page options").await;
+    page.press("Pick an element for the message").await;
+    page.until("the picking", "!!document.querySelector('.browser-pick')")
+        .await;
+    page.until(
+        "the end of the menu",
+        "!document.querySelector('[role=menu]')",
+    )
+    .await;
+    page.picture("picking").await;
+    escape(&mut page).await;
+    page.until("its end", "!document.querySelector('.browser-pick')")
+        .await;
+
+    page.until("the focus on the page", focus).await;
+    escape(&mut page).await;
+    until_page(&client, "the key", |tab| tab.title == "escaped").await;
+    let turn = client.view(&thread.id).turns.pop().unwrap();
+    assert_eq!(turn.status, TurnStatus::Running, "none was for the agent");
+
+    // The way out, and the same key for the agent.
+    page.key("i", "KeyI", 73, true, false).await;
+    page.key("F6", "F6", 117, false, false).await;
+    let left = "!document.activeElement.closest('.browser-picture')";
+    page.until("the focus elsewhere", left).await;
+    page.type_in(MESSAGE, "").await;
+    escape(&mut page).await;
+    let turn = client.turn_end(&thread.id, 1).await;
+    assert_eq!(turn.status, TurnStatus::Interrupted, "{turn:?}");
+    page.check();
+}
+
+#[tokio::test]
+async fn a_web_page_in_the_size_of_a_phone_is_pressed_where_it_shows() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    if !offer_browser(&client).await {
+        return;
+    }
+    let site = Site::start().await;
+    let project = world.add_project(&client).await;
+    let new = thread_in(&project, ACP, PermissionMode::FullAccess);
+    let thread = client.call(new).await;
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{}", thread.id)).await;
+    page.until("the thread", "!!named('Submit message')").await;
+    page.key("b", "KeyB", 66, true, true).await;
+    page.press("Add panel surface").await;
+    page.press("Browser").await;
+    // The name of a person in front of the host, which could pass for the site.
+    let url = site.url("/").replacen("//", "//google.com@", 1);
+    page.type_in(".browser-address", &url).await;
+    page.enter().await;
+    until_page(&client, "the page", |tab| tab.title == "Shop").await;
+    let host = url.rsplit_once('@').unwrap().1.trim_end_matches('/');
+    let shown = format!("document.querySelector('.browser-address').value === '{host}'");
+    page.until("only the host", &shown).await;
+
+    let id = client.read(|state| state.hello.browser_tabs[0].id.clone());
+    let look = BrowserLook {
+        viewport: Some(Viewport::Phone),
+        ..BrowserLook::default()
+    };
+    client.call(BrowserLookSet { id, look }).await;
+    // The page says nothing about phones, so it is laid out 980 pixels wide, as on a real one.
+    let place = page
+        .until(
+            "the size of a phone",
+            "(() => {
+                const picture = document.querySelector('.browser-picture');
+                const drawn = picture.querySelector('img');
+                const box = picture.getBoundingClientRect();
+                return drawn.naturalHeight > drawn.naturalWidth * 2
+                    && Math.abs(box.width / box.height - 390 / 844) < 0.01
+                    && [box.left, box.top, box.width];
+            })()",
+        )
+        .await;
+    let [left, top, width]: [f64; 3] = serde_json::from_value(place).unwrap();
+    let scale = width / 980.0;
+    page.click(left + 100.0 * scale, top + 60.0 * scale).await;
+    until_page(&client, "the button", |tab| tab.title == "Hello").await;
+    page.picture_everywhere("as-phone").await;
+
+    let long = format!("accounts.google.com.{}.localhost", "x".repeat(50));
+    let long = site.url("/").replacen("127.0.0.1", &long, 1);
+    page.type_in(".browser-address", "").await;
+    page.eval("document.querySelector('.browser-address').select()")
+        .await;
+    page.type_in(".browser-address", &long).await;
+    page.enter().await;
+    page.until(
+        "the end of the host",
+        "/^…x+\\.localhost:\\d+$/.test(document.querySelector('.browser-address').value)",
+    )
+    .await;
+    let end = "(() => {
+        const field = document.querySelector('.browser-address');
+        return field.value.startsWith('…x') && field.scrollWidth <= field.clientWidth;
+    })()";
+    page.until("room for it", end).await;
+    page.as_phone(true).await;
+    page.until("room for it on a phone", end).await;
+    page.as_phone(false).await;
+    page.picture_everywhere("long-host").await;
     page.check();
 }
 

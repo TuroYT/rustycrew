@@ -56,14 +56,14 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 |---|---|
 | `app.rs` | `App`, everything a component can reach, and the root component |
 | `net/` | Calls and reconnection, over a `Link` (`link.rs`); `direct.rs` is the machine that serves the page |
-| `state/` | What the server said: `shell` (projects, threads, agents, settings), `thread` and `open` (conversations), `terminals`, `git`, `sidebar`, `review` |
+| `state/` | What the server said: `shell` (projects, threads, agents, settings), `thread` and `open` (conversations), `terminals`, `pages` (pictures of the browser), `git`, `sidebar`, `review` |
 | `prefs/` | Preferences of this device. `look.rs` puts them on the page |
 | `router.rs` | Addresses, history, links |
 | `commands/`, `keys.rs` | The rules in force, and reading a chord such as `mod+shift+k`. The catalog with the default shortcuts and conditions is in `crates/proto/src/shortcuts`, which the server shares |
 | `layout/` | The frame: sidebar, header, right panel, drawer, F6 areas |
 | `ui/` | Buttons, fields, menus, dialogs, toasts, icons |
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
-| `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/` |
+| `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/`, `browser/` (`screen` the picture, `input` mouse and keys, `ask` what pages ask, `pick` elements for the message) |
 | `sidebar/`, `palette/`, `fuzzy.rs` | The list of threads, the command palette, ranking |
 | `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows`. `offer` is the line of the sidebar about the past sessions of projects nobody was asked about yet: the answer is `Prefs::sessions_offered` |
 | `t3_import/` | The import of the setup of T3 Code: `pick` (what is compared, proposed and ticked), `rows` (the preview), `row` (Settings > General), `offer` (the welcome and the empty sidebar, once) |
@@ -88,6 +88,7 @@ Each area is reached through a few functions, so that none has to know the insid
 | `new_thread::project_of(app, asked)` | The project a new thread is for |
 | `settings::open(app, Section::…)` | Opens a page of the settings |
 | `app.open_terminal(&project, command)` | Starts a terminal and shows it |
+| `panel::browser::open_link(app, url)` | Opens a link where the person wants it: an address of the machine in the panel, any other in the browser around the page. Links with an `href` need nothing: `follow_links` takes them |
 | `app.git.of(&target)` | The push, pull, clone or pull request that runs for a thread, if any |
 | `app.ui.show(Overlay::…)` | Opens the palette, a search in files or a git dialog |
 
@@ -199,6 +200,17 @@ on_cleanup(move || app.terminals.detach(key));
 
 `attach` replays the recent output first, then follows.
 
+### Pages of the browser
+
+```rust
+let key = app.pages.watch(&id, room, move |sight| { /* Sight: it begins, a picture, a failure */ });
+on_cleanup(move || app.pages.unwatch(&key));
+```
+
+`app.pages.seen(&id, number)` once a picture is on the screen brings the next one. The tabs are
+`app.shell.browser_tabs`; `panel::browser::follow` keeps the tabs of the panel in step with them.
+Places are sent in pixels of the page, whatever the size of the picture (`panel/browser/place.rs`).
+
 ## Dialogs, menus, messages
 
 A dialog is open while it is mounted. It keeps the focus inside, gives it back on closing, and closes on
@@ -297,7 +309,9 @@ It then shows in the palette and in the keyboard settings. The effect lasts as l
 several, the latest one runs. With none, the key goes to the next rule, then to the browser. The last
 rule that applies wins, and those of the user come after ours.
 
-Text zones say what they are, since shortcuts depend on it: `data-keys="composer"`, `"terminal"` or `"find"`.
+Text zones say what they are, since shortcuts depend on it: `data-keys="composer"`, `"terminal"`,
+`"browser"` or `"find"`. An area in which Escape goes back carries `data-takes-escape`, or the key stops
+the agent. With the value `everywhere` that holds wherever the focus is.
 A floating layer that handles its own keys carries `data-layer`, which turns shortcuts off.
 
 ## CSS

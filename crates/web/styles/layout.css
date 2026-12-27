@@ -249,6 +249,15 @@
   }
 }
 
+/* A phone on its side with its keyboard open: what is left is for the field. */
+@media (max-height: 12rem) {
+  .topbar,
+  .titlebar-start,
+  .titlebar-end {
+    display: none;
+  }
+}
+
 /* What scrolls under a bar fades out instead of meeting a line. */
 .topbar-fade {
   mask-image: linear-gradient(

@@ -7,6 +7,7 @@
 //! dies. Rows of background tasks may still change between turns.
 
 mod branches;
+mod extras;
 pub(crate) mod history;
 mod machine;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use crate::{
     process::{Output, Process},
     *,
 };
+use extras::Browser;
 use machine::{Config, Machine};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -59,6 +61,10 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
     let mut machine = Machine::new(&spec.cwd, config, spec.resume.is_some());
     if has_settings(&spec.launch.args) {
         machine.ask_settings_at_start();
+    }
+    machine.expect_browser(Browser::expected(spec.extras, &spec.launch.args).await);
+    for obstacle in extras::obstacles(spec.extras, &spec.launch.args) {
+        machine.warn(obstacle);
     }
     let (commands, inbox) = mpsc::channel(256);
     let (outlet, events) = mpsc::channel(1024);
@@ -204,7 +210,8 @@ fn launch(
     #[cfg(windows)]
     name_git_bash(&mut launch);
     let mut args = arguments(config, resume, fork, spec.mcp.as_ref(), root);
-    let settings = config.settings();
+    let mut settings = config.settings();
+    extras::apply(spec.extras, &mut launch, &mut args, &mut settings);
     if !settings.is_empty() && !has_settings(&spec.launch.args) {
         args.extend(["--settings".to_owned(), Value::Object(settings).to_string()]);
     }

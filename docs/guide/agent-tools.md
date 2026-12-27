@@ -26,6 +26,9 @@ stop them like any other.
 To take the tools away from all agents, turn off **Give agents the RustyCrew tools** in
 **Settings > General**. An agent that is already running keeps them until it is started again.
 
+The tools whose name begins with `preview_` use the [built-in browser](browser.md). They have a setting of
+their own, **Agents may use the browser**.
+
 ## The tools
 
 Values in bold are required. This list is made from the program.

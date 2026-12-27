@@ -41,6 +41,7 @@ cargo clippy --workspace --exclude rustycrew-desktop --all-targets -- -D warning
 cargo clippy -p rustycrew-web --target wasm32-unknown-unknown --all-targets -- -D warnings
 cargo test --workspace --exclude rustycrew-desktop
 sh scripts/test-install.sh
+sh scripts/test-release.sh
 shellcheck -s sh scripts/*.sh
 ```
 
@@ -78,7 +79,9 @@ The web client is in `crates/web`.
   `fix(web):`. Use `feat!:` for a breaking change. Branches look like `fix/short-name`.
 - Leave the version alone. The maintainer makes a release: a new `version` in the `Cargo.toml` at the
   top, a section in `CHANGELOG.md`, then a tag such as `v0.2.0`, which must be that version
-  (`scripts/check-tag.sh`). The tag builds the archives and opens a draft release.
+  (`scripts/check-tag.sh`). The tag builds everything, then publishes the release
+  with that section as its notes and updates the packages of the AUR (`packaging/aur`). A tag such as
+  `v0.3.0-rc.1` makes a pre-release, which takes its notes from "Unreleased" and stays out of the AUR.
 - If people who use RustyCrew will notice your change, add a line under "Unreleased" in `CHANGELOG.md`.
 - English everywhere: code, comments, messages and docs. Comments say why, not what.
 - Pure logic goes in plain functions with tests, including the edges: empty input, one

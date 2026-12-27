@@ -59,7 +59,7 @@ jobs:
       - run: sh scripts/third-party-licenses.sh "$RUNNER_TEMP/THIRD_PARTY_LICENSES.txt"
 
   scripts:
-    name: Install script
+    name: Install and release scripts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -68,6 +68,9 @@ jobs:
           persist-credentials: false
       - run: shellcheck -s sh scripts/*.sh
       - run: sh scripts/test-install.sh
+      # makepkg checks the packages of the AUR.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends makepkg pacman-package-manager
+      - run: sh scripts/test-release.sh
 
   desktop:
     name: Desktop app on ${{ matrix.os }}

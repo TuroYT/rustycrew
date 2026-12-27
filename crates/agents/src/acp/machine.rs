@@ -20,10 +20,11 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
-    pin::Pin,
+    pin::{Pin, pin},
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
+use tokio::task::unconstrained;
 use turn::{Ask, Turn};
 use updates::{Retry, ToolRow};
 
@@ -619,11 +620,10 @@ impl Machine {
     }
 }
 
+/// Nobody is woken later, so an answer that is there has to be seen now: also when Tokio wants
+/// the task to give way, which its channels otherwise tell with "not yet".
 fn poll_now<T>(answer: &mut Pin<Box<dyn Future<Output = T> + Send>>) -> Option<T> {
-    match answer
-        .as_mut()
-        .poll(&mut Context::from_waker(Waker::noop()))
-    {
+    match pin!(unconstrained(answer)).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => Some(value),
         Poll::Pending => None,
     }

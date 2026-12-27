@@ -1,0 +1,33 @@
+# Maintainer: TuroYT <https://github.com/TuroYT>
+# Written by the release workflow of https://github.com/TuroYT/rustycrew, from packaging/aur.
+# Please propose changes there: the next release replaces this file.
+
+pkgname=rustycrew-desktop-bin
+pkgver=@PKGVER@
+pkgrel=@PKGREL@
+pkgdesc='Run Claude Code, Codex and other coding agents in a desktop window'
+arch=('x86_64' 'aarch64')
+url='https://github.com/TuroYT/rustycrew'
+license=('MIT')
+# The window has the server in it, and does not need rustycrew-bin.
+depends=('cairo' 'dbus' 'gdk-pixbuf2' 'git' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme' 'libgcc'
+         'libsoup3' 'webkit2gtk-4.1')
+optdepends=('github-cli: pull requests')
+provides=("rustycrew-desktop=$pkgver")
+conflicts=('rustycrew-desktop')
+options=('!strip' '!debug')
+source=('io.github.turoyt.RustyCrew.desktop' 'io.github.turoyt.RustyCrew.svg')
+source_x86_64=("$url/releases/download/v$pkgver/rustycrew-desktop-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/rustycrew-desktop-v$pkgver-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums=('@SUM_ENTRY@'
+            '@SUM_ICON@')
+sha256sums_x86_64=('@SUM_X86_64@')
+sha256sums_aarch64=('@SUM_AARCH64@')
+
+package() {
+  install -Dm644 io.github.turoyt.RustyCrew.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 io.github.turoyt.RustyCrew.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  cd "rustycrew-desktop-v$pkgver-$CARCH-unknown-linux-gnu"
+  install -Dm755 rustycrew-desktop -t "$pkgdir/usr/bin"
+  install -Dm644 LICENSE NOTICE THIRD_PARTY_LICENSES.txt -t "$pkgdir/usr/share/licenses/$pkgname"
+}

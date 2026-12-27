@@ -1,0 +1,49 @@
+name: Connect image
+
+# Builds the image of RustyCrew Connect for a release tag, so that a server does not have to
+# compile it. See docs/CONNECT.md.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, for example v0.2.0
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: connect-image-${{ inputs.tag || github.ref_name }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      IMAGE: ghcr.io/turoyt/rustycrew-connect
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Build
+        run: |
+          docker build -f crates/connect/Dockerfile \
+            --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.version="${TAG#v}" \
+            -t "$IMAGE:${TAG#v}" .
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:${TAG#v}"
+          # latest follows the newest release only, not a rebuild of an older tag.
+          newest=$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | head -n 1)
+          if [ "${newest##*/}" = "$TAG" ]; then
+            docker tag "$IMAGE:${TAG#v}" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi

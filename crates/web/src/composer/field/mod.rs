@@ -16,7 +16,7 @@ use leptos::html;
 use leptos::prelude::*;
 use std::collections::HashSet;
 use std::ops::Range;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{Element, HtmlElement, InputEvent, KeyboardEvent};
 
 #[derive(Default)]
@@ -211,6 +211,18 @@ impl Field {
         self.selection.set(selection);
         if self.text.with_untracked(|now| *now != reading.text) {
             self.text.set(reading.text);
+        }
+    }
+
+    /// Takes over a text that came without an input event, as from the voice control of a phone.
+    fn notice(&self) {
+        let Some(element) = self.element().filter(|_| !self.is_composing()) else {
+            return;
+        };
+        let text = dom::read(&element).text;
+        if self.inner.with_value(|inner| inner.shown != text) {
+            self.adopt();
+            self.follow_typing();
         }
     }
 
@@ -559,6 +571,34 @@ impl Field {
     }
 }
 
+/// Calls `f` after each change in what the node holds.
+fn on_mutation(node: NodeRef<html::Div>, f: impl Fn() + 'static) {
+    let changed = Closure::<dyn Fn()>::new(f);
+    let observer = web_sys::MutationObserver::new(changed.as_ref().unchecked_ref()).ok();
+    let options = web_sys::MutationObserverInit::new();
+    options.set_child_list(true);
+    options.set_character_data(true);
+    options.set_subtree(true);
+    // Both live as long as the observation.
+    let kept = StoredValue::new_local((observer, changed));
+    Effect::new(move || {
+        if let Some(node) = node.get() {
+            kept.with_value(|(observer, _)| {
+                if let Some(observer) = observer {
+                    let _ = observer.observe_with_options(&node, &options);
+                }
+            });
+        }
+    });
+    on_cleanup(move || {
+        kept.try_with_value(|(observer, _)| {
+            if let Some(observer) = observer {
+                observer.disconnect();
+            }
+        });
+    });
+}
+
 /// The list that completes the word being typed, for screen readers: its id and the id of
 /// the line the keys are on.
 pub type Completion = Option<(String, String)>;
@@ -601,6 +641,7 @@ pub fn FieldView(
             field.follow_selection();
         }
     });
+    on_mutation(field.node, move || field.notice());
     let on_copy = move |event: &web_sys::ClipboardEvent| {
         let (Some(text), Some(data)) = (field.selected(), event.clipboard_data()) else {
             return false;

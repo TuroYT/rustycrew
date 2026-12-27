@@ -109,6 +109,7 @@ fn open_app(data: PathBuf, timing: Timing) -> Shared {
         catalog: Catalog::new(),
         engine: Engine::with_timing(timing),
         terminals: Terminals::new(),
+        browser: crate::browser::Browser::default(),
         auth: Auth::new(),
         connect: crate::connect::Connect::default(),
         machine: rustycrew_peer::MachineSecret::generate().unwrap(),
@@ -353,6 +354,7 @@ fn project(id: &str, folder: &Path) -> Project {
         default_workspace: None,
         actions: Vec::new(),
         scratch: false,
+        agent_browser: None,
     }
 }
 

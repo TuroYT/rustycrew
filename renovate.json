@@ -1,6 +1,74 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "timezone": "Europe/Paris",
+  "schedule": ["* * * * 1"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 0,
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Trunk downloads this wasm-bindgen: it must be the one of the crate",
+      "managerFilePatterns": ["/(^|/)Trunk\\.toml$/"],
+      "matchStrings": ["\\nwasm_bindgen = \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "wasm-bindgen",
+      "datasourceTemplate": "crate",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Maven Central refuses Renovate's hosted app (429): ask Google's copy of it",
+      "matchDatasources": ["maven"],
+      "registryUrls": [
+        "https://dl.google.com/android/maven2/",
+        "https://maven-central.storage-download.googleapis.com/maven2/",
+        "https://plugins.gradle.org/m2/"
+      ]
+    },
+    {
+      "matchPackageNames": ["windows", "windows-{/,}**", "webview2-com"],
+      "groupName": "windows crates"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub actions"
+    },
+    {
+      "matchManagers": ["gradle", "gradle-wrapper"],
+      "groupName": "Android and Gradle"
+    },
+    {
+      "description": "Merged without a person once every check of the pull request passes",
+      "matchUpdateTypes": ["patch", "pin", "pinDigest"],
+      "automerge": true,
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "A minor version before 1.0 may break anything",
+      "matchUpdateTypes": ["minor"],
+      "matchCurrentVersion": "!/^[=^~v ]*0\\./",
+      "automerge": true,
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "One pull request for the crates and Trunk.toml, merged by hand",
+      "matchPackageNames": [
+        "wasm-bindgen",
+        "wasm-bindgen-{/,}**",
+        "js-sys",
+        "web-sys"
+      ],
+      "groupName": "wasm-bindgen",
+      "automerge": false
+    },
+    {
+      "description": "Some workflows hold write tokens and signing secrets: a person reads every new action",
+      "matchManagers": ["github-actions"],
+      "automerge": false
+    }
   ]
 }

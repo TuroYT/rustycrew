@@ -58,8 +58,21 @@ Other programs do use the network:
   from a branch of the remote, to have its newest commits.
 - **`gh`** talks to GitHub about pull requests. While pages are open, their state is read again
   from time to time.
+- **The built-in browser** loads the pages that you and the agents open in it, and nothing before that.
 - **Links and images** in a conversation: a link opens when you click it. Images from other
   sites are not loaded.
+
+## Pages of the built-in browser
+
+The [built-in browser](browser.md) shows sites as any browser does, on the computer of the server.
+
+- It has a profile of its own and no session of RustyCrew. Its pages cannot reach the port of the server.
+- It opens no port for other programs.
+- An agent that reads a page can be misled by what is written there, as with any file or issue. With
+  **Full access** nobody is asked before it acts on that.
+
+[Claude in Chrome](agents.md#claude-in-chrome) is different. It is your own browser with your own accounts,
+so a misled agent could act in your name there. It is off until you turn it on.
 
 ## If you link it to a Connect server
 

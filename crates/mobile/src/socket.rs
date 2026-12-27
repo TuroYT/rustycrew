@@ -20,6 +20,7 @@ use tokio_tungstenite::{
     tungstenite::{
         self,
         client::IntoClientRequest,
+        error::ProtocolError,
         handshake::client::Request,
         http::{HeaderValue, header},
         protocol::WebSocketConfig,
@@ -173,6 +174,16 @@ fn tls_failed(address: &Address, error: &io::Error) -> CoreError {
     }
 }
 
+const HUNG_UP: &str = "the connection was closed without an answer";
+
+/// A proxy or a tunnel takes the connection, and nothing runs behind it.
+fn hung_up(error: &tungstenite::Error) -> bool {
+    matches!(
+        error,
+        tungstenite::Error::Protocol(ProtocolError::HandshakeIncomplete)
+    )
+}
+
 fn refused(address: &Address, error: tungstenite::Error) -> CoreError {
     let place = address.to_string();
     match error {
@@ -184,6 +195,10 @@ fn refused(address: &Address, error: tungstenite::Error) -> CoreError {
             reason: format!("HTTP {}", answer.status()),
         },
         tungstenite::Error::Io(error) => unreachable(address, &error),
+        error if hung_up(&error) => CoreError::Unreachable {
+            address: place,
+            reason: HUNG_UP.to_owned(),
+        },
         other => CoreError::NotAMachine {
             address: place,
             reason: other.to_string(),
@@ -202,6 +217,10 @@ fn refused_by_connect(origin: &str, error: tungstenite::Error) -> CoreError {
         tungstenite::Error::Io(error) => CoreError::ConnectUnreachable {
             address,
             reason: plain(&error.to_string()),
+        },
+        error if hung_up(&error) => CoreError::ConnectUnreachable {
+            address,
+            reason: HUNG_UP.to_owned(),
         },
         other => CoreError::NotConnect {
             address,

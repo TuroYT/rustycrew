@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod auth;
+pub mod browser;
 pub mod connect;
 pub mod crew;
 pub mod files;
@@ -33,6 +34,7 @@ pub mod wire;
 
 pub use agent::*;
 pub use auth::*;
+pub use browser::*;
 pub use connect::*;
 pub use crew::{
     CREW_ACTIONS, CREW_LINE_CHARS, CREW_PREVIEW_CHARS, Crew, CrewAction, CrewId, CrewMember,

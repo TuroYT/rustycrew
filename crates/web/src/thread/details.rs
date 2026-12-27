@@ -134,6 +134,7 @@ pub fn ThreadDetails(
                         </MenuButton>
                     </div>
                 </Show>
+                <p class="details-none">"Nothing to show for this thread yet."</p>
             </ScrollFade>
         </section>
     }

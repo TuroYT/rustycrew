@@ -33,6 +33,7 @@ ids! {
     RequestId,
     QueuedId,
     TerminalId,
+    BrowserTabId,
     AttachmentId,
     ScheduleId,
     DeviceId,

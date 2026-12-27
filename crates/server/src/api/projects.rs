@@ -209,6 +209,7 @@ fn new_project(name: String, path: String, position: i64) -> Project {
         default_workspace: None,
         actions: Vec::new(),
         scratch: false,
+        agent_browser: Some(AgentBrowser::General),
     }
 }
 
@@ -235,6 +236,10 @@ pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
     };
     project.name = clean_name(&sent.name)?;
     project.pinned = sent.pinned;
+    match sent.agent_browser {
+        None | Some(AgentBrowser::Unknown) => {}
+        known => project.agent_browser = known,
+    }
     project.actions = clean_actions(sent.actions)?;
     if let Some(config) = &sent.default_config
         && !agent_exists(app, &config.agent).await?

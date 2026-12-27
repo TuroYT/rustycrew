@@ -22,9 +22,12 @@ pub fn fake_agent() -> &'static Path {
             std::env::consts::EXE_SUFFIX
         ));
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-agent/src");
+        // It tells the version of the workspace, which is in the manifest there.
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
         let newest = std::fs::read_dir(&sources)
             .unwrap()
             .filter_map(|entry| modified(&entry.unwrap().path()))
+            .chain(modified(&manifest))
             .max();
         if modified(&binary) <= newest {
             let mut build = Command::new(env!("CARGO"));
@@ -132,6 +135,7 @@ impl World {
             resume: None,
             fork: false,
             mcp: None,
+            extras: ClaudeExtras::default(),
         }
     }
 }

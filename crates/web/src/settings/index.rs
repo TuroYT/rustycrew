@@ -50,6 +50,14 @@ entries! {
         "System default follows your browser or OS clock preference.";
     AGENT_TOOLS = General, "agent-tools", "Give agents the RustyCrew tools",
         "Lets an agent list threads, hand work to another thread and schedule prompts.";
+    BROWSER_AGENTS = General, "browser-agents", "Agents may use the browser",
+        "An agent can open pages in the panel of its thread, look at them and act on them. It asks first as its permission mode says, and only looks in plan mode. A project can say otherwise.";
+    BROWSER_LINKS = General, "browser-links", "Links to localhost open in",
+        "Links in messages and terminals to servers of the machine. Hold Ctrl or Cmd on a link in a message to use your own browser for once. Applies to this device.";
+    BROWSER_SEARCH = General, "browser-search", "Search engine",
+        "For words typed in the address field of a page.";
+    BROWSER_PATH = General, "browser-path", "Browser program",
+        "The path of a Chrome, Chromium, Edge or Brave on the machine, which gets a profile of its own. Empty takes the first one found.";
     SHELL = General, "shell", "Shell for terminals",
         "A path or a command name. Empty uses your login shell, or PowerShell on Windows.";
     IMPORT_T3 = General, "import-t3", "Import from T3 Code",

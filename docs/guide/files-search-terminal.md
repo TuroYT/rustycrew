@@ -9,8 +9,8 @@ order: 13
 
 These work in the folder of the open thread: its worktree if it has one, else the project folder.
 
-The right panel holds files, diffs, terminals and the pull request as tabs. Its **+** button
-adds one. In an empty panel, the letters `T`, `F`, `D` and `P` open them.
+The right panel holds files, diffs, terminals, [web pages](browser.md) and the pull request as tabs. Its **+** button
+adds one. In an empty panel, the letters `T`, `B`, `F`, `D`, `C` and `P` open them.
 
 ## Files
 

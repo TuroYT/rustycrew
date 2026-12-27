@@ -269,6 +269,22 @@ impl Page {
         self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
     }
 
+    /// Presses a place of the window with the mouse.
+    pub async fn click(&mut self, x: f64, y: f64) {
+        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+            let mouse = json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1});
+            self.ask("Input.dispatchMouseEvent", mouse).await;
+        }
+    }
+
+    /// Presses a key that types nothing, with Ctrl and Alt or without.
+    pub async fn key(&mut self, name: &str, code: &str, number: u32, ctrl: bool, alt: bool) {
+        let held = u8::from(alt) + 2 * u8::from(ctrl);
+        let key = |kind: &str| json!({"type": kind, "key": name, "code": code, "windowsVirtualKeyCode": number, "modifiers": held});
+        self.ask("Input.dispatchKeyEvent", key("rawKeyDown")).await;
+        self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
+    }
+
     /// Chooses a file in the field that a selector finds.
     pub async fn choose(&mut self, selector: &str, file: &Path) {
         let script = format!("!!document.querySelector({})", json!(selector));
@@ -315,12 +331,20 @@ impl Page {
             return;
         };
         let folder = Path::new(&folder);
-        let phone = json!({"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true});
-        self.ask("Emulation.setDeviceMetricsOverride", phone).await;
+        self.as_phone(true).await;
         self.capture(&folder.join(format!("{name}-phone.png")))
             .await;
-        self.ask("Emulation.clearDeviceMetricsOverride", json!({}))
-            .await;
+        self.as_phone(false).await;
+    }
+
+    /// Gives the window the size of a phone, or its own again.
+    pub async fn as_phone(&mut self, is_phone: bool) {
+        let phone = json!({"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true});
+        let (method, size) = match is_phone {
+            true => ("Emulation.setDeviceMetricsOverride", phone),
+            false => ("Emulation.clearDeviceMetricsOverride", json!({})),
+        };
+        self.ask(method, size).await;
     }
 
     async fn capture(&mut self, file: &Path) {

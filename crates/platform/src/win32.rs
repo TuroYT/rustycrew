@@ -17,7 +17,10 @@ use std::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::{FILETIME, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0},
+        Foundation::{
+            FILETIME, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+            SetHandleInformation, WAIT_OBJECT_0,
+        },
         Security::{
             ACL,
             Authorization::{
@@ -205,6 +208,13 @@ pub fn open_process(pid: u32) -> io::Result<OwnedHandle> {
         | PROCESS_QUERY_LIMITED_INFORMATION;
     // SAFETY: any number is accepted; the new handle has no other owner.
     unsafe { own(OpenProcess(access, 0, pid)) }
+}
+
+/// Whether programs started from now on get this handle too.
+pub fn set_inherited(handle: BorrowedHandle<'_>, inherited: bool) -> io::Result<()> {
+    let flag = if inherited { HANDLE_FLAG_INHERIT } else { 0 };
+    // SAFETY: the handle is open; the rest are numbers.
+    check(unsafe { SetHandleInformation(handle.as_raw_handle(), HANDLE_FLAG_INHERIT, flag) })
 }
 
 /// When a process began.

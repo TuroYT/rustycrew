@@ -1,0 +1,15 @@
+{"method":"Page.frameStartedNavigating","params":{"frameId":"2A89AE55888FF566AA1A49A9BF09E275","url":"http://127.0.0.1:36515/","loaderId":"2FA8ABF43C2C8E492761EAE34BE61F6D","navigationType":"differentDocument"},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Page.frameStartedLoading","params":{"frameId":"2A89AE55888FF566AA1A49A9BF09E275"},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"id":16,"result":{"frameId":"2A89AE55888FF566AA1A49A9BF09E275","loaderId":"2FA8ABF43C2C8E492761EAE34BE61F6D","isDownload":false},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Page.frameNavigated","params":{"frame":{"id":"2A89AE55888FF566AA1A49A9BF09E275","loaderId":"2FA8ABF43C2C8E492761EAE34BE61F6D","url":"http://127.0.0.1:36515/","domainAndRegistry":"","securityOrigin":"http://127.0.0.1:36515","securityOriginDetails":{"isLocalhost":true},"mimeType":"text/html","adFrameStatus":{"adFrameType":"none"},"secureContextType":"SecureLocalhost","crossOriginIsolatedContextType":"NotIsolated","gatedAPIFeatures":[]},"type":"Navigation"},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Page.domContentEventFired","params":{"timestamp":1938347.709787},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Page.frameStoppedLoading","params":{"frameId":"1E68BC4975DA42A0CA05BA370AE17000"},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Page.loadEventFired","params":{"timestamp":1938347.797599},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Page.javascriptDialogOpening","params":{"url":"http://127.0.0.1:36515/","frameId":"2A89AE55888FF566AA1A49A9BF09E275","message":"Hello","type":"alert","hasBrowserHandler":true,"defaultPrompt":""},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Page.javascriptDialogClosed","params":{"frameId":"2A89AE55888FF566AA1A49A9BF09E275","result":true,"userInput":""},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Browser.downloadWillBegin","params":{"frameId":"2A89AE55888FF566AA1A49A9BF09E275","guid":"6235b12f-75f5-4ff7-9bc9-82455d8258cf","url":"http://127.0.0.1:36515/dl","suggestedFilename":"x.zip"}}
+{"method":"Browser.downloadProgress","params":{"guid":"6235b12f-75f5-4ff7-9bc9-82455d8258cf","totalBytes":0,"receivedBytes":0,"state":"inProgress"}}
+{"method":"Browser.downloadProgress","params":{"guid":"6235b12f-75f5-4ff7-9bc9-82455d8258cf","totalBytes":0,"receivedBytes":0,"state":"canceled"}}
+{"method":"Page.fileChooserOpened","params":{"frameId":"2A89AE55888FF566AA1A49A9BF09E275","mode":"selectSingle","backendNodeId":34},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Inspector.targetCrashed","params":{},"sessionId":"E1662873373C759B6BDBAC605EEE4CF5"}
+{"method":"Target.targetCrashed","params":{"targetId":"2A89AE55888FF566AA1A49A9BF09E275","status":"crashed","errorCode":4}}

@@ -78,7 +78,7 @@ android {
 
 dependencies {
     // Named by the generated Kotlin.
-    compileOnly("androidx.annotation:annotation:1.10.0")
+    compileOnly("androidx.annotation:annotation:1.11.0")
     // CameraX and ZXing read pairing codes without Google's services.
     implementation("androidx.activity:activity-ktx:1.13.1")
     implementation("androidx.camera:camera-camera2:1.7.0")
@@ -166,6 +166,28 @@ abstract class BuildPage @Inject constructor(private val exec: ExecOperations) :
     }
 }
 
+/** Puts the licences into the app: ours, and with `-Plicenses=FILE` those of its Rust crates. */
+@CacheableTask
+abstract class CopyLicenses @Inject constructor(private val files: FileSystemOperations) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val texts: ConfigurableFileCollection
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        files.sync {
+            from(texts)
+            into(assets.dir("licenses"))
+        }
+    }
+}
+
+val copyLicenses = tasks.register<CopyLicenses>("copyLicenses") {
+    texts.from(workspace.file("LICENSE"), workspace.file("NOTICE"))
+    texts.from(providers.gradleProperty("licenses").map { listOf(workspace.file(it)) }.orElse(emptyList()))
+}
+
 val buildPage = tasks.register<BuildPage>("buildPage") {
     client = workspace.dir("crates/web")
 }
@@ -186,6 +208,7 @@ androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildCore, BuildCore::libraries)
         variant.sources.assets?.addGeneratedSourceDirectory(buildPage, BuildPage::assets)
+        variant.sources.assets?.addGeneratedSourceDirectory(copyLicenses, CopyLicenses::assets)
         variant.sources.kotlin?.addGeneratedSourceDirectory(writeBindings, WriteBindings::sources)
     }
 }

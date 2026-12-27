@@ -5,14 +5,14 @@ use super::{
     actor::{Actor, Done, JobKind},
     transcript,
 };
-use crate::util::internal;
+use crate::{mcp::Offer, util::internal};
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
 };
 use rustycrew_agents::{
-    AgentCommand, AgentError, Launch, McpEndpoint, Session, SessionSpec, capabilities,
-    history::Source, models::Native,
+    AgentCommand, AgentError, ClaudeExtras, Launch, McpEndpoint, Session, SessionSpec,
+    capabilities, history::Source, models::Native,
 };
 use rustycrew_proto::*;
 use rustycrew_store::NativeSession;
@@ -30,8 +30,10 @@ pub(super) type Closing = Shared<BoxFuture<'static, ()>>;
 pub(super) struct Live {
     pub session: Session,
     launch: Launch,
+    extras: ClaudeExtras,
     cwd: PathBuf,
-    has_tools: bool,
+    /// The tools of this server that it knows.
+    offer: Offer,
     /// What the agent works with now.
     pub config: RunConfig,
     /// It continues an earlier native conversation.
@@ -55,8 +57,10 @@ pub(super) struct ForkPoint {
 /// How a session starts.
 struct Start {
     launch: Launch,
+    extras: ClaudeExtras,
     cwd: PathBuf,
     mcp: Option<McpEndpoint>,
+    offer: Offer,
 }
 
 /// Ends the process politely, then by force. Its last events are of no use to anyone.
@@ -69,13 +73,15 @@ pub(super) async fn close(mut session: Session) {
 impl Live {
     async fn start(
         spec: SessionSpec,
+        offer: Offer,
         config: RunConfig,
         earlier: Option<String>,
     ) -> Result<Self, AgentError> {
         Ok(Self {
             launch: spec.launch.clone(),
+            extras: spec.extras,
             cwd: spec.cwd.clone(),
-            has_tools: spec.mcp.is_some(),
+            offer,
             resumed: spec.resume.is_some(),
             ready: false,
             session: rustycrew_agents::start(spec).await?,
@@ -93,7 +99,8 @@ impl Live {
         let (a, b) = (&self.launch, &start.launch);
         (a.driver, &a.command, &a.args, &a.env) == (b.driver, &b.command, &b.args, &b.env)
             && self.cwd == start.cwd
-            && self.has_tools == start.mcp.is_some()
+            && self.offer == start.offer
+            && self.extras == start.extras
     }
 
     /// Applies settings that differ from the current ones. False when the agent is gone.
@@ -165,6 +172,7 @@ impl Actor {
             None if clears => None,
             None => transcript::before(&self.app, &self.id, &turn).await?,
         };
+        let offer = start.offer;
         let mut spec = SessionSpec {
             launch: start.launch,
             cwd: start.cwd,
@@ -176,12 +184,13 @@ impl Actor {
             resume,
             fork: fork.unwrap_or(false),
             mcp: start.mcp,
+            extras: start.extras,
         };
         let closing = self.closing.clone();
         self.run_job(JobKind::Launch, async move {
             wait(closing).await;
             let copied_from = find_conversation(&mut spec).await;
-            let live = Live::start(spec, config, earlier).await;
+            let live = Live::start(spec, offer, config, earlier).await;
             let live = live.map(|live| Live {
                 copied_from,
                 ..live
@@ -210,12 +219,17 @@ impl Actor {
         };
         self.app.config.mark(&mut launch);
         let url = &self.app.config.local_url;
-        let offers_tools =
-            settings.agent_tools && capabilities(launch.driver).mcp && !url.is_empty();
+        let mut offer = Offer::of(&self.app, &self.thread.project_id).await?;
+        if !capabilities(launch.driver).mcp || url.is_empty() {
+            offer = Offer::default();
+        }
+        let extras = extras(launch.driver, settings.agents.get(agent));
         Ok(Some(Start {
             launch,
+            extras,
             cwd: PathBuf::from(&self.thread.workspace.path),
-            mcp: offers_tools.then(|| McpEndpoint {
+            offer,
+            mcp: (offer != Offer::default()).then(|| McpEndpoint {
                 url: format!("{url}/mcp"),
                 bearer: self.app.auth.mcp_token(&self.id),
             }),
@@ -270,6 +284,15 @@ impl Actor {
     }
 }
 
+/// What the settings of an agent turn on. Other agents have no such thing, whatever was saved.
+fn extras(driver: Driver, agent: Option<&AgentSettings>) -> ClaudeExtras {
+    let agent = agent.filter(|_| driver == Driver::Claude);
+    agent.map_or_else(ClaudeExtras::default, |agent| ClaudeExtras {
+        chrome: agent.chrome,
+        code_mode: agent.code_mode,
+    })
+}
+
 /// Points the agent at the conversation it continues, which may have begun in another folder.
 /// One that is open elsewhere is copied: two agents writing to it would damage it.
 async fn find_conversation(spec: &mut SessionSpec) -> Option<SessionHolder> {
@@ -287,5 +310,33 @@ async fn find_conversation(spec: &mut SessionSpec) -> Option<SessionHolder> {
 pub(super) async fn wait(closing: Option<Closing>) {
     if let Some(closing) = closing {
         closing.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_claude_code_starts_with_what_its_settings_turn_on() {
+        let on = AgentSettings {
+            chrome: true,
+            code_mode: true,
+            ..AgentSettings::default()
+        };
+        let both = ClaudeExtras {
+            chrome: true,
+            code_mode: true,
+        };
+        assert_eq!(extras(Driver::Claude, Some(&on)), both);
+        for driver in [Driver::Codex, Driver::Acp] {
+            assert_eq!(extras(driver, Some(&on)), ClaudeExtras::default());
+        }
+        let untouched = AgentSettings::default();
+        assert_eq!(
+            extras(Driver::Claude, Some(&untouched)),
+            ClaudeExtras::default()
+        );
+        assert_eq!(extras(Driver::Claude, None), ClaudeExtras::default());
     }
 }

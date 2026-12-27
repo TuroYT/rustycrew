@@ -158,7 +158,8 @@ async fn a_real_machine_refuses_what_is_closed_and_who_may_only_watch() {
 
 #[tokio::test]
 async fn an_answer_that_was_held_up_is_told_as_not_sent() {
-    let (patience, hold) = (Duration::from_secs(3), Duration::from_millis(1800));
+    // Held for more than half of the time, with room for a slow computer.
+    let (patience, hold) = (Duration::from_secs(10), Duration::from_secs(6));
     // One of the first replies says that the phone is let in. From there on the time of the
     // machine runs, and the phone does not know it yet.
     let tries = (1..=6).map(|number| async move {

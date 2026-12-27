@@ -31,7 +31,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 vt100 = "0.18"
-wasm-bindgen = "=0.2.130"
+wasm-bindgen = "=0.2.131"
 wasm-bindgen-futures = "0.4"
 
 [dependencies.web-sys]
@@ -40,9 +40,9 @@ features = [
     "AbortController", "AbortSignal", "AddEventListenerOptions", "Blob", "BlobPropertyBag", "BroadcastChannel", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
     "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect",
     "DomStringMap", "DomTokenList", "DragEvent", "Element", "Event", "EventInit", "EventTarget", "File", "FileList", "FocusEvent",
-    "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",
+    "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",
     "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList",
-    "MediaQueryListEvent", "MessageEvent", "MouseEvent", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
+    "MediaQueryListEvent", "MessageEvent", "MouseEvent", "MutationObserver", "MutationObserverInit", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
     "NotificationPermission", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "ScrollBehavior",
     "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Selection", "Storage", "StorageEvent", "Text",
     "TextMetrics", "TouchEvent", "Url", "UrlSearchParams", "VisibilityState", "VisualViewport", "WebSocket", "WheelEvent",

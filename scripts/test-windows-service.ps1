@@ -45,6 +45,16 @@ try {
     $second = Get-Server
     if ($second.Id -eq $first.Id) { throw 'the old server still runs' }
 
+    # Windows tries to start it each minute, which must not hide that it runs.
+    Write-Output '--- after the minute'
+    Start-Sleep -Seconds (63 - (Get-Date).Second)
+    schtasks /Query /V /FO LIST /TN "RustyCrew $env:USERDOMAIN $env:USERNAME"
+    Invoke-Crew 0 @('service', 'status')
+    Invoke-Crew 0 @('service', 'install', '--port', $Port)
+    $third = Get-Server
+    if ($third.Id -eq $second.Id) { throw 'the old server still runs after a minute' }
+    $second = $third
+
     Write-Output '--- killed'
     Stop-Process -Id $second.Id -Force
     Wait-For 'the server to come back' 100 { $now = Get-Server; $now -and $now.Id -ne $second.Id }

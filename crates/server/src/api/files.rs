@@ -2,6 +2,7 @@
 //! every path is resolved link by link and must stay under the root.
 
 use super::paths::explain;
+use crate::util::{hex, sha256_hex};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustycrew_platform::{files, path};
 use rustycrew_proto::{DirEntry, ErrorCode, FileContent, RpcError};
@@ -253,7 +254,7 @@ fn read_content(mut file: File, size: u64, at: &Located) -> Result<FileContent, 
         hash_rest(&mut file, &mut hash).map_err(failed)?;
         head.truncate(TEXT_LIMIT);
     }
-    let version = format!("{:x}", hash.finalize());
+    let version = hex(&hash.finalize());
     Ok(match decode(head, truncated) {
         Some(text) => FileContent::Text {
             text,
@@ -326,7 +327,7 @@ fn image_type(head: &[u8]) -> Option<&'static str> {
 
 /// The version of some text, as `read` reports it for a file holding exactly this.
 pub fn version_of(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    sha256_hex(bytes)
 }
 
 /// Saves a file. `version` is what `read` returned; `None` creates a new file.

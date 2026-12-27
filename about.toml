@@ -21,6 +21,8 @@ targets = [
     "x86_64-apple-darwin",
     "x86_64-pc-windows-msvc",
     "wasm32-unknown-unknown",
+    "aarch64-linux-android",
+    "x86_64-linux-android",
 ]
 ignore-dev-dependencies = true
 ignore-build-dependencies = false

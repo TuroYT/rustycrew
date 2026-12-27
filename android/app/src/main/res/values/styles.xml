@@ -7,6 +7,7 @@
         <item name="android:colorBackground">@color/background</item>
         <item name="android:colorAccent">@color/primary</item>
         <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:fontFamily">@font/sans</item>
         <item name="android:textColorPrimary">@color/foreground</item>
         <item name="android:textColorSecondary">@color/muted_foreground</item>
         <item name="android:windowLightStatusBar">@bool/light</item>
@@ -18,11 +19,12 @@
 
     <style name="Dialog" parent="BaseDialog">
         <item name="android:windowBackground">@drawable/dialog</item>
+        <item name="android:fontFamily">@font/sans</item>
         <item name="android:colorAccent">@color/primary</item>
         <item name="android:textColorPrimary">@color/foreground</item>
         <item name="android:buttonBarButtonStyle">@style/DialogButton</item>
         <item name="android:buttonBarPositiveButtonStyle">@style/DialogButton</item>
-        <item name="android:buttonBarNegativeButtonStyle">@style/DialogButton</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/DialogButton.Quiet</item>
     </style>
 
     <style name="DialogButton" parent="@android:style/Widget.DeviceDefault.Button.Borderless.Colored">
@@ -30,5 +32,9 @@
         <item name="android:textColor">@color/link</item>
         <item name="android:textSize">16sp</item>
         <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="DialogButton.Quiet">
+        <item name="android:textColor">@color/foreground</item>
     </style>
 </resources>

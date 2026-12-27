@@ -1,0 +1,22 @@
+pkgbase = rustycrew-bin
+	pkgdesc = Run Claude Code, Codex and other coding agents from the browser: server and command line
+	pkgver = @PKGVER@
+	pkgrel = @PKGREL@
+	url = https://github.com/TuroYT/rustycrew
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	depends = git
+	depends = glibc
+	depends = libgcc
+	optdepends = github-cli: pull requests
+	provides = rustycrew=@PKGVER@
+	conflicts = rustycrew
+	options = !strip
+	options = !debug
+	source_x86_64 = https://github.com/TuroYT/rustycrew/releases/download/v@PKGVER@/rustycrew-v@PKGVER@-x86_64-unknown-linux-gnu.tar.gz
+	sha256sums_x86_64 = @SUM_X86_64@
+	source_aarch64 = https://github.com/TuroYT/rustycrew/releases/download/v@PKGVER@/rustycrew-v@PKGVER@-aarch64-unknown-linux-gnu.tar.gz
+	sha256sums_aarch64 = @SUM_AARCH64@
+
+pkgname = rustycrew-bin

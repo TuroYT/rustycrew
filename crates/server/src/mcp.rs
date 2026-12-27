@@ -15,6 +15,7 @@ mod args;
 mod delegate;
 #[cfg(test)]
 mod fixtures;
+mod pages;
 pub(crate) mod rules;
 mod schedules;
 mod threads;
@@ -23,9 +24,9 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
-use crate::{Shared, util::internal};
+use crate::{Shared, browser::Browser, util::internal};
 use args::Args;
-use rustycrew_proto::{RpcError, Thread, ThreadId};
+use rustycrew_proto::{ProjectId, RpcError, Thread, ThreadId};
 use serde_json::{Value, json};
 
 const MODERN: &str = "2026-07-28";
@@ -61,6 +62,37 @@ impl From<RpcError> for ToolError {
 }
 
 pub type ToolResult = Result<Value, ToolError>;
+
+/// What a tool that worked gives back.
+pub struct Answer {
+    /// Always an object.
+    value: Value,
+    /// Said instead of the value, for what is not data.
+    text: Option<String>,
+    /// A JPEG in base64.
+    picture: Option<String>,
+}
+
+impl From<Value> for Answer {
+    fn from(value: Value) -> Self {
+        Self {
+            value,
+            text: None,
+            picture: None,
+        }
+    }
+}
+
+impl Answer {
+    fn into_result(self) -> Value {
+        let text = self.text.unwrap_or_else(|| self.value.to_string());
+        let mut content = vec![json!({ "type": "text", "text": text })];
+        if let Some(data) = self.picture {
+            content.push(json!({ "type": "image", "data": data, "mimeType": "image/jpeg" }));
+        }
+        json!({ "content": content, "structuredContent": self.value, "isError": false })
+    }
+}
 
 /// The thread whose agent calls, as it is when the call starts.
 pub struct Ctx {
@@ -125,10 +157,10 @@ async fn handle_one(app: &Shared, thread: &ThreadId, message: Value) -> Option<V
     };
     let modern = version == Some(MODERN);
     let outcome = match method {
-        "initialize" => Ok(initialize(params)),
-        "server/discover" => Ok(discover()),
+        "initialize" => Ok(initialize(params, &Offer::to(app, thread).await)),
+        "server/discover" => Ok(discover(&Offer::to(app, thread).await)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools::all() })),
+        "tools/list" => Ok(json!({ "tools": Offer::to(app, thread).await.tools() })),
         "tools/call" => call_tool(app, thread, params).await,
         _ => Err(Failure(
             METHOD_NOT_FOUND,
@@ -213,7 +245,7 @@ fn capabilities() -> Value {
 
 /// The newest legacy revision we know that is not newer than the one asked for. A
 /// client that asks for something unknown is told ours, and decides for itself.
-fn initialize(params: Option<&Value>) -> Value {
+fn initialize(params: Option<&Value>, offer: &Offer) -> Value {
     let asked = params
         .and_then(|params| params.get("protocolVersion"))
         .and_then(Value::as_str);
@@ -224,18 +256,18 @@ fn initialize(params: Option<&Value>) -> Value {
         "protocolVersion": version,
         "capabilities": capabilities(),
         "serverInfo": server_info(),
-        "instructions": INSTRUCTIONS,
+        "instructions": offer.instructions(),
     })
 }
 
-fn discover() -> Value {
+fn discover(offer: &Offer) -> Value {
     json!({
         "supportedVersions": std::iter::once(MODERN).chain(LEGACY).collect::<Vec<_>>(),
         "capabilities": capabilities(),
-        "instructions": INSTRUCTIONS,
-        // The tools do not change while the server runs, but the instructions may.
+        "instructions": offer.instructions(),
+        // Settings change what is offered, and each project may have its own.
         "ttlMs": 0,
-        "cacheScope": "public",
+        "cacheScope": "private",
     })
 }
 
@@ -257,14 +289,7 @@ async fn call_tool(
         return Err(invalid(&format!("There is no tool called “{name}”.")));
     };
     Ok(match outcome {
-        Ok(value) => {
-            let text = serde_json::to_string(&value).unwrap_or_default();
-            json!({
-                "content": [{ "type": "text", "text": text }],
-                "structuredContent": value,
-                "isError": false,
-            })
-        }
+        Ok(answer) => answer.into_result(),
         Err(ToolError(message)) => json!({
             "content": [{ "type": "text", "text": message }],
             "isError": true,
@@ -272,24 +297,77 @@ async fn call_tool(
     })
 }
 
-async fn run_tool(app: &Shared, thread: &ThreadId, name: &str, args: &Args) -> Option<ToolResult> {
+/// Which tools the agent of a thread gets, as the settings are now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    crew: bool,
+    pages: bool,
+}
+
+impl Offer {
+    pub async fn of(app: &Shared, project: &ProjectId) -> Result<Self, RpcError> {
+        let settings = app.store.settings().await.map_err(internal)?;
+        Ok(Self {
+            crew: settings.agent_tools,
+            pages: Browser::is_for_agents(app, project).await?,
+        })
+    }
+
+    /// Nothing when it cannot be told: a call then says why.
+    async fn to(app: &Shared, thread: &ThreadId) -> Self {
+        match context(app, thread).await {
+            Ok(ctx) => Self::of(app, &ctx.me.project_id).await.unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    fn tools(&self) -> Vec<Value> {
+        let crew = self.crew.then(tools::all).into_iter().flatten();
+        let pages = self.pages.then(pages::all).into_iter().flatten();
+        crew.chain(pages).collect()
+    }
+
+    fn instructions(&self) -> String {
+        let crew = self.crew.then_some(INSTRUCTIONS);
+        let pages = self.pages.then_some(pages::INSTRUCTIONS);
+        let all: Vec<&str> = crew.into_iter().chain(pages).collect();
+        all.join("\n\n")
+    }
+}
+
+async fn context(app: &Shared, thread: &ThreadId) -> Result<Ctx, ToolError> {
+    let me = app.store.thread(thread).await.map_err(internal)?;
+    let me = me.ok_or_else(|| ToolError::new("The thread of this agent no longer exists."))?;
+    let app = app.clone();
+    Ok(Ctx { app, me })
+}
+
+async fn run_tool(
+    app: &Shared,
+    thread: &ThreadId,
+    name: &str,
+    args: &Args,
+) -> Option<Result<Answer, ToolError>> {
     // An unknown name is a protocol error whoever asks, so it is answered before the
     // thread is looked up.
-    if !tools::all().iter().any(|tool| tool["name"] == name) {
+    let is_named = |tools: Vec<Value>| tools.iter().any(|tool| tool["name"] == name);
+    let is_crew = is_named(tools::all());
+    if !is_crew && !is_named(pages::all()) {
         return None;
     }
-    let me = match app.store.thread(thread).await {
-        Ok(Some(me)) => me,
-        Ok(None) => {
-            return Some(Err(ToolError::new(
-                "The thread of this agent no longer exists.",
-            )));
-        }
-        Err(error) => return Some(Err(internal(error).into())),
+    let ctx = match context(app, thread).await {
+        Ok(ctx) => ctx,
+        Err(error) => return Some(Err(error)),
     };
-    let ctx = Ctx {
-        app: app.clone(),
-        me,
-    };
-    tools::run(&ctx, name, args).await
+    if !is_crew {
+        return pages::run(&ctx, name, args).await;
+    }
+    match app.store.settings().await {
+        // An agent that already works keeps the list it was given.
+        Ok(settings) if !settings.agent_tools => Some(Err(ToolError::new(
+            "The user turned off the tools that work with other threads.",
+        ))),
+        Ok(_) => tools::run(&ctx, name, args).await,
+        Err(error) => Some(Err(internal(error).into())),
+    }
 }

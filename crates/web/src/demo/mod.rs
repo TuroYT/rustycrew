@@ -5,6 +5,7 @@ mod crew;
 mod data;
 mod import;
 mod members;
+mod pages;
 mod repo;
 mod sessions;
 mod story;
@@ -61,6 +62,7 @@ pub fn start(app: App) {
         last_id: Cell::new(0),
         connect: RefCell::default(),
         sessions: Default::default(),
+        pages: Default::default(),
     });
     let mut hello = match plays {
         true => crew::hello(now()),
@@ -128,6 +130,7 @@ struct Demo {
     last_id: Cell<u32>,
     connect: RefCell<ConnectStatus>,
     sessions: sessions::Sessions,
+    pages: pages::Pages,
 }
 
 fn ok(value: impl Serialize) -> Answer {
@@ -280,6 +283,10 @@ impl Demo {
                 "This device may only read.",
             ));
         }
+        let call = match self.browse(now, call) {
+            Ok(answer) => return answer,
+            Err(other) => *other,
+        };
         match call {
             Call::Ping(_)
             | Call::ThreadUnsubscribe(_)
@@ -568,6 +575,8 @@ impl Demo {
             Call::ImportFind(_) => ok(import::source()),
             Call::ImportPreview(call) => import::preview(call.folder.as_deref()),
             Call::ImportApply(call) => ok(self.import_setup(call.lines)),
+            // Those about pages were answered above.
+            _ => ok(()),
         }
     }
 

@@ -161,11 +161,16 @@ fn layer_is_open() -> bool {
 }
 
 /// Escape goes back in an area marked `data-takes-escape`, at its start too: pressed once
-/// more than needed, it must not stop the agent.
+/// more than needed, it must not stop the agent. One marked `everywhere` ends with the key
+/// wherever the focus is.
 fn takes_escape() -> bool {
     crate::ui::focused()
         .and_then(|element| element.closest("[data-takes-escape]").ok().flatten())
         .is_some()
+        || matches!(
+            document().query_selector("[data-takes-escape=everywhere]"),
+            Ok(Some(_))
+        )
 }
 
 fn is_mac() -> bool {
@@ -193,6 +198,7 @@ pub fn focus() -> Context {
         .and_then(|zone| zone.get_attribute("data-keys"));
     let text = typed_text(&element);
     context.terminal_focus = zone.as_deref() == Some("terminal");
+    context.browser_focus = zone.as_deref() == Some("browser");
     context.find_focus = zone.as_deref() == Some("find");
     context.composer_focus = zone.as_deref() == Some("composer") && text.is_some();
     context.composer_empty = text.as_ref().is_some_and(|text| text.trim().is_empty());

@@ -168,6 +168,44 @@ fn past_work() -> Vec<ItemBody> {
     ]
 }
 
+/// A script of Code Mode and the calls it made.
+fn scripted() -> [ItemBody; 6] {
+    let code = "const names = (await $`ls src/import`.text()).trim().split(\"\\n\");
+const missing = [];
+for (const name of names) {
+  const text = await $`cat src/import/${name}`.text();
+  if (!text.includes(\"currency\")) missing.push(name);
+}
+self.log(`${names.length} banks read`);
+return missing;";
+    let script = ToolCall {
+        status: ToolStatus::Completed,
+        input: json!({ "code": code, "description": "Find the banks that ignore the currency" }),
+        output: "4 banks read\n[ 'ofx.rs', 'qif.rs' ]".into(),
+        ..ToolCall::new(
+            "REPL",
+            ToolKind::Other,
+            "Find the banks that ignore the currency",
+        )
+    };
+    [
+        ItemBody::Tool(script),
+        command("ls src/import", 0, "camt.rs\nmt940.rs\nofx.rs\nqif.rs"),
+        command(
+            "cat src/import/camt.rs",
+            0,
+            "use super::Entry;\n\npub currency: Currency,",
+        ),
+        command(
+            "cat src/import/mt940.rs",
+            0,
+            "use super::Entry;\n\npub currency: Currency,",
+        ),
+        command("cat src/import/ofx.rs", 0, "use super::Entry;"),
+        command("cat src/import/qif.rs", 0, "use super::Entry;"),
+    ]
+}
+
 /// What happened in the longest turn of the demo besides the usual work.
 fn rare_rows() -> Vec<ItemBody> {
     let compacted = |state, after, reason: Option<&str>| ItemBody::Compacted {
@@ -179,7 +217,7 @@ fn rare_rows() -> Vec<ItemBody> {
     let RequestBody::Questions { questions } = questions() else {
         return Vec::new();
     };
-    vec![
+    let mut rows = vec![
         user("Now read the statements of every bank we support."),
         ItemBody::Answered {
             questions,
@@ -197,8 +235,12 @@ fn rare_rows() -> Vec<ItemBody> {
             markdown: "# Import plan\n\n1. Parse the envelope\n2. Map entries to bookings\n3. Refuse unknown currencies".into(),
         },
         message("Also skip empty files.", MessageState::Cancelled),
+    ];
+    rows.extend(scripted());
+    rows.push(
         assistant("All four banks import now. Two of them send amounts without a currency, which is refused with the line number.", false),
-    ]
+    );
+    rows
 }
 
 fn subagent(title: &str, status: ToolStatus) -> ToolCall {

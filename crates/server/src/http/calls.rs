@@ -79,6 +79,7 @@ impl Drop for Registration {
         // In this order: terminals check that a client is connected before they add it.
         self.app.hub.disconnect(self.client);
         self.app.terminals.detach_all(self.client);
+        self.app.browser.detach_all(self.client);
     }
 }
 
@@ -132,6 +133,10 @@ enum Lane {
     Thread(ThreadId),
     Subscription(ThreadId),
     Terminal(TerminalId),
+    /// What a person does on a page.
+    Page(BrowserTabId),
+    /// Whether they look at it. Must not wait for the page.
+    View(BrowserTabId),
     Settings,
 }
 
@@ -150,6 +155,11 @@ fn lane(call: &Call) -> Option<Lane> {
         Call::TerminalInput(call) => Lane::Terminal(call.id.clone()),
         Call::TerminalResize(call) => Lane::Terminal(call.id.clone()),
         Call::TerminalClose(call) => Lane::Terminal(call.id.clone()),
+        Call::BrowserInput(call) => Lane::Page(call.id.clone()),
+        Call::BrowserLookSet(call) => Lane::Page(call.id.clone()),
+        Call::BrowserCopy(call) => Lane::Page(call.id.clone()),
+        Call::BrowserWatch(call) => Lane::View(call.id.clone()),
+        Call::BrowserUnwatch(call) => Lane::View(call.id.clone()),
         Call::SettingsSave(_)
         | Call::ImportApply(_)
         | Call::ProjectUpdate(_)
@@ -200,7 +210,7 @@ struct Job {
 /// starts once its device is revoked.
 pub(super) struct Calls {
     pub web: Web,
-    client: ClientId,
+    pub client: ClientId,
     device: Device,
     replies: mpsc::UnboundedSender<Reply>,
     slots: Arc<Semaphore>,
@@ -389,7 +399,8 @@ pub(super) async fn execute(web: &Web, client: ClientId, device: &Device, call: 
 /// One frame on its way to a client.
 pub(super) struct Outgoing {
     pub text: String,
-    /// Output of a terminal, or the snapshot it follows.
+    /// Output of a terminal, or the snapshot it follows, or a picture of a page: what may not
+    /// hold up the rest.
     pub is_terminal: bool,
     /// Given back when the frame leaves.
     pub slot: Option<OwnedSemaphorePermit>,
@@ -477,7 +488,10 @@ impl<O: Outlet> Writer<'_, O> {
     }
 
     async fn send(&mut self, frame: ServerFrame) -> Result<(), End> {
-        let is_terminal = matches!(frame, ServerFrame::Terminal { .. });
+        let is_terminal = matches!(
+            frame,
+            ServerFrame::Terminal { .. } | ServerFrame::Browser { .. }
+        );
         self.send_as(frame, is_terminal, None).await
     }
 
@@ -570,12 +584,13 @@ async fn hello(app: &Shared, access: Access) -> Result<Hello, rustycrew_store::S
         settings: app.store.settings().await?,
         schedules: app.store.schedules().await?,
         terminals: app.terminals.list(),
+        browser_tabs: app.browser.list(),
     })
 }
 
 /// Settings leave the server without the agents' secrets, whoever receives them. A device
-/// that only watches is not told about terminals, whose titles are commands, nor what the
-/// commands of a project are.
+/// that only watches is not told about terminals, whose titles are commands, nor about pages,
+/// nor what the commands of a project are.
 fn visible_to(access: Access, mut frame: ServerFrame) -> Option<ServerFrame> {
     let watches = access == Access::ReadOnly;
     match &mut frame {
@@ -583,17 +598,24 @@ fn visible_to(access: Access, mut frame: ServerFrame) -> Option<ServerFrame> {
             hello.settings = hello.settings.for_client(access);
             if watches {
                 hello.terminals.clear();
+                hello.browser_tabs.clear();
                 hello.projects.iter_mut().for_each(hide_commands);
             }
         }
         ServerFrame::Shell { change } => match change {
             ShellChange::Settings { settings } => *settings = settings.for_client(access),
             ShellChange::Project { project } if watches => hide_commands(project),
-            ShellChange::Terminal { .. } | ShellChange::TerminalRemoved { .. } if watches => {
+            ShellChange::Terminal { .. }
+            | ShellChange::TerminalRemoved { .. }
+            | ShellChange::BrowserTab { .. }
+            | ShellChange::BrowserTabRemoved { .. }
+                if watches =>
+            {
                 return None;
             }
             _ => {}
         },
+        ServerFrame::Browser { .. } if watches => return None,
         _ => {}
     }
     Some(frame)
@@ -724,6 +746,7 @@ mod tests {
             default_config: None,
             default_workspace: None,
             scratch: false,
+            agent_browser: None,
             actions: vec![ProjectAction {
                 name: "Deploy".into(),
                 command: "TOKEN=secret deploy".into(),
@@ -742,6 +765,10 @@ mod tests {
             exit_code: None,
             created_at: 0,
         };
+        let tab = BrowserTab {
+            url: "https://shop.test/?token=secret".into(),
+            ..BrowserTab::new("b1".into(), "thr".into(), 0)
+        };
         let shell = |change| ServerFrame::Shell { change };
         let hello = ServerFrame::Hello(Box::new(Hello {
             protocol: PROTOCOL_VERSION,
@@ -757,6 +784,7 @@ mod tests {
             settings: Settings::default(),
             schedules: Vec::new(),
             terminals: vec![terminal.clone()],
+            browser_tabs: vec![tab.clone()],
         }));
         for frame in [hello, shell(ShellChange::Project { project })] {
             let sent = text(Access::ReadOnly, &frame).unwrap();
@@ -768,6 +796,8 @@ mod tests {
         for change in [
             ShellChange::Terminal { terminal },
             ShellChange::TerminalRemoved { id },
+            ShellChange::BrowserTab { tab },
+            ShellChange::BrowserTabRemoved { id: "b1".into() },
         ] {
             let frame = shell(change);
             assert_eq!(visible_to(Access::ReadOnly, frame.clone()), None);
