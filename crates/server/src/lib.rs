@@ -51,6 +51,7 @@ impl App {
             catalog: catalog::Catalog::new(),
             engine: engine::Engine::new(),
             terminals: terminals::Terminals::new(),
+            browser: browser::Browser::default(),
             auth: auth::Auth::new(),
             connect: connect::Connect::default(),
             // Of nobody: no device connects to it.
