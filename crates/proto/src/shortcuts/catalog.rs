@@ -486,6 +486,12 @@ pub const CATALOG: &[Spec] = &[
     ),
     spec("composer.attach", "Message", "Attach files", &[]),
     spec(
+        "composer.dictate",
+        "Message",
+        "Dictate, or stop dictating",
+        &[("mod+alt+m", PAGE)],
+    ),
+    spec(
         "composer.stash",
         "Message",
         "Put the message aside, or take it back",

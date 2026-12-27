@@ -11,6 +11,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -33,6 +34,9 @@ interface PageHost {
     fun onBytes(bytes: ByteArray)
     fun openOutside(url: Uri)
     fun chooseFiles(intent: Intent, chosen: ValueCallback<Array<Uri>>)
+
+    /** The page asks for the microphone, to dictate a message. */
+    fun useMicrophone(request: PermissionRequest)
     fun onMoved(url: String)
     fun onLoaded()
 
@@ -126,6 +130,16 @@ private class Client(private val assets: PageAssets, private val host: PageHost)
 }
 
 private class Files(private val host: PageHost) : WebChromeClient() {
+    // Without this the web view refuses. Only our page gets the microphone, and only that.
+    override fun onPermissionRequest(request: PermissionRequest) {
+        val microphone = PermissionRequest.RESOURCE_AUDIO_CAPTURE
+        if (isPage(request.origin) && request.resources.singleOrNull() == microphone) {
+            host.useMicrophone(request)
+        } else {
+            request.deny()
+        }
+    }
+
     override fun onShowFileChooser(
         view: WebView,
         chosen: ValueCallback<Array<Uri>>,

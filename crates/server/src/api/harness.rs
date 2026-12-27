@@ -117,6 +117,10 @@ impl World {
     }
 
     pub async fn with(browser: Browser) -> Self {
+        Self::configured(browser, |_| {}).await
+    }
+
+    pub async fn configured(browser: Browser, change: impl FnOnce(&mut Config)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("project").canonicalize_or_create();
         git(&folder, &["init", "-q", "-b", "main"]);
@@ -128,6 +132,7 @@ impl World {
         let mut config = Config::new(data, "127.0.0.1:0".parse().unwrap());
         config.local_url = "http://127.0.0.1:4577".into();
         std::fs::create_dir_all(config.attachments()).unwrap();
+        change(&mut config);
         let app = Arc::new(App {
             boot_id: "boot".into(),
             store: Store::open(&config.database()).unwrap(),
@@ -138,6 +143,7 @@ impl World {
             browser,
             auth: Auth::new(),
             connect: crate::connect::Connect::default(),
+            dictation: crate::dictation::Dictation::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });

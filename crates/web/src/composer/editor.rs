@@ -4,6 +4,7 @@
 use super::attachments::{Attachments, ReviewChips};
 use super::blocker::Blocker;
 use super::desk::{After, Answering, Desk, Way};
+use super::dictate::{Listening, MicButton};
 use super::draft::{Draft, Pending};
 use super::field::FieldView;
 use super::input::{self, AppCommand, Press, Which};
@@ -274,6 +275,7 @@ fn Body(
                 on:paste=move |event| desk.intake.paste(&event)
             />
         </div>
+        <Listening desk/>
         <Show when=move || desk.over.with(|over| *over > 0)>
             <p class="composer-error" role="alert">{move || desk.gate.get().why}</p>
         </Show>
@@ -298,6 +300,13 @@ fn key(desk: Desk, menu: Menu, history: Callback<(), Vec<String>>, event: &web_s
             desk.send(which);
             return;
         }
+    }
+    let dictating = untrack(|| app.dictation.is_for(desk.dictate.owner));
+    if press.key == "Escape" && !press.composing && dictating {
+        event.prevent_default();
+        event.stop_propagation();
+        app.dictation.cancel();
+        return;
     }
     if press.key == "Escape" && desk.let_go() {
         event.prevent_default();
@@ -399,6 +408,7 @@ fn Footer(desk: Desk, in_thread: Option<InThread>) -> impl IntoView {
                 <ModelButton agent=desk.agent config=desk.config on_change=desk.on_config/>
                 {in_thread.is_some().then(|| view! { <OtherMode desk/> })}
             </div>
+            <MicButton desk/>
             {move || match desk.quiz.filter(|answering| answering.quiz.is_open()) {
                 Some(answering) => view! {
                     <AnswerButtons

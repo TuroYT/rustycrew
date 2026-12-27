@@ -139,7 +139,9 @@ works once and expires after 15 minutes. The agents are not sandboxed by RustyCr
 
 There is no telemetry, and by itself the server calls no address on the internet: it looks for no
 updates and downloads no list of models. If you link it to a RustyCrew Connect server, it connects to
-that one. The agents do send your messages to the company that runs their model.
+that one. The one exception is [dictation](docs/guide/dictation.md): off until you save an OpenRouter
+key, it sends what you say to OpenRouter when you press the microphone. The agents do send your
+messages to the company that runs their model.
 [The guide](docs/guide/security.md) says what leaves the computer and what is stored. To report a
 vulnerability, read [SECURITY.md](SECURITY.md).
 

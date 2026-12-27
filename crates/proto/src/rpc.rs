@@ -359,6 +359,20 @@ rpcs! {
     /// Addresses other devices may reach this server at.
     private ServerAddresses {} -> Vec<String>;
 
+    // Dictation
+    /// Keeps the key of OpenRouter, or forgets it when it is empty. No client ever gets it back.
+    write DictationKeySave { key: String } -> ();
+    /// Reads the lists of OpenRouter. Needs the key.
+    write DictationModelsList {} -> DictationModels;
+    /// One at a time for the whole server. OpenRouter is not reached before the first sound.
+    write DictationStart { id: DictationId } -> ();
+    /// Sound in base64, in the order it was recorded. See [`dictation`].
+    write DictationAudio { id: DictationId, data: String } -> ();
+    /// No more sound comes. The last words follow, then [`DictationEvent::Ended`].
+    write DictationStop { id: DictationId } -> ();
+    /// Ends it at once, without the words that were not written yet.
+    write DictationCancel { id: DictationId } -> ();
+
     // Connect
     private ConnectStatusGet {} -> ConnectStatus;
     /// Asks the Connect server at `url` to list this machine, in place of an earlier request.

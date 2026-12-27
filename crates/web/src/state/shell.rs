@@ -36,6 +36,8 @@ pub struct Shell {
     pub terminals: RwSignal<Vec<TerminalInfo>>,
     /// Pages of the browser, oldest first.
     pub browser_tabs: RwSignal<Vec<BrowserTab>>,
+    /// The server has a key of OpenRouter, so dictation can work.
+    pub dictation_key: RwSignal<bool>,
 }
 
 impl Default for Shell {
@@ -50,6 +52,7 @@ impl Default for Shell {
             schedules: RwSignal::new(Vec::new()),
             terminals: RwSignal::new(Vec::new()),
             browser_tabs: RwSignal::new(Vec::new()),
+            dictation_key: RwSignal::new(false),
         }
     }
 }
@@ -126,6 +129,7 @@ impl Shell {
         let mut pages = hello.browser_tabs;
         pages.sort_by_key(by_opening);
         put(&self.browser_tabs, pages);
+        put(&self.dictation_key, hello.dictation_key);
         let server = ServerInfo {
             name: hello.server_name,
             version: hello.server_version,
@@ -181,6 +185,7 @@ impl Shell {
                 upsert(self.browser_tabs, tab, |t| t.id == id, by_opening);
             }
             ShellChange::BrowserTabRemoved { id } => self.forget_page(&id),
+            ShellChange::DictationKey { set } => put(&self.dictation_key, set),
             ShellChange::Unknown => {}
         }
     }
@@ -284,6 +289,7 @@ mod tests {
             schedules: Vec::new(),
             browser_tabs: Vec::new(),
             terminals: Vec::new(),
+            dictation_key: false,
         }
     }
 

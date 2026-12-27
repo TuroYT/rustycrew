@@ -29,6 +29,8 @@ pub struct Config {
     pub server_name: String,
     /// Address agents use to reach the MCP endpoint. Filled once the port is bound.
     pub local_url: String,
+    /// Where OpenRouter is. Another address only for tests.
+    pub openrouter: String,
 }
 
 impl Config {
@@ -39,6 +41,7 @@ impl Config {
             allowed_hosts: Vec::new(),
             server_name: gethostname::gethostname().to_string_lossy().into_owned(),
             local_url: String::new(),
+            openrouter: "https://openrouter.ai".into(),
         }
     }
 
@@ -174,6 +177,11 @@ pub(crate) fn machine_secret(home: &Path) -> anyhow::Result<MachineSecret> {
 /// What proves to a Connect server that it hears this machine.
 pub(crate) fn connect_token(home: &Path) -> PathBuf {
     home.join("connect.token")
+}
+
+/// The key of OpenRouter, for dictation.
+pub(crate) fn openrouter_key(home: &Path) -> PathBuf {
+    home.join("openrouter.key")
 }
 
 /// Replaces the whole file or nothing. It is private from its first byte.

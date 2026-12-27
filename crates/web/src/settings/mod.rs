@@ -15,6 +15,7 @@ pub mod connect;
 pub mod controls;
 pub mod device;
 pub mod devices;
+pub mod dictation;
 pub mod general;
 pub mod git;
 pub mod index;

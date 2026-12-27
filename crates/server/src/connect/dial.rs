@@ -86,7 +86,7 @@ async fn open_with(
 ) -> Result<Socket, DialError> {
     let wrong = || DialError::Failed(format!("{origin} is not an address."));
     let url = Url::parse(origin).map_err(|_| wrong())?;
-    let stream = reach(origin, &url, tls).await?;
+    let stream = reach_with(origin, &url, tls).await?;
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
     let mut request = format!("{scheme}://{rest}{path}")
@@ -115,9 +115,15 @@ async fn open_with(
         .map_err(|error| refused(origin, error))
 }
 
+/// A connection to the server of `url`, for something else than Connect.
+pub(crate) async fn reach(url: &Url) -> Result<Box<dyn Bytes>, DialError> {
+    let origin = url.origin().ascii_serialization();
+    reach_with(&origin, url, tls_of_this_machine).await
+}
+
 /// A connection to the server of `url`, encrypted when the address says so. `origin` is how to
 /// call it in an error.
-async fn reach(
+async fn reach_with(
     origin: &str,
     url: &Url,
     tls: impl FnOnce() -> Result<ClientConfig, DialError>,

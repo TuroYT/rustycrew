@@ -37,6 +37,8 @@ ids! {
     AttachmentId,
     ScheduleId,
     DeviceId,
+    /// Chosen by the client that dictates.
+    DictationId,
     /// A configured agent, e.g. `claude`, `codex`, `opencode`, or a custom one.
     AgentId,
 }

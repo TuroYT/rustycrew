@@ -2,6 +2,7 @@
 
 use crate::clock::Clock;
 use crate::commands::{Commands, Context};
+use crate::dictation::Dictation;
 use crate::net::{self, Connection, Net};
 use crate::panel::Panels;
 use crate::prefs::Prefs;
@@ -47,6 +48,8 @@ pub struct App {
     pub clock: Clock,
     /// Which threads the sidebar lists, and what is going on in it.
     pub sidebar: SidebarState,
+    /// The microphone, when somebody dictates.
+    pub dictation: Dictation,
 }
 
 /// The app of the running page.
@@ -189,6 +192,7 @@ fn assemble(net: Net) -> App {
         ui: Ui::new(),
         clock: Clock::start(),
         sidebar: SidebarState::new(shell, prefs),
+        dictation: Dictation::new(net),
     }
 }
 

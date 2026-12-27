@@ -38,6 +38,11 @@ This list is made from the program.
 | Show usage consumed | Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance. |
 | Time format | System default follows your browser or OS clock preference. |
 | Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
+| OpenRouter key | Kept on the machine in a file that only you can read. It is never shown again. |
+| Models on offer | Reads the list from OpenRouter, with your key. |
+| Model while you speak | Writes the words as they are said. OpenRouter counts the time it is connected, silence included. |
+| Model after a pause | Writes each piece of sound when there is no live model or it does not answer. |
+| Spoken language | A code such as fr or en. Empty lets the model find out. |
 | Agents may use the browser | An agent can open pages in the panel of its thread, look at them and act on them. It asks first as its permission mode says, and only looks in plan mode. A project can say otherwise. |
 | Links to localhost open in | Links in messages and terminals to servers of the machine. Hold Ctrl or Cmd on a link in a message to use your own browser for once. Applies to this device. |
 | Search engine | For words typed in the address field of a page. |
@@ -150,6 +155,7 @@ folder is in use.
 | `server.json` | The address and the key of the running server. It is gone when none runs. |
 | `machine.key` | The private key of this machine, for devices that come through Connect. If you delete it, they have to be paired again. |
 | `connect.token` | Only when the machine is linked to a Connect server: the key it signs in with there. |
+| `openrouter.key` | Only when you saved a key for [dictation](dictation.md): your OpenRouter key, readable by your user only. |
 
 The database is private to your user but not encrypted. It holds everything agents said and the
 output of their commands, so treat it like your source code.

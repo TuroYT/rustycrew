@@ -247,6 +247,18 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         }
         Call::ServerAddresses(_) => done(addresses::list(app)),
 
+        Call::DictationKeySave(call) => done(crate::dictation::save_key(app, &call.key)),
+        Call::DictationModelsList(_) => done(crate::dictation::models(app).await),
+        Call::DictationStart(call) => {
+            done(crate::dictation::start(app, client, device, call.id).await)
+        }
+        Call::DictationAudio(call) => done(app.dictation.audio(client, &call.id, &call.data)),
+        Call::DictationStop(call) => done(app.dictation.stop(client, &call.id)),
+        Call::DictationCancel(call) => {
+            app.dictation.cancel(client, &call.id);
+            done(Ok(()))
+        }
+
         Call::ConnectStatusGet(_) => done(Ok(app.connect.status())),
         Call::ConnectStart(call) => done(crate::connect::start(app, &call.url).await),
         Call::ConnectAnswer(call) => done(app.connect.answer(&call.code, call.accept)),

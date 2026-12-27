@@ -40,6 +40,14 @@ pub struct ServeArgs {
     /// Do not open the browser
     #[arg(long)]
     pub no_open: bool,
+    /// Dictate through this server on this computer instead of OpenRouter, for tests
+    #[arg(
+        long,
+        env = "RUSTYCREW_TEST_OPENROUTER",
+        hide = true,
+        value_name = "PORT"
+    )]
+    pub test_openrouter: Option<u16>,
     #[command(flatten)]
     pub home: HomeArgs,
 }
@@ -52,6 +60,9 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<ExitCode> {
     let home = args.home.resolve()?;
     let mut config = Config::new(home.clone(), SocketAddr::new(args.host, args.port));
     config.allowed_hosts = args.allow_host;
+    if let Some(port) = args.test_openrouter {
+        config.openrouter = format!("http://127.0.0.1:{port}");
+    }
 
     let _log = start_logging(&home)?;
     // From here on, so that being asked early is not missed.

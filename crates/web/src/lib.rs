@@ -11,6 +11,7 @@ mod connection;
 pub mod crew;
 #[cfg(any(debug_assertions, feature = "demo"))]
 mod demo;
+pub mod dictation;
 pub mod fuzzy;
 #[cfg(test)]
 mod guide;

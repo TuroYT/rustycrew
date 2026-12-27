@@ -96,6 +96,11 @@ impl Chrome {
     pub const NAME: &str = if cfg!(windows) { "Edge" } else { "Chrome" };
 
     pub async fn start() -> Option<Self> {
+        Self::start_with(&[]).await
+    }
+
+    /// With more switches, such as those of a microphone that is made up.
+    pub async fn start_with(switches: &[String]) -> Option<Self> {
         let program = program()?;
         let profile = tempfile::tempdir().unwrap();
         let mut command = Command::new(program);
@@ -109,6 +114,7 @@ impl Chrome {
                 "--no-sandbox",
                 "--window-size=1400,900",
             ])
+            .args(switches)
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .env("HOME", profile.path())

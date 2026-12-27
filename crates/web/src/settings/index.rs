@@ -50,7 +50,17 @@ entries! {
         "System default follows your browser or OS clock preference.";
     AGENT_TOOLS = General, "agent-tools", "Give agents the RustyCrew tools",
         "Lets an agent list threads, hand work to another thread and schedule prompts.";
-    BROWSER_AGENTS = General, "browser-agents", "Agents may use the browser",
+    DICTATION_KEY = General, "dictation-key", "OpenRouter key",
+        "Kept on the machine in a file that only you can read. It is never shown again.";
+    DICTATION_MODELS = General, "dictation-models", "Models on offer",
+        "Reads the list from OpenRouter, with your key.";
+    DICTATION_LIVE = General, "dictation-live", "Model while you speak",
+        "Writes the words as they are said. OpenRouter counts the time it is connected, silence included.";
+    DICTATION_PIECES = General, "dictation-pieces", "Model after a pause",
+        "Writes each piece of sound when there is no live model or it does not answer.";
+    DICTATION_LANGUAGE = General, "dictation-language", "Spoken language",
+        "A code such as fr or en. Empty lets the model find out.";
+    BROWSER_AGENTS = General,"browser-agents", "Agents may use the browser",
         "An agent can open pages in the panel of its thread, look at them and act on them. It asks first as its permission mode says, and only looks in plan mode. A project can say otherwise.";
     BROWSER_LINKS = General, "browser-links", "Links to localhost open in",
         "Links in messages and terminals to servers of the machine. Hold Ctrl or Cmd on a link in a message to use your own browser for once. Applies to this device.";

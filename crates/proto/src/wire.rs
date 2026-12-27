@@ -82,6 +82,11 @@ pub enum ServerFrame {
         tab_id: BrowserTabId,
         frame: BrowserFrame,
     },
+    /// To the client that dictates.
+    Dictation {
+        id: DictationId,
+        event: DictationEvent,
+    },
     /// A push, pull, pull request creation or clone moved on or ended. Sent to every client.
     GitProgress {
         progress: GitProgress,
@@ -123,6 +128,9 @@ pub struct Hello {
     pub terminals: Vec<TerminalInfo>,
     #[serde(default)]
     pub browser_tabs: Vec<BrowserTab>,
+    /// The server has a key of OpenRouter.
+    #[serde(default)]
+    pub dictation_key: bool,
 }
 
 /// Replaces or removes whole entities, so applying one twice is harmless.
@@ -163,6 +171,10 @@ pub enum ShellChange {
     },
     BrowserTabRemoved {
         id: BrowserTabId,
+    },
+    /// A key of OpenRouter was saved or forgotten.
+    DictationKey {
+        set: bool,
     },
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
