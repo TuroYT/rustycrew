@@ -59,6 +59,8 @@ impl Browser {
                 });
             }
             "Target.targetCrashed" => {
+                let (status, code) = (text(params, "status"), &params["errorCode"]);
+                tracing::warn!("a page crashed: {status} ({code})");
                 self.of_target(app, text(params, "targetId"), |tab| {
                     tab.lose(BrowserState::Crashed);
                 });

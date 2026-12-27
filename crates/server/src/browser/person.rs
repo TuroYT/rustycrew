@@ -17,8 +17,8 @@ use serde_json::json;
 use std::time::Duration;
 use url::Url;
 
-/// A busy page must not hold back the press.
-const LIST_PATIENCE: Duration = Duration::from_millis(300);
+/// Long enough for a busy page: a press on a list that is not found does nothing.
+const LIST_PATIENCE: Duration = Duration::from_secs(2);
 const MAX_TEXT: usize = 1_000_000;
 const ZOOM: std::ops::RangeInclusive<u16> = 25..=300;
 const SIZE: std::ops::RangeInclusive<u32> = 100..=3840;

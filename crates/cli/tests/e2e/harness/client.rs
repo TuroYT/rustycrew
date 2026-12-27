@@ -201,7 +201,11 @@ impl Client {
                     view.queue
                 )
             });
-            threads.collect::<Vec<_>>().join("\n")
+            let pages = state.hello.browser_tabs.iter().map(|tab| {
+                let last = state.pictures.get(&tab.id).map(|(_, frame)| frame.number);
+                format!("{tab:?}\n  last picture {last:?}")
+            });
+            threads.chain(pages).collect::<Vec<_>>().join("\n")
         })
     }
 }

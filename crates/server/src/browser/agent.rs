@@ -24,8 +24,9 @@ use url::Url;
 /// A page that opens slowly is waited for this long after each action.
 const SETTLE: Duration = Duration::from_secs(5);
 const LOOKUP: Duration = Duration::from_secs(5);
-const TITLE: Duration = Duration::from_secs(1);
+const TITLE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
+const CRASHED: &str = "This page crashed. Load it again with preview_navigate.";
 const PICTURE_QUALITY: u8 = 70;
 /// Wider pictures cost an agent more and tell it nothing more.
 const PICTURE_WIDTH: f64 = 1280.0;
@@ -173,7 +174,7 @@ impl Browser {
             return refuse(asks(dialog));
         }
         if info.state == BrowserState::Crashed && using == Use::Look {
-            return refuse("This page crashed. Load it again with preview_navigate.");
+            return refuse(CRASHED);
         }
         let page = self.page(app, id).await?;
         self.check_place(app, id).await?;
@@ -741,6 +742,9 @@ fn told(info: &BrowserTab) -> Value {
     });
     if let Some(error) = &info.error {
         told["error"] = error.as_str().into();
+    }
+    if info.state == BrowserState::Crashed {
+        told["error"] = CRASHED.into();
     }
     if let Some(notice) = &info.notice {
         told["notice"] = notice.as_str().into();
