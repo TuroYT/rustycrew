@@ -4,7 +4,7 @@ use super::controls::{Block, ChoiceRow, Pref, Row, Server, SwitchRow, TextRow, c
 use super::index;
 use crate::app::use_app;
 use crate::notify;
-use crate::prefs::{LocalLinks, ProjectOrder, TimeFormat};
+use crate::prefs::{Language, LocalLinks, ProjectOrder, TimeFormat};
 use crate::ui::{Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -101,6 +101,11 @@ pub fn General() -> impl IntoView {
             <SwitchRow entry=&index::CONFIRM_TERMINAL binding=Pref::new(|p| p.confirm_terminal_close, |p, v| p.confirm_terminal_close = v)/>
         </Block>
         <Block title="Display">
+            <ChoiceRow
+                entry=&index::LANGUAGE
+                binding=Pref::new(|p| p.language, |p, v| p.language = v)
+                options=choices(Language::ALL, Language::label)
+            />
             <SwitchRow entry=&index::USAGE_USED binding=Pref::new(|p| p.usage_show_used, |p, v| p.usage_show_used = v)/>
             <ChoiceRow
                 entry=&index::TIME_FORMAT

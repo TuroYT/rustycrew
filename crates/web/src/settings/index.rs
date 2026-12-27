@@ -44,6 +44,8 @@ entries! {
         "Ask before deleting a thread and its chat history.";
     CONFIRM_TERMINAL = General, "confirm-terminal", "Terminal close confirmation",
         "Ask before closing terminals and stopping their running processes.";
+    LANGUAGE = General, "language", "Language",
+        "System follows the language of your browser or of your system. The page starts again when it changes.";
     USAGE_USED = General, "usage-used", "Show usage consumed",
         "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.";
     TIME_FORMAT = General, "time-format", "Time format",

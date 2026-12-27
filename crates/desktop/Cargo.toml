@@ -11,6 +11,7 @@ description = "RustyCrew in a window of its own"
 workspace = true
 
 [dependencies]
+rustycrew-i18n.workspace = true
 rustycrew-platform.workspace = true
 rustycrew-proto.workspace = true
 rustycrew-server.workspace = true

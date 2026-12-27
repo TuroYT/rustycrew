@@ -9,6 +9,7 @@ pub mod storage;
 pub use look::Look;
 
 use leptos::prelude::*;
+use rustycrew_i18n::{Lang, t};
 use rustycrew_proto::rpc::Delivery;
 use rustycrew_proto::{ProjectId, RunConfig, WorkspaceKind};
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,7 @@ const VERSION: u64 = 2;
 
 /// Names a fixed set of choices, the default one, and their text in the settings.
 macro_rules! choices {
-    ($(#[$doc:meta])* $name:ident, $default:ident { $($(#[$vdoc:meta])* $variant:ident = $label:literal,)+ }) => {
+    ($(#[$doc:meta])* $name:ident, $default:ident { $($(#[$vdoc:meta])* $variant:ident = ($en:literal, $fr:literal),)+ }) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
@@ -32,7 +33,7 @@ macro_rules! choices {
         impl $name {
             pub const ALL: &[Self] = &[$(Self::$variant),+];
             pub fn label(self) -> &'static str {
-                match self { $(Self::$variant => $label),+ }
+                match self { $(Self::$variant => t!($en, $fr)),+ }
             }
         }
 
@@ -45,100 +46,108 @@ macro_rules! choices {
 }
 
 choices! {
+    /// The language of the interface. Each language is named in itself.
+    Language, System {
+        System = ("System", "Système"),
+        English = ("English", "English"),
+        French = ("Français", "Français"),
+    }
+}
+choices! {
     /// Light or dark.
-    Theme, System { System = "System", Light = "Light", Dark = "Dark", }
+    Theme, System { System = ("System", "Système"), Light = ("Light", "Clair"), Dark = ("Dark", "Sombre"), }
 }
 choices! {
     /// A set of colours, see `styles/palettes.css`.
     Palette, Standard {
-        Standard = "RustyCrew",
-        Orchid = "Orchid",
-        Grove = "Grove",
-        Ocean = "Ocean",
-        Ember = "Ember",
-        Iris = "Iris",
+        Standard = ("RustyCrew", "RustyCrew"),
+        Orchid = ("Orchid", "Orchidée"),
+        Grove = ("Grove", "Bosquet"),
+        Ocean = ("Ocean", "Océan"),
+        Ember = ("Ember", "Braise"),
+        Iris = ("Iris", "Iris"),
     }
 }
 choices! {
     SendKey, Enter {
-        Enter = "Enter",
+        Enter = ("Enter", "Entrée"),
         /// Enter starts a line.
-        ModEnter = "Ctrl+Enter",
+        ModEnter = ("Ctrl+Enter", "Ctrl+Entrée"),
     }
 }
 choices! {
-    DiffLayout, Unified { Unified = "Unified", Split = "Split", }
+    DiffLayout, Unified { Unified = ("Unified", "Unifié"), Split = ("Split", "Côte à côte"), }
 }
 choices! {
     /// How the panel of the crew shows who works.
-    CrewView, Workshop { Workshop = "Workshop", Time = "Time", }
+    CrewView, Workshop { Workshop = ("Workshop", "Atelier"), Time = ("Time", "Temps"), }
 }
 choices! {
     /// Colours of added and removed lines.
-    DiffColors, RedGreen { RedGreen = "Red and green", BlueOrange = "Blue and orange", }
+    DiffColors, RedGreen { RedGreen = ("Red and green", "Rouge et vert"), BlueOrange = ("Blue and orange", "Bleu et orange"), }
 }
 choices! {
     /// How wide messages and the composer grow.
-    ChatWidth, Comfortable { Comfortable = "Comfortable", Wide = "Wide", Full = "Full width", }
+    ChatWidth, Comfortable { Comfortable = ("Comfortable", "Confortable"), Wide = ("Wide", "Large"), Full = ("Full width", "Pleine largeur"), }
 }
 choices! {
     /// How the composer shows the reasoning effort.
-    EffortDisplay, Word { Word = "Word", Bars = "Bars", }
+    EffortDisplay, Word { Word = ("Word", "Mot"), Bars = ("Bars", "Barres"), }
 }
 choices! {
-    TimeFormat, System { System = "System default", Twelve = "12-hour", TwentyFour = "24-hour", }
+    TimeFormat, System { System = ("System default", "Celui du système"), Twelve = ("12-hour", "12 heures"), TwentyFour = ("24-hour", "24 heures"), }
 }
 choices! {
     /// Where links to servers of the machine open.
-    LocalLinks, Panel { Panel = "The browser panel", Own = "Your own browser", }
+    LocalLinks, Panel { Panel = ("The browser panel", "Le panneau navigateur"), Own = ("Your own browser", "Votre navigateur"), }
 }
 choices! {
     /// Which tool calls the conversation shows.
     ToolCalls, All {
-        All = "Show all",
+        All = ("Show all", "Tout afficher"),
         /// Those that failed, and the running ones.
-        Failures = "Hide successful",
-        Hidden = "Zen",
+        Failures = ("Hide successful", "Masquer les réussis"),
+        Hidden = ("Zen", "Zen"),
     }
 }
 choices! {
     /// Order of the projects in the pickers and in folder mode.
-    ProjectOrder, Activity { Activity = "Last activity", Created = "Date added", Manual = "Manual", }
+    ProjectOrder, Activity { Activity = ("Last activity", "Dernière activité"), Created = ("Date added", "Date d’ajout"), Manual = ("Manual", "Manuel"), }
 }
 choices! {
     /// How much things move. `Reduced` only lets them fade.
-    Motion, Full { Full = "Full", Reduced = "Reduced", Off = "Off", }
+    Motion, Full { Full = ("Full", "Complètes"), Reduced = ("Reduced", "Réduites"), Off = ("Off", "Aucune"), }
 }
 choices! {
     /// Folded lists at the bottom of the sidebar.
-    Shelf, Working { Working = "Working", Snoozed = "Snoozed", Settled = "Settled", }
+    Shelf, Working { Working = ("Working", "En cours"), Snoozed = ("Snoozed", "En veille"), Settled = ("Settled", "Classés"), }
 }
 choices! {
-    UsageMetric, Limits { Cost = "Cost", Tokens = "Tokens", Limits = "Limits", }
+    UsageMetric, Limits { Cost = ("Cost", "Coût"), Tokens = ("Tokens", "Tokens"), Limits = ("Limits", "Limites"), }
 }
 choices! {
     UsagePeriod, Month {
-        Day = "Past 24h",
-        Week = "7 days",
-        Month = "30 days",
-        Quarter = "90 days",
-        All = "All time",
+        Day = ("Past 24h", "24 h"),
+        Week = ("7 days", "7 jours"),
+        Month = ("30 days", "30 jours"),
+        Quarter = ("90 days", "90 jours"),
+        All = ("All time", "Depuis le début"),
     }
 }
 choices! {
     /// Blocks of the thread details card.
     DetailsItem, Workspace {
-        Workspace = "Workspace",
-        OpenIn = "Open in editor",
-        Scripts = "Project scripts",
-        Branch = "Branch",
-        GitActions = "Git actions",
-        Changes = "Changes",
-        Automations = "Scheduled tasks",
-        Lineage = "Lineage",
-        Tasks = "Tasks",
-        Usage = "Usage",
-        Context = "Context",
+        Workspace = ("Workspace", "Espace de travail"),
+        OpenIn = ("Open in editor", "Ouvrir dans l’éditeur"),
+        Scripts = ("Project scripts", "Scripts du projet"),
+        Branch = ("Branch", "Branche"),
+        GitActions = ("Git actions", "Actions Git"),
+        Changes = ("Changes", "Modifications"),
+        Automations = ("Scheduled tasks", "Tâches planifiées"),
+        Lineage = ("Lineage", "Filiation"),
+        Tasks = ("Tasks", "Tâches"),
+        Usage = ("Usage", "Utilisation"),
+        Context = ("Context", "Contexte"),
     }
 }
 
@@ -156,6 +165,7 @@ impl DetailsItem {
 #[serde(default)]
 pub struct PrefsData {
     // Look
+    pub language: Language,
     pub theme: Theme,
     /// One palette for each mode.
     pub palette_light: Palette,
@@ -264,6 +274,7 @@ pub struct PrefsData {
 impl Default for PrefsData {
     fn default() -> Self {
         Self {
+            language: Language::System,
             theme: Theme::System,
             palette_light: Palette::Standard,
             palette_dark: Palette::Standard,
@@ -434,6 +445,37 @@ fn load() -> PrefsData {
     data
 }
 
+impl Language {
+    /// The language to show on a browser whose own is `system`, a tag such as `fr-FR`.
+    pub fn resolve(self, system: &str) -> Lang {
+        match self {
+            Self::System => Lang::from_tag(system),
+            Self::English => Lang::En,
+            Self::French => Lang::Fr,
+        }
+    }
+}
+
+/// The language the preferences ask for on this device.
+fn language(choice: Language) -> Lang {
+    // The client of the site stays in English, as the site does, unless asked otherwise.
+    let system = if cfg!(feature = "demo") {
+        None
+    } else {
+        window().navigator().language()
+    };
+    choice.resolve(system.as_deref().unwrap_or_default())
+}
+
+/// Sets the language of everything shown from now on. To call before the first view.
+pub(crate) fn apply_language() {
+    let lang = language(load().language);
+    rustycrew_i18n::set(lang);
+    if let Some(root) = document().document_element() {
+        let _ = root.set_attribute("lang", lang.tag());
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Prefs {
     data: RwSignal<PrefsData>,
@@ -461,6 +503,12 @@ impl Prefs {
         let still = look::system_still();
         let look = Memo::new(move |_| data.with(|p| Look::of(p, dark.get(), still.get())));
         Effect::new(move || look.with(Look::apply));
+        // Texts are written once: another language shows after the page starts again.
+        Effect::new(move || {
+            if language(data.with(|p| p.language)) != rustycrew_i18n::lang() {
+                let _ = location().reload();
+            }
+        });
         Self { data, dark, look }
     }
 
@@ -500,6 +548,17 @@ mod tests {
 
     fn stored(data: &PrefsData) -> String {
         serde_json::to_string(&sparse(data)).unwrap()
+    }
+
+    #[test]
+    fn the_language_follows_the_system_until_one_is_chosen() {
+        assert_eq!(Language::System.resolve("fr-FR"), Lang::Fr);
+        assert_eq!(Language::System.resolve("de-DE"), Lang::En);
+        assert_eq!(Language::System.resolve(""), Lang::En);
+        assert_eq!(Language::English.resolve("fr-FR"), Lang::En);
+        assert_eq!(Language::French.resolve("en-US"), Lang::Fr);
+        let data = lenient(r#"{"version":2,"language":"french"}"#);
+        assert_eq!(data.language, Language::French);
     }
 
     #[test]

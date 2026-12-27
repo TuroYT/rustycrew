@@ -24,6 +24,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+rustycrew-i18n.workspace = true
 rustycrew-connect-api = { workspace = true, features = ["address"] }
 rustycrew-peer.workspace = true
 rustycrew-proto.workspace = true

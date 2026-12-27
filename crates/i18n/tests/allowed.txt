@@ -1,0 +1,1 @@
+# Strings that look like text and are not, one per line. Prefer a comment next to the code.

@@ -1,0 +1,135 @@
+//! The languages of the interface.
+//!
+//! A text is written in every language where it is used, so one cannot lack a
+//! translation without failing to compile:
+//!
+//! ```
+//! use rustycrew_i18n::{Text, one, t, text};
+//!
+//! let name = "main";
+//! assert_eq!(t!("Cancel", "Annuler"), "Cancel");
+//! assert_eq!(t!(format!("Open {name}"), format!("Ouvrir {name}")), "Open main");
+//!
+//! const SEND: Text = text!("Send", "Envoyer");
+//! assert_eq!(SEND.get(), "Send");
+//!
+//! let files = 2;
+//! let noun = if one(files) { t!("file", "fichier") } else { t!("files", "fichiers") };
+//! assert_eq!(noun, "files");
+//! ```
+//!
+//! The language is one value for the whole program, set before anything is shown.
+//! Changing it means starting the screen again.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lang {
+    #[default]
+    En,
+    Fr,
+}
+
+impl Lang {
+    /// The language of a locale such as `fr-FR` or `fr_CA.UTF-8`. English for every
+    /// language there is no text in.
+    pub fn from_tag(tag: &str) -> Self {
+        let primary = tag.split(['-', '_', '.', '@']).next().unwrap_or_default();
+        if primary.eq_ignore_ascii_case("fr") {
+            Self::Fr
+        } else {
+            Self::En
+        }
+    }
+
+    /// The code of the language, as in `<html lang>`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Fr => "fr",
+        }
+    }
+}
+
+static LANG: AtomicU8 = AtomicU8::new(0);
+
+/// The language to write in. English until [`set`] says otherwise.
+pub fn lang() -> Lang {
+    match LANG.load(Ordering::Relaxed) {
+        1 => Lang::Fr,
+        _ => Lang::En,
+    }
+}
+
+pub fn set(lang: Lang) {
+    LANG.store(lang as u8, Ordering::Relaxed);
+}
+
+/// Whether a count takes the singular: 1 in English, 0 and 1 in French.
+pub fn one(count: impl TryInto<u64>) -> bool {
+    one_in(lang(), count.try_into().unwrap_or(u64::MAX))
+}
+
+fn one_in(lang: Lang, count: u64) -> bool {
+    match lang {
+        Lang::En => count == 1,
+        Lang::Fr => count < 2,
+    }
+}
+
+/// A text in every language, for constants. Elsewhere [`t!`] is enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Text {
+    pub en: &'static str,
+    pub fr: &'static str,
+}
+
+impl Text {
+    pub fn get(self) -> &'static str {
+        match lang() {
+            Lang::En => self.en,
+            Lang::Fr => self.fr,
+        }
+    }
+}
+
+/// The English expression or the French one. Only the chosen one is evaluated.
+#[macro_export]
+macro_rules! t {
+    ($en:expr, $fr:expr $(,)?) => {
+        match $crate::lang() {
+            $crate::Lang::En => $en,
+            $crate::Lang::Fr => $fr,
+        }
+    };
+}
+
+/// A [`Text`] constant.
+#[macro_export]
+macro_rules! text {
+    ($en:expr, $fr:expr $(,)?) => {
+        $crate::Text { en: $en, fr: $fr }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn french_locales_read_french_and_all_others_english() {
+        for tag in ["fr", "FR", "fr-FR", "fr_CA.UTF-8", "fr@euro", "fr.UTF-8"] {
+            assert_eq!(Lang::from_tag(tag), Lang::Fr, "{tag}");
+        }
+        for tag in ["", "C", "POSIX", "en-US", "frr", "f", "de-FR", "-fr", "é"] {
+            assert_eq!(Lang::from_tag(tag), Lang::En, "{tag}");
+        }
+    }
+
+    #[test]
+    fn french_counts_nothing_as_one() {
+        assert!(!one_in(Lang::En, 0) && one_in(Lang::En, 1) && !one_in(Lang::En, 2));
+        assert!(one_in(Lang::Fr, 0) && one_in(Lang::Fr, 1) && !one_in(Lang::Fr, 2));
+        assert!(!one_in(Lang::Fr, u64::MAX));
+    }
+}
