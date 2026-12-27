@@ -24,8 +24,10 @@ async fn expect(page: &mut Page, wanted: &str) {
 }
 
 async fn empty(page: &mut Page) {
-    page.eval(&format!("{FIELD}.focus(); getSelection().selectAllChildren({FIELD}); document.execCommand('delete')"))
-        .await;
+    page.eval(&format!(
+        "{FIELD}.focus(); getSelection().selectAllChildren({FIELD}); document.execCommand('delete')"
+    ))
+    .await;
     expect(page, "").await;
 }
 
@@ -171,7 +173,9 @@ async fn markdown_is_written_as_it_is_typed_and_the_caret_keeps_up() {
         .eval("(() => { const all = window.frames_.slice(1).sort((a, b) => a - b); window.frames_ = null; return [all.length, all[all.length >> 1], all[Math.floor(all.length * 0.95)], all[all.length - 1]] })()")
         .await;
     let each = spent / typed.chars().count() as f64;
-    println!("a key in a message of 300 lines: {each:.1} ms, frames [count, median, 95%, worst] {frames}");
+    println!(
+        "a key in a message of 300 lines: {each:.1} ms, frames [count, median, 95%, worst] {frames}"
+    );
     assert!(each < 16.7, "{each} ms a key");
 
     empty(&mut page).await;
@@ -230,7 +234,14 @@ async fn every_letter_typed_in_webkit_stays_on_its_line() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/e2e/webkit.py");
     let done = tokio::task::spawn_blocking(move || {
         Command::new("xvfb-run")
-            .args(["-a", "-s", "-screen 0 1280x900x24", "python3", script, &link])
+            .args([
+                "-a",
+                "-s",
+                "-screen 0 1280x900x24",
+                "python3",
+                script,
+                &link,
+            ])
             .env("GDK_BACKEND", "x11")
             // The virtual screen has no graphics card: a driver of one would crash it.
             .envs(software_egl())
