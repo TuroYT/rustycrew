@@ -95,7 +95,7 @@ async fn watcher(app: Weak<App>, child: ThreadId) {
                 drop(shared);
                 tokio::time::sleep(ASKING_STEP).await;
             }
-            Ok(thread) if thread.status.is_busy() => {}
+            Ok(thread) if thread.is_at_work() => {}
             // The parent is about to be handed this answer by the tool it waits in.
             Ok(_) if being_read(&child) => {
                 drop(shared);
@@ -186,7 +186,7 @@ pub async fn wait(
     let _reading = owed.then(|| Reading::start(thread));
     let thread = app.engine.wait_settled(app, thread, timeout).await?;
     if owed
-        && !thread.status.is_busy()
+        && !thread.is_at_work()
         && let Some(turn) = last_turn(app, &thread.id).await
     {
         claim(&thread.id, &turn.id);
@@ -267,7 +267,7 @@ pub async fn report(app: &Shared, thread: &Thread, caller: &ThreadId) -> Value {
     fields.insert("thread_id".into(), json!(thread.id));
     fields.insert("title".into(), json!(thread.title));
     fields.insert("status".into(), status);
-    fields.insert("finished".into(), json!(!thread.status.is_busy()));
+    fields.insert("finished".into(), json!(!thread.is_at_work()));
     if thread.status.needs_user() {
         fields.insert(
             "waiting_for_a_person".into(),
@@ -277,7 +277,7 @@ pub async fn report(app: &Shared, thread: &Thread, caller: &ThreadId) -> Value {
             "next".into(),
             json!("This thread is waiting for a person to answer. You cannot answer for them; tell the user."),
         );
-    } else if thread.status.is_busy() {
+    } else if thread.is_at_work() {
         fields.insert(
             "next".into(),
             json!("Still working. Call thread_wait with this thread_id to wait again, or carry on with something else."),

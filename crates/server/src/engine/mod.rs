@@ -97,6 +97,11 @@ struct Timing {
     idle: Duration,
     /// The same while something it started still runs in the background.
     background: Duration,
+    /// How long a command left running counts as work. After that it is a server.
+    command_working: Duration,
+    /// How long a thread still counts as at work once the last background task ended: the
+    /// agent starts a turn about it.
+    handover: Duration,
     /// How long streamed text may be missing from the store.
     flush: Duration,
     /// How long git may take to finish its last work when the server stops.
@@ -109,6 +114,8 @@ impl Default for Timing {
             stop_grace: Duration::from_secs(10),
             idle: Duration::from_secs(15 * 60),
             background: Duration::from_secs(4 * 60 * 60),
+            command_working: Duration::from_secs(10 * 60),
+            handover: Duration::from_secs(8),
             flush: Duration::from_millis(500),
             last_job: Duration::from_secs(5),
         }
@@ -585,7 +592,7 @@ impl Engine {
             if thread.status.needs_user() {
                 return Ok(thread);
             }
-            if !thread.status.is_busy() {
+            if !thread.is_at_work() {
                 // Between two turns, the next message is about to start.
                 let queue = app.store.queue(id).await.map_err(internal)?;
                 if queue.is_empty() || thread.queue_paused {

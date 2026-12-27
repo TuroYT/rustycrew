@@ -45,7 +45,7 @@ pub fn follow(app: App) {
                 if let Some(news) = News::of(before, thread) {
                     tell(app, thread, news);
                 }
-                now.insert(id.clone(), thread.status);
+                now.insert(id.clone(), thread.shown_status());
             });
         }
         now

@@ -121,6 +121,7 @@ impl Actor {
         self.thread.last_activity_at = started_at;
         self.thread.turn_started_at = Some(started_at);
         self.thread.reason = None;
+        (self.hold, self.review_at) = (None, None);
         if self.thread.settled_at.take().is_some() {
             self.thread.unsettled_at = Some(started_at);
         }
@@ -385,7 +386,7 @@ impl Actor {
             }
             _ => None,
         };
-        self.follow_rows();
+        self.follow_rows(false);
         self.thread.last_activity_at = now;
         self.thread.last_turn_ended_at = Some(now);
         self.thread.last_turn_outcome = outcome(status);
@@ -463,19 +464,58 @@ impl Actor {
         self.save_alone().await
     }
 
-    /// Makes the thread tell what still runs. Returns whether that changed.
-    pub(super) fn follow_rows(&mut self) -> bool {
+    /// Makes the thread tell what still runs. Returns whether that changed. With
+    /// `follow_up`, the agent is there and may start a turn about a task that just ended.
+    pub(super) fn follow_rows(&mut self, follow_up: bool) -> bool {
         let in_runs = u32::try_from(self.crew.at_work()).unwrap_or(u32::MAX);
         let subagents = self.timeline.subagent_count().saturating_add(in_runs);
         let mut changed = self.thread.subagent_count != subagents;
         self.thread.subagent_count = subagents;
-        if self.open.is_none() && self.thread.status == ThreadStatus::Idle {
-            let count = self.timeline.background_count();
-            let reason = (count > 0).then_some(StatusReason::Background { count });
-            changed |= self.thread.reason != reason;
-            self.thread.reason = reason;
+        self.review_at = None;
+        if self.open.is_some() || self.thread.status != ThreadStatus::Idle {
+            self.hold = None;
+            return changed;
         }
+        let timing = &self.app.engine.timing;
+        let patience = Millis::try_from(timing.command_working.as_millis()).unwrap_or(Millis::MAX);
+        let (at, clock) = (now(), Instant::now());
+        let count = self.timeline.background_count();
+        let (working, next) = self.timeline.working(at, patience);
+        let was_working = self.thread.is_working();
+        if working > 0 || !follow_up {
+            self.hold = None;
+        } else if was_working && self.hold.is_none() {
+            self.hold = Some(clock + timing.handover);
+        }
+        let held = self.hold.filter(|until| *until > clock);
+        let busy = working > 0 || held.is_some();
+        let reason = (busy || count > 0).then_some(StatusReason::Background {
+            count,
+            quiet: !busy,
+        });
+        changed |= self.thread.reason != reason;
+        self.thread.reason = reason;
+        if was_working && !busy {
+            // Done only now, however long ago the turn ended.
+            self.hold = None;
+            self.thread.last_turn_ended_at = Some(at);
+            self.thread.last_turn_outcome = Some(TurnOutcome::Completed);
+            self.thread.last_activity_at = at;
+            changed = true;
+        }
+        self.review_at = held.or_else(|| {
+            let left = u64::try_from(next?.saturating_sub(at)).unwrap_or(0);
+            Some(clock + std::time::Duration::from_millis(left))
+        });
         changed
+    }
+
+    /// A deadline passed: a wait for the agent's next turn, or a command's time as work.
+    pub(super) async fn review(&mut self) -> Reply<()> {
+        if self.follow_rows(false) {
+            self.save_alone().await?;
+        }
+        Ok(())
     }
 
     /// Makes the thread's status follow what happens in the open turn.

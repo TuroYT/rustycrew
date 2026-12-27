@@ -437,7 +437,7 @@ async fn previous_run_working<H: Host>(host: &H, schedule: &Schedule) -> Reply<b
         return Ok(false);
     };
     let found = host.store().thread(&thread).await.map_err(failure)?;
-    Ok(found.is_some_and(|thread| thread.status.is_busy()))
+    Ok(found.is_some_and(|thread| thread.is_at_work()))
 }
 
 /// The agent that made a schedule could message this thread then. It must not reach it
@@ -573,7 +573,7 @@ async fn ended_run<H: Host>(
         return Ok(Some((RunStatus::Failed, Some(gone))));
     };
     Ok(match thread.status {
-        status if status.is_busy() => None,
+        _ if thread.is_at_work() => None,
         ThreadStatus::Failed => {
             let error = "The run ended with an error. Open its thread to see it.".to_owned();
             Some((RunStatus::Failed, Some(error)))

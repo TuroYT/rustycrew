@@ -52,7 +52,7 @@ fn put_back(app: App, before: &Thread) {
 /// The thread as the patch leaves it, or why the server would refuse.
 fn foresee(thread: &Thread, patch: &ThreadPatch, now: Millis) -> Result<Thread, RpcError> {
     let background = match thread.reason {
-        Some(StatusReason::Background { count }) => count,
+        Some(StatusReason::Background { count, .. }) => count,
         _ => 0,
     };
     // Only the server knows about queued messages.
@@ -416,7 +416,7 @@ pub fn ask_delete(app: App, ids: &[ThreadId]) {
     }
     let one = gone.len() == 1;
     let mut body = String::new();
-    if gone.iter().any(|thread| thread.status.is_busy()) {
+    if gone.iter().any(|thread| thread.is_at_work()) {
         body.push_str("Work in progress will be stopped. ");
     }
     body.push_str(if one {
@@ -572,7 +572,7 @@ pub fn restart_agent(app: App, id: ThreadId) {
     let is_busy = app
         .shell
         .thread_untracked(&id)
-        .is_some_and(|thread| thread.status.is_busy());
+        .is_some_and(|thread| thread.is_at_work());
     let restart = move || {
         app.run_then(
             SessionRestart {
@@ -686,9 +686,7 @@ pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     entries.extend(copies);
     entries.extend([
         MenuEntry::Separator,
-        on("Archive", archive)
-            .disabled(thread.status.is_busy())
-            .into(),
+        on("Archive", archive).disabled(thread.is_at_work()).into(),
         delete_item(app, ids).into(),
     ]);
     entries
@@ -697,7 +695,7 @@ pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
 /// Another project, and for a thread that has none, one made of its folder.
 fn move_items(app: App, thread: &Thread) -> impl Iterator<Item = MenuItem> {
     let ids = std::slice::from_ref(&thread.id);
-    let busy = thread.status.is_busy();
+    let busy = thread.is_at_work();
     let elsewhere = on_threads(app, ids, "Move to project…", |app, ids| {
         app.ui.show(Overlay::MoveThread(ids[0].clone()));
     });
@@ -870,7 +868,7 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
             .into(),
         MenuEntry::Separator,
         on("Archive thread", Icon::Archive, archive)
-            .disabled(thread.status.is_busy())
+            .disabled(thread.is_at_work())
             .into(),
         delete_item(app, ids).icon(Icon::Trash2).into(),
     ]);
@@ -1058,7 +1056,10 @@ mod tests {
         idle.pinned = true;
         let after = foresee(&idle, &settle, 5).unwrap();
         assert_eq!((after.settled_at, after.pinned), (Some(5), false));
-        idle.reason = Some(StatusReason::Background { count: 1 });
+        idle.reason = Some(StatusReason::Background {
+            count: 1,
+            quiet: false,
+        });
         let refused = foresee(&idle, &settle, 5).unwrap_err();
         assert!(refused.message.contains("background agents"));
     }

@@ -5,6 +5,7 @@ use crate::{
     site::{self, Site},
 };
 use anyhow::Context;
+use rustycrew_proto::StatusReason;
 use rustycrew_server::{
     Config, Shared,
     config::{DEFAULT_PORT, LockError},
@@ -147,7 +148,11 @@ impl Backend {
         match app.store.threads(false).await {
             Ok(threads) => threads
                 .iter()
-                .filter(|thread| thread.status.is_busy())
+                // Quitting also ends what only runs on: a server.
+                .filter(|thread| {
+                    thread.status.is_busy()
+                        || matches!(thread.reason, Some(StatusReason::Background { .. }))
+                })
                 .count(),
             Err(error) => {
                 tracing::error!("could not count the working agents: {error}");

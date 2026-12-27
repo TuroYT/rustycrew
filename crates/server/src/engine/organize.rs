@@ -109,7 +109,7 @@ impl Actor {
             && thread.archived_at.is_none()
             && thread.status == ThreadStatus::Idle
             && thread
-                .can_settle(self.queue.len(), self.timeline.background_count())
+                .can_settle(self.queue.len(), self.unfinished_background())
                 .is_ok()
     }
 

@@ -116,7 +116,7 @@ pub async fn threads_at(app: &Shared, path: &str) -> Reply<Vec<Thread>> {
 /// Several threads can share one folder, so one of them working is enough to refuse.
 pub async fn refuse_while_working(app: &Shared, located: &Located) -> Reply<()> {
     let sharing = threads_at(app, &located.thread.workspace.path).await?;
-    match sharing.iter().find(|other| other.status.is_busy()) {
+    match sharing.iter().find(|other| other.is_at_work()) {
         None => Ok(()),
         Some(other) => Err(conflict(format!(
             "The agent is working in this folder (“{}”). Wait for it to finish, or stop it, then try again.",

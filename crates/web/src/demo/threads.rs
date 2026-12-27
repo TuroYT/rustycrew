@@ -148,7 +148,12 @@ pub fn list(now: Millis) -> Vec<Thread> {
             "ledger",
             "Run the import against last year's statements",
             7 * MINUTE,
-            &|t| t.reason = Some(StatusReason::Background { count: 2 }),
+            &|t| {
+                t.reason = Some(StatusReason::Background {
+                    count: 2,
+                    quiet: false,
+                })
+            },
         ),
         make(
             "review",

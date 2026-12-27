@@ -25,7 +25,7 @@ pub enum News {
 
 impl News {
     fn meant_by(thread: &Thread) -> Option<Self> {
-        match thread.status {
+        match thread.shown_status() {
             ThreadStatus::NeedsApproval => Some(Self::Approval),
             ThreadStatus::NeedsAnswer => Some(Self::Question),
             ThreadStatus::Failed => Some(Self::Failed),
@@ -37,9 +37,9 @@ impl News {
         }
     }
 
-    /// What to say about a thread whose status changed, if anything.
+    /// What to say about a thread whose [`Thread::shown_status`] changed, if anything.
     pub fn of(before: Option<ThreadStatus>, thread: &Thread) -> Option<Self> {
-        let now = thread.status;
+        let now = thread.shown_status();
         if before? == now || thread.archived_at.is_some() {
             return None;
         }
@@ -202,6 +202,39 @@ mod tests {
         let mut archived = thread(Idle);
         archived.archived_at = Some(1);
         assert_eq!(News::of(Some(Running), &archived), None);
+    }
+
+    #[test]
+    fn a_thread_at_work_is_not_finished() {
+        use ThreadStatus::*;
+        let mut thread = thread(Idle);
+        thread.last_turn_ended_at = Some(5);
+        thread.last_turn_outcome = Some(TurnOutcome::Completed);
+        for (quiet, count) in [(false, 1), (false, 0)] {
+            thread.reason = Some(crate::StatusReason::Background { count, quiet });
+            assert_eq!(News::of(Some(Running), &thread), None);
+            assert_eq!(News::unseen(&thread), None);
+            assert!(thread.is_working() && !thread.is_done() && !thread.is_unread());
+            assert_eq!(thread.shown_status(), Running);
+        }
+        // A server left running: the work is done.
+        thread.reason = Some(crate::StatusReason::Background {
+            count: 1,
+            quiet: true,
+        });
+        assert_eq!(News::of(Some(Running), &thread), Some(News::Finished));
+        assert_eq!(News::unseen(&thread), Some((News::Finished, 5)));
+        assert!(!thread.is_working() && thread.is_done() && thread.is_unread());
+        // What 0.2.0 sends has no `quiet`.
+        let old = r#"{"type":"background","count":2}"#;
+        let old: crate::StatusReason = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            old,
+            crate::StatusReason::Background {
+                count: 2,
+                quiet: false
+            }
+        );
     }
 
     #[test]

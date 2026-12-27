@@ -777,3 +777,66 @@ async fn noise(page: &mut Page) -> Vec<u8> {
     assert!(bytes.len() > 1_000_000);
     bytes
 }
+
+/// The labels of the threads in the sidebar, read as one text.
+const LABELS: &str =
+    "[...document.querySelectorAll('.status-label')].map(e => e.textContent).join(' ')";
+
+/// Lets the scripted Claude take its time, so that a person could watch it.
+async fn slow_claude(client: &Client) {
+    let seen = client.read(|state| state.hello.settings.clone());
+    let mut settings = seen.clone();
+    let agent = settings.agents.get_mut(&CLAUDE.into()).unwrap();
+    let speed = ("RUSTYCREW_FAKE_SPEED".to_owned(), "0.2".to_owned());
+    agent.env.extend([speed]);
+    let changes = SettingsPatch::between(&seen, &settings).unwrap();
+    client.call(SettingsSave { changes }).await;
+}
+
+#[tokio::test]
+async fn a_thread_reads_as_working_while_its_background_agent_does() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    slow_claude(&client).await;
+    let pairing = run(&world, &["pair"]).await;
+    let link = pairing.stdout.lines().next().unwrap().to_owned();
+    let mut page = chrome.open(&link).await;
+    page.sees("shop").await;
+
+    let started = |message_of: &str| ThreadCreate {
+        message: Some(message(message_of)),
+        ..thread_in(&project, CLAUDE, PermissionMode::FullAccess)
+    };
+    let thread = client.call(started("bgagent")).await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    // The turn is over, the work is not.
+    let working = format!("{LABELS}.includes('Working') && !{LABELS}.includes('Done')");
+    page.until("a working thread", &working).await;
+    page.picture_everywhere("background-list").await;
+    page.press("bgagent").await;
+    page.sees("Running").await;
+    page.type_in(MESSAGE, "status").await;
+    page.picture_everywhere("background-thread").await;
+    page.go(&format!("http://{}/", server.address)).await;
+    let done = format!("{LABELS}.includes('Done') && !{LABELS}.includes('Working')");
+    page.until("a thread that is done", &done).await;
+    page.picture_everywhere("background-done").await;
+
+    // A server left running: Stop ends it, and nothing is called done.
+    let thread = client.call(started("devserver")).await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    page.press("devserver").await;
+    page.picture_everywhere("background-server").await;
+    page.press("Stop").await;
+    page.loses("npm run dev running").await;
+    page.until("nothing left running", "!document.querySelector('.now-line')")
+        .await;
+    page.picture_everywhere("background-stopped").await;
+    page.check();
+}

@@ -33,6 +33,9 @@ pub(crate) const UNREAD_MESSAGES: &str = "SELECT i.thread_id, i.id, i.turn_id, i
 pub(crate) const THREAD_STOPPED: &str = "UPDATE threads SET data = json_set(data, \
     '$.extra.last_turn_ended_at', ?2, '$.extra.last_turn_outcome', 'interrupted') WHERE id = ?1";
 
+const BACKGROUND_THREADS: &str =
+    "SELECT id FROM threads WHERE json_extract(data, '$.extra.reason.type') = 'background'";
+
 /// Forgets what a thread tells about processes that are gone. A usage limit stays.
 pub(crate) const THREAD_AT_REST: &str = "UPDATE threads SET data = json_remove(data, \
     '$.extra.subagent_count', CASE json_extract(data, '$.extra.reason.type') \
@@ -59,9 +62,15 @@ pub(crate) fn recover(conn: &mut Connection, now: Millis) -> Result<Recovery> {
     drop(stopped);
     let mut at_rest = tx.prepare_cached(THREAD_AT_REST)?;
     let interrupted_ids = interrupted.iter().map(|thread| thread.as_str().to_owned());
-    // A subagent or a background command always has a live row.
+    // A subagent or a background command has a live row. A thread may still be waiting for
+    // the agent's turn about the last one, without any.
+    let waiting: Vec<String> = tx
+        .prepare_cached(BACKGROUND_THREADS)?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let left_work: BTreeSet<String> = close_live_items(&tx, now)?
         .into_iter()
+        .chain(waiting)
         .chain(interrupted_ids)
         .collect();
     for thread in left_work {

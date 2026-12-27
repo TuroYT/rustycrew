@@ -106,6 +106,16 @@ and for how long. The same goes for the workflows of Claude Code. Press a line t
 
 With the keyboard, the arrows move, `Enter` opens and `Esc` goes back.
 
+## Work that goes on after the answer
+
+An agent can end its answer while subagents, workflows or commands still run. The thread then
+keeps reading **Working**, you can write to it as usual, and you are told that it finished only
+when they have. A command still running 10 minutes after it started is taken for a server: the
+thread reads as done, and the line above the message field still lists the command.
+
+**Stop** on that line ends everything left running, together with the agent's process. Your next
+message starts it again.
+
 ## Stop
 
 The square button stops the turn; so does `Esc` when the message field is empty. The queue is

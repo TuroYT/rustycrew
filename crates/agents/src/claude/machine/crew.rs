@@ -10,6 +10,13 @@ impl Machine {
         let Some(task) = frame["task_id"].as_str() else {
             return;
         };
+        if let Some(call) = frame["tool_use_id"].as_str() {
+            let first = self.first_calls.entry(task.to_owned());
+            first.or_insert_with(|| call.to_owned());
+            if frame["is_backgrounded"] == true {
+                self.running.insert(task.to_owned(), call.to_owned());
+            }
+        }
         if frame["task_type"] == WORKFLOW {
             let row = self.workflow_row(frame, task);
             self.workflows.reopen(&row);
@@ -77,6 +84,32 @@ impl Machine {
         {
             row.call.background = false;
             row.call.status = ToolStatus::Completed;
+        }
+    }
+
+    pub(super) fn task_ended(&mut self, frame: &Value) {
+        if let Some(task) = frame["task_id"].as_str() {
+            self.running.remove(task);
+        }
+        self.background_done(frame);
+    }
+
+    /// Every task that runs in the background now. One that left the list without saying
+    /// that it ended is over too.
+    pub(super) fn background_listed(&mut self, frame: &Value) {
+        let Some(tasks) = frame["tasks"].as_array() else {
+            return;
+        };
+        let now: HashSet<String> = tasks
+            .iter()
+            .filter_map(|task| task["task_id"].as_str().map(str::to_owned))
+            .collect();
+        let before = std::mem::replace(&mut self.listed, now);
+        for task in before.difference(&self.listed).cloned().collect::<Vec<_>>() {
+            if let Some(call) = self.running.get(&task).cloned() {
+                let ended = json!({ "task_id": task, "tool_use_id": call, "status": "completed" });
+                self.task_ended(&ended);
+            }
         }
     }
 

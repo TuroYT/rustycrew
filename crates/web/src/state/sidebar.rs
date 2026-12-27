@@ -390,7 +390,8 @@ impl Label {
             Self::Input => "Input",
             Self::SettingUp => "Setting up",
             Self::Working => "Working",
-            Self::Waiting => "Waiting",
+            // No turn is open, yet the thread works.
+            Self::Waiting => "Working",
             Self::Limited => "Limited",
             Self::Failed => "Failed",
             Self::Woke => "Woke",
@@ -787,7 +788,10 @@ pub(crate) mod tests {
             (Some(Label::SettingUp), true)
         );
         assert_eq!(
-            labelled(|t| t.reason = Some(StatusReason::Background { count: 1 })),
+            labelled(|t| t.reason = Some(StatusReason::Background {
+                count: 1,
+                quiet: false,
+            })),
             (Some(Label::Waiting), true)
         );
         assert_eq!(

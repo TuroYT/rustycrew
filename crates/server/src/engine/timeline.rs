@@ -4,7 +4,7 @@
 use super::{Reply, actor::Actor, limits};
 use crate::util::{internal, new_id, now};
 use rustycrew_proto::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio::time::Instant;
 
 #[derive(Default)]
@@ -144,12 +144,39 @@ impl Timeline {
         })
     }
 
-    /// Commands and agents a turn left behind, not counting what those started themselves.
+    /// What a turn left behind, not counting what a task still running started itself.
+    fn left_behind(&self) -> impl Iterator<Item = (&Item, &ToolCall)> {
+        let running: HashSet<&ItemId> = self.background().map(|(item, _)| &item.id).collect();
+        self.background().filter(move |(item, _)| {
+            let parent = item.parent_id.as_ref();
+            parent.is_none_or(|parent| !running.contains(parent))
+        })
+    }
+
+    /// Commands and agents left behind.
     pub fn background_count(&self) -> u32 {
-        let own = self
-            .background()
-            .filter(|(item, _)| item.parent_id.is_none());
-        u32::try_from(own.count()).unwrap_or(u32::MAX)
+        u32::try_from(self.left_behind().count()).unwrap_or(u32::MAX)
+    }
+
+    /// Those that count as work at `now`, and when the next of them stops to. Agents count
+    /// for as long as they run, commands only for `patience`: a server never ends.
+    pub fn working(&self, now: Millis, patience: Millis) -> (u32, Option<Millis>) {
+        let (mut count, mut next) = (0_u32, None::<Millis>);
+        for (item, call) in self.left_behind() {
+            let is_agent = call.kind == ToolKind::Subagent
+                || call.agent.is_some()
+                // It resumed a subagent.
+                || call.name == "SendMessage";
+            if !is_agent {
+                let until = item.created_at.saturating_add(patience);
+                if until <= now {
+                    continue;
+                }
+                next = Some(next.map_or(until, |next| next.min(until)));
+            }
+            count = count.saturating_add(1);
+        }
+        (count, next)
     }
 
     /// Subagents at work. A workflow is not one: see [`super::crew::Book::at_work`].
@@ -218,7 +245,7 @@ impl Actor {
         } else {
             self.timeline.open.remove(key);
         }
-        if self.follow_rows() {
+        if self.follow_rows(self.live.is_some()) {
             self.save_thread(&gate).await?;
         }
         Ok(())
@@ -296,7 +323,7 @@ impl Actor {
         self.crew.stop_all();
         self.flush_crew().await?;
         self.crew.clear();
-        if self.follow_rows() {
+        if self.follow_rows(false) {
             self.save_alone().await?;
         }
         Ok(())
@@ -466,5 +493,42 @@ mod tests {
             (timeline.background_count(), timeline.subagent_count()),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn what_counts_as_work_left_behind() {
+        let mut timeline = Timeline::after(0);
+        let put = |timeline: &mut Timeline, key: &str, parent: Option<&str>, body: ItemBody| {
+            let item = timeline.item(key, parent, None, body);
+            let row = OpenRow {
+                item,
+                live: false,
+                unsaved: false,
+            };
+            timeline.open.insert(key.to_owned(), row);
+        };
+        put(&mut timeline, "agent", None, tool(ToolStatus::Running));
+        // Left by a subagent that has returned: its row is closed.
+        put(
+            &mut timeline,
+            "nested",
+            Some("gone"),
+            background(ToolKind::Command),
+        );
+        assert_eq!(timeline.background_count(), 1);
+        put(&mut timeline, "sub", None, background(ToolKind::Subagent));
+        put(
+            &mut timeline,
+            "inside",
+            Some("sub"),
+            background(ToolKind::Command),
+        );
+        assert_eq!(timeline.background_count(), 2);
+        let began = timeline.open["nested"].item.created_at;
+        let (count, next) = timeline.working(began, 1000);
+        assert_eq!((count, next), (2, Some(began + 1000)));
+        assert_eq!(timeline.working(began + 999, 1000).0, 2);
+        // At the bound, only the subagent is left.
+        assert_eq!(timeline.working(began + 1000, 1000), (1, None));
     }
 }

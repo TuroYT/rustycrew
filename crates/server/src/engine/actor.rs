@@ -110,6 +110,10 @@ pub(super) struct Actor {
     written: mpsc::Receiver<AgentEvent>,
     /// Read from the agent but not handled yet.
     pub next_event: Option<AgentEvent>,
+    /// Until when the thread counts as at work although its last background task ended.
+    pub hold: Option<Instant>,
+    /// When to look again at what still runs.
+    pub review_at: Option<Instant>,
     pub deferred: VecDeque<Deferred>,
     deleting: bool,
     ended: bool,
@@ -124,6 +128,7 @@ enum Wake {
     Event(Option<AgentEvent>),
     Flush,
     Kill,
+    Review,
     Idle,
 }
 
@@ -186,6 +191,8 @@ impl Actor {
             rows,
             written,
             next_event: None,
+            hold: None,
+            review_at: None,
             deferred: VecDeque::new(),
             deleting: false,
             ended: false,
@@ -215,6 +222,7 @@ impl Actor {
             }
             () = at(flush_at) => Wake::Flush,
             () = at(kill_at) => Wake::Kill,
+            () = at(self.review_at) => Wake::Review,
             event = next(&mut self.live), if listening => Wake::Event(event),
             () = sleep_until(idle_at), if idle => Wake::Idle,
         }
@@ -245,6 +253,7 @@ impl Actor {
             Wake::Event(None) => self.agent_gone(None).await,
             Wake::Flush => self.flush().await,
             Wake::Kill => self.kill().await,
+            Wake::Review => self.review().await,
             Wake::Idle => Ok(()),
         }
     }
@@ -419,10 +428,10 @@ impl Actor {
             }
             None => None,
         };
-        if patch.archived == Some(true) && self.open.is_some() {
+        if patch.archived == Some(true) && (self.open.is_some() || self.thread.is_working()) {
             return conflict("The agent is still working. Stop it before you archive this thread.");
         }
-        let background = self.timeline.background_count();
+        let background = self.unfinished_background();
         self.thread
             .check_place(&patch, self.queue.len(), background, now())?;
         if let Some(title) = title {
@@ -441,6 +450,12 @@ impl Actor {
             self.retire().await?;
         }
         Ok(self.thread.clone())
+    }
+
+    /// Background tasks that settling the thread would cut short.
+    pub(super) fn unfinished_background(&self) -> u32 {
+        let count = self.timeline.background_count();
+        count.max(u32::from(self.thread.is_working()))
     }
 
     /// The agent gets a new permission mode at once, everything else next turn.
@@ -564,7 +579,17 @@ impl Actor {
             self.save_alone().await?;
         }
         let grace = self.app.engine.timing.stop_grace;
-        if self.open.is_none() && self.timeline.background_count() > 0 {
+        if self.open.is_none() && self.unfinished_background() > 0 {
+            if self.thread.is_working() {
+                // Stopped, not done. Whoever pressed Stop was looking.
+                let now = now();
+                (self.thread.reason, self.hold) = (None, None);
+                self.thread.last_turn_outcome = Some(TurnOutcome::Interrupted);
+                self.thread.last_turn_ended_at = Some(now);
+                self.thread.see(now);
+                self.retire().await?;
+                return self.save_alone().await;
+            }
             // What the last turn left behind ends with its agent.
             return self.retire().await;
         }

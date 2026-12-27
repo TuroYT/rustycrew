@@ -30,13 +30,16 @@ use std::{
 /// - `history`: lists the prompts of this conversation
 /// - `status`: tells the model, effort and mode in use
 /// - `background`: ends the turn, then starts one by itself
+/// - `bgagent`: ends the turn while a subagent goes on, then tells what it found
+/// - `bgresume`: the same with a subagent that was sent a message
+/// - `devserver`: ends the turn and leaves a command running that never ends
 /// - `compact`: compacts the conversation
 /// - `fail`: ends with an error
 /// - `limit`: ends because the usage limit is reached, for three hours
 /// - `crash`: exits in the middle of the turn
 /// - `hang`: never ends and ignores interrupts
 /// - `stubborn`: the same, and stays when the client is gone
-pub const KEYWORDS: [&str; 19] = [
+pub const KEYWORDS: [&str; 22] = [
     "edit",
     "run",
     "ask",
@@ -50,6 +53,9 @@ pub const KEYWORDS: [&str; 19] = [
     "history",
     "status",
     "background",
+    "bgagent",
+    "bgresume",
+    "devserver",
     "compact",
     "fail",
     "limit",
@@ -187,6 +193,15 @@ pub trait Stage {
     fn background(&mut self) -> Step {
         Ok(())
     }
+    /// Leaves a subagent at work and reports on it later. With `resumed`, one that had
+    /// finished and was sent a message.
+    fn background_agent(&mut self, _resumed: bool) -> Step {
+        Ok(())
+    }
+    /// Leaves a command running for as long as the process.
+    fn server(&mut self) -> Step {
+        Ok(())
+    }
     fn compact(&mut self) -> Step {
         Ok(())
     }
@@ -268,6 +283,18 @@ fn play_one(stage: &mut dyn Stage, scene: &str, prompt: &str) -> Step<End> {
         "background" => {
             say(stage, "I started a task and will tell you when it is done.")?;
             stage.background()?;
+        }
+        "bgagent" => {
+            say(stage, "An agent is looking into it.")?;
+            stage.background_agent(false)?;
+        }
+        "bgresume" => {
+            say(stage, "I asked the agent to look again.")?;
+            stage.background_agent(true)?;
+        }
+        "devserver" => {
+            say(stage, "The server is running.")?;
+            stage.server()?;
         }
         "compact" => stage.compact()?,
         "fail" => {

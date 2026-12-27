@@ -518,7 +518,7 @@ fn wait_time(args: &Args, default: Duration) -> Result<Duration, ToolError> {
 async fn finish_wait(ctx: &Ctx, id: &ThreadId, timeout: Duration) -> ToolResult {
     let thread = delegate::wait(&ctx.app, &ctx.me.id, id, timeout).await?;
     let mut report = delegate::report(&ctx.app, &thread, &ctx.me.id).await;
-    if thread.status.is_busy()
+    if thread.is_at_work()
         && !thread.status.needs_user()
         && let Some(fields) = report.as_object_mut()
     {

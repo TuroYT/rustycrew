@@ -141,7 +141,10 @@ struct Claude {
     open_tools: Vec<String>,
     /// Task ids and what they show.
     tasks: Vec<(String, Progress)>,
-    background: Option<(Instant, String)>,
+    /// When the background task ends, its id and the call that began it.
+    background: Option<(Instant, &'static str, String)>,
+    /// Commands left running until the process ends.
+    servers: Vec<String>,
     turn_tokens: u64,
     results: u64,
     /// What it answers when it was started to name a thread.
@@ -175,6 +178,7 @@ impl Claude {
             open_tools: Vec::new(),
             tasks: Vec::new(),
             background: None,
+            servers: Vec::new(),
             turn_tokens: 0,
             results: 0,
             title: None,
@@ -192,7 +196,7 @@ impl Claude {
             if self.closed {
                 return 0;
             }
-            let due = self.background.as_ref().map(|(due, _)| *due);
+            let due = self.background.as_ref().map(|(due, ..)| *due);
             match due.map(|due| due.saturating_duration_since(Instant::now())) {
                 Some(Duration::ZERO) => self.background_turn(),
                 wait => self.listen(wait.unwrap_or(Duration::from_secs(3600))),
@@ -344,13 +348,14 @@ impl Claude {
     }
 
     fn background_turn(&mut self) {
-        let Some((_, id)) = self.background.take() else {
+        let Some((_, task, id)) = self.background.take() else {
             return;
         };
         self.emit(json!({
-            "type": "system", "subtype": "task_notification", "task_id": "b1", "tool_use_id": id,
+            "type": "system", "subtype": "task_notification", "task_id": task, "tool_use_id": id,
             "status": "completed", "output_file": "", "summary": "The task finished",
         }));
+        self.list_tasks();
         self.start_turn();
         let told = self
             .open(Channel::Answer)
@@ -360,6 +365,26 @@ impl Claude {
             Ok(()) => self.end_turn(None),
             Err(_) => self.abort_turn(),
         }
+    }
+
+    fn task_started(&mut self, task: &str, kind: &str, call: &str) {
+        self.emit(json!({
+            "type": "system", "subtype": "task_started", "task_id": task, "task_type": kind,
+            "tool_use_id": call, "description": "Task", "is_backgrounded": true,
+        }));
+    }
+
+    /// Every task that runs in the background now.
+    fn list_tasks(&mut self) {
+        let agent = self.background.as_ref().map(|(_, task, _)| *task);
+        let tasks: Vec<Value> = agent
+            .into_iter()
+            .chain(self.servers.iter().map(String::as_str))
+            .map(|task| json!({ "task_id": task }))
+            .collect();
+        self.emit(json!({
+            "type": "system", "subtype": "background_tasks_changed", "tasks": tasks,
+        }));
     }
 
     /// The answer of a command that does not involve the model.
@@ -965,6 +990,7 @@ impl Stage for Claude {
         let id = self.tool_use("Bash", &input);
         let result =
             json!({ "stdout": "", "stderr": "", "interrupted": false, "backgroundTaskId": "b1" });
+        self.task_started("b1", "local_bash", &id);
         self.tool_result(
             &id,
             "Command running in background with ID: b1",
@@ -972,7 +998,49 @@ impl Stage for Claude {
             result,
         );
         let due = Instant::now() + scaled(Duration::from_millis(1000));
-        self.background = Some((due, id));
+        self.background = Some((due, "b1", id));
+        self.list_tasks();
+        Ok(())
+    }
+
+    fn background_agent(&mut self, resumed: bool) -> Step {
+        let (name, input, result) = if resumed {
+            (
+                "SendMessage",
+                json!({ "to": "a7", "summary": "Look again", "message": "Look again" }),
+                json!({ "success": true, "resumedAgentId": "a7" }),
+            )
+        } else {
+            (
+                "Agent",
+                json!({ "description": "Look around", "prompt": "Look around",
+                    "subagent_type": "Explore", "run_in_background": true }),
+                json!({ "status": "async_launched", "agentId": "a7" }),
+            )
+        };
+        let id = self.tool_use(name, &input);
+        self.task_started("a7", "local_agent", &id);
+        self.tool_result(&id, "The agent works in the background.", false, result);
+        let due = Instant::now() + scaled(Duration::from_millis(1500));
+        self.background = Some((due, "a7", id));
+        self.list_tasks();
+        Ok(())
+    }
+
+    fn server(&mut self) -> Step {
+        let input = json!({ "command": "npm run dev", "run_in_background": true });
+        let id = self.tool_use("Bash", &input);
+        self.task_started("s1", "local_bash", &id);
+        let result =
+            json!({ "stdout": "", "stderr": "", "interrupted": false, "backgroundTaskId": "s1" });
+        self.tool_result(
+            &id,
+            "Command running in background with ID: s1",
+            false,
+            result,
+        );
+        self.servers.push("s1".to_owned());
+        self.list_tasks();
         Ok(())
     }
 

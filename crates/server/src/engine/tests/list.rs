@@ -181,8 +181,13 @@ async fn background_work_is_shown_and_ends_with_stop() {
         })
         .await;
     let id = world.start("background").await;
-    let waiting =
-        |view: &ThreadView| view.thread.reason == Some(StatusReason::Background { count: 1 });
+    let waiting = |view: &ThreadView| {
+        let young = StatusReason::Background {
+            count: 1,
+            quiet: false,
+        };
+        view.thread.reason == Some(young)
+    };
     let view = world.until(&id, waiting).await;
     assert_eq!(view.thread.status, ThreadStatus::Idle);
     assert!(view.thread.is_working());
@@ -197,6 +202,107 @@ async fn background_work_is_shown_and_ends_with_stop() {
     assert_eq!(view.thread.reason, None);
     assert_eq!(tools(&view)[0].status, ToolStatus::Cancelled);
     world.patch(&id, settle(true)).await;
+}
+
+fn quick() -> Timing {
+    Timing {
+        handover: Duration::from_millis(300),
+        ..Timing::default()
+    }
+}
+
+#[tokio::test]
+async fn a_thread_is_done_only_when_its_background_agent_is() {
+    for scenario in ["bgagent", "bgresume"] {
+        let world = World::with(quick()).await;
+        let (_, mut frames) = world.app.hub.connect();
+        let id = world.start(scenario).await;
+        let view = world.until(&id, |view| view.thread.reason.is_some()).await;
+        assert_eq!(view.thread.status, ThreadStatus::Idle, "{scenario}");
+        assert!(
+            view.thread.is_working() && !view.thread.is_done(),
+            "{scenario}"
+        );
+        let turn_ended = view.thread.last_turn_ended_at.unwrap();
+        // It takes messages meanwhile, and cannot be put away.
+        assert!(!view.thread.status.is_busy());
+        world.refusal(&id, settle(true)).await;
+
+        let done = |view: &ThreadView| view.thread.reason.is_none() && view.thread.is_done();
+        let view = world.until(&id, done).await;
+        assert_eq!(view.thread.status, ThreadStatus::Idle);
+        assert!(view.thread.last_turn_ended_at.unwrap() > turn_ended);
+        // Told once, at the very end.
+        let mut before = None;
+        let mut news = Vec::new();
+        while let Ok(frame) = frames.try_recv() {
+            if let ServerFrame::Shell {
+                change: ShellChange::Thread { thread },
+            } = frame
+            {
+                news.extend(News::of(before, &thread));
+                before = Some(thread.shown_status());
+            }
+        }
+        assert_eq!(news, [News::Finished], "{scenario}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_left_running_does_not_keep_a_thread_working() {
+    let timing = Timing {
+        command_working: Duration::from_millis(1500),
+        ..quick()
+    };
+    let mut world = World::with(timing).await;
+    let id = world.start("devserver").await;
+    let view = world.until(&id, |view| view.thread.reason.is_some()).await;
+    assert!(view.thread.is_working(), "{:?}", view.thread);
+    // Nothing happens, and it becomes a server all the same.
+    let view = world.until(&id, |view| view.thread.is_done()).await;
+    let left = StatusReason::Background {
+        count: 1,
+        quiet: true,
+    };
+    assert_eq!(view.thread.reason, Some(left));
+    // Settling would still end it.
+    world.refusal(&id, settle(true)).await;
+    world.interrupt(&id).await;
+    let view = world.view(&id).await;
+    assert_eq!(view.thread.reason, None);
+    assert_eq!(
+        view.thread.last_turn_outcome,
+        Some(TurnOutcome::Completed),
+        "ending a server stops no work"
+    );
+    world.restart().await;
+    assert_eq!(world.view(&id).await.thread.reason, None);
+}
+
+#[tokio::test]
+async fn stop_ends_background_agents_without_calling_them_done() {
+    let world = World::new().await;
+    let id = world.start("devserver").await;
+    world.until(&id, |view| view.thread.reason.is_some()).await;
+    world.interrupt(&id).await;
+    let view = world.view(&id).await;
+    assert_eq!(view.thread.reason, None);
+    assert!(!view.thread.is_done() && !view.thread.is_unread());
+    assert_eq!(
+        view.thread.last_turn_outcome,
+        Some(TurnOutcome::Interrupted)
+    );
+}
+
+#[tokio::test]
+async fn a_restart_of_the_server_leaves_nothing_working() {
+    let mut world = World::new().await;
+    let id = world.start("devserver").await;
+    world.until(&id, |view| view.thread.reason.is_some()).await;
+    world.restart().await;
+    let view = world.view(&id).await;
+    assert_eq!(view.thread.reason, None);
+    assert!(!view.thread.is_working());
 }
 
 #[tokio::test]

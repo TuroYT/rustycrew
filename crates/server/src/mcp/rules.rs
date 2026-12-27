@@ -89,7 +89,7 @@ pub fn is_child_of(thread: &Thread, parent: &ThreadId) -> bool {
 pub fn live_children(all: &[Thread], parent: &ThreadId) -> usize {
     all.iter()
         .filter(|thread| thread.archived_at.is_none() && is_child_of(thread, parent))
-        .filter(|thread| thread.status.is_busy())
+        .filter(|thread| thread.is_at_work())
         .count()
 }
 

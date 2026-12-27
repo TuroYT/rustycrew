@@ -293,7 +293,10 @@ fn ask_restart(chat: Chat) {
             },
         );
     };
-    if untrack(|| chat.status().is_busy()) {
+    if untrack(|| {
+        chat.thread
+            .with(|t| t.as_ref().is_some_and(Thread::is_at_work))
+    }) {
         app.ui.ask(
             Question::new(
                 "Restart the agent now?",

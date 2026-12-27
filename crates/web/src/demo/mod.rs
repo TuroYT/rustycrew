@@ -653,7 +653,7 @@ impl Demo {
         let mut thread = self.thread(id)?;
         let queued = self.views.borrow().get(id).map_or(0, |v| v.queue.len());
         let background = match thread.reason {
-            Some(StatusReason::Background { count }) => count,
+            Some(StatusReason::Background { count, .. }) => count,
             _ => 0,
         };
         thread.check_place(&patch, queued, background, now)?;

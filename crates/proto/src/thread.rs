@@ -38,7 +38,13 @@ pub enum StatusReason {
     /// Starting: the worktree is being created and prepared.
     SettingUp,
     /// Idle, but commands or agents the turn left behind still run.
-    Background { count: u32 },
+    Background {
+        count: u32,
+        /// Only commands that have run long enough to be taken for servers: the work is
+        /// done all the same.
+        #[serde(default)]
+        quiet: bool,
+    },
     /// Failed: the agent's usage limit is reached.
     UsageLimited { resets_at: Option<Millis> },
     /// From a newer peer. Cannot be sent.
@@ -126,6 +132,7 @@ pub struct Thread {
     pub last_user_message_at: Option<Millis>,
     /// Start of the latest turn, running or not.
     pub turn_started_at: Option<Millis>,
+    /// When the latest work ended: a turn, or later what it left running.
     pub last_turn_ended_at: Option<Millis>,
     pub last_turn_outcome: Option<TurnOutcome>,
     /// When it last asked for an approval or an answer. Stays after that.
@@ -202,14 +209,15 @@ impl Thread {
         at.is_some_and(|at| self.last_visited_at.is_none_or(|visited| at > visited))
     }
 
-    /// A turn ended or a snooze was over since the last visit.
+    /// Work ended or a snooze was over since the last visit.
     pub fn is_unread(&self) -> bool {
-        self.unseen(self.last_turn_ended_at) || self.has_woken()
+        (!self.is_working() && self.unseen(self.last_turn_ended_at)) || self.has_woken()
     }
 
     /// Finished, and the user has not looked yet.
     pub fn is_done(&self) -> bool {
         self.status == ThreadStatus::Idle
+            && !self.is_working()
             && self.last_turn_outcome == Some(TurnOutcome::Completed)
             && self.unseen(self.last_turn_ended_at)
     }
@@ -223,8 +231,26 @@ impl Thread {
     pub fn is_working(&self) -> bool {
         match self.status {
             ThreadStatus::Starting | ThreadStatus::Running => true,
-            ThreadStatus::Idle => matches!(self.reason, Some(StatusReason::Background { .. })),
+            ThreadStatus::Idle => {
+                matches!(
+                    self.reason,
+                    Some(StatusReason::Background { quiet: false, .. })
+                )
+            }
             _ => false,
+        }
+    }
+
+    /// A turn is open, or what one left behind still works.
+    pub fn is_at_work(&self) -> bool {
+        self.status.is_busy() || self.is_working()
+    }
+
+    /// The status a person should be told: a thread at work does not rest.
+    pub fn shown_status(&self) -> ThreadStatus {
+        match self.status {
+            ThreadStatus::Idle if self.is_working() => ThreadStatus::Running,
+            status => status,
         }
     }
 

@@ -1652,3 +1652,113 @@ fn ultracode_is_said_to_be_off_only_when_it_was_asked_for_and_not_taken() {
     assert!(notices(true, json!({ "model": "m" })).is_empty());
     assert!(notices(false, off).is_empty());
 }
+
+fn system(subtype: &str, fields: Value) -> Value {
+    let mut frame = json!({ "type": "system", "subtype": subtype });
+    frame
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    frame
+}
+
+fn started_in_background(task: &str, kind: &str, call: &str) -> Value {
+    let fields = json!({ "task_id": task, "task_type": kind, "tool_use_id": call,
+        "is_backgrounded": true });
+    system("task_started", fields)
+}
+
+#[test]
+fn a_resumed_subagent_and_a_watched_command_run_in_the_background() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let agent = tool_use("a", "Agent", json!({"description": "Dig"}));
+    events(&mut machine, assistant("1", None, agent));
+    events(&mut machine, started_in_background("x", "local_agent", "a"));
+    let launched = json!({"status": "async_launched", "agentId": "x"});
+    events(
+        &mut machine,
+        tool_result("a", json!("Launched"), false, launched),
+    );
+    let done = json!({ "task_id": "x", "tool_use_id": "a", "status": "completed" });
+    events(&mut machine, system("task_notification", done));
+
+    // Neither result says that the work goes on.
+    for (call, name, task, kind, result) in [
+        (
+            "m",
+            "SendMessage",
+            "x",
+            "local_agent",
+            json!({"success": true, "resumedAgentId": "x"}),
+        ),
+        (
+            "w",
+            "Monitor",
+            "y",
+            "local_bash",
+            json!({"taskId": "y", "persistent": false}),
+        ),
+    ] {
+        let used = tool_use(call, name, json!({}));
+        events(&mut machine, assistant(call, None, used));
+        events(&mut machine, started_in_background(task, kind, call));
+        let row = events(&mut machine, tool_result(call, json!("ok"), false, result));
+        let row = rows(&row);
+        let row = tool(&row[0].1);
+        assert!(row.background && row.is_running(), "{name}");
+    }
+    let end = events(&mut machine, result(json!({})));
+    assert!(rows(&end).is_empty(), "both go on");
+
+    // What the resumed subagent does is still filed under its first call, and goes on too.
+    let child = tool_use("b", "Bash", json!({"command": "ls"}));
+    events(&mut machine, assistant("2", Some("a"), child));
+    prompt(&mut machine, "more");
+    let end = events(&mut machine, result(json!({})));
+    assert!(rows(&end).is_empty(), "{:?}", rows(&end));
+
+    let done = json!({ "task_id": "x", "tool_use_id": "m", "status": "completed" });
+    let done = events(&mut machine, system("task_notification", done));
+    assert!(!tool(&rows(&done)[0].1).is_running());
+}
+
+#[test]
+fn a_task_that_leaves_the_list_without_a_word_is_over() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let bash = tool_use("a", "Bash", json!({"command": "serve"}));
+    events(&mut machine, assistant("1", None, bash));
+    let list = |ids: &[&str]| {
+        let tasks: Vec<Value> = ids.iter().map(|id| json!({ "task_id": id })).collect();
+        system("background_tasks_changed", json!({ "tasks": tasks }))
+    };
+    // The list may name a task before its own frame does.
+    assert!(rows(&events(&mut machine, list(&["x"]))).is_empty());
+    events(&mut machine, started_in_background("x", "local_bash", "a"));
+    let started = json!({"backgroundTaskId": "x"});
+    events(&mut machine, tool_result("a", json!("ok"), false, started));
+    events(&mut machine, result(json!({})));
+    assert!(rows(&events(&mut machine, list(&["x", "other"]))).is_empty());
+    let gone = events(&mut machine, list(&[]));
+    assert_eq!(tool(&rows(&gone)[0].1).status, ToolStatus::Completed);
+    assert!(rows(&events(&mut machine, list(&[]))).is_empty());
+    // A frame without the list says nothing.
+    events(&mut machine, system("background_tasks_changed", json!({})));
+}
+
+#[test]
+fn a_task_that_ended_before_its_call_returned_does_not_stay() {
+    let mut machine = connected();
+    prompt(&mut machine, "hi");
+    let watch = tool_use("w", "Monitor", json!({}));
+    events(&mut machine, assistant("1", None, watch));
+    events(&mut machine, started_in_background("y", "local_bash", "w"));
+    let done = json!({ "task_id": "y", "tool_use_id": "w", "status": "completed" });
+    events(&mut machine, system("task_notification", done));
+    let row = events(
+        &mut machine,
+        tool_result("w", json!("ok"), false, json!({"taskId": "y"})),
+    );
+    assert!(!tool(&rows(&row)[0].1).is_running());
+}

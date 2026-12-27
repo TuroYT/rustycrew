@@ -838,7 +838,13 @@ async fn recover_closes_what_a_crash_left_open() {
     .unwrap();
     // What was left behind by a finished turn, and a limit that has not ended.
     for (id, reason) in [
-        ("done", StatusReason::Background { count: 1 }),
+        (
+            "done",
+            StatusReason::Background {
+                count: 1,
+                quiet: false,
+            },
+        ),
         ("calm", StatusReason::UsageLimited { resets_at: Some(7) }),
     ] {
         let mut resting = thread(id, "p");

@@ -22,7 +22,10 @@ use crate::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use rustycrew_platform::path::with_slashes;
 use serde_json::{Map, Value, json};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 /// Model name of messages Claude Code writes itself.
 const SYNTHETIC: &str = "<synthetic>";
@@ -230,6 +233,12 @@ pub(super) struct Machine {
     workflows: Workflows,
     /// The task behind a row, for subagents.
     task_ids: HashMap<String, String>,
+    /// Tasks Claude Code says run in the background, each with the call that began them.
+    running: HashMap<String, String>,
+    /// The call that first began a subagent: what a resumed one does is still filed under it.
+    first_calls: HashMap<String, String>,
+    /// The background tasks of the last list Claude Code sent.
+    listed: HashSet<String>,
     /// The last plan file written: a request to leave plan mode may not repeat it.
     plan: Option<String>,
     spending: Spending,
@@ -265,6 +274,9 @@ impl Machine {
             tasks: Tasks::default(),
             workflows: Workflows::default(),
             task_ids: HashMap::new(),
+            running: HashMap::new(),
+            first_calls: HashMap::new(),
+            listed: HashSet::new(),
             plan: None,
             spending: Spending::new(resumed),
             commands: Vec::new(),
@@ -406,6 +418,9 @@ impl Machine {
         }
         self.workflows.stop_all(usage::now());
         self.task_ids.clear();
+        self.running.clear();
+        self.first_calls.clear();
+        self.listed.clear();
     }
 
     fn emit(&mut self, event: AgentEvent) {
@@ -686,7 +701,8 @@ impl Machine {
                 self.item(&key, None, ItemBody::Assistant { text, streaming });
             }
             "permission_denied" => self.denied.push(text("tool_use_id").to_owned()),
-            "task_notification" => self.background_done(frame),
+            "task_notification" => self.task_ended(frame),
+            "background_tasks_changed" => self.background_listed(frame),
             _ => {}
         }
     }
@@ -1034,6 +1050,13 @@ impl Machine {
         };
         let stopped = denied || interrupting;
         tools::settle(&mut row.call, block, result, &self.root, stopped);
+        // Not every launch says so in its result: resuming a subagent and watching a
+        // command do not.
+        if !failed && self.running.values().any(|call| call == id) {
+            row.call.background = true;
+            row.call.status = ToolStatus::Running;
+            row.call.exit_code = None;
+        }
         self.launched(id, result);
         self.settle_row(id);
     }
@@ -1284,8 +1307,16 @@ impl Machine {
     /// Whether a row, or the row it belongs to, outlives the turn.
     fn is_background(&self, id: Option<&str>) -> bool {
         let mut id = id;
+        // The row of a resumed subagent's first call is closed, yet it works again.
+        let resumed = |call: &str| {
+            let mut first = self.first_calls.iter();
+            first.any(|(task, first)| first == call && self.running.contains_key(task))
+        };
         // A chain is as long as subagents are nested. The bound only guards against a loop.
         for _ in 0..16 {
+            if id.is_some_and(resumed) {
+                return true;
+            }
             let Some(row) = id.and_then(|id| self.rows.get(id)) else {
                 return false;
             };

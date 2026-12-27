@@ -346,7 +346,7 @@ impl Actor {
             .await
             .map_err(internal)?;
         gate.publish(ThreadChange::Crew { crew });
-        if self.follow_rows() {
+        if self.follow_rows(self.live.is_some()) {
             self.save_thread(&gate).await?;
         }
         Ok(())

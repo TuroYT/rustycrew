@@ -308,7 +308,7 @@ pub fn ThreadStrip(
         let Some(thread) = thread.get_untracked() else {
             return;
         };
-        if thread.status.is_busy() {
+        if thread.is_at_work() {
             app.ui
                 .toasts
                 .error("Stop the current turn to switch branches.");
