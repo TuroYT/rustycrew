@@ -94,8 +94,8 @@ impl Board {
         self.app.review.go_to_crew(&self.chat.id(), place);
         // What had the focus may have gone.
         request_animation_frame(move || {
-            let is_lost = crate::ui::focused().is_none_or(|now| now.tag_name() == "BODY");
-            if is_lost {
+            if is_lost() {
+                self.focus_root();
                 self.focus(".crew-back");
             }
         });
@@ -127,7 +127,11 @@ impl Board {
                 };
                 self.find("[data-crew]").into_iter().find(named)
             });
-            crate::ui::refocus(row.as_ref());
+            if row.is_some() {
+                crate::ui::refocus(row.as_ref());
+            } else if is_lost() {
+                self.focus_root();
+            }
         });
         true
     }
@@ -140,4 +144,15 @@ impl Board {
     pub fn focus(self, selector: &str) {
         crate::ui::refocus(self.find(selector).first());
     }
+
+    /// Keeps the keys in the panel when there is nothing better to give the focus to.
+    fn focus_root(self) {
+        if let Some(root) = self.root.try_get_untracked().flatten() {
+            let _ = root.focus();
+        }
+    }
+}
+
+fn is_lost() -> bool {
+    crate::ui::focused().is_none_or(|now| now.tag_name() == "BODY")
 }
