@@ -143,6 +143,8 @@ async fn places_that_are_no_machine_are_named() {
     let address = format!("http://{}", web.local_addr().unwrap());
     let answers = tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
+        // A tunnel whose machine is off.
+        drop(web.accept().await.unwrap());
         for answer in ["404 Not Found", "503 Service Unavailable"] {
             let (mut tcp, _) = web.accept().await.unwrap();
             let answer = format!("HTTP/1.1 {answer}\r\ncontent-length: 0\r\n\r\n");
@@ -151,6 +153,8 @@ async fn places_that_are_no_machine_are_named() {
             tokio::io::copy(&mut tcp, &mut tokio::io::sink()).await.ok();
         }
     });
+    let error = phone.pair(&address, CODE).await.unwrap_err();
+    assert!(matches!(error, CoreError::Unreachable { .. }), "{error}");
     let error = phone.pair(&address, CODE).await.unwrap_err();
     assert!(matches!(error, CoreError::NotAMachine { .. }), "{error}");
     let error = phone.pair(&address, CODE).await.unwrap_err();
