@@ -143,6 +143,39 @@ fn turn_end(events: &[AgentEvent]) -> (TurnStatus, Option<String>) {
         .expect("a turn ended")
 }
 
+/// Leaves the task nothing of what Tokio lets it do before it has to give way, as after many
+/// lines in a row.
+async fn use_up_budget() {
+    use tokio::task::coop::{consume_budget, has_budget_remaining};
+    while has_budget_remaining() {
+        consume_budget().await;
+    }
+}
+
+#[tokio::test]
+async fn an_answer_is_seen_by_a_task_that_has_to_give_way() {
+    let mut rig = Rig::new(|setup| setup.wanted = Wanted::new(Some("b".into()), None, false));
+    use_up_budget().await;
+    rig.machine.connect();
+    let id = rig.request("initialize")["id"].clone();
+    rig.reply(&id, json!({ "protocolVersion": 1 }));
+    let id = rig.request("session/new")["id"].clone();
+    let models = json!({ "currentModelId": "a", "availableModels": [
+        { "modelId": "a", "name": "A" }, { "modelId": "b", "name": "B" },
+    ] });
+    rig.reply(&id, json!({ "sessionId": "s1", "models": models }));
+    let id = rig.request("session/set_model")["id"].clone();
+    rig.reply(&id, json!({}));
+    let id = rig.prompt("go");
+    rig.update(json!({
+        "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Row 60" },
+    }));
+    // Nothing follows this line: what is not seen now is never seen.
+    rig.reply(&id, json!({ "stopReason": "end_turn" }));
+    assert_eq!(turn_end(&rig.events()), (TurnStatus::Completed, None));
+    assert!(!tokio::task::coop::has_budget_remaining());
+}
+
 fn options() -> Value {
     json!([
         { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
