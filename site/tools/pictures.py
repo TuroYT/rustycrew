@@ -143,7 +143,7 @@ async def share():
         async with Chrome(size) as c:
             await c.open(f"{base}site/tools/share.html?{name}", 2.5)
             await c.shot(TMP / f"{name}.png")
-            subprocess.run(["magick", TMP / f"{name}.png", "-strip", "-define", "png:compression-level=9", to], check=True)
+            await asyncio.to_thread(subprocess.run, ["magick", TMP / f"{name}.png", "-strip", "-define", "png:compression-level=9", to], check=True)
             print(to, to.stat().st_size // 1024, "KB", c.problems or "")
     for theme in ("light", "dark"):
         async with Chrome((1200, 700), theme=theme, dpr=2) as c:

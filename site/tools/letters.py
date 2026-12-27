@@ -32,7 +32,7 @@ def arc(p, q, r, big, sweep, n=48):
 
 def path(d):
     """The few path commands the icon uses."""
-    t = re.findall(r"[MLHVAQZz]|-?\d*\.?\d+", d)
+    t = re.findall(r"[MLHVAQZz]|-?(?:\d+(?:\.\d+)?|\.\d+)", d)
     i, rings, cur, cmd = 0, [], [], None
     def num():
         nonlocal i

@@ -1,12 +1,12 @@
 """Drives a headless Chrome over its own protocol. Needs google-chrome or chromium, and `websockets`."""
 import asyncio
 import base64
+import contextlib
 import gzip
 import http.server
 import json
 import pathlib
 import shutil
-import subprocess
 import tempfile
 import threading
 import urllib.request
@@ -72,7 +72,7 @@ class Chrome:
     async def __aenter__(self):
         self.home = tempfile.mkdtemp(prefix="site-chrome-")
         program = next(filter(None, map(shutil.which, ("google-chrome-stable", "google-chrome", "chromium"))))
-        self.process = subprocess.Popen([program, "--headless=new", "--remote-debugging-port=0", "--no-first-run", "--disable-extensions", f"--user-data-dir={self.home}", *self.flags, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.process = await asyncio.create_subprocess_exec(program, "--headless=new", "--remote-debugging-port=0", "--no-first-run", "--disable-extensions", f"--user-data-dir={self.home}", *self.flags, "about:blank", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         mark = pathlib.Path(self.home) / "DevToolsActivePort"
         while not (mark.exists() and mark.read_text().strip()):
             await asyncio.sleep(0.1)
@@ -93,8 +93,10 @@ class Chrome:
 
     async def __aexit__(self, *_):
         self.pump.cancel()
-        self.process.terminate()
-        self.process.wait()
+        # A Chrome that already died must not hide why.
+        with contextlib.suppress(ProcessLookupError):
+            self.process.terminate()
+        await self.process.wait()
         shutil.rmtree(self.home, ignore_errors=True)
 
     async def _listen(self):

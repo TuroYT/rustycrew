@@ -13,7 +13,7 @@ function counts(changes) {
 function row(item, near) {
   const b = item.body;
   if (b.type === 'user') return `<p class="mine">${esc(b.text)}</p>`;
-  if (b.type === 'assistant') return b.text ? `<p>${esc(b.text.replace(/`/g, ''))}</p>` : '';
+  if (b.type === 'assistant') return b.text ? `<p>${esc(b.text.replaceAll('`', ''))}</p>` : '';
   if (b.type !== 'tool') return '';
   const stopped = b.status === 'cancelled' ? 'Declined' : '';
   const verb = stopped || (VERB[b.kind] || ['Used', 'Using'])[b.status === 'running' ? 1 : 0];

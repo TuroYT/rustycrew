@@ -174,7 +174,11 @@ fn a_whole_setup_is_previewed() {
     assert!(work.notes[0].contains("ANTHROPIC_KEY, OTHER_KEY"));
     assert_eq!(
         told(line("agent:claudeAgent"), "Arguments").as_deref(),
-        Some("--chrome --name \"a b\"")
+        Some("--name \"a b\"")
+    );
+    assert_eq!(
+        told(line("agent:claudeAgent"), "Claude in Chrome").as_deref(),
+        Some("On")
     );
     let codex = line("agent:codex");
     assert_eq!(told(codex, "Program").as_deref(), Some("/opt/codex é"));
@@ -356,6 +360,73 @@ fn the_default_agent_stays_on() {
     let claude = find_line(&plan, "agent:claudeAgent");
     assert_eq!(claude.state, ImportState::Same);
     assert!(claude.notes[0].contains("stays on"));
+}
+
+#[test]
+fn the_browser_of_claude_code_is_a_switch_and_not_an_argument() {
+    let theirs = Theirs::new();
+    let claude = |args: &str| json!({"driver": "claudeAgent", "config": {"launchArgs": args}});
+    theirs.put(
+        "settings.json",
+        json!({"providerInstances": {"claudeAgent": claude("--chrome"),
+            "both": claude("--chrome --no-chrome"),
+            "codex": {"driver": "codex", "config": {"launchArgs": "--chrome"}}}}),
+    );
+    // What an earlier import left behind.
+    let mut stored = Settings::default();
+    let old = AgentSettings {
+        args: vec!["--chrome".into()],
+        ..AgentSettings::default()
+    };
+    stored.agents.insert("claude".into(), old);
+    let (next, _) = settings(&stored, &theirs.read(), Pick::All);
+    let agent = |id: &str| &next.agents[&AgentId::new(id)];
+    assert!(agent("claude").chrome && agent("claude").args.is_empty());
+    assert!(!agent("both").chrome);
+    assert_eq!(agent("both").args, ["--chrome", "--no-chrome"]);
+    assert!(!agent("codex").chrome);
+    assert_eq!(agent("codex").args, ["--chrome"]);
+    let again = plan(&next, &[], &theirs.read());
+    for id in ["claudeAgent", "both", "codex"] {
+        let line = find_line(&again, &format!("agent:{id}"));
+        assert_eq!(line.state, ImportState::Same, "{id}: {:?}", line.changes);
+    }
+}
+
+#[test]
+fn what_an_agent_has_anyway_is_no_change() {
+    let theirs = Theirs::new();
+    theirs.put(
+        "settings.json",
+        json!({"providerInstances": {
+            "claudeAgent": {"driver": "claudeAgent", "displayName": "Claude Code", "config": {"binaryPath": "claude"}},
+            "codex": {"driver": "codex", "config": {"binaryPath": "codex"}},
+            "opencode": {"driver": "opencode", "enabled": true, "displayName": "OpenCode",
+                "config": {"binaryPath": "opencode", "serverUrl": "", "serverPassword": "", "customModels": []}}}}),
+    );
+    let ids = ["claudeAgent", "codex", "opencode"];
+    let plan = plan_of(&theirs);
+    for id in ids {
+        let line = find_line(&plan, &format!("agent:{id}"));
+        assert_eq!(line.state, ImportState::Same, "{id}: {:?}", line.changes);
+    }
+    let (next, _) = settings(&Settings::default(), &theirs.read(), Pick::All);
+    assert_eq!(next, Settings::default());
+
+    // Against another choice made here, the same words are a change.
+    let mut stored = Settings::default();
+    let other = AgentSettings {
+        name: "Mine".into(),
+        command: "/opt/mine".into(),
+        ..AgentSettings::default()
+    };
+    stored.agents.insert("opencode".into(), other);
+    let (next, _) = settings(&stored, &theirs.read(), Pick::All);
+    let agent = &next.agents[&AgentId::new("opencode")];
+    assert_eq!(
+        (agent.name.as_str(), agent.command.as_str()),
+        ("OpenCode", "opencode")
+    );
 }
 
 #[test]

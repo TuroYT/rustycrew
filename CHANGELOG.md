@@ -6,6 +6,13 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Importing from T3 Code turns `--chrome` into the Claude in Chrome switch instead of keeping it as an
+  argument.
+- The preview of an import no longer lists an agent as changed when T3 Code only repeats its usual name
+  or program.
+
 ## [0.3.0] - 2026-12-27
 
 Not tried yet: the Android app on a real phone, dictation with a real OpenRouter key, and recording

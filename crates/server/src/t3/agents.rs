@@ -14,12 +14,16 @@ struct Setup {
     driver: Option<Driver>,
     /// What it runs when T3 Code names no program.
     program: &'static str,
+    /// What it is called when it comes with RustyCrew.
+    title: &'static str,
     /// Comes with RustyCrew.
     built_in: bool,
     name: Option<String>,
     enabled: Option<bool>,
     command: Option<String>,
     args: Vec<String>,
+    /// Its arguments asked for the browser, which is a switch of its own here.
+    chrome: bool,
     env: BTreeMap<String, String>,
     /// Variables whose value was not read.
     secrets: Vec<String>,
@@ -45,11 +49,17 @@ pub fn id_of<'a>(found: &'a [Found], instance: &str) -> Option<&'a AgentId> {
     one.setup.is_ok().then_some(&one.id)
 }
 
-/// The kinds that both programs know: the driver in T3 Code, the agent here, its program.
-const KINDS: [(&str, &str, Driver, &str); 3] = [
-    ("claudeAgent", "claude", Driver::Claude, "claude"),
-    ("codex", "codex", Driver::Codex, "codex"),
-    ("opencode", "opencode", Driver::Acp, "opencode"),
+/// The kinds that both programs know: the driver in T3 Code, the agent here, its program, its name.
+const KINDS: [(&str, &str, Driver, &str, &str); 3] = [
+    (
+        "claudeAgent",
+        "claude",
+        Driver::Claude,
+        "claude",
+        "Claude Code",
+    ),
+    ("codex", "codex", Driver::Codex, "codex", "Codex"),
+    ("opencode", "opencode", Driver::Acp, "opencode", "OpenCode"),
 ];
 
 /// Every instance of T3 Code. The three that exist without being set up are listed too, so that
@@ -114,11 +124,7 @@ fn one(instance: &str, entry: &Value, id: AgentId, home: &Path) -> Found {
     let kind = KINDS.iter().find(|kind| kind.0 == driver);
     let title = match (name, kind) {
         (Some(name), _) => name.to_owned(),
-        (None, Some((built_in, id, ..))) if *built_in == instance => match *id {
-            "claude" => "Claude Code".into(),
-            "codex" => "Codex".into(),
-            _ => "OpenCode".into(),
-        },
+        (None, Some((built_in, .., title))) if *built_in == instance => (*title).into(),
         _ => instance.to_owned(),
     };
     Found {
@@ -147,13 +153,20 @@ fn setup(instance: &str, entry: &Value, driver: &str, home: &Path) -> Result<Set
         ..Setup::default()
     };
     match KINDS.iter().find(|kind| kind.0 == driver) {
-        Some(&(built_in, _, driver, program)) => {
+        Some(&(built_in, _, driver, program, title)) => {
             setup.driver = Some(driver);
             setup.program = program;
+            setup.title = title;
             setup.built_in = built_in == instance;
             let command = of("binaryPath").or_else(|| entry.get("binaryPath").and_then(text));
             setup.command = command.map(|command| expand(command, home));
             setup.args = of("launchArgs").map(split).unwrap_or_default();
+            // With `--no-chrome` beside it, both stay: which one wins is for Claude Code to say.
+            if driver == Driver::Claude && !setup.args.iter().any(|arg| arg == "--no-chrome") {
+                let all = setup.args.len();
+                setup.args.retain(|arg| arg != "--chrome");
+                setup.chrome = setup.args.len() < all;
+            }
         }
         None if driver == "acpRegistry" => {
             if of("source") != Some("local") {
@@ -303,18 +316,26 @@ impl Setup {
                 agent.command = self.program.into();
             }
         }
-        if let Some(name) = &self.name {
+        // T3 Code writes down the name and the program that an agent has anyway. Where nothing
+        // else was chosen here, that changes nothing.
+        let built_in = |value: &str, default: &str| self.built_in && value == default;
+        if let Some(name) = &self.name
+            && !(agent.name.is_empty() && built_in(name, self.title))
+        {
             agent.name.clone_from(name);
         }
         if let Some(enabled) = self.enabled {
             agent.enabled = enabled;
         }
-        if let Some(command) = &self.command {
+        if let Some(command) = &self.command
+            && !(agent.command.is_empty() && built_in(command, self.program))
+        {
             agent.command.clone_from(command);
         }
-        if !self.args.is_empty() {
+        if !self.args.is_empty() || self.chrome {
             agent.args.clone_from(&self.args);
         }
+        agent.chrome |= self.chrome;
         agent.env.extend(self.env.clone());
         for model in &self.models {
             if !agent.extra_models.contains(model) {
@@ -446,11 +467,18 @@ fn changes(
         }
     };
     add("Name", before.name.clone(), after.name.clone());
+    let state = |on: bool| if on { "On" } else { "Off" }.to_owned();
     if before.enabled != after.enabled {
-        let state = |on: bool| if on { "On" } else { "Off" }.to_owned();
         add("Turned on", state(before.enabled), state(after.enabled));
     }
     add("Program", before.command.clone(), after.command.clone());
+    if before.chrome != after.chrome {
+        add(
+            "Claude in Chrome",
+            state(before.chrome),
+            state(after.chrome),
+        );
+    }
     add("Arguments", joined(&before.args), joined(&after.args));
     add(
         "Models added",
