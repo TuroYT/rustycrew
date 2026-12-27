@@ -5,9 +5,8 @@ use super::approve::approve_here;
 use super::field::{Field, Purpose};
 use super::page::{Page, PageLink, forget_code};
 use super::use_connect;
-use crate::app::use_app;
 use crate::net::http::device_name;
-use crate::ui::{Button, Kind, Size, Spinner};
+use crate::ui::{Button, Kind, Size, Spinner, button_classes};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -60,12 +59,17 @@ enum View {
     Approving {
         name: String,
     },
+    /// It was added. It never opens by itself: the person presses to open it.
+    Done {
+        name: String,
+        machine: String,
+        approved: bool,
+    },
 }
 
 #[component]
 pub fn Add() -> impl IntoView {
     let connect = use_connect();
-    let app = use_app();
     let view = RwSignal::new(View::Typing);
     let typed = RwSignal::new(String::new());
     let problem = RwSignal::new(None::<String>);
@@ -134,13 +138,12 @@ pub fn Add() -> impl IntoView {
                         };
                         // Not when the page was left meanwhile.
                         if view.try_get_untracked().is_some() {
-                            app.ui.toasts.info(if approved {
-                                format!("{name} was added, and this browser is approved on it")
-                            } else {
-                                format!("{name} was added")
-                            });
                             forget_code(Page::Add);
-                            connect.go(Page::Machines);
+                            view.set(View::Done {
+                                name,
+                                machine: machine.clone(),
+                                approved,
+                            });
                         }
                         return;
                     }
@@ -201,6 +204,22 @@ pub fn Add() -> impl IntoView {
                         <Spinner/>
                         <span>"Approving this browser on "<bdi>{name}</bdi></span>
                     </p>
+                }.into_any(),
+                View::Done { name, machine, approved } => view! {
+                    <h1 class="cut-lg" dir="auto">{format!("{name} was added")}</h1>
+                    <p role="status">
+                        {if approved {
+                            "It is linked to your account, and this browser is approved on it."
+                        } else {
+                            "It is linked to your account. It asks for a pairing code the first time you open it."
+                        }}
+                    </p>
+                    <div class="standalone-actions">
+                        <a class=button_classes(Kind::Primary, Size::Sm) href=crate::remote::path_of(&machine) rel="external">
+                            <bdi>"Open "{name}</bdi>
+                        </a>
+                        <PageLink to=Page::Machines class="connect-link">"See my machines"</PageLink>
+                    </div>
                 }.into_any(),
                 View::Offer { offer, .. } => view! {
                     <Offer offer approves=pairing.with_value(Option::is_some) problem busy ask/>

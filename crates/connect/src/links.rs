@@ -20,6 +20,9 @@ use tokio::sync::oneshot;
 const MOST_OF_ADDRESS: usize = 8;
 const MOST_OF_NETWORK: usize = 32;
 const MOST: usize = 500;
+/// Requests that one account can hold at once: those it has looked at are not evicted, and
+/// those it has asked for wait for their machine.
+const MOST_OF_ACCOUNT: usize = 8;
 /// How long the browser that asked can still learn how it ended.
 const REMEMBERED: Millis = 5 * 60 * 1000;
 pub const LIFETIME: Millis = LINK_MINUTES as Millis * 60 * 1000;
@@ -52,8 +55,8 @@ struct Pending {
     expires_at: Millis,
     /// The account that asked first. Nobody else sees the request from then on.
     account: Option<String>,
-    /// Somebody who is signed in has seen it.
-    is_known: bool,
+    /// The account that was the first to see it, which keeps it in the list.
+    seen_by: Option<String>,
     tell: Option<oneshot::Sender<Asker>>,
     /// The id of the machine, or why it was not added.
     outcome: Option<Result<String, String>>,
@@ -110,7 +113,7 @@ impl Links {
                 address,
                 expires_at: now + LIFETIME,
                 account: None,
-                is_known: false,
+                seen_by: None,
                 tell: Some(tell),
                 outcome: None,
             },
@@ -125,11 +128,15 @@ impl Links {
     /// What the browser of an account sees of a request.
     pub fn look(&self, typed: &str, account: &str, now: Millis) -> Option<LinkOffer> {
         let mut pending = self.pending(now);
+        let waiting = |p: &&Pending| p.outcome.is_none() && p.seen_by.as_deref() == Some(account);
+        let has_room = pending.values().filter(waiting).count() < MOST_OF_ACCOUNT;
         let request = pending.get_mut(&codes::canonical(typed))?;
         if request.account.as_deref().is_some_and(|a| a != account) {
             return None;
         }
-        request.is_known = true;
+        if request.seen_by.is_none() && has_room {
+            request.seen_by = Some(account.to_owned());
+        }
         let Machine {
             name,
             system,
@@ -157,11 +164,15 @@ impl Links {
     /// Asks for a machine. False when there is no such request for this account.
     pub fn ask(&self, typed: &str, asker: Asker, now: Millis) -> bool {
         let mut pending = self.pending(now);
+        let claimed =
+            |p: &&Pending| p.outcome.is_none() && p.account.as_ref() == Some(&asker.account);
+        let has_room = pending.values().filter(claimed).count() < MOST_OF_ACCOUNT;
         let Some(request) = pending.get_mut(&codes::canonical(typed)) else {
             return false;
         };
         match &request.account {
             Some(account) => *account == asker.account,
+            None if !has_room => false,
             None => {
                 request.account = Some(asker.account.clone());
                 // Fails when the machine is just leaving, which the browser learns next.
@@ -177,7 +188,7 @@ fn most_useless(pending: &HashMap<String, Pending>) -> Option<String> {
     let unknown = || {
         pending
             .iter()
-            .filter(|(_, p)| !p.is_known && p.account.is_none())
+            .filter(|(_, p)| p.seen_by.is_none() && p.account.is_none())
     };
     let mut crowds: HashMap<IpAddr, usize> = HashMap::new();
     for (_, request) in unknown() {
@@ -324,13 +335,29 @@ mod tests {
     }
 
     #[test]
+    fn one_account_holds_few_requests() {
+        let links = Arc::new(Links::default());
+        let mut kept = Vec::new();
+        for index in 0..=MOST_OF_ACCOUNT {
+            let address = IpAddr::from([198, 51, 100, (index / 8) as u8]);
+            let (code, request, asked) = links.add(machine(), address, 0).unwrap();
+            assert!(links.look(&code, "eve", 0).is_some());
+            let taken = links.ask(&code, asker("eve"), 0);
+            assert_eq!(taken, index < MOST_OF_ACCOUNT, "{index}");
+            kept.push((code, request, asked));
+        }
+        let (last, ..) = &kept[MOST_OF_ACCOUNT];
+        assert!(links.ask(last, asker("ada"), 0));
+    }
+
+    #[test]
     fn a_list_that_people_look_at_is_full() {
         let links = Arc::new(Links::default());
         let mut kept = Vec::new();
         for index in 0..MOST {
             let address = IpAddr::from([198, 51, (index / 8) as u8, 1]);
             let (code, request, _) = links.add(machine(), address, 0).unwrap();
-            assert!(links.look(&code, "ada", 0).is_some());
+            assert!(links.look(&code, &format!("ada{}", index / 8), 0).is_some());
             kept.push(request);
         }
         assert!(links.add(machine(), HOME, 0).is_none());

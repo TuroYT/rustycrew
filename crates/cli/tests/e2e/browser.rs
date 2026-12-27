@@ -36,6 +36,7 @@ async fn add(page: &mut Page, world: &World, connect: &Connect) -> Exit {
     let done = linking.answer("y").await;
     page.sees("this browser is approved on it").await;
     page.picture("added").await;
+    page.press("See my machines").await;
     done
 }
 

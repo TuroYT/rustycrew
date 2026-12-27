@@ -2,6 +2,7 @@
 
 use super::{Failure, Reply, SESSION, Shared, Visitor, cookie_digest, from_our_page, now};
 use crate::{
+    limits::Key,
     relay::{Ending, Joined, Party},
     store::Seen,
     util::digest,
@@ -71,6 +72,8 @@ pub(super) async fn machine(
         let note = app.store.machine_version(machine.id.clone(), version);
         note.await?;
     }
+    let keys = [Key::Sockets(machine.account.clone())];
+    app.limits.take(&keys, now()).map_err(super::too_many)?;
     let party = Party::Machine {
         id: machine.id.clone(),
     };
@@ -84,7 +87,8 @@ pub(super) async fn machine(
         return Err(kept_out(&seen));
     }
     tracing::info!(machine = machine.id, address = %visitor, "machine connected");
-    Ok(open(app, joined, Pass::Machine(token), upgrade))
+    let slowed = slowed(&app, machine.account).await?;
+    Ok(open(app, joined, Pass::Machine(token), slowed, upgrade))
 }
 
 /// What the machine runs, from its `User-Agent`.
@@ -116,7 +120,13 @@ pub(super) async fn client(
     if super::entry::visit(&app, &headers).await?.is_none() {
         return Err(super::signed_out());
     }
-    Ok(open(app, joined, Pass::Session(token), upgrade))
+    let slowed = slowed(&app, visit.account.id).await?;
+    Ok(open(app, joined, Pass::Session(token), slowed, upgrade))
+}
+
+/// The account, when its sockets are slowed: every account but that of the owner.
+async fn slowed(app: &Shared, account: String) -> Reply<Option<String>> {
+    Ok((!app.store.is_owner(account.clone()).await?).then_some(account))
 }
 
 /// A machine that may come back later is told apart from one that has to be linked again.
@@ -143,12 +153,18 @@ fn crowded() -> Failure {
     )
 }
 
-fn open(app: Shared, joined: Joined, pass: Pass, upgrade: WebSocketUpgrade) -> Response {
+fn open(
+    app: Shared,
+    joined: Joined,
+    pass: Pass,
+    slowed: Option<String>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
     upgrade
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_upgrade(async move |socket| {
-            let end = drive(&app, &joined, &pass, socket).await;
+            let end = drive(&app, &joined, &pass, slowed.as_deref(), socket).await;
             tracing::debug!(?end, "socket ended");
             if let Pass::Machine(token) = &pass {
                 depart(&app, token, end).await;
@@ -205,13 +221,19 @@ impl End {
     }
 }
 
-async fn drive(app: &Shared, joined: &Joined, pass: &Pass, socket: WebSocket) -> End {
+async fn drive(
+    app: &Shared,
+    joined: &Joined,
+    pass: &Pass,
+    slowed: Option<&str>,
+    socket: WebSocket,
+) -> End {
     let (mut sink, stream) = socket.split();
     let mut stopping = app.stopping.clone();
     let end = tokio::select! {
         end = joined.ended() => End::Ended(end),
         _ = stopping.wait_for(|stopping| *stopping) => End::Stopping,
-        end = read(app, joined, pass, stream) => end,
+        end = read(app, joined, pass, slowed, stream) => end,
         end = write(joined, &mut sink) => end,
         end = keep_time(app, joined, pass) => end,
     };
@@ -235,6 +257,7 @@ async fn read(
     app: &Shared,
     joined: &Joined,
     pass: &Pass,
+    slowed: Option<&str>,
     mut stream: impl Stream<Item = Result<Message, axum::Error>> + Unpin,
 ) -> End {
     loop {
@@ -252,6 +275,14 @@ async fn read(
             }
             Some(Ok(Message::Close(_)) | Err(_)) | None => return End::Gone,
         };
+        if let Some(account) = slowed {
+            // Not reading is the brake: the other end fills its socket and waits.
+            let wait = app.throttle.take(account, bytes.len(), Instant::now());
+            // Even a sleep of no time waits for the next tick of the timer.
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+        }
         match joined.receive(&bytes) {
             Ok(None) => {}
             Ok(Some(absent)) => {

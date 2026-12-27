@@ -1,5 +1,6 @@
 //! Routes, sessions and the rules that every request obeys.
 
+mod account;
 mod adding;
 mod entry;
 mod link;
@@ -14,6 +15,7 @@ use crate::{
     passwords::{Busy, Passwords},
     relay::{Budget, Relay},
     store::{Store, Visit},
+    throttle::Throttle,
     util::{digest, now, random_bytes},
 };
 use anyhow::Context;
@@ -31,15 +33,16 @@ use axum::{
 };
 use rustycrew_assets::Assets;
 use rustycrew_connect_api::{
-    PAGE_MARK, Role, Session, Settings,
+    PAGE_MARK, Public, Role, Session, Settings,
     link::{LIST_PATIENCE, MachineList},
 };
 use rustycrew_proto::{ErrorCode, RpcError};
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     fmt::Display,
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 use tokio::{
@@ -52,6 +55,10 @@ use tokio::{
 const MAX_BODY: usize = 16 * 1024;
 /// How long open requests may take to finish when the server stops.
 const DRAIN: Duration = Duration::from_secs(5);
+/// How often what has had its time is deleted.
+const PURGE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// Pages of one account that may wait for a change of its list of machines.
+const MOST_WAITING: u32 = 32;
 
 /// The cookie of the session.
 const SESSION: &str = "__Host-rustycrew_connect";
@@ -67,6 +74,9 @@ pub(crate) struct App {
     assets: Assets,
     relay: Arc<Relay>,
     links: Arc<Links>,
+    throttle: Throttle,
+    /// For each account, the requests that wait for a change of its list.
+    waiting: Mutex<HashMap<String, u32>>,
     /// Turns true when the server stops.
     stopping: watch::Receiver<bool>,
 }
@@ -117,12 +127,14 @@ impl Server {
         let listener = self.listener.tap_io(|stream| {
             let _ = stream.set_nodelay(true);
         });
+        let app = self.app.clone();
         let service = router(self.app).into_make_service_with_connect_info::<SocketAddr>();
         let serving = axum::serve(listener, service).with_graceful_shutdown(async move {
             let _ = stopped.wait_for(|stopped| *stopped).await;
         });
         let mut serving = tokio::spawn(serving.into_future());
-        tokio::select! {
+        let purging = tokio::spawn(purge(app));
+        let served = tokio::select! {
             () = stop => {
                 self.stop.send_replace(true);
                 if tokio::time::timeout(DRAIN, &mut serving).await.is_err() {
@@ -130,7 +142,20 @@ impl Server {
                 }
                 Ok(())
             }
-            ended = &mut serving => ended?.context("the web server stopped"),
+            ended = &mut serving => ended.context("the web server stopped")?.context("the web server stopped"),
+        };
+        purging.abort();
+        served
+    }
+}
+
+/// At the start, then every hour.
+async fn purge(app: Shared) {
+    let mut every = tokio::time::interval(PURGE_EVERY);
+    loop {
+        every.tick().await;
+        if let Err(error) = app.store.purge(now()).await {
+            tracing::error!("cannot delete what expired: {error:#}");
         }
     }
 }
@@ -144,6 +169,8 @@ impl App {
             assets: Assets::default(),
             relay: Arc::new(Relay::new(random_bytes(), Budget::default())),
             links: Arc::default(),
+            throttle: Throttle::default(),
+            waiting: Mutex::default(),
             stopping,
             config,
         })
@@ -154,6 +181,15 @@ fn router(app: Shared) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/state", get(entry::state))
+        .route("/api/public", get(public))
+        .route("/api/sign-up", post(account::sign_up))
+        .route("/api/account/delete", post(account::delete))
+        .route("/api/overview", get(account::overview))
+        .route(
+            "/api/registration",
+            get(account::registration).put(account::save_registration),
+        )
+        .route("/api/legal", put(account::save_legal))
         .route("/api/setup", post(entry::set_up))
         .route("/api/reset", post(entry::reset))
         .route("/api/sign-in", post(entry::sign_in))
@@ -397,6 +433,16 @@ async fn page(State(app): State<Shared>, method: Method, uri: Uri, headers: Head
     app.assets.serve(uri.path(), &headers, &head).await
 }
 
+/// What someone who is not signed in may know.
+async fn public(State(app): State<Shared>) -> Reply<Json<Public>> {
+    let legal = app.store.legal().await?;
+    let legal = legal.is_filled().then_some(legal);
+    Ok(Json(Public {
+        sign_up: legal.is_some() && app.store.registration().await?.open,
+        legal,
+    }))
+}
+
 async fn sessions(
     State(app): State<Shared>,
     SignedIn(visit): SignedIn,
@@ -431,6 +477,13 @@ async fn machines(
     Query(Known { known }): Query<Known>,
     headers: HeaderMap,
 ) -> Reply<Json<MachineList>> {
+    let _place = Waiting::take(&app, &visit.account.id).ok_or_else(|| {
+        Failure::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::Conflict,
+            "This account has too many pages open. Close some, then try again.",
+        )
+    })?;
     let until = Instant::now() + Duration::from_secs(LIST_PATIENCE);
     let mut changes = app.relay.changes();
     let mut stopping = app.stopping.clone();
@@ -450,6 +503,36 @@ async fn machines(
         }
         if !changed {
             return Ok(Json(list));
+        }
+    }
+}
+
+/// One request that waits for the list of an account, until it is dropped.
+struct Waiting(Shared, String);
+
+impl Waiting {
+    fn take(app: &Shared, account: &str) -> Option<Self> {
+        let mut waiting = app.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = waiting.entry(account.to_owned()).or_default();
+        (*count < MOST_WAITING).then(|| {
+            *count += 1;
+            Self(app.clone(), account.to_owned())
+        })
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut waiting = self
+            .0
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = waiting.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                waiting.remove(&self.1);
+            }
         }
     }
 }

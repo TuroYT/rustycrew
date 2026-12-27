@@ -2,6 +2,7 @@
 
 mod link;
 mod members;
+mod public;
 
 use super::*;
 use crate::{address::Proxies, store::testing::machine};

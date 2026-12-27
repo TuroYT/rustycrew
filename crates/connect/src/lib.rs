@@ -11,6 +11,7 @@ mod links;
 mod passwords;
 mod relay;
 pub mod store;
+mod throttle;
 mod util;
 
 pub use config::Config;

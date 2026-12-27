@@ -9,7 +9,8 @@ computer reach your machines from anywhere. It is one container, one domain name
 certificate. Machines dial out to it and open no port. Clients reach a machine through an
 encrypted channel whose keys Connect does not hold.
 
-Connect is off by default. LAN, Tailscale and pairing codes work without it.
+Connect is off by default. LAN, Tailscale and pairing codes work without it. A Connect server takes
+new people by invitation, unless its owner opens registration (see [Open registration](#open-registration)).
 The Android app is described in [ANDROID.md](ANDROID.md). It uses the same channel.
 
 ## What the user does and sees
@@ -41,14 +42,16 @@ A wrong code on `/join` counts against the address like a wrong setup code.
 ### Add a machine
 
 1. Run `rustycrew connect link https://connect.example.com`, or use Settings >
-   Sharing & access. It prints a link, its QR code and a code of 8 characters. The request ends
-   after 15 minutes. If no server runs, the command offers to install the background service.
+   Sharing & access, where the field holds the maintainer's server and nothing is sent before
+   **Show QR code** is pressed. Both give a link, its QR code and a code of 8 characters. The
+   request ends after 15 minutes. If no server runs, the command offers to install the background service.
 2. Open the link and sign in. The page names the machine, its system and its address, and
    says "Continue only if you have just asked for this code yourself. The machine then also lets this
    browser in." Press **Add machine**.
 3. The terminal always asks, and stores nothing before `y`:
    "Link this machine to account *name*, asked by Firefox on Linux (*address*)? [y/N]"
-4. The machine is online. Without the background service, a restart of the computer leaves the
+4. The page on the phone says that the machine was added and offers to open it. The machine is
+   online. Without the background service, a restart of the computer leaves the
    machine offline, so the command says how to install it. It cannot do it by itself: a server
    already runs on the data folder.
 
@@ -59,6 +62,46 @@ Neither does a browser that the machine's rule stops, see below.
 
 A second machine with the same name is shown as "desk (2), added today". A machine that has
 just been added never opens by itself.
+
+### Open registration
+
+Off by default. The owner switches it on in Settings > Registration, once Settings > Legal notice
+names a publisher and a contact. The pages `/mentions-legales`, `/confidentialite` and
+`/conditions` then show them, in French. Until both are filled there are no legal pages, and
+neither can be emptied while registration is open.
+
+A stranger picks a name and a password at `/`, or on the page that a new machine leads to, and is a
+member like any other. A member deletes their account in Settings, with their password. All of it
+goes: sessions, known browsers, machines, links and activity, and every socket closes. The owner
+cannot delete theirs.
+
+| Limit | Value |
+|---|---|
+| Tries to create an account, from one home | 3 at once, then one every 20 minutes |
+| The same from one IPv6 /48 | 10 at once, then one every 6 minutes |
+| The same from everyone | 30 at once, then one every 2 minutes |
+| Accounts on the server | 100, which the owner changes |
+| Passwords of strangers hashed at once | 1, with 3 waiting, so that sign-in always has a place |
+| Sessions and known browsers of an account | 20 each |
+| Machines of an account | 20, which the owner changes |
+| Sockets of one machine | 4 |
+| Sockets opened by the machines of an account | 60 at once, then one a second |
+| Sockets of the browsers of an account | 64 |
+| Pages of an account waiting for the machine list | 32 |
+| Link requests that one account holds | 8 |
+| Bytes that a member sends through the relay | 4 MiB/s after 64 MiB, all sockets together |
+
+A try that fails counts too, so finding out whether a name is taken costs as much as taking one.
+Members see nothing of each other.
+
+The limits for each address rest on the address that Connect reads from `X-Forwarded-For`. With two
+proxies, the one next to Connect must trust the header of the one in front, for instance
+`forwardedHeaders.trustedIPs` on the entrypoint of Traefik behind Caddy. Otherwise every visitor
+has the address of the front proxy and shares one allowance. Settings > Overview shows the address
+that the server takes you for: it must be your own.
+
+The overview of the owner holds counts only: accounts, machines online, accounts active today and
+over 30 days, and one bar for each of those days.
 
 ### Use it from another device
 
@@ -416,6 +459,7 @@ calls, so that no other save can change them, and only a full-access device can.
 | A link sent by an attacker to add *their* machine | Warning on the page, "(2), added today", never opened by itself | A user who works on the wrong machine |
 | Hostile machine in one's account | It cannot pair under another machine's key. No served content, client-chosen types, policy, limits | False text on screen |
 | Another member | Every query takes an account, same 404 | A bug, covered by tests |
+| Strangers where registration is open | Off by default, the limits above, no page that lists or checks names | A crowd can use up the tries of everyone for a while |
 | Setup race on a new server | Code only in the log | Anyone who reads the log |
 | A web page that opens `/peer` | Refused for its `Origin` | None known |
 | Traffic kept for a future quantum computer | Not covered: X25519 is classical | Stated |
@@ -424,16 +468,19 @@ calls, so that no other save can change them, and only a full-access device can.
 
 Connect, `/data/connect.sqlite`, one writer thread:
 
-- `accounts(id, name, password_hash, role, disabled_at, created_at)`
+- `accounts(id, name, password_hash, role, disabled_at, created_at, last_seen_at)`
+- `activity(day, account_id)`: the days an account was used, kept for 30 days
 - `sessions(id, token_hash, account_id, name, created_at, last_seen_at)`
 - `browsers(token_hash, account_id, last_used_at)`: those that signed in before, for 180 days
 - `invitations(id, hash, account_id, created_by, created_at, expires_at)`: a new member, or a reset when an
   account is given
 - `machines(id, account_id, name, public_key, token_hash, version, added_at, last_seen_at)`
-- `settings(key, value)`: machines per account, which the owner changes in the settings page,
-  hash of the setup code, hash and end of the reset code, date of a restore
+- `settings(key, value)`: machines per account, registration and the legal notice, which the owner
+  changes in the settings page, hash of the setup code, hash and end of the reset code, date of a restore
 
-Link requests, circuits and presence are in memory. Sign-ins, links and refusals are log lines.
+Link requests, circuits, presence and the counters of the limits are in memory. Sign-ins, new and
+deleted accounts, links and refusals are log lines, with the address of the visitor. Expired
+sessions, browsers, links and activity are deleted at the start and every hour.
 
 Machine: `devices` gains `public_key`, `client_kind` and `approved_by`, and `token_hash` becomes
 optional: a device has one or the other. `approved_by` stays when that device is gone, so that

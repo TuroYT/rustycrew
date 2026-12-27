@@ -313,7 +313,7 @@ async fn disabling_a_member_cuts_everything_at_once() {
     assert_eq!(more.status, StatusCode::CONFLICT);
     let listed = ada.members().await;
     let bob_row = listed.members.iter().find(|m| m.id == bob_id).unwrap();
-    assert!(bob_row.disabled && bob_row.machines == 1 && bob_row.last_seen_at.is_none());
+    assert!(bob_row.disabled && bob_row.machines == 1 && bob_row.last_seen_at.is_some());
 
     // Enabled again, Bob signs in, and his machine comes back to the same place.
     let on = json!({"disabled": false});

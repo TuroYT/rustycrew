@@ -71,7 +71,7 @@ for iOS, and support of its own for more agents.
 | macOS | Tested on GitHub's machines only | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
 | Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's machines only | Tested on GitHub's machines only | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
 | Android app | | | Tried on emulators with Android 16 and 17, not on a real phone: [android/README.md](android/README.md) |
-| RustyCrew Connect | A container for Linux, as a ready image or built from source | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
+| RustyCrew Connect | A container for Linux, as a ready image or built from source | | Access from anywhere through a server you host yourself or one that somebody opens to you: [docs/CONNECT.md](docs/CONNECT.md) |
 
 ## Install
 

@@ -7,7 +7,8 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use rustycrew_connect_api::{
-    Invitation, Joining, Machine, Member, Members, Millis, Role, Session, Settings,
+    Invitation, Joining, Legal, Machine, Member, Members, Millis, Overview, Registration, Role,
+    Session, Settings,
 };
 use std::path::Path;
 
@@ -24,12 +25,22 @@ pub const RESET_LIFETIME: Millis = 60 * 60 * 1000;
 pub const INVITATION_LIFETIME: Millis = DAY;
 /// Most links that may wait to be used.
 pub const MOST_INVITATIONS: i64 = 20;
+/// Most sessions, and most known browsers, of one account. The ones used longest ago go first.
+pub const MOST_SESSIONS: i64 = 20;
+/// Days for which the use of an account is remembered, today included.
+pub const ACTIVITY_DAYS: i64 = 30;
 
 const SETUP_CODE: &str = "setup_code";
 const RESET_CODE: &str = "reset_code";
 const RESET_EXPIRES: &str = "reset_expires_at";
 const RESTORED: &str = "restored_at";
 const MACHINES: &str = "machines_per_account";
+const SIGN_UP: &str = "open_sign_up";
+const MAX_ACCOUNTS: &str = "max_accounts";
+const PUBLISHER: &str = "legal_publisher";
+const CONTACT: &str = "legal_contact";
+const HOST: &str = "legal_host";
+const LOG_DAYS: &str = "legal_log_days";
 
 pub struct Store {
     db: Db,
@@ -75,6 +86,17 @@ pub enum Entered {
     Done(Account),
 }
 
+/// What became of a stranger who wanted an account.
+#[derive(Debug)]
+pub enum SignedUp {
+    /// Accounts are by invitation, or the server has no owner yet.
+    Closed,
+    /// The server has as many accounts as its owner allows.
+    Full,
+    Taken,
+    Done(Account),
+}
+
 /// The digests of the two tokens that a browser gets when it signs in.
 #[derive(Clone, Debug)]
 pub struct NewSession {
@@ -106,11 +128,12 @@ pub struct KnownMachine {
 }
 
 /// How signing a browser in went.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opened {
     Session {
-        /// The session that this one took the place of.
-        replaced: Option<i64>,
+        /// The sessions that ended to make room for this one: the one it takes the place of,
+        /// and those beyond the most that an account keeps.
+        replaced: Vec<i64>,
     },
     /// The account got another password, or was disabled, after the password was checked.
     Stale,
@@ -271,13 +294,15 @@ impl Store {
                     [now - BROWSER_IDLE],
                 )?;
                 let [old_session, old_browser] = &session.replaces;
-                let replaced = tx
+                let mut replaced: Vec<i64> = tx
                     .query_row(
                         "DELETE FROM sessions WHERE token_hash = ?1 RETURNING id",
                         [old_session],
                         |row| row.get(0),
                     )
-                    .optional()?;
+                    .optional()?
+                    .into_iter()
+                    .collect();
                 tx.execute("DELETE FROM browsers WHERE token_hash = ?1", [old_browser])?;
                 tx.execute(
                     "INSERT INTO sessions (token_hash, account_id, name, created_at, last_seen_at)
@@ -285,6 +310,23 @@ impl Store {
                     params![session.token_hash, account, session.name, now],
                 )?;
                 know_browser(tx, &session.browser_hash, &account, now)?;
+                let mut rows = tx.prepare(
+                    "DELETE FROM sessions WHERE account_id = ?1 AND id NOT IN
+                     (SELECT id FROM sessions WHERE account_id = ?1
+                      ORDER BY last_seen_at DESC, id DESC LIMIT ?2)
+                     RETURNING id",
+                )?;
+                let crowded = rows.query_map(params![account, MOST_SESSIONS], |row| row.get(0))?;
+                for id in crowded {
+                    replaced.push(id?);
+                }
+                tx.execute(
+                    "DELETE FROM browsers WHERE account_id = ?1 AND token_hash NOT IN
+                     (SELECT token_hash FROM browsers WHERE account_id = ?1
+                      ORDER BY token_hash = ?3 DESC, last_used_at DESC LIMIT ?2)",
+                    params![account, MOST_SESSIONS, session.browser_hash],
+                )?;
+                note_use(tx, &account, now)?;
                 Ok(Opened::Session { replaced })
             })
             .await
@@ -313,6 +355,7 @@ impl Store {
                     return Ok(None);
                 };
                 if now - seen >= TOUCH_EVERY {
+                    note_use(tx, &visit.account.id, now)?;
                     tx.execute(
                         "UPDATE sessions SET last_seen_at = ?1 WHERE id = ?2",
                         params![now, visit.session],
@@ -405,7 +448,7 @@ impl Store {
                 let mut rows = tx.prepare(
                     "SELECT a.id, a.name, a.role, a.disabled_at, a.created_at,
                             (SELECT count(*) FROM machines m WHERE m.account_id = a.id),
-                            (SELECT max(last_seen_at) FROM sessions s WHERE s.account_id = a.id)
+                            a.last_seen_at
                      FROM accounts a ORDER BY a.role = 'member', a.name",
                 )?;
                 let members = rows.query_map([], |row| {
@@ -579,6 +622,153 @@ impl Store {
             .await
     }
 
+    pub async fn registration(&self) -> anyhow::Result<Registration> {
+        self.db.run(registration).await
+    }
+
+    /// Returns false, and changes nothing, when it would open registration on a server that
+    /// does not say who runs it.
+    pub async fn save_registration(&self, new: Registration) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                if new.open && !legal(tx)?.is_filled() {
+                    return Ok(false);
+                }
+                set(tx, SIGN_UP, if new.open { "1" } else { "0" })?;
+                set(tx, MAX_ACCOUNTS, &new.max_accounts.to_string())?;
+                Ok(true)
+            })
+            .await
+    }
+
+    pub async fn legal(&self) -> anyhow::Result<Legal> {
+        self.db.run(legal).await
+    }
+
+    /// Returns false, and changes nothing, when it would empty the notice of a server where
+    /// anyone may create an account.
+    pub async fn save_legal(&self, new: Legal) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                if !new.is_filled() && registration(tx)?.open {
+                    return Ok(false);
+                }
+                set(tx, PUBLISHER, new.publisher.trim())?;
+                set(tx, CONTACT, new.contact.trim())?;
+                set(tx, HOST, new.host.trim())?;
+                match new.log_days {
+                    Some(days) => set(tx, LOG_DAYS, &days.to_string())?,
+                    None => clear(tx, LOG_DAYS)?,
+                }
+                Ok(true)
+            })
+            .await
+    }
+
+    /// Why a stranger cannot have an account of this name, before the password is hashed.
+    pub async fn sign_up_refusal(&self, name: String) -> anyhow::Result<Option<SignedUp>> {
+        self.db.run(move |tx| sign_up_refusal(tx, &name)).await
+    }
+
+    /// Makes the account of a stranger. All is looked at again, in the same transaction.
+    pub async fn sign_up(
+        &self,
+        name: String,
+        password_hash: String,
+        now: Millis,
+    ) -> anyhow::Result<SignedUp> {
+        self.db
+            .run(move |tx| {
+                if let Some(refusal) = sign_up_refusal(tx, &name)? {
+                    return Ok(refusal);
+                }
+                insert_account(tx, &name, &password_hash, Role::Member, now).map(SignedUp::Done)
+            })
+            .await
+    }
+
+    /// Deletes a member with all that belongs to them: sessions, browsers, machines, links and
+    /// activity. False for the owner, and when the password changed since it was checked.
+    pub async fn delete_account(&self, account: Account) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                let deleted = tx.execute(
+                    "DELETE FROM accounts WHERE id = ?1 AND password_hash = ?2 AND role = 'member'",
+                    [&account.id, &account.password_hash],
+                )?;
+                Ok(deleted > 0)
+            })
+            .await
+    }
+
+    pub async fn is_owner(&self, account: String) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND role = 'owner')",
+                    [account],
+                    |row| row.get(0),
+                )
+            })
+            .await
+    }
+
+    /// The counts of the whole server. `online` and `your_address` are not known here.
+    pub async fn overview(&self, now: Millis) -> anyhow::Result<Overview> {
+        self.db
+            .run(move |tx| {
+                let count = |sql: &str, day: i64| -> rusqlite::Result<u32> {
+                    tx.query_row(sql, [day], |row| row.get(0))
+                };
+                let today = now.div_euclid(DAY);
+                let days = (today - ACTIVITY_DAYS + 1..=today)
+                    .map(|day| count("SELECT count(*) FROM activity WHERE day = ?1", day))
+                    .collect::<rusqlite::Result<Vec<u32>>>()?;
+                let (accounts, disabled, machines) = tx.query_row(
+                    "SELECT (SELECT count(*) FROM accounts),
+                            (SELECT count(*) FROM accounts WHERE disabled_at IS NOT NULL),
+                            (SELECT count(*) FROM machines)",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                Ok(Overview {
+                    accounts,
+                    disabled,
+                    machines,
+                    active_today: days.last().copied().unwrap_or_default(),
+                    active_month: count(
+                        "SELECT count(DISTINCT account_id) FROM activity WHERE day > ?1",
+                        today - ACTIVITY_DAYS,
+                    )?,
+                    days,
+                    ..Overview::default()
+                })
+            })
+            .await
+    }
+
+    /// Deletes what has had its time: sessions, browsers, links and old activity.
+    pub async fn purge(&self, now: Millis) -> anyhow::Result<()> {
+        self.db
+            .run(move |tx| {
+                tx.execute(
+                    "DELETE FROM sessions WHERE last_seen_at <= ?1",
+                    [now - SESSION_IDLE],
+                )?;
+                tx.execute(
+                    "DELETE FROM browsers WHERE last_used_at <= ?1",
+                    [now - BROWSER_IDLE],
+                )?;
+                tx.execute("DELETE FROM invitations WHERE expires_at <= ?1", [now])?;
+                tx.execute(
+                    "DELETE FROM activity WHERE day <= ?1",
+                    [now.div_euclid(DAY) - ACTIVITY_DAYS],
+                )?;
+                Ok(())
+            })
+            .await
+    }
+
     /// Disables a member, or enables one again. Either way no session is left, so an enabled
     /// member signs in again. Disabling also cancels the link that gave a new password. Returns
     /// whether there is such a member: the owner cannot be disabled.
@@ -736,6 +926,7 @@ impl Store {
                     )
                     .optional()?;
                 if let Some(machine) = machine {
+                    note_use(tx, &machine.account, now)?;
                     return Ok(Seen::Machine(machine));
                 }
                 let is_listed = tx.query_row(
@@ -812,6 +1003,53 @@ pub(crate) fn mark_restored(conn: &mut Connection, now: Millis) -> rusqlite::Res
     }
     set(&tx, RESTORED, &now.to_string())?;
     tx.commit()
+}
+
+fn note_use(tx: &Transaction<'_>, account: &str, now: Millis) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE accounts SET last_seen_at = ?2 WHERE id = ?1",
+        params![account, now],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO activity (day, account_id) VALUES (?1, ?2)",
+        params![now.div_euclid(DAY), account],
+    )?;
+    Ok(())
+}
+
+fn registration(tx: &Transaction<'_>) -> rusqlite::Result<Registration> {
+    let most = get(tx, MAX_ACCOUNTS)?.and_then(|value| value.parse().ok());
+    Ok(Registration {
+        open: get(tx, SIGN_UP)?.as_deref() == Some("1"),
+        max_accounts: most.unwrap_or(Registration::default().max_accounts),
+    })
+}
+
+fn legal(tx: &Transaction<'_>) -> rusqlite::Result<Legal> {
+    let text = |key| get(tx, key).map(Option::unwrap_or_default);
+    Ok(Legal {
+        publisher: text(PUBLISHER)?,
+        contact: text(CONTACT)?,
+        host: text(HOST)?,
+        log_days: get(tx, LOG_DAYS)?.and_then(|value| value.parse().ok()),
+    })
+}
+
+fn sign_up_refusal(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<Option<SignedUp>> {
+    let registration = registration(tx)?;
+    if !registration.open || !legal(tx)?.is_filled() || !has_owner(tx)? {
+        return Ok(Some(SignedUp::Closed));
+    }
+    let (accounts, taken): (u32, bool) = tx.query_row(
+        "SELECT count(*), EXISTS (SELECT 1 FROM accounts WHERE name = ?1) FROM accounts",
+        [name],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(if accounts >= registration.max_accounts {
+        Some(SignedUp::Full)
+    } else {
+        taken.then_some(SignedUp::Taken)
+    })
 }
 
 fn has_owner(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
@@ -1196,8 +1434,10 @@ mod tests {
             let new = session(token, &format!("b{token}"));
             store.add_session(account.clone(), new, 1).await.unwrap()
         };
-        let opened = Opened::Session { replaced: None };
-        assert_eq!(sign_in(&bob, "1").await, opened);
+        let opened = Opened::Session {
+            replaced: Vec::new(),
+        };
+        assert_eq!(sign_in(&bob, "1").await, opened.clone());
 
         // Disabled, and enabled again.
         let disable = async |disabled| {
@@ -1210,7 +1450,7 @@ mod tests {
         for token in ["1", "2"] {
             assert!(store.visit(token.into(), 1).await.unwrap().is_none());
         }
-        assert_eq!(sign_in(&bob, "3").await, opened);
+        assert_eq!(sign_in(&bob, "3").await, opened.clone());
         disable(false).await;
         assert!(store.visit("3".into(), 1).await.unwrap().is_some());
 

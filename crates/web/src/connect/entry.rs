@@ -2,6 +2,7 @@
 
 use super::api::{self, Problem};
 use super::field::{Field, Purpose};
+use super::legal::LegalLinks;
 use super::page::{Page, PageLink};
 use super::{Connect, use_connect};
 use crate::connection::Standalone;
@@ -153,8 +154,94 @@ pub fn SetUp() -> impl IntoView {
     }
 }
 
+/// Signing in, or creating an account where the server lets strangers. Both stay at the same
+/// address: a link that adds a machine holds its codes there.
 #[component]
-pub fn SignIn() -> impl IntoView {
+pub fn Door(
+    /// The visitor followed the link of a machine.
+    adding: bool,
+) -> impl IntoView {
+    let public = use_connect().public;
+    let may_join = Memo::new(move |_| public.with(|public| public.sign_up));
+    // Whoever scans the code of a new machine is most likely new.
+    let joining = RwSignal::new(adding);
+    move || {
+        if may_join.get() && joining.get() {
+            view! { <SignUp adding sign_in=move || joining.set(false)/> }.into_any()
+        } else {
+            view! {
+                <SignIn adding may_join join=move || joining.set(true)/>
+            }
+            .into_any()
+        }
+    }
+}
+
+#[component]
+fn SignUp(adding: bool, sign_in: impl Fn() + Copy + Send + Sync + 'static) -> impl IntoView {
+    let (name, password) = (text(), text());
+    let form = Form::new();
+    let public = use_connect().public;
+    let legal = Memo::new(move |_| public.with(|public| public.legal.is_some()));
+    let submit = move || {
+        let filled = wire::SignUp {
+            name: name.get_untracked().trim().to_owned(),
+            password: password.get_untracked(),
+            browser: device_name(),
+        };
+        let checks = vec![
+            (Place::Name, check_name(&filled.name)),
+            (Place::Password, check_password(&filled.password)),
+        ];
+        form.send(checks, async move { api::sign_up(&filled).await });
+    };
+    view! {
+        <Standalone title="Create an account">
+            <p class="muted">
+                {if adding {
+                    "Create an account to add your computer. It takes a name and a password."
+                } else {
+                    "A name and a password are all it takes."
+                }}
+            </p>
+            <form class="standalone-form" novalidate on:submit=move |event| {
+                event.prevent_default();
+                submit();
+            }>
+                <Field
+                    label="Name" purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                    error=form.error(Place::Name) hint="Letters from A to Z, digits, dots, dashes and underscores."
+                />
+                <Field
+                    label="Password" purpose=Purpose::NewPassword value=password disabled=form.busy
+                    error=form.error(Place::Password) hint=password_rule()
+                />
+                <Show when=move || legal.get()>
+                    <p class="note">
+                        "By creating an account you accept the "
+                        <a class="connect-link" href=Page::Terms.path() target="_blank" rel="noopener">"terms of use"</a>
+                        " (in French)."
+                    </p>
+                </Show>
+                <Submit form label="Create account" busy_label="Creating account"/>
+            </form>
+            <p class="standalone-note">
+                <span>
+                    "Already have an account? "
+                    <button type="button" class="connect-link" on:click=move |_| sign_in()>"Sign in"</button>
+                </span>
+            </p>
+            <LegalLinks/>
+        </Standalone>
+    }
+}
+
+#[component]
+fn SignIn(
+    adding: bool,
+    may_join: Memo<bool>,
+    join: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
     let (name, password) = (text(), text());
     let form = Form::new();
     let submit = move || {
@@ -174,7 +261,9 @@ pub fn SignIn() -> impl IntoView {
     };
     view! {
         <Standalone title="Sign in">
-            <p class="muted">"Sign in to reach your machines."</p>
+            <p class="muted">
+                {if adding { "Sign in to add your computer." } else { "Sign in to reach your machines." }}
+            </p>
             <form class="standalone-form" novalidate on:submit=move |event| {
                 event.prevent_default();
                 submit();
@@ -190,12 +279,19 @@ pub fn SignIn() -> impl IntoView {
                 <Submit form label="Sign in" busy_label="Signing in"/>
             </form>
             <p class="standalone-note">
+                <Show when=move || may_join.get()>
+                    <span>
+                        "No account yet? "
+                        <button type="button" class="connect-link" on:click=move |_| join()>"Create one"</button>
+                    </span>
+                </Show>
                 <span>
                     "Forgot the password of the owner? "
                     <PageLink to=Page::Reset class="connect-link">"Choose a new one"</PageLink>
                     ". A member asks the owner for a link."
                 </span>
             </p>
+            <LegalLinks/>
         </Standalone>
     }
 }

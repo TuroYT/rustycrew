@@ -9,9 +9,12 @@ mod entry;
 mod field;
 mod forget;
 mod join;
+mod leave;
+mod legal;
 pub(crate) mod list;
 mod machines;
 mod members;
+mod owner;
 mod page;
 mod settings;
 
@@ -21,7 +24,7 @@ use api::Problem;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use page::Page;
-use rustycrew_connect_api::{Me, PAGE_MARK, State};
+use rustycrew_connect_api::{Me, PAGE_MARK, Public, State};
 use rustycrew_proto::PRODUCT;
 use std::time::Duration;
 
@@ -46,6 +49,8 @@ enum Load {
 struct Connect {
     state: RwSignal<Load>,
     page: RwSignal<Page>,
+    /// Whether strangers may create an account, and who runs the server.
+    public: RwSignal<Public>,
 }
 
 fn use_connect() -> Connect {
@@ -56,6 +61,16 @@ impl Connect {
     /// Asks the server who is here, and shows what follows from it.
     fn load(self) {
         spawn_local(async move {
+            // First, so that the page of a visitor is built once. An answer that fails leaves
+            // what was known.
+            if let Ok(public) = api::public().await
+                && self
+                    .public
+                    .try_get_untracked()
+                    .is_some_and(|now| now != public)
+            {
+                self.public.set(public);
+            }
             let load = match api::state().await {
                 Ok(state) => Load::Ready(state),
                 Err(problem) => Load::Failed(problem.message),
@@ -91,6 +106,7 @@ pub fn Root() -> impl IntoView {
     let connect = Connect {
         state: RwSignal::new(Load::Loading),
         page: RwSignal::new(page::current()),
+        public: RwSignal::new(Public::default()),
     };
     provide_context(connect);
     window_event_listener(leptos::ev::popstate, move |_| {
@@ -105,7 +121,11 @@ pub fn Root() -> impl IntoView {
         _ => None,
     });
     let signed_in = Memo::new(move |_| me.with(Option::is_some));
+    let legal = Memo::new(move |_| Some(connect.page.get()).filter(|page| page.is_legal()));
     move || {
+        if let Some(page) = legal.get() {
+            return view! { <legal::LegalPage page/> }.into_any();
+        }
         if signed_in.get() && crate::remote::asked_for().is_some() {
             // The person was on the way to a machine.
             let _ = location().reload();
@@ -127,6 +147,7 @@ pub fn Root() -> impl IntoView {
 fn follow_title(connect: Connect) {
     Effect::new(move || {
         let title = match (connect.state.get(), connect.page.get()) {
+            (_, page) if page.is_legal() => page.title(),
             (Load::Ready(State::SignedIn(_)), page) => page.title(),
             (Load::Ready(State::Setup), _) => "Set up",
             (Load::Ready(State::SignIn), Page::Reset) => Page::Reset.title(),
@@ -145,7 +166,7 @@ fn Outside() -> impl IntoView {
     move || match connect.page.get() {
         Page::Reset => view! { <entry::Reset/> }.into_any(),
         Page::Join => view! { <join::Join/> }.into_any(),
-        _ => view! { <entry::SignIn/> }.into_any(),
+        page => view! { <entry::Door adding=page == Page::Add/> }.into_any(),
     }
 }
 

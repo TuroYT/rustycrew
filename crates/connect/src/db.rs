@@ -14,7 +14,7 @@ use std::{
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One script per version of the schema. Append, never edit a released one.
-const MIGRATIONS: &[&str] = &[V1, V2];
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
 
 const V1: &str = "
 CREATE TABLE accounts (
@@ -75,6 +75,21 @@ CREATE TABLE invitations (
     expires_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX invitations_account ON invitations (account_id);
+";
+
+/// When an account was last used, and on which days, for the numbers that the owner sees.
+const V3: &str = "
+ALTER TABLE accounts ADD COLUMN last_seen_at INTEGER;
+UPDATE accounts SET last_seen_at =
+    (SELECT max(last_seen_at) FROM sessions WHERE sessions.account_id = accounts.id);
+
+-- One row for each account and day (UTC) that it was used. Kept for 30 days.
+CREATE TABLE activity (
+    day        INTEGER NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    PRIMARY KEY (day, account_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX activity_account ON activity (account_id);
 ";
 
 /// Opens or creates the database and brings it to the current schema.
@@ -220,6 +235,36 @@ mod tests {
             error.contains("a.sqlite") && error.contains("not a database"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_database_of_version_0_2_keeps_its_data_and_stays_by_invitation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.sqlite");
+        std::fs::File::create(&path).unwrap();
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&format!(
+            "{V1}{V2}
+             INSERT INTO accounts (id, name, password_hash, role, created_at)
+                 VALUES ('a', 'ada', 'h', 'owner', 1), ('b', 'bob', 'h', 'member', 2);
+             INSERT INTO sessions (token_hash, account_id, name, created_at, last_seen_at)
+                 VALUES ('t', 'b', 'Firefox', 3, 40), ('u', 'b', 'Chrome', 3, 50);
+             INSERT INTO settings (key, value) VALUES ('machines_per_account', '7');
+             PRAGMA user_version = 2;"
+        ))
+        .unwrap();
+        drop(old);
+        let conn = connect(&path).unwrap();
+        let seen = |id: &str| -> Option<i64> {
+            let sql = "SELECT last_seen_at FROM accounts WHERE id = ?1";
+            conn.query_row(sql, [id], |row| row.get(0)).unwrap()
+        };
+        assert_eq!((seen("a"), seen("b")), (None, Some(50)));
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+        assert_eq!(count("SELECT count(*) FROM accounts"), 2);
+        assert_eq!(count("SELECT count(*) FROM sessions"), 2);
+        assert_eq!(count("SELECT count(*) FROM settings"), 1);
+        assert_eq!(count("PRAGMA user_version"), 3);
     }
 
     #[test]

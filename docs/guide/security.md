@@ -89,8 +89,11 @@ so a misled agent could act in your name there. It is off until you turn it on.
 ## If you link it to a Connect server
 
 RustyCrew Connect is a relay that somebody hosts, you for instance, to reach your machine from
-outside. The project hosts none. It is off until you run `rustycrew connect link` or link the machine
-in **Settings > Sharing & access**. From then on:
+outside. It is off until you run `rustycrew connect link` or link the machine in **Settings > Sharing
+& access**. There the address field already holds a server run by the maintainer of RustyCrew.
+Nothing is sent to it until you press **Show QR code**, and you can type the address of another
+server. A server that takes new accounts shows who runs it and what it
+stores, on its own pages. From then on:
 
 - Your machine keeps a connection open to that server.
 - You have an account there, with a name and a password.

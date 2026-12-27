@@ -20,6 +20,12 @@ pub enum Page {
     Reset,
     /// `/join#CODE`, where a link from the owner makes an account or gives a new password.
     Join,
+    /// `/mentions-legales`: who runs the server.
+    Notice,
+    /// `/confidentialite`: what the server stores.
+    Privacy,
+    /// `/conditions`: the terms of use.
+    Terms,
 }
 
 impl Page {
@@ -29,6 +35,9 @@ impl Page {
             "/reset" => Self::Reset,
             "/add" => Self::Add,
             "/join" => Self::Join,
+            "/mentions-legales" => Self::Notice,
+            "/confidentialite" => Self::Privacy,
+            "/conditions" => Self::Terms,
             _ => Self::Machines,
         }
     }
@@ -40,6 +49,9 @@ impl Page {
             Self::Reset => "/reset",
             Self::Add => "/add",
             Self::Join => "/join",
+            Self::Notice => "/mentions-legales",
+            Self::Privacy => "/confidentialite",
+            Self::Terms => "/conditions",
         }
     }
 
@@ -50,7 +62,15 @@ impl Page {
             Self::Reset => "New password",
             Self::Add => "Add a machine",
             Self::Join => "Join",
+            Self::Notice => "Mentions légales",
+            Self::Privacy => "Confidentialité",
+            Self::Terms => "Conditions d'utilisation",
         }
+    }
+
+    /// Read by anyone, signed in or not.
+    pub fn is_legal(self) -> bool {
+        matches!(self, Self::Notice | Self::Privacy | Self::Terms)
     }
 }
 
@@ -163,6 +183,9 @@ mod tests {
             Page::Reset,
             Page::Add,
             Page::Join,
+            Page::Notice,
+            Page::Privacy,
+            Page::Terms,
         ] {
             assert_eq!(Page::parse(page.path()), page);
         }

@@ -8,10 +8,15 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const AT_ONCE: usize = 2;
 /// How many more may wait for their turn.
 const WAITING: usize = 8;
+/// Passwords of strangers who sign up, hashing and waiting. One hashes at a time, so that they
+/// never take every place from those who sign in.
+const STRANGERS: usize = 4;
 
 pub struct Passwords {
     admitted: Arc<Semaphore>,
     running: Arc<Semaphore>,
+    strangers: Arc<Semaphore>,
+    stranger_running: Arc<Semaphore>,
     /// The hash of a password that nobody knows.
     decoy: String,
 }
@@ -25,12 +30,27 @@ impl Passwords {
         Ok(Self {
             admitted: Arc::new(Semaphore::new(AT_ONCE + WAITING)),
             running: Arc::new(Semaphore::new(AT_ONCE)),
+            strangers: Arc::new(Semaphore::new(STRANGERS)),
+            stranger_running: Arc::new(Semaphore::new(1)),
             decoy: hash(&crate::util::random_token())?,
         })
     }
 
     pub async fn hash(&self, password: String) -> Result<anyhow::Result<String>, Busy> {
         self.run(move || hash(&password)).await
+    }
+
+    /// As [`Self::hash`], for someone who has no account yet.
+    pub async fn hash_of_stranger(&self, password: String) -> Result<anyhow::Result<String>, Busy> {
+        let admitted = self.strangers.clone().try_acquire_owned();
+        let admitted = admitted.map_err(|_| Busy)?;
+        let running = self.stranger_running.clone().acquire_owned().await;
+        let places = (admitted, running.map_err(|_| Busy)?);
+        self.run(move || {
+            let _places = places;
+            hash(&password)
+        })
+        .await
     }
 
     /// Without a hash, takes as long as with one: the time does not tell whether a name exists.
@@ -89,6 +109,27 @@ mod tests {
         assert!(!check("", Some(&hash)).await);
         assert!(!check("é long enough", None).await);
         assert!(!check("é long enough", Some("damaged")).await);
+    }
+
+    #[tokio::test]
+    async fn strangers_cannot_keep_out_those_who_sign_in() {
+        let passwords = Arc::new(Passwords::new().unwrap());
+        let strangers: Vec<_> = (0..40)
+            .map(|_| {
+                let passwords = passwords.clone();
+                tokio::spawn(async move {
+                    let hash = passwords.hash_of_stranger("a long password".into()).await;
+                    hash.is_ok()
+                })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        assert!(passwords.verify("anyone".into(), None).await.is_ok());
+        let mut through = 0;
+        for stranger in strangers {
+            through += usize::from(stranger.await.unwrap());
+        }
+        assert_eq!(through, STRANGERS);
     }
 
     #[tokio::test]

@@ -102,17 +102,32 @@ In the app, choose **Scan a code** and scan the one that **Create link** or `rus
 
 ## From anywhere, without Tailscale
 
-RustyCrew Connect is meant for that. It is a relay you host yourself, in one container on a server with
-a domain name. Your machine opens a connection to it, so no port has to be open at home.
+RustyCrew Connect is meant for that. It is a relay in one container on a server with a domain name.
+Your machine opens a connection to it, so no port has to be open at home.
 
-1. Build the container and start it behind your proxy, as
-   [Deployment](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md#deployment) says. No
-   finished image is published yet.
+From the app, in a few steps:
+
+1. Open **Settings > Sharing & access** on the computer. The **Connect** field already holds the
+   address of a server run by the maintainer of RustyCrew. Keep it or type your own. Nothing is
+   sent to it before the next step.
+2. Press **Show QR code** and scan it with the phone.
+3. On the phone, create an account or sign in, then press **Add machine**.
+4. The computer asks you to confirm. Press **Link machine**, then open the machine from the phone.
+
+From another browser or the Android app, sign in at the same address and choose the machine. The
+first time it asks for a code of `rustycrew pair`.
+
+To host your own server:
+
+1. Start the image `ghcr.io/turoyt/rustycrew-connect` behind your proxy, as
+   [Deployment](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md#deployment) says.
 2. Open its address. The log of the container has the code for the first account.
-3. On your machine, run `rustycrew connect link https://connect.example.com`, or enter the address in
-   **Settings > Sharing & access**. Open the link it gives, sign in and press **Add machine**, then
-   confirm on the machine.
-4. From another browser or the Android app, sign in at the same address and choose the machine. The
-   first time it asks for a code of `rustycrew pair`.
+3. Type your address in the **Connect** field, or run `rustycrew connect link
+   https://connect.example.com`.
+
+Your server takes new accounts by invitation only, unless you open registration in its settings.
+
+A phone cannot open the address that only the computer itself can reach, `127.0.0.1`, so RustyCrew
+draws no QR code for it.
 
 [Security](security.md#if-you-link-it-to-a-connect-server) says what the relay gets to see.

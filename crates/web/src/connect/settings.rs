@@ -25,13 +25,20 @@ pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
             view! { <Sessions/> }
         }}
         <super::forget::ForgetBrowser/>
-        <Show when=move || is_owner.get()><super::members::Members/></Show>
+        <Show when=move || is_owner.get()>
+            <super::owner::Numbers/>
+            <super::members::Members/>
+            <super::owner::OpenRegistration/>
+            <super::owner::LegalNotice/>
+        </Show>
         <Block title="This server">
             <Show when=move || is_owner.get()><MachineLimit/></Show>
             <Row words=words("Version", "Update the container to get a newer one.")>
                 <span class="mono">{version}</span>
             </Row>
         </Block>
+        <Show when=move || !is_owner.get()><super::leave::DeleteAccount/></Show>
+        <super::legal::LegalLinks/>
     }
 }
 

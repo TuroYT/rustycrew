@@ -36,7 +36,7 @@ pub async fn visit(app: &Shared, headers: &HeaderMap) -> anyhow::Result<Option<V
     }
 }
 
-fn set_cookie(name: &str, value: &str, lasts: Millis) -> (header::HeaderName, String) {
+pub(super) fn set_cookie(name: &str, value: &str, lasts: Millis) -> (header::HeaderName, String) {
     let seconds = lasts / 1000;
     let cookie =
         format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; Secure; SameSite=Strict");
@@ -227,7 +227,7 @@ pub(super) async fn open(
     match app.store.add_session(account, new, now()).await? {
         Opened::Stale => return Err(wrong_entry()),
         Opened::Session { replaced } => {
-            if let Some(replaced) = replaced {
+            for replaced in replaced {
                 app.relay.end_session(replaced);
             }
         }

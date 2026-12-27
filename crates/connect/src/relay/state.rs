@@ -13,6 +13,9 @@ use tokio::sync::{Notify, watch};
 
 /// Refusals kept for a client that does not read. Further ones are not said.
 const MOST_REFUSALS: usize = 1024;
+/// Sockets of one machine at once. The newest wins when it greets, so more than one is only
+/// there for a moment.
+const MOST_OF_MACHINE: usize = 4;
 
 pub(super) struct State {
     budget: Budget,
@@ -181,6 +184,12 @@ impl State {
         if is_client(&party) && clients.count() >= most_clients {
             return None;
         }
+        let of_machine = self.ends.values();
+        let of_machine =
+            of_machine.filter(|end| end.party == party && end.ending.borrow().is_none());
+        if !is_client(&party) && of_machine.count() >= MOST_OF_MACHINE {
+            return None;
+        }
         let id = self.new_id();
         self.ends.insert(
             id,
@@ -225,6 +234,10 @@ impl State {
 
     pub fn is_online(&self, machine: &str) -> bool {
         self.online.contains_key(machine)
+    }
+
+    pub fn machines_online(&self) -> u32 {
+        self.online.len().try_into().unwrap_or(u32::MAX)
     }
 
     /// Ends each socket for which `chosen` gives a reason.

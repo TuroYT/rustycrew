@@ -137,6 +137,11 @@ impl Relay {
         self.state().is_online(machine)
     }
 
+    /// Machines that have a socket now, of every account.
+    pub fn machines_online(&self) -> u32 {
+        self.state().machines_online()
+    }
+
     /// Tells when a machine came or went, or something else changed the lists of machines.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.presence.subscribe()

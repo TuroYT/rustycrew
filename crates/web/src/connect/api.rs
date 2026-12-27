@@ -39,6 +39,36 @@ pub async fn reset(form: &Reset) -> Reply<()> {
     send(Method::POST, "/api/reset", Some(form)).await
 }
 
+pub async fn public() -> Reply<Public> {
+    read(Method::GET, "/api/public").await
+}
+
+pub async fn sign_up(form: &SignUp) -> Reply<()> {
+    let sent = send(Method::POST, "/api/sign-up", Some(form)).await;
+    sent.map_err(not_a_session)
+}
+
+pub async fn delete_account(password: String) -> Reply<()> {
+    let body = DeleteAccount { password };
+    send(Method::POST, "/api/account/delete", Some(&body)).await
+}
+
+pub async fn overview() -> Reply<Overview> {
+    read(Method::GET, "/api/overview").await
+}
+
+pub async fn registration() -> Reply<Registration> {
+    read(Method::GET, "/api/registration").await
+}
+
+pub async fn save_registration(new: &Registration) -> Reply<()> {
+    send(Method::PUT, "/api/registration", Some(new)).await
+}
+
+pub async fn save_legal(legal: &Legal) -> Reply<()> {
+    send(Method::PUT, "/api/legal", Some(legal)).await
+}
+
 pub async fn sign_in(form: &SignIn) -> Reply<()> {
     // A refusal here is about the password and not about a session.
     let sent = send(Method::POST, "/api/sign-in", Some(form)).await;

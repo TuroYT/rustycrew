@@ -20,6 +20,12 @@ pub enum Key {
     Browser(String),
     /// The id of a session, for what needs the password again.
     Session(i64),
+    /// Accounts that strangers create: from one home, from one network, and in all.
+    SignUp(IpAddr),
+    SignUpNetwork(IpAddr),
+    SignUps,
+    /// The id of an account, for the sockets of its machines.
+    Sockets(String),
 }
 
 impl Key {
@@ -27,6 +33,10 @@ impl Key {
     fn allowance(&self) -> (i64, Millis) {
         match self {
             Self::Address(_) => (30, 20_000),
+            Self::SignUp(_) => (3, 20 * 60_000),
+            Self::SignUpNetwork(_) => (10, 6 * 60_000),
+            Self::SignUps => (30, 2 * 60_000),
+            Self::Sockets(_) => (60, 1_000),
             _ => (10, 60_000),
         }
     }

@@ -179,11 +179,15 @@ fn MemberRow(
         disabled,
         machines: count,
         last_seen_at,
+        created_at,
         ..
     } = member.clone();
+    let app = use_app();
+    let format = app.prefs.memo(|prefs| prefs.time_format);
     let note = move || {
         view! {
             {machines(count)}
+            {move || format!(" · Since {}", full_date(created_at, format.get()))}
             {match (disabled, last_seen_at) {
                 (true, _) => view! { " · Disabled" }.into_any(),
                 (false, Some(at)) => view! { " · Last used " <AgoLong at/> }.into_any(),
