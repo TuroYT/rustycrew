@@ -272,6 +272,36 @@ mod tests {
     }
 
     #[test]
+    fn sessions_that_wrote_a_title_are_never_offered_for_import() {
+        let message = QueuedMessage {
+            id: "q".into(),
+            text: "hello".into(),
+            attachments: Vec::new(),
+            comments: Vec::new(),
+            fresh: false,
+            created_at: 0,
+        };
+        assert!(crate::api::drafts::is_prompt(&title_prompt(&message)));
+        let item = Item {
+            id: "i".into(),
+            turn_id: None,
+            parent_id: None,
+            ordinal: 1,
+            created_at: 0,
+            ended_at: None,
+            body: ItemBody::User {
+                text: "hello".into(),
+                attachments: Vec::new(),
+                comments: Vec::new(),
+                state: MessageState::Sent,
+                fresh: false,
+            },
+        };
+        let again = retitle_prompt(&[item]).unwrap();
+        assert!(crate::api::drafts::is_prompt(&again));
+    }
+
+    #[test]
     fn writers_are_not_trusted_to_follow_instructions() {
         assert_eq!(
             clean_title("\n Title: \"Fix login.\"\nHope this helps"),

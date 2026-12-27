@@ -19,6 +19,8 @@ pub fn is_prompt(message: &str) -> bool {
     [
         "Write a git commit message for",
         "Write the title and the description of a pull request",
+        "Write a title for a conversation with a coding agent",
+        "Write a title for the conversation with a coding agent",
     ]
     .iter()
     .any(|start| message.starts_with(start))

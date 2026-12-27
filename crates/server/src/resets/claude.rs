@@ -153,9 +153,9 @@ impl Client {
     }
 }
 
-async fn client(app: &Shared, agent: Option<&AgentId>, launch: &Launch) -> Option<Client> {
+async fn client(app: &Shared, agent: &AgentId, launch: &Launch) -> Option<Client> {
     let token = read(sign_in(launch)?.credentials, "/claudeAiOauth/accessToken").await?;
-    let version = agent.and_then(|agent| app.catalog.get(agent)?.version);
+    let version = app.catalog.get(agent).and_then(|agent| agent.version);
     let version = version.filter(|v| v.chars().all(|c| c.is_ascii_graphic()));
     Some(Client {
         base: Url::parse(&app.config.anthropic).ok()?,
@@ -168,7 +168,7 @@ pub(super) async fn list(app: &Shared, agent: &AgentId, launch: &Launch) -> Resu
     if let Some(why) = without(launch) {
         return Ok(nothing(why));
     }
-    let Some(client) = client(app, Some(agent), launch).await else {
+    let Some(client) = client(app, agent, launch).await else {
         return Ok(nothing(
             "Claude Code is not signed in with a subscription on the machine that runs RustyCrew.",
         ));
@@ -286,6 +286,7 @@ fn offered(block: &Value, now: Millis) -> Resets {
 
 pub(super) async fn consume(
     app: &Shared,
+    agent: &AgentId,
     launch: &Launch,
     credit: &str,
     request: &str,
@@ -303,7 +304,7 @@ pub(super) async fn consume(
     let organization = read(paths.account, "/oauthAccount/organizationUuid").await;
     let plain = |id: &str| id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
     let organization = organization.filter(|id| plain(id));
-    let client = client(app, None, launch).await;
+    let client = client(app, agent, launch).await;
     let (Some(organization), Some(client)) = (organization, client) else {
         return Err(settled(SIGNED_OUT));
     };

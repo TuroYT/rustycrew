@@ -7,11 +7,7 @@ mod claude;
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    Shared,
-    engine::Reply,
-    util::{internal, new_id},
-};
+use crate::{Shared, engine::Reply, util::internal};
 use rustycrew_agents::{Launch, probe::codex_account};
 use rustycrew_proto::*;
 use serde_json::{Value, json};
@@ -123,13 +119,18 @@ pub async fn consume(app: &Shared, agent: &AgentId, credit: String) -> Reply<Res
             "Check the resets again before using one.",
         ));
     }
+    // Whether no earlier attempt at this one may have gone through.
+    let fresh = !account.unsure.contains_key(&credit);
     let request = account.unsure.entry(credit.clone());
-    let request = request.or_insert_with(|| new_id("reset")).clone();
+    let request = request
+        .or_insert_with(|| uuid::Uuid::new_v4().to_string())
+        .clone();
+    let agent = agent.clone();
     let app = app.clone();
     // To the end, also when the device that asked goes away.
     let done = tokio::spawn(async move {
         let done = match launch.driver {
-            Driver::Claude => claude::consume(&app, &launch, &credit, &request).await,
+            Driver::Claude => claude::consume(&app, &agent, &launch, &credit, &request).await,
             _ => codex_consume(&launch, &credit, &request).await,
         };
         match done {
@@ -139,7 +140,10 @@ pub async fn consume(app: &Shared, agent: &AgentId, credit: String) -> Reply<Res
                 Ok(outcome)
             }
             Err(Failure::Settled(why)) => {
-                account.unsure.remove(&credit);
+                // A refusal of this attempt says nothing about an earlier one: its id stays.
+                if fresh {
+                    account.unsure.remove(&credit);
+                }
                 Err(refused(why))
             }
             Err(Failure::Unsure) => Err(refused(UNCONFIRMED)),

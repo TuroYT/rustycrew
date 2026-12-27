@@ -79,10 +79,14 @@ impl Card {
             1 => "It is the only one of its kind left".to_owned(),
             count => format!("{count} of them are left"),
         };
+        // Codex does not always say what a reset does.
+        let what = match option.description.trim() {
+            "" => String::new(),
+            text => format!("{text} "),
+        };
         let body = format!(
-            "{}: {} {left}. This spends it and cannot be undone.",
+            "{}: {what}{left}. This spends it and cannot be undone.",
             self.name.get_value(),
-            option.description,
         );
         let credit = option.credit;
         self.app.ui.ask(
@@ -231,7 +235,7 @@ fn Offer(card: Card, option: ResetOption) -> impl IntoView {
         <li class="usage-reset-offer">
             <div>
                 <p>{title}</p>
-                <p class="note">{described}</p>
+                {(!described.is_empty()).then(|| view! { <p class="note">{described}</p> })}
                 {expires.map(|text| view! { <p class="note">{text}</p> })}
             </div>
             <Button

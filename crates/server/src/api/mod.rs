@@ -2,7 +2,7 @@
 
 mod addresses;
 mod browse;
-mod drafts;
+pub(crate) mod drafts;
 mod editors;
 pub mod files;
 mod git;

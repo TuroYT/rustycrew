@@ -7,6 +7,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, Method, StatusCode, Uri},
 };
+use rustycrew_proto::rpc::{Rpc, UsageReset, UsageResets};
 use std::collections::{BTreeMap, VecDeque};
 
 const TOKEN: &str = "test-token-not-a-real-one";
@@ -279,4 +280,51 @@ async fn refusals_of_anthropic_are_told_without_the_token() {
         fake.answers.lock().unwrap().push_back((200, answer));
         assert!(list(app, &claude).await.unwrap().none.is_some());
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_refusal_after_a_lost_answer_keeps_the_request_id() {
+    let (world, fake) = anthropic().await;
+    let (app, claude) = (&world.app, AgentId::from("claude"));
+    fake.answers.lock().unwrap().extend([
+        (200, grants()),
+        (503, Value::Null),
+        // Says nothing about the first attempt.
+        (429, Value::Null),
+        (200, json!({ "result": "already_used" })),
+    ]);
+    list(app, &claude).await.unwrap();
+    for _ in 0..2 {
+        assert!(consume(app, &claude, "g_1".into()).await.is_err());
+    }
+    let done = consume(app, &claude, "g_1".into()).await;
+    assert_eq!(done, Ok(ResetOutcome::AlreadyRedeemed));
+    let seen = fake.seen.lock().unwrap();
+    let ids: Vec<Value> = seen[1..]
+        .iter()
+        .map(|(_, _, _, body)| serde_json::from_str::<Value>(body).unwrap()["request_id"].take())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+    assert!(uuid::Uuid::parse_str(ids[0].as_str().unwrap()).is_ok());
+    let agents = seen.iter().map(|(_, _, headers, _)| &headers["user-agent"]);
+    let agents: Vec<_> = agents.collect();
+    assert!(agents.windows(2).all(|two| two[0] == two[1]), "{agents:?}");
+}
+
+#[tokio::test]
+async fn read_only_devices_neither_look_for_resets_nor_use_them() {
+    let world = World::new().await;
+    codex(&world, &[("RUSTYCREW_FAKE_RESETS", TWO)]).await;
+    let look = || UsageResets { agent: "cx".into() };
+    let spend = || UsageReset {
+        agent: "cx".into(),
+        credit: "soon".into(),
+    };
+    assert!(look().into_call().needs_full_access());
+    assert!(spend().into_call().needs_full_access());
+    // Through the calls of a device.
+    assert_eq!(world.call(look()).await.unwrap().options.len(), 2);
+    assert_eq!(world.call(spend()).await, Ok(ResetOutcome::Reset));
 }
