@@ -399,7 +399,7 @@ fn start(
     let (config, workspace) = setup.clone();
     let is_scratch = app.shell.is_scratch_untracked(&id);
     app.prefs.update(|prefs| {
-        prefs.last_config = Some(config.clone());
+        prefs.last_config = Some(config.clone().for_another_thread());
         // Neither was chosen here.
         if !is_scratch {
             prefs.last_project = Some(id.clone());
@@ -431,6 +431,7 @@ fn start(
         draft.succeed(&pending);
         // The next one starts from what is usual again.
         draft.choices.update(|choices| {
+            choices.config = choices.config.take().map(RunConfig::for_another_thread);
             choices.base_branch = None;
             choices.workspace = None;
             choices.worktree_of = None;

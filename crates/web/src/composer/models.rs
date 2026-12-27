@@ -5,6 +5,7 @@ use super::config::{self, effective_model, model_group, status_note};
 use super::effort::{self, EffortBars, Mark};
 use super::focus_first;
 use super::permissions::PermissionsButton;
+use super::ultracode::{self, Burst, UltracodeRow};
 use crate::app::{App, use_app};
 use crate::fuzzy;
 use crate::router::{Route, Section};
@@ -295,6 +296,8 @@ struct Picker {
     agent: Memo<Option<AgentInfo>>,
     config: Signal<RunConfig>,
     on_change: Callback<RunConfig>,
+    /// Shown on the field when Ultracode is turned on.
+    burst: Burst,
 }
 
 impl Picker {
@@ -405,6 +408,7 @@ pub fn ModelButton(
     agent: Memo<Option<AgentInfo>>,
     #[prop(into)] config: Signal<RunConfig>,
     on_change: Callback<RunConfig>,
+    burst: Burst,
 ) -> impl IntoView {
     let app = use_app();
     let picker = Picker {
@@ -412,6 +416,7 @@ pub fn ModelButton(
         agent,
         config,
         on_change,
+        burst,
     };
     let opener = RwSignal::new(false);
     let start = StoredValue::new(Start::Models);
@@ -455,10 +460,14 @@ pub fn ModelButton(
         let efforts = picker.efforts();
         effort::current(&efforts, chosen.as_deref()).map(|effort| effort.label.clone())
     });
+    let is_ultra = Memo::new(move |_| {
+        agent.with(|agent| config.with(|config| ultracode::is_on(agent.as_ref(), config)))
+    });
     let tip = Signal::derive(move || {
         let parts = [
             Some(model.get()),
             level.get(),
+            is_ultra.get().then(|| "Ultracode".to_owned()),
             config
                 .with(|config| config.plan)
                 .then(|| "Plan first".to_owned()),
@@ -469,7 +478,10 @@ pub fn ModelButton(
     });
     view! {
         <Popover
-            label=Signal::derive(move || format!("Model: {}", model.get()))
+            label=Signal::derive(move || {
+                let more = if is_ultra.get() { ", Ultracode" } else { "" };
+                format!("Model: {}{more}", model.get())
+            })
             class="control control-model" side=Side::Above align=Align::Start
             panel="model-panel" opener tip
             disabled=Signal::derive(move || !app.shell.full_access())
@@ -494,6 +506,9 @@ pub fn ModelButton(
             })}
             {move || config.with(|config| config.plan).then(|| view! {
                 <span class="control-effort">"Plan"</span>
+            })}
+            {move || is_ultra.get().then(|| view! {
+                <span class="control-effort control-ultra">"Ultracode"</span>
             })}
         </Popover>
     }
@@ -581,7 +596,7 @@ fn Panel(picker: Picker, start: Start, close: Callback<()>) -> impl IntoView {
             <Rail app agents tab tabs on_turn=turn on_right=back/>
             <Models picker agents tab query search on_pick=pick on_left=to_rail on_right=on_efforts close/>
             <Show when=move || has_column.get()>
-                <Efforts picker options on_left=back/>
+                <Efforts picker options on_left=back close/>
             </Show>
             <footer class="model-foot">
                 {move || fast.get().map(|option| view! { <Speed picker option/> })}
@@ -968,6 +983,35 @@ fn Speed(picker: Picker, option: ModelOption) -> impl IntoView {
     }
 }
 
+/// Turned on, the panel closes to show what happens on the field.
+#[component]
+fn Ultracode(picker: Picker, option: ModelOption, close: Callback<()>) -> impl IntoView {
+    let checked = Signal::derive({
+        let option = option.clone();
+        move || {
+            picker
+                .config
+                .with(|config| option.value(&config.options) == ModelOption::ON)
+        }
+    });
+    let own = option.clone();
+    let on_change = Callback::new(move |on: bool| {
+        let value = if on {
+            ModelOption::ON
+        } else {
+            ModelOption::OFF
+        };
+        picker.set_option(&own, value.to_owned());
+        if on {
+            picker.burst.start();
+            close.run(());
+        } else {
+            picker.burst.stop();
+        }
+    });
+    view! { <UltracodeRow option checked on_change/> }
+}
+
 /// An option of the model: a switch, or a value to choose from a menu.
 #[component]
 fn OptionLine(picker: Picker, option: ModelOption) -> impl IntoView {
@@ -1033,10 +1077,21 @@ fn Efforts(
     picker: Picker,
     options: Memo<Vec<ModelOption>>,
     on_left: Callback<()>,
+    close: Callback<()>,
 ) -> impl IntoView {
+    // Each of these has a place of its own.
+    let own = |id: &str| id == FAST || id == ModelOption::ULTRACODE;
+    let ultra = Memo::new(move |_| {
+        options.with(|options| {
+            let mut options = options.iter();
+            options
+                .find(|option| option.id == ModelOption::ULTRACODE)
+                .cloned()
+        })
+    });
     let options = move || {
         let mut options = options.get();
-        options.retain(|option| option.id != FAST);
+        options.retain(|option| !own(&option.id));
         options
     };
     let levels = Memo::new(move |_| effort::choices(picker.efforts()));
@@ -1110,6 +1165,7 @@ fn Efforts(
                     <p class="picker-empty">"No effort levels"</p>
                 </Show>
             </div>
+            {move || ultra.get().map(|option| view! { <Ultracode picker option close/> })}
             <div class="model-options">
                 <For each=options key=|option| option.id.clone() let:option>
                     <OptionLine picker option/>

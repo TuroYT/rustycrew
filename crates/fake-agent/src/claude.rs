@@ -52,6 +52,7 @@ struct Options {
     bypass_allowed: bool,
     resume: Option<String>,
     fork: bool,
+    ultracode: bool,
 }
 
 impl Options {
@@ -68,6 +69,9 @@ impl Options {
             bypass_allowed: has("--allow-dangerously-skip-permissions"),
             resume: value("--resume"),
             fork: has("--fork-session"),
+            ultracode: value("--settings")
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .is_some_and(|settings| settings["ultracode"] == true),
         }
     }
 }
@@ -445,10 +449,22 @@ impl Claude {
             "apply_flag_settings" if !self.old => {
                 let effort = &request["settings"]["effortLevel"];
                 self.options.effort = effort.as_str().map(str::to_owned);
+                if let Some(on) = request["settings"]["ultracode"].as_bool() {
+                    self.options.ultracode = on;
+                }
                 Ok(Value::Null)
             }
             "get_settings" => {
-                Ok(json!({ "effective": {}, "applied": { "model": self.model() } }))
+                let mut applied = json!({ "model": self.model() });
+                // Older versions do not have it, and only some models can follow it.
+                if !self.old {
+                    let off = std::env::var_os("RUSTYCREW_FAKE_NO_ULTRACODE").is_some();
+                    let available = !off && self.model().ends_with("deep");
+                    applied["ultracodeAvailable"] = available.into();
+                    applied["ultracodeRequested"] = self.options.ultracode.into();
+                    applied["ultracode"] = (available && self.options.ultracode).into();
+                }
+                Ok(json!({ "effective": {}, "applied": applied }))
             }
             "get_context_usage" => {
                 let used = 20_000 + self.session.output_tokens;
@@ -1033,6 +1049,12 @@ fn models() -> Vec<Value> {
             &efforts,
         ),
         model("large", "claude-fake-large", "Fake Large", &efforts),
+        model(
+            "deep",
+            "claude-fake-deep",
+            "Fake Deep",
+            &["low", "high", "xhigh"],
+        ),
         model("small", "claude-fake-small", "Fake Small", &[]),
     ]
 }

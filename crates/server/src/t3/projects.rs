@@ -264,7 +264,7 @@ fn wanted(
         let config = rows::chosen_model(model, mode.unwrap_or(base), found)
             .and_then(|config| rows::can_run(settings, &config.agent).map(|()| config));
         match config {
-            Ok(config) => project.default_config = Some(config),
+            Ok(config) => project.default_config = Some(config.for_another_thread()),
             Err(why) => notes.push(format!("Its default model is left out. {why}")),
         }
     } else if let Some(mode) = mode {

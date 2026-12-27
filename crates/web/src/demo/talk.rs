@@ -168,7 +168,7 @@ impl Demo {
             self.unique("fork").into(),
             source.project_id.clone(),
             format!("{} (fork)", source.title.trim_end_matches(" (fork)")),
-            source.config.clone(),
+            source.config.clone().for_another_thread(),
             source.workspace.clone(),
             now,
         );

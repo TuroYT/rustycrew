@@ -93,7 +93,8 @@ list, and so does the tree of its files. With forced colours, what a fill says g
 
 **The tooth** is the one joint, taken from the gear of the logo. The page reaches into the
 list at the open thread (`.tooth-list`), and Approve reaches into the command it answers
-(`.tooth-answer`). It is used in these two places only. Beside the list of a phone the page is
+(`.tooth-answer`). It is used in these two places only. The row of
+small teeth on the field is another thing: the mark of Ultracode. Beside the list of a phone the page is
 not dimmed, so that the tooth and the page stay one.
 
 **The mark** is the gear with a sign inside, 20px, for the state of a thread in the list and
@@ -165,6 +166,11 @@ as it was going.
 - **Requests** rise from under the conversation, and fade once answered.
 - **Rows of the sidebar** slide to their new place. Numbers roll, ticks are drawn.
 - **Buttons** give way in the frame they are pressed in, and spring back.
+
+**Ultracode**, which shares the work of a thread between many agents, is the one moment that
+is shown off: turned on, the gear of the logo turns up over the field, sends out its crew and
+locks a row of its teeth on the top edge, in about a second, once. What stays is still: the
+teeth, in ink, and the word beside the model. Nothing of it moves under reduced motion.
 
 What does not move: the text one is reading, anything when a page or a thread opens, colours
 under the pointer. Only running work repeats: the gear of the thread turns, slowly, and stands

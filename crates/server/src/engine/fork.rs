@@ -57,7 +57,7 @@ impl Actor {
                 new_id("thr").into(),
                 source.project_id.clone(),
                 format!("{}{SUFFIX}", first_chars(title, room)),
-                source.config.clone(),
+                source.config.clone().for_another_thread(),
                 source.workspace.clone(),
                 now(),
             )

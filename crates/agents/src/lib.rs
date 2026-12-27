@@ -73,6 +73,7 @@ pub struct ClaudeExtras {
 pub struct Tuning {
     pub fast: Option<bool>,
     pub thinking: Option<bool>,
+    pub ultracode: Option<bool>,
     pub service_tier: Option<String>,
 }
 

@@ -217,6 +217,9 @@ pub struct ModelOption {
 impl ModelOption {
     pub const ON: &str = "on";
     pub const OFF: &str = "off";
+    /// Has Claude Code split its work between many agents by itself. It is turned on for one
+    /// thread and never follows into another.
+    pub const ULTRACODE: &str = "ultracode";
 
     pub fn is_switch(&self) -> bool {
         self.choices.is_empty()
@@ -337,6 +340,14 @@ pub struct RunConfig {
     pub options: BTreeMap<String, String>,
 }
 
+impl RunConfig {
+    /// The same choices to start another thread with, without what was turned on for this one.
+    pub fn for_another_thread(mut self) -> Self {
+        self.options.remove(ModelOption::ULTRACODE);
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +404,24 @@ mod tests {
         assert_eq!(window.value(&chosen("200k")), "200k");
         assert_eq!(window.value(&chosen("on")), "1m");
         assert_eq!(window.value(&BTreeMap::new()), "1m");
+    }
+
+    #[test]
+    fn ultracode_stays_in_its_thread() {
+        let options = [("fast", "on"), (ModelOption::ULTRACODE, "on")];
+        let own = RunConfig {
+            agent: "a".into(),
+            model: Some("m".into()),
+            effort: Some("low".into()),
+            mode: PermissionMode::Auto,
+            plan: true,
+            options: options.map(|(id, on)| (id.into(), on.into())).into(),
+        };
+        let other = own.clone().for_another_thread();
+        assert_eq!(other.options, [("fast".into(), "on".into())].into());
+        assert_eq!(other.clone().for_another_thread(), other);
+        let options = own.options.clone();
+        assert_eq!(RunConfig { options, ..other }, own, "the rest is the same");
     }
 
     #[test]

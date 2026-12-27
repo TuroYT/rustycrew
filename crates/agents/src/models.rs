@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 const FAST: &str = "fast";
 const THINKING: &str = "thinking";
+const ULTRACODE: &str = ModelOption::ULTRACODE;
 pub(crate) const SERVICE_TIER: &str = "service_tier";
 /// The row of Claude Code that stands for no choice.
 const DEFAULT: &str = "default";
@@ -55,6 +56,14 @@ pub fn native(
             fast: is_on(FAST),
             // On is what the program does by itself, unless the user's own settings say no.
             thinking: is_on(THINKING).filter(|on| !on),
+            ultracode: is_on(ULTRACODE).or_else(|| {
+                // Not asked yet which models have it. The session tells if this one does not.
+                let chosen = config
+                    .options
+                    .get(ULTRACODE)
+                    .filter(|_| models.is_empty())?;
+                Some(chosen == ModelOption::ON)
+            }),
             service_tier: option(SERVICE_TIER).map(str::to_owned),
         },
     }
@@ -212,6 +221,21 @@ impl Row<'_> {
         } else {
             shown
         }
+    }
+}
+
+/// `is_own` when the user turned it on in the program itself, for every session.
+pub(crate) fn ultracode(is_own: bool) -> ModelOption {
+    let default = if is_own {
+        ModelOption::ON
+    } else {
+        ModelOption::OFF
+    };
+    ModelOption {
+        description: Some(
+            "Claude plans the work and shares it between many agents. Uses more tokens.".to_owned(),
+        ),
+        ..switch(ULTRACODE, "Ultracode", default)
     }
 }
 
@@ -537,6 +561,35 @@ mod tests {
         assert_eq!(fable.model.as_deref(), Some("claude-fable-5-2"));
         assert_eq!(fable.effort.as_deref(), Some("max"));
         assert_eq!(fable.tuning.fast, Some(false));
+    }
+
+    #[test]
+    fn ultracode_is_asked_of_the_models_that_have_it_and_is_off_in_so_many_words() {
+        let rows = own_rows();
+        let mut models = claude_models(&rows);
+        models[0].options.push(ultracode(false));
+        let ask = |models: &[ModelInfo], model: &str, value: Option<&str>| {
+            let chosen: Vec<_> = value.map(|value| (ULTRACODE, value)).into_iter().collect();
+            let config = config(Some(model), Some("low"), &chosen);
+            native(Driver::Claude, models, None, &config)
+                .tuning
+                .ultracode
+        };
+        assert_eq!(ask(&models, "opus", Some("on")), Some(true));
+        // Said even so: the settings of a project can turn it on.
+        for off in [Some("off"), Some("maybe"), None] {
+            assert_eq!(ask(&models, "opus", off), Some(false), "{off:?}");
+        }
+        assert_eq!(ask(&models, "claude-haiku-4-5", Some("on")), None);
+        assert_eq!(ask(&models, "claude-typed", Some("on")), None);
+        // Right after a start of the server.
+        assert_eq!(ask(&[], "opus", Some("on")), Some(true));
+        assert_eq!(ask(&[], "opus", Some("off")), Some(false));
+        assert_eq!(ask(&[], "opus", None), None);
+
+        models[0].options = vec![ultracode(true)];
+        assert_eq!(ask(&models, "opus", None), Some(true), "the user's own way");
+        assert_eq!(ask(&models, "opus", Some("off")), Some(false));
     }
 
     #[test]
