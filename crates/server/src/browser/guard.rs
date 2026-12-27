@@ -66,9 +66,12 @@ impl Trust {
     }
 }
 
+/// Since when it is known where a host leads. The first who asks looks, the others wait.
+type Known = (Instant, Arc<OnceCell<Vec<IpAddr>>>);
+
 /// Where hosts lead, for a short time.
 #[derive(Default)]
-pub struct Hosts(Mutex<HashMap<String, (Instant, Arc<OnceCell<Vec<IpAddr>>>)>>);
+pub struct Hosts(Mutex<HashMap<String, Known>>);
 
 impl Hosts {
     /// Empty when nobody knows: the browser will say so.
