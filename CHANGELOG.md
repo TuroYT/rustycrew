@@ -11,6 +11,11 @@ All notable changes to this project are written here. The format follows
 - Threads of Claude Code get a title written by its Haiku model when no writer is chosen. It uses a
   little of your plan or API credit. A chosen writer still comes first, and commit messages do not
   change.
+- Usage counts the whole history of Claude Code and Codex on this machine, from the terminal, T3 Code
+  or anywhere: their session files are read in the background, with their real dates and models. Only
+  token counts, models, ids and dates are read. What was done outside RustyCrew has no price, so it
+  counts in tokens.
+- An "All time" range, with the chart by week or month over long spans.
 
 ### Fixed
 

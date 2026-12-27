@@ -15,7 +15,8 @@ use data::{Chart, LimitState, Metric, Range, Slot};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::UsageGet;
-use rustycrew_proto::{AgentId, LimitWindow, UsageReport, UsageRow};
+use rustycrew_proto::{AgentId, HistoryProgress, LimitWindow, UsageReport, UsageRow};
+use std::time::Duration;
 
 const WIDTH: f64 = 720.0;
 const HEIGHT: f64 = 240.0;
@@ -38,12 +39,14 @@ fn agent_name(app: App) -> impl Fn(&AgentId) -> String {
     }
 }
 
+/// Between two looks while past conversations are read.
+const LOOK_AGAIN: Duration = Duration::from_secs(3);
+
 /// What the server answered for one period, with the bars that period is cut into.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Loaded {
     report: UsageReport,
     slots: Vec<Slot>,
-    range: Range,
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +57,8 @@ struct Page {
     loading: RwSignal<bool>,
     /// Agents the user left out of the figures.
     hidden: RwSignal<Vec<AgentId>>,
+    /// How the table is cut.
+    cut: RwSignal<Cut>,
 }
 
 impl Page {
@@ -72,6 +77,7 @@ pub fn Usage() -> impl IntoView {
         problem: RwSignal::new(None),
         loading: RwSignal::new(false),
         hidden: RwSignal::new(Vec::new()),
+        cut: RwSignal::new(Cut::Model),
     };
     // Only the newest request may fill the screen: an older one may answer late.
     let latest = StoredValue::new(0u32);
@@ -85,7 +91,6 @@ pub fn Usage() -> impl IntoView {
         }
         page.problem.set(None);
         page.loading.set(true);
-        let slots = range.window(now, offset);
         let reply = app.net.call(UsageGet {
             since: range.since(now, offset),
             utc_offset_minutes: offset,
@@ -98,11 +103,11 @@ pub fn Usage() -> impl IntoView {
             }
             match result {
                 Ok(report) => {
-                    let _ = page.loaded.try_set(Some(Loaded {
-                        report,
-                        slots,
-                        range,
-                    }));
+                    let slots = range.slots(&report.rows, now, offset);
+                    let next = Some(Loaded { report, slots });
+                    if page.loaded.try_with_untracked(|loaded| *loaded != next) == Some(true) {
+                        let _ = page.loaded.try_set(next);
+                    }
                 }
                 Err(error) => {
                     let _ = page.problem.try_set(Some(error.message));
@@ -118,6 +123,35 @@ pub fn Usage() -> impl IntoView {
         previous.unwrap_or_default()
     });
     register_shortcuts(app);
+    // While past conversations are read, the figures grow: look again in a moment.
+    let reading = Memo::new(move |_| {
+        page.loaded
+            .with(|loaded| loaded.as_ref().and_then(|loaded| loaded.report.history))
+    });
+    let timer = StoredValue::new(None::<TimeoutHandle>);
+    let answered = RwSignal::new(0u32);
+    Effect::new(move |_| {
+        answered.track();
+        if let Some(handle) = timer.get_value() {
+            handle.clear();
+        }
+        if reading.get().is_some() {
+            let again = move || {
+                // A newer request would drop the answer of one that is still on its way.
+                if !page.loading.get_untracked() {
+                    fetch(true);
+                }
+                answered.update(|n| *n += 1);
+            };
+            timer.set_value(set_timeout_with_handle(again, LOOK_AGAIN).ok());
+        }
+    });
+    on_cleanup(move || {
+        if let Some(Some(handle)) = timer.try_get_value() {
+            handle.clear();
+        }
+    });
+    let loaded = Memo::new(move |_| page.loaded.with(Option::is_some));
     view! {
         <RouteModal label="Usage">
             <div class="modal-bar">
@@ -132,10 +166,11 @@ pub fn Usage() -> impl IntoView {
                             <Button on:click=move |_| fetch(true)>"Try again"</Button>
                         </div>
                     })}
-                    {move || match page.loaded.get() {
-                        Some(loaded) => view! { <Report page loaded/> }.into_any(),
-                        None if page.problem.with(Option::is_some) => ().into_any(),
-                        None => view! {
+                    {move || reading.get().map(|progress| view! { <Reading progress/> })}
+                    {move || match loaded.get() {
+                        true => view! { <Report page/> }.into_any(),
+                        false if page.problem.with(Option::is_some) => ().into_any(),
+                        false => view! {
                             <p class="usage-loading" role="status">
                                 <Spinner label="Loading usage"/>
                                 "Loading usage"
@@ -145,6 +180,33 @@ pub fn Usage() -> impl IntoView {
                 </div>
             </div>
         </RouteModal>
+    }
+}
+
+/// How far the count of past conversations is.
+#[component]
+fn Reading(progress: HistoryProgress) -> impl IntoView {
+    let percent = data::percent(progress.done_bytes as f64 / progress.total_bytes.max(1) as f64);
+    let size = |bytes: u64| format!("{}B", data::compact(bytes as f64).replace('B', "G"));
+    view! {
+        <div class="usage-reading" role="status">
+            <p>
+                <Spinner label="Reading past conversations"/>
+                <span>"Reading past conversations. The figures grow as it goes."</span>
+                <span class="tabular">
+                    {format!(
+                        "{percent}% of {}",
+                        size(progress.total_bytes),
+                    )}
+                </span>
+            </p>
+            <div
+                class="usage-limit-bar" role="progressbar" aria-label="Past conversations read"
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow=percent
+            >
+                <span style=format!("width: {percent}%")></span>
+            </div>
+        </div>
     }
 }
 
@@ -302,28 +364,25 @@ fn visible_rows(rows: &[UsageRow], hidden: &[AgentId]) -> Vec<UsageRow> {
 }
 
 #[component]
-fn Report(page: Page, loaded: Loaded) -> impl IntoView {
+fn Report(page: Page) -> impl IntoView {
     let app = page.app;
-    let Loaded {
-        report,
-        slots,
-        range,
-    } = loaded;
     let metric = app.prefs.memo(|p| p.usage_metric);
-    let report = StoredValue::new(report);
-    let slots = StoredValue::new(slots);
+    let slots = Memo::new(move |_| {
+        page.loaded
+            .with(|loaded| loaded.as_ref().map_or_else(Vec::new, |l| l.slots.clone()))
+    });
     let rows = Memo::new(move |_| {
-        report.with_value(|report| {
-            page.hidden
-                .with(|hidden| visible_rows(&report.rows, hidden))
+        page.loaded.with(|loaded| {
+            let rows = loaded.as_ref().map_or(&[][..], |l| &l.report.rows);
+            page.hidden.with(|hidden| visible_rows(rows, hidden))
         })
     });
     let limits = Memo::new(move |_| {
-        report.with_value(|report| {
+        page.loaded.with(|loaded| {
             page.hidden.with(|hidden| {
-                report
-                    .limits
+                loaded
                     .iter()
+                    .flat_map(|l| &l.report.limits)
                     .filter(|limit| !hidden.contains(&limit.agent))
                     .cloned()
                     .collect::<Vec<_>>()
@@ -335,21 +394,21 @@ fn Report(page: Page, loaded: Loaded) -> impl IntoView {
             view! { <Limits app limits/> }.into_any()
         } else {
             let measure = if metric.get() == UsageMetric::Cost { Metric::Cost } else { Metric::Tokens };
-            view! { <Spending app rows slots range measure/> }.into_any()
+            view! { <Spending page rows slots measure/> }.into_any()
         }}
     }
 }
 
 #[component]
 fn Spending(
-    app: App,
+    page: Page,
     rows: Memo<Vec<UsageRow>>,
-    slots: StoredValue<Vec<Slot>>,
-    range: Range,
+    slots: Memo<Vec<Slot>>,
     measure: Metric,
 ) -> impl IntoView {
+    let app = page.app;
     let totals =
-        Memo::new(move |_| slots.with_value(|slots| rows.with(|rows| data::totals(rows, slots))));
+        Memo::new(move |_| slots.with(|slots| rows.with(|rows| data::totals(rows, slots))));
     // Without any reported cost a cost chart would be a flat line of zeros.
     let costed = Memo::new(move |_| totals.with(|t| t.cost.is_some()));
     let shown = Signal::derive(move || {
@@ -360,12 +419,11 @@ fn Spending(
         }
     });
     let chart = Memo::new(move |_| {
-        slots.with_value(|slots| {
-            rows.with(|rows| data::chart(rows, slots, shown.get(), &agent_name(app)))
-        })
+        slots
+            .with(|slots| rows.with(|rows| data::chart(rows, slots, shown.get(), &agent_name(app))))
     });
     let shares = Memo::new(move |_| {
-        slots.with_value(|slots| rows.with(|rows| data::shares(rows, slots, shown.get())))
+        slots.with(|slots| rows.with(|rows| data::shares(rows, slots, shown.get())))
     });
     view! {
         <Show when=move || measure == Metric::Cost && !costed.get()>
@@ -378,12 +436,12 @@ fn Spending(
                 <Figure totals shown/>
                 <Shares app shares shown/>
             </div>
-            <ChartView chart range metric=shown/>
+            <ChartView chart slots metric=shown/>
         </section>
         <Totals totals/>
-        <Breakdown app rows slots range shown/>
+        <Breakdown page rows slots shown/>
         <p class="usage-note">
-            "Costs are estimates at API prices, reported by each agent. On a subscription you are billed differently, so they are not what you pay."
+            "Costs are estimates at API prices, reported by each agent. The files of past conversations hold no price, so what was done outside RustyCrew counts in tokens only. On a subscription you are billed differently, so costs are not what you pay."
         </p>
     }
 }
@@ -479,12 +537,12 @@ fn x_of(index: usize, count: usize) -> (f64, f64) {
 
 /// Stacked bars, one per day or hour. Hovering or focusing a bar reads it out above the chart.
 #[component]
-fn ChartView(chart: Memo<Chart>, range: Range, metric: Signal<Metric>) -> impl IntoView {
+fn ChartView(chart: Memo<Chart>, slots: Memo<Vec<Slot>>, metric: Signal<Metric>) -> impl IntoView {
     let hovered = RwSignal::new(None::<usize>);
     let title = move || {
         format!(
             "{} {}",
-            range.period_word(),
+            slots.with(|slots| data::bar_words(slots).0),
             if metric.get() == Metric::Cost {
                 "cost"
             } else {
@@ -657,20 +715,19 @@ enum Cut {
 /// The same numbers as a table: by model, or by day or hour.
 #[component]
 fn Breakdown(
-    app: App,
+    page: Page,
     rows: Memo<Vec<UsageRow>>,
-    slots: StoredValue<Vec<Slot>>,
-    range: Range,
+    slots: Memo<Vec<Slot>>,
     shown: Signal<Metric>,
 ) -> impl IntoView {
-    let cut = RwSignal::new(Cut::Model);
-    let time_word = if range == Range::Day { "Hour" } else { "Day" };
+    let (app, cut) = (page.app, page.cut);
+    // All of time turns from days to weeks as past conversations are read.
+    let time_word = Memo::new(move |_| slots.with(|slots| data::bar_words(slots).1));
     let models = Memo::new(move |_| {
-        slots.with_value(|slots| rows.with(|rows| data::breakdown(rows, slots, shown.get())))
+        slots.with(|slots| rows.with(|rows| data::breakdown(rows, slots, shown.get())))
     });
-    let times = Memo::new(move |_| {
-        slots.with_value(|slots| rows.with(|rows| data::time_lines(rows, slots)))
-    });
+    let times =
+        Memo::new(move |_| slots.with(|slots| rows.with(|rows| data::time_lines(rows, slots))));
     let unpriced = || view! { <Badge kind=BadgeKind::Outline small=true>"Unpriced"</Badge> };
     let by_model = move || {
         let lines = models.get();
@@ -745,7 +802,7 @@ fn Breakdown(
                 <table class="usage-table">
                     <thead>
                         <tr>
-                            <th scope="col">{time_word}</th>
+                            <th scope="col">{move || time_word.get()}</th>
                             <th scope="col" class="num">"Total"</th>
                             <th scope="col" class="num">"Tokens"</th>
                         </tr>
@@ -762,7 +819,7 @@ fn Breakdown(
                 <h2>"Breakdown"</h2>
                 <Segmented
                     label="Usage breakdown"
-                    options=vec![(Cut::Model, "Model"), (Cut::Time, time_word)]
+                    options=vec![(Cut::Model, "Model"), (Cut::Time, "Time")]
                     value=cut on_change=move |next| cut.set(next)
                 />
             </div>

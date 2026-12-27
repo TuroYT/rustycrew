@@ -56,6 +56,11 @@ impl Lines<io::Cursor<Vec<u8>>> {
 }
 
 impl<R: BufRead> Lines<R> {
+    /// The lines of anything, with the same limit as those of a file.
+    pub fn of(reader: R) -> Self {
+        Self::new(reader, MAX_LINE)
+    }
+
     fn new(reader: R, max: usize) -> Self {
         Self {
             reader,

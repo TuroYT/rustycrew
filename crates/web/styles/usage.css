@@ -384,3 +384,16 @@
 .usage-limit-stale .usage-limit-bar > span {
   opacity: 0.35;
 }
+
+.usage-reading {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.usage-reading p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}

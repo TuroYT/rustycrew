@@ -63,6 +63,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<ExitCode> {
     if let Some(port) = args.test_openrouter {
         config.openrouter = format!("http://127.0.0.1:{port}");
     }
+    config.count_history = true;
 
     let _log = start_logging(&home)?;
     // From here on, so that being asked early is not missed.

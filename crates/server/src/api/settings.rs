@@ -247,7 +247,13 @@ pub async fn usage(app: &Shared, call: UsageGet) -> Reply<UsageReport> {
             .window_ms
             .or_else(|| LimitWindow::length_of_label(&limit.label));
     }
-    Ok(UsageReport { rows, limits })
+    app.counting.ask();
+    let history = app.counting.progress();
+    Ok(UsageReport {
+        rows,
+        limits,
+        history,
+    })
 }
 
 pub async fn devices_status(app: &Shared) -> Reply<Vec<DeviceStatus>> {

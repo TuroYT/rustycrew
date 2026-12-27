@@ -44,6 +44,8 @@ pub(super) struct Live {
     pub earlier: Option<String>,
     /// It works on a copy, because the conversation is open there.
     pub copied_from: Option<SessionHolder>,
+    /// When what it used was last recorded.
+    pub recorded_to: Option<Millis>,
 }
 
 /// Where a forked thread branches the native conversation of another one.
@@ -88,6 +90,7 @@ impl Live {
             config,
             earlier,
             copied_from: None,
+            recorded_to: None,
         })
     }
 

@@ -144,6 +144,7 @@ impl World {
             auth: Auth::new(),
             connect: crate::connect::Connect::default(),
             dictation: crate::dictation::Dictation::default(),
+            counting: Default::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });

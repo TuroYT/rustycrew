@@ -312,7 +312,7 @@ fn usage_slot(at: Millis, offset_minutes: i32, hourly: bool) -> String {
 
 pub fn usage(now: Millis, offset_minutes: i32, bucket: UsageBucket) -> UsageReport {
     let hourly = bucket == UsageBucket::Hour;
-    let (count, step) = if hourly { (26_i64, HOUR) } else { (90, DAY) };
+    let (count, step) = if hourly { (26_i64, HOUR) } else { (420, DAY) };
     let row = |slot: String, agent: &str, model: &str, size: u64, priced: bool| UsageRow {
         day: slot,
         agent: agent.into(),
@@ -350,6 +350,7 @@ pub fn usage(now: Millis, offset_minutes: i32, bucket: UsageBucket) -> UsageRepo
         window_ms: Some(window),
     };
     UsageReport {
+        history: None,
         rows,
         limits: vec![
             limit("5 hours", 0.42, 3, 5 * HOUR),

@@ -14,7 +14,7 @@ use rusqlite::{Connection, TransactionBehavior};
 /// A script runs inside a transaction with foreign keys on, together with the version
 /// bump. A script that rebuilds a table must therefore avoid `ON DELETE` actions
 /// firing, e.g. by copying into a new table before dropping the old one.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
 
 const V1: &str = r#"
 CREATE TABLE projects (
@@ -501,6 +501,46 @@ CREATE INDEX items_inside ON items (thread_id, parent_id) WHERE parent_id IS NOT
 INSERT INTO crew (thread_id, item_id, position, run, open)
     SELECT thread_id, id, -1, 0, 0 FROM items
         WHERE kind = 'tool' AND json_type(body, '$.agent') = 'object';
+"#;
+
+/// Usage read from the files of the agents, one row per request. `recorded` holds the times
+/// that turns of RustyCrew already account for; `ours` marks the requests made in them.
+/// Imported turns have no usage, so their times are not among them.
+const V12: &str = r#"
+CREATE TABLE counted (
+    key         TEXT PRIMARY KEY,
+    at          INTEGER NOT NULL,
+    agent       TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    session     TEXT NOT NULL,
+    input       INTEGER NOT NULL,
+    output      INTEGER NOT NULL,
+    cache_read  INTEGER NOT NULL,
+    cache_write INTEGER NOT NULL,
+    cost_usd    REAL,
+    turns       INTEGER NOT NULL,
+    ours        INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX counted_at ON counted (at) WHERE ours = 0;
+CREATE INDEX counted_session ON counted (session, at);
+
+CREATE TABLE counted_files (
+    path     TEXT PRIMARY KEY,
+    size     INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    cursor   TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE recorded (session TEXT NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL);
+CREATE INDEX recorded_session ON recorded (session, since);
+INSERT INTO recorded
+    SELECT s.native_id, t.started_at, t.ended_at FROM turns t JOIN sessions s USING (thread_id)
+    WHERE t.ended_at IS NOT NULL AND t.data ->> '$.usage' IS NOT NULL;
+-- Conversations that began here and whose turns are gone: all of them until now was recorded.
+INSERT INTO recorded
+    SELECT native_id, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM own_sessions
+    WHERE native_id NOT IN (SELECT session FROM recorded)
+        AND native_id NOT IN (SELECT native_id FROM sessions);
 "#;
 
 /// Brings the database to the last version of `steps`.

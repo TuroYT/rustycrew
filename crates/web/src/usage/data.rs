@@ -76,6 +76,15 @@ impl Day {
         (self.0 + 3).rem_euclid(7) as usize
     }
 
+    pub fn monday(self) -> Self {
+        self.minus(self.weekday() as i64)
+    }
+
+    pub fn first_of_month(self) -> Self {
+        let (_, _, day) = civil_from_days(self.0);
+        self.minus(day - 1)
+    }
+
     /// `23 Dec`
     pub fn short(self) -> String {
         let (_, month, day) = civil_from_days(self.0);
@@ -105,7 +114,16 @@ impl Day {
 pub enum Slot {
     Day(Day),
     Hour(Day, u8),
+    /// The week that begins on this Monday.
+    Week(Day),
+    /// The month that begins on this day.
+    Month(Day),
 }
+
+/// Over more days than this, a bar is a week.
+const MOST_DAILY: i64 = 90;
+/// Over more days than this, a bar is a month.
+const MOST_WEEKLY: i64 = 2 * 366;
 
 impl Slot {
     /// `2026-12-23` or `2026-12-23T14`, as the server writes the rows. Anything else, or a
@@ -135,11 +153,22 @@ impl Slot {
     fn hours(first: Self, last: Self) -> Vec<Self> {
         let count = |slot: Self| match slot {
             Self::Hour(Day(day), hour) => day.saturating_mul(24).saturating_add(i64::from(hour)),
-            Self::Day(Day(day)) => day.saturating_mul(24),
+            Self::Day(Day(day)) | Self::Week(Day(day)) | Self::Month(Day(day)) => {
+                day.saturating_mul(24)
+            }
         };
         (count(first)..=count(last))
             .map(|hours| Self::Hour(Day(hours.div_euclid(24)), hours.rem_euclid(24) as u8))
             .collect()
+    }
+
+    /// The bar of this kind that holds a day.
+    fn holding(self, day: Day) -> Self {
+        match self {
+            Self::Week(_) => Self::Week(day.monday()),
+            Self::Month(_) => Self::Month(day.first_of_month()),
+            _ => Self::Day(day),
+        }
     }
 
     /// `23 Dec`, or `14:00`.
@@ -147,6 +176,11 @@ impl Slot {
         match self {
             Self::Day(day) => day.short(),
             Self::Hour(_, hour) => format!("{hour:02}:00"),
+            Self::Week(monday) => monday.short(),
+            Self::Month(first) => {
+                let (year, month, _) = civil_from_days(first.0);
+                format!("{} {:02}", MONTHS[month as usize - 1], year % 100)
+            }
         }
     }
 
@@ -154,6 +188,11 @@ impl Slot {
     pub fn long(self) -> String {
         match self {
             Self::Day(day) => day.long(),
+            Self::Week(monday) => format!("Week of {}", monday.long()),
+            Self::Month(first) => {
+                let (year, month, _) = civil_from_days(first.0);
+                format!("{} {year}", MONTHS[month as usize - 1])
+            }
             Self::Hour(day, hour) => {
                 let (_, month, number) = civil_from_days(day.0);
                 format!(
@@ -170,6 +209,8 @@ impl Slot {
         match self {
             Self::Day(day) => day.text(),
             Self::Hour(day, hour) => format!("{}T{hour:02}", day.text()),
+            Self::Week(day) => format!("W{}", day.text()),
+            Self::Month(day) => format!("M{}", day.text()),
         }
     }
 }
@@ -215,10 +256,11 @@ pub enum Range {
     Week,
     Month,
     Quarter,
+    All,
 }
 
 impl Range {
-    pub const ALL: [Self; 4] = [Self::Day, Self::Week, Self::Month, Self::Quarter];
+    pub const ALL: [Self; 5] = [Self::Day, Self::Week, Self::Month, Self::Quarter, Self::All];
 
     pub fn of(period: UsagePeriod) -> Self {
         match period {
@@ -226,6 +268,7 @@ impl Range {
             UsagePeriod::Week => Self::Week,
             UsagePeriod::Month => Self::Month,
             UsagePeriod::Quarter => Self::Quarter,
+            UsagePeriod::All => Self::All,
         }
     }
 
@@ -235,6 +278,7 @@ impl Range {
             Self::Week => UsagePeriod::Week,
             Self::Month => UsagePeriod::Month,
             Self::Quarter => UsagePeriod::Quarter,
+            Self::All => UsagePeriod::All,
         }
     }
 
@@ -244,6 +288,7 @@ impl Range {
             Self::Week => "7 days",
             Self::Month => "30 days",
             Self::Quarter => "90 days",
+            Self::All => "All time",
         }
     }
 
@@ -253,6 +298,8 @@ impl Range {
             Self::Week => 7,
             Self::Month => 30,
             Self::Quarter => 90,
+            // As many as there are: the server is asked from the beginning.
+            Self::All => 1,
         }
     }
 
@@ -261,6 +308,7 @@ impl Range {
     pub fn since(self, now: Millis, offset_minutes: i32) -> Millis {
         match self {
             Self::Day => now.saturating_sub(DAY_MS),
+            Self::All => 0,
             other => Day::of(now, offset_minutes)
                 .minus(other.days() - 1)
                 .start(offset_minutes),
@@ -289,12 +337,38 @@ impl Range {
         (first.0..=last.0).map(|day| Slot::Day(Day(day))).collect()
     }
 
-    /// `Daily` or `Hourly`, to name the chart.
-    pub fn period_word(self) -> &'static str {
-        match self {
-            Self::Day => "Hourly",
-            _ => "Daily",
+    /// The bars for what the server answered. All of time begins with the first day that
+    /// has something, and is cut into weeks or months when days would be too many.
+    pub fn slots(self, rows: &[UsageRow], now: Millis, offset_minutes: i32) -> Vec<Slot> {
+        if self != Self::All {
+            return self.window(now, offset_minutes);
         }
+        let last = Day::of(now, offset_minutes);
+        let days = rows.iter().filter_map(|row| Day::parse(&row.day));
+        let first = days.min().map_or(last, |first| first.min(last));
+        let span = last.0 - first.0 + 1;
+        let kind = if span > MOST_WEEKLY {
+            Slot::Month(first)
+        } else if span > MOST_DAILY {
+            Slot::Week(first)
+        } else {
+            Slot::Day(first)
+        };
+        let mut slots: Vec<Slot> = (first.0..=last.0)
+            .map(|day| kind.holding(Day(day)))
+            .collect();
+        slots.dedup();
+        slots
+    }
+}
+
+/// `Hourly`, `Daily`, `Weekly` or `Monthly`, to name the chart, and what one bar holds.
+pub fn bar_words(slots: &[Slot]) -> (&'static str, &'static str) {
+    match slots.first() {
+        Some(Slot::Hour(..)) => ("Hourly", "Hour"),
+        Some(Slot::Week(_)) => ("Weekly", "Week"),
+        Some(Slot::Month(_)) => ("Monthly", "Month"),
+        _ => ("Daily", "Day"),
     }
 }
 
@@ -349,7 +423,10 @@ fn in_window<'a>(
 ) -> impl Iterator<Item = (Slot, &'a UsageRow)> {
     let (first, last) = (slots.first().copied(), slots.last().copied());
     rows.iter().filter_map(move |row| {
-        let slot = Slot::parse(&row.day)?;
+        let slot = match (first?, Slot::parse(&row.day)?) {
+            (kind @ (Slot::Week(_) | Slot::Month(_)), Slot::Day(day)) => kind.holding(day),
+            (_, slot) => slot,
+        };
         (first? <= slot && slot <= last?).then_some((slot, row))
     })
 }
@@ -1221,5 +1298,41 @@ mod tests {
         );
         assert_eq!(pace_percent(7.0, true), 0);
         assert_eq!(pace_percent(-1.0, false), 0);
+    }
+
+    #[test]
+    fn all_of_time_is_cut_into_days_weeks_or_months() {
+        let now = Day::parse("2026-12-23").unwrap().start(0) + 15 * HOUR;
+        let slots = |first: &str| Range::All.slots(&[row(first, "a", "m", 1, None)], now, 0);
+        assert_eq!(Range::All.since(now, 60), 0);
+        assert_eq!(Range::All.slots(&[], now, 0).len(), 1);
+        // Ninety days are still days, one more makes weeks.
+        assert_eq!(slots("2026-09-25").len(), 90);
+        assert_eq!(bar_words(&slots("2026-09-25")).0, "Daily");
+        let weeks = slots("2026-09-24");
+        assert_eq!(bar_words(&weeks), ("Weekly", "Week"));
+        assert_eq!(weeks[0], Slot::Week(Day::parse("2026-09-21").unwrap()));
+        assert_eq!(
+            weeks.last(),
+            Some(&Slot::Week(Day::parse("2026-12-21").unwrap()))
+        );
+        let months = slots("2024-01-31");
+        assert_eq!(bar_words(&months), ("Monthly", "Month"));
+        assert_eq!(months.len(), 36);
+        assert_eq!(months[0].short(), "Jan 24");
+        assert_eq!(months[35].long(), "Dec 2026");
+        // A date in the future does not stretch the axis.
+        assert_eq!(slots("2031-01-01").len(), 1);
+        // Days fall into the bar that holds them.
+        let rows = [
+            row("2026-09-24", "a", "m", 1, None),
+            row("2026-09-27", "a", "m", 2, None),
+            row("2026-09-28", "a", "m", 4, None),
+        ];
+        let weeks = Range::All.slots(&rows, now, 0);
+        let lines = time_lines(&rows, &weeks);
+        assert_eq!(lines.len(), weeks.len());
+        assert_eq!(lines.last().map(|line| line.tokens), Some(3 + 2 * 1001));
+        assert_eq!(totals(&rows, &weeks).turns, 3);
     }
 }

@@ -201,7 +201,10 @@ async fn bind(folder: &Folder) -> anyhow::Result<Server> {
 
 async fn bind_to(folder: &Folder, port: u16) -> anyhow::Result<Server> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    Server::bind(Config::new(folder.home().to_owned(), address)).await
+    let mut config = Config::new(folder.home().to_owned(), address);
+    // Tests start servers too, and must not read the conversations of who runs them.
+    config.count_history = !cfg!(test);
+    Server::bind(config).await
 }
 
 fn is_port_taken(bound: &anyhow::Result<Server>) -> bool {

@@ -11,6 +11,7 @@ mod access;
 mod attachments;
 mod codec;
 mod connect;
+mod counted;
 mod crew;
 mod db;
 pub mod foreign;
@@ -40,6 +41,7 @@ use std::sync::Arc;
 
 pub use access::{Credential, Paired, PairingCode};
 pub use connect::ConnectAccount;
+pub use counted::{CountedFile, CountedRequest};
 pub use past::{Import, KnownFile};
 pub use settings::{KnownAgent, ScheduleMaker};
 
@@ -540,6 +542,34 @@ impl Store {
         let (agent, model, usage) = (agent.clone(), model.to_owned(), *usage);
         self.db
             .run(move |c| usage::add(c, at, &agent, &model, &usage))
+            .await
+    }
+    /// How far the files of the agents were read for their usage, by path.
+    pub async fn counted_files(&self) -> Result<std::collections::HashMap<String, CountedFile>> {
+        self.db.run(|c| counted::files(c)).await
+    }
+    /// Requests read from a file of `agent`, and how far that file is read now.
+    pub async fn counted_save(
+        &self,
+        agent: &AgentId,
+        requests: Vec<CountedRequest>,
+        file: CountedFile,
+    ) -> Result<()> {
+        let agent = agent.clone();
+        self.db
+            .run(move |c| counted::save(c, &agent, &requests, &file))
+            .await
+    }
+    /// A turn was recorded with its usage: what its files tell of that time is not counted again.
+    pub async fn usage_recorded(
+        &self,
+        thread: &ThreadId,
+        since: Millis,
+        until: Millis,
+    ) -> Result<()> {
+        let thread = thread.clone();
+        self.db
+            .run(move |c| counted::recorded(c, &thread, since, until))
             .await
     }
     pub async fn limits(&self) -> Result<Vec<LimitWindow>> {

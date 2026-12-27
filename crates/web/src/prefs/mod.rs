@@ -122,6 +122,7 @@ choices! {
         Week = "7 days",
         Month = "30 days",
         Quarter = "90 days",
+        All = "All time",
     }
 }
 choices! {

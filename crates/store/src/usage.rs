@@ -37,13 +37,18 @@ pub(crate) fn add(
 macro_rules! by_bucket {
     ($bucket:literal, $window:literal) => {
         concat!(
-            "SELECT day, agent, model, COUNT(*), TOTAL(input), TOTAL(output), TOTAL(cache_read), \
-                    TOTAL(cache_write), SUM(cost_usd), TOTAL(unpriced) \
+            "SELECT day, agent, model, CAST(TOTAL(turns) AS INTEGER), TOTAL(input), TOTAL(output), \
+                    TOTAL(cache_read), TOTAL(cache_write), SUM(cost_usd), TOTAL(unpriced) \
              FROM (SELECT ",
             $bucket,
-            " AS day, agent, model, input, output, cache_read, cache_write, cost_usd, \
+            " AS day, agent, model, turns, input, output, cache_read, cache_write, cost_usd, \
                     (cost_usd IS NULL AND input + output + cache_read + cache_write > 0) AS unpriced \
-                  FROM usage WHERE at >= ?1",
+                  FROM (SELECT at, agent, model, 1 AS turns, input, output, cache_read, \
+                               cache_write, cost_usd FROM usage \
+                        UNION ALL \
+                        SELECT at, agent, model, turns, input, output, cache_read, cache_write, \
+                               cost_usd FROM counted WHERE ours = 0) \
+                  WHERE at >= ?1",
             $window,
             ") WHERE day IS NOT NULL \
              GROUP BY day, agent, model ORDER BY day, agent, model"

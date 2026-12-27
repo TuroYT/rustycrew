@@ -178,9 +178,22 @@ impl Actor {
             let model = model.or_else(|| self.live.as_ref()?.config.model.clone());
             let model = model.unwrap_or_else(|| "unknown".into());
             let agent = self.agent();
+            let at = now();
+            // Since its last result: also what subagents did between two turns.
+            let before = self
+                .live
+                .as_mut()
+                .and_then(|live| live.recorded_to.replace(at));
+            let since = before
+                .or_else(|| self.open.as_ref().map(|open| open.turn.started_at))
+                .unwrap_or(at);
             let store = &self.app.store;
             store
-                .usage_add(now(), &agent, &model, usage)
+                .usage_add(at, &agent, &model, usage)
+                .await
+                .map_err(internal)?;
+            store
+                .usage_recorded(&self.id, since, at)
                 .await
                 .map_err(internal)?;
         }

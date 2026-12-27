@@ -31,6 +31,8 @@ pub struct Config {
     pub local_url: String,
     /// Where OpenRouter is. Another address only for tests.
     pub openrouter: String,
+    /// Count the usage of every conversation the agents keep on this machine.
+    pub count_history: bool,
 }
 
 impl Config {
@@ -42,6 +44,7 @@ impl Config {
             server_name: gethostname::gethostname().to_string_lossy().into_owned(),
             local_url: String::new(),
             openrouter: "https://openrouter.ai".into(),
+            count_history: false,
         }
     }
 

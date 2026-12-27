@@ -130,6 +130,7 @@ impl Server {
             auth: Auth::new(),
             connect,
             dictation,
+            counting: Default::default(),
             machine,
             config,
         });
@@ -139,6 +140,9 @@ impl Server {
         // The first to read the conversations.
         Engine::start(&app).await.with_context(unreadable)?;
         scheduler::start(&app);
+        if app.config.count_history {
+            crate::counting::start(&app);
+        }
         tokio::spawn({
             let app = app.clone();
             async move { app.catalog.refresh(&app).await }

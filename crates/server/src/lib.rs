@@ -6,6 +6,7 @@ pub mod browser;
 pub mod catalog;
 pub mod config;
 pub mod connect;
+pub mod counting;
 pub mod dictation;
 pub mod engine;
 pub mod http;
@@ -36,6 +37,8 @@ pub struct App {
     pub auth: auth::Auth,
     pub connect: connect::Connect,
     pub dictation: dictation::Dictation,
+    /// The count of what past conversations used.
+    pub counting: counting::Counting,
     /// The private key by which devices recognise this machine.
     pub machine: rustycrew_peer::MachineSecret,
 }
@@ -57,6 +60,7 @@ impl App {
             auth: auth::Auth::new(),
             connect: connect::Connect::default(),
             dictation: dictation::Dictation::default(),
+            counting: counting::Counting::default(),
             // Of nobody: no device connects to it.
             machine: rustycrew_peer::MachineSecret::generate()?,
             config,

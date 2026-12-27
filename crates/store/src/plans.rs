@@ -180,6 +180,7 @@ fn expiring_keys_pairings_and_usage_use_their_time_indexes() {
     );
     let by_day = plan(&conn, usage::BY_DAY, [0, 0]);
     assert!(by_day.contains("usage_at"), "{by_day}");
+    assert!(by_day.contains("counted_at"), "{by_day}");
 }
 
 #[test]

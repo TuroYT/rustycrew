@@ -6,7 +6,9 @@
 mod lines;
 mod open;
 mod story;
+mod usage;
 mod work;
+pub use usage::{Cursor, Spent, UsageFile};
 
 use crate::{Launch, claude, codex, process::is_ours};
 pub(crate) use lines::Lines;

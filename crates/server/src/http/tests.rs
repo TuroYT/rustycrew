@@ -124,6 +124,7 @@ impl TestServer {
             auth: Auth::new(),
             connect: crate::connect::Connect::default(),
             dictation: Default::default(),
+            counting: Default::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });

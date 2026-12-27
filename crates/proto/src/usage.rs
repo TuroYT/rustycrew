@@ -102,6 +102,16 @@ impl LimitWindow {
 pub struct UsageReport {
     pub rows: Vec<UsageRow>,
     pub limits: Vec<LimitWindow>,
+    /// Set while past conversations are still being read: the figures are not all there.
+    #[serde(default)]
+    pub history: Option<HistoryProgress>,
+}
+
+/// How much of the files of past conversations is read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryProgress {
+    pub done_bytes: u64,
+    pub total_bytes: u64,
 }
 
 #[cfg(test)]
