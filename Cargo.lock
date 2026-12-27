@@ -4310,7 +4310,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustycrew"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4339,7 +4339,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-agents"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -4360,7 +4360,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-assets"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-connect"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4418,7 +4418,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-connect-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4427,7 +4427,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4459,7 +4459,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-fake-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustycrew-platform",
  "serde_json",
@@ -4467,7 +4467,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-git"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "rustycrew-platform",
@@ -4483,7 +4483,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-mobile"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -4514,7 +4514,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-peer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "hkdf",
@@ -4528,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustix",
  "tempfile",
@@ -4541,7 +4541,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4549,7 +4549,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -4593,7 +4593,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
  "rustycrew-platform",
@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-term"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nix 0.32.0",
  "portable-pty",
@@ -4622,7 +4622,7 @@ dependencies = [
 
 [[package]]
 name = "rustycrew-web"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
