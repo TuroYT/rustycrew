@@ -208,7 +208,9 @@ abstract class Screen : ComponentActivity() {
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            clipToPadding = false
+            // Also the distance kept between a field and the keyboard.
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(16))
             addView(column)
         }
         val frame = FrameLayout(this).apply {
@@ -219,8 +221,7 @@ abstract class Screen : ComponentActivity() {
                     WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
                 )
                 // The keyboard makes the list smaller, which brings the field being filled in into view.
-                view.setPadding(0, 0, 0, keyboard)
-                scroll.setPadding(edges.left, edges.top, edges.right, if (keyboard > 0) 0 else edges.bottom)
+                view.setPadding(edges.left, edges.top, edges.right, maxOf(keyboard, edges.bottom))
                 WindowInsets.CONSUMED
             }
         }
@@ -356,7 +357,7 @@ abstract class Screen : ComponentActivity() {
     }
 
     private fun dialogTitle(words: String) = title(words).apply {
-        setPadding(dp(24), dp(20), dp(24), 0)
+        setPadding(dp(24), dp(20), dp(24), dp(4))
     }
 
     private fun show(builder: AlertDialog.Builder) {

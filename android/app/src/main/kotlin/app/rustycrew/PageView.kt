@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.InputType
+import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.inputmethod.EditorInfo
@@ -17,6 +18,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -65,7 +68,10 @@ class PageView(context: Context) : WebView(context) {
 /** The web client, which reaches nothing but this app. Needs [canShowPage]. */
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
 fun pageView(context: Context, assets: PageAssets, host: PageHost): PageView {
+    cutOff()
     val view = PageView(context)
+    // What is said to an agent is not for the password manager of the phone either.
+    view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     view.layoutParams = LayoutParams(MATCH_PARENT, MATCH_PARENT)
     view.setBackgroundColor(context.getColor(R.color.background))
     view.settings.apply {
@@ -85,6 +91,17 @@ fun pageView(context: Context, assets: PageAssets, host: PageHost): PageView {
         }
     }
     return view
+}
+
+/**
+ * The page needs no network, but the web view would ask Google about each field that it sees. All it
+ * asks for goes to a port of the phone where no app may listen.
+ */
+@SuppressLint("RequiresFeature")
+private fun cutOff() {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+    val nowhere = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:1").removeImplicitRules().build()
+    ProxyController.getInstance().setProxyOverride(nowhere, Runnable::run) {}
 }
 
 private class Client(private val assets: PageAssets, private val host: PageHost) : WebViewClient() {
