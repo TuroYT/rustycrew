@@ -12,8 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: platforms-${{ github.sha }}
-  cancel-in-progress: false
+  # A newer push of a pull request replaces its run; every commit of main keeps its own.
+  group: platforms-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -98,6 +99,34 @@ jobs:
           name: web-dist
           path: crates/web/dist
           if-no-files-found: error
+
+  # A release is not the first place to learn that the app no longer builds.
+  android:
+    name: Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Android SDK, NDK and Java
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" > /dev/null
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: trunk@0.22.3
+      - run: cargo install --locked cargo-ndk@4.1.2
+      - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+        working-directory: android
 
   # What a user of Windows installs and clicks: the programs as in a release, but built
   # without the optimisations that take long.
