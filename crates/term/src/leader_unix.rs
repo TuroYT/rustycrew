@@ -17,7 +17,7 @@ use std::{
 use nix::{
     errno::Errno,
     sys::signal::{Signal, kill, killpg},
-    unistd::Pid,
+    unistd::{Pid, getsid},
 };
 use portable_pty::{Child, MasterPty};
 
@@ -128,8 +128,9 @@ impl Leader {
         !self.reaped.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    pub(crate) fn holds(&self, _: u32) -> bool {
-        false
+    pub(crate) fn holds(&self, pid: u32) -> bool {
+        let pid = i32::try_from(pid).map(Pid::from_raw);
+        pid.is_ok_and(|pid| getsid(Some(pid)) == Ok(self.pid))
     }
 
     fn child(&self) -> std::sync::MutexGuard<'_, Box<dyn Child + Send + Sync>> {

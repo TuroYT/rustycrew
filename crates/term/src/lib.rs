@@ -93,8 +93,7 @@ impl Terminal {
         self.inner.foreground()
     }
 
-    /// Whether this process belongs to the terminal. Always false where the system tells
-    /// more about a process than its terminal does.
+    /// Whether this process belongs to the terminal.
     pub fn holds(&self, pid: u32) -> bool {
         self.inner.holds(pid)
     }

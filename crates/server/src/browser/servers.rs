@@ -4,10 +4,11 @@ use super::Browser;
 use crate::{Shared, api::not_found, util::internal};
 use rustycrew_platform::ports;
 use rustycrew_proto::*;
+use std::path::PathBuf;
 
 impl Browser {
-    /// Programs at work in the folder of the thread. Windows does not tell where a program
-    /// works: there it is those of the terminals of the thread.
+    /// Those of its terminals, and programs at work in its folder, which an agent started.
+    /// Windows does not tell where a program works: there it is those of the terminals.
     pub async fn servers(
         &self,
         app: &Shared,
@@ -22,9 +23,9 @@ impl Browser {
             // The system names the real folder, without links.
             let folder = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.into());
             let mut found = ports::listeners();
-            found.retain(|one| match &one.folder {
-                Some(place) => place.starts_with(&folder),
-                None => app.terminals.hold(&id, one.pid),
+            found.retain(|one| {
+                let is_here = |place: &PathBuf| place.starts_with(&folder);
+                one.folder.as_ref().is_some_and(is_here) || app.terminals.hold(&id, one.pid)
             });
             found.retain(|one| one.port != own && one.pid != std::process::id());
             found
