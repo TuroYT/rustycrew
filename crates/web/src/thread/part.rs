@@ -12,8 +12,8 @@ const LINE: usize = 100;
 /// Height of a line of text, and of a part that has only one with the space around.
 const LINE_HEIGHT: f64 = 24.0;
 const SMALL: f64 = 32.0;
-/// Around what the user said, and one line of it, which is written larger.
-const SAID: f64 = 70.0;
+/// What the user said, when it is one line: with the edges of its bubble and what is around.
+const SAID: f64 = 84.0;
 
 /// Height of a text that was never drawn, in pixels.
 fn text_height(text: &str) -> f64 {

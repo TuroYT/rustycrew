@@ -1,4 +1,4 @@
-//! What the user wrote: text, files and review comments. Styles: `styles/thread.css`.
+//! What the user wrote, on their side of the conversation: text, files and review comments. Styles: `styles/thread.css`.
 
 use super::chat::Chat;
 use super::code::CodeBlock;
@@ -24,8 +24,6 @@ use wasm_bindgen::JsCast;
 /// A message this tall is folded, to that height: see `.said-body.folded`.
 const TALL: i32 = 352;
 pub const FOLDED: i32 = 176;
-/// Characters and lines of a message that is the heading of its turn from end to end.
-const HEADING: (usize, usize) = (240, 4);
 /// Files shown before asking, when there are more than one over it.
 const FILES: usize = 3;
 /// Lines of a file shown with a comment.
@@ -71,8 +69,7 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
             .collect();
         let has_text = !text.trim().is_empty();
         let has_words = has_text || !comments.is_empty();
-        let (heading, rest) = heading(&text);
-        let (heading, rest) = (heading.to_owned(), rest.to_owned());
+        let words = text.trim_matches(['\n', '\r']).trim_end().to_owned();
         let copied = StoredValue::new(text);
         let touched = RwSignal::new(false);
         let source = if state.is_steer() {
@@ -94,10 +91,7 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
                         touched.update(|touched| *touched = !*touched);
                     }>
                         <Folded key=key.get_value() source>
-                            {(!heading.is_empty()).then(|| view! {
-                                <h2 class="said-heading"><Lite text=heading/></h2>
-                            })}
-                            {(!rest.is_empty()).then(|| view! { <Lite text=rest/> })}
+                            {has_text.then(|| view! { <Lite text=words/> })}
                             <Comments comments/>
                         </Folded>
                     </div>
@@ -128,27 +122,6 @@ fn is_plain_touch(event: &web_sys::MouseEvent) -> bool {
         .flatten()
         .is_some_and(|selection| !selection.is_collapsed());
     !answers && !selected
-}
-
-/// The first paragraph of a message when it is short enough to head the turn, then the rest.
-/// A quote or a block of code is no heading.
-fn heading(text: &str) -> (&str, &str) {
-    let text = text.trim_start_matches(['\n', '\r']);
-    let end = [text.find("\n\n"), text.find("\n```")]
-        .into_iter()
-        .flatten()
-        .min()
-        .unwrap_or(text.len());
-    let (first, rest) = text.split_at(end);
-    let is_heading = !first.starts_with("```")
-        && !first.starts_with('>')
-        && first.chars().count() <= HEADING.0
-        && first.lines().count() <= HEADING.1;
-    if is_heading {
-        (first, rest.trim_start_matches('\n').trim_end())
-    } else {
-        ("", text.trim_end())
-    }
 }
 
 /// Who wrote the first message of a thread that the user did not start by hand.
@@ -471,26 +444,6 @@ mod tests {
         assert_eq!(lines_of(&comment), "src/é.rs:3");
         comment.end_line = 9;
         assert_eq!(lines_of(&comment), "src/é.rs:3-9");
-    }
-
-    #[test]
-    fn the_first_words_head_the_turn() {
-        assert_eq!(heading(""), ("", ""));
-        assert_eq!(heading("\nFix é.\n"), ("Fix é.\n", ""));
-        assert_eq!(heading("Fix:\n- a\n- b"), ("Fix:\n- a\n- b", ""));
-        assert_eq!(heading("Fix\n\n\nWhy\n\nso\n"), ("Fix", "Why\n\nso"));
-        assert_eq!(
-            heading("Fix\n```\na\n\nb\n```"),
-            ("Fix", "```\na\n\nb\n```")
-        );
-        for body in ["```\na\n```", "> a\n\nb", "a\nb\nc\nd\ne"] {
-            assert_eq!(heading(body), ("", body));
-        }
-        assert_eq!(heading("a\nb\nc\nd"), ("a\nb\nc\nd", ""));
-        let longest = "é".repeat(HEADING.0);
-        assert_eq!(heading(&longest), (longest.as_str(), ""));
-        let longer = "é".repeat(HEADING.0 + 1);
-        assert_eq!(heading(&longer), ("", longer.as_str()));
     }
 
     #[test]

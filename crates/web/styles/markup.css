@@ -1,0 +1,106 @@
+/* Markdown as it is typed, and the caret drawn over it: src/composer/field. The marks stay,
+   so no character moves when a word turns bold. */
+
+.field-line {
+  min-height: 1lh;
+}
+.md-mark {
+  color: var(--muted-foreground);
+}
+.md-strong {
+  font-weight: 700;
+}
+.md-emphasis {
+  font-style: italic;
+}
+.md-struck:not(.md-mark) {
+  text-decoration: line-through;
+}
+.md-code {
+  border-radius: var(--radius-sm);
+  background: var(--page);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.md-heading {
+  font-weight: 700;
+}
+.md-heading-1 {
+  font-size: 1.375em;
+}
+.md-heading-2 {
+  font-size: 1.2em;
+}
+.md-quote {
+  box-shadow: inset 2px 0 0 var(--border);
+  color: var(--muted-foreground);
+}
+.md-quote:dir(rtl) {
+  box-shadow: inset -2px 0 0 var(--border);
+}
+/* The mark has the width of code letters, so that the lines an item wraps into start under
+   its words. */
+.md-item {
+  padding-inline-start: calc(var(--hang) * 1ch);
+  text-indent: calc(var(--hang) * -1ch);
+  font-family: var(--font-mono);
+}
+.md-item > :is(.md-words, .md-strong, .md-emphasis, .md-struck, .prompt-chip):not(.md-mark) {
+  font-family: var(--font-prompt);
+}
+.md-item > * {
+  text-indent: 0;
+}
+
+/* The caret drawn over the text, which glides. It blinks a while and then rests. */
+
+.own-caret {
+  caret-color: transparent;
+}
+.field-glide {
+  position: absolute;
+  inset: -0.25rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+.field-caret {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--foreground);
+}
+.field-caret.gliding {
+  transition: transform 80ms cubic-bezier(0.2, 0, 0, 1);
+}
+.field-caret[data-beat="0"] {
+  animation: caret-rest 1.1s step-end 0.5s 8;
+}
+.field-caret[data-beat="1"] {
+  animation: caret-rest-again 1.1s step-end 0.5s 8;
+}
+@keyframes caret-rest {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes caret-rest-again {
+  50% {
+    opacity: 0;
+  }
+}
+.field-veil {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--card);
+  opacity: 0;
+  animation: settle 140ms ease-out;
+}
+@keyframes settle {
+  from {
+    opacity: 0.85;
+  }
+}

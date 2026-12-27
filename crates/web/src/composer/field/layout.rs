@@ -1,9 +1,11 @@
 //! What the text of a message looks like in the field, free of the browser.
 //!
-//! The text is the only truth. It is cut into paragraphs and fenced code blocks, one after
-//! the other, and the words of a paragraph that name a file or a skill become chips. Every
-//! position is a byte offset in the text.
+//! The text is the only truth. It is cut into lines and fenced code blocks, one after the
+//! other. The words of a line that name a file or a skill become chips, and the others look
+//! the way their marks say. Every position is a byte offset in the text.
 
+use super::lists;
+use crate::composer::markup::{LineKind, Look, line_kind, looks};
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -18,7 +20,10 @@ pub enum ChipKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {
-    Text(Range<usize>),
+    Text {
+        range: Range<usize>,
+        look: Look,
+    },
     Chip {
         range: Range<usize>,
         kind: ChipKind,
@@ -30,16 +35,17 @@ pub enum Piece {
 impl Piece {
     pub fn range(&self) -> &Range<usize> {
         match self {
-            Self::Text(range) | Self::Chip { range, .. } => range,
+            Self::Text { range, .. } | Self::Chip { range, .. } => range,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
-    Paragraph {
+    Line {
         range: Range<usize>,
-        /// Empty when the paragraph is.
+        kind: LineKind,
+        /// Empty when the line is.
         pieces: Vec<Piece>,
     },
     Code {
@@ -50,11 +56,10 @@ pub enum Block {
     },
 }
 
-#[cfg(test)]
 impl Block {
     pub fn range(&self) -> &Range<usize> {
         match self {
-            Self::Paragraph { range, .. } | Self::Code { range, .. } => range,
+            Self::Line { range, .. } | Self::Code { range, .. } => range,
         }
     }
 }
@@ -93,31 +98,23 @@ pub fn blocks(text: &str, known: &Known) -> Vec<Block> {
         at += line.len() + 1;
     }
     let mut out = Vec::new();
-    let mut plain: Option<Range<usize>> = None;
-    let mut line = 0;
-    while line < lines.len() {
-        match code_at(text, &lines[line..]) {
+    let mut at = 0;
+    while at < lines.len() {
+        match code_at(text, &lines[at..]) {
             Some((language, last)) => {
-                if let Some(range) = plain.take() {
-                    out.push(paragraph(text, range, known));
-                }
-                let end = lines[line + last].clone();
+                let end = lines[at + last].clone();
                 out.push(Block::Code {
-                    range: lines[line].start..end.end,
+                    range: lines[at].start..end.end,
                     language,
-                    body: lines[line].end + 1..end.start - 1,
+                    body: lines[at].end + 1..end.start - 1,
                 });
-                line += last + 1;
+                at += last + 1;
             }
             None => {
-                let range = lines[line].clone();
-                plain = Some(plain.map_or(range.start, |plain| plain.start)..range.end);
-                line += 1;
+                out.push(line(text, lines[at].clone(), known));
+                at += 1;
             }
         }
-    }
-    if let Some(range) = plain {
-        out.push(paragraph(text, range, known));
     }
     out
 }
@@ -134,9 +131,8 @@ fn code_at(text: &str, lines: &[Range<usize>]) -> Option<(String, usize)> {
     (last > 1).then(|| (language.to_owned(), last))
 }
 
-fn paragraph(text: &str, range: Range<usize>, known: &Known) -> Block {
-    let mut pieces = Vec::new();
-    let mut plain = range.start;
+fn line(text: &str, range: Range<usize>, known: &Known) -> Block {
+    let mut chips = Vec::new();
     let mut at = range.start;
     while at < range.end {
         let starts_word = at == range.start
@@ -149,20 +145,49 @@ fn paragraph(text: &str, range: Range<usize>, known: &Known) -> Block {
             .flatten();
         match chip {
             Some(chip) => {
-                if plain < at {
-                    pieces.push(Piece::Text(plain..at));
-                }
                 at = chip.range().end;
-                plain = at;
-                pieces.push(chip);
+                chips.push(chip);
             }
             None => at += text[at..].chars().next().map_or(1, char::len_utf8),
         }
     }
-    if plain < range.end {
-        pieces.push(Piece::Text(plain..range.end));
+    let own = &text[range.clone()];
+    Block::Line {
+        kind: line_kind(own).0,
+        pieces: dress(own, range.start, chips),
+        range,
     }
-    Block::Paragraph { range, pieces }
+}
+
+/// The parts of a line that starts at `start`: its chips, and the text around them cut where
+/// it looks different.
+fn dress(line: &str, start: usize, chips: Vec<Piece>) -> Vec<Piece> {
+    let whole = |chip: &Piece| chip.range().start - start..chip.range().end - start;
+    let atoms: Vec<Range<usize>> = chips.iter().map(whole).collect();
+    let mut chips = chips.into_iter().peekable();
+    let mut out = Vec::new();
+    for (range, look) in looks(line, &atoms) {
+        let mut from = start + range.start;
+        let to = start + range.end;
+        while let Some(chip) = chips.next_if(|chip| chip.range().start < to) {
+            if from < chip.range().start {
+                let range = from..chip.range().start;
+                out.push(Piece::Text { range, look });
+            }
+            from = chip.range().end;
+            out.push(chip);
+        }
+        // A chip can end in a part that comes later.
+        let past = out.last().map_or(from, |piece| piece.range().end);
+        let from = from.max(past);
+        if from < to {
+            out.push(Piece::Text {
+                range: from..to,
+                look,
+            });
+        }
+    }
+    out
 }
 
 fn chip_at(text: &str, at: usize, known: &Known) -> Option<Piece> {
@@ -214,10 +239,12 @@ fn file_chip(word: &str, at: usize, known: &Known) -> Option<Piece> {
     })
 }
 
-/// A word up to the next space, without the punctuation that ends a sentence.
+/// A word up to the next space, without the punctuation and the marks that end a sentence.
 fn bare_word(text: &str) -> &str {
     let word = &text[..text.find(char::is_whitespace).unwrap_or(text.len())];
-    word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\''])
+    word.trim_end_matches([
+        '.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '*', '`', '~',
+    ])
 }
 
 /// A change of the text, and where it leaves the caret.
@@ -245,7 +272,7 @@ fn pieces(blocks: &[Block]) -> impl Iterator<Item = &Piece> {
     blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Paragraph { pieces, .. } => Some(pieces.as_slice()),
+            Block::Line { pieces, .. } => Some(pieces.as_slice()),
             Block::Code { .. } => None,
         })
         .flatten()
@@ -292,12 +319,17 @@ pub fn splice(text: &str, blocks: &[Block], range: Range<usize>, with: &str) -> 
 }
 
 /// Backspace with nothing selected, where the browser alone would get it wrong: after a
-/// chip, at the start of a code block, or right under one.
+/// chip, after the mark of a list item, at the start of a code block, or right under one.
 pub fn backspace(text: &str, blocks: &[Block], caret: usize) -> Option<Edited> {
     if let Some(chip) = pieces(blocks)
         .find(|piece| matches!(piece, Piece::Chip { range, .. } if range.end == caret))
     {
         return Some(splice(text, blocks, chip.range().clone(), ""));
+    }
+    if is_plain(blocks, &(caret..caret))
+        && let Some(edited) = lists::backspace(text, caret)
+    {
+        return Some(edited);
     }
     for (at, block) in blocks.iter().enumerate() {
         match block {
@@ -313,7 +345,7 @@ pub fn backspace(text: &str, blocks: &[Block], caret: usize) -> Option<Edited> {
                     caret: range.start,
                 });
             }
-            Block::Paragraph { range, .. } if range.start == caret && at > 0 => {
+            Block::Line { range, .. } if range.start == caret && at > 0 => {
                 let Block::Code { body, .. } = &blocks[at - 1] else {
                     return None;
                 };
@@ -352,9 +384,9 @@ pub fn delete_forward(text: &str, blocks: &[Block], caret: usize) -> Option<Edit
         .enumerate()
         .find_map(|(at, block)| match block {
             Block::Code { body, .. } if body.end == caret => stay(caret),
-            Block::Paragraph { range, .. } if range.end == caret => match blocks.get(at + 1)? {
+            Block::Line { range, .. } if range.end == caret => match blocks.get(at + 1)? {
                 Block::Code { body, .. } => stay(body.start),
-                Block::Paragraph { .. } => None,
+                Block::Line { .. } => None,
             },
             _ => None,
         })
@@ -393,7 +425,34 @@ pub fn line_break(text: &str, blocks: &[Block], range: Range<usize>) -> Edited {
             text: format!("{head}\n{FENCE}\n{after}"),
         };
     }
-    splice(text, blocks, range, "\n")
+    let whole = whole_chips(blocks, range.clone());
+    is_plain(blocks, &whole)
+        .then(|| lists::line_break(text, whole))
+        .flatten()
+        .unwrap_or_else(|| splice(text, blocks, range, "\n"))
+}
+
+/// Whether both ends of a range are outside the code blocks.
+fn is_plain(blocks: &[Block], range: &Range<usize>) -> bool {
+    [range.start, range.end]
+        .iter()
+        .all(|at| code_around(blocks, *at).is_none())
+}
+
+/// Tab in a list. `None` where it is not for the text.
+pub fn shift(
+    text: &str,
+    blocks: &[Block],
+    range: Range<usize>,
+    back: bool,
+) -> Option<(String, Range<usize>)> {
+    // What is in a block of code is no list, even when both ends are around it.
+    let has_code = blocks.iter().any(|block| {
+        matches!(block, Block::Code { range: code, .. } if code.start <= range.end && range.start <= code.end)
+    });
+    (!has_code)
+        .then(|| lists::shift(text, range, back))
+        .flatten()
 }
 
 /// Tab in a code block: indents the lines of the selection by two spaces, or takes as much
@@ -455,10 +514,10 @@ mod tests {
                 Block::Code { language, body, .. } => {
                     format!("code({language}) {:?}", &text[body.clone()])
                 }
-                Block::Paragraph { pieces, .. } => pieces
+                Block::Line { pieces, .. } => pieces
                     .iter()
                     .map(|piece| match piece {
-                        Piece::Text(range) => format!("{:?}", &text[range.clone()]),
+                        Piece::Text { range, .. } => format!("{:?}", &text[range.clone()]),
                         Piece::Chip { label, .. } => format!("[{label}]"),
                     })
                     .collect::<Vec<_>>()
@@ -486,10 +545,10 @@ mod tests {
     }
 
     #[test]
-    fn a_text_without_fences_is_one_paragraph() {
+    fn a_text_is_cut_into_its_lines() {
         assert_eq!(plain(""), [""]);
-        assert_eq!(plain("a\nb"), ["\"a\\nb\""]);
-        assert_eq!(plain("a\n"), ["\"a\\n\""]);
+        assert_eq!(plain("a\nb"), ["\"a\"", "\"b\""]);
+        assert_eq!(plain("a\n"), ["\"a\"", ""]);
     }
 
     #[test]
@@ -504,7 +563,7 @@ mod tests {
             plain("```\na\n```\n```c++\nb\n```"),
             ["code() \"a\"", "code(c++) \"b\""]
         );
-        // An empty line between or after them is a paragraph to type in.
+        // An empty line between or after them is a line to type in.
         assert_eq!(
             plain("```\na\n```\n\n```\nb\n```\n"),
             ["code() \"a\"", "", "code() \"b\"", ""]
@@ -514,8 +573,10 @@ mod tests {
     #[test]
     fn a_fence_that_is_not_one_stays_text() {
         for text in ["```rust", "```\na", "```\n```", "x```\na\n```", "```a b\nc"] {
-            assert_eq!(cut(text).len(), 1, "{text:?}");
-            assert!(matches!(cut(text)[0], Block::Paragraph { .. }), "{text:?}");
+            let all = cut(text);
+            assert_eq!(all.len(), text.split('\n').count(), "{text:?}");
+            let is_line = |block: &Block| matches!(block, Block::Line { .. });
+            assert!(all.iter().all(is_line), "{text:?}");
         }
     }
 
@@ -551,6 +612,46 @@ mod tests {
         for text in ["me@a.b", "@someone", "@", "@...", "@\"a/b", "$skill", "$5"] {
             assert_eq!(plain(text), [format!("{text:?}")]);
         }
+    }
+
+    #[test]
+    fn marks_cut_a_line_around_its_chips() {
+        assert_eq!(
+            plain("- **é @a/_b_.rs** c"),
+            ["\"- \" \"**\" \"é \" [_b_.rs] \"**\" \" c\""]
+        );
+        assert_eq!(
+            plain("**see @a/_b_.rs now** c"),
+            ["\"**\" \"see \" [_b_.rs] \" now\" \"**\" \" c\""]
+        );
+        // One that starts in the marks of a span of code.
+        assert_eq!(plain("` @a/b `"), ["\"`\" \" \" [b] \" \" \"`\""]);
+        for text in ["` @a/b` c", "``  @a/b.c``", "@a/b", "**@a/b**"] {
+            let all = cut(text);
+            let ends: Vec<_> = pieces(&all).map(|piece| piece.range().clone()).collect();
+            assert_eq!(ends[0].start, 0, "{text:?}");
+            assert_eq!(ends[ends.len() - 1].end, text.len(), "{text:?}");
+            assert!(
+                ends.windows(2).all(|two| two[0].end == two[1].start),
+                "{text:?}: {ends:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_goes_on_but_not_in_code_nor_over_it() {
+        let enter = |text: &str| {
+            let (text, caret) = marked(text);
+            show(&line_break(&text, &cut(&text), caret..caret))
+        };
+        assert_eq!(enter("- a|"), "- a\n- |");
+        assert_eq!(enter("```\n- a|\n```"), "```\n- a\n|\n```");
+        assert_eq!(enter("1. @a/b|"), "1. @a/b\n2. |");
+        let text = "- a\n```\n- b\n```\n- c";
+        let all = cut(text);
+        assert_eq!(shift(text, &all, 2..text.len(), false), None);
+        assert!(shift(text, &all, 2..2, false).is_some());
+        assert_eq!(shift(text, &all, 9..9, false), None);
     }
 
     #[test]

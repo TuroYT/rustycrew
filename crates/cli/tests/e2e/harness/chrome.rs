@@ -269,6 +269,43 @@ impl Page {
         self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
     }
 
+    /// Types key by key into what has the focus, as a person does.
+    pub async fn keys(&mut self, text: &str) {
+        for typed in text.chars() {
+            let typed = typed.to_string();
+            let key = |kind: &str| json!({"type": kind, "key": typed, "text": typed});
+            self.ask("Input.dispatchKeyEvent", key("keyDown")).await;
+            self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
+        }
+    }
+
+    /// Enter with Shift held: a new line.
+    pub async fn shift_enter(&mut self) {
+        let key = |kind: &str| json!({"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r", "modifiers": 8});
+        self.ask("Input.dispatchKeyEvent", key("keyDown")).await;
+        self.ask("Input.dispatchKeyEvent", key("keyUp")).await;
+    }
+
+    /// What an input method is composing, and then what it writes.
+    pub async fn compose(&mut self, steps: &[&str], written: &str) {
+        for step in steps {
+            let length = step.encode_utf16().count();
+            let shown = json!({"text": step, "selectionStart": length, "selectionEnd": length});
+            self.ask("Input.imeSetComposition", shown).await;
+        }
+        self.ask("Input.insertText", json!({ "text": written }))
+            .await;
+    }
+
+    /// The figures of the DevTools protocol, by name.
+    pub async fn metric(&mut self, name: &str) -> f64 {
+        self.ask("Performance.enable", json!({})).await;
+        let all = self.ask("Performance.getMetrics", json!({})).await;
+        let all = all["metrics"].as_array().cloned().unwrap_or_default();
+        let found = all.iter().find(|metric| metric["name"] == name);
+        found.and_then(|metric| metric["value"].as_f64()).unwrap()
+    }
+
     /// Presses a place of the window with the mouse.
     pub async fn click(&mut self, x: f64, y: f64) {
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {

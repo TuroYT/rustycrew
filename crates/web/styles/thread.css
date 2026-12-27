@@ -183,7 +183,6 @@
 .part {
   padding-bottom: 1rem;
 }
-/* What the user said is the heading of its turn. */
 .part-said {
   padding-block: 1rem 0;
 }
@@ -244,34 +243,30 @@
   }
 }
 
-/* Messages of the user */
+/* Messages of the user, on their side: as wide as their words, and never the whole lane. */
 
 .said {
+  --said-width: min(88%, 36rem);
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: flex-end;
 }
 .said > * {
-  max-width: 100%;
+  max-width: var(--said-width);
 }
 .said > :is(.pictures, .file-cards) {
   margin-bottom: 0.5rem;
 }
 .said-words {
+  /* What is let into it stands on the page again. */
+  --code-background: var(--page);
   min-width: 0;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius-lg);
+  background: var(--message-surface);
   color: var(--foreground);
   font-size: var(--text-read);
-  font-weight: 500;
   line-height: 1.5rem;
-}
-.said-heading {
-  font-size: var(--text-said);
-  font-weight: 700;
-  line-height: 1.6875rem;
-  text-wrap: pretty;
-}
-.said-heading + .said-text {
-  margin-top: 0.5rem;
 }
 .said-by,
 .steer {
@@ -289,7 +284,12 @@
 }
 .said-text .code-block {
   margin-block: 0.5rem;
-  font-weight: 400;
+}
+.said-text .code-block:first-child {
+  margin-top: 0.125rem;
+}
+.said-text .code-block:last-child {
+  margin-bottom: 0.125rem;
 }
 .said-text .code {
   white-space: pre-wrap;
@@ -297,7 +297,7 @@
 .said-text :not(pre) > code {
   padding: 0.1em 0.35em;
   border-radius: var(--radius-sm);
-  background: var(--part);
+  background: var(--page);
   font-size: 0.87em;
 }
 .said-text a {
@@ -346,6 +346,9 @@
 }
 .said-actions > time {
   padding-inline-end: 0.375rem;
+}
+.said-actions > :last-child {
+  margin-inline-end: -0.25rem;
 }
 .part:hover > .said > .said-actions,
 .said-actions:focus-within {
@@ -485,7 +488,7 @@
   gap: 0.375rem;
 }
 .remark + .remark,
-:is(.said-text, .said-heading) + .remark {
+.said-text + .remark {
   margin-top: 0.75rem;
 }
 .remark-place {
@@ -1307,7 +1310,7 @@ button.read-path:hover {
 
 .queue {
   display: grid;
-  justify-items: start;
+  justify-items: end;
   gap: 0.5rem;
   padding-block: 1rem;
 }
@@ -1317,13 +1320,21 @@ button.read-path:hover {
   width: 100%;
 }
 .queue > .button {
-  margin-inline-start: -0.5rem;
+  margin-inline-end: -0.5rem;
+}
+/* Not said yet: an outline, on the side where it will be. */
+.queued {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
 }
 .queued > .said-words {
   display: grid;
   gap: 0.5rem;
+  max-width: min(88%, 36rem);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--border);
   color: var(--muted-foreground);
-  font-weight: 700;
 }
 .queued.edited > .said-words {
   color: var(--foreground);
