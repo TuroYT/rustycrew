@@ -244,6 +244,8 @@ impl Browser {
             if !state.runs(steering.number) {
                 return Err(explain(CdpError::Closed));
             }
+            // A slow start is no time without use.
+            state.used = Some(Instant::now());
             let Some(tab) = state.tabs.get_mut(id) else {
                 page.close();
                 return Err(tab_not_found());
