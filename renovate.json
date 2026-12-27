@@ -55,12 +55,6 @@
       "minimumReleaseAge": "3 days"
     },
     {
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["digest"],
-      "automerge": true,
-      "minimumReleaseAge": "3 days"
-    },
-    {
       "description": "One pull request for the crates and Trunk.toml, merged by hand",
       "matchPackageNames": [
         "wasm-bindgen",
@@ -69,6 +63,11 @@
         "web-sys"
       ],
       "groupName": "wasm-bindgen",
+      "automerge": false
+    },
+    {
+      "description": "Some workflows hold write tokens and signing secrets: a person reads every new action",
+      "matchManagers": ["github-actions"],
       "automerge": false
     }
   ]
