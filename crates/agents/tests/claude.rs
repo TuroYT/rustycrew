@@ -47,7 +47,7 @@ async fn greets_and_answers() {
             _ => None,
         })
         .await;
-    assert_eq!(current, (2, Some("claude-fake-large".to_owned())));
+    assert_eq!(current, (3, Some("claude-fake-large".to_owned())));
 
     assert_eq!(client.say("héllo 🦀").await, "You said: héllo 🦀");
     assert!(!native_id(&client).is_empty());

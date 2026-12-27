@@ -122,10 +122,15 @@ async fn ultracode_is_turned_on_for_a_thread_and_off_again() {
 
     // Again, for pictures of the burst itself.
     for (at, name) in [(200, "gear"), (500, "teeth"), (800, "crew")] {
+        // A panel on its way out is still in the page: its switch is not the one to press.
+        page.until(
+            "the panel is gone",
+            "!document.querySelector('.model-picker')",
+        )
+        .await;
         click(&mut page, ".control-model").await;
         click(&mut page, SWITCH).await;
         until_shown(&mut page, "off", false).await;
-        click(&mut page, ".control-model").await;
         click(&mut page, SWITCH).await;
         page.eval(&format!(
             "new Promise((done) => requestAnimationFrame(() => {{ \
