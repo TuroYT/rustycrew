@@ -587,19 +587,21 @@ fn stop_task(home: &Path) -> Vec<Step> {
     ]
 }
 
+/// Asks the scheduler for the state of the task. `schtasks` has it only in the language of the
+/// user, and its "last result" is of no use: each minute, the start that is skipped because the
+/// server runs already takes the place of "it runs".
 fn scheduled_task_runs() -> bool {
-    /// `SCHED_S_TASK_RUNNING`, the "last result" of a task that runs now. Everything else
-    /// in the answer is in the language of the user.
-    const RUNNING: &str = "267009";
-    let query = ["/Query", "/TN", &task_name(), "/V", "/FO", "CSV", "/NH"];
-    let output = Command::new(program::system("schtasks.exe"))
-        .args(query)
+    /// `TASK_STATE_RUNNING`.
+    const RUNNING: &str = "4";
+    /// The name of the task comes in a variable, so that nothing in it is taken for code.
+    const ASK: &str = "$ErrorActionPreference = 'Stop'; \
+        $tasks = New-Object -ComObject Schedule.Service; $tasks.Connect(); \
+        [int]$tasks.GetFolder('\\').GetTask($env:RUSTYCREW_TASK).State";
+    let output = Command::new(program::system(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", ASK])
+        .env("RUSTYCREW_TASK", task_name())
         .output();
-    output.is_ok_and(|output| {
-        let text = String::from_utf8_lossy(&output.stdout);
-        text.split(',')
-            .any(|field| field.trim_matches('"') == RUNNING)
-    })
+    output.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == RUNNING)
 }
 
 /// It runs at logon, and is tried every minute: the scheduler has nothing else to start a
