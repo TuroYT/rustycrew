@@ -7,6 +7,7 @@
 pub mod address;
 pub mod cdp;
 pub mod find;
+pub mod frames;
 pub mod keys;
 pub mod launch;
 pub mod page;

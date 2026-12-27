@@ -85,7 +85,7 @@ async fn an_agent_that_plans_looks_and_does_not_touch() {
     me.config.plan = true;
     let browser = &world.app.browser;
     assert!(browser.admit(&world.app, &me, Use::Look).await.is_ok());
-    let Err(Refusal(said)) = browser.admit(&world.app, &me, Use::Act).await else {
+    let Err(Refusal { why: said, .. }) = browser.admit(&world.app, &me, Use::Act).await else {
         panic!("a plan opens no page")
     };
     assert!(said.contains("planning"), "{said}");
@@ -211,6 +211,6 @@ async fn a_browser_that_nobody_uses_stops_and_comes_back() {
     let (said, has_failed) = tool(&world, &me, "preview_snapshot", json!({})).await;
     assert!(!has_failed, "{said}");
     assert!(browser.process().await.is_some());
-    browser.shutdown().await;
+    browser.shutdown(&world.app).await;
     assert!(browser.process().await.is_none());
 }

@@ -199,7 +199,7 @@ impl Server {
         let agents_ended = tokio::time::timeout(ENGINE_SHUTDOWN, app.engine.shutdown(&app))
             .await
             .is_ok();
-        tokio::join!(app.terminals.shutdown(), app.browser.shutdown());
+        tokio::join!(app.terminals.shutdown(), app.browser.shutdown(&app));
         if agents_ended {
             Running::remove(&app.config.home);
         } else {

@@ -210,7 +210,7 @@ struct Job {
 /// starts once its device is revoked.
 pub(super) struct Calls {
     pub web: Web,
-    client: ClientId,
+    pub client: ClientId,
     device: Device,
     replies: mpsc::UnboundedSender<Reply>,
     slots: Arc<Semaphore>,

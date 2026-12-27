@@ -1,6 +1,9 @@
 //! One tab: what clients know of it, and what this server keeps beside.
 
-use super::stream::{Stream, Viewer};
+use super::{
+    guard::{Inside, Trust},
+    stream::{Stream, Viewer},
+};
 use crate::hub::{ClientId, Hub};
 use rustycrew_browser::{
     Page,
@@ -10,7 +13,7 @@ use rustycrew_browser::{
 };
 use rustycrew_proto::*;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     net::IpAddr,
     sync::Arc,
     time::{Duration, Instant},
@@ -27,11 +30,9 @@ const MAX_TITLE: usize = 200;
 const MAX_ADDRESS: usize = 8 * 1024;
 const REMEMBERED: usize = 200;
 const MAX_REQUESTS: usize = 500;
-const MAX_LINE: usize = 2000;
+pub const MAX_LINE: usize = 2000;
 /// For a tab that nobody has looked at yet.
 const UNSEEN: (u32, u32) = (1280, 800);
-const PHONE: (u32, u32) = (390, 844);
-const TABLET: (u32, u32) = (820, 1180);
 
 pub struct Tab {
     pub info: BrowserTab,
@@ -41,8 +42,13 @@ pub struct Tab {
     pub viewers: HashMap<ClientId, Viewer>,
     /// The one whose panel gives a page its size: the last that did something.
     pub lead: Option<ClientId>,
-    /// Hosts of the local network that the person opened here. The agent may go there too.
-    pub trusted: HashSet<String>,
+    /// Since when nobody has had the page on a screen.
+    pub left: Option<Instant>,
+    pub trust: Trust,
+    /// An agent has used this tab: see [`super::guard`].
+    pub is_guarded: bool,
+    /// The address with the name and the password that may be in it.
+    address: String,
     pub acts_until: Option<Instant>,
     pub used: Instant,
     /// Woken on every change, for whoever waits for a dialog or for the page to load.
@@ -52,8 +58,6 @@ pub struct Tab {
 
 /// What exists only while the browser has the page.
 pub struct Live {
-    /// The start of the browser that it belongs to.
-    pub engine: u64,
     pub page: Page,
     pub is_painted: bool,
     /// Numbers of elements in the last description of the page, for the agent.
@@ -62,21 +66,25 @@ pub struct Live {
     /// The document shown, and where the last documents came from.
     pub loader: String,
     pub came_from: Option<(String, IpAddr)>,
+    pub inside: Inside,
+    /// Messages of this document that were too large to be read.
+    pub excesses: u8,
     pub failure: Option<(String, String)>,
     pub stream: Stream,
     metrics: Option<Metrics>,
 }
 
 impl Live {
-    pub fn new(engine: u64, page: Page) -> Self {
+    pub fn new(page: Page) -> Self {
         Self {
-            engine,
             page,
             is_painted: true,
             refs: HashMap::new(),
             last_ref: 0,
             loader: String::new(),
             came_from: None,
+            inside: Inside::default(),
+            excesses: 0,
             failure: None,
             stream: Stream::default(),
             metrics: None,
@@ -131,7 +139,10 @@ impl Tab {
             live: None,
             viewers: HashMap::new(),
             lead: None,
-            trusted: HashSet::new(),
+            left: None,
+            trust: Trust::default(),
+            is_guarded: false,
+            address: String::new(),
             acts_until: None,
             used: Instant::now(),
             changed: Arc::default(),
@@ -165,19 +176,17 @@ impl Tab {
     }
 
     pub fn set_url(&mut self, url: &str) {
-        // Kept whole, to open it again, unless it holds the page itself.
-        self.info.url = match url.starts_with("http") {
+        // Whole, to open it again, unless it holds the page itself.
+        self.address = match url.starts_with("http") {
             true => crate::util::first_chars(url, MAX_ADDRESS).to_owned(),
             false => short_address(url),
         };
+        self.info.url = address::without_user(&self.address);
     }
 
-    /// The person asked for this address: the agent may follow, also on the local network.
-    pub fn person_opens(&mut self, url: &Url) {
-        if let Some(host) = url.host_str() {
-            self.trusted.insert(host.to_owned());
-        }
-        self.starts(url);
+    /// Where the tab is, to go there again.
+    pub fn address(&self) -> &str {
+        &self.address
     }
 
     pub fn starts(&mut self, url: &Url) {
@@ -202,6 +211,10 @@ impl Tab {
         self.info.state = BrowserState::Ready;
         self.info.error = None;
         self.records = Records::default();
+        // The page asks for nothing yet.
+        if std::mem::take(&mut self.is_guarded) {
+            self.guard();
+        }
         self.show();
     }
 
@@ -234,12 +247,11 @@ impl Tab {
         let lead = self.lead.and_then(|lead| self.viewers.get(&lead));
         let viewer = lead.or(self.viewers.values().next());
         let of_panel = viewer.map_or(UNSEEN, |viewer| (viewer.width, viewer.height));
-        let ((width, height), is_mobile) = match self.info.viewport {
-            Viewport::Fill | Viewport::Unknown => (of_panel, false),
-            Viewport::Phone => (PHONE, true),
-            Viewport::Tablet => (TABLET, true),
-            Viewport::Size { width, height } => ((width, height), false),
+        let (size, is_mobile) = match self.info.viewport {
+            Viewport::Phone | Viewport::Tablet => (self.info.viewport.size(), true),
+            _ => (self.info.viewport.size(), false),
         };
+        let (width, height) = size.unwrap_or(of_panel);
         let zoom = f64::from(self.info.zoom) / 100.0;
         let scaled = |size: u32| ((f64::from(size) / zoom).round() as u32).max(1);
         Metrics {
@@ -288,9 +300,9 @@ impl Tab {
 
     /// Where the page came from, when the browser said so. `None` when only its address can
     /// tell.
-    pub fn origin(&self) -> Option<address::Reach> {
+    pub fn origin(&self) -> Option<IpAddr> {
         let live = self.live.as_ref()?;
         let (loader, ip) = live.came_from.as_ref()?;
-        (*loader == live.loader).then(|| address::reach(*ip))
+        (*loader == live.loader).then_some(*ip)
     }
 }

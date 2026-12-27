@@ -5,10 +5,12 @@
 //! browser, which opens their pages again when they are needed.
 //!
 //! `events` follows what happens in the browser, `stream` sends pictures to the clients that
-//! watch, `person` does what clients ask, `agent` what the tools of an agent ask.
+//! watch, `person` does what clients ask, `agent` what the tools of an agent ask. `guard` keeps
+//! the pages of agents away from the local network.
 
 mod agent;
 mod events;
+mod guard;
 mod person;
 mod scripts;
 mod servers;
@@ -23,16 +25,16 @@ use crate::{
     Shared,
     api::{conflict, not_found},
     hub::ClientId,
-    util::{internal, new_id, now},
+    util::{first_chars, internal, new_id, now},
 };
 use rustycrew_browser::{
-    Cdp, CdpError, Event, Launch, Page, Running, find,
+    Cdp, CdpError, Event, Launch, Page, Running, find, frames,
     launch::{self, SANDBOX_VARIABLE},
 };
 use rustycrew_proto::{rpc::BrowserOpen, *};
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -46,10 +48,14 @@ const TITLES: Duration = Duration::from_millis(500);
 /// The browser stops this long after the last person or agent used it.
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
+/// What the browser refuses with may be in the words of the page.
+const MAX_SAID: usize = 500;
+
 pub struct Browser {
     state: Mutex<State>,
     /// Held while the browser starts, stops or opens a page, so that these take turns.
     engine: tokio::sync::Mutex<Option<Running>>,
+    hosts: guard::Hosts,
     idle: Duration,
 }
 
@@ -57,12 +63,26 @@ pub struct Browser {
 struct State {
     // Ids sort by creation time.
     tabs: BTreeMap<BrowserTabId, Tab>,
+    /// The running browser. Pages open only in this one.
     engine: Option<Steering>,
+    /// Shared and service workers, by session.
+    workers: HashMap<String, guard::Worker>,
     /// Counts the starts, to tell the events of an ended browser from those of the next.
     starts: u64,
-    /// The start of the browser that was asked to end.
-    stopping: u64,
     used: Option<Instant>,
+}
+
+impl State {
+    /// Whether this start of the browser is the one that runs.
+    fn runs(&self, number: u64) -> bool {
+        let engine = self.engine.as_ref();
+        engine.is_some_and(|engine| engine.number == number)
+    }
+
+    fn is_idle(&self, after: Duration) -> bool {
+        let is_used = self.used.is_some_and(|used| used.elapsed() < after);
+        !is_used && !self.tabs.values().any(Tab::is_watched)
+    }
 }
 
 /// What is needed to open pages in the running browser.
@@ -84,6 +104,7 @@ impl Browser {
         Self {
             state: Mutex::default(),
             engine: tokio::sync::Mutex::default(),
+            hosts: guard::Hosts::default(),
             idle,
         }
     }
@@ -141,7 +162,7 @@ impl Browser {
         };
         let id = self.add(app, thread.id, None)?;
         if let Some(address) = address {
-            self.change(app, &id, |tab| tab.person_opens(&address));
+            self.person_opens(app, &id, &address);
         }
         self.tab(&id)
     }
@@ -219,13 +240,16 @@ impl Browser {
             .map_err(explain)?;
         let url = {
             let mut state = self.state();
+            if !state.runs(steering.number) {
+                return Err(explain(CdpError::Closed));
+            }
             let Some(tab) = state.tabs.get_mut(id) else {
                 page.close();
                 return Err(tab_not_found());
             };
-            tab.attach(Live::new(steering.number, page.clone()));
+            tab.attach(Live::new(page.clone()));
             tab.publish(&app.hub);
-            tab.info.url.clone()
+            tab.address().to_owned()
         };
         drop(engine);
         if url.starts_with("http") {
@@ -300,13 +324,14 @@ impl Browser {
             "Browser.setDownloadBehavior",
             json!({ "behavior": "deny", "eventsEnabled": true }),
         );
-        // Pages of the internet may ask for the ones of this machine only as elsewhere; pages
-        // of this machine need no question that nobody could answer.
+        // Every site gets what is granted here. Pages of the internet are not let to the
+        // servers of this machine: only those of this machine reach each other.
         cdp.tell(
             None,
             "Browser.grantPermissions",
-            json!({ "permissions": ["clipboardSanitizedWrite", "loopbackNetwork"] }),
+            json!({ "permissions": ["clipboardSanitizedWrite"] }),
         );
+        frames::follow_all(&cdp);
         let steering = {
             let mut state = self.state();
             state.starts += 1;
@@ -323,40 +348,41 @@ impl Browser {
         Ok(steering)
     }
 
-    fn is_stopping(&self) {
-        let mut state = self.state();
-        state.stopping = state.starts;
-    }
-
-    fn is_told_to_end(&self, steering: &Steering) -> bool {
-        self.state().stopping == steering.number
-    }
-
     /// Ends the browser. Tabs stay, asleep.
-    async fn stop(&self) {
+    async fn stop(&self, app: &Shared, is_due: impl FnOnce(&State) -> bool) {
+        // Nobody opens a page before it is gone, and who asks for one gets the next browser.
         let mut engine = self.engine.lock().await;
+        {
+            let mut state = self.state();
+            if !is_due(&state) {
+                return;
+            }
+            state.engine = None;
+            state.workers.clear();
+            for tab in state.tabs.values_mut().filter(|tab| tab.live.is_some()) {
+                tab.lose(BrowserState::Asleep);
+                tab.publish(&app.hub);
+            }
+        }
         if let Some(running) = engine.take() {
-            self.is_stopping();
             running.stop().await;
         }
     }
 
     /// Stops the browser unless somebody began to use it again.
-    async fn stop_if_idle(&self) {
-        let is_idle = {
-            let state = self.state();
-            let watched = state.tabs.values().any(Tab::is_watched);
-            let used = state.used.is_some_and(|used| used.elapsed() < self.idle);
-            !watched && !used
-        };
-        if is_idle {
-            tracing::info!("nobody uses the browser: it stops");
-            self.stop().await;
-        }
+    async fn stop_if_idle(&self, app: &Shared) {
+        self.stop(app, |state| {
+            let is_idle = state.engine.is_some() && state.is_idle(self.idle);
+            if is_idle {
+                tracing::info!("nobody uses the browser: it stops");
+            }
+            is_idle
+        })
+        .await;
     }
 
-    pub async fn shutdown(&self) {
-        self.stop().await;
+    pub async fn shutdown(&self, app: &Shared) {
+        self.stop(app, |_| true).await;
     }
 
     /// The process of the browser, for tests and for numbers.
@@ -392,7 +418,7 @@ async fn follow(app: Shared, steering: Steering, mut events: mpsc::Receiver<Even
                 }
                 if app.browser.tick(&app) {
                     let app = app.clone();
-                    tokio::spawn(async move { app.browser.stop_if_idle().await });
+                    tokio::spawn(async move { app.browser.stop_if_idle(&app).await });
                 }
             }
         }
@@ -402,37 +428,49 @@ async fn follow(app: Shared, steering: Steering, mut events: mpsc::Receiver<Even
 
 /// The browser says nothing when a script gives its page another title.
 async fn read_titles(app: Shared, steering: Steering) {
-    let targets = steering
-        .cdp
-        .call(None, "Target.getTargets", json!({}))
-        .await;
-    if let Ok(targets) = targets {
-        app.browser.take_titles(&app, &targets["targetInfos"]);
+    let cdp = &steering.cdp;
+    match cdp.call(None, "Target.getTargets", json!({})).await {
+        Ok(targets) => {
+            let targets = targets["targetInfos"].as_array();
+            for info in targets.into_iter().flatten() {
+                app.browser.take_title(&app, info);
+            }
+        }
+        // One title that is too large hides all the others.
+        Err(CdpError::TooLarge) => {
+            for page in app.browser.pages() {
+                let target = json!({ "targetId": page.target });
+                match cdp.call(None, "Target.getTargetInfo", target).await {
+                    Ok(told) => app.browser.take_title(&app, &told["targetInfo"]),
+                    Err(CdpError::TooLarge) => app.browser.stop_page(&app, &page),
+                    // It has just gone.
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(_) => {}
     }
 }
 
 impl Browser {
+    fn pages(&self) -> Vec<Page> {
+        let state = self.state();
+        let live = state.tabs.values().filter_map(|tab| tab.live.as_ref());
+        live.map(|live| live.page.clone()).collect()
+    }
+
+    /// The browser ended without being told to: then no tab would have its page any more.
     fn ended(&self, app: &Shared, number: u64) {
         let mut state = self.state();
-        let end = match state.stopping == number {
-            true => BrowserState::Asleep,
-            false => {
-                tracing::warn!("the browser ended by itself");
-                BrowserState::Crashed
-            }
-        };
-        if state
-            .engine
-            .as_ref()
-            .is_some_and(|engine| engine.number == number)
-        {
-            state.engine = None;
+        if !state.runs(number) {
+            return;
         }
-        for tab in state.tabs.values_mut() {
-            if tab.live.as_ref().is_some_and(|live| live.engine == number) {
-                tab.lose(end);
-                tab.publish(&app.hub);
-            }
+        tracing::warn!("the browser ended by itself");
+        state.engine = None;
+        state.workers.clear();
+        for tab in state.tabs.values_mut().filter(|tab| tab.live.is_some()) {
+            tab.lose(BrowserState::Crashed);
+            tab.publish(&app.hub);
         }
     }
 }
@@ -454,6 +492,9 @@ fn explain(error: CdpError) -> RpcError {
     conflict(match error {
         CdpError::Closed => "The browser stopped. Start it again from its panel.".into(),
         CdpError::Late => "The page does not answer. Reload it.".into(),
-        CdpError::Refused(said) => format!("The browser refused: {said}"),
+        CdpError::TooLarge => "What the page gives is too large.".into(),
+        CdpError::Refused(said) => {
+            format!("The browser refused: {}", first_chars(&said, MAX_SAID))
+        }
     })
 }

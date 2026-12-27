@@ -27,6 +27,10 @@ const PACE: Duration = Duration::from_millis(33);
 const SETTLED: Duration = Duration::from_millis(250);
 /// A client that lost a frame never says that it saw it.
 const LOST: Duration = Duration::from_secs(8);
+/// Each loss doubles how long the next frame is waited for, up to this many times.
+const MOST_LOSSES: u32 = 3;
+/// A client that has more than this to read gets no frame on top.
+const MAX_WAITING: usize = 8;
 /// Far below what a connection carries in one message.
 const MAX_FRAME: usize = 4 * 1024 * 1024;
 const STILL_QUALITY: u8 = 85;
@@ -91,10 +95,23 @@ pub struct Viewer {
     pub width: u32,
     pub height: u32,
     pub scale: f64,
-    on_its_way: Option<(u64, Instant)>,
+    on_its_way: Option<Sent>,
+    /// Frames in a row that were taken for lost.
+    losses: u32,
     seen: u64,
     /// How long frames take, smoothed.
     trip: Duration,
+}
+
+/// The frames that a client has not said to have seen. More than one when the first was taken
+/// for lost.
+#[derive(Clone, Copy, Debug)]
+struct Sent {
+    first: u64,
+    last: u64,
+    /// When the first and the last were sent.
+    since: Instant,
+    again: Instant,
 }
 
 impl Viewer {
@@ -105,6 +122,7 @@ impl Viewer {
             height: height.clamp(*HEIGHT.start(), *HEIGHT.end()),
             scale: scale.clamp(1.0, 2.0),
             on_its_way: None,
+            losses: 0,
             seen: 0,
             trip: Duration::ZERO,
         }
@@ -115,9 +133,51 @@ impl Viewer {
         self.seen = 0;
     }
 
-    fn is_free(&self) -> bool {
+    fn is_free(&self, now: Instant) -> bool {
+        let patience = LOST * 2u32.pow(self.losses);
         self.on_its_way
-            .is_none_or(|(_, since)| since.elapsed() > LOST)
+            .is_none_or(|sent| now - sent.again > patience)
+    }
+
+    fn sends(&mut self, number: u64, now: Instant) {
+        self.on_its_way = Some(match self.on_its_way {
+            Some(sent) => {
+                self.losses = (self.losses + 1).min(MOST_LOSSES);
+                Sent {
+                    last: number,
+                    again: now,
+                    ..sent
+                }
+            }
+            None => Sent {
+                first: number,
+                last: number,
+                since: now,
+                again: now,
+            },
+        });
+    }
+
+    /// The client saw a frame. False when it was not on its way.
+    fn sees(&mut self, number: u64, now: Instant) -> bool {
+        let Some(sent) = self.on_its_way else {
+            return false;
+        };
+        if !(sent.first..=sent.last).contains(&number) {
+            return false;
+        }
+        self.seen = number;
+        self.trip = (self.trip * 3 + (now - sent.since)) / 4;
+        // One that was late, and not lost: the next is still to come.
+        self.on_its_way = (number < sent.last).then_some(Sent {
+            first: number + 1,
+            since: sent.again,
+            ..sent
+        });
+        if self.on_its_way.is_none() {
+            self.losses = 0;
+        }
+        true
     }
 }
 
@@ -148,8 +208,14 @@ pub struct Stream {
 struct Frame {
     number: u64,
     data: Arc<str>,
+    /// In pixels of the page, to find a place in it.
     width: f64,
     height: f64,
+}
+
+/// The size of a page that is drawn as large as it is laid out.
+fn size_of(metrics: Metrics) -> (f64, f64) {
+    (metrics.width.into(), metrics.height.into())
 }
 
 impl Stream {
@@ -181,8 +247,10 @@ impl Stream {
     }
 
     /// Takes a frame in. False for one that shows nothing new.
-    fn take(&mut self, data: &str, metrics: Metrics) -> bool {
-        let is_same = self.last.as_ref().is_some_and(|last| &*last.data == data);
+    fn take(&mut self, data: &str, (width, height): (f64, f64)) -> bool {
+        let is_same = self.last.as_ref().is_some_and(|last| {
+            (last.width, last.height) == (width, height) && &*last.data == data
+        });
         if is_same || data.len() > MAX_FRAME {
             return false;
         }
@@ -190,8 +258,8 @@ impl Stream {
         self.last = Some(Frame {
             number: self.count,
             data: data.into(),
-            width: metrics.width.into(),
-            height: metrics.height.into(),
+            width,
+            height,
         });
         true
     }
@@ -210,14 +278,14 @@ impl Stream {
 
     /// Takes in the picture of a page at rest. One that is too large is asked for again,
     /// coarser: nothing else would come.
-    fn sharpen(&mut self, data: &str, metrics: Metrics) -> bool {
+    fn sharpen(&mut self, data: &str, size: (f64, f64)) -> bool {
         let lower = self.best.lower();
         if data.len() > MAX_FRAME && lower != self.best {
             self.best = lower;
             self.needs_still = true;
             return false;
         }
-        self.take(data, metrics)
+        self.take(data, size)
     }
 
     fn answer(&mut self, page: &Page) {
@@ -248,6 +316,9 @@ impl Tab {
         if self.lead == Some(client) {
             self.lead = None;
         }
+        if !self.is_watched() {
+            self.left = Some(Instant::now());
+        }
         self.show();
         // The others need not wait for the one who left.
         if let Some(live) = &mut self.live {
@@ -267,22 +338,30 @@ impl Tab {
         send(hub, &self.info.id, last, &mut self.viewers);
     }
 
-    /// A frame came from the browser.
-    pub fn framed(&mut self, hub: &Hub, number: i64, data: &str) {
-        let metrics = self.metrics();
+    /// Pictures of this page are too large: the next ones are coarser.
+    pub fn coarser(&mut self) {
         let Some(live) = &mut self.live else {
             return;
         };
-        let is_too_large = data.len() > MAX_FRAME;
-        if is_too_large && live.stream.level != Level::Least {
-            live.stream.best = live.stream.level.lower();
-            live.stream.level = live.stream.best;
-            live.stream.level_since = Some(Instant::now());
-            // Starts it anew, which also answers this one.
-            return self.show();
+        live.stream.best = live.stream.level.lower();
+        live.stream.level = live.stream.best;
+        live.stream.level_since = Some(Instant::now());
+        // Starts them anew, which also answers the last one.
+        live.stream.cast = None;
+        self.show();
+    }
+
+    /// A frame came from the browser. `view` is what is visible, in pixels of the page.
+    pub fn framed(&mut self, hub: &Hub, number: i64, data: &str, view: Option<(f64, f64)>) {
+        let size = view.unwrap_or_else(|| size_of(self.metrics()));
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        if data.len() > MAX_FRAME && live.stream.level != Level::Least {
+            return self.coarser();
         }
         live.stream.owed = Some(number);
-        if !live.stream.take(data, metrics) {
+        if !live.stream.take(data, size) {
             return live.stream.answer(&live.page);
         }
         live.stream.moved = Some(Instant::now());
@@ -290,12 +369,12 @@ impl Tab {
         self.deliver(hub);
     }
 
-    fn sharpened(&mut self, hub: &Hub, data: &str) {
-        let metrics = self.metrics();
+    fn sharpened(&mut self, hub: &Hub, data: &str, view: Option<(f64, f64)>) {
+        let size = view.unwrap_or_else(|| size_of(self.metrics()));
         let Some(live) = &mut self.live else {
             return;
         };
-        if live.stream.sharpen(data, metrics) {
+        if live.stream.sharpen(data, size) {
             self.deliver(hub);
         }
     }
@@ -304,11 +383,9 @@ impl Tab {
         let Some(viewer) = self.viewers.get_mut(&client) else {
             return;
         };
-        let Some((_, since)) = viewer.on_its_way.take_if(|(sent, _)| *sent == number) else {
+        if !viewer.sees(number, Instant::now()) {
             return;
-        };
-        viewer.seen = number;
-        viewer.trip = (viewer.trip * 3 + since.elapsed()) / 4;
+        }
         self.adapt();
         if let Some(live) = &mut self.live {
             live.stream.answer(&live.page);
@@ -336,8 +413,9 @@ impl Tab {
     }
 
     /// Whether the page came to rest and deserves a sharp picture.
-    fn wants_still(&mut self) -> Option<(Page, u8)> {
+    fn wants_still(&mut self) -> Option<Still> {
         let is_watched = self.is_watched();
+        let is_mobile = self.metrics().is_mobile;
         // It cannot be drawn while it waits for an answer.
         let is_blocked = self.info.dialog.is_some();
         let live = self.live.as_mut()?;
@@ -347,7 +425,20 @@ impl Tab {
             return None;
         }
         stream.needs_still = false;
-        Some((live.page.clone(), stream.still_quality()))
+        Some(Still {
+            page: live.page.clone(),
+            quality: stream.still_quality(),
+            is_mobile,
+        })
+    }
+
+    /// Gives control back when the person who has it went away. That an agent looks at the page
+    /// does not bring them back.
+    pub fn release_if_left(&mut self) {
+        let has_left = self.left.is_some_and(|left| left.elapsed() > LEFT);
+        if has_left && !self.is_watched() {
+            self.info.held = false;
+        }
     }
 
     /// What time brings: marks that end, and pages nobody looks at.
@@ -359,10 +450,8 @@ impl Tab {
         if is_watched {
             self.used = Instant::now();
         }
+        self.release_if_left();
         let unused = self.used.elapsed();
-        if self.info.held && unused > LEFT {
-            self.info.held = false;
-        }
         if let Some(live) = &mut self.live
             && live.is_painted
             && unused > UNWATCHED
@@ -374,13 +463,36 @@ impl Tab {
     }
 }
 
+/// What to take a sharp picture of.
+struct Still {
+    page: Page,
+    quality: u8,
+    is_mobile: bool,
+}
+
+impl Still {
+    async fn take(self) -> Option<(String, Option<(f64, f64)>)> {
+        // Only a page as on a phone is drawn smaller than it is.
+        let view = match self.is_mobile {
+            true => self.page.view().await.ok(),
+            false => None,
+        };
+        let picture = self.page.picture(Some(self.quality), None).await;
+        // One that is busy will move again.
+        picture.ok().map(|picture| (picture, view))
+    }
+}
+
 fn send(hub: &Hub, tab: &BrowserTabId, frame: &Frame, viewers: &mut HashMap<ClientId, Viewer>) {
+    let now = Instant::now();
     for (client, viewer) in viewers {
-        let has_room = hub.is_congested(*client) == Some(false);
-        if viewer.seen >= frame.number || !viewer.is_free() || !has_room {
+        if viewer.seen >= frame.number
+            || !viewer.is_free(now)
+            || !hub.is_ready(*client, MAX_WAITING)
+        {
             continue;
         }
-        viewer.on_its_way = Some((frame.number, Instant::now()));
+        viewer.sends(frame.number, now);
         hub.send(
             *client,
             ServerFrame::Browser {
@@ -422,6 +534,7 @@ impl Browser {
                 }
             }
             tab.lead = Some(client);
+            tab.left = None;
             tab.show();
             tab.info.state == BrowserState::Crashed
         };
@@ -461,14 +574,13 @@ impl Browser {
         for (id, tab) in &mut state.tabs {
             tab.age();
             tab.deliver(&app.hub);
-            if let Some((page, quality)) = tab.wants_still() {
+            if let Some(still) = tab.wants_still() {
                 let (app, id) = (app.clone(), id.clone());
                 tokio::spawn(async move {
-                    // One that is busy will move again.
-                    if let Ok(data) = page.picture(Some(quality), None).await
+                    if let Some((data, view)) = still.take().await
                         && let Some(tab) = app.browser.state().tabs.get_mut(&id)
                     {
-                        tab.sharpened(&app.hub, &data);
+                        tab.sharpened(&app.hub, &data, view);
                     }
                 });
             }
@@ -478,8 +590,7 @@ impl Browser {
         if is_watched {
             state.used = Some(Instant::now());
         }
-        let unused = state.used.map_or(Duration::MAX, |used| used.elapsed());
-        state.stopping != state.starts && unused >= self.idle
+        state.engine.is_some() && state.is_idle(self.idle)
     }
 }
 
@@ -506,25 +617,51 @@ mod tests {
 
     #[test]
     fn a_sharp_picture_that_is_too_large_is_asked_for_again_coarser() {
-        let metrics = Metrics {
-            width: 800,
-            height: 600,
-            scale: 1.0,
-            is_mobile: false,
-        };
+        let size = (800.0, 600.0);
         let mut stream = Stream::default();
         let too_large = "x".repeat(MAX_FRAME + 1);
         let mut asked = vec![stream.still_quality()];
         for _ in 0..2 {
-            assert!(!stream.sharpen(&too_large, metrics));
+            assert!(!stream.sharpen(&too_large, size));
             assert!(std::mem::take(&mut stream.needs_still));
             asked.push(stream.still_quality());
         }
         assert_eq!(asked, [85, 55, 35]);
-        assert!(!stream.sharpen(&too_large, metrics));
+        assert!(!stream.sharpen(&too_large, size));
         assert!(!stream.needs_still, "it does not ask for ever");
-        assert!(stream.sharpen(&too_large[1..], metrics));
-        assert!(!stream.sharpen(&too_large[1..], metrics), "nothing new");
+        assert!(stream.sharpen(&too_large[1..], size));
+        assert!(!stream.sharpen(&too_large[1..], size), "nothing new");
+    }
+
+    #[test]
+    fn a_picture_of_another_size_is_another_picture() {
+        let mut stream = Stream::default();
+        assert!(stream.take("x", (980.0, 2121.0)));
+        assert!(!stream.take("x", (980.0, 2121.0)));
+        assert!(stream.take("x", (390.0, 844.0)));
+    }
+
+    #[test]
+    fn a_frame_that_is_late_is_not_sent_again_and_again() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut viewer = Viewer::new(800, 600, 1.0);
+        assert!(viewer.is_free(start));
+        viewer.sends(1, start);
+        assert!(!viewer.is_free(at(8)));
+        assert!(viewer.is_free(at(9)));
+        viewer.sends(1, at(9));
+        assert!(!viewer.is_free(at(9 + 16)), "it waits longer than before");
+        assert!(viewer.is_free(at(9 + 17)));
+        viewer.sends(3, at(26));
+        assert!(!viewer.sees(4, at(27)), "never sent");
+        assert!(viewer.sees(1, at(28)));
+        assert_eq!(viewer.trip, Duration::from_secs(7), "since the first time");
+        assert!(!viewer.is_free(at(29)), "the last is still on its way");
+        assert!(viewer.sees(3, at(30)));
+        assert_eq!((viewer.seen, viewer.losses), (3, 0));
+        assert!(viewer.is_free(at(30)));
+        assert!(!viewer.sees(3, at(31)));
     }
 
     #[test]

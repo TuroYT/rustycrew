@@ -65,7 +65,7 @@ pub const SELECT: &str = "function (wanted) {
   const same = (one) => one.value === wanted || one.label.trim() === wanted.trim();
   const option = [...this.options].find(same);
   if (!option) return 'it has no such choice. It has: '
-    + [...this.options].slice(0, 50).map(one => JSON.stringify(one.label.trim())).join(', ');
+    + [...this.options].slice(0, 50).map(one => JSON.stringify(one.label.trim().slice(0, 200).toWellFormed())).join(', ');
   if (option.matches(':disabled')) return 'this choice is disabled';
   option.selected = true;
   this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));

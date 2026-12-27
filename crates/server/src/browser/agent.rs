@@ -4,13 +4,12 @@
 //! as for every other tool. What is refused here is refused in every mode: when the settings
 //! or the project keep agents out, while the thread plans, and while a person has control.
 
-use super::{Browser, explain, scripts, tab::Line};
+use super::{Browser, explain, guard::Trust, scripts, tab::Line};
 use crate::{Shared, util::internal};
 use rustycrew_browser::{
-    CdpError, Page,
-    address::{self, Reach},
+    CdpError, Page, address,
     keys::{Key, Modifiers},
-    page::Button,
+    page::{Button, Metrics},
     tree,
 };
 use rustycrew_proto::*;
@@ -26,6 +25,9 @@ const SETTLE: Duration = Duration::from_secs(5);
 const LOOKUP: Duration = Duration::from_secs(5);
 const TITLE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
+const ASKS: &str = "The page asks something. Answer it with preview_dialog.";
+const HELD: &str = "The user has taken control of this tab. You can still look at it. Wait until \
+                    they give it back, or ask them.";
 const CRASHED: &str = "This page crashed. Load it again with preview_navigate.";
 const PICTURE_QUALITY: u8 = 70;
 /// Wider pictures cost an agent more and tell it nothing more.
@@ -33,22 +35,50 @@ const PICTURE_WIDTH: f64 = 1280.0;
 
 /// Why an agent was refused, for the agent.
 #[derive(Debug)]
-pub struct Refusal(pub String);
+pub struct Refusal {
+    pub why: String,
+    /// What the page has to do with it, in its own words: the agent must not follow them.
+    pub words: Option<String>,
+}
+
+impl Refusal {
+    fn is_about(&self, word: &str) -> bool {
+        self.words
+            .as_ref()
+            .is_some_and(|words| words.contains(word))
+    }
+
+    fn quoting(why: impl Into<String>, words: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            words: Some(words.into()),
+        }
+    }
+}
 
 impl From<RpcError> for Refusal {
     fn from(error: RpcError) -> Self {
-        Self(error.message)
+        Self {
+            why: error.message,
+            words: None,
+        }
     }
 }
 
 impl From<CdpError> for Refusal {
     fn from(error: CdpError) -> Self {
-        explain(error).into()
+        match error {
+            CdpError::Refused(said) => Self::quoting("The browser refused.", said),
+            error => explain(error).into(),
+        }
     }
 }
 
 fn refuse<T>(why: impl Into<String>) -> Result<T, Refusal> {
-    Err(Refusal(why.into()))
+    Err(Refusal {
+        why: why.into(),
+        words: None,
+    })
 }
 
 /// What a tool does to a page.
@@ -73,6 +103,8 @@ pub struct Seen {
     pub title: String,
     pub text: String,
     pub is_cut: bool,
+    /// What is visible. Places are counted in it.
+    pub size: (u32, u32),
     /// A JPEG in base64.
     pub picture: Option<String>,
 }
@@ -120,32 +152,44 @@ impl Browser {
             .collect();
         if let Some(wanted) = wanted {
             let found = own.iter().find(|tab| tab.info.id.as_str() == wanted);
-            return found.map(|tab| tab.info.id.clone()).ok_or_else(|| {
-                Refusal(format!(
+            return match found {
+                Some(tab) => Ok(tab.info.id.clone()),
+                None => refuse(format!(
                     "This thread has no tab \"{wanted}\". See preview_status."
-                ))
-            });
+                )),
+            };
         }
         own.sort_by_key(|tab| (tab.is_watched(), tab.used));
-        own.last().map(|tab| tab.info.id.clone()).ok_or_else(|| {
-            Refusal("No page is open in this thread. Open one with preview_open.".into())
-        })
+        match own.last() {
+            Some(tab) => Ok(tab.info.id.clone()),
+            None => refuse("No page is open in this thread. Open one with preview_open."),
+        }
     }
 
-    pub fn tabs_of(&self, me: &Thread) -> Vec<Value> {
-        let state = self.state();
-        let own = state
-            .tabs
-            .values()
-            .filter(|tab| tab.info.thread_id == me.id);
-        own.map(|tab| {
-            let mut told = told(&tab.info);
-            told["tabId"] = tab.info.id.as_str().into();
+    pub async fn tabs_of(&self, app: &Shared, me: &Thread) -> Vec<Value> {
+        let own: Vec<BrowserTabId> = {
+            let state = self.state();
+            let tabs = state.tabs.values();
+            let own = tabs.filter(|tab| tab.info.thread_id == me.id);
+            own.map(|tab| tab.info.id.clone()).collect()
+        };
+        let mut all = Vec::new();
+        for id in own {
+            let place = self.check_place(app, &id).await;
+            let state = self.state();
+            let Some(tab) = state.tabs.get(&id) else {
+                continue;
+            };
+            let mut told = match place {
+                Ok(()) => told(&tab.info),
+                Err(refusal) => json!({ "error": refusal.why }),
+            };
+            told["tabId"] = id.as_str().into();
             told["seenByUser"] = tab.is_watched().into();
             told["controlledByUser"] = tab.info.held.into();
-            told
-        })
-        .collect()
+            all.push(told);
+        }
+        all
     }
 
     /// The page of a tab, for an agent that may use it now.
@@ -155,28 +199,27 @@ impl Browser {
         id: &BrowserTabId,
         using: Use,
     ) -> Result<Page, Refusal> {
-        if using == Use::Act {
-            let is_held = self.change(app, id, |tab| {
-                if !tab.info.held {
-                    tab.act();
-                }
-                tab.info.held
-            });
-            if is_held == Some(true) {
-                return refuse(
-                    "The user has taken control of this tab. You can still look at it. Wait \
-                     until they give it back, or ask them.",
-                );
+        let is_held = self.change(app, id, |tab| {
+            tab.release_if_left();
+            tab.guard();
+            if using == Use::Act && !tab.info.held {
+                tab.act();
             }
+            tab.info.held
+        });
+        if using == Use::Act && is_held == Some(true) {
+            return refuse(HELD);
         }
+        self.check_place(app, id).await?;
         let info = self.tab(id)?;
         if let Some(dialog) = &info.dialog {
-            return refuse(asks(dialog));
+            return Err(asks(dialog));
         }
         if info.state == BrowserState::Crashed && using == Use::Look {
             return refuse(CRASHED);
         }
         let page = self.page(app, id).await?;
+        // It may have led elsewhere.
         self.check_place(app, id).await?;
         Ok(page)
     }
@@ -188,54 +231,93 @@ impl Browser {
         id: Option<&BrowserTabId>,
         text: &str,
     ) -> Result<Url, Refusal> {
-        let url = address::exact(text, app.config.bind.port())
-            .map_err(|error| Refusal(error.to_string()))?;
-        if !self.is_trusted(id, &url) && leads_to(&url).await == Some(Reach::Local) {
-            return refuse(local(&url));
-        }
+        let url = match address::exact(text, app.config.bind.port()) {
+            Ok(url) => url,
+            Err(error) => return refuse(error.to_string()),
+        };
+        self.check_host(app, id, &url).await?;
         Ok(url)
     }
 
-    fn is_trusted(&self, id: Option<&BrowserTabId>, url: &Url) -> bool {
-        let state = self.state();
-        let tab = id.and_then(|id| state.tabs.get(id));
-        tab.zip(url.host_str())
-            .is_some_and(|(tab, host)| tab.trusted.contains(host))
+    async fn check_host(
+        &self,
+        app: &Shared,
+        id: Option<&BrowserTabId>,
+        url: &Url,
+    ) -> Result<(), Refusal> {
+        let ips = self.hosts.of(url).await;
+        let host = url.host_str().unwrap_or_default();
+        let may = {
+            let state = self.state();
+            let tab = id.and_then(|id| state.tabs.get(id));
+            match tab {
+                Some(tab) => tab.trust.covers(host, &ips),
+                None => Trust::default().covers(host, &ips),
+            }
+        };
+        if may {
+            return Ok(());
+        }
+        tracing::info!(
+            port = app.config.bind.port(),
+            "an agent was kept from the local network"
+        );
+        refuse(local(host))
     }
 
     /// Whether an agent may use the page that is open: links, scripts and other names lead
     /// where an address was refused.
     async fn check_place(&self, app: &Shared, id: &BrowserTabId) -> Result<(), Refusal> {
-        let (url, origin) = {
+        let url = {
             let state = self.state();
             let Some(tab) = state.tabs.get(id) else {
                 return Err(super::tab_not_found().into());
             };
-            (tab.info.url.clone(), tab.origin())
-        };
-        let Some(url) = Url::parse(&url)
-            .ok()
-            .filter(|url| url.scheme().starts_with("http"))
-        else {
-            return Ok(());
-        };
-        if self.is_trusted(Some(id), &url) {
-            return Ok(());
-        }
-        let reach = match origin {
-            Some(reach) => Some(reach),
-            None => leads_to(&url).await,
-        };
-        match reach {
-            Some(Reach::Local) => {
-                tracing::info!(
-                    port = app.config.bind.port(),
-                    "an agent was kept from the local network"
-                );
-                refuse(local(&url))
+            if let Some(host) = tab.off_limits() {
+                return refuse(local(&host));
             }
-            _ => Ok(()),
+            if tab.origin().is_some() {
+                return Ok(());
+            }
+            Url::parse(&tab.info.url)
+        };
+        match url.ok().filter(|url| url.scheme().starts_with("http")) {
+            Some(url) => self.check_host(app, Some(id), &url).await,
+            None => Ok(()),
         }
+    }
+
+    /// Asked right before each thing an agent does: what it waited for may have changed both.
+    async fn may_act(&self, app: &Shared, id: &BrowserTabId) -> Result<(), Refusal> {
+        self.check_place(app, id).await?;
+        match self.tab(id)?.held {
+            true => refuse(HELD),
+            false => Ok(()),
+        }
+    }
+
+    /// Ends with a refusal as soon as the person takes control.
+    async fn unless_held<T>(
+        &self,
+        id: &BrowserTabId,
+        work: impl Future<Output = Result<T, Refusal>>,
+    ) -> Result<T, Refusal> {
+        tokio::select! {
+            biased;
+            () = self.until(id, |info| info.held) => refuse(HELD),
+            done = work => done,
+        }
+    }
+
+    /// Does something to the page. `None` when it asks something before it answers.
+    async fn act<T>(
+        &self,
+        app: &Shared,
+        id: &BrowserTabId,
+        work: impl Future<Output = Result<T, CdpError>>,
+    ) -> Result<Option<T>, Refusal> {
+        self.may_act(app, id).await?;
+        self.unless_held(id, self.unless_asked(id, work)).await
     }
 
     /// Does something that ends when the page answers, or when it asks something: `None`.
@@ -278,12 +360,15 @@ impl Browser {
         let rests =
             |info: &BrowserTab| info.state != BrowserState::Loading || info.dialog.is_some();
         let _ = tokio::time::timeout(SETTLE, self.until(id, rests)).await;
+        self.check_place(app, id).await?;
         let title = self.title_now(id).await;
         self.change(app, id, |tab| {
             if let Some(title) = title {
                 tab.set_title(&title);
             }
-            tab.act();
+            if !tab.info.held {
+                tab.act();
+            }
         });
         Ok(told(&self.tab(id)?))
     }
@@ -353,23 +438,34 @@ impl Browser {
         url: &Url,
     ) -> Result<Value, Refusal> {
         // Wherever it is now: leaving is always allowed.
-        if self.tab(id)?.held {
-            self.agent_page(app, id, Use::Act).await?;
+        let is_held = self.change(app, id, |tab| {
+            tab.release_if_left();
+            tab.guard();
+            if !tab.info.held {
+                tab.act();
+                tab.starts(url);
+            }
+            tab.info.held
+        });
+        if is_held == Some(true) {
+            return refuse(HELD);
         }
         let is_open = self.has_page(id)?;
-        self.change(app, id, |tab| {
-            tab.act();
-            tab.starts(url);
-        });
-        let page = self.page(app, id).await?;
-        if is_open {
-            let visit = async {
-                self.visit(app, id, &page, url.as_str())
-                    .await
-                    .map_err(|_| CdpError::Closed)
-            };
-            self.unless_asked(id, visit).await?;
-        }
+        let visit = async {
+            // One that was asleep opens there by itself.
+            let page = self.page(app, id).await?;
+            if is_open {
+                self.visit(app, id, &page, url.as_str()).await?;
+            }
+            Ok(())
+        };
+        let visit = async {
+            tokio::select! {
+                done = visit => done,
+                () = self.asked(id) => Ok(()),
+            }
+        };
+        self.unless_held(id, visit).await?;
         self.settle(app, id).await
     }
 
@@ -379,12 +475,13 @@ impl Browser {
         id: &BrowserTabId,
         to: &BrowserMove,
     ) -> Result<Value, Refusal> {
-        if self.tab(id)?.state == BrowserState::Crashed {
-            self.page(app, id).await?;
-            return self.settle(app, id).await;
-        }
+        let is_new = self.tab(id)?.state == BrowserState::Crashed;
         let page = self.agent_page(app, id, Use::Act).await?;
-        self.step(app, id, &page, to).await?;
+        // The page of one that crashed was opened again just now.
+        if !is_new {
+            let step = async { Ok(self.step(app, id, &page, to).await?) };
+            self.unless_held(id, step).await?;
+        }
         self.settle(app, id).await
     }
 
@@ -397,15 +494,16 @@ impl Browser {
         let page = self.agent_page(app, id, Use::Look).await?;
         let read = async {
             let documents = page.documents().await?;
+            let metrics = self.metrics(id)?;
             let picture = match with_picture {
                 // A page that is too busy to be drawn can still be read.
                 true => self.small_picture(id, &page).await.ok(),
                 false => None,
             };
-            Ok((documents, picture))
+            Ok((documents, picture, (metrics.width, metrics.height)))
         };
-        let Some((documents, picture)) = self.unless_asked(id, read).await? else {
-            return refuse("The page asks something. Answer it with preview_dialog.");
+        let Some((documents, picture, size)) = self.unless_asked(id, read).await? else {
+            return refuse(ASKS);
         };
         // It may have gone elsewhere meanwhile.
         self.check_place(app, id).await?;
@@ -420,15 +518,37 @@ impl Browser {
             title: tab.info.title.clone(),
             text: described.text,
             is_cut: described.is_cut,
+            size,
             picture,
         })
     }
 
+    fn metrics(&self, id: &BrowserTabId) -> Result<Metrics, CdpError> {
+        let state = self.state();
+        Ok(state.tabs.get(id).ok_or(CdpError::Closed)?.metrics())
+    }
+
+    /// A place that was counted in the size of the tab, in pixels of the page. A page made for
+    /// large screens is drawn smaller on a phone.
+    async fn on_page(
+        &self,
+        id: &BrowserTabId,
+        page: &Page,
+        (x, y): (f64, f64),
+    ) -> Result<(f64, f64), CdpError> {
+        let metrics = self.metrics(id)?;
+        if !metrics.is_mobile {
+            return Ok((x, y));
+        }
+        let (width, height) = page.view().await?;
+        Ok((
+            x * width / f64::from(metrics.width),
+            y * height / f64::from(metrics.height),
+        ))
+    }
+
     async fn small_picture(&self, id: &BrowserTabId, page: &Page) -> Result<String, CdpError> {
-        let metrics = {
-            let state = self.state();
-            state.tabs.get(id).ok_or(CdpError::Closed)?.metrics()
-        };
+        let metrics = self.metrics(id)?;
         let picture = page.picture(Some(PICTURE_QUALITY), None).await?;
         let width = f64::from(metrics.width) * metrics.scale;
         if width <= PICTURE_WIDTH {
@@ -454,24 +574,21 @@ impl Browser {
             Place::Ref(number) => {
                 let state = self.state();
                 let live = state.tabs.get(id).and_then(|tab| tab.live.as_ref());
-                let element = live.and_then(|live| live.refs.get(number)).copied();
-                element.map(Some).ok_or_else(|| {
-                    Refusal(format!(
+                match live.and_then(|live| live.refs.get(number)) {
+                    Some(element) => Ok(Some(*element)),
+                    None => refuse(format!(
                         "There is no e{number} on the page as it is now. Take a new \
                          preview_snapshot and use its references."
-                    ))
-                })
+                    )),
+                }
             }
             Place::Selector(selector) => {
                 let until = Instant::now() + LOOKUP;
                 loop {
-                    let found = self.unless_asked(id, page.select(selector)).await?;
+                    let look = self.unless_asked(id, page.select(selector));
+                    let found = self.unless_held(id, look).await?;
                     match found {
-                        None => {
-                            return refuse(
-                                "The page asks something. Answer it with preview_dialog.",
-                            );
-                        }
+                        None => return refuse(ASKS),
                         Some(Some(element)) => return Ok(Some(element)),
                         Some(None) if Instant::now() < until => tokio::time::sleep(POLL).await,
                         Some(None) => {
@@ -490,14 +607,15 @@ impl Browser {
         place: &Place,
     ) -> Result<(f64, f64), Refusal> {
         if let Place::Point(x, y) = place {
-            return Ok((*x, *y));
+            return Ok(self.on_page(id, page, (*x, *y)).await?);
         }
         let element = self.node(id, page, place).await?.unwrap_or_default();
         page.find(element).await.map_err(|error| match error {
-            CdpError::Refused(said) => Refusal(format!(
-                "This element cannot be reached ({said}). It may be hidden or gone: take a new \
-                 preview_snapshot."
-            )),
+            CdpError::Refused(said) => Refusal::quoting(
+                "This element cannot be reached. It may be hidden or gone: take a new \
+                 preview_snapshot.",
+                said,
+            ),
             error => error.into(),
         })
     }
@@ -523,8 +641,23 @@ impl Browser {
         }
         let spot = self.spot(id, &page, place).await?;
         let click = page.click(spot, button, clicks, modifiers);
-        self.unless_asked(id, click).await?;
+        self.act(app, id, click).await?;
         self.settle(app, id).await
+    }
+
+    async fn focus(
+        &self,
+        app: &Shared,
+        id: &BrowserTabId,
+        page: &Page,
+        element: i64,
+        otherwise: &str,
+    ) -> Result<(), Refusal> {
+        self.may_act(app, id).await?;
+        match page.focus(element).await {
+            Ok(()) => Ok(()),
+            Err(_) => refuse(otherwise),
+        }
     }
 
     /// Types into an element, or where the page takes text now.
@@ -541,24 +674,24 @@ impl Browser {
         if let Some(place) = place {
             if let Some(element) = self.node(id, &page, place).await? {
                 if page.on_element(element, scripts::IS_LIST, &[]).await? == true {
-                    let answer = page
-                        .on_element(element, scripts::SELECT, &[text.into()])
-                        .await?;
-                    if let Some(why) = answer.as_str() {
-                        return refuse(format!("Nothing was chosen: {why}."));
+                    let wanted = [text.into()];
+                    let choose = page.on_element(element, scripts::SELECT, &wanted);
+                    let answer = self.act(app, id, choose).await?;
+                    if let Some(Value::String(why)) = answer {
+                        return Err(Refusal::quoting("Nothing was chosen.", why));
                     }
                     return self.settle(app, id).await;
                 }
-                if page.focus(element).await.is_err() {
-                    return refuse("This element takes no text.");
-                }
+                self.focus(app, id, &page, element, "This element takes no text.")
+                    .await?;
             } else {
                 let spot = self.spot(id, &page, place).await?;
                 let click = page.click(spot, Button::Left, 1, Modifiers::default());
-                self.unless_asked(id, click).await?;
+                self.act(app, id, click).await?;
             }
         }
         if clear {
+            self.may_act(app, id).await?;
             page.tell(
                 "Input.dispatchKeyEvent",
                 json!({ "type": "rawKeyDown", "commands": ["selectAll"] }),
@@ -572,10 +705,10 @@ impl Browser {
         }
         if !text.is_empty() {
             let insert = page.call("Input.insertText", json!({ "text": text }));
-            self.unless_asked(id, insert).await?;
+            self.act(app, id, insert).await?;
         }
         if submit && let Ok(enter) = rustycrew_browser::keys::parse("Enter") {
-            self.unless_asked(id, page.press(&enter)).await?;
+            self.act(app, id, page.press(&enter)).await?;
         }
         self.settle(app, id).await
     }
@@ -590,11 +723,11 @@ impl Browser {
         let page = self.agent_page(app, id, Use::Act).await?;
         if let Some(place) = place
             && let Some(element) = self.node(id, &page, place).await?
-            && page.focus(element).await.is_err()
         {
-            return refuse("This element takes no keys.");
+            self.focus(app, id, &page, element, "This element takes no keys.")
+                .await?;
         }
-        self.unless_asked(id, page.press(key)).await?;
+        self.act(app, id, page.press(key)).await?;
         self.settle(app, id).await
     }
 
@@ -609,14 +742,12 @@ impl Browser {
         let (x, y) = match place {
             Some(place) => self.spot(id, &page, place).await?,
             None => {
-                let state = self.state();
-                let metrics = state.tabs.get(id).map(super::tab::Tab::metrics);
-                metrics.map_or((1.0, 1.0), |size| {
-                    (f64::from(size.width) / 2.0, f64::from(size.height) / 2.0)
-                })
+                let size = self.metrics(id)?;
+                let middle = (f64::from(size.width) / 2.0, f64::from(size.height) / 2.0);
+                self.on_page(id, &page, middle).await?
             }
         };
-        self.unless_asked(id, page.scroll(x, y, by)).await?;
+        self.act(app, id, page.scroll(x, y, by)).await?;
         self.settle(app, id).await
     }
 
@@ -628,13 +759,11 @@ impl Browser {
         patience: Duration,
     ) -> Result<Value, Refusal> {
         let page = self.agent_page(app, id, Use::Act).await?;
-        let answer = self
-            .unless_asked(id, page.evaluate(script, patience))
-            .await?;
+        let answer = self.act(app, id, page.evaluate(script, patience)).await?;
         self.check_place(app, id).await?;
         match answer {
             Some(Ok(value)) => Ok(value),
-            Some(Err(mistake)) => refuse(format!("The script failed: {mistake}")),
+            Some(Err(mistake)) => Err(Refusal::quoting("The script failed.", mistake)),
             None => {
                 refuse("The script made the page ask something. Answer it with preview_dialog.")
             }
@@ -658,11 +787,9 @@ impl Browser {
             if is_there && info.state != BrowserState::Loading {
                 match self.unless_asked(id, page.script(&script)).await {
                     Ok(Some(found)) if found == true => return Ok(true),
-                    Ok(None) => {
-                        return refuse("The page asks something. Answer it with preview_dialog.");
-                    }
-                    // The page was replaced while it was looked at, or the selector is wrong.
-                    Err(Refusal(said)) if said.contains("SyntaxError") => return refuse(said),
+                    Ok(None) => return refuse(ASKS),
+                    Err(refusal) if refusal.is_about("SyntaxError") => return Err(refusal),
+                    // The page was replaced while it was looked at.
                     _ => {}
                 }
             }
@@ -680,16 +807,15 @@ impl Browser {
         look: BrowserLook,
     ) -> Result<Value, Refusal> {
         self.agent_page(app, id, Use::Act).await?;
+        self.may_act(app, id).await?;
         let call = rpc::BrowserLookSet {
             id: id.clone(),
             look,
         };
         self.set_look(app, &call)?;
         let mut told = self.settle(app, id).await?;
-        let state = self.state();
-        if let Some(size) = state.tabs.get(id).map(super::tab::Tab::metrics) {
-            (told["width"], told["height"]) = (size.width.into(), size.height.into());
-        }
+        let size = self.metrics(id)?;
+        (told["width"], told["height"]) = (size.width.into(), size.height.into());
         Ok(told)
     }
 
@@ -700,11 +826,8 @@ impl Browser {
         accept: bool,
         text: Option<String>,
     ) -> Result<Value, Refusal> {
-        let info = self.tab(id)?;
-        if info.held {
-            return refuse("The user has taken control of this tab and answers its questions.");
-        }
-        if info.dialog.is_none() {
+        self.may_act(app, id).await?;
+        if self.tab(id)?.dialog.is_none() {
             return refuse("The page asks nothing.");
         }
         let id = id.clone();
@@ -759,36 +882,17 @@ fn told(info: &BrowserTab) -> Value {
     told
 }
 
-fn asks(dialog: &PageDialog) -> String {
-    format!(
-        "The page waits for an answer to {}. Answer with preview_dialog.",
-        Value::from(dialog.message.as_str())
+fn asks(dialog: &PageDialog) -> Refusal {
+    Refusal::quoting(
+        "The page waits for an answer to its question. Answer with preview_dialog.",
+        dialog.message.as_str(),
     )
 }
 
-fn local(url: &Url) -> String {
+fn local(host: &str) -> String {
     format!(
-        "{} is on the local network of the user. An agent opens only pages of this machine and \
-         of the internet. Ask the user to open it in the browser panel: you may then use it.",
-        url.host_str().unwrap_or_default()
+        "{host} is on the local network of the user. An agent uses only pages of this machine \
+         and of the internet, without anything of the local network in them. Ask the user to \
+         open that address in the browser panel: you may then use it."
     )
-}
-
-/// Where the host of an address is. `None` when nobody knows it: the browser will say so.
-async fn leads_to(url: &Url) -> Option<Reach> {
-    if let Some(reach) = address::literal(url) {
-        return Some(reach);
-    }
-    let host = address::host_to_resolve(url)?;
-    let found = tokio::time::timeout(LOOKUP, tokio::net::lookup_host(host)).await;
-    let reaches: Vec<Reach> = found
-        .ok()?
-        .ok()?
-        .map(|one| address::reach(one.ip()))
-        .collect();
-    // One address in the local network is enough: the browser may take that one.
-    let is_local = reaches.contains(&Reach::Local);
-    is_local
-        .then_some(Reach::Local)
-        .or(reaches.first().copied())
 }

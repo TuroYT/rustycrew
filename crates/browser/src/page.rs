@@ -2,6 +2,7 @@
 
 use crate::{
     cdp::{Cdp, CdpError},
+    frames,
     keys::{Key, Modifiers},
     tree::Documents,
 };
@@ -17,7 +18,7 @@ const MAX_FRAMES: usize = 20;
 /// A page this server is attached to.
 #[derive(Clone)]
 pub struct Page {
-    cdp: Cdp,
+    pub cdp: Cdp,
     pub target: String,
     pub session: String,
     window: i64,
@@ -113,8 +114,7 @@ impl Page {
         Self::adopt(cdp, target, user_agent).await
     }
 
-    /// A page that exists already, such as one that another page opened.
-    pub async fn adopt(cdp: &Cdp, target: &str, user_agent: &str) -> Result<Self, CdpError> {
+    async fn adopt(cdp: &Cdp, target: &str, user_agent: &str) -> Result<Self, CdpError> {
         let attached = cdp
             .call(
                 None,
@@ -122,12 +122,34 @@ impl Page {
                 json!({ "targetId": target, "flatten": true }),
             )
             .await?;
+        let session = attached["sessionId"].as_str().unwrap_or_default();
+        Self::begin(cdp, target, session, user_agent).await
+    }
+
+    /// A page that another one opened. It was stopped before its first request, and waits for
+    /// [`Self::resume`].
+    pub async fn take(
+        cdp: &Cdp,
+        target: &str,
+        session: &str,
+        user_agent: &str,
+    ) -> Result<Self, CdpError> {
+        Self::begin(cdp, target, session, user_agent).await
+    }
+
+    async fn begin(
+        cdp: &Cdp,
+        target: &str,
+        session: &str,
+        user_agent: &str,
+    ) -> Result<Self, CdpError> {
         let mut page = Self {
             cdp: cdp.clone(),
             target: target.to_owned(),
-            session: attached["sessionId"].as_str().unwrap_or_default().into(),
+            session: session.to_owned(),
             window: 0,
         };
+        frames::follow(cdp, session);
         for domain in ["Page", "Runtime", "Network", "Log"] {
             page.tell(&format!("{domain}.enable"), json!({}));
         }
@@ -143,6 +165,15 @@ impl Page {
         page.window = window["windowId"].as_i64().unwrap_or_default();
         page.paint(true);
         Ok(page)
+    }
+
+    /// From now on each request of the page waits for a word: see [`frames`].
+    pub fn guard(&self) {
+        frames::guard(&self.cdp, &self.session);
+    }
+
+    pub fn resume(&self) {
+        frames::resume(&self.cdp, &self.session);
     }
 
     pub fn tell(&self, method: &str, params: Value) {
@@ -248,6 +279,18 @@ impl Page {
     /// The browser sends no further picture before the last one is taken.
     pub fn took_frame(&self, number: i64) {
         self.tell("Page.screencastFrameAck", json!({ "sessionId": number }));
+    }
+
+    /// The size of what is visible, in pixels of the page. A page made for large screens is
+    /// drawn smaller on a phone: more of its pixels are visible than the phone has.
+    pub async fn view(&self) -> Result<(f64, f64), CdpError> {
+        let layout = self.call("Page.getLayoutMetrics", json!({})).await?;
+        let size = |key: &str| layout["cssVisualViewport"][key].as_f64().unwrap_or(0.0);
+        let view = (size("clientWidth").round(), size("clientHeight").round());
+        match view.0 >= 1.0 && view.1 >= 1.0 {
+            true => Ok(view),
+            false => Err(CdpError::Refused("the page has no size".into())),
+        }
     }
 
     /// A picture of what is visible, in base64. A quality makes it a JPEG, else it is a PNG.
@@ -503,6 +546,14 @@ impl Page {
     }
 }
 
+/// The size of the page in a frame of the screencast, in its own pixels.
+pub fn view_of(metadata: &Value) -> Option<(f64, f64)> {
+    let number = |key: &str| metadata[key].as_f64().filter(|number| *number > 0.0);
+    let factor = number("pageScaleFactor")?;
+    let along = |key: &str| Some((number(key)? / factor).round());
+    Some((along("deviceWidth")?, along("deviceHeight")?))
+}
+
 fn nodes(tree: &mut Value) -> Vec<Value> {
     match tree["nodes"].take() {
         Value::Array(nodes) => nodes,
@@ -671,6 +722,23 @@ mod tests {
         // One that another page opened begins with an address.
         assert_eq!(read(1, &own[1..]), (Some(2), None));
         assert_eq!(read_history(&json!({})), History::default());
+    }
+
+    #[test]
+    fn a_page_that_is_drawn_smaller_has_more_pixels_than_its_picture() {
+        // What Chrome 156 says of a page without a viewport tag on a phone.
+        let of_phone = json!({ "pageScaleFactor": 0.3979591727256775,
+            "deviceWidth": 390, "deviceHeight": 844 });
+        assert_eq!(view_of(&of_phone), Some((980.0, 2121.0)));
+        let plain = json!({ "pageScaleFactor": 1, "deviceWidth": 700, "deviceHeight": 500 });
+        assert_eq!(view_of(&plain), Some((700.0, 500.0)));
+        for odd in [
+            json!({}),
+            json!({ "pageScaleFactor": 0, "deviceWidth": 7, "deviceHeight": 5 }),
+            json!({ "pageScaleFactor": 1, "deviceWidth": 7 }),
+        ] {
+            assert_eq!(view_of(&odd), None);
+        }
     }
 
     #[test]

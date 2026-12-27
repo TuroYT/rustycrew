@@ -188,7 +188,7 @@ fn reach_v6(ip: Ipv6Addr) -> Reach {
 }
 
 /// The host of an address, to ask the system where it leads. `None` when the address says it
-/// itself: see [`literal`].
+/// itself: see [`known`].
 pub fn host_to_resolve(url: &Url) -> Option<(String, u16)> {
     let port = url.port_or_known_default()?;
     match url.host()? {
@@ -198,12 +198,27 @@ pub fn host_to_resolve(url: &Url) -> Option<(String, u16)> {
 }
 
 /// Where an address leads that needs no name service.
-pub fn literal(url: &Url) -> Option<Reach> {
+pub fn known(url: &Url) -> Option<IpAddr> {
     match url.host()? {
-        Host::Domain(name) => is_loopback_name(name).then_some(Reach::This),
-        Host::Ipv4(ip) => Some(reach(ip.into())),
-        Host::Ipv6(ip) => Some(reach(ip.into())),
+        Host::Domain(name) => is_loopback_name(name).then_some(Ipv4Addr::LOCALHOST.into()),
+        Host::Ipv4(ip) => Some(ip.into()),
+        Host::Ipv6(ip) => Some(ip.into()),
     }
+}
+
+/// An address without the name and the password that may stand before its host. A page can
+/// choose them to pass for another site: `https://google.com@evil.example/`.
+pub fn without_user(address: &str) -> String {
+    let Ok(mut url) = Url::parse(address) else {
+        return address.to_owned();
+    };
+    if url.username().is_empty() && url.password().is_none() {
+        return address.to_owned();
+    }
+    // Fails only for addresses that have no host.
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.into()
 }
 
 #[cfg(test)]
@@ -342,8 +357,29 @@ mod tests {
         );
         for known in ["http://localhost:3000", "http://10.1", "http://[::1]"] {
             assert_eq!(host_to_resolve(&url(known)), None);
-            assert!(literal(&url(known)).is_some());
+            assert!(super::known(&url(known)).is_some());
         }
-        assert_eq!(literal(&url("http://10.1")), Some(Reach::Local));
+        let short = super::known(&url("http://10.1")).unwrap();
+        assert_eq!(short.to_string(), "10.0.0.1");
+        assert_eq!(super::known(&url("https://example.com")), None);
+    }
+
+    #[test]
+    fn a_name_before_the_host_is_left_out() {
+        for (address, shown) in [
+            ("https://google.com@evil.example/", "https://evil.example/"),
+            (
+                "https://accounts.google.com:443-signin@evil.example/a?b#c",
+                "https://evil.example/a?b#c",
+            ),
+            ("http://me:secret@localhost:1/", "http://localhost:1/"),
+            ("http://:secret@localhost:1/", "http://localhost:1/"),
+            ("https://a.example/@me", "https://a.example/@me"),
+            ("about:blank", "about:blank"),
+            ("data:text/html,a@b", "data:text/html,a@b"),
+            ("nonsense@", "nonsense@"),
+        ] {
+            assert_eq!(without_user(address), shown);
+        }
     }
 }

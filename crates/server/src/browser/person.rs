@@ -14,7 +14,7 @@ use rustycrew_browser::{
 };
 use rustycrew_proto::{rpc::*, *};
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use url::Url;
 
 /// Long enough for a busy page: a press on a list that is not found does nothing.
@@ -36,8 +36,9 @@ impl Browser {
         let BrowserGo { id, to } = call;
         if let BrowserMove::To { text } = &to {
             let url = self.typed(app, text).await?;
-            self.change(app, &id, |tab| tab.person_opens(&url))
-                .ok_or_else(tab_not_found)?;
+            if !self.person_opens(app, &id, &url) {
+                return Err(tab_not_found());
+            }
             if !self.has_page(&id)? {
                 // Opens at the new address.
                 return self.start_again(app, &id).await;
@@ -74,7 +75,7 @@ impl Browser {
             BrowserMove::Reload => {
                 let failed = self.change(app, id, |tab| {
                     tab.info.notice = None;
-                    tab.info.error.take().map(|_| tab.info.url.clone())
+                    tab.info.error.take().map(|_| tab.address().to_owned())
                 });
                 match failed.flatten() {
                     // The page of an error would only show itself again.
@@ -257,6 +258,8 @@ impl Browser {
     pub fn hold(&self, app: &Shared, call: &BrowserHold) -> Result<(), RpcError> {
         self.change(app, &call.id, |tab| {
             tab.info.held = call.held;
+            // Without the page on a screen, they are gone already.
+            tab.left = (!tab.is_watched()).then(Instant::now);
             tab.end_act();
         })
         .ok_or_else(tab_not_found)

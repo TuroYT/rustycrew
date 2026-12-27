@@ -17,7 +17,7 @@ use tokio::{
 /// How long the browser may take to answer, unless the caller knows better.
 pub const PATIENCE: Duration = Duration::from_secs(15);
 /// The method of the event that stands for a message too large to be read. Its `method` is the
-/// one of that message.
+/// one of that message, its `targetId` the page that it is about, where the browser says so.
 pub const TOO_LARGE: &str = "RustyCrew.tooLarge";
 /// Far above every picture. What a page says may have any size.
 const MAX_MESSAGE: usize = 32 << 20;
@@ -37,6 +37,8 @@ pub enum CdpError {
     /// What the browser said.
     #[error("{0}")]
     Refused(String),
+    #[error("the answer is too large")]
+    TooLarge,
 }
 
 /// Something that happened in the browser.
@@ -188,14 +190,16 @@ impl Passed {
             String::from_utf8_lossy(&self.head),
             String::from_utf8_lossy(&self.tail),
         );
-        let (method, _) = head.strip_prefix("{\"method\":\"")?.split_once('"')?;
+        let (method, rest) = head.strip_prefix("{\"method\":\"")?.split_once('"')?;
+        let target = rest.split_once("\"targetId\":\"");
+        let target = target.and_then(|(_, rest)| rest.split_once('"'));
         let session = tail
             .strip_suffix("\"}")
             .and_then(|tail| tail.rsplit_once("\"sessionId\":\""));
         Some(Event {
             session: session.map(|(_, session)| session.to_owned()),
             method: TOO_LARGE.to_owned(),
-            params: json!({ "method": method }),
+            params: json!({ "method": method, "targetId": target.map(|(id, _)| id) }),
         })
     }
 }
@@ -249,9 +253,8 @@ async fn read_all(
         let event = match read {
             Err(passed) => {
                 tracing::debug!("the browser sent a message that is too large");
-                let why = CdpError::Refused("the answer is too large".into());
                 match passed.id() {
-                    Some(id) => answer(&waiting, id, Err(why)),
+                    Some(id) => answer(&waiting, id, Err(CdpError::TooLarge)),
                     None => passed.event(),
                 }
             }

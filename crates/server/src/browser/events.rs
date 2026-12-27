@@ -2,19 +2,22 @@
 
 use super::{
     Browser, Steering,
-    tab::{Live, Tab},
+    guard::text,
+    tab::{MAX_LINE, Tab},
 };
 use crate::{Shared, util::now};
-use rustycrew_browser::{Event, Page, tree::short_address};
+use rustycrew_browser::page::view_of;
+use rustycrew_browser::{Event, Page, cdp::TOO_LARGE, frames, tree::short_address};
 use rustycrew_proto::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::net::IpAddr;
 
 const MAX_MESSAGE: usize = 2000;
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].as_str().unwrap_or_default()
-}
+/// A page that sends as much as this again and again is stopped.
+const MOST_EXCESSES: u8 = 3;
+/// A title is asked for twice each second.
+const MAX_TITLE: usize = 1 << 20;
 
 impl Browser {
     pub(super) fn on_event(&self, app: &Shared, steering: &Steering, event: Event) {
@@ -26,17 +29,33 @@ impl Browser {
         let Some(session) = session else {
             return self.on_browser_event(app, steering, &method, &params);
         };
+        if self.on_inside(app, &steering.cdp, &session, &method, &params) {
+            return;
+        }
         let mut state = self.state();
         let tab = state.tabs.values_mut().find(|tab| {
             let live = tab.live.as_ref();
-            live.is_some_and(|live| live.page.session == session)
+            live.is_some_and(|live| live.page.session == session || live.inside.has(&session))
         });
         let Some(tab) = tab else {
             return;
         };
+        if method == TOO_LARGE {
+            tab.exceeded(&params);
+            return tab.publish(&app.hub);
+        }
+        let is_whole = tab.live.as_ref();
+        if is_whole.is_none_or(|live| live.page.session != session) {
+            // Of a frame, only where it comes from counts: the page tells the rest.
+            if method == "Network.responseReceived" {
+                tab.answered(&params);
+            }
+            return;
+        }
         if method == "Page.screencastFrame" {
             let number = params["sessionId"].as_i64().unwrap_or_default();
-            return tab.framed(&app.hub, number, text(&params, "data"));
+            let view = view_of(&params["metadata"]);
+            return tab.framed(&app.hub, number, text(&params, "data"), view);
         }
         let moved = tab.on_page_event(&method, &params);
         tab.publish(&app.hub);
@@ -48,15 +67,28 @@ impl Browser {
     fn on_browser_event(&self, app: &Shared, steering: &Steering, method: &str, params: &Value) {
         let info = &params["targetInfo"];
         match method {
-            "Target.targetCreated" if info["type"] == "page" => {
-                if let Some(opener) = info["openerId"].as_str() {
-                    self.on_popup(app, steering, opener, text(info, "targetId"));
+            "Target.attachedToTarget" => {
+                let session = text(params, "sessionId");
+                match text(info, "type") {
+                    "page" if info["openerId"].is_string() => {
+                        self.on_popup(app, steering, session, info);
+                    }
+                    // Opened by this server, which attached to it as well.
+                    "page" => {
+                        frames::resume(&steering.cdp, session);
+                        frames::leave(&steering.cdp, session);
+                    }
+                    _ => self.on_worker(&steering.cdp, session, info),
                 }
             }
+            "Target.detachedFromTarget" => {
+                self.state().workers.remove(text(params, "sessionId"));
+            }
+            TOO_LARGE => {
+                self.of_target(app, text(params, "targetId"), |tab| tab.exceeded(params));
+            }
             "Target.targetInfoChanged" => {
-                self.of_target(app, text(info, "targetId"), |tab| {
-                    tab.set_title(title(info));
-                });
+                self.of_target(app, text(info, "targetId"), |tab| tab.named(info));
             }
             "Target.targetCrashed" => {
                 let (status, code) = (text(params, "status"), &params["errorCode"]);
@@ -65,9 +97,9 @@ impl Browser {
                     tab.lose(BrowserState::Crashed);
                 });
             }
-            // All pages go when the browser is told to end: their tabs only fall asleep.
-            "Target.targetDestroyed" if !self.is_told_to_end(steering) => {
-                // The page closed itself. One that crashed is no longer known here.
+            "Target.targetDestroyed" => {
+                // The page closed itself. One that crashed, or that ended with its browser, is
+                // no longer known here.
                 let id = self.of_target(app, text(params, "targetId"), |tab| tab.info.id.clone());
                 if let Some(id) = id {
                     let _ = self.close(app, &id);
@@ -77,18 +109,19 @@ impl Browser {
         }
     }
 
-    /// Takes the titles from what the browser says about all its pages.
-    pub(super) fn take_titles(&self, app: &Shared, targets: &Value) {
-        for info in targets.as_array().into_iter().flatten() {
-            self.of_target(app, text(info, "targetId"), |tab| {
-                if tab.info.error.is_none() {
-                    tab.set_title(title(info));
-                }
-            });
-        }
+    pub(super) fn take_title(&self, app: &Shared, info: &Value) {
+        self.of_target(app, text(info, "targetId"), |tab| {
+            if tab.info.error.is_none() {
+                tab.named(info);
+            }
+        });
     }
 
-    fn of_target<T>(
+    pub(super) fn stop_page(&self, app: &Shared, page: &Page) {
+        self.of_target(app, &page.target, Tab::stop_page);
+    }
+
+    pub(super) fn of_target<T>(
         &self,
         app: &Shared,
         target: &str,
@@ -103,45 +136,10 @@ impl Browser {
         tab.publish(&app.hub);
         Some(result)
     }
-
-    /// A page opened another one: it becomes a tab of the same thread.
-    fn on_popup(&self, app: &Shared, steering: &Steering, opener: &str, target: &str) {
-        let of_opener = self.of_target(app, opener, |tab| {
-            let thread = tab.info.thread_id.clone();
-            (tab.info.id.clone(), thread, tab.trusted.clone())
-        });
-        let Some((beside, thread, trusted)) = of_opener else {
-            return;
-        };
-        let id = match self.add(app, thread, Some(&beside)) {
-            Ok(id) => id,
-            Err(error) => {
-                let target = json!({ "targetId": target });
-                steering.cdp.tell(None, "Target.closeTarget", target);
-                self.change(app, &beside, |tab| tab.info.notice = Some(error.message));
-                return;
-            }
-        };
-        let (app, steering, target) = (app.clone(), steering.clone(), target.to_owned());
-        tokio::spawn(async move {
-            let page = Page::adopt(&steering.cdp, &target, &steering.user_agent).await;
-            let Ok(page) = page else {
-                // It was closed again at once.
-                let _ = app.browser.close(&app, &id);
-                return;
-            };
-            let live = Live::new(steering.number, page.clone());
-            app.browser.change(&app, &id, |tab| {
-                tab.trusted = trusted;
-                tab.attach(live);
-            });
-            look_up(app, id, page).await;
-        });
-    }
 }
 
 /// Reads the address, the title and the way back once the page moved.
-async fn look_up(app: Shared, id: BrowserTabId, page: Page) {
+pub(super) async fn look_up(app: Shared, id: BrowserTabId, page: Page) {
     let Ok(history) = page.history().await else {
         return;
     };
@@ -172,6 +170,41 @@ fn title(info: &Value) -> &str {
 }
 
 impl Tab {
+    /// Takes the title from what the browser says about a page.
+    fn named(&mut self, info: &Value) {
+        if text(info, "title").len() > MAX_TITLE {
+            self.exceed();
+        }
+        self.set_title(title(info));
+    }
+
+    /// The page sent something that is too large to be read.
+    fn exceeded(&mut self, params: &Value) {
+        match text(params, "method") {
+            "Page.screencastFrame" => self.coarser(),
+            _ => self.exceed(),
+        }
+    }
+
+    fn exceed(&mut self) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        live.excesses += 1;
+        if live.excesses >= MOST_EXCESSES {
+            self.stop_page();
+        }
+    }
+
+    /// Ends a page that would keep this server busy with nothing else.
+    pub(super) fn stop_page(&mut self) {
+        if let Some(live) = &self.live {
+            tracing::warn!("a page was stopped: what it says is too large");
+            live.page.close();
+        }
+        self.lose(BrowserState::Crashed);
+    }
+
     /// True when the page may have another address, title or way back.
     fn on_page_event(&mut self, method: &str, params: &Value) -> bool {
         let Some(live) = &mut self.live else {
@@ -191,6 +224,9 @@ impl Tab {
                 self.on_document(&params["frame"]);
                 return true;
             }
+            // What a machine of the local network says is not kept for agents.
+            "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded"
+                if self.off_limits().is_some() => {}
             "Page.javascriptDialogOpening" => {
                 self.info.dialog = Some(dialog(params));
                 self.info.menu = None;
@@ -222,10 +258,8 @@ impl Tab {
             }
             "Network.loadingFailed" => self.on_failure(params),
             "Runtime.consoleAPICalled" => {
-                let arguments = params["args"].as_array().into_iter().flatten();
-                let words: Vec<String> = arguments.map(printed).collect();
-                let kind = text(params, "type").to_owned();
-                self.records.add(now(), &kind, &words.join(" "));
+                let line = line(params["args"].as_array().map_or(&[], Vec::as_slice));
+                self.records.add(now(), text(params, "type"), &line);
             }
             "Runtime.exceptionThrown" => {
                 let details = &params["exceptionDetails"];
@@ -252,6 +286,8 @@ impl Tab {
         // Elements of the page before.
         live.refs.clear();
         live.stream.forget_best();
+        live.inside.forget();
+        live.excesses = 0;
         self.info.menu = None;
         let failed = live.failure.take();
         let Some(url) = frame["unreachableUrl"]
@@ -283,6 +319,7 @@ impl Tab {
             let line = format!("{method} {address} answered {status}");
             self.records.add(now(), "network", &line);
         }
+        self.answered(params);
         let Some(live) = &mut self.live else {
             return;
         };
@@ -328,30 +365,50 @@ fn dialog(params: &Value) -> PageDialog {
     }
 }
 
-/// An argument of `console.log`, as short as the console shows it.
-fn printed(argument: &Value) -> String {
+/// The arguments of `console.log` in a line, as short as the console shows them. What would be
+/// cut off is not copied first: an argument may have millions of characters.
+fn line(arguments: &[Value]) -> String {
+    let mut line = String::new();
+    for (at, argument) in arguments.iter().enumerate() {
+        if at > 0 {
+            line.push(' ');
+        }
+        print(argument, &mut line);
+        if line.len() > MAX_LINE {
+            break;
+        }
+    }
+    line
+}
+
+fn print(argument: &Value, line: &mut String) {
+    let mut put = |text: &str| line.push_str(crate::util::first_chars(text, MAX_LINE));
     let value = &argument["value"];
     if let Some(text) = value.as_str() {
-        return text.to_owned();
+        return put(text);
     }
     if !value.is_null() {
-        return value.to_string();
+        return put(&value.to_string());
     }
-    let preview = argument["preview"]["properties"].as_array();
-    if let Some(properties) = preview {
-        let parts = properties
-            .iter()
-            .map(|one| format!("{}: {}", text(one, "name"), text(one, "value")));
-        return format!("{{{}}}", parts.collect::<Vec<_>>().join(", "));
+    if let Some(properties) = argument["preview"]["properties"].as_array() {
+        put("{");
+        for (at, one) in properties.iter().enumerate() {
+            put(if at > 0 { ", " } else { "" });
+            put(text(one, "name"));
+            put(": ");
+            put(text(one, "value"));
+        }
+        return put("}");
     }
     let special = argument["unserializableValue"].as_str();
     let said = special.or(argument["description"].as_str());
-    said.unwrap_or(text(argument, "type")).to_owned()
+    put(said.unwrap_or(text(argument, "type")));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn an_address_is_no_title() {
@@ -386,8 +443,18 @@ mod tests {
                 "{a: 1, b: x}",
             ),
         ] {
-            assert_eq!(printed(&argument), expected);
+            assert_eq!(line(&[argument]), expected);
         }
+    }
+
+    #[test]
+    fn a_line_takes_no_more_than_is_kept() {
+        let long = json!({ "type": "string", "value": "é".repeat(1_000_000) });
+        let short = json!({ "type": "string", "value": "a" });
+        let of = |arguments: &[Value]| line(arguments).chars().count();
+        assert_eq!(of(&[]), 0);
+        assert_eq!(of(&[short.clone(), short.clone()]), 3);
+        assert_eq!(of(&[short, long.clone(), long]), 2 + MAX_LINE);
     }
 
     #[test]

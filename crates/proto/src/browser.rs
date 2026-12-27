@@ -96,6 +96,18 @@ pub enum Viewport {
     Unknown,
 }
 
+impl Viewport {
+    /// Width and height on the screen, unless it follows the panel.
+    pub fn size(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Fill | Self::Unknown => None,
+            Self::Phone => Some((390, 844)),
+            Self::Tablet => Some((820, 1180)),
+            Self::Size { width, height } => Some((width, height)),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageDialog {
     pub kind: DialogKind,

@@ -235,7 +235,10 @@ fn marks(node: &Value, text: &mut String) {
 pub fn short_address(address: &str) -> String {
     match address.split_once([',', ';']) {
         Some((kind, _)) if address.starts_with("data:") => format!("{kind},…"),
-        _ => address.chars().take(MAX_ADDRESS).collect(),
+        _ => {
+            let address = crate::address::without_user(address);
+            address.chars().take(MAX_ADDRESS).collect()
+        }
     }
 }
 
