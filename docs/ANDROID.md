@@ -427,7 +427,7 @@ key. On Android 17, with memory pages of 16 KB: pairing with the question about 
 an approval from the shade, a locked phone that shows no command, keyboard, rotation and dark theme. On Android 12,
 whose web view is version 91: first start, pairing, and the message that this web view is too old.
 What leaves the phone was recorded for the user of the app on 16 and 17: only the paired servers, and
-`api.github.com` once, after the button for a new version was pressed.
+`api.github.com` only after the button for a new version was pressed.
 The Android job of the release was run step by step from a clean clone on Linux, with an empty Gradle folder, and
 its APK signed by the same command with a debug key.
 Not tried on a device yet: Decline sent by another app, the form for the server of a link, the order of the
