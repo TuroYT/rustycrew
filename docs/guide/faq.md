@@ -9,7 +9,7 @@ order: 42
 
 ## Why use this and not T3 Code?
 
-For its weight, or because you want no telemetry. On Linux the desktop app is one file of 34 MB, and
+For its weight, or because you want no telemetry. On Linux the desktop app is one file of 38 MB, and
 T3 Code 0.1.16 takes 723 MB there, 288 of them for Electron, the browser and the Node that it brings
 along. RustyCrew uses the web view of the system, WebKitGTK, a package of 145 MB that other programs
 share.

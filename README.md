@@ -31,7 +31,7 @@ RustyCrew is an unofficial port of [T3 Code](https://github.com/pingdotgg/t3code
 not affiliated with T3 Tools and is not endorsed by them. The server is written in Rust, and so
 is the web client, which is compiled to WebAssembly.
 
-On Linux the desktop app is one file of 34 MB. T3 Code 0.1.16 takes 723 MB there, 288 of them for
+On Linux the desktop app is one file of 38 MB. T3 Code 0.1.16 takes 723 MB there, 288 of them for
 Electron, the browser and the Node that it brings along. RustyCrew uses the web view of the system
 instead: WebKitGTK, a package of 145 MB that other programs share.
 
