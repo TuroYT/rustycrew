@@ -43,7 +43,7 @@ T3 Code does more. It has a built-in browser, voice input, access through its ow
 to set up, an app for iOS, and support of its own for more agents.
 [What is missing here](docs/guide/differences-from-t3-code.md)
 
-**Status: first release, 0.1.0.** Much of the program was written in December 2026, so expect bugs.
+**Status: early, version 0.1.1.** Much of the program was written in December 2026, so expect bugs.
 
 ## What it does
 

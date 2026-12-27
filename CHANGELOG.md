@@ -1,12 +1,20 @@
 # Changelog
 
 All notable changes to this project are written here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project will use
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it has a release.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-There is no release yet.
+## [0.1.1] - 2026-12-27
 
-## [Unreleased]
+### Fixed
+
+- Some answers of OpenCode, Gemini CLI and other Agent Client Protocol agents never ended, and the
+  conversation stayed at "Working": 8 of 1,200 in a test with many short turns. Claude Code and
+  Codex were not affected.
+- On Windows, `rustycrew service status` said that the background server was not running once it
+  had run for a minute, and `rustycrew service install` then refused to replace it.
+
+## [0.1.0] - 2026-12-27
 
 ### Added
 
