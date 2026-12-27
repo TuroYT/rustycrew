@@ -128,18 +128,18 @@ pub(super) fn is_forgotten(thread: &Thread, time: Millis) -> bool {
 }
 
 impl Engine {
-    /// Names a thread again from its conversation, with the writer agent when there is one.
+    /// Names a thread again from its conversation, as it was named at its start.
     pub async fn retitle(&self, app: &Shared, id: &ThreadId) -> Reply<Thread> {
-        if app.store.thread(id).await.map_err(internal)?.is_none() {
+        let Some(thread) = app.store.thread(id).await.map_err(internal)? else {
             return not_found(super::NO_THREAD);
-        }
+        };
         let messages = app.store.messages(id).await.map_err(internal)?;
         let Some(prompt) = super::writer::retitle_prompt(&messages) else {
             return conflict(
                 "Nothing was said in this thread yet, so it cannot be named after it.",
             );
         };
-        let answer = self.write_text(app, &app.config.home, &prompt).await?;
+        let answer = self.write_title(app, &thread.config.agent, &prompt).await?;
         let title = match answer {
             Some(answer) => super::writer::clean_title(&answer)
                 .ok_or_else(|| super::failed("The agent did not find a title. Try again."))?,

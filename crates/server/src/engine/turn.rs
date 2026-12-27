@@ -159,14 +159,14 @@ impl Actor {
         self.save_thread(&gate).await
     }
 
-    /// Has the writer find a better title meanwhile.
+    /// Has a better title found meanwhile.
     fn ask_for_title(&self, message: &QueuedMessage) {
         let (app, id) = (self.app.clone(), self.id.clone());
         let old = self.thread.title.clone();
+        let agent = self.thread.config.agent.clone();
         let prompt = writer::title_prompt(message);
         tokio::spawn(async move {
-            // Not in the project: a title needs none of its files or instructions.
-            let answer = app.engine.write_text(&app, &app.config.home, &prompt).await;
+            let answer = app.engine.write_title(&app, &agent, &prompt).await;
             let title = match answer {
                 Ok(answer) => answer.as_deref().and_then(writer::clean_title),
                 Err(error) => {

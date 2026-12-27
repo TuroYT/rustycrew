@@ -173,6 +173,10 @@ this browser for 30 days.
 
 ## The list of threads
 
+A thread is named after the first line of your first message. With Claude Code, its Haiku model
+then writes a shorter title. To have another agent write titles, choose it in **Settings > Source
+control > Who writes them**. **Regenerate title**, in the menu of the thread, asks again.
+
 A thread moves by itself between the parts of the sidebar:
 
 - **Pinned** threads stay on top.

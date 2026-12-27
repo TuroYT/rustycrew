@@ -154,7 +154,7 @@ entries! {
     GIT_INSTRUCTIONS = SourceControl, "commit-instructions", "Commit and pull request instructions",
         "Added to what the agent is told when it writes a commit message or a pull request.";
     GIT_WRITER = SourceControl, "writer", "Who writes them",
-        "An agent names new threads and drafts commit messages and pull requests. Without one, titles come from your first words and messages from the file names.";
+        "An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names.";
     GIT_BRANCH_PREFIX = Worktrees, "branch-prefix", "Branch prefix",
         "Put before the name of the branches that threads create.";
     GIT_WORKTREE_ROOT = Worktrees, "worktree-root", "Worktree folder",

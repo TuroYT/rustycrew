@@ -4,6 +4,19 @@ All notable changes to this project are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Threads of Claude Code get a title written by its Haiku model when no writer is chosen. It uses a
+  little of your plan or API credit. A chosen writer still comes first, and commit messages do not
+  change.
+
+### Fixed
+
+- A title written by a chosen Claude Code writer no longer leaves a session that shows up among the
+  ones you can import.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

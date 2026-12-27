@@ -115,7 +115,7 @@ This list is made from the program.
 | Setting | What it does |
 |---|---|
 | Commit and pull request instructions | Added to what the agent is told when it writes a commit message or a pull request. |
-| Who writes them | An agent names new threads and drafts commit messages and pull requests. Without one, titles come from your first words and messages from the file names. |
+| Who writes them | An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names. |
 
 ### Worktrees
 

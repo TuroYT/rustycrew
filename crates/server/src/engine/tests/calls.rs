@@ -172,6 +172,89 @@ async fn the_writer_names_threads_unless_the_user_did() {
     assert_eq!(world.view(&id).await.thread.title, "Mine");
 }
 
+/// A thread of the fake agent, whose small model answers `title`.
+async fn named_by_default(world: &World, title: &str) {
+    let mut agent = world.agent("fake");
+    agent
+        .env
+        .insert("RUSTYCREW_FAKE_TITLE".into(), title.into());
+    world
+        .set(|settings| {
+            settings.agents.insert("fake".into(), agent);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn claude_names_its_threads_with_haiku_without_a_writer() {
+    let world = World::new().await;
+    // The fake only answers when it was started with the model, without tools or a session.
+    named_by_default(&world, "Title: \"Greeting.\"").await;
+    let id = world.start("hello").await;
+    let view = world
+        .until(&id, |view| view.thread.title == "Greeting")
+        .await;
+    world.settled(&view.thread.id).await;
+    // The session of the title is not counted as usage.
+    let rows = world.app.store.usage(0, 0).await.unwrap();
+    assert_eq!(rows.iter().map(|row| row.turns).sum::<u32>(), 1);
+
+    let again = world.app.engine.retitle(&world.app, &id).await.unwrap();
+    assert_eq!(again.title, "Greeting");
+
+    // Titles only: nothing else is written without a writer.
+    let engine = &world.app.engine;
+    let text = engine.write_text(&world.app, world.folder(), "hello").await;
+    assert_eq!(text, Ok(None));
+
+    // A chosen writer wins.
+    let writer = WriterConfig {
+        agent: "other".into(),
+        model: None,
+    };
+    world.set(|settings| settings.writer = Some(writer)).await;
+    let chosen = engine.retitle(&world.app, &id).await.unwrap();
+    assert_ne!(chosen.title, "Greeting");
+}
+
+#[tokio::test]
+async fn a_default_title_that_fails_leaves_the_first_line() {
+    let world = World::new().await;
+    let engine = &world.app.engine;
+    let config = &world.app.config.home;
+    let write = async |agent: &str| {
+        let agent = AgentId::from(agent);
+        engine.write_title(&world.app, &agent, "hello").await
+    };
+    assert!(config.exists() || std::fs::create_dir_all(config).is_ok());
+    // The session fails, the answer holds no title, the agent is off, or there is none.
+    assert_eq!(write("fake").await, Ok(None));
+    named_by_default(&world, "\"\"").await;
+    assert_eq!(write("fake").await, Ok(None));
+    assert_eq!(write("claude").await, Ok(None));
+    assert_eq!(write("nope").await, Ok(None));
+
+    let id = world.start("fix the door").await;
+    world.settled(&id).await;
+    let thread = engine.retitle(&world.app, &id).await.unwrap();
+    assert_eq!(thread.title, "fix the door");
+
+    // Other agents have no default.
+    named_by_default(&world, "Greeting").await;
+    assert_eq!(write("fake").await, Ok(Some("Greeting".into())));
+    let mut agent = world.agent("fake");
+    agent.driver = Some(Driver::Codex);
+    agent
+        .env
+        .insert("RUSTYCREW_FAKE_TITLE".into(), "Greeting".into());
+    world
+        .set(|settings| {
+            settings.agents.insert("fake".into(), agent);
+        })
+        .await;
+    assert_eq!(write("fake").await, Ok(None));
+}
+
 #[tokio::test]
 async fn texts_are_written_only_with_a_writer() {
     let world = World::new().await;

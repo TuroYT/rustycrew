@@ -25,6 +25,14 @@ const PRICE_PER_TOKEN: f64 = 0.00001;
 
 pub fn run(args: &[String]) -> ExitCode {
     let options = Options::parse(args);
+    let title = match title_of(args, &options) {
+        Some(Ok(title)) => Some(title),
+        Some(Err(error)) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+        None => None,
+    };
     let session = match &options.resume {
         None => Session::new(),
         Some(id) => match Session::load(id).or_else(|| Session::from_transcript(id)) {
@@ -40,7 +48,9 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = Claude::new(options, session, cwd).serve();
+    let mut claude = Claude::new(options, session, cwd);
+    claude.title = title;
+    let code = claude.serve();
     ExitCode::from(code)
 }
 
@@ -74,6 +84,16 @@ impl Options {
                 .is_some_and(|settings| settings["ultracode"] == true),
         }
     }
+}
+
+/// What a session that names a thread by default answers: `$RUSTYCREW_FAKE_TITLE`. Without
+/// that it fails, so that threads keep their first line in every other test. `None` for any
+/// other session.
+fn title_of(args: &[String], options: &Options) -> Option<Result<String, &'static str>> {
+    let has = |name: &str| args.iter().any(|arg| arg == name);
+    let unsaved = has("--no-session-persistence") && has("--tools=");
+    (unsaved && options.model.as_deref() == Some("haiku"))
+        .then(|| std::env::var("RUSTYCREW_FAKE_TITLE").map_err(|_| "no title to give"))
 }
 
 fn refuse_resume(id: &str) -> ExitCode {
@@ -124,6 +144,8 @@ struct Claude {
     background: Option<(Instant, String)>,
     turn_tokens: u64,
     results: u64,
+    /// What it answers when it was started to name a thread.
+    title: Option<String>,
 }
 
 impl Claude {
@@ -155,6 +177,7 @@ impl Claude {
             background: None,
             turn_tokens: 0,
             results: 0,
+            title: None,
         }
     }
 
@@ -185,6 +208,10 @@ impl Claude {
         self.session.save();
         self.start_turn();
         let end = match prompt.trim() {
+            _ if self.title.is_some() => {
+                let title = self.title.clone().unwrap_or_default();
+                self.local_answer(&title)
+            }
             "/context" => self.local_answer("## Context Usage\n\n**Tokens:** 23k / 400k (6%)"),
             "/compact" => self.compact().map(|()| End::Done),
             _ => play(self, prompt),

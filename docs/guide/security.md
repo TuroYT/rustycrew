@@ -59,6 +59,8 @@ Other programs do use the network:
   under the terms you have with it. Commands that an agent starts can use the network too. RustyCrew
   also starts an agent without a message, to ask for its models and its state. What the agent's own
   program sends then, or at any other time, is up to that program.
+  With no writer chosen, the first message of a thread of Claude Code goes to Claude a second
+  time, to its Haiku model, which writes the title.
 - **git** talks to your remotes when you fetch, push or clone, and when a thread starts in a new worktree
   from a branch of the remote, to have its newest commits.
 - **`gh`** talks to GitHub about pull requests. While pages are open, their state is read again

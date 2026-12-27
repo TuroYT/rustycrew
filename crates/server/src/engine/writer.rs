@@ -5,7 +5,9 @@ use crate::{
     Shared,
     util::{first_chars, internal},
 };
-use rustycrew_agents::{AgentCommand, AgentEvent, ClaudeExtras, Prompt, Session, SessionSpec};
+use rustycrew_agents::{
+    AgentCommand, AgentEvent, ClaudeExtras, Launch, Prompt, Session, SessionSpec,
+};
 use rustycrew_proto::*;
 use std::{path::Path, time::Duration};
 use tokio::time::timeout;
@@ -17,6 +19,15 @@ const AUTO_TITLE_CHARS: usize = 60;
 /// Most bytes of a conversation given to find its title.
 const RETITLE_BYTES: usize = 12 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(90);
+/// Names the threads of Claude Code while no writer is chosen.
+const TITLE_MODEL: &str = "haiku";
+/// Keeps the session of a writer out of the conversations of Claude Code, where it would be
+/// listed for import and counted as usage, and takes every tool away from it.
+const WRITER_ARGS: [&str; 3] = [
+    "--no-session-persistence",
+    "--tools=",
+    "--strict-mcp-config",
+];
 
 /// A title made of the first line of a message.
 pub(super) fn heuristic_title(text: &str, attachments: &[Attachment]) -> String {
@@ -100,13 +111,12 @@ impl Engine {
         let Some(writer) = &settings.writer else {
             return Ok(None);
         };
-        let Some(mut launch) = app.catalog.launch(&writer.agent, &settings) else {
+        let Some(launch) = app.catalog.launch(&writer.agent, &settings) else {
             return Err(failed(format!(
                 "The agent chosen to write texts, {}, is turned off or not set up. Check the settings.",
                 writer.agent
             )));
         };
-        app.config.mark(&mut launch);
         // Without a model, the agent takes the one it finds best.
         let model = writer.model.as_ref().and_then(|model| {
             let config = RunConfig {
@@ -118,28 +128,71 @@ impl Engine {
             };
             app.catalog.native(&config).model
         });
-        let spec = SessionSpec {
-            launch,
-            cwd: cwd.to_owned(),
-            model,
-            effort: None,
-            tuning: Default::default(),
-            mode: PermissionMode::Supervised,
-            plan: false,
-            resume: None,
-            fork: false,
-            mcp: None,
-            // A short text needs neither a browser nor scripts.
-            extras: ClaudeExtras::default(),
-        };
-        let mut session = rustycrew_agents::start(spec).await.map_err(failed)?;
-        let answer = timeout(TIME_LIMIT, ask(&mut session, prompt.to_owned())).await;
-        // Politely, so that agents save their state, but nobody has to wait for it.
-        tokio::spawn(super::session::close(session));
-        match answer {
-            Ok(answer) => answer.map(Some).map_err(failed),
-            Err(_) => Err(failed("The agent took too long to write the text.")),
+        write(app, launch, model, cwd, prompt).await.map(Some)
+    }
+
+    /// A title for a thread of `agent`, from the writer when one is chosen. Without one,
+    /// Claude Code names its own threads with a small model. `Ok(None)` when nobody does, or
+    /// when that default fails: only a chosen writer is worth an error.
+    pub(super) async fn write_title(
+        &self,
+        app: &Shared,
+        agent: &AgentId,
+        prompt: &str,
+    ) -> Reply<Option<String>> {
+        // Not in the project: a title needs none of its files or instructions.
+        let cwd = &app.config.home;
+        let settings = app.store.settings().await.map_err(internal)?;
+        if settings.writer.is_some() {
+            return self.write_text(app, cwd, prompt).await;
         }
+        let launch = app.catalog.launch(agent, &settings);
+        let Some(launch) = launch.filter(|launch| launch.driver == Driver::Claude) else {
+            return Ok(None);
+        };
+        match write(app, launch, Some(TITLE_MODEL.into()), cwd, prompt).await {
+            Ok(answer) => Ok(Some(answer).filter(|answer| clean_title(answer).is_some())),
+            Err(error) => {
+                tracing::debug!("no title from {TITLE_MODEL}: {}", error.message);
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// One short text of an agent, in a session of its own.
+async fn write(
+    app: &Shared,
+    mut launch: Launch,
+    model: Option<String>,
+    cwd: &Path,
+    prompt: &str,
+) -> Reply<String> {
+    app.config.mark(&mut launch);
+    if launch.driver == Driver::Claude {
+        launch.args.extend(WRITER_ARGS.map(str::to_owned));
+    }
+    let spec = SessionSpec {
+        launch,
+        cwd: cwd.to_owned(),
+        model,
+        effort: None,
+        tuning: Default::default(),
+        mode: PermissionMode::Supervised,
+        plan: false,
+        resume: None,
+        fork: false,
+        mcp: None,
+        // A short text needs neither a browser nor scripts.
+        extras: ClaudeExtras::default(),
+    };
+    let mut session = rustycrew_agents::start(spec).await.map_err(failed)?;
+    let answer = timeout(TIME_LIMIT, ask(&mut session, prompt.to_owned())).await;
+    // Politely, so that agents save their state, but nobody has to wait for it.
+    tokio::spawn(super::session::close(session));
+    match answer {
+        Ok(answer) => answer.map_err(failed),
+        Err(_) => Err(failed("The agent took too long to write the text.")),
     }
 }
 

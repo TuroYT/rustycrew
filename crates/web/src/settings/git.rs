@@ -216,7 +216,7 @@ fn Writer() -> impl IntoView {
     let changed = Signal::derive(move || writer.with(Option::is_some));
     let agents = Signal::derive(move || {
         let current = writer.with(|w| w.as_ref().map(|w| w.agent.clone()));
-        let mut options = vec![SelectOption::new("", "None, use simple rules")];
+        let mut options = vec![SelectOption::new("", "Default")];
         app.shell
             .agents
             .with(|agents| options.extend(agent_options(agents, current.as_ref())));
