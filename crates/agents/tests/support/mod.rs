@@ -285,9 +285,10 @@ impl Client {
         self.answers(before)
     }
 
-    /// Text of the assistant rows from `first` on.
+    /// Text of the assistant rows from `first` on, without what subagents said.
     pub fn answers(&self, first: usize) -> String {
-        let texts = self.rows[first..].iter().filter_map(|row| match &row.body {
+        let own = self.rows[first..].iter().filter(|row| row.parent.is_none());
+        let texts = own.filter_map(|row| match &row.body {
             ItemBody::Assistant { text, streaming } => {
                 assert!(!streaming, "left open: {text}");
                 Some(text.as_str())

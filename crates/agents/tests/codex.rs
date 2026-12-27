@@ -1032,14 +1032,26 @@ async fn background_compaction_subagents_and_markdown() {
         }
     )));
 
-    // What the subagent did is its own thread's: one row, then its report.
+    // What the subagent did is its own thread's: one row, then its report. Its work hangs on
+    // that row.
     assert_eq!(client.say("subagent").await, "The subagent is back.");
     let agent = client.tools()[0];
     assert_eq!(
         (agent.kind, agent.status),
         (ToolKind::Subagent, ToolStatus::Completed)
     );
-    assert_eq!(client.tools().len(), 1);
+    let agents = client
+        .rows
+        .iter()
+        .filter(|row| matches!(&row.body, ItemBody::Tool(call) if call.kind == ToolKind::Subagent));
+    let agents: Vec<&str> = agents.map(|row| row.key.as_str()).collect();
+    assert_eq!(agents.len(), 1);
+    let of_others = client.rows.iter().filter_map(|row| row.parent.as_deref());
+    let of_others: Vec<&str> = of_others.collect();
+    assert!(
+        !of_others.is_empty() && of_others.iter().all(|key| *key == agents[0]),
+        "{of_others:?}"
+    );
 
     let before = client.rows.len();
     client.prompt("background").await;

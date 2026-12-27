@@ -396,6 +396,8 @@ button.crew-phase-name:hover {
 }
 .crew-members {
   display: grid;
+  /* A plate hides what overflows, so a full box would squash it. */
+  grid-auto-rows: max-content;
   gap: 0.5rem;
   min-width: 0;
 }
