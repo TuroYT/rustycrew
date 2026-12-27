@@ -105,6 +105,8 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         "SettingsSave" => json!({ "changes": {} }),
         "PairingCreate" => json!({ "origin": "http://127.0.0.1:1", "access": "full" }),
         "CrewStop" => json!({ "thread_id": t, "id": { "row": "x" } }),
+        "BrowserGo" => json!({ "id": "x", "to": { "kind": "reload" } }),
+        "BrowserLookSet" => json!({ "id": "x", "look": { "dark": true } }),
         "ThreadCreateBeside" => json!({
             "worktree_of": t, "config": thread.config, "message": { "text": "hello" },
         }),
