@@ -142,6 +142,30 @@ pub struct DeviceStatus {
     pub connected: bool,
 }
 
+/// Whether only the computer itself can open this address: no phone can, so it gets no QR code.
+pub fn is_local_only(address: &str) -> bool {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => match authority.rsplit_once(':') {
+            // A bare IPv6 address has several colons and no port.
+            Some((host, _)) if !host.contains(':') => host,
+            _ => authority,
+        },
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || ip.is_unspecified()
+        })
+}
+
 /// Returned once. The code is never shown again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pairing {
@@ -151,4 +175,39 @@ pub struct Pairing {
     pub expires_at: Millis,
     /// Square matrix of the QR code for `url`, row by row.
     pub qr: Vec<Vec<bool>>,
+}
+
+#[cfg(test)]
+mod local_addresses {
+    use super::is_local_only;
+
+    #[test]
+    fn loopback_addresses_are_for_this_computer_only() {
+        for local in [
+            "http://127.0.0.1:4577",
+            "http://LocalHost:4577",
+            "https://localhost./x",
+            "http://crew.localhost:4577",
+            "http://[::1]:4577/",
+            "http://[::ffff:127.0.0.1]:4577",
+            "::1",
+            "127.0.0.2",
+            "http://0.0.0.0:80",
+            "http://user@127.0.0.1:4577/#pair=A",
+        ] {
+            assert!(is_local_only(local), "{local}");
+        }
+        for remote in [
+            "http://192.168.1.4:4577",
+            "https://crew.example.com",
+            "http://10.0.0.2",
+            "http://127.example.com",
+            "http://localhost.example.com",
+            "http://127.0.0.1@192.168.1.4",
+            "fd00::1",
+            "",
+        ] {
+            assert!(!is_local_only(remote), "{remote}");
+        }
+    }
 }

@@ -158,7 +158,7 @@ async fn start_server(home: &Path) -> anyhow::Result<Client> {
 }
 
 fn print(request: &ConnectRequest) {
-    if io::stdout().is_terminal() {
+    if io::stdout().is_terminal() && !request.qr.is_empty() {
         println!("\n{}", qr_lines(&request.qr));
     }
     println!("{}\n", request.link);

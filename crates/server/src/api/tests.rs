@@ -1431,7 +1431,14 @@ async fn devices_are_listed_paired_and_revoked() {
         "{}",
         pairing.url
     );
-    assert!(!pairing.qr.is_empty());
+    // No phone could open it.
+    assert!(pairing.qr.is_empty());
+    let reachable = PairingCreate {
+        origin: "http://192.168.1.4:4577".into(),
+        access: Access::Full,
+    };
+    // Refused unless the server listens there, so the QR itself is checked in `auth`.
+    let _ = world.call_as(&me, reachable).await;
     let bad = PairingCreate {
         origin: "not an address".into(),
         access: Access::Full,

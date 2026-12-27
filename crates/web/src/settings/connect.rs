@@ -6,7 +6,7 @@ use super::index;
 use crate::app::use_app;
 use crate::clock;
 use crate::ui::{
-    Badge, BadgeKind, Button, Choice, Icon, Kind, Question, Segmented, Size, Spinner, copy,
+    Badge, BadgeKind, Button, Choice, Glyph, Icon, Kind, Question, Segmented, Size, Spinner, copy,
 };
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
@@ -20,6 +20,11 @@ use rustycrew_proto::{
 };
 use std::time::Duration;
 
+/// The block, for the parts of the page that send people to it.
+pub const BLOCK_ID: &str = "connect-block";
+/// What the address field starts with. Nothing is sent to it until the button is pressed, and
+/// any other server can be typed instead.
+const DEFAULT_SERVER: &str = "rusty.sheephost.fr";
 /// Margin around the code that scanners need, in modules.
 const QUIET_ZONE: usize = 4;
 /// While something is about to happen, and otherwise.
@@ -65,6 +70,8 @@ struct Control {
     turn: StoredValue<u32>,
     busy: RwSignal<bool>,
     problem: RwSignal<Option<String>>,
+    /// The link was made while this page was open.
+    fresh: RwSignal<bool>,
 }
 
 impl Control {
@@ -75,6 +82,7 @@ impl Control {
             turn: StoredValue::new(0),
             busy: RwSignal::new(false),
             problem: RwSignal::new(None),
+            fresh: RwSignal::new(false),
         }
     }
 
@@ -125,10 +133,12 @@ impl Control {
     }
 
     fn start(self, url: String) {
+        self.fresh.set(false);
         self.run(self.app.net.call(ConnectStart { url }));
     }
 
     fn answer(self, code: String, accept: bool) {
+        self.fresh.set(accept);
         self.run(self.app.net.call(ConnectAnswer { code, accept }));
     }
 
@@ -182,11 +192,12 @@ pub fn Connect() -> impl IntoView {
         control.status.with(known)
     });
     // Kept here, so that an answer of the server does not empty the field.
-    let url = RwSignal::new(String::new());
+    let url = RwSignal::new(DEFAULT_SERVER.to_owned());
     view! {
+        <div id=BLOCK_ID>
         <Block
             title="Connect"
-            description="Reach this machine from anywhere, through a server that you host yourself. What you do stays encrypted between your devices and this machine."
+            description="Reach this machine from your phone, anywhere, through a Connect server: the one below or your own. What you do stays encrypted between your devices and this machine."
         >
             {move || match stage.get() {
                 Stage::Loading => view! { <p class="srow-plain" role="status">"Loading"</p> }.into_any(),
@@ -202,6 +213,7 @@ pub fn Connect() -> impl IntoView {
                 <p class="srow-plain" role="alert"><span class="form-error">{text}</span></p>
             })}
         </Block>
+        </div>
     }
 }
 
@@ -226,10 +238,11 @@ fn Unlinked(control: Control, url: RwSignal<String>) -> impl IntoView {
                     size=Size::Sm busy=control.busy attr:r#type="submit"
                     disabled=Signal::derive(move || url.with(|url| url.trim().is_empty()))
                 >
-                    "Link"
+                    "Show QR code"
                 </Button>
             </form>
         </Row>
+        <p class="srow-plain note">"Nothing is sent to that server until you press the button."</p>
     }
 }
 
@@ -271,6 +284,12 @@ fn Linked(control: Control, link: ConnectLink) -> impl IntoView {
         );
     };
     view! {
+        {move || (control.fresh.get() && state != ConnectState::Removed).then(|| view! {
+            <p class="srow-plain connect-success" role="status">
+                <Glyph icon=Icon::Check/>
+                <span>"This computer is linked. You can open it from your phone now."</span>
+            </p>
+        })}
         <Row words=&index::CONNECT note>
             {again.map(|url| view! {
                 <Button size=Size::Sm busy=control.busy on:click=move |_| control.start(url.clone())>
@@ -354,9 +373,25 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
         Access::Full => "The browser that opened the link can then use this machine as you.",
         Access::ReadOnly => "The browser that opened the link can then watch this machine.",
     });
+    let server = request.url.clone();
+    let again = move |label: &'static str| {
+        let server = server.clone();
+        view! {
+            <Button
+                kind=Kind::Primary size=Size::Sm busy=control.busy
+                on:click=move |_| control.start(server.clone())
+            >
+                {label}
+            </Button>
+        }
+    };
     match request.step.clone() {
-        ConnectStep::Waiting | ConnectStep::Unknown => view! {
-            <div class="srow-plain"><Invitation request>{give_up("Cancel")}</Invitation></div>
+        ConnectStep::Waiting | ConnectStep::Unknown => {
+            let again = again.clone();
+            let renew = ViewFn::from(move || again("New code"));
+            view! {
+                <div class="srow-plain"><Invitation request renew>{give_up("Cancel")}</Invitation></div>
+            }
         }
         .into_any(),
         ConnectStep::Asked {
@@ -364,7 +399,7 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
             browser,
             address,
         } => view! {
-            <div class="srow-plain connect-question" role="alert">
+            <div class="srow-plain connect-question" role="alert" node_ref=in_sight()>
                 <p class="connect-title">"Link this machine to account "<bdi>{account}</bdi>"?"</p>
                 <p>
                     "Asked by "<bdi>{browser}</bdi>" ("<span class="mono">{address}</span>") at "
@@ -391,16 +426,32 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
         ConnectStep::Ended { message } => view! {
             <div class="srow-plain connect-question">
                 <p class="form-error" role="alert">{message}</p>
-                <div class="connect-actions">{give_up("Close")}</div>
+                <div class="connect-actions">{again("Try again")}{give_up("Close")}</div>
             </div>
         }
         .into_any(),
     }
 }
 
-/// The link to open, its QR code, and the code to type instead.
+/// An element that is brought into view when it appears: the question must not be missed.
+fn in_sight() -> NodeRef<leptos::html::Div> {
+    let node = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        if let Some(element) = node.get() {
+            element.scroll_into_view();
+        }
+    });
+    node
+}
+
+/// The QR code to scan with a phone, the link, and the code to type instead.
 #[component]
-fn Invitation(request: ConnectRequest, children: Children) -> impl IntoView {
+fn Invitation(
+    request: ConnectRequest,
+    /// Offered once the code has expired.
+    renew: ViewFn,
+    children: ChildrenFn,
+) -> impl IntoView {
     let app = use_app();
     let now = RwSignal::new(clock::now());
     Effect::new(move |_| {
@@ -417,36 +468,59 @@ fn Invitation(request: ConnectRequest, children: Children) -> impl IntoView {
         expires_at,
         ..
     } = request;
+    let expired = Memo::new(move |_| countdown(now.get(), expires_at).is_none());
     let left = Memo::new(move |_| time_left(now.get(), expires_at));
     let (path, side) = qr_path(&qr);
     let span = side + 2 * QUIET_ZONE;
     let view_box = format!("-{QUIET_ZONE} -{QUIET_ZONE} {span} {span}");
-    let to_copy = link.clone();
-    view! {
-        <div class="pairing">
-            {(side > 0).then(|| view! {
-                <div class="qr">
-                    <svg viewBox=view_box role="img" aria-label="QR code of the link" shape-rendering="crispEdges">
-                        <path d=path/>
-                    </svg>
+    move || {
+        if expired.get() {
+            return view! {
+                <div class="connect-question">
+                    <p class="form-error" role="alert">"This code expired before it was used."</p>
+                    <div class="connect-actions">{renew.run()}{children()}</div>
                 </div>
-            })}
-            <div class="pairing-text">
-                <p>"Open this link and sign in. You are then asked here before anything is linked."</p>
-                <p class="mono pairing-url">{link}</p>
-                <p class="note">
-                    "Or type "<span class="mono">{code}</span>" at "
-                    <span class="mono pairing-url">{format!("{url}/add")}</span>"."
-                </p>
-                <p class="note" role="status" aria-live="off">{left}</p>
-                <div class="connect-actions">
-                    <Button size=Size::Sm icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), "Link")>
-                        "Copy link"
-                    </Button>
-                    {children()}
+            }
+            .into_any();
+        }
+        let (path, view_box, link, to_copy) =
+            (path.clone(), view_box.clone(), link.clone(), link.clone());
+        let (code, typed_at) = (code.clone(), format!("{url}/add"));
+        view! {
+            <div class="pairing pairing-large">
+                {(side > 0).then(|| view! {
+                    <div class="qr">
+                        <svg viewBox=view_box role="img" aria-label="QR code of the link" shape-rendering="crispEdges">
+                            <path d=path/>
+                        </svg>
+                    </div>
+                })}
+                <div class="pairing-text">
+                    <p class="connect-title">
+                        {if side > 0 {
+                            "Scan with your phone"
+                        } else {
+                            "No phone can open a server on this computer"
+                        }}
+                    </p>
+                    <p>"Sign in or create an account there, then press Add machine. This computer then asks you to confirm."</p>
+                    <p class="connect-progress" role="status"><Spinner/>"Waiting for your phone"</p>
+                    <p class="mono pairing-url">{link}</p>
+                    <p class="note">
+                        "Or type "<span class="mono">{code}</span>" at "
+                        <span class="mono pairing-url">{typed_at}</span>"."
+                    </p>
+                    <p class="note">{move || left.get()}</p>
+                    <div class="connect-actions">
+                        <Button size=Size::Sm icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), "Link")>
+                            "Copy link"
+                        </Button>
+                        {children()}
+                    </div>
                 </div>
             </div>
-        </div>
+        }
+        .into_any()
     }
 }
 

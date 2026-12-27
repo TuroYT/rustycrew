@@ -15,9 +15,10 @@ use rustycrew_proto::rpc::{
 };
 use rustycrew_proto::{
     Access, BrowserRule, ClientKind, ConnectState, ConnectStatus, Device, DeviceId, DeviceKind,
-    DeviceStatus, Millis, Pairing, approved_by,
+    DeviceStatus, Millis, Pairing, approved_by, is_local_only,
 };
 use std::time::Duration;
+use wasm_bindgen::JsCast;
 
 /// Margin around the code that scanners need, in modules.
 const QUIET_ZONE: usize = 4;
@@ -54,25 +55,6 @@ pub fn countdown(now: Millis, expires_at: Millis) -> Option<String> {
     let left = expires_at.checked_sub(now).filter(|left| *left > 0)?;
     let seconds = left / 1000 + i64::from(left % 1000 != 0);
     Some(format!("{}:{:02}", seconds / 60, seconds % 60))
-}
-
-/// A phone cannot reach the server through its own loopback address.
-fn is_local_only(address: &str) -> bool {
-    let host = address
-        .split_once("://")
-        .map_or(address, |(_, rest)| rest)
-        .split('/')
-        .next()
-        .unwrap_or_default();
-    let host = host
-        .rsplit_once(':')
-        .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
-        .map_or(host, |(h, _)| h);
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
 }
 
 /// Offered addresses: the ones the server lists, and the one this page was opened on.
@@ -481,12 +463,19 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                 let address_row = address_row.clone();
                 let read_only_row = read_only_row.clone();
                 view! {
-                    <Row
-                        words=address_row
-                        note=move || is_local_only(&address.get()).then_some("A phone cannot reach this address. Start RustyCrew on a network address, or use the address of a tunnel.")
-                    >
+                    <Row words=address_row>
                         <Select options=options value=address on_change=move |a: String| address.set(a) label="Address" size=Size::Sm/>
                     </Row>
+                    {move || if address.with(|a| is_local_only(a)) {
+                        view! {
+                            <div class="srow-plain pairing-local">
+                                <p>"This address only works on this computer, so no phone can open it: use Connect, or start RustyCrew on a network address."</p>
+                                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| show_connect()>"Use Connect"</Button>
+                            </div>
+                        }.into_any()
+                    } else {
+                        let read_only_row = read_only_row.clone();
+                        view! {
                     <Row words=read_only_row>
                         <Segmented
                             label="Permissions" options=vec![(false, "Full access"), (true, "Read only")]
@@ -501,11 +490,26 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                             "Create link"
                         </Button>
                     </div>
+                        }.into_any()
+                    }}
                 }.into_any()
             }
         }}
         {move || problem.get().map(|text| view! { <p class="srow-plain form-error" role="alert">{text}</p> })}
         {move || pairing.get().map(|made| view! { <div class="srow-plain"><PairingCard made/></div> })}
+    }
+}
+
+/// Brings the Connect block of this page into view, and its field to the keyboard.
+fn show_connect() {
+    let Some(block) = document().get_element_by_id(super::connect::BLOCK_ID) else {
+        return;
+    };
+    block.scroll_into_view();
+    if let Ok(Some(field)) = block.query_selector("input, button")
+        && let Ok(field) = field.dyn_into::<web_sys::HtmlElement>()
+    {
+        let _ = field.focus();
     }
 }
 
@@ -597,28 +601,6 @@ mod tests {
         assert_eq!(countdown(5, 0), None);
         // A nonsense clock must not panic.
         assert_eq!(countdown(i64::MIN, i64::MAX), None);
-    }
-
-    #[test]
-    fn loopback_addresses_are_for_this_computer_only() {
-        for local in [
-            "http://127.0.0.1:4577",
-            "http://localhost:4577",
-            "http://[::1]:4577/",
-            "127.0.0.2",
-            "http://0.0.0.0:80",
-        ] {
-            assert!(is_local_only(local), "{local}");
-        }
-        for remote in [
-            "http://192.168.1.4:4577",
-            "https://crew.example.com",
-            "http://10.0.0.2",
-            "http://127.example.com",
-            "http://localhost.example.com",
-        ] {
-            assert!(!is_local_only(remote), "{remote}");
-        }
     }
 
     #[test]

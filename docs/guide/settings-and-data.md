@@ -128,7 +128,7 @@ This list is made from the program.
 
 | Setting | What it does |
 |---|---|
-| Connect server | Lists this machine on your own Connect server, where you sign in from any device. |
+| Connect server | Lists this machine on a Connect server, where you sign in from any device. |
 | Browsers through Connect | A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it. |
 
 <!-- end of settings -->

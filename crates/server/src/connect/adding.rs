@@ -9,7 +9,7 @@ use super::{
 use crate::{
     Shared,
     api::{Reply, invalid, not_found},
-    auth::{Auth, new_code, qr_matrix},
+    auth::{Auth, new_code, scannable_qr},
     util::{first_chars, now, random_token},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -135,7 +135,7 @@ pub(crate) async fn start(app: &Shared, url: &str) -> Reply<ConnectStatus> {
         None => format!("{url}/add#{code}"),
     };
     let request = ConnectRequest {
-        qr: qr_matrix(&link)?,
+        qr: scannable_qr(&link)?,
         link,
         approves,
         url: url.clone(),

@@ -1002,6 +1002,22 @@
 .qr path {
   fill: currentColor;
 }
+/* The code that a phone scans across a desk. */
+.pairing-large .qr {
+  width: min(18rem, 100%);
+}
+.pairing-local {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+.connect-success {
+  --icon: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--success-foreground);
+}
 .connect-start {
   display: flex;
   flex-wrap: wrap;

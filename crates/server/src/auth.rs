@@ -182,7 +182,7 @@ impl Auth {
         let code = new_code();
         let expires_at = Self::keep_code(app, &code, access, creator).await?;
         let url = format!("{page}/#pair={code}");
-        let qr = qr_matrix(&url)?;
+        let qr = scannable_qr(&url)?;
         Ok(Pairing {
             code,
             url,
@@ -545,6 +545,13 @@ fn clean_device_name(name: &str) -> String {
         "" => "Unnamed device".into(),
         name => name.into(),
     }
+}
+
+pub(crate) fn scannable_qr(url: &str) -> Result<Vec<Vec<bool>>, RpcError> {
+    if is_local_only(url) {
+        return Ok(Vec::new());
+    }
+    qr_matrix(url)
 }
 
 pub(crate) fn qr_matrix(text: &str) -> Result<Vec<Vec<bool>>, RpcError> {

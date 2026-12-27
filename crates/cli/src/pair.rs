@@ -3,7 +3,7 @@
 use crate::{HomeArgs, client::Client};
 use clap::Args;
 use rustycrew_proto::{
-    Access, BrowserRule, Pairing,
+    Access, BrowserRule, Pairing, is_local_only,
     rpc::{ConnectStatusGet, PairingCreate, ServerAddresses},
 };
 use std::{io::IsTerminal, process::ExitCode};
@@ -47,7 +47,10 @@ pub async fn run(args: PairArgs) -> anyhow::Result<ExitCode> {
 /// An address of the network, else the Connect server if browsers get from it what they ask for.
 async fn reachable(client: &Client, access: Access) -> anyhow::Result<String> {
     let addresses = client.call(ServerAddresses {}).await?;
-    if let Some(address) = addresses.into_iter().find(|address| !is_local(address)) {
+    if let Some(address) = addresses
+        .into_iter()
+        .find(|address| !is_local_only(address))
+    {
         return Ok(address);
     }
     let status = client.call(ConnectStatusGet {}).await?;
@@ -65,15 +68,8 @@ fn warning(browsers: BrowserRule) -> Option<&'static str> {
     )
 }
 
-fn is_local(url: &str) -> bool {
-    let host = url.split("://").nth(1).unwrap_or(url);
-    ["127.", "localhost", "[::1]"]
-        .iter()
-        .any(|name| host.starts_with(name))
-}
-
 fn print(pairing: &Pairing, access: Access) {
-    if std::io::stdout().is_terminal() {
+    if std::io::stdout().is_terminal() && !pairing.qr.is_empty() {
         println!("\n{}", qr_lines(&pairing.qr));
     }
     println!("{}\n", pairing.url);
@@ -83,7 +79,7 @@ fn print(pairing: &Pairing, access: Access) {
         Access::ReadOnly => "The device will only be able to watch.",
     };
     println!("Works once, within 15 minutes. {allowed}");
-    if is_local(&pairing.url) {
+    if is_local_only(&pairing.url) {
         println!(
             "\nThis link only works on this machine. To let another device in, start the server\n\
              with `rustycrew serve --host 0.0.0.0`, or pass --address if it is behind a proxy."
@@ -130,10 +126,10 @@ mod tests {
             "http://localhost:1",
             "http://[::1]:4577",
         ] {
-            assert!(is_local(local), "{local}");
+            assert!(is_local_only(local), "{local}");
         }
         for remote in ["http://192.168.1.4:4577", "https://crew.example.com", ""] {
-            assert!(!is_local(remote), "{remote}");
+            assert!(!is_local_only(remote), "{remote}");
         }
     }
 
