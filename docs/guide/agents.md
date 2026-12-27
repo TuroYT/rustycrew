@@ -38,7 +38,7 @@ several times, each entry has its own. Only a device with full access can change
 ### Claude in Chrome
 
 Claude can use your own browser: open pages, read them, click, type and send forms. It acts there as you,
-with every account you are signed in to. On which sites, you choose in the extension. If you only want
+with every account you are signed in to. You choose in the extension on which sites. If you only want
 Claude to look at the app it builds, the [built-in browser](browser.md) keeps your accounts out of it.
 
 It needs, on the computer that runs RustyCrew:
@@ -48,9 +48,9 @@ It needs, on the computer that runs RustyCrew:
 - The extension and Claude Code signed in to the same account, with a paid Claude plan. An API key is
   not enough.
 
-A change counts from the next message of each thread, and Claude Code then starts with the browser each time.
-Threads start without the browser too. If the extension is not found or Claude Code leaves the browser out, a
-line in the thread says why.
+A change applies from the next message of each thread, and Claude Code then starts with the browser each time.
+If the extension is not found, or Claude Code leaves the browser out, the thread starts all the same and a
+line in it says why.
 
 ### Code Mode
 
@@ -61,8 +61,8 @@ In the thread, a script has a line of its own. Open it to read the code and what
 commands, reads and edits that it made follow it, and ask for your approval like any other. In the mode
 **Auto**, Claude Code judges the script as a whole.
 
-Turned on, it counts for new threads: one that began without it goes on without it. Turned off, it ends in
-every thread with the next message.
+Turned on, it applies to new threads: one that began without it goes on without it. Turned off, every
+thread leaves it with its next message.
 
 Claude Code lets an "off" of your own win over this switch. If the thread says that Code Mode is not
 available because of an off value, remove `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` from

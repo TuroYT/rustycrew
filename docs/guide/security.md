@@ -71,6 +71,9 @@ The [built-in browser](browser.md) shows sites as any browser does, on the compu
 - An agent that reads a page can be misled by what is written there, as with any file or issue. With
   **Full access** nobody is asked before it acts on that.
 
+[Claude in Chrome](agents.md#claude-in-chrome) is different. It is your own browser with your own accounts,
+so a misled agent could act in your name there. It is off until you turn it on.
+
 ## If you link it to a Connect server
 
 RustyCrew Connect is a relay that somebody hosts, you for instance, to reach your machine from

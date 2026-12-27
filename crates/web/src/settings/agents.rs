@@ -477,14 +477,14 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     <SwitchRow
                         entry=words(
                             "Claude in Chrome",
-                            "Claude works in your own browser, with the accounts you are signed in to. It needs Chrome open on the computer that runs RustyCrew, with the Claude extension in it. A change counts from the next message of each thread.",
+                            "Claude works in your own browser, with the accounts you are signed in to. It needs Chrome open on the computer that runs RustyCrew, with the Claude extension in it. A change applies from the next message of each thread.",
                         )
                         binding=chrome
                     />
                     <SwitchRow
                         entry=words(
                             "Code Mode",
-                            "Claude writes a short script that calls many tools in one go, where it otherwise makes one call at a time. Experimental. On, it counts for new threads. Off, it ends in every thread with the next message.",
+                            "Claude writes a short script that calls many tools in one go, where it otherwise makes one call at a time. Experimental. Turned on, it applies to new threads. Turned off, every thread leaves it with its next message.",
                         )
                         binding=code_mode
                     />
