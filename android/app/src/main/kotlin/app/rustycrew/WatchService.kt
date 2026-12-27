@@ -24,6 +24,7 @@ import app.rustycrew.core.WatchState
 import app.rustycrew.core.Watched
 import app.rustycrew.core.Watcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -65,6 +66,7 @@ class WatchService : Service(), Watcher {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @OptIn(ExperimentalCoroutinesApi::class) // Channel.isEmpty
     override fun onCreate() {
         super.onCreate()
         app.watching.started(this)

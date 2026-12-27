@@ -71,6 +71,11 @@ Service: notifications, answers ---------------------------^                   |
   and the main frame. Every other request is answered 403, and outside links open in the browser.
   `PageAssets.kt` serves the files itself: `WebViewAssetLoader` can add no content policy. The policy
   repeats the one of `crates/assets`.
+- The web view itself has no network. By itself it asks `content-autofill.googleapis.com` about each field
+  it shows, whatever the content policy says. `cutOff` in `PageView.kt` gives it a proxy that does not exist,
+  and the phone's autofill skips the page. The app's own connections are made by the core and by `Updates.kt`.
+- The native screens use the web client's Atkinson fonts, corners and colours. A web view older than the
+  client needs gets a message that says to update it.
 - All machines share this address, and so one `localStorage`. The shell writes the key of the machine in
   the page (`<meta name="rustycrew-machine">`), and the page keeps drafts and layouts under it. What
   belongs to a forgotten machine goes the next time a machine is opened.
@@ -279,6 +284,9 @@ needs you" and the like appear. The app lock comes before the thread.
   jobs are skipped, the run says so in a notice, and the release has no APK. With only one of them, or
   when the APK cannot be built or signed, no draft is made. A manual run builds the APK and leaves it
   unsigned, in the artifact `unsigned-android`.
+- `-Plicenses=FILE` puts the licences of the Rust crates in the APK, next to `LICENSE` and `NOTICE`, in
+  `assets/licenses`. The release job passes the file of `scripts/third-party-licenses.sh` and checks the APK.
+  `NOTICE` names the Kotlin and Java libraries: add a new one there.
 - Android's version number comes from the one of the workspace: 0.2.13 gives 2013.
 - The signing key is held in two secrets, `ANDROID_KEYSTORE` (a PKCS12 file in base64, with the key under
   the name `rustycrew`) and `ANDROID_KEYSTORE_PASSWORD`. They belong to the GitHub environment `release`,
@@ -410,10 +418,21 @@ approved a command. On the host: an answer to a request already closed, two requ
 back on its way, and one whose reply never comes.
 An emulator that draws without a graphics card shows parts of the page twice. This is its own fault: it
 stops with `--disable-gpu-rasterization` in `/data/local/tmp/webview-command-line`.
-Not tried on a device yet: the notices without their command on a locked phone, Decline sent by another app,
-the form for the server of a link, the question before leaving a server, the order of the approval screen,
-and Hebrew or Arabic in a command.
+Version 0.1.1 again, against real servers with an agent that costs nothing. On Android 16: pairing by link, by
+address and code, through Connect, and from the page of the server in Chrome with **Open in the app**; approvals in
+the page, in the shade and on the native screen; the keyboard in both directions, also in the forms; dark and light;
+rotation with a draft; back at each level; 25 and 75 s in the background; the server and Connect stopped and
+started; signing out of Connect; the font at 200 % on the native screens; the release build, signed with a debug
+key. On Android 17, with memory pages of 16 KB: pairing with the question about the local network, notifications,
+an approval from the shade, a locked phone that shows no command, keyboard, rotation and dark theme. On Android 12,
+whose web view is version 91: first start, pairing, and the message that this web view is too old.
+What leaves the phone was recorded for the user of the app on 16 and 17: only the paired servers, and
+`api.github.com` only after the button for a new version was pressed.
+The Android job of the release was run step by step from a clean clone on Linux, with an empty Gradle folder, and
+its APK signed by the same command with a debug key.
+Not tried on a device yet: Decline sent by another app, the form for the server of a link, the order of the
+approval screen, Hebrew or Arabic in a command, and the page on Android 12 to 15 with a current web view.
 Not verified: the release jobs on GitHub with a real key and the environment `release`, two devices answering at the same instant, another app's window over the approval screen, an update signed by another key, an update from GitHub itself, a fingerprint or a face
 instead of the PIN, the lock on Android 12 where the whole window is kept out of pictures, a code read through a camera (the decoder is tested on pictures), a real phone, StrongBox,
 a real Tailscale network, the battery cost, the wake-up of a sleeping phone by incoming packets, what phone
-makers do to a service, notifications on Android 17 and on 12 to 15, approving on other versions than 16, and the binary bridge under load.
+makers do to a service, notifications and approving on Android 12 to 15, and the binary bridge under load.

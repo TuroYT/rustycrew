@@ -125,6 +125,12 @@
 .field-text[aria-disabled="true"] {
   opacity: 0.64;
 }
+/* See the short window in layout.css. */
+@media (max-height: 12rem) {
+  .field-text {
+    max-height: calc(3lh + 0.5rem);
+  }
+}
 .field-placeholder {
   overflow: hidden;
   color: var(--placeholder);

@@ -28,6 +28,15 @@
 .details-block:not(:has(> .details-content > *)) {
   display: none;
 }
+/* Said when every block is empty, as in a new thread without a project. */
+.details-none {
+  padding: 0.75rem 1rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.details-card:has(.details-content > *, .details-row) .details-none {
+  display: none;
+}
 .details-block {
   position: relative;
 }

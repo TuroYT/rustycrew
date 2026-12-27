@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The fonts of the web client, crates/web/public/fonts, in the only format that Android reads. -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android">
+    <font android:font="@font/atkinson_next" android:fontWeight="400" android:fontVariationSettings="'wght' 400" />
+    <font android:font="@font/atkinson_next" android:fontWeight="600" android:fontVariationSettings="'wght' 600" />
+    <font android:font="@font/atkinson_next" android:fontWeight="700" android:fontVariationSettings="'wght' 700" />
+</font-family>

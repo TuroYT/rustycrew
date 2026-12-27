@@ -39,6 +39,7 @@ pub fn SetupDetails(setup: Setup) -> impl IntoView {
                 <For each=move || units.get() key=Clone::clone let:unit>
                     <div class="details-unit">{unit.into_iter().map(block).collect_view()}</div>
                 </For>
+                <p class="details-none">"Nothing to choose for this thread."</p>
             </section>
         </Show>
     }

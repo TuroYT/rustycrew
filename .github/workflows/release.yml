@@ -203,10 +203,10 @@ jobs:
 
   android:
     name: Build the Android app
-    needs: [web, android-key]
+    needs: [web, licenses, android-key]
     # The question about the key is skipped in a manual run, which would skip this job too.
     if: >-
-      !cancelled() && needs.web.result == 'success' &&
+      !cancelled() && needs.web.result == 'success' && needs.licenses.result == 'success' &&
       (github.ref_type != 'tag' || needs.android-key.outputs.present == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -227,8 +227,20 @@ jobs:
         with:
           tool: trunk@0.22.3
       - run: cargo install --locked cargo-ndk@4.1.2
-      - run: ./gradlew --no-daemon assembleRelease
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-licenses
+      - run: ./gradlew --no-daemon -Plicenses=THIRD_PARTY_LICENSES.txt assembleRelease
         working-directory: android
+      - name: The app carries its licences
+        run: |
+          listing=$(unzip -Z1 android/app/build/outputs/apk/release/app-release-unsigned.apk)
+          for file in LICENSE NOTICE THIRD_PARTY_LICENSES.txt; do
+            if ! grep -qx "assets/licenses/$file" <<< "$listing"; then
+              echo "error: $file is missing from the app." >&2
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-android

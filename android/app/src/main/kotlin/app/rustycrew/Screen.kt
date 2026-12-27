@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.hardware.biometrics.BiometricManager.Authenticators
@@ -207,27 +208,34 @@ abstract class Screen : ComponentActivity() {
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            clipToPadding = false
+            // Also the distance kept between a field and the keyboard.
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(16))
             addView(column)
+        }
+        val frame = FrameLayout(this).apply {
+            addView(scroll)
             setOnApplyWindowInsetsListener { view, insets ->
+                val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
                 val edges = insets.getInsets(
-                    WindowInsets.Type.systemBars() or
-                        WindowInsets.Type.displayCutout() or
-                        WindowInsets.Type.ime(),
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
                 )
-                view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
+                // The keyboard makes the list smaller, which brings the field being filled in into view.
+                view.setPadding(edges.left, edges.top, edges.right, maxOf(keyboard, edges.bottom))
                 WindowInsets.CONSUMED
             }
         }
-        setContentView(scroll)
+        setContentView(frame)
         return column
     }
 
     protected fun title(text: String) = text(text, 20f).apply {
-        typeface = android.graphics.Typeface.create(typeface, 600, false)
+        typeface = weight(600)
         isAccessibilityHeading = true
         setPadding(0, dp(12), 0, dp(12))
     }
+
+    private fun weight(value: Int) = Typeface.create(resources.getFont(R.font.sans), value, false)
 
     protected fun text(text: String, size: Float = 16f, color: Int = R.color.foreground) =
         TextView(this).apply {
@@ -251,20 +259,22 @@ abstract class Screen : ComponentActivity() {
         Button(this).apply {
             text = label
             isAllCaps = false
+            typeface = weight(600)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setTextColor(getColor(color))
             gravity = Gravity.CENTER
             minHeight = dp(48)
             stateListAnimator = null
             background = pressable(shape)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener { onClick() }
         }
 
     protected fun field(hint: Int, kind: Int) = EditText(this).apply {
         id = View.generateViewId()
         setHint(hint)
+        // Makes it one line too. `isSingleLine` after it would show a password.
         inputType = InputType.TYPE_CLASS_TEXT or kind
-        isSingleLine = true
         textSize = 16f
         minHeight = dp(48)
         setTextColor(getColor(R.color.foreground))
@@ -291,7 +301,7 @@ abstract class Screen : ComponentActivity() {
         RippleDrawable(ColorStateList.valueOf(getColor(R.color.pressed)), shape, fill(R.color.card))
 
     protected fun fill(color: Int) = GradientDrawable().apply {
-        cornerRadius = dp(8).toFloat()
+        cornerRadius = dp(4).toFloat()
         setColor(getColor(color))
     }
 
@@ -324,7 +334,7 @@ abstract class Screen : ComponentActivity() {
         }
         show(
             AlertDialog.Builder(this)
-                .setTitle(title)
+                .setCustomTitle(dialogTitle(title))
                 .setMessage(message)
                 .setView(framed)
                 .setPositiveButton(yes) { _, _ -> answer.complete(true) }
@@ -339,7 +349,7 @@ abstract class Screen : ComponentActivity() {
         val read = CompletableDeferred<Unit>()
         show(
             AlertDialog.Builder(this)
-                .setTitle(title)
+                .setCustomTitle(dialogTitle(title))
                 .setMessage(message)
                 .setPositiveButton(R.string.ok, null)
                 .setOnDismissListener { read.complete(Unit) },
@@ -347,11 +357,20 @@ abstract class Screen : ComponentActivity() {
         read.await()
     }
 
+    private fun dialogTitle(words: String) = title(words).apply {
+        setPadding(dp(24), dp(20), dp(24), dp(4))
+    }
+
     private fun show(builder: AlertDialog.Builder) {
         dialog = builder.create().apply {
             // A window of its own, which does not take this from the screen.
             window?.setHideOverlayWindows(true)
             show()
+            // The styles of the system name a font of their own.
+            findViewById<TextView>(android.R.id.message)?.typeface = weight(400)
+            for (which in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) {
+                getButton(which)?.typeface = weight(600)
+            }
         }
     }
 

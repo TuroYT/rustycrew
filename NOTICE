@@ -84,7 +84,8 @@ https://github.com/googlefonts/atkinson-hyperlegible-next-mono
 
 The files atkinson-*.woff2 in crates/web/public/fonts, reduced to Latin letters. Their
 licences, the SIL Open Font License 1.1, are atkinson-next-OFL.txt and
-atkinson-mono-OFL.txt in the same folder.
+atkinson-mono-OFL.txt in the same folder. The Android app also has
+atkinson-next and atkinson-mono as .ttf files in android/app/src/main/res/font.
 
 ================================================================================
 Black Han Sans
@@ -104,6 +105,19 @@ The web client draws the marks of Claude, OpenAI, Cursor, OpenRouter, Ollama and
 (crates/web/src/ui/icon.rs), only to name the agent or service that a row belongs to.
 These names and marks belong to their owners. RustyCrew is not affiliated with them
 and they do not endorse it. The MIT licence of this project does not cover them.
+
+================================================================================
+Libraries of the Android app
+================================================================================
+
+The app contains these libraries, all under the Apache License 2.0, whose text is in
+THIRD_PARTY_LICENSES.txt. That file, this one and LICENSE are in the APK, in assets/licenses.
+
+AndroidX (Activity, CameraX, Core, WebKit and what they need), The Android Open Source Project
+Kotlin and kotlinx.coroutines, JetBrains s.r.o. and contributors
+ZXing, the ZXing authors
+Java Native Access (JNA), Timothy Wall and contributors, used under its Apache option
+rustls-platform-verifier, the rustls contributors, also under the MIT licence
 
 ================================================================================
 Rust crates

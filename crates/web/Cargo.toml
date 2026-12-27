@@ -42,7 +42,7 @@ features = [
     "DomStringMap", "DomTokenList", "DragEvent", "Element", "Event", "EventInit", "EventTarget", "File", "FileList", "FocusEvent",
     "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",
     "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList",
-    "MediaQueryListEvent", "MessageEvent", "MouseEvent", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
+    "MediaQueryListEvent", "MessageEvent", "MouseEvent", "MutationObserver", "MutationObserverInit", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
     "NotificationPermission", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "ScrollBehavior",
     "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Selection", "Storage", "StorageEvent", "Text",
     "TextMetrics", "TouchEvent", "Url", "UrlSearchParams", "VisibilityState", "VisualViewport", "WebSocket", "WheelEvent",
