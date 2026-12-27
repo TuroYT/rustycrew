@@ -239,6 +239,12 @@ impl Field {
             return;
         };
         let reading = dom::read(&element);
+        // Voice control and other aids of the phone write a text without an input event.
+        if self.inner.with_value(|inner| inner.shown != reading.text) {
+            self.adopt();
+            self.follow_typing();
+            return;
+        }
         let Some(selection) = dom::selection(&element, &reading) else {
             return;
         };
