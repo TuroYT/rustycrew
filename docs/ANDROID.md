@@ -280,9 +280,10 @@ needs you" and the like appear. The app lock comes before the thread.
 - The release workflow builds the APK with Gradle, which builds the web bundle and the core itself. The
   signed APK goes into the same GitHub release as the binaries, in `SHA256SUMS` and with an attestation
   like them. Its name, `rustycrew-v0.2.13-android.apk`, must end in `-android.apk`: that is how the app finds it.
-- A second job signs it, on a machine where nothing of the build has run. Without the two secrets both
-  jobs are skipped, the run says so in a notice, and the release has no APK. With only one of them, or
-  when the APK cannot be built or signed, no draft is made. A manual run builds the APK and leaves it
+- A second job signs it, on a machine where nothing of the build has run. Without the two secrets,
+  or when the APK cannot be built or signed, nothing is published. Before it publishes,
+  `scripts/check-release.sh` compares the certificate of the APK with the one of our key, whose SHA-256 is
+  in that script: a new key has to be written there. A manual run builds the APK and leaves it
   unsigned, in the artifact `unsigned-android`.
 - `-Plicenses=FILE` puts the licences of the Rust crates in the APK, next to `LICENSE` and `NOTICE`, in
   `assets/licenses`. The release job passes the file of `scripts/third-party-licenses.sh` and checks the APK.
