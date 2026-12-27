@@ -26,7 +26,8 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Look) {
 # The program, once the page in its window talks to the server that it started in $data.
 function Wait-App {
     $app = Wait-For 'the window' 60 {
-        Get-Process rustycrew-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+        # At first Windows may name the window that only takes messages, which has no title.
+        Get-Process rustycrew-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*RustyCrew*' }
     }
     [void](Wait-For 'the page to connect' 60 {
         $port = Get-Content (Join-Path $data 'desktop/port.json')
