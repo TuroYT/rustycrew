@@ -26,7 +26,7 @@ Unless a note says otherwise, a shortcut works everywhere but in a terminal and 
 
 | Action | Shortcut |
 |---|---|
-| Open the command palette | `Ctrl+K` (also in a terminal) |
+| Open the command palette | `Ctrl+K` (also in a terminal and a web page) |
 | Open settings | `Ctrl+,` |
 | Open usage | `Ctrl+U` |
 | Open scheduled tasks | none |
@@ -41,15 +41,15 @@ Unless a note says otherwise, a shortcut works everywhere but in a terminal and 
 |---|---|
 | Show or hide the sidebar | `Ctrl+B` |
 | Search in the sidebar | none |
-| Go to the next area | `F6` (also in a terminal) |
-| Go to the previous area | `Shift+F6` (also in a terminal) |
+| Go to the next area | `F6` (also in a terminal and a web page) |
+| Go to the previous area | `Shift+F6` (also in a terminal and a web page) |
 | Go back | `Ctrl+[` |
 | Go forward | `Ctrl+]` |
-| Show or hide the right panel | `Ctrl+Alt+B` (also in a terminal) |
-| Maximize the right panel, or restore it | `Ctrl+Alt+E` (with the right panel open) |
-| Open something in the right panel | `Ctrl+T` (with the right panel open), `Alt+T` (with the right panel open) |
-| Close the tab of the right panel | `Ctrl+W` (with the right panel open), `Alt+X` (with the right panel open) |
-| Reopen the last closed tab | `Ctrl+Shift+T` (with the right panel open), `Alt+Shift+T` (with the right panel open) |
+| Show or hide the right panel | `Ctrl+Alt+B` (also in a terminal and a web page) |
+| Maximize the right panel, or restore it | `Ctrl+Alt+E` (with the right panel open, also in a web page) |
+| Open something in the right panel | `Ctrl+T` (with the right panel open, also in a web page), `Alt+T` (with the right panel open, also in a web page) |
+| Close the tab of the right panel | `Ctrl+W` (with the right panel open, also in a web page), `Alt+X` (with the right panel open, also in a web page) |
+| Reopen the last closed tab | `Ctrl+Shift+T` (with the right panel open, also in a web page), `Alt+Shift+T` (with the right panel open, also in a web page) |
 | Show or hide changes | `Ctrl+D` |
 | Show or hide files | none |
 | Show or hide the crew | none |
@@ -68,7 +68,7 @@ Unless a note says otherwise, a shortcut works everywhere but in a terminal and 
 
 | Action | Shortcut |
 |---|---|
-| Show or hide the terminal | `Ctrl+J` (also in a terminal) |
+| Show or hide the terminal | `Ctrl+J` (also in a terminal and a web page) |
 | Open a new terminal | `Ctrl+N` (in a terminal), `Alt+N` (in a terminal) |
 | Split the terminal side by side | `Ctrl+D` (in a terminal) |
 | Split the terminal top and bottom | `Ctrl+Shift+D` (in a terminal) |
