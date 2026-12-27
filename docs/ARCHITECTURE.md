@@ -29,12 +29,13 @@ flowchart TD
     agents["agents<br>Claude Code, Codex, ACP"]
     git["git<br>worktrees, diffs, pull requests"]
     term["term<br>terminals"]
+    browser["browser<br>web pages"]
     proto["proto<br>the contract"]
 
     web --> proto
     cli --> server
     desktop --> server
-    server --> store & agents & git & term
+    server --> store & agents & git & term & browser
     server --> proto
     store & agents & git --> proto
     web -. "WebSocket /ws" .-> server
@@ -49,6 +50,7 @@ flowchart TD
 | `agents` | One driver for each protocol. It turns what an agent says into `AgentEvent`s and knows nothing about threads or clients. |
 | `git` | Runs the `git` and `gh` programs. |
 | `term` | Pseudo-terminals that can replay their recent output. |
+| `browser` | Finds a Chromium browser of the machine and steers it over a pipe. |
 | `web` | The page. It is compiled apart. |
 | `assets` | The compiled page, embedded in the server and in Connect. |
 | `cli`, `desktop` | The two programs that start a server. |
@@ -58,7 +60,7 @@ flowchart TD
 | `peer` | The encrypted channel between a machine and its clients, through Connect. |
 | `mobile` | The core of the Android app: [ANDROID.md](ANDROID.md). |
 
-`store`, `agents`, `git` and `term` never depend on each other or on `server`.
+`store`, `agents`, `git`, `term` and `browser` never depend on each other or on `server`.
 
 ## Rules
 
@@ -256,6 +258,32 @@ Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `Git
 - `GET /api/projects/{id}/icon` serves a favicon from fixed paths in the project, typed from its
   content, under `nosniff` and a sandbox policy, because an SVG can hold script.
 
+### Browser
+
+A thread and its agent share the pages of one browser of the machine. It runs without a window, with a
+profile of its own in `browser/` of the data folder, and speaks the DevTools protocol over two pipes
+(`--remote-debugging-pipe`), so no port is opened. When the pipes close the browser ends, whatever ended
+the server.
+
+- `crates/browser` finds and starts the program and holds the few messages of the protocol that are used,
+  written by hand. `crates/server/src/browser` holds the tabs. A tab is a record of the server: it outlives
+  the browser, which stops after 5 minutes without anybody and opens the page again when somebody looks.
+  Tabs are not stored: a restart of the server closes them.
+- `BrowserWatch` starts the pictures (`Page.startScreencast`) for one client. The server sends a `Browser`
+  frame and waits for `BrowserSeen` before the next, so a slow client gets fewer pictures and piles up
+  none. There are at most 30 a second. Quality and size go down while they take long to arrive, and a page
+  that has come to rest is sent once more, sharp. The browser draws nothing when nobody watches.
+- Several clients may watch one page. It takes the size of the panel that was used last.
+- Lists of choices, questions (`alert`, `confirm`) and refused downloads are not in the picture. They are
+  fields of the tab, and the client draws them.
+- The tools `preview_*` of `/mcp` see the tabs of their own thread only. Whether a person is asked first is
+  up to the agent and the permission mode of the thread, as for every other tool. The server itself refuses
+  them when the settings or the project say so, and refuses what acts on a page while the thread plans or a
+  person has control (`BrowserHold`). Taking control ends an act that waits. It ends by itself when the
+  page was on no screen for a minute.
+- From the first use by an agent, each request of a tab waits for a word of the server (`guard.rs`): those
+  of its frames, workers and popups too. What leads to the local network fails there.
+
 ### Windows
 
 `crates/platform` holds what differs, one module for each concern. The calls to the Windows API made
@@ -294,6 +322,15 @@ Access to RustyCrew is access to the machine. The version for users is in the
   `write` in `proto/src/rpc.rs` are refused to them.
 - `/api/proof/{challenge}` shows that the server knows the key in `server.json` without telling it. The
   desktop window asks before it sends its session, since another program may have taken the port.
+- Pages of the browser are strangers. The browser has no session of RustyCrew, and a rule of its resolver
+  keeps every page from the port of the server, on top of the `Origin` check. Only `http` and `https`
+  addresses open. An agent may open this machine and the internet, not the local network, unless the person
+  opened that host in the same tab, at the address it had then. The page of a tab that an agent uses can
+  load nothing from there either. The addresses that the page and what is in it really came from are
+  checked again before each use, which also finds a WebSocket and a name that changed in between: neither
+  can be stopped before it is sent. Texts of a page, those in errors included, reach the agent cut and
+  marked as not to be trusted. Nothing of a page or an agent gets into
+  the arguments of the browser.
 - Environment variables of agents are write-only: clients receive a placeholder.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.

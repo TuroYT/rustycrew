@@ -77,6 +77,11 @@ pub enum ServerFrame {
         terminal_id: TerminalId,
         event: TerminalEvent,
     },
+    /// To a client that watches this tab.
+    Browser {
+        tab_id: BrowserTabId,
+        frame: BrowserFrame,
+    },
     /// A push, pull, pull request creation or clone moved on or ended. Sent to every client.
     GitProgress {
         progress: GitProgress,
@@ -116,6 +121,8 @@ pub struct Hello {
     pub settings: Settings,
     pub schedules: Vec<Schedule>,
     pub terminals: Vec<TerminalInfo>,
+    #[serde(default)]
+    pub browser_tabs: Vec<BrowserTab>,
 }
 
 /// Replaces or removes whole entities, so applying one twice is harmless.
@@ -150,6 +157,12 @@ pub enum ShellChange {
     },
     TerminalRemoved {
         id: TerminalId,
+    },
+    BrowserTab {
+        tab: BrowserTab,
+    },
+    BrowserTabRemoved {
+        id: BrowserTabId,
     },
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]

@@ -49,6 +49,28 @@ impl Args {
         }
     }
 
+    /// Text as it was written, with its spaces, also when it is empty.
+    pub fn exact_text(&self, name: &str) -> Result<Option<String>, ToolError> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(Value::Number(number)) => Ok(Some(number.to_string())),
+            Some(_) => Err(wrong(name, "text")),
+        }
+    }
+
+    pub fn number(&self, name: &str) -> Result<Option<f64>, ToolError> {
+        let number = match self.get(name) {
+            None => return Ok(None),
+            Some(Value::String(text)) if text.trim().is_empty() => return Ok(None),
+            Some(Value::Number(number)) => number.as_f64(),
+            Some(Value::String(text)) => text.trim().parse().ok(),
+            Some(_) => None,
+        };
+        let number = number.filter(|number: &f64| number.is_finite());
+        number.map(Some).ok_or_else(|| wrong(name, "number"))
+    }
+
     pub fn required_text(&self, name: &str) -> Result<String, ToolError> {
         self.text(name)?
             .ok_or_else(|| ToolError::new(format!("“{name}” is required.")))
@@ -221,6 +243,19 @@ mod tests {
         assert_eq!(a.int("neg").unwrap(), Some(-1));
         let message = a.uint("x").unwrap_err().0;
         assert!(message.contains("“x”"), "{message}");
+    }
+
+    #[test]
+    fn text_to_type_keeps_its_spaces_and_places_may_have_fractions() {
+        let a = args(json!({"t": " a ", "e": "", "n": 42, "x": "1.5", "y": -2, "bad": "NaN"}));
+        assert_eq!(a.exact_text("t").unwrap().as_deref(), Some(" a "));
+        assert_eq!(a.exact_text("e").unwrap().as_deref(), Some(""));
+        assert_eq!(a.exact_text("n").unwrap().as_deref(), Some("42"));
+        assert_eq!(a.exact_text("absent").unwrap(), None);
+        assert_eq!(a.number("x").unwrap(), Some(1.5));
+        assert_eq!(a.number("y").unwrap(), Some(-2.0));
+        assert_eq!(a.number("e").unwrap(), None);
+        assert!(a.number("bad").is_err());
     }
 
     #[test]

@@ -46,6 +46,8 @@ struct Client {
     lagged: bool,
     /// Terminal output waits behind the hub, where [`Hub::waiting`] does not count it.
     congested: bool,
+    /// A message is on its way into the connection, which may take long when it is slow.
+    writing: bool,
     threads: HashSet<ThreadId>,
 }
 
@@ -98,6 +100,7 @@ impl Hub {
                 frames,
                 lagged: false,
                 congested: false,
+                writing: false,
                 threads: HashSet::new(),
             },
         );
@@ -133,6 +136,22 @@ impl Hub {
     /// See [`Self::set_congested`]. `None` once disconnected.
     pub fn is_congested(&self, client: ClientId) -> Option<bool> {
         Some(self.state().clients.get(&client)?.congested)
+    }
+
+    pub fn set_writing(&self, client: ClientId, writing: bool) {
+        if let Some(client) = self.state().clients.get_mut(&client) {
+            client.writing = writing;
+        }
+    }
+
+    /// Whether what is sent now leaves at once: nothing is being written, and at most this
+    /// much waits before it.
+    pub fn is_ready(&self, client: ClientId, most: usize) -> bool {
+        let state = self.state();
+        state.clients.get(&client).is_some_and(|client| {
+            let waiting = client.frames.max_capacity() - client.frames.capacity();
+            !client.congested && !client.writing && waiting <= most
+        })
     }
 
     /// The client's browser runs on the machine of the server.

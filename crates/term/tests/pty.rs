@@ -442,6 +442,16 @@ async fn a_lagged_receiver_recovers_by_attaching_again() {
 }
 
 #[tokio::test]
+async fn a_terminal_knows_the_programs_started_in_it() {
+    let terminal = open_with_history_off("cd / && sleep 300 & echo \"PID<$!>\"");
+    let mut attachment = terminal.attach();
+    let pid = wait_for_pid(&mut attachment, "PID<").await;
+    assert!(terminal.holds(pid.unsigned_abs()));
+    assert!(!terminal.holds(std::process::id()));
+    assert!(!terminal.holds(u32::MAX));
+}
+
+#[tokio::test]
 async fn exit_is_reported_while_a_background_job_keeps_the_pty_open() {
     let terminal = open_with_history_off("sleep 300 & echo \"PID<$!>\"; exit 5");
     let started = Instant::now();

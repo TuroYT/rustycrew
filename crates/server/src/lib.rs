@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod browser;
 pub mod catalog;
 pub mod config;
 pub mod connect;
@@ -30,6 +31,7 @@ pub struct App {
     pub catalog: catalog::Catalog,
     pub engine: engine::Engine,
     pub terminals: terminals::Terminals,
+    pub browser: browser::Browser,
     pub auth: auth::Auth,
     pub connect: connect::Connect,
     /// The private key by which devices recognise this machine.
@@ -49,6 +51,7 @@ impl App {
             catalog: catalog::Catalog::new(),
             engine: engine::Engine::new(),
             terminals: terminals::Terminals::new(),
+            browser: browser::Browser::default(),
             auth: auth::Auth::new(),
             connect: connect::Connect::default(),
             // Of nobody: no device connects to it.

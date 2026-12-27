@@ -3,11 +3,15 @@
 use super::charset::Charset;
 use super::palette::{Palette, Rgb, Style, report, resolve};
 use super::selection::{Point, Selection, Unit, word};
+use crate::thread::markdown::links::{Piece, pieces};
 use std::num::NonZeroU16;
 use vt100::{Callbacks, CursorStyle, Parser, Screen};
 
 /// Lines kept above the screen, as on the server.
 const HISTORY: usize = 5_000;
+
+/// Rows an address goes over at most, before and after the one that is pressed.
+const LINK_ROWS: u64 = 20;
 
 /// Places a search finds at most.
 const FOUND: usize = 5_000;
@@ -235,6 +239,48 @@ impl Emulator {
     /// Number of the line in a row of the view.
     pub fn line_at(&self, row: u16) -> u64 {
         self.screen_line() - self.screen().scrollback() as u64 + u64::from(row)
+    }
+
+    /// The web address written at a place of the view, also when it goes over several rows.
+    pub fn link_at(&mut self, row: u16, col: u16) -> Option<String> {
+        let line = self.line_at(row);
+        let mut first = line;
+        while line - first < LINK_ROWS && first > 0 && self.goes_on(first - 1) {
+            first -= 1;
+        }
+        let mut text = String::new();
+        // Where the place is in the text.
+        let mut at = None;
+        for next in first..=line + LINK_ROWS {
+            for (index, cell) in self.cells(next).into_iter().enumerate() {
+                if next == line && index == usize::from(col) {
+                    at = Some(text.len());
+                }
+                text.push_str(if cell.is_empty() { " " } else { &cell });
+            }
+            if !self.goes_on(next) {
+                break;
+            }
+        }
+        let at = at?;
+        let mut from = 0;
+        for piece in pieces(&text, "") {
+            let (Piece::Text(shown) | Piece::Url(shown) | Piece::File(shown, _)) = piece;
+            let within = from..from + shown.len();
+            if let Piece::Url(url) = piece
+                && within.contains(&at)
+            {
+                return Some(url.to_owned());
+            }
+            from = within.end;
+        }
+        None
+    }
+
+    /// Whether a line had no room and goes on in the next one.
+    fn goes_on(&mut self, line: u64) -> bool {
+        self.with_line(line, |screen, row| screen.row_wrapped(row))
+            .unwrap_or(false)
     }
 
     /// Runs `read` with the line in view, and its row. `None` when it is no longer kept.
@@ -489,6 +535,36 @@ mod tests {
         emulator.select(Unit::Cell, from.0, from.1, from.1);
         emulator.extend_selection(to.0, to.1, to.1);
         emulator.selected_text()
+    }
+
+    #[test]
+    fn an_address_is_found_under_the_pointer() {
+        let mut one = printed(60, 3, "  Local: http://localhost:5173/ ready\r\nsrc/a.rs:1");
+        assert_eq!(one.link_at(0, 9).as_deref(), Some("http://localhost:5173/"));
+        assert_eq!(
+            one.link_at(0, 30).as_deref(),
+            Some("http://localhost:5173/")
+        );
+        assert_eq!(one.link_at(0, 8), None);
+        assert_eq!(one.link_at(0, 31), None);
+        assert_eq!(one.link_at(0, 59), None);
+        assert_eq!(one.link_at(1, 2), None);
+        assert_eq!(one.link_at(2, 0), None);
+        // Broken over rows, pressed on any of them, with letters of more than one byte before.
+        let mut long = printed(10, 6, "é日 http://localhost:5173/abc end");
+        for (row, col) in [(0, 4), (1, 0), (1, 9), (2, 8)] {
+            let link = long.link_at(row, col);
+            assert_eq!(
+                link.as_deref(),
+                Some("http://localhost:5173/abc"),
+                "{row} {col}"
+            );
+        }
+        assert_eq!(long.link_at(0, 0), None);
+        assert_eq!(long.link_at(3, 0), None);
+        // A line that ends at the border is not one with the next.
+        let mut full = printed(10, 3, "http://a.b\r\nc.d");
+        assert_eq!(full.link_at(0, 0).as_deref(), Some("http://a.b"));
     }
 
     #[test]

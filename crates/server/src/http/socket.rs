@@ -6,7 +6,10 @@ use super::{
     calls::{Calls, End, Outgoing, Outlet, Registration, Reply, Writer, every},
     origin, peer, same_origin,
 };
-use crate::auth::{Auth, Identity};
+use crate::{
+    auth::{Auth, Identity},
+    hub::{ClientId, Hub},
+};
 use axum::{
     extract::{
         ConnectInfo, State,
@@ -140,6 +143,8 @@ async fn talk(
             sink,
             ping: every(timing.ping),
             silence: timing.silence,
+            hub: &calls.web.app.hub,
+            client: calls.client,
         },
     };
     let mut stopping = calls.web.stopping.clone();
@@ -189,6 +194,8 @@ struct Socket<'a> {
     sink: &'a mut SplitSink<WebSocket, Message>,
     ping: Interval,
     silence: Duration,
+    hub: &'a Hub,
+    client: ClientId,
 }
 
 impl Socket<'_> {
@@ -207,7 +214,10 @@ impl Outlet for Socket<'_> {
     /// The slot goes back once the frame is written, so that answers nobody reads do not
     /// pile up.
     async fn send(&mut self, frame: Outgoing) -> Result<(), End> {
-        self.send_message(Message::text(frame.text)).await?;
+        self.hub.set_writing(self.client, true);
+        let sent = self.send_message(Message::text(frame.text)).await;
+        self.hub.set_writing(self.client, false);
+        sent?;
         drop(frame.slot);
         Ok(())
     }

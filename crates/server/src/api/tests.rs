@@ -711,6 +711,37 @@ fn config_for(agent: &str) -> RunConfig {
 }
 
 #[tokio::test]
+async fn a_client_that_does_not_know_a_setting_of_a_project_keeps_it() {
+    let world = World::new().await;
+    let mut project = world.project.clone();
+    project.agent_browser = Some(AgentBrowser::Off);
+    let update = |project| world.call(ProjectUpdate { project });
+    let stored = update(project).await.unwrap();
+    assert_eq!(stored.agent_browser, Some(AgentBrowser::Off));
+
+    // What version 0.1.1 sends back when the name is changed.
+    let mut sent = serde_json::to_value(&stored).unwrap();
+    sent.as_object_mut().unwrap().remove("agent_browser");
+    sent["name"] = "Renamed".into();
+    let stored = update(serde_json::from_value(sent.clone()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(stored.name, "Renamed");
+    assert_eq!(stored.agent_browser, Some(AgentBrowser::Off));
+
+    // From a newer one, a choice that this server does not know.
+    sent["agent_browser"] = "ask".into();
+    let stored = update(serde_json::from_value(sent.clone()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(stored.agent_browser, Some(AgentBrowser::Off));
+
+    sent["agent_browser"] = "general".into();
+    let stored = update(serde_json::from_value(sent).unwrap()).await.unwrap();
+    assert_eq!(stored.agent_browser, Some(AgentBrowser::General));
+}
+
+#[tokio::test]
 async fn projects_are_ordered_as_asked() {
     let world = World::new().await;
     let dir = tempfile::tempdir().unwrap();

@@ -297,6 +297,35 @@ rpcs! {
     write TerminalResize { id: TerminalId, cols: u16, rows: u16 } -> ();
     write TerminalClose { id: TerminalId } -> ();
 
+    // The browser of a thread
+    private BrowserHostGet {} -> BrowserHost;
+    /// Programs that the terminals and the agent of the thread started and that listen.
+    private DevServersList { thread_id: ThreadId } -> Vec<DevServer>;
+    /// Without an address the tab is empty.
+    write BrowserOpen { thread_id: ThreadId, address: Option<String> } -> BrowserTab;
+    write BrowserClose { id: BrowserTabId } -> ();
+    write BrowserGo { id: BrowserTabId, to: BrowserMove } -> ();
+    /// Starts sending [`BrowserFrame`]s to this client, and the browser when it is not
+    /// running. Asked again, only the size changes: that of the panel, in its pixels.
+    write BrowserWatch { id: BrowserTabId, width: u32, height: u32, scale: f64 } -> ();
+    write BrowserUnwatch { id: BrowserTabId } -> ();
+    /// The frame of this number is on the screen: the next one may come.
+    write BrowserSeen { id: BrowserTabId, number: u64 } -> ();
+    write BrowserInput { id: BrowserTabId, input: Vec<PageInput> } -> ();
+    write BrowserLookSet { id: BrowserTabId, look: BrowserLook } -> ();
+    /// Takes control from the agent, or gives it back.
+    write BrowserHold { id: BrowserTabId, held: bool } -> ();
+    write BrowserDialogAnswer { id: BrowserTabId, accept: bool, text: Option<String> } -> ();
+    /// `None` closes the list without a choice.
+    write BrowserMenuPick { id: BrowserTabId, index: Option<usize> } -> ();
+    write BrowserNoticeDismiss { id: BrowserTabId } -> ();
+    /// A PNG in base64 of what is visible, or of a part of it.
+    private BrowserPicture { id: BrowserTabId, area: Option<PageArea> } -> String;
+    /// The text selected on the page. `cut` also removes it.
+    write BrowserCopy { id: BrowserTabId, cut: bool } -> String;
+    /// The element at a place of the page.
+    private BrowserElementAt { id: BrowserTabId, x: f64, y: f64 } -> Option<PageElement>;
+
     // Schedules
     write ScheduleSave { id: Option<ScheduleId>, spec: ScheduleSpec } -> Schedule;
     write ScheduleDelete { id: ScheduleId } -> ();

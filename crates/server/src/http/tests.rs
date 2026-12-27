@@ -120,6 +120,7 @@ impl TestServer {
             catalog: Catalog::new(),
             engine: Engine::new(),
             terminals: Terminals::new(),
+            browser: crate::browser::Browser::default(),
             auth: Auth::new(),
             connect: crate::connect::Connect::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
@@ -241,6 +242,7 @@ impl TestServer {
             default_workspace: None,
             actions: Vec::new(),
             scratch: false,
+            agent_browser: None,
         };
         self.app.store.project_save(&project).await.unwrap();
         project

@@ -947,6 +947,7 @@ async fn stored_thread(server: &TestServer) -> Thread {
         default_config: None,
         default_workspace: None,
         scratch: false,
+        agent_browser: None,
         actions: Vec::new(),
     };
     server.app.store.project_save(&project).await.unwrap();

@@ -4318,6 +4318,7 @@ dependencies = [
  "futures-util",
  "p256",
  "rusqlite",
+ "rustycrew-browser",
  "rustycrew-connect-api",
  "rustycrew-git",
  "rustycrew-peer",
@@ -4368,6 +4369,21 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "rustycrew-browser"
+version = "0.1.1"
+dependencies = [
+ "gethostname",
+ "rustycrew-platform",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -4552,6 +4568,7 @@ dependencies = [
  "rustls-platform-verifier",
  "rustycrew-agents",
  "rustycrew-assets",
+ "rustycrew-browser",
  "rustycrew-connect-api",
  "rustycrew-git",
  "rustycrew-peer",

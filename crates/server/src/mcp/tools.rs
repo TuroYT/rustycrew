@@ -1,11 +1,11 @@
 //! The tools: what they are called, what they take and which function runs them.
 
-use super::{Ctx, ToolResult, args::Args, schedules, threads};
+use super::{Answer, Ctx, ToolError, args::Args, schedules, threads};
 use serde_json::{Value, json};
 
 /// `None` when no tool has this name.
-pub async fn run(ctx: &Ctx, name: &str, args: &Args) -> Option<ToolResult> {
-    Some(match name {
+pub async fn run(ctx: &Ctx, name: &str, args: &Args) -> Option<Result<Answer, ToolError>> {
+    let result = match name {
         "crew_overview" => threads::overview(ctx).await,
         "thread_list" => threads::list(ctx, args).await,
         "thread_read" => threads::read(ctx, args).await,
@@ -18,10 +18,11 @@ pub async fn run(ctx: &Ctx, name: &str, args: &Args) -> Option<ToolResult> {
         "schedule_list" => schedules::list(ctx).await,
         "schedule_delete" => schedules::delete(ctx, args).await,
         _ => return None,
-    })
+    };
+    Some(result.map(Answer::from))
 }
 
-fn tool(name: &str, title: &str, description: &str, schema: Value, read_only: bool) -> Value {
+pub fn tool(name: &str, title: &str, description: &str, schema: Value, read_only: bool) -> Value {
     json!({
         "name": name,
         "title": title,
@@ -36,7 +37,7 @@ fn tool(name: &str, title: &str, description: &str, schema: Value, read_only: bo
     })
 }
 
-fn object(properties: Value, required: &[&str]) -> Value {
+pub fn object(properties: Value, required: &[&str]) -> Value {
     json!({
         "type": "object",
         "properties": properties,

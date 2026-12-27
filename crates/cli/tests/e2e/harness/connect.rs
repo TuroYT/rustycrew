@@ -9,7 +9,7 @@ use rustycrew_connect_api::{
     link::{LinkOffer, MachineList},
 };
 use rustycrew_peer::{Side, Versions, *};
-use rustycrew_proto::{ClientFrame, Outcome, ServerFrame, rpc::Rpc};
+use rustycrew_proto::{BrowserFrame, ClientFrame, Outcome, ServerFrame, rpc::Rpc};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -286,6 +286,8 @@ pub struct Phone {
     link: Link,
     key: SigningKey,
     seen: VecDeque<(u32, Event)>,
+    /// Those that came before the answer to a call.
+    pictures: VecDeque<(BrowserFrame, usize)>,
     /// The key that the machine proved to hold.
     pub machine: Option<MachineKey>,
 }
@@ -314,6 +316,7 @@ impl Phone {
             link: Link::dial(Side::Client, greeting),
             key: SigningKey::from_slice(&[seed; 32]).unwrap(),
             seen: VecDeque::new(),
+            pictures: VecDeque::new(),
             machine: None,
         })
     }
@@ -385,13 +388,35 @@ impl Phone {
         loop {
             match self.next(circuit).await {
                 Some(Event::Message { bytes, .. }) => {
-                    if let ServerFrame::Reply { outcome, .. } =
+                    match serde_json::from_slice(&bytes).unwrap() {
+                        ServerFrame::Reply {
+                            outcome: Outcome::Ok(value),
+                            ..
+                        } => return serde_json::from_value(value).unwrap(),
+                        ServerFrame::Reply { outcome, .. } => panic!("{outcome:?}"),
+                        ServerFrame::Browser { frame, .. } => {
+                            self.pictures.push_back((frame, bytes.len()));
+                        }
+                        _ => {}
+                    }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// The next picture of a page, and the size of the message that brought it.
+    pub async fn picture(&mut self, circuit: u32) -> (BrowserFrame, usize) {
+        if let Some(kept) = self.pictures.pop_front() {
+            return kept;
+        }
+        loop {
+            match self.next(circuit).await {
+                Some(Event::Message { bytes, .. }) => {
+                    if let ServerFrame::Browser { frame, .. } =
                         serde_json::from_slice(&bytes).unwrap()
                     {
-                        let Outcome::Ok(value) = outcome else {
-                            panic!("{outcome:?}")
-                        };
-                        return serde_json::from_value(value).unwrap();
+                        return (frame, bytes.len());
                     }
                 }
                 other => panic!("{other:?}"),

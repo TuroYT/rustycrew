@@ -38,6 +38,8 @@ pub struct State {
     pub threads: HashMap<ThreadId, ThreadView>,
     /// Everything a watched terminal printed.
     pub terminals: HashMap<TerminalId, Vec<u8>>,
+    /// The last picture of each page that is watched, and how many came.
+    pub pictures: HashMap<BrowserTabId, (u64, BrowserFrame)>,
     /// Where the bytes of a terminal start.
     offsets: HashMap<TerminalId, u64>,
     pub lagged: u32,
@@ -199,7 +201,11 @@ impl Client {
                     view.queue
                 )
             });
-            threads.collect::<Vec<_>>().join("\n")
+            let pages = state.hello.browser_tabs.iter().map(|tab| {
+                let last = state.pictures.get(&tab.id).map(|(_, frame)| frame.number);
+                format!("{tab:?}\n  last picture {last:?}")
+            });
+            threads.chain(pages).collect::<Vec<_>>().join("\n")
         })
     }
 }
@@ -325,6 +331,7 @@ impl State {
             hello,
             threads: HashMap::new(),
             terminals: HashMap::new(),
+            pictures: HashMap::new(),
             offsets: HashMap::new(),
             lagged: 0,
             faults: Vec::new(),
@@ -343,6 +350,10 @@ impl State {
     pub fn terminal(&self, id: &TerminalId) -> Option<&TerminalInfo> {
         let mut terminals = self.hello.terminals.iter();
         terminals.find(|terminal| terminal.id == *id)
+    }
+
+    pub fn page(&self, id: &BrowserTabId) -> Option<&BrowserTab> {
+        self.hello.browser_tabs.iter().find(|tab| tab.id == *id)
     }
 
     pub fn terminal_text(&self, id: &TerminalId) -> String {
@@ -383,6 +394,10 @@ impl State {
                 terminal_id,
                 event: TerminalEvent::Output { offset, data },
             } => self.output(&terminal_id, offset, &data),
+            ServerFrame::Browser { tab_id, frame } => {
+                let count = self.pictures.get(&tab_id).map_or(0, |(count, _)| *count);
+                self.pictures.insert(tab_id, (count + 1, frame));
+            }
             ServerFrame::Lagged => {
                 self.lagged += 1;
                 // As the contract says: everything has to be asked for again.
@@ -412,6 +427,8 @@ impl State {
             ShellChange::Schedules { schedules } => hello.schedules = schedules,
             ShellChange::Terminal { terminal } => put(&mut hello.terminals, terminal, |t| &t.id),
             ShellChange::TerminalRemoved { id } => hello.terminals.retain(|t| t.id != id),
+            ShellChange::BrowserTab { tab } => put(&mut hello.browser_tabs, tab, |t| &t.id),
+            ShellChange::BrowserTabRemoved { id } => hello.browser_tabs.retain(|t| t.id != id),
             ShellChange::Unknown => panic!("the server sent a change it does not know"),
         }
     }

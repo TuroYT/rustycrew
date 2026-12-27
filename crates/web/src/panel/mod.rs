@@ -1,5 +1,6 @@
 //! The right panel: its tabs and what they show. Open something in it with [`open`].
 
+pub mod browser;
 mod code;
 pub mod diff;
 mod drafts;

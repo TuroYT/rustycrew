@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 rustycrew-assets.workspace = true
+rustycrew-browser.workspace = true
 rustycrew-connect-api = { workspace = true, features = ["address"] }
 rustycrew-peer.workspace = true
 rustycrew-platform.workspace = true

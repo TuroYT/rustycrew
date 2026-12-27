@@ -17,6 +17,7 @@ mod crash;
 mod delegation;
 mod devices;
 mod limits;
+mod pages;
 mod projects;
 mod queue;
 mod schedules;

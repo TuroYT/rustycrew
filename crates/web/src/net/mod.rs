@@ -434,6 +434,7 @@ pub fn greet(app: App, hello: Hello) {
     }
     app.open.resume();
     app.terminals.resume();
+    app.pages.resume();
 }
 
 /// Reads frames until the connection ends, probing it when it is silent.
@@ -491,6 +492,7 @@ pub fn receive(app: App, frame: ServerFrame) {
             change,
         } => app.open.change(&thread_id, seq, change),
         ServerFrame::Terminal { terminal_id, event } => app.terminals.event(&terminal_id, event),
+        ServerFrame::Browser { tab_id, frame } => app.pages.frame(&tab_id, frame),
         // We missed frames, but no reply. Another `Hello` follows, which starts afresh.
         ServerFrame::GitProgress { progress } => app.git.follow(progress),
         ServerFrame::Lagged | ServerFrame::Unknown => {}

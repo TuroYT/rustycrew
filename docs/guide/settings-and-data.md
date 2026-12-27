@@ -38,6 +38,10 @@ This list is made from the program.
 | Show usage consumed | Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance. |
 | Time format | System default follows your browser or OS clock preference. |
 | Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
+| Agents may use the browser | An agent can open pages in the panel of its thread, look at them and act on them. It asks first as its permission mode says, and only looks in plan mode. A project can say otherwise. |
+| Links to localhost open in | Links in messages and terminals to servers of the machine. Hold Ctrl or Cmd on a link in a message to use your own browser for once. Applies to this device. |
+| Search engine | For words typed in the address field of a page. |
+| Browser program | The path of a Chrome, Chromium, Edge or Brave on the machine, which gets a profile of its own. Empty takes the first one found. |
 | Shell for terminals | A path or a command name. Empty uses your login shell, or PowerShell on Windows. |
 | Import from T3 Code | Takes over its projects, agents, settings and keyboard shortcuts. A preview shows every change first. |
 | Notifications on this phone | News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later. |
@@ -142,6 +146,7 @@ folder is in use.
 | `worktrees/<project>/<branch>/` | The worktrees of threads, unless you chose another place |
 | `scratch/<name>/` | The folders of threads without a project |
 | `logs/` | One file a day, 7 of them |
+| `browser/` | The profile of the [built-in browser](browser.md): its cookies and its cache |
 | `server.json` | The address and the key of the running server. It is gone when none runs. |
 | `machine.key` | The private key of this machine, for devices that come through Connect. If you delete it, they have to be paired again. |
 | `connect.token` | Only when the machine is linked to a Connect server: the key it signs in with there. |

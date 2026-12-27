@@ -3,6 +3,7 @@
 use crate::{
     App, Shared,
     auth::Auth,
+    browser::Browser,
     catalog::Catalog,
     config::Config,
     engine::{Engine, NewThread, Reply},
@@ -112,6 +113,10 @@ pub fn text(text: &str) -> MessageInput {
 impl World {
     /// A project folder with one commit, and the fake agent as the only agent turned on.
     pub async fn new() -> Self {
+        Self::with(Browser::default()).await
+    }
+
+    pub async fn with(browser: Browser) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("project").canonicalize_or_create();
         git(&folder, &["init", "-q", "-b", "main"]);
@@ -130,6 +135,7 @@ impl World {
             catalog: Catalog::new(),
             engine: Engine::new(),
             terminals: Terminals::new(),
+            browser,
             auth: Auth::new(),
             connect: crate::connect::Connect::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
@@ -149,6 +155,7 @@ impl World {
             default_workspace: None,
             actions: Vec::new(),
             scratch: false,
+            agent_browser: None,
         };
         app.store.project_save(&project).await.unwrap();
         let world = Self { app, project, dir };

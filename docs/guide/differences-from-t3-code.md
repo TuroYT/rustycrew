@@ -27,7 +27,8 @@ is about the versions we compared, in December 2026.
   emulators only. Any phone can use the web page.
 - Access from anywhere through T3's cloud. In its place there is RustyCrew Connect, a relay that you
   host on a server of your own. [Tailscale or a reverse proxy](pairing.md) work as well.
-- The built-in browser and what depends on it.
+- In the [built-in browser](browser.md): recordings, cookies of your own browser, several profiles and a
+  floating window.
 - Voice input.
 - Workflows of its own, and visual replies made by tools. The workflows and subagents that Claude Code
   starts are shown.

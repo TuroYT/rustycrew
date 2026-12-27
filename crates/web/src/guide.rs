@@ -11,23 +11,26 @@ use std::fmt::Write;
 const JUMP: &str = "thread.jump.";
 
 /// Where a shortcut applies, for a reader. Nothing for the usual place: anywhere but in a
-/// terminal.
+/// terminal or a web page.
 fn place(when: &str) -> Option<&'static str> {
     Some(match when {
-        "" => "also in a terminal",
-        "!terminalFocus"
-        | "!terminalFocus && !findFocus"
-        | "!terminalFocus && !composerSelection"
-        | "!terminalFocus && !modelPickerOpen"
-        | "!terminalFocus && !modelPickerOpen && !questionOpen"
-        | "!terminalFocus && !(composerFocus && composerEmpty)"
-        | "threadOpen && !terminalFocus" => return None,
+        "" => "also in a terminal and a web page",
+        "!browserFocus" => "also in a terminal",
+        "!terminalFocus && !browserFocus"
+        | "!terminalFocus && !browserFocus && !findFocus"
+        | "!terminalFocus && !browserFocus && !composerSelection"
+        | "!terminalFocus && !browserFocus && !modelPickerOpen"
+        | "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen"
+        | "!terminalFocus && !browserFocus && !(composerFocus && composerEmpty)"
+        | "threadOpen && !terminalFocus && !browserFocus" => return None,
         "terminalFocus" => "in a terminal",
-        "rightPanelOpen" | "rightPanelOpen && !terminalFocus" => "with the right panel open",
-        "!editableFocus && !terminalFocus" => "outside a text field",
+        "rightPanelOpen" | "rightPanelOpen && !terminalFocus" => {
+            "with the right panel open, also in a web page"
+        }
+        "!editableFocus && !terminalFocus && !browserFocus" => "outside a text field",
         "modalOpen && !editableFocus" => "with settings or usage open",
         "usagePageOpen" | "usagePageOpen && !editableFocus" => "on the usage page",
-        "!modalOpen && !terminalFocus && (!editableFocus || composerFocus && composerEmpty)" => {
+        "!modalOpen && !terminalFocus && !browserFocus && (!editableFocus || composerFocus && composerEmpty)" => {
             "with an empty message field"
         }
         "composerFocus && composerEmpty" => "in an empty message field",

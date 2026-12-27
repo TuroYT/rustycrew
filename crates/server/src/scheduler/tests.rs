@@ -103,6 +103,7 @@ async fn fake() -> Arc<Fake> {
         default_workspace: None,
         actions: Vec::new(),
         scratch: false,
+        agent_browser: None,
     };
     store.project_save(&project).await.unwrap();
     store.thread_save(&thread("t", &"p".into())).await.unwrap();

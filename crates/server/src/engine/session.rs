@@ -5,7 +5,7 @@ use super::{
     actor::{Actor, Done, JobKind},
     transcript,
 };
-use crate::util::internal;
+use crate::{mcp::Offer, util::internal};
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
@@ -31,7 +31,8 @@ pub(super) struct Live {
     pub session: Session,
     launch: Launch,
     cwd: PathBuf,
-    has_tools: bool,
+    /// The tools of this server that it knows.
+    offer: Offer,
     /// What the agent works with now.
     pub config: RunConfig,
     /// It continues an earlier native conversation.
@@ -57,6 +58,7 @@ struct Start {
     launch: Launch,
     cwd: PathBuf,
     mcp: Option<McpEndpoint>,
+    offer: Offer,
 }
 
 /// Ends the process politely, then by force. Its last events are of no use to anyone.
@@ -69,13 +71,14 @@ pub(super) async fn close(mut session: Session) {
 impl Live {
     async fn start(
         spec: SessionSpec,
+        offer: Offer,
         config: RunConfig,
         earlier: Option<String>,
     ) -> Result<Self, AgentError> {
         Ok(Self {
             launch: spec.launch.clone(),
             cwd: spec.cwd.clone(),
-            has_tools: spec.mcp.is_some(),
+            offer,
             resumed: spec.resume.is_some(),
             ready: false,
             session: rustycrew_agents::start(spec).await?,
@@ -93,7 +96,7 @@ impl Live {
         let (a, b) = (&self.launch, &start.launch);
         (a.driver, &a.command, &a.args, &a.env) == (b.driver, &b.command, &b.args, &b.env)
             && self.cwd == start.cwd
-            && self.has_tools == start.mcp.is_some()
+            && self.offer == start.offer
     }
 
     /// Applies settings that differ from the current ones. False when the agent is gone.
@@ -165,6 +168,7 @@ impl Actor {
             None if clears => None,
             None => transcript::before(&self.app, &self.id, &turn).await?,
         };
+        let offer = start.offer;
         let mut spec = SessionSpec {
             launch: start.launch,
             cwd: start.cwd,
@@ -181,7 +185,7 @@ impl Actor {
         self.run_job(JobKind::Launch, async move {
             wait(closing).await;
             let copied_from = find_conversation(&mut spec).await;
-            let live = Live::start(spec, config, earlier).await;
+            let live = Live::start(spec, offer, config, earlier).await;
             let live = live.map(|live| Live {
                 copied_from,
                 ..live
@@ -210,12 +214,15 @@ impl Actor {
         };
         self.app.config.mark(&mut launch);
         let url = &self.app.config.local_url;
-        let offers_tools =
-            settings.agent_tools && capabilities(launch.driver).mcp && !url.is_empty();
+        let mut offer = Offer::of(&self.app, &self.thread.project_id).await?;
+        if !capabilities(launch.driver).mcp || url.is_empty() {
+            offer = Offer::default();
+        }
         Ok(Some(Start {
             launch,
             cwd: PathBuf::from(&self.thread.workspace.path),
-            mcp: offers_tools.then(|| McpEndpoint {
+            offer,
+            mcp: (offer != Offer::default()).then(|| McpEndpoint {
                 url: format!("{url}/mcp"),
                 bearer: self.app.auth.mcp_token(&self.id),
             }),

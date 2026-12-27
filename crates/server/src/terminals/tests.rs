@@ -39,6 +39,7 @@ impl Fixture {
                 default_workspace: None,
                 actions: Vec::new(),
                 scratch: false,
+                agent_browser: None,
             };
             store.project_save(&project).await.unwrap();
         }
@@ -49,6 +50,7 @@ impl Fixture {
             catalog: Catalog::new(),
             engine: engine::Engine::new(),
             terminals: Terminals::new(),
+            browser: crate::browser::Browser::default(),
             auth: Auth::new(),
             connect: crate::connect::Connect::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),

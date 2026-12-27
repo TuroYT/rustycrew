@@ -29,7 +29,8 @@ use wasm_bindgen::{JsCast, closure::Closure};
 /// The sidebar is a sheet over the screen. Same width as in `styles/layout.css`.
 const PHONE: &str = "(max-width: 767px)";
 /// The right panel is a sheet over the conversation.
-const NARROW: &str = "(max-width: 980px)";
+/// A window where the panel is a sheet over the conversation.
+pub const NARROW: &str = "(max-width: 980px)";
 
 /// What every part of the frame asks about the window.
 #[derive(Clone, Copy)]

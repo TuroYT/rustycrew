@@ -14,6 +14,7 @@ default-members = [
     "crates/agents",
     "crates/git",
     "crates/term",
+    "crates/browser",
     "crates/server",
     "crates/cli",
     "crates/fake-agent",
@@ -36,6 +37,7 @@ rustycrew-store = { path = "crates/store" }
 rustycrew-agents = { path = "crates/agents" }
 rustycrew-git = { path = "crates/git" }
 rustycrew-term = { path = "crates/term" }
+rustycrew-browser = { path = "crates/browser" }
 rustycrew-server = { path = "crates/server" }
 
 anyhow = "1"
