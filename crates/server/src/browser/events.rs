@@ -55,7 +55,7 @@ impl Browser {
             }
             "Target.targetInfoChanged" => {
                 self.of_target(app, text(info, "targetId"), |tab| {
-                    tab.set_title(text(info, "title"));
+                    tab.set_title(title(info));
                 });
             }
             "Target.targetCrashed" => {
@@ -71,6 +71,17 @@ impl Browser {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Takes the titles from what the browser says about all its pages.
+    pub(super) fn take_titles(&self, app: &Shared, targets: &Value) {
+        for info in targets.as_array().into_iter().flatten() {
+            self.of_target(app, text(info, "targetId"), |tab| {
+                if tab.info.error.is_none() {
+                    tab.set_title(title(info));
+                }
+            });
         }
     }
 
@@ -146,6 +157,15 @@ async fn look_up(app: Shared, id: BrowserTabId, page: Page) {
         tab.info.can_go_back = history.back.is_some();
         tab.info.can_go_forward = history.forward.is_some();
     });
+}
+
+/// The title of a page. For one without, the browser gives its address, shortened.
+fn title(info: &Value) -> &str {
+    let title = text(info, "title");
+    let address = text(info, "url");
+    let short = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let is_address = title == address || title.trim_end_matches('/') == short.trim_end_matches('/');
+    if is_address { "" } else { title }
 }
 
 impl Tab {
@@ -328,6 +348,19 @@ fn printed(argument: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_no_title() {
+        let title_of = |title: &str, url: &str| {
+            super::title(&json!({ "title": title, "url": url })).to_owned()
+        };
+        assert_eq!(title_of("Shop", "http://localhost:1/"), "Shop");
+        assert_eq!(title_of("localhost:1", "http://localhost:1/"), "");
+        assert_eq!(title_of("localhost:1/a?b", "http://localhost:1/a?b"), "");
+        assert_eq!(title_of("about:blank", "about:blank"), "");
+        assert_eq!(title_of("localhost", "http://localhost:1/"), "localhost");
+        assert_eq!(super::title(&json!({})), "");
+    }
 
     #[test]
     fn arguments_print_like_in_a_console() {

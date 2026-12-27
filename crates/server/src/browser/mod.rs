@@ -41,6 +41,8 @@ use tokio::sync::mpsc;
 
 /// More would hide what is open, and each page costs memory.
 const MAX_TABS: usize = 12;
+/// How often titles are asked for, while a page is looked at or used.
+const TITLES: Duration = Duration::from_millis(500);
 /// The browser stops this long after the last person or agent used it.
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
@@ -368,14 +370,22 @@ impl Browser {
 
 /// Follows a browser until it ends.
 async fn follow(app: Shared, steering: Steering, mut events: mpsc::UnboundedReceiver<Event>) {
+    let mut ticked = tokio::time::Instant::now();
+    let mut named = Instant::now();
     loop {
-        let pause = app.browser.pace();
+        // Counted from the last one: events must not put it off for ever.
+        let pace = app.browser.pace();
         tokio::select! {
             event = events.recv() => match event {
                 Some(event) => app.browser.on_event(&app, &steering, event),
                 None => break,
             },
-            () = tokio::time::sleep(pause) => {
+            () = tokio::time::sleep_until(ticked + pace) => {
+                ticked = tokio::time::Instant::now();
+                if pace <= TITLES && named.elapsed() >= TITLES {
+                    named = Instant::now();
+                    tokio::spawn(read_titles(app.clone(), steering.clone()));
+                }
                 if app.browser.tick(&app) {
                     let app = app.clone();
                     tokio::spawn(async move { app.browser.stop_if_idle().await });
@@ -384,6 +394,17 @@ async fn follow(app: Shared, steering: Steering, mut events: mpsc::UnboundedRece
         }
     }
     app.browser.ended(&app, steering.number);
+}
+
+/// The browser says nothing when a script gives its page another title.
+async fn read_titles(app: Shared, steering: Steering) {
+    let targets = steering
+        .cdp
+        .call(None, "Target.getTargets", json!({}))
+        .await;
+    if let Ok(targets) = targets {
+        app.browser.take_titles(&app, &targets["targetInfos"]);
+    }
 }
 
 impl Browser {

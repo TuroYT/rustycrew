@@ -4,7 +4,7 @@
 use rustycrew_browser::{
     Event, Launch, Page, Running, find, keys,
     launch::{self, SANDBOX_VARIABLE},
-    page::{Button, Cast, Metrics, explain},
+    page::{Button, Cast, Metrics, Mouse, Press, explain},
     tree,
 };
 use std::{net::SocketAddr, path::Path, time::Duration};
@@ -164,6 +164,63 @@ async fn a_page_is_read_used_and_seen() {
     page.paint(false);
     page.paint(true);
     assert!(page.picture(None, None).await.unwrap().starts_with("iVBOR"));
+    running.stop().await;
+}
+
+/// As a person does it: nothing waits for the answer to what came before.
+#[tokio::test]
+async fn text_goes_where_the_press_before_it_led() {
+    let data = tempfile::tempdir().unwrap();
+    let (site, _visits) = site().await;
+    let Some((running, mut events)) = start(data.path(), 9).await else {
+        return;
+    };
+    let page = Page::open(&running.cdp, &running.user_agent).await.unwrap();
+    page.go(&format!("http://{site}/")).await.unwrap();
+    wait_for(&mut events, "Page.loadEventFired").await;
+    let spot = "(() => { const b = i.getBoundingClientRect(); return [b.x + 9, b.y + 9] })()";
+    let spot = page.script(spot).await.unwrap();
+    let (x, y) = (spot[0].as_f64().unwrap(), spot[1].as_f64().unwrap());
+    let press = |down, name: &str| {
+        page.key(&keys::Key {
+            down,
+            ..keys::parse(name).unwrap()
+        });
+    };
+    for round in 0..10 {
+        let clear = "i.value = ''; i.blur(); document.querySelector('p').textContent = '-'";
+        page.script(clear).await.unwrap();
+        for (action, button, clicks) in [
+            (Press::Move, Button::None, 0),
+            (Press::Down, Button::Left, 1),
+            (Press::Up, Button::Left, 1),
+        ] {
+            page.mouse(Mouse {
+                press: action,
+                x,
+                y,
+                button,
+                buttons: u8::from(action == Press::Down),
+                clicks,
+                modifiers: keys::Modifiers::default(),
+            });
+        }
+        page.text("Zoé 👋");
+        for name in ["Tab", "Tab", "Enter"] {
+            press(true, name);
+            press(false, name);
+        }
+        let mut greeted = serde_json::Value::Null;
+        for _ in 0..30 {
+            let read = "[i.value, document.querySelector('p').textContent, document.activeElement.outerHTML.slice(0, 40)]";
+            greeted = page.script(read).await.unwrap();
+            if greeted[1] == "Zoé 👋" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(greeted[1], "Zoé 👋", "{round}: {greeted}");
+    }
     running.stop().await;
 }
 
