@@ -51,6 +51,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: wasm-demo
+      # The cache brings back what is left of the last site.
+      - run: rm -rf target/site target/site-app
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: trunk@0.22.3,cargo-about@0.9.3

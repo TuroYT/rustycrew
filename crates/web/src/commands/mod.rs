@@ -129,6 +129,11 @@ impl Commands {
                 is_desktop: self.desktop.get_untracked(),
                 ..context()
             };
+            // What lies over the conversation closes before the agent stops.
+            let is_covered = !context.modal_open && crate::layout::is_covered();
+            if event.key() == "Escape" && (is_covered || takes_escape()) {
+                return;
+            }
             let found = self.rules.with_untracked(|rules| {
                 rules::find(rules, &stroke, &context, |id| self.handler(id).is_some())
                     .map(str::to_owned)
@@ -153,6 +158,14 @@ impl Commands {
 /// Menus, dialogs and pickers carry `data-layer`.
 fn layer_is_open() -> bool {
     matches!(document().query_selector("[data-layer]"), Ok(Some(_)))
+}
+
+/// Escape goes back in an area marked `data-takes-escape`, at its start too: pressed once
+/// more than needed, it must not stop the agent.
+fn takes_escape() -> bool {
+    crate::ui::focused()
+        .and_then(|element| element.closest("[data-takes-escape]").ok().flatten())
+        .is_some()
 }
 
 fn is_mac() -> bool {

@@ -35,6 +35,7 @@ pub fn CrewPanel(thread_id: ThreadId) -> impl IntoView {
     view! {
         <div
             class="crew" class:crew-narrow=board.narrow class:crew-away=is_away
+            data-takes-escape="" tabindex="-1"
             node_ref=board.root on:keydown=move |event| on_key(board, &event)
         >
             {move || match phase.get() {
