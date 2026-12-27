@@ -40,7 +40,7 @@ const ROWS: &[Row] = &[
         find: |profile| profile.get("defaultModelSelection").cloned(),
         set: |settings, value, context| {
             let config = &mut settings.default_config;
-            *config = chosen_model(value, config.mode, context.found)?;
+            *config = chosen_model(value, config.mode, context.found)?.for_another_thread();
             can_run(settings, &settings.default_config.agent)
         },
         show: |settings| model_words(&settings.default_config),
@@ -280,7 +280,13 @@ pub(super) fn chosen_model(
     };
     for (name, value) in options(value.get("options")) {
         if matches!(name, "effort" | "reasoningEffort") {
-            config.effort = Some(value);
+            // A level there, which stands for this one.
+            let is_ultracode = value == ModelOption::ULTRACODE;
+            config.effort = Some(if is_ultracode { "xhigh".into() } else { value });
+            if is_ultracode {
+                let on = ModelOption::ON.to_owned();
+                config.options.insert(ModelOption::ULTRACODE.into(), on);
+            }
         } else if let Some((_, known)) = OPTIONS.iter().find(|(id, _)| *id == name) {
             config.options.insert((*known).to_owned(), value);
         }

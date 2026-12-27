@@ -6,7 +6,7 @@
 
 use crate::{
     AgentError, Launch, acp, efforts,
-    models::{SERVICE_TIER, claude_default, claude_models},
+    models::{SERVICE_TIER, claude_default, claude_models, ultracode},
     process::{Output, Process, program_name},
     rpc::{CallError, Incoming, Peer, RpcError},
 };
@@ -174,12 +174,8 @@ impl Failed {
 }
 
 /// Asks a control request of Claude Code. The error says why there is no answer.
-async fn claude_answer(process: &mut Process, id: &str, subtype: &str) -> Result<Value, String> {
-    let request = json!({
-        "type": "control_request",
-        "request_id": id,
-        "request": { "subtype": subtype },
-    });
+async fn claude_answer(process: &mut Process, id: &str, request: Value) -> Result<Value, String> {
+    let request = json!({ "type": "control_request", "request_id": id, "request": request });
     if process.outbox().send(request.to_string()).is_err() {
         return Err("Claude Code closed its input at once.".to_owned());
     }
@@ -214,7 +210,13 @@ async fn claude(launch: &Launch, folder: &Path, found: &mut Probe) {
     let Some(mut talk) = Talk::start(launch, &arguments, folder, false, found) else {
         return;
     };
-    let answer = match claude_answer(&mut talk.process, "probe", "initialize").await {
+    let answer = match claude_answer(
+        &mut talk.process,
+        "probe",
+        json!({ "subtype": "initialize" }),
+    )
+    .await
+    {
         Ok(answer) => answer,
         Err(message) => {
             found.status = AgentStatus::Error { message };
@@ -244,15 +246,52 @@ async fn claude(launch: &Launch, folder: &Path, found: &mut Probe) {
     if found.status == AgentStatus::Ready && !found.models.is_empty() {
         // The rows only tell the default of the account, not what the environment or the
         // settings of the user put in its place.
-        let asked = claude_answer(&mut talk.process, "settings", "get_settings");
-        if let Ok(Ok(answer)) = timeout(CHOICE_LIMIT, asked).await
-            && let Some(id) = text(&answer["response"]["applied"]["model"])
-        {
-            let known = ModelInfo::find(&found.models, &id).map(|model| model.id.clone());
-            found.default_model = Some(known.unwrap_or(id));
+        let ask = json!({ "subtype": "get_settings" });
+        let asked = claude_answer(&mut talk.process, "settings", ask);
+        if let Ok(Ok(mut answer)) = timeout(CHOICE_LIMIT, asked).await {
+            let applied = answer["response"]["applied"].take();
+            if let Some(id) = text(&applied["model"]) {
+                let known = ModelInfo::find(&found.models, &id).map(|model| model.id.clone());
+                found.default_model = Some(known.unwrap_or(id));
+            }
+            // Versions that do not have it do not speak of it.
+            if let Some(available) = applied["ultracodeAvailable"].as_bool() {
+                let is_own = applied["ultracodeRequested"] == true;
+                let looking = offer_ultracode(&mut talk.process, &mut found.models, available);
+                // Unanswered in time: none has it.
+                if let Ok(true) = timeout(CHOICE_LIMIT, looking).await {
+                    for model in found.models.iter_mut().filter(|model| reaches_xhigh(model)) {
+                        model.options.push(ultracode(is_own));
+                    }
+                }
+            }
         }
     }
     talk.process.kill();
+}
+
+/// Ultracode runs at this level: the models that have it are those that reach it.
+fn reaches_xhigh(model: &ModelInfo) -> bool {
+    model.efforts.iter().any(|effort| effort.id == "xhigh")
+}
+
+/// Whether Claude Code lets it be used here: an administrator or the settings can turn it off.
+/// It only tells for the model it is set to, so one that has it is chosen when that one does
+/// not. Changing model can take it seconds, hence no more than once.
+async fn offer_ultracode(process: &mut Process, models: &mut [ModelInfo], available: bool) -> bool {
+    if available {
+        return true;
+    }
+    let Some(model) = models.iter().find(|model| reaches_xhigh(model)) else {
+        return false;
+    };
+    let set = json!({ "subtype": "set_model", "model": model.id });
+    if claude_answer(process, "model", set).await.is_err() {
+        return false;
+    }
+    let ask = json!({ "subtype": "get_settings" });
+    let answer = claude_answer(process, "model-settings", ask).await;
+    answer.is_ok_and(|answer| answer["response"]["applied"]["ultracodeAvailable"] == true)
 }
 
 pub(crate) fn claude_commands(list: &Value) -> Vec<SlashCommand> {

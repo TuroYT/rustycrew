@@ -1527,3 +1527,128 @@ fn a_browser_that_is_not_there_is_told_once_and_only_when_expected() {
     );
     assert!(warnings(&events(&mut machine, init)).is_empty());
 }
+
+/// What Claude Code 2.1.358 sends with Ultracode on: a workflow it wrote by itself, the answer
+/// that does not wait for it, and the turn it takes by itself once the workflow is done.
+const ULTRACODE: &str = include_str!("../../tests/fixtures/claude_ultracode.jsonl");
+
+/// Two subagents started one by one, in the same version.
+const AGENTS: &str = include_str!("../../tests/fixtures/claude_agents.jsonl");
+
+/// Every event of a recording, after one message.
+fn play(recording: &str) -> Vec<AgentEvent> {
+    let mut machine = connected();
+    prompt(&mut machine, "Go");
+    let mut seen = Vec::new();
+    for line in recording.lines() {
+        machine.frame(line);
+        seen.extend(machine.take().events);
+    }
+    seen
+}
+
+#[test]
+fn the_workflow_of_ultracode_shows_in_the_crew_until_it_is_done() {
+    let seen = play(ULTRACODE);
+    let mut turns = Vec::new();
+    for event in &seen {
+        match event {
+            AgentEvent::TurnStarted => turns.push("started"),
+            AgentEvent::TurnEnded { status, .. } => {
+                assert_eq!(*status, TurnStatus::Completed);
+                turns.push("ended");
+            }
+            _ => {}
+        }
+    }
+    // Still at work when the first answer is over.
+    let first = seen
+        .iter()
+        .position(|event| matches!(event, AgentEvent::TurnEnded { .. }))
+        .unwrap();
+    assert_eq!(crew(&seen[..first]).runs[0].state, CrewState::Running);
+    let after = crew(&seen);
+    assert_eq!(after.runs.len(), 1);
+    assert_eq!(after.runs[0].state, CrewState::Done);
+    // Two reviewers and one who confirms, all of them done.
+    let states: Vec<_> = after.members.iter().map(|member| member.state).collect();
+    assert_eq!(states, [CrewState::Done; 3]);
+    // The second turn is one nobody asked for.
+    assert_eq!(turns, ["ended", "started", "ended"]);
+    let said = rows(&seen);
+    let last = said.iter().rev().find_map(|(_, body)| match body {
+        ItemBody::Assistant { text, .. } => Some(text.as_str()),
+        _ => None,
+    });
+    assert!(last.unwrap().starts_with("Two bugs are confirmed"));
+}
+
+#[test]
+fn agents_started_by_other_agents_show_under_them() {
+    let seen = play(AGENTS);
+    let agents: Vec<_> = rows(&seen)
+        .into_iter()
+        .filter_map(|(_, body)| match body {
+            ItemBody::Tool(call) => call.agent.map(|agent| (agent.title, call.status)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            ("Answer with a fruit".to_owned(), ToolStatus::Completed),
+            ("Answer with a river".to_owned(), ToolStatus::Completed),
+        ]
+    );
+}
+
+#[test]
+fn ultracode_is_said_to_be_off_only_when_it_was_asked_for_and_not_taken() {
+    let notices = |wanted: bool, applied: Value| {
+        let tuning = Tuning {
+            ultracode: Some(wanted),
+            ..Tuning::default()
+        };
+        let config = Config::new(None, None, tuning, PermissionMode::Supervised, false);
+        let mut machine = Machine::new(Path::new("/work"), config, false);
+        machine.connect();
+        let sent = machine.take().frames;
+        let asked = sent
+            .iter()
+            .find(|frame| frame["request"]["subtype"] == "get_settings");
+        assert_eq!(asked.is_some(), wanted, "{sent:?}");
+        let Some(asked) = asked else {
+            return Vec::new();
+        };
+        // The settings are answered first.
+        for frame in &sent {
+            if frame["request"]["subtype"] == "apply_flag_settings" {
+                let done = json!({ "subtype": "success", "response": {} });
+                events(&mut machine, answer(&frame["request_id"], done));
+            }
+        }
+        let response = json!({ "applied": applied });
+        let response = json!({ "subtype": "success", "response": response });
+        let seen = events(&mut machine, answer(&asked["request_id"], response));
+        rows(&seen)
+            .into_iter()
+            .filter_map(|(_, body)| match body {
+                ItemBody::Notice { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    };
+    let off = json!({ "ultracode": false, "ultracodeAvailable": false });
+    let told = notices(true, off.clone());
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("this model does not have it"), "{told:?}");
+    let told = notices(
+        true,
+        json!({ "ultracode": false, "ultracodeAvailable": true }),
+    );
+    assert!(told[0].contains("did not take it"), "{told:?}");
+    assert!(notices(true, json!({ "ultracode": true })).is_empty());
+    // A version that says nothing about it.
+    assert!(notices(true, json!({ "model": "m" })).is_empty());
+    assert!(notices(false, off).is_empty());
+}

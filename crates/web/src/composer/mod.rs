@@ -34,6 +34,7 @@ mod shrink;
 mod stash;
 pub mod strip;
 pub mod text;
+mod ultracode;
 pub mod upload;
 
 pub use branches::{BranchButton, FromRemote};
@@ -207,7 +208,7 @@ fn thread_config(
     let on_config = Callback::new(move |next: RunConfig| {
         config.set(next.clone());
         app.prefs
-            .update(|prefs| prefs.last_config = Some(next.clone()));
+            .update(|prefs| prefs.last_config = Some(next.clone().for_another_thread()));
         app.patch(
             &id,
             ThreadPatch {

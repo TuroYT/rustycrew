@@ -17,6 +17,7 @@ use super::send::{AnswerButtons, SendButton, Situation, Stopper};
 use super::shelf::Shelf;
 use super::stash::StashMenu;
 use super::text;
+use super::ultracode::{self, Burst, Teeth, UltracodeBurst};
 use super::upload;
 use crate::app::use_app;
 use crate::prefs::SendKey;
@@ -137,6 +138,13 @@ pub fn Editor(
     );
     commands(desk, in_thread, thread_id.is_some());
     let dropping = RwSignal::from(super::dropping());
+    let burst = Burst::new();
+    let is_ultra = Memo::new(move |_| {
+        desk.agent.with(|agent| {
+            desk.config
+                .with(|config| ultracode::is_on(agent.as_ref(), config))
+        })
+    });
     view! {
         <form class="composer lane" data-keys="composer" on:submit=|event| event.prevent_default()>
             <Shelf desk thread_id=thread_id.clone() duplicates/>
@@ -153,10 +161,20 @@ pub fn Editor(
                         />
                     </Show>
                 </div>
-                <div class="composer-card" class:composer-dropping=move || dropping.get()>
+                <div
+                    class="composer-card" class:composer-dropping=move || dropping.get()
+                    class:composer-ultra=move || is_ultra.get()
+                    class:composer-arming=move || is_ultra.get() && burst.is_shown()
+                >
+                    <Show when=move || is_ultra.get()>
+                        <Teeth/>
+                    </Show>
                     <Body desk menu in_thread history label/>
-                    <Footer desk in_thread/>
+                    <Footer desk in_thread burst/>
                 </div>
+                <Show when=move || is_ultra.get()>
+                    <UltracodeBurst burst/>
+                </Show>
                 {strip.run()}
             </div>
         </form>
@@ -354,7 +372,7 @@ fn recall(desk: Desk, history: Callback<(), Vec<String>>, key: &str) -> bool {
 
 /// Under the message: files on the left, then the model and the round button.
 #[component]
-fn Footer(desk: Desk, in_thread: Option<InThread>) -> impl IntoView {
+fn Footer(desk: Desk, in_thread: Option<InThread>, burst: Burst) -> impl IntoView {
     let app = desk.app;
     let picker = NodeRef::<html::Input>::new();
     app.commands.on("composer.attach", move || {
@@ -405,7 +423,7 @@ fn Footer(desk: Desk, in_thread: Option<InThread>) -> impl IntoView {
             />
             <div class="composer-controls">
                 {in_thread.map(|thread| view! { <Meter usage=thread.context/> })}
-                <ModelButton agent=desk.agent config=desk.config on_change=desk.on_config/>
+                <ModelButton agent=desk.agent config=desk.config on_change=desk.on_config burst/>
                 {in_thread.is_some().then(|| view! { <OtherMode desk/> })}
             </div>
             <MicButton desk/>

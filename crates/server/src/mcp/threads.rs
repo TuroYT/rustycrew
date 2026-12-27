@@ -457,7 +457,8 @@ pub fn child_config(own: &RunConfig, args: &Args) -> Result<RunConfig, ToolError
         } else {
             Default::default()
         },
-    })
+    }
+    .for_another_thread())
 }
 
 /// The variant with this name, unless this version does not know it.

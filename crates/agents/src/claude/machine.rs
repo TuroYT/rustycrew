@@ -69,6 +69,7 @@ impl Config {
         [
             ("fastMode", tuning.fast),
             ("alwaysThinkingEnabled", tuning.thinking),
+            ("ultracode", tuning.ultracode),
         ]
         .into_iter()
         .filter_map(|(name, on)| Some((name.to_owned(), on?.into())))
@@ -80,7 +81,12 @@ impl Config {
         json!({
             "effortLevel": self.effort,
             "fastMode": self.tuning.fast.unwrap_or_default(),
+            "ultracode": self.wants_ultracode(),
         })
+    }
+
+    fn wants_ultracode(&self) -> bool {
+        self.tuning.ultracode == Some(true)
     }
 
     pub fn native_mode(&self) -> &'static str {
@@ -108,6 +114,8 @@ enum Control {
     Mode(&'static str),
     Model,
     Settings,
+    /// Whether Ultracode is on, once asked for.
+    Ultracode,
     Context,
     /// Of the work of this row.
     StopTask(String),
@@ -345,6 +353,7 @@ impl Machine {
             let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
             self.control(Control::Settings, request);
         }
+        self.check_ultracode();
         self.release_prompts();
     }
 
@@ -524,9 +533,20 @@ impl Machine {
             let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
             self.control(Control::Settings, request);
         }
+        if !old.wants_ultracode() {
+            self.check_ultracode();
+        }
         // Read when the process starts, and never again.
         let is_off = |config: &Config| config.tuning.thinking == Some(false);
         self.restart |= is_off(&old) != is_off(&self.config);
+    }
+
+    /// Claude Code takes the setting without a word where it cannot follow it: with a model that
+    /// does not have it, or when workflows are turned off for the folder.
+    fn check_ultracode(&mut self) {
+        if self.config.wants_ultracode() {
+            self.control(Control::Ultracode, json!({ "subtype": "get_settings" }));
+        }
     }
 
     fn set_mode(&mut self) {
@@ -1423,6 +1443,7 @@ impl Machine {
                 self.restart |= error.is_some();
                 self.release_prompts();
             }
+            (Control::Ultracode, None) => self.ultracode_answered(&answer["applied"]),
             (Control::Context, None) => {
                 if let Some(used) = answer["totalTokens"].as_u64() {
                     let compacts = answer["isAutoCompactEnabled"] == true;
@@ -1435,7 +1456,31 @@ impl Machine {
                     }));
                 }
             }
-            (Control::Model, None) | (Control::Context, Some(_)) | (Control::Other, _) => {}
+            (Control::Model, None)
+            | (Control::Ultracode | Control::Context, Some(_))
+            | (Control::Other, _) => {}
+        }
+    }
+
+    fn ultracode_answered(&mut self, applied: &Value) {
+        let asked_again = self
+            .controls
+            .values()
+            .any(|control| matches!(control, Control::Settings | Control::Ultracode));
+        // Without a word about it, nobody knows.
+        if applied["ultracode"] == false
+            && self.config.wants_ultracode()
+            && !asked_again
+            && !self.restart
+        {
+            let why = if applied["ultracodeAvailable"] == false {
+                "this model does not have it, or workflows are turned off in the settings of \
+                 Claude Code"
+            } else {
+                "Claude Code did not take it"
+            };
+            let text = format!("Ultracode is not on: {why}.");
+            self.notice(NoticeLevel::Warning, text);
         }
     }
 

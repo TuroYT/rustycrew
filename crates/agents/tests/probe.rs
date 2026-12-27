@@ -388,3 +388,28 @@ async fn many_probes_at_once_do_not_disturb_each_other() {
         assert!(models >= 2, "{driver:?}");
     }
 }
+
+#[tokio::test]
+async fn ultracode_is_offered_for_the_claude_models_that_have_it() {
+    let world = World::new();
+    let found = probe(&launch(&world, Driver::Claude, &[], &[])).await;
+    assert_eq!(found.status, AgentStatus::Ready);
+    let has = |id: &str| {
+        let model = found.models.iter().find(|model| model.id == id).unwrap();
+        let mut options = model.options.iter();
+        options.any(|option| option.id == ModelOption::ULTRACODE)
+    };
+    // The model of the account does not reach `xhigh`: it was asked with one that does.
+    assert!(has("claude-fake-deep"), "{:?}", found.models);
+    assert!(!has("claude-fake-large"));
+    assert!(!has("claude-fake-small"));
+
+    for off in ["RUSTYCREW_FAKE_OLD", "RUSTYCREW_FAKE_NO_ULTRACODE"] {
+        let found = probe(&launch(&world, Driver::Claude, &[], &[(off, "1")])).await;
+        let mut options = found.models.iter().flat_map(|model| &model.options);
+        assert!(
+            !options.any(|option| option.id == ModelOption::ULTRACODE),
+            "{off}"
+        );
+    }
+}
