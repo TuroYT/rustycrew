@@ -1,9 +1,11 @@
-//! What is refused before any browser starts: these tests name one that does not exist.
+//! What is refused before any browser starts: these tests name one that does not exist. The
+//! last one uses the browser of this machine, and is skipped where there is none.
 
-use super::{Refusal, Use};
+use super::{Browser, Refusal, Use};
 use crate::{api::harness::World, mcp};
 use rustycrew_proto::{rpc::*, *};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 async fn world() -> World {
     let world = World::new().await;
@@ -185,4 +187,30 @@ async fn a_thread_has_a_limited_number_of_tabs() {
     };
     let error = world.app.browser.open(&world.app, call).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::Conflict);
+}
+
+#[tokio::test]
+async fn a_browser_that_nobody_uses_stops_and_comes_back() {
+    let world = World::with(Browser::stopping_after(Duration::from_secs(1))).await;
+    let me = world.thread(PermissionMode::Supervised, None).await;
+    let (said, has_failed) = tool(&world, &me, "preview_open", json!({})).await;
+    if has_failed {
+        let is_wanted = std::env::var_os("RUSTYCREW_BROWSER_TESTS").is_some();
+        assert!(!is_wanted, "{said}");
+        eprintln!("skipped: {said}");
+        return;
+    }
+    let browser = &world.app.browser;
+    assert!(browser.process().await.is_some());
+    world
+        .eventually("the browser to stop", async || {
+            let is_asleep = browser.list()[0].state == BrowserState::Asleep;
+            is_asleep && browser.process().await.is_none()
+        })
+        .await;
+    let (said, has_failed) = tool(&world, &me, "preview_snapshot", json!({})).await;
+    assert!(!has_failed, "{said}");
+    assert!(browser.process().await.is_some());
+    browser.shutdown().await;
+    assert!(browser.process().await.is_none());
 }

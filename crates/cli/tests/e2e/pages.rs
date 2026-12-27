@@ -4,7 +4,7 @@ use crate::{
     delegation::{tool, tool_result, tool_token},
     harness::*,
 };
-use rustycrew_browser::find;
+use rustycrew_browser::{Launch, find, launch};
 use rustycrew_peer::{Goal, PairingKey};
 use rustycrew_proto::{rpc::*, *};
 use serde_json::json;
@@ -15,6 +15,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
+    time::timeout,
 };
 
 const SHOP: &str = "<!doctype html><meta charset=utf-8><title>Shop</title>\
@@ -86,6 +87,22 @@ async fn offer_browser(client: &Client) -> bool {
             return false;
         }
     };
+    if !forced {
+        let profile = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            program: path.clone().into(),
+            profile: profile.path().join("profile"),
+            closed_port: 9,
+            sandbox: true,
+        };
+        match launch::start(&launch).await {
+            Ok((running, _events)) => running.stop().await,
+            Err(error) => {
+                eprintln!("skipped: {error}");
+                return false;
+            }
+        }
+    }
     let changes = serde_json::from_value(json!({ "browser": { "path": path } }));
     client
         .call(SettingsSave {
@@ -291,8 +308,11 @@ async fn a_page_is_seen_through_connect_however_large_its_picture() {
         scale: 1.0,
     };
     phone.call(circuit, watch).await;
+    let mut sizes = Vec::new();
     loop {
-        let (frame, size) = phone.picture(circuit).await;
+        let next = timeout(PATIENCE, phone.picture(circuit)).await;
+        let (frame, size) = next.unwrap_or_else(|_| panic!("no large picture, only {sizes:?}"));
+        sizes.push(size);
         assert!(size < 8 << 20, "{size}");
         // The first ones are of the empty page.
         if size > 1 << 20 {
@@ -396,8 +416,10 @@ async fn a_page_cannot_reach_the_server_and_a_guest_sees_no_page() {
     assert_eq!(guest.refused(watching).await.code, ErrorCode::Forbidden);
     let picture = BrowserPicture { id, area: None };
     assert_eq!(guest.refused(picture).await.code, ErrorCode::Forbidden);
-    let told = guest.read(|state| state.hello.browser_tabs.len());
-    assert_eq!(told, 0);
+    let late = server.pair(&world, true).await;
+    for guest in [guest, late] {
+        assert_eq!(guest.read(|state| state.hello.browser_tabs.len()), 0);
+    }
     let asked = site.requests.lock().unwrap().join("\n").to_lowercase();
     assert!(!asked.contains("cookie:"), "the profile is empty: {asked}");
 }

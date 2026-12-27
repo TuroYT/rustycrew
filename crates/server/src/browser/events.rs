@@ -63,7 +63,8 @@ impl Browser {
                     tab.lose(BrowserState::Crashed);
                 });
             }
-            "Target.targetDestroyed" => {
+            // All pages go when the browser is told to end: their tabs only fall asleep.
+            "Target.targetDestroyed" if !self.is_told_to_end(steering) => {
                 // The page closed itself. One that crashed is no longer known here.
                 let id = self.of_target(app, text(params, "targetId"), |tab| tab.info.id.clone());
                 if let Some(id) = id {

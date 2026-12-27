@@ -328,6 +328,10 @@ impl Browser {
         state.stopping = state.starts;
     }
 
+    fn is_told_to_end(&self, steering: &Steering) -> bool {
+        self.state().stopping == steering.number
+    }
+
     /// Ends the browser. Tabs stay, asleep.
     async fn stop(&self) {
         let mut engine = self.engine.lock().await;

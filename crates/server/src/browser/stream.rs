@@ -204,8 +204,20 @@ impl Stream {
     fn still_quality(&self) -> u8 {
         match self.best {
             Level::Full => STILL_QUALITY,
-            _ => Level::Less.quality(),
+            level => level.quality(),
         }
+    }
+
+    /// Takes in the picture of a page at rest. One that is too large is asked for again,
+    /// coarser: nothing else would come.
+    fn sharpen(&mut self, data: &str, metrics: Metrics) -> bool {
+        let lower = self.best.lower();
+        if data.len() > MAX_FRAME && lower != self.best {
+            self.best = lower;
+            self.needs_still = true;
+            return false;
+        }
+        self.take(data, metrics)
     }
 
     fn answer(&mut self, page: &Page) {
@@ -283,7 +295,7 @@ impl Tab {
         let Some(live) = &mut self.live else {
             return;
         };
-        if live.stream.take(data, metrics) {
+        if live.stream.sharpen(data, metrics) {
             self.deliver(hub);
         }
     }
@@ -490,6 +502,29 @@ mod tests {
         for level in [Level::Full, Level::Less, Level::Least] {
             assert_eq!(level.after(fair), level);
         }
+    }
+
+    #[test]
+    fn a_sharp_picture_that_is_too_large_is_asked_for_again_coarser() {
+        let metrics = Metrics {
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            is_mobile: false,
+        };
+        let mut stream = Stream::default();
+        let too_large = "x".repeat(MAX_FRAME + 1);
+        let mut asked = vec![stream.still_quality()];
+        for _ in 0..2 {
+            assert!(!stream.sharpen(&too_large, metrics));
+            assert!(std::mem::take(&mut stream.needs_still));
+            asked.push(stream.still_quality());
+        }
+        assert_eq!(asked, [85, 55, 35]);
+        assert!(!stream.sharpen(&too_large, metrics));
+        assert!(!stream.needs_still, "it does not ask for ever");
+        assert!(stream.sharpen(&too_large[1..], metrics));
+        assert!(!stream.sharpen(&too_large[1..], metrics), "nothing new");
     }
 
     #[test]
