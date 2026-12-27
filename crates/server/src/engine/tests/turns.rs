@@ -4,7 +4,7 @@ use super::*;
 use rustycrew_proto::PermissionMode::*;
 
 /// Applies changes the way a client does.
-fn follow(view: &mut ThreadView, seq: u64, change: ThreadChange) {
+pub(super) fn follow(view: &mut ThreadView, seq: u64, change: ThreadChange) {
     assert_eq!(seq, view.seq + 1, "no change is lost or sent twice");
     view.seq = seq;
     match change {

@@ -224,7 +224,12 @@ fn text(value: ValueRef<'_>) -> Option<String> {
 mod tests {
     use super::*;
 
-    const NAME: &str = "été #1 100%?.sqlite";
+    /// What an address would read as something else. Windows has no `?` in names.
+    const NAME: &str = if cfg!(windows) {
+        "été #1 100%.sqlite"
+    } else {
+        "été #1 100%?.sqlite"
+    };
 
     /// A database in WAL mode with one row in the file and one in the log.
     fn database(folder: &Path) -> (PathBuf, Connection) {

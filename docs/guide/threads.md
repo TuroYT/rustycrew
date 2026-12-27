@@ -90,9 +90,25 @@ so their messages always wait in the queue.
 A queued message can be moved, edited, removed or sent now. `Ctrl+Shift+Enter` sends the first
 one at once.
 
+## Subagents and workflows
+
+When Claude Code or Codex calls subagents, the conversation lists them: who works, on what,
+and for how long. The same goes for the workflows of Claude Code. Press a line to open the
+**Crew** panel at that agent. **+**, then **Crew**, opens it too.
+
+- What waits for you is at the top, in orange, with its buttons.
+- **Workshop** shows each workflow phase by phase, with the agents that work, wait, are done or
+  failed. **Time** puts them along the hours.
+- Press an agent to read its last actions, what it was asked and what it answered.
+  **Show all its work** has the rest.
+- **Stop** is there for a workflow and for a subagent that runs in the background. **Stop all**
+  ends everybody.
+
+With the keyboard, the arrows move, `Enter` opens and `Esc` goes back.
+
 ## Stop
 
-The red button stops the turn; so does `Esc` when the message field is empty. The queue is
+The square button stops the turn; so does `Esc` when the message field is empty. The queue is
 then paused, so that nothing starts behind your back: press **Resume** to go on with it. An
 agent that does not stop within 10 seconds is ended, and your next message continues the same
 conversation in a new process.

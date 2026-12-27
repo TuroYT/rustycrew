@@ -8,9 +8,14 @@ New-Item $Pictures -ItemType Directory -Force | Out-Null
 $Pictures = (Resolve-Path $Pictures).Path
 $data = Join-Path $env:TEMP "rustycrew app é $PID"
 $env:RUSTYCREW_HOME = $data
-# Lets this script talk to the page in the window.
+# Lets this script talk to the page in the window. For a program that runs as administrator, as
+# all do on a runner, the web view ignores the variable and only takes the policy of the machine.
 $debug = Get-Random -Minimum 20000 -Maximum 40000
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$debug"
+$policy = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+$exe = Split-Path $Program -Leaf
+$user = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+$elevated = $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $elevated) { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$debug" }
 . (Join-Path $PSScriptRoot 'windows-screen.ps1')
 
 Add-Type @'
@@ -137,6 +142,10 @@ for (const name of $(ConvertTo-Json $names -Compress)) {
 
 $app = $null
 try {
+    if ($elevated) {
+        if (-not (Test-Path $policy)) { [void](New-Item $policy -Force) }
+        [void](New-ItemProperty $policy -Name $exe -Value "--remote-debugging-port=$debug" -Force)
+    }
     $app = Open-App
     Assert 'the server answers' (Test-Path (Join-Path $data 'server.json'))
     Save-Picture 'app'
@@ -184,6 +193,7 @@ try {
 }
 finally {
     if ($app -and -not $app.HasExited) { Stop-Process $app -Force }
+    if ($elevated) { Remove-ItemProperty $policy -Name $exe -ErrorAction SilentlyContinue }
     Get-ChildItem (Join-Path $data 'logs') -ErrorAction SilentlyContinue | Get-Content -Tail 30
     Start-Sleep 1
     Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue

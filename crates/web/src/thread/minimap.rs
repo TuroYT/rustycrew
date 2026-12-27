@@ -268,6 +268,7 @@ fn Rail(stops: Memo<Vec<Stop>>, look: RwSignal<Look>, rail: NodeRef<html::Div>) 
                 </span>
                 <button
                     type="button" class="minimap-strip"
+                    data-takes-escape=move || at.get().is_some().then_some("")
                     aria-label=move || format!("Jump to message: {}", text().unwrap_or_default())
                     on:pointerdown=move |event| event.prevent_default()
                     on:mousemove=move |event| shown.set(pointed(&event))

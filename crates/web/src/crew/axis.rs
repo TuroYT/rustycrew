@@ -29,7 +29,7 @@ const LONG: f64 = 0.15;
 /// What it is then drawn as, and at most for all gaps together.
 const SHORT: f64 = 0.06;
 const ALL_SHORT: f64 = 0.3;
-/// Least distance between two marks, in percent.
+/// Least distance between the marks of two phases, in percent.
 const APART: f64 = 9.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,7 +56,12 @@ pub type Gap = (f64, f64, Millis);
 /// The time to draw: it moves on by steps too small to see, and not each second for hours of
 /// work.
 pub fn steady(start: Millis, now: Millis) -> Millis {
-    let step = (now.saturating_sub(start) / 600).max(1000);
+    let small = now.saturating_sub(start) / 600;
+    let steps = [MINUTE, 15_000, 5_000, 1_000];
+    let step = steps
+        .into_iter()
+        .find(|step| *step <= small)
+        .unwrap_or(1_000);
     now.div_euclid(step) * step
 }
 
@@ -153,25 +158,26 @@ impl Axis {
         (left + share * 0.12, left + share * 0.94)
     }
 
-    /// Round hours and where they are, at most `most`. `offset` is what the local time is ahead
-    /// of UTC.
-    pub fn marks(&self, offset: Millis, most: usize) -> Vec<(Millis, f64)> {
+    /// Round hours and where they are, at most `most` and `apart` percent from each other.
+    /// `offset` is what the local time is ahead of UTC.
+    pub fn marks(&self, offset: Millis, most: usize, apart: f64) -> Vec<(Millis, f64)> {
+        let most = most.min((self.end / apart) as usize);
         STEPS
             .into_iter()
-            .map(|step| self.every(step, offset))
+            .map(|step| self.every(step, offset, apart))
             .find(|marks| marks.len() <= most)
             .unwrap_or_default()
     }
 
-    fn every(&self, step: Millis, offset: Millis) -> Vec<(Millis, f64)> {
+    fn every(&self, step: Millis, offset: Millis, apart: f64) -> Vec<(Millis, f64)> {
         let mut marks: Vec<(Millis, f64)> = Vec::new();
         for piece in self.pieces.iter().filter(|piece| !piece.is_gap) {
             let first = (piece.from + offset + step - 1).div_euclid(step) * step - offset;
             let mut moment = first;
             while moment <= piece.to {
                 let at = self.at(moment);
-                let is_free = marks.last().is_none_or(|(_, last)| at - last >= APART);
-                if is_free && self.end - at >= APART {
+                let is_free = marks.last().is_none_or(|(_, last)| at - last >= apart);
+                if is_free && self.end - at >= apart {
                     marks.push((moment, at));
                 }
                 moment += step;
@@ -250,7 +256,7 @@ mod tests {
         let gaps: f64 = axis.gaps().iter().map(|(from, to, _)| to - from).sum();
         assert_eq!(axis.gaps().len(), 30);
         assert!(gaps < 25.0, "{gaps}");
-        assert!(axis.marks(0, 5).len() <= 5);
+        assert!(axis.marks(0, 5, APART).len() <= 5);
     }
 
     #[test]
@@ -258,7 +264,7 @@ mod tests {
         for (minutes, most) in [(1, 5), (7, 5), (46, 5), (600, 5), (600, 3), (6000, 5)] {
             let axis = Axis::new(&[(NOW - minutes * MINUTE, None)], NOW, false);
             // Half an hour ahead, as in India.
-            let marks = axis.marks(30 * MINUTE, most);
+            let marks = axis.marks(30 * MINUTE, most, APART);
             assert!(marks.len() <= most, "{minutes}");
             assert!(minutes < 5 || !marks.is_empty(), "{minutes}");
             for pair in marks.windows(2) {
@@ -268,6 +274,16 @@ mod tests {
                 let is_round = |at: &(Millis, f64)| (at.0 + 30 * MINUTE) % HOUR == 0;
                 assert!(marks.iter().all(is_round));
             }
+        }
+    }
+
+    #[test]
+    fn hours_do_not_run_into_each_other() {
+        let axis = Axis::new(&[(NOW - 28 * MINUTE, None)], NOW, true);
+        for apart in [5.0, 20.0, 38.0, 50.0, 100.0] {
+            let marks = axis.marks(0, 5, apart);
+            assert!(marks.windows(2).all(|pair| pair[1].1 - pair[0].1 >= apart));
+            assert!(marks.iter().all(|(_, at)| axis.end - at >= apart));
         }
     }
 

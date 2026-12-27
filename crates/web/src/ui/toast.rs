@@ -391,7 +391,7 @@ fn Card(
             class=class
             class:buried=buried
             role=if failed { "alert" } else { "status" }
-            tabindex="-1"
+            tabindex="-1" data-takes-escape=""
             node_ref=node
             style:--index=move || position.get().0.to_string()
             style:--offset=move || format!("{}px", position.get().1)

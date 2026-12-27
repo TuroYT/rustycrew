@@ -13,9 +13,11 @@ use rustycrew_proto::*;
 
 /// Members of a workflow in sight before the finished ones are folded.
 const ROOM: usize = 12;
-/// Hours written over the bars, in a narrow panel and in a wide one.
-const FEW_HOURS: usize = 3;
+/// Most hours written over the bars.
 const HOURS: usize = 5;
+/// Room for an hour such as `12:30 AM`, and what is beside the bars in a wide panel, in pixels.
+const HOUR_WIDTH: f64 = 76.0;
+const NAMES: f64 = 340.0;
 /// From there on the words of a bar end with it instead of starting with it.
 const LATE: f64 = 62.0;
 
@@ -160,8 +162,11 @@ fn Hours(axis: Memo<Axis>) -> impl IntoView {
     let board = Board::expect();
     let format = board.app.prefs.memo(|prefs| prefs.time_format);
     let marks = move || {
-        let most = if board.narrow.get() { FEW_HOURS } else { HOURS };
-        let marks = axis.with(|axis| axis.marks(local_offset(crate::clock::now()), most));
+        let beside = if board.narrow.get() { 40.0 } else { NAMES };
+        let room = (board.width.get() - beside).max(HOUR_WIDTH);
+        let apart = HOUR_WIDTH / room * 100.0;
+        let offset = local_offset(crate::clock::now());
+        let marks = axis.with(|axis| axis.marks(offset, HOURS, apart));
         let mark = |(moment, at): (Millis, f64)| {
             let format = format.get();
             view! {
