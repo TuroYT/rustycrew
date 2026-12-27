@@ -1,5 +1,5 @@
 # RustyCrew Connect behind your own proxy, which holds the certificate. Give the domain to the
-# proxy with container port 8080, and write the same address below. See docs/CONNECT.md.
+# proxy with container port 8080, and set RUSTYCREW_CONNECT_URL to that address. See docs/CONNECT.md.
 #
 # The setup code is in the log: docker compose logs connect
 services:
@@ -10,7 +10,7 @@ services:
     restart: unless-stopped
     expose: ["8080"]
     environment:
-      RUSTYCREW_CONNECT_URL: https://connect.example.com
+      RUSTYCREW_CONNECT_URL: ${RUSTYCREW_CONNECT_URL:?the address that people open}
     volumes: ["connect-data:/data"]
 
 volumes:

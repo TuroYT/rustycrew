@@ -451,6 +451,9 @@ distroless base, run by an unprivileged user, with its data in `/data`.
 [`crates/connect/compose.yaml`](../crates/connect/compose.yaml) is an example with one volume and
 one domain.
 
+Each release also has a ready image, `ghcr.io/turoyt/rustycrew-connect`, tagged with the version and
+`latest`, so that a small server does not have to build it.
+
 | Variable | Default | |
 |---|---|---|
 | `RUSTYCREW_CONNECT_URL` | none | Required. The address that people open. `http://` works for `localhost` only |
