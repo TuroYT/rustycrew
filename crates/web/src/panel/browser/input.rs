@@ -256,6 +256,10 @@ impl Hands {
             return;
         }
         let stroke = Stroke::of(event);
+        if self.page.picking.get_untracked() && stroke.key == "Escape" {
+            // Ends the picking, which listens further out.
+            return;
+        }
         match stroke.means() {
             Means::Nothing => return,
             Means::Go(to) => self.page.go(to),

@@ -9,6 +9,9 @@ pub struct Context {
     pub terminal_focus: bool,
     /// The focus is inside an element marked `data-keys="find"`, which has a search of its own.
     pub find_focus: bool,
+    /// The focus is inside an element marked `data-keys="browser"`: the keys are for the page
+    /// in it.
+    pub browser_focus: bool,
     /// The terminal drawer shows.
     pub terminal_open: bool,
     /// The focus is in an element marked `data-keys="composer"`.
@@ -39,7 +42,7 @@ pub struct Context {
 impl Context {
     /// Nothing one types in has the focus: single keys are free for the page.
     pub fn is_on_page(&self) -> bool {
-        !self.editable_focus && !self.terminal_focus
+        !self.editable_focus && !self.terminal_focus && !self.browser_focus
     }
 }
 
@@ -47,6 +50,7 @@ impl Context {
 pub const NAMES: &[&str] = &[
     "terminalFocus",
     "findFocus",
+    "browserFocus",
     "terminalOpen",
     "composerFocus",
     "composerEmpty",
@@ -70,6 +74,7 @@ impl Context {
         Some(match name {
             "terminalFocus" => self.terminal_focus,
             "findFocus" => self.find_focus,
+            "browserFocus" => self.browser_focus,
             "terminalOpen" => self.terminal_open,
             "composerFocus" => self.composer_focus,
             "composerEmpty" => self.composer_empty,

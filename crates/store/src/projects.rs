@@ -2,7 +2,9 @@ use crate::Result;
 use crate::codec::{from_json, to_json};
 use crate::db::begin;
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use rustycrew_proto::{Project, ProjectAction, ProjectId, RunConfig, ThreadId, WorkspaceKind};
+use rustycrew_proto::{
+    AgentBrowser, Project, ProjectAction, ProjectId, RunConfig, ThreadId, WorkspaceKind,
+};
 use serde::{Deserialize, Serialize};
 
 const COLUMNS: &str = "id, name, path, is_git, default_branch, missing, position, created_at, data";
@@ -14,6 +16,7 @@ struct DataOut<'a> {
     actions: &'a [ProjectAction],
     pinned: bool,
     scratch: bool,
+    /// `None` follows the settings.
     agent_browser: Option<bool>,
 }
 
@@ -51,7 +54,11 @@ impl ProjectRow {
             actions: &project.actions,
             pinned: project.pinned,
             scratch: project.scratch,
-            agent_browser: project.agent_browser,
+            agent_browser: match project.agent_browser {
+                Some(AgentBrowser::On) => Some(true),
+                Some(AgentBrowser::Off) => Some(false),
+                Some(AgentBrowser::General | AgentBrowser::Unknown) | None => None,
+            },
         })?;
         Ok(Self {
             id: project.id.to_string(),
@@ -82,7 +89,11 @@ impl ProjectRow {
             default_workspace: data.default_workspace,
             actions: data.actions,
             scratch: data.scratch,
-            agent_browser: data.agent_browser,
+            agent_browser: Some(match data.agent_browser {
+                Some(true) => AgentBrowser::On,
+                Some(false) => AgentBrowser::Off,
+                None => AgentBrowser::General,
+            }),
         })
     }
 

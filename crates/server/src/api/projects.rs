@@ -237,7 +237,10 @@ pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
     };
     project.name = clean_name(&sent.name)?;
     project.pinned = sent.pinned;
-    project.agent_browser = sent.agent_browser;
+    match sent.agent_browser {
+        None | Some(AgentBrowser::Unknown) => {}
+        known => project.agent_browser = known,
+    }
     project.actions = clean_actions(sent.actions)?;
     if let Some(config) = &sent.default_config
         && !agent_exists(app, &config.agent).await?

@@ -13,8 +13,9 @@ use serde_json::Value;
 
 /// More than T3 Code keeps.
 const MAX_RULES: usize = 512;
-/// Where the browser of T3 Code is in use. RustyCrew has none.
-const NEVER_HERE: [&str; 2] = ["previewFocus", "previewOpen"];
+/// Names in the conditions of T3 Code, and what they are here. No shortcut depends on whether a
+/// web page is open.
+const NAMES: [(&str, &str); 2] = [("previewFocus", "browserFocus"), ("previewOpen", "false")];
 
 /// What each command is called here. `thread.jump.N` is the same in both.
 const COMMANDS: &[(&str, &str)] = &[
@@ -199,17 +200,16 @@ fn chord(key: &str) -> Result<Chord, String> {
 }
 
 fn condition(when: &str) -> Result<When, String> {
-    // A name that only T3 Code has, put aside before reading the rest.
     let mut known = when.to_owned();
-    for name in NEVER_HERE {
-        known = known.replace(name, "false");
+    for (theirs, ours) in NAMES {
+        known = known.replace(theirs, ours);
     }
     let when = known
         .parse::<When>()
         .map_err(|error| format!("Its condition cannot be read: {error}."))?
         .without(&[]);
     if when.is_never() {
-        return Err("It only works in the browser of T3 Code.".into());
+        return Err("It only works while the browser of T3 Code is open.".into());
     }
     Ok(when)
 }
@@ -439,7 +439,7 @@ mod tests {
         let (settings, lines) = preview(json!([
             {"key": "mod+r", "command": "preview.refresh", "when": "previewFocus"},
             {"key": "mod+f9", "command": "script.test.run"},
-            {"key": "mod+y", "command": "chat.new", "when": "previewFocus"},
+            {"key": "mod+y", "command": "chat.new", "when": "previewOpen"},
             {"key": "mod+y", "command": "chat.new", "when": "someday"},
             {"key": "mod+", "command": "chat.new"},
             {"key": "k", "command": "chat.new"},

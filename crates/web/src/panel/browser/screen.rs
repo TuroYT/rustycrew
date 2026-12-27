@@ -163,17 +163,16 @@ pub fn Screen(page: Page) -> impl IntoView {
         hidden.remove();
         screen.look_away();
     });
-    let look = page.read(|tab| (tab.viewport == Viewport::Fill, tab.zoom));
+    let look = page.read(|tab| (tab.viewport, tab.zoom));
+    let fills = Memo::new(move |_| look.get().0.size().is_none());
     let size = Memo::new(move |_| {
-        let (fills, zoom) = look.get();
-        // The page is laid out smaller when it is zoomed in.
-        let zoom = f64::from(zoom.max(1)) / 100.0;
-        let (width, height) = screen.extent.get();
-        fit(screen.room.get(), (width * zoom, height * zoom), fills)
+        let (viewport, zoom) = look.get();
+        let drawn = drawn(viewport, zoom, screen.extent.get());
+        fit(screen.room.get(), drawn, fills.get())
     });
     let waits = Memo::new(move |_| screen.extent.get().0 == 0.0);
     view! {
-        <div class="browser-room" class:framed=move || !look.get().0 node_ref=screen.stage>
+        <div class="browser-room" class:framed=move || !fills.get() node_ref=screen.stage>
             <Picture screen size/>
             <Show when=move || waits.get() && screen.problem.with(Option::is_none)>
                 <div class="browser-waits"><Spinner label="Opening the page"/></div>
@@ -181,6 +180,20 @@ pub fn Screen(page: Page) -> impl IntoView {
             {move || screen.problem.get().map(|error| view! { <Failure screen error/> })}
         </div>
     }
+}
+
+/// How large a page is drawn, before it is made to fit. `extent` is what is visible of it, in
+/// its own pixels.
+fn drawn(viewport: Viewport, zoom: u16, (width, height): Extent) -> Extent {
+    if width == 0.0 {
+        return (0.0, 0.0);
+    }
+    if let Some((width, height)) = viewport.size() {
+        return (width.into(), height.into());
+    }
+    // The page is laid out smaller when it is zoomed in.
+    let zoom = f64::from(zoom.max(1)) / 100.0;
+    (width * zoom, height * zoom)
 }
 
 #[component]
@@ -192,7 +205,7 @@ fn Picture(screen: Screen, size: Memo<Extent>) -> impl IntoView {
     let picking = page.picking;
     view! {
         <div
-            class="browser-picture"
+            class="browser-picture" data-keys="browser"
             class:picking=picking
             style:width=move || format!("{}px", size.get().0)
             style:height=move || format!("{}px", size.get().1)
@@ -257,5 +270,19 @@ fn Failure(screen: Screen, error: RpcError) -> impl IntoView {
                 >"Browser settings"</Button>
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_is_drawn_as_a_phone_however_much_of_the_page_it_shows() {
+        let wide = (980.0, 2121.0);
+        assert_eq!(drawn(Viewport::Phone, 100, wide), (390.0, 844.0));
+        assert_eq!(drawn(Viewport::Phone, 100, (390.0, 844.0)), (390.0, 844.0));
+        assert_eq!(drawn(Viewport::Phone, 100, (0.0, 0.0)), (0.0, 0.0));
+        assert_eq!(drawn(Viewport::Fill, 200, (350.0, 250.0)), (700.0, 500.0));
     }
 }

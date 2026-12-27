@@ -1,6 +1,6 @@
 //! The bar over a page: where it is, where it goes, and how it is shown.
 
-use super::{Page, attach, is_local, short};
+use super::{Page, attach, is_local, short, shown};
 use crate::ui::{Icon, IconButton, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
 use leptos::html;
 use leptos::prelude::*;
@@ -174,11 +174,10 @@ fn entries(page: Page) -> Vec<MenuEntry> {
 
 /// The address while nobody edits it. The scheme is told only where it is a warning: there is
 /// little room on a phone.
-fn at_rest(url: &str) -> &str {
-    if url.starts_with("https://") || is_local(url) {
-        short(url)
-    } else {
-        url
+fn at_rest(url: &str) -> String {
+    match url.strip_prefix("http://") {
+        Some(rest) if !is_local(url) => format!("http://{}", shown(rest)),
+        _ => short(url),
     }
 }
 
@@ -193,12 +192,12 @@ fn Address(page: Page) -> impl IntoView {
             tab.url.clone()
         }
     });
-    let text = RwSignal::new(url.with_untracked(|url| at_rest(url).to_owned()));
+    let text = RwSignal::new(url.with_untracked(|url| at_rest(url)));
     let editing = RwSignal::new(false);
     Effect::new(move || {
         let url = url.get();
         if !editing.get() {
-            text.set(at_rest(&url).to_owned());
+            text.set(at_rest(&url));
         }
     });
     Effect::new(move || {
@@ -267,6 +266,11 @@ mod tests {
         assert_eq!(at_rest("http://localhost:5173/"), "localhost:5173");
         assert_eq!(at_rest("https://a.org/b?c"), "a.org/b?c");
         assert_eq!(at_rest("http://a.org/"), "http://a.org/");
+        assert_eq!(
+            at_rest("http://google.com@evil.example/"),
+            "http://evil.example/"
+        );
+        assert_eq!(at_rest("https://google.com@evil.example/"), "evil.example");
         assert_eq!(at_rest(""), "");
     }
 }

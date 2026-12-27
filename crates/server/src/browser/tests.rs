@@ -71,7 +71,7 @@ async fn settings_and_projects_decide_whether_agents_get_the_browser() {
     assert!(said.contains("may not use the browser"), "{said}");
 
     let mut project = world.project.clone();
-    project.agent_browser = Some(true);
+    project.agent_browser = Some(AgentBrowser::On);
     world.app.store.project_save(&project).await.unwrap();
     world.set(|settings| settings.agent_tools = false).await;
     let left = offered(&world, &me).await;

@@ -90,9 +90,11 @@ pub fn Pick(hands: Hands) -> impl IntoView {
             </div>
         })
     };
+    crate::phone::layer();
+    let layer = crate::phone::get().map(|_| "");
     view! {
         <div
-            class="browser-pick"
+            class="browser-pick" data-takes-escape="everywhere" data-layer=layer
             on:pointermove=move |event| {
                 if let Some(at) = hands.locate(&event) {
                     picker.point(at);

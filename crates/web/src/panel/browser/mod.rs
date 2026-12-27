@@ -99,13 +99,31 @@ pub fn address(app: App, id: &BrowserTabId) -> Option<String> {
         .map(|tab| tab.url)
 }
 
+/// More of a host than this would push its end out of sight.
+const LONG_HOST: usize = 40;
+
 /// What a page without a title is called: its address without what goes for every one.
-fn short(url: &str) -> &str {
+fn short(url: &str) -> String {
     let url = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or(url);
-    url.strip_suffix('/').unwrap_or(url)
+    shown(url.strip_suffix('/').unwrap_or(url))
+}
+
+/// An address after its scheme, as it can be trusted at a glance. The name of somebody before
+/// the host may pass for another site, and so may the beginning of a long one: its owner is
+/// named at its end.
+fn shown(address: &str) -> String {
+    let end = address.find(['/', '?', '#']).unwrap_or(address.len());
+    let (host, rest) = address.split_at(end);
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let over = host.chars().count().saturating_sub(LONG_HOST);
+    if over == 0 {
+        return format!("{host}{rest}");
+    }
+    let end: String = host.chars().skip(over).collect();
+    format!("…{end}{rest}")
 }
 
 fn name(tab: &BrowserTab) -> String {
@@ -114,7 +132,7 @@ fn name(tab: &BrowserTab) -> String {
     } else if tab.is_blank() {
         "New page".to_owned()
     } else {
-        short(&tab.url).to_owned()
+        short(&tab.url)
     }
 }
 
@@ -307,6 +325,31 @@ mod tests {
         assert_eq!(name(&page("http://localhost:5173/", "")), "localhost:5173");
         assert_eq!(name(&page("https://a.org/b/", "")), "a.org/b");
         assert_eq!(name(&page("http://localhost:5173/", "Ledger")), "Ledger");
+    }
+
+    #[test]
+    fn an_address_shows_whose_it_is() {
+        for (url, expected) in [
+            ("https://google.com@evil.example/", "evil.example"),
+            ("https://a:b@evil.example/x@y?z", "evil.example/x@y?z"),
+            ("https://a.org/@me", "a.org/@me"),
+            ("https://a.org?q=b@c", "a.org?q=b@c"),
+            ("about:blank", "about:blank"),
+        ] {
+            assert_eq!(short(url), expected, "{url}");
+        }
+        let long = format!(
+            "https://accounts.google.com.{}.evil.example/a",
+            "x".repeat(60)
+        );
+        let shown = short(&long);
+        assert!(
+            shown.starts_with('…') && shown.ends_with("x.evil.example/a"),
+            "{shown}"
+        );
+        assert_eq!(shown.chars().count(), 1 + LONG_HOST + 2);
+        let host = "é".repeat(LONG_HOST);
+        assert_eq!(short(&format!("https://{host}/")), host);
     }
 
     #[test]

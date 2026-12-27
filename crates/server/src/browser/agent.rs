@@ -121,8 +121,11 @@ impl Browser {
     pub async fn is_for_agents(app: &Shared, project: &ProjectId) -> Result<bool, RpcError> {
         let settings = app.store.settings().await.map_err(internal)?;
         let project = app.store.project(project).await.map_err(internal)?;
-        let own = project.and_then(|project| project.agent_browser);
-        Ok(own.unwrap_or(settings.browser.agents))
+        Ok(match project.and_then(|project| project.agent_browser) {
+            Some(AgentBrowser::On) => true,
+            Some(AgentBrowser::Off) => false,
+            Some(AgentBrowser::General | AgentBrowser::Unknown) | None => settings.browser.agents,
+        })
     }
 
     /// Asked at every call: an agent remembers its tools for longer than a setting lasts.

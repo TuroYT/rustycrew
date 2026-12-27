@@ -126,10 +126,15 @@ fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
         event.prevent_default();
         event.stop_propagation();
     };
+    // The back gesture of a phone closes it. Elsewhere a layer would turn all shortcuts off,
+    // while the question is of the page and not of RustyCrew.
+    crate::phone::layer();
+    let layer = crate::phone::get().map(|_| "");
     view! {
         <div class="browser-shade">
             <div
                 class="browser-question" role="alertdialog" aria-label=label tabindex="-1"
+                data-takes-escape="" data-layer=layer
                 node_ref=panel on:keydown=on_key
             >
                 <h2 class="truncate">{title}</h2>

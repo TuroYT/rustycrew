@@ -63,7 +63,8 @@ fn picture(png: &str, name: &str) -> Option<web_sys::File> {
 
 /// `localhost-5173-page.png`
 fn file_name(url: &str, what: &str) -> String {
-    let host = short(url).split(['/', '?', '#']).next().unwrap_or_default();
+    let url = short(url);
+    let host = url.split(['/', '?', '#']).next().unwrap_or_default();
     let host: String = host
         .chars()
         .map(|c| {

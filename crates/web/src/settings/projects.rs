@@ -10,7 +10,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use rustycrew_proto::rpc::{ProjectRemove, ProjectUpdate};
-use rustycrew_proto::{Project, ProjectId, RunConfig, WorkspaceKind};
+use rustycrew_proto::{AgentBrowser, Project, ProjectId, RunConfig, WorkspaceKind};
 
 const SAME: &str = "";
 
@@ -32,19 +32,19 @@ fn workspace_from(value: &str) -> Option<WorkspaceKind> {
 }
 
 /// `"on"`, `"off"`, or empty for "like the general setting".
-fn browser_value(own: Option<bool>) -> &'static str {
+fn browser_value(own: Option<AgentBrowser>) -> &'static str {
     match own {
-        None => SAME,
-        Some(true) => "on",
-        Some(false) => "off",
+        Some(AgentBrowser::On) => "on",
+        Some(AgentBrowser::Off) => "off",
+        Some(AgentBrowser::General | AgentBrowser::Unknown) | None => SAME,
     }
 }
 
-fn browser_from(value: &str) -> Option<bool> {
+fn browser_from(value: &str) -> AgentBrowser {
     match value {
-        "on" => Some(true),
-        "off" => Some(false),
-        _ => None,
+        "on" => AgentBrowser::On,
+        "off" => AgentBrowser::Off,
+        _ => AgentBrowser::General,
     }
 }
 
@@ -201,7 +201,7 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
         let id = id.clone();
         move |value: String| {
             update(app, &id, status, |project| {
-                project.agent_browser = browser_from(&value)
+                project.agent_browser = Some(browser_from(&value))
             });
         }
     };
@@ -421,10 +421,11 @@ mod tests {
 
     #[test]
     fn browser_choices_round_trip() {
-        for own in [None, Some(true), Some(false)] {
-            assert_eq!(browser_from(browser_value(own)), own);
+        for own in [AgentBrowser::General, AgentBrowser::On, AgentBrowser::Off] {
+            assert_eq!(browser_from(browser_value(Some(own))), own);
         }
-        assert_eq!(browser_from("nonsense"), None);
+        assert_eq!(browser_value(None), SAME, "an older server");
+        assert_eq!(browser_from("nonsense"), AgentBrowser::General);
     }
 
     #[test]

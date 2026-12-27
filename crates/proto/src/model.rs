@@ -43,13 +43,26 @@ pub struct Project {
     pub default_config: Option<RunConfig>,
     pub default_workspace: Option<WorkspaceKind>,
     pub actions: Vec<ProjectAction>,
-    /// Whether agents may use the browser here. `None` follows the settings.
-    #[serde(default)]
-    pub agent_browser: Option<bool>,
+    /// `None` from a client that does not know it: what is stored stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_browser: Option<AgentBrowser>,
     /// Holds the threads that have no project, each in a folder of its own. There is one at
     /// most, and it is not listed among the projects.
     #[serde(default)]
     pub scratch: bool,
+}
+
+/// Whether agents may use the browser in a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentBrowser {
+    /// As the settings say for all projects.
+    General,
+    On,
+    Off,
+    /// From a newer peer. Sent back as it is, with the rest of the project: it changes nothing.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

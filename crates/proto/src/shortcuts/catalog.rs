@@ -27,7 +27,8 @@ const fn spec(
     }
 }
 
-const PAGE: &str = "!terminalFocus";
+/// What has the focus in these two gets the keys first.
+const PAGE: &str = "!terminalFocus && !browserFocus";
 const TERMINAL: &str = "terminalFocus";
 
 /// Browsers keep Ctrl+N, Ctrl+T, Ctrl+W and Ctrl+1 to 9 for themselves unless the client runs
@@ -70,7 +71,10 @@ pub const CATALOG: &[Spec] = &[
         "sidebar.toggle",
         "Layout",
         "Show or hide the sidebar",
-        &[("mod+b", "!terminalFocus && !composerSelection")],
+        &[(
+            "mod+b",
+            "!terminalFocus && !browserFocus && !composerSelection",
+        )],
     ),
     spec("sidebar.filter", "Layout", "Search in the sidebar", &[]),
     spec("area.next", "Layout", "Go to the next area", &[("f6", "")]),
@@ -133,7 +137,10 @@ pub const CATALOG: &[Spec] = &[
         "details.toggle",
         "Layout",
         "Show or hide the thread details",
-        &[("mod+shift+b", "threadOpen && !terminalFocus")],
+        &[(
+            "mod+shift+b",
+            "threadOpen && !terminalFocus && !browserFocus",
+        )],
     ),
     spec("files.go", "Project", "Go to a file", &[("mod+p", PAGE)]),
     spec(
@@ -218,7 +225,7 @@ pub const CATALOG: &[Spec] = &[
             ("mod+shift+[", PAGE),
             (
                 "alt+arrowup",
-                "!terminalFocus && !(composerFocus && composerEmpty)",
+                "!terminalFocus && !browserFocus && !(composerFocus && composerEmpty)",
             ),
         ],
     ),
@@ -233,10 +240,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 1",
         &[
-            ("mod+1", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+1",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+1",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -245,10 +255,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 2",
         &[
-            ("mod+2", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+2",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+2",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -257,10 +270,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 3",
         &[
-            ("mod+3", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+3",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+3",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -269,10 +285,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 4",
         &[
-            ("mod+4", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+4",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+4",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -281,10 +300,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 5",
         &[
-            ("mod+5", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+5",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+5",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -293,10 +315,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 6",
         &[
-            ("mod+6", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+6",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+6",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -305,10 +330,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 7",
         &[
-            ("mod+7", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+7",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+7",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -317,10 +345,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 8",
         &[
-            ("mod+8", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+8",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+8",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -329,10 +360,13 @@ pub const CATALOG: &[Spec] = &[
         "Threads",
         "Go to thread 9",
         &[
-            ("mod+9", "!terminalFocus && !modelPickerOpen"),
+            (
+                "mod+9",
+                "!terminalFocus && !browserFocus && !modelPickerOpen",
+            ),
             (
                 "alt+9",
-                "!terminalFocus && !modelPickerOpen && !questionOpen",
+                "!terminalFocus && !browserFocus && !modelPickerOpen && !questionOpen",
             ),
         ],
     ),
@@ -340,7 +374,7 @@ pub const CATALOG: &[Spec] = &[
         "thread.undo",
         "Threads",
         "Undo the last change to a thread",
-        &[("mod+z", "!editableFocus && !terminalFocus")],
+        &[("mod+z", "!editableFocus && !terminalFocus && !browserFocus")],
     ),
     spec(
         "thread.stop",
@@ -348,14 +382,14 @@ pub const CATALOG: &[Spec] = &[
         "Stop the turn",
         &[(
             "escape",
-            "!modalOpen && !terminalFocus && (!editableFocus || composerFocus && composerEmpty)",
+            "!modalOpen && !terminalFocus && !browserFocus && (!editableFocus || composerFocus && composerEmpty)",
         )],
     ),
     spec(
         "thread.find",
         "This thread",
         "Find in the conversation",
-        &[("mod+f", "!terminalFocus && !findFocus")],
+        &[("mod+f", "!terminalFocus && !browserFocus && !findFocus")],
     ),
     spec(
         "thread.settle",
@@ -394,7 +428,7 @@ pub const CATALOG: &[Spec] = &[
         "composer.focus",
         "Message",
         "Write a message",
-        &[("mod+i", "")],
+        &[("mod+i", "!browserFocus")],
     ),
     spec(
         "composer.model",
@@ -488,7 +522,10 @@ pub const CATALOG: &[Spec] = &[
         "queue.steer",
         "Message",
         "Send the first queued message now",
-        &[("mod+shift+enter", "threadOpen && !terminalFocus")],
+        &[(
+            "mod+shift+enter",
+            "threadOpen && !terminalFocus && !browserFocus",
+        )],
     ),
     spec(
         "queue.edit",
