@@ -36,8 +36,6 @@ enum Failure {
 struct Account {
     /// What the last look found. Emptied by a reset, so that the next one needs a new look.
     listed: Vec<String>,
-    /// The request id of each reset that may or may not have happened.
-    unsure: HashMap<String, String>,
 }
 
 type Shelf = Arc<tokio::sync::Mutex<Account>>;
@@ -46,14 +44,18 @@ type Shelf = Arc<tokio::sync::Mutex<Account>>;
 #[derive(Default)]
 pub struct Accounts(Mutex<HashMap<String, Shelf>>);
 
+/// Which account an entry signs in to.
+fn account_of(launch: &Launch) -> String {
+    let variable = match launch.driver {
+        Driver::Claude => "CLAUDE_CONFIG_DIR",
+        _ => "CODEX_HOME",
+    };
+    let folder = launch.env.get(variable).map_or("", String::as_str);
+    format!("{variable}={folder}")
+}
+
 impl Accounts {
-    fn of(&self, launch: &Launch) -> Shelf {
-        let variable = match launch.driver {
-            Driver::Claude => "CLAUDE_CONFIG_DIR",
-            _ => "CODEX_HOME",
-        };
-        let folder = launch.env.get(variable).map_or("", String::as_str);
-        let key = format!("{variable}={folder}");
+    fn of(&self, key: String) -> Shelf {
         let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         accounts.entry(key).or_default().clone()
     }
@@ -90,7 +92,7 @@ pub async fn list(app: &Shared, agent: &AgentId) -> Reply<Resets> {
             ..Resets::default()
         });
     }
-    let account = app.resets.of(&launch);
+    let account = app.resets.of(account_of(&launch));
     let mut account = account.lock().await;
     account.listed.clear();
     let found = match launch.driver {
@@ -107,7 +109,7 @@ pub async fn consume(app: &Shared, agent: &AgentId, credit: String) -> Reply<Res
     if launch.driver == Driver::Claude && !settings.claude_resets {
         return Err(refused("Resets of Claude Code are turned off."));
     }
-    let Ok(mut account) = app.resets.of(&launch).try_lock_owned() else {
+    let Ok(mut account) = app.resets.of(account_of(&launch)).try_lock_owned() else {
         return Err(RpcError::new(
             ErrorCode::Conflict,
             "A reset is already on its way for this account.",
@@ -119,12 +121,16 @@ pub async fn consume(app: &Shared, agent: &AgentId, credit: String) -> Reply<Res
             "Check the resets again before using one.",
         ));
     }
+    // The request id of a reset that may or may not have happened is kept on disk, so that no
+    // restart makes a second request of it.
+    let slot = format!("{} {credit}", account_of(&launch));
+    let earlier = app.store.reset_request(&slot).await.map_err(internal)?;
     // Whether no earlier attempt at this one may have gone through.
-    let fresh = !account.unsure.contains_key(&credit);
-    let request = account.unsure.entry(credit.clone());
-    let request = request
-        .or_insert_with(|| uuid::Uuid::new_v4().to_string())
-        .clone();
+    let fresh = earlier.is_none();
+    let request = earlier.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    // Before anything is sent. Without it, nothing is.
+    let kept = app.store.reset_request_set(&slot, Some(&request)).await;
+    kept.map_err(internal)?;
     let agent = agent.clone();
     let app = app.clone();
     // To the end, also when the device that asked goes away.
@@ -133,19 +139,21 @@ pub async fn consume(app: &Shared, agent: &AgentId, credit: String) -> Reply<Res
             Driver::Claude => claude::consume(&app, &agent, &launch, &credit, &request).await,
             _ => codex_consume(&launch, &credit, &request).await,
         };
+        // A refusal of this attempt says nothing about an earlier one: its id stays.
+        let over = match &done {
+            Ok(_) => true,
+            Err(Failure::Settled(_)) => fresh,
+            Err(Failure::Unsure) => false,
+        };
+        if over && let Err(error) = app.store.reset_request_set(&slot, None).await {
+            tracing::warn!("a finished reset is still noted as open: {error}");
+        }
         match done {
             Ok(outcome) => {
-                account.unsure.remove(&credit);
                 account.listed.clear();
                 Ok(outcome)
             }
-            Err(Failure::Settled(why)) => {
-                // A refusal of this attempt says nothing about an earlier one: its id stays.
-                if fresh {
-                    account.unsure.remove(&credit);
-                }
-                Err(refused(why))
-            }
+            Err(Failure::Settled(why)) => Err(refused(why)),
             Err(Failure::Unsure) => Err(refused(UNCONFIRMED)),
         }
     });

@@ -37,6 +37,16 @@ pub(crate) fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
+pub(crate) fn reset_key(reset: &str) -> String {
+    format!("reset_request {reset}")
+}
+
+pub(crate) fn remove(conn: &Connection, key: &str) -> Result<()> {
+    conn.prepare_cached("DELETE FROM kv WHERE key = ?1")?
+        .execute([key])?;
+    Ok(())
+}
+
 pub(crate) fn decode(stored: Option<String>) -> Result<Settings> {
     match stored {
         Some(json) => from_json(&json),

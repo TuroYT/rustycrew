@@ -401,6 +401,24 @@ impl Store {
             .await
     }
 
+    /// The request id of a rate limit reset that may or may not have been used.
+    pub async fn reset_request(&self, reset: &str) -> Result<Option<String>> {
+        let key = settings::reset_key(reset);
+        let stored = self.db.run(move |c| settings::get(c, &key)).await?;
+        stored.map(|json| codec::from_json(&json)).transpose()
+    }
+    /// `None` forgets it: the reset is known to be used or not.
+    pub async fn reset_request_set(&self, reset: &str, request: Option<&str>) -> Result<()> {
+        let key = settings::reset_key(reset);
+        let request = request.map(str::to_owned);
+        self.db
+            .run(move |c| match request {
+                Some(request) => settings::save(c, &key, &request),
+                None => settings::remove(c, &key),
+            })
+            .await
+    }
+
     /// The agents that answered the last time they were asked.
     pub async fn known_agents(&self) -> Result<Vec<KnownAgent>> {
         let stored = self

@@ -26,7 +26,8 @@ struct Card {
     look: RwSignal<Look>,
     /// What became of the last reset that was asked for.
     said: RwSignal<Option<String>>,
-    using: RwSignal<bool>,
+    /// The reset that is being used now.
+    using: RwSignal<Option<String>>,
 }
 
 impl Card {
@@ -49,10 +50,10 @@ impl Card {
     }
 
     fn spend(self, credit: String) {
-        if self.using.get_untracked() {
+        if self.using.with_untracked(Option::is_some) {
             return;
         }
-        self.using.set(true);
+        self.using.set(Some(credit.clone()));
         self.said.set(None);
         let reply = self.app.net.call(UsageReset {
             agent: self.agent.get_value(),
@@ -69,7 +70,7 @@ impl Card {
                     let _ = self.said.try_set(Some(error.message));
                 }
             }
-            let _ = self.using.try_set(false);
+            let _ = self.using.try_set(None);
         });
     }
 
@@ -153,7 +154,7 @@ fn Account(app: App, agent: AgentId, name: String, claude: bool) -> impl IntoVie
         name: StoredValue::new(name.clone()),
         look: RwSignal::new(Look::Unasked),
         said: RwSignal::new(None),
-        using: RwSignal::new(false),
+        using: RwSignal::new(None),
     };
     let allowed = Memo::new(move |_| !claude || app.shell.settings.with(|s| s.claude_resets));
     let allow = move |on: bool| {
@@ -188,7 +189,13 @@ fn Account(app: App, agent: AgentId, name: String, claude: bool) -> impl IntoVie
 fn Found(card: Card) -> impl IntoView {
     let check = move |label: &'static str| {
         view! {
-            <Button kind=Kind::Outline size=Size::Sm on:click=move |_| card.check()>{label}</Button>
+            <Button
+                kind=Kind::Outline size=Size::Sm
+                disabled=Signal::derive(move || card.using.with(Option::is_some))
+                on:click=move |_| card.check()
+            >
+                {label}
+            </Button>
         }
     };
     move || match card.look.get() {
@@ -231,6 +238,10 @@ fn Offer(card: Card, option: ResetOption) -> impl IntoView {
     };
     let described = option.description.clone();
     let chosen = StoredValue::new(option);
+    let busy = move || {
+        card.using
+            .with(|using| chosen.with_value(|o| using.as_ref() == Some(&o.credit)))
+    };
     view! {
         <li class="usage-reset-offer">
             <div>
@@ -239,10 +250,11 @@ fn Offer(card: Card, option: ResetOption) -> impl IntoView {
                 {expires.map(|text| view! { <p class="note">{text}</p> })}
             </div>
             <Button
-                size=Size::Sm disabled=Signal::derive(move || card.using.get())
+                size=Size::Sm
+                disabled=Signal::derive(move || card.using.with(Option::is_some))
                 on:click=move |_| card.confirm(chosen.get_value())
             >
-                {move || if card.using.get() { "Using\u{2026}" } else { "Use" }}
+                {move || if busy() { "Using\u{2026}" } else { "Use" }}
             </Button>
         </li>
     }

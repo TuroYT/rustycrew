@@ -295,11 +295,20 @@ async fn a_refusal_after_a_lost_answer_keeps_the_request_id() {
         (200, json!({ "result": "already_used" })),
     ]);
     list(app, &claude).await.unwrap();
+    // What a server that starts again would find.
+    let disk = rustycrew_store::Store::open(&app.config.database()).unwrap();
+    let folder = world.dir.path().join("claude");
+    let slot = format!("CLAUDE_CONFIG_DIR={} g_1", folder.display());
+    let mut noted = Vec::new();
     for _ in 0..2 {
-        assert!(consume(app, &claude, "g_1".into()).await.is_err());
+        let failed = consume(app, &claude, "g_1".into()).await.unwrap_err();
+        assert!(!failed.message.contains(TOKEN));
+        noted.push(disk.reset_request(&slot).await.unwrap());
     }
+    assert!(noted[0].is_some() && noted[0] == noted[1], "{noted:?}");
     let done = consume(app, &claude, "g_1".into()).await;
     assert_eq!(done, Ok(ResetOutcome::AlreadyRedeemed));
+    assert_eq!(disk.reset_request(&slot).await.unwrap(), None);
     let seen = fake.seen.lock().unwrap();
     let ids: Vec<Value> = seen[1..]
         .iter()
