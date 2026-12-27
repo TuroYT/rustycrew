@@ -24,6 +24,7 @@ use url::Url;
 /// A page that opens slowly is waited for this long after each action.
 const SETTLE: Duration = Duration::from_secs(5);
 const LOOKUP: Duration = Duration::from_secs(5);
+const TITLE: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(100);
 const PICTURE_QUALITY: u8 = 70;
 /// Wider pictures cost an agent more and tell it nothing more.
@@ -276,8 +277,27 @@ impl Browser {
         let rests =
             |info: &BrowserTab| info.state != BrowserState::Loading || info.dialog.is_some();
         let _ = tokio::time::timeout(SETTLE, self.until(id, rests)).await;
-        self.change(app, id, super::tab::Tab::act);
+        let title = self.title_now(id).await;
+        self.change(app, id, |tab| {
+            if let Some(title) = title {
+                tab.set_title(&title);
+            }
+            tab.act();
+        });
         Ok(told(&self.tab(id)?))
+    }
+
+    /// The title as the page has it: the browser tells of a new one only after a while.
+    async fn title_now(&self, id: &BrowserTabId) -> Option<String> {
+        let page = {
+            let state = self.state();
+            let tab = state.tabs.get(id)?;
+            let is_shown = tab.info.error.is_none() && tab.info.state == BrowserState::Ready;
+            tab.live.as_ref().filter(|_| is_shown)?.page.clone()
+        };
+        let read = self.unless_asked(id, page.script("document.title"));
+        let title = tokio::time::timeout(TITLE, read).await.ok()?.ok()??;
+        title.as_str().map(str::to_owned)
     }
 
     pub async fn agent_opens(

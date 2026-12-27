@@ -144,10 +144,10 @@ impl Tab {
     }
 
     /// Tells the clients what changed, not more often than they can follow. The rest is sent
-    /// by the next tick.
+    /// by the next tick, which only comes while there is a page.
     pub fn publish(&mut self, hub: &Hub) {
         self.changed.notify_waiters();
-        let is_recent = self.sent_at.is_some_and(|at| at.elapsed() < QUIET);
+        let is_recent = self.live.is_some() && self.sent_at.is_some_and(|at| at.elapsed() < QUIET);
         if self.sent.as_ref() == Some(&self.info) || is_recent {
             return;
         }

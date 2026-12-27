@@ -195,8 +195,8 @@ async fn a_page_is_opened_seen_and_used() {
     let site = Site::start().await;
     let thread = thread(&world, &client).await;
     let id = open(&client, &thread, &site.url("/")).await;
-    let asleep = client.read(|state| state.page(&id).cloned());
-    assert_eq!(asleep.unwrap().state, BrowserState::Asleep, "nobody looks");
+    let tab = until_tab(&client, &id, "the tab", |_| true).await;
+    assert_eq!(tab.state, BrowserState::Asleep, "nobody looks");
 
     watch(&client, &id, 700, 500).await;
     until_titled(&client, &id, "Shop").await;
