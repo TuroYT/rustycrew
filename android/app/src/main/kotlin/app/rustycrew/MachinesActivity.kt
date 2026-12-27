@@ -20,7 +20,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.view.isGone
 import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
 import app.rustycrew.core.ConnectAccount
@@ -58,6 +57,10 @@ class MachinesActivity : Screen() {
     private lateinit var updateNote: TextView
     private lateinit var check: Button
     private lateinit var checkNote: TextView
+
+    /** What the update did when it was last drawn. */
+    private var step: Step = Step.Idle
+
     private lateinit var address: EditText
     private lateinit var code: EditText
     private lateinit var pair: Button
@@ -151,7 +154,6 @@ class MachinesActivity : Screen() {
 
     private fun showUpdate(state: UpdateState) {
         val version = state.update?.version
-        val isNews = version != null && update.isGone
         update.visibility = if (version == null) View.GONE else View.VISIBLE
         update.isEnabled = state.step == Step.Idle
         update.text = when (val step = state.step) {
@@ -163,8 +165,10 @@ class MachinesActivity : Screen() {
         check.visibility = if (version == null) View.VISIBLE else View.GONE
         check.isEnabled = state.step == Step.Idle
         checkNote.show(state.note.takeIf { version == null })
-        // The button is above the list, the question was asked below it.
-        if (isNews) update.bringIntoView()
+        // The answer may be out of sight: the button for an update is above the list, the question below it.
+        val hasEnded = step != Step.Idle && state.step == Step.Idle
+        step = state.step
+        if (hasEnded) listOf(updateNote, checkNote, update).find { it.isVisible }?.bringIntoView()
     }
 
     private fun updateNote() = text("", 14f, R.color.muted_foreground).apply {
@@ -174,7 +178,6 @@ class MachinesActivity : Screen() {
     private fun TextView.show(note: String?) {
         text = note
         visibility = if (note.isNullOrEmpty()) View.GONE else View.VISIBLE
-        if (isVisible) bringIntoView()
     }
 
     /** Once it has its place on the screen. */
