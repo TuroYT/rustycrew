@@ -381,36 +381,6 @@ async fn a_page_that_another_one_opens_is_a_tab_with_the_same_limits() {
 }
 
 #[tokio::test]
-async fn only_sites_of_this_machine_reach_its_servers() {
-    let Some(real) = Real::start().await else {
-        return;
-    };
-    let server = Site::here(|_| (String::new(), "private".into())).await;
-    let there = server.url("/");
-    let here = Site::here(move |path| {
-        let (head, body) = html(format!(
-            "<script>fetch('{there}').then(one => one.text(), () => 'nothing')
-               .then(told => document.title = 'Got ' + told)</script>"
-        ));
-        // How the browser takes a page of the internet, without one.
-        let public = "content-security-policy: treat-as-public-address\r\n";
-        let head = match path {
-            "/public" => head + public,
-            _ => head,
-        };
-        (head, body)
-    })
-    .await;
-    real.person_opens(&here.url("/")).await;
-    real.until_titled("Got private").await;
-    let asked = server.asked().len();
-    real.person_opens(&here.url("/public")).await;
-    real.until_titled("Got nothing").await;
-    assert_eq!(server.asked().len(), asked);
-    real.end().await;
-}
-
-#[tokio::test]
 async fn a_page_that_says_too_much_is_cut_and_then_stopped() {
     let Some(real) = Real::start().await else {
         return;
@@ -607,7 +577,16 @@ async fn a_page_at_rest_is_left_alone_and_takes_each_new_size() {
         let (taken, resized) = tokio::join!(page.picture(Some(50), None), resize);
         taken.unwrap();
         resized.unwrap();
-        assert_eq!(page.script("innerWidth").await.unwrap(), width);
+        // The page learns its size on another way than the script that asks for it.
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let now = page.script("innerWidth").await.unwrap();
+            if now == width {
+                break;
+            }
+            assert!(Instant::now() < until, "{now} instead of {width}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
     real.end().await;
 }

@@ -195,7 +195,10 @@ fn arguments(launch: &Launch) -> Vec<OsString> {
         // A page brought back whole would not say again where it and its frames came from.
         "--disable-back-forward-cache",
         "--disable-prompt-on-repost",
-        "--disable-features=OptimizationHints,MediaRouter,Translate,HttpsUpgrades,GlobalMediaControls",
+        // The last one: since version 154 a site without https would be an empty page that nobody
+        // could accept.
+        "--disable-features=OptimizationHints,MediaRouter,Translate,HttpsUpgrades,\
+         GlobalMediaControls,HttpsFirstBalancedModeAutoEnable",
         "--metrics-recording-only",
         "--deny-permission-prompts",
         // The profile is in a private folder. A key ring would ask for a password.
@@ -267,6 +270,7 @@ fn explain(said: &str, profile: &Path) -> LaunchError {
 #[cfg(unix)]
 mod pipes {
     use super::*;
+    use std::ffi::OsStr;
     use tokio::process::{ChildStdin, ChildStdout};
 
     pub struct Started {
@@ -274,6 +278,23 @@ mod pipes {
         pub group: Group,
         pub from: ChildStdout,
         pub to: ChildStdin,
+    }
+
+    /// Where the tools of every system are.
+    const SYSTEM: [&str; 3] = ["/usr/local/bin", "/usr/bin", "/bin"];
+
+    /// What is installed as Google Chrome is a script that needs `readlink`, `dirname` and
+    /// `cat`. A server started by the system may have been given a `PATH` without them.
+    pub fn with_system(path: &OsStr) -> OsString {
+        let mut folders: Vec<PathBuf> = std::env::split_paths(path)
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .collect();
+        for folder in SYSTEM.map(PathBuf::from) {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        std::env::join_paths(folders).unwrap_or_else(|_| path.to_owned())
     }
 
     /// The browser reads commands from file 3 and answers in file 4. The shell moves the two
@@ -286,6 +307,10 @@ mod pipes {
             .arg(program)
             .arg("--remote-debugging-pipe")
             .args(arguments)
+            .env(
+                "PATH",
+                with_system(&std::env::var_os("PATH").unwrap_or_default()),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -415,6 +440,22 @@ mod tests {
             }
             // Nothing to remove.
             unlock(&folder.path().join("none"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tools_of_the_system_are_always_found() {
+        for (path, all) in [
+            ("", "/usr/local/bin:/usr/bin:/bin"),
+            ("/own/bin", "/own/bin:/usr/local/bin:/usr/bin:/bin"),
+            ("/bin::/own", "/bin:/own:/usr/local/bin:/usr/bin"),
+            (
+                "/usr/bin:/bin:/usr/local/bin",
+                "/usr/bin:/bin:/usr/local/bin",
+            ),
+        ] {
+            assert_eq!(pipes::with_system(path.as_ref()), all, "{path}");
         }
     }
 

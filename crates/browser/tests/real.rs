@@ -5,11 +5,15 @@ use rustycrew_browser::{
     CdpError, Event, Launch, Page, Running,
     cdp::TOO_LARGE,
     find, keys,
-    launch::{self, LaunchError, SANDBOX_VARIABLE},
+    launch::{self, SANDBOX_VARIABLE},
     page::{Button, Cast, Metrics, Mouse, Press, explain},
     tree,
 };
-use std::{net::SocketAddr, path::Path, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -47,6 +51,15 @@ async fn site() -> (SocketAddr, mpsc::UnboundedReceiver<String>) {
 type Started = (Running, mpsc::Receiver<Event>);
 
 async fn start(profile: &Path, closed_port: u16) -> Option<Started> {
+    start_through(|browser| browser, profile, closed_port).await
+}
+
+/// `through` gives the program that starts the browser it is given.
+async fn start_through(
+    through: impl FnOnce(PathBuf) -> PathBuf,
+    profile: &Path,
+    closed_port: u16,
+) -> Option<Started> {
     let forced = std::env::var_os("RUSTYCREW_BROWSER_TESTS").is_some();
     let found = match find::find(None) {
         Ok(found) => found,
@@ -54,7 +67,7 @@ async fn start(profile: &Path, closed_port: u16) -> Option<Started> {
         Err(_) => return None,
     };
     let launch = Launch {
-        program: found.path,
+        program: through(found.path),
         profile: profile.to_owned(),
         closed_port,
         sandbox: std::env::var(SANDBOX_VARIABLE).as_deref() != Ok("0"),
@@ -263,6 +276,62 @@ async fn pages_reach_neither_the_closed_port_nor_the_protocol() {
     running.stop().await;
 }
 
+/// A script that starts the browser with more arguments: of two that are the same, the last
+/// one counts. Another program writes it, since a file that this one still writes, in whatever
+/// test, could not be started.
+#[cfg(unix)]
+fn script(folder: &Path, browser: &Path, more: &[String]) -> PathBuf {
+    let path = folder.join("browser.sh");
+    let more: Vec<_> = more.iter().map(|one| format!("'{one}'")).collect();
+    let text = format!(
+        "#!/bin/sh\nexec '{}' \"$@\" {}\n",
+        browser.display(),
+        more.join(" ")
+    );
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$1" > "$0" && chmod +x "$0""#])
+        .arg(&path)
+        .arg(text)
+        .status();
+    assert!(written.unwrap().success());
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_site_of_the_internet_opens_without_https_and_reaches_no_server_of_this_machine() {
+    let data = tempfile::tempdir().unwrap();
+    let (private, mut visits) = site().await;
+    let (here, _) = site().await;
+    let (public, _) = site().await;
+    // To the browser this is a site of the internet.
+    let more = [
+        format!("--host-resolver-rules=MAP shop.example.com {public}"),
+        format!("--ip-address-space-overrides={public}=public"),
+    ];
+    let through = |browser: PathBuf| script(data.path(), &browser, &more);
+    let Some((running, mut events)) = start_through(through, &data.path().join("profile"), 9).await
+    else {
+        return;
+    };
+    let page = Page::open(&running.cdp, &running.user_agent).await.unwrap();
+    let ask = format!(
+        "fetch('http://{private}/', {{ mode: 'no-cors' }}).then(() => 'got it', () => 'nothing')"
+    );
+    for (url, told) in [
+        (format!("http://{here}/"), "got it"),
+        ("http://shop.example.com/".into(), "nothing"),
+    ] {
+        assert_eq!(page.go(&url).await.unwrap(), None, "{url}");
+        wait_for(&mut events, "Page.loadEventFired").await;
+        assert_eq!(page.script("location.href").await.unwrap(), url);
+        let answer = page.evaluate(&ask, Duration::from_secs(20)).await;
+        assert_eq!(answer.unwrap().unwrap(), told, "{url}");
+        assert_eq!(visits.try_recv().is_ok(), told == "got it", "{url}");
+    }
+    running.stop().await;
+}
+
 #[tokio::test]
 async fn what_a_page_says_at_great_length_is_not_taken_in() {
     let data = tempfile::tempdir().unwrap();
@@ -299,7 +368,10 @@ async fn a_lock_of_another_computer_does_not_keep_it_from_starting() {
         sandbox: std::env::var(SANDBOX_VARIABLE).as_deref() != Ok("0"),
     };
     let second = launch::start(&launch).await.err();
-    assert!(matches!(second, Some(LaunchError::InUse(_))), "{second:?}");
+    assert!(
+        matches!(second, Some(launch::LaunchError::InUse(_))),
+        "{second:?}"
+    );
     running.stop().await;
 }
 

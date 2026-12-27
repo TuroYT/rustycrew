@@ -53,6 +53,12 @@ impl World {
         }
         #[cfg(unix)]
         PROGRAMS.iter().for_each(|program| world.offer(program));
+        // Without them Windows does not say where the data of programs is, and no browser starts
+        // that is to be steered.
+        #[cfg(windows)]
+        for folder in ["Local", "Roaming"] {
+            std::fs::create_dir_all(world.path("user/AppData").join(folder)).unwrap();
+        }
         std::fs::write(
             world.path("user/.gitconfig"),
             "[user]\n\tname = Test\n\temail = test@localhost\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n",
@@ -115,9 +121,10 @@ impl World {
             .env("LANG", "C.UTF-8")
             .env("RUSTYCREW_HOME", self.home());
         #[cfg(windows)]
-        for folder in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
-            command.env(folder, self.path("user"));
-        }
+        command
+            .env("USERPROFILE", self.path("user"))
+            .env("APPDATA", self.path("user/AppData/Roaming"))
+            .env("LOCALAPPDATA", self.path("user/AppData/Local"));
         command
     }
 

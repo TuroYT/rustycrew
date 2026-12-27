@@ -197,7 +197,8 @@ fn measure(field: &web_sys::HtmlInputElement) -> usize {
     let style = window().get_computed_style(field).ok().flatten();
     let font = style.and_then(|style| style.get_property_value("font-size").ok());
     let font = font.and_then(|size| size.trim_end_matches("px").parse().ok());
-    room_in(field.client_width().into(), font.unwrap_or(16.0))
+    // Browsers do not agree on whether the inner width of a field has its padding.
+    room_in(field.offset_width().into(), font.unwrap_or(16.0))
 }
 
 /// The address, which also takes words to search for.
