@@ -52,37 +52,36 @@ async fn this_browser(client: &Client) -> Device {
     device
 }
 
-/// Opens the panel of a terminal that runs already, and has its shell count.
+/// Opens the panel of terminals, which starts a shell when the thread has none, and has it count.
+///
+/// The page is the one that starts it. It would hear later about one started here, and start
+/// another in the meantime, which then gets the keys.
 async fn count_in_shell(
     page: &mut Page,
     client: &Client,
-    terminal: &TerminalInfo,
+    thread: &Thread,
     line: &str,
     picture: &str,
 ) {
-    let id = terminal.id.clone();
-    client.call(TerminalAttach { id }).await;
     page.eval("dispatchEvent(new KeyboardEvent('keydown', {key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true}))")
         .await;
+    let id = client
+        .until("the shell to start", |state| {
+            let mut all = state.hello.terminals.iter();
+            let own = all.find(|terminal| terminal.thread_id.as_ref() == Some(&thread.id));
+            own.map(|terminal| terminal.id.clone())
+        })
+        .await;
+    client.call(TerminalAttach { id: id.clone() }).await;
     page.type_in(".terminal-keyboard", line).await;
     page.enter().await;
     client
         .until("the shell to answer", |state| {
-            let text = state.terminal_text(&terminal.id);
+            let text = state.terminal_text(&id);
             text.contains("42-through").then_some(())
         })
         .await;
     page.picture(picture).await;
-}
-
-fn terminal_in(thread: &Thread) -> TerminalOpen {
-    TerminalOpen {
-        project_id: thread.project_id.clone(),
-        thread_id: Some(thread.id.clone()),
-        cols: 80,
-        rows: 24,
-        command: None,
-    }
 }
 
 #[tokio::test]
@@ -126,13 +125,12 @@ async fn a_link_pairs_a_browser_that_talks_to_an_agent_and_to_a_shell() {
     page.sees("Écrit par the fake agent.").await;
     page.picture("direct-diff").await;
 
-    let terminal = client.call(terminal_in(&thread)).await;
     // PowerShell counts in its own way.
     let count = match cfg!(windows) {
         true => "echo \"$(40 + 2)-through\"",
         false => "echo $((40 + 2))-through",
     };
-    count_in_shell(&mut page, &client, &terminal, count, "direct-terminal").await;
+    count_in_shell(&mut page, &client, &thread, count, "direct-terminal").await;
     page.check();
 }
 
@@ -192,9 +190,8 @@ async fn a_machine_opens_through_connect_and_does_everything() {
     page.picture("diff").await;
 
     // A shell.
-    let terminal = client.call(terminal_in(&thread)).await;
     let count = "echo $((40 + 2))-through";
-    count_in_shell(&mut page, &client, &terminal, count, "terminal").await;
+    count_in_shell(&mut page, &client, &thread, count, "terminal").await;
 
     // The machine stops. The page says so, and goes on by itself.
     server.kill().await;
