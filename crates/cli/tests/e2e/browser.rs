@@ -445,14 +445,14 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
         let seen = page.eval(&WATCH_SENT.replace("PART", &part)).await;
         page.picture("sent").await;
         let seen: Vec<(i64, i64)> = serde_json::from_value(seen).unwrap();
-        let first = seen.first().expect("the message shows").0;
-        let landed = seen.iter().filter(|(at, _)| *at > first + 500);
-        let places: Vec<_> = landed.collect();
+        // It flies there. A busy browser starts that late, so what counts is that it arrives
+        // and then stays.
+        let there = |(_, top): &(i64, i64)| (top - 24).abs() <= 1;
+        let landed = seen.iter().position(there);
+        let landed = landed.unwrap_or_else(|| panic!("{part} never lands: {seen:?}"));
+        let places = &seen[landed..];
         assert!(places.len() > 20, "{part}: {seen:?}");
-        assert!(
-            places.iter().all(|(_, top)| (top - 24).abs() <= 1),
-            "{part}: {seen:?}"
-        );
+        assert!(places.iter().all(there), "{part}: {seen:?}");
         let left = page.eval("!!named('Scroll to end')").await;
         assert_eq!(left, false, "the reader follows the answer");
         client
