@@ -7,7 +7,11 @@ use crate::{
     tree::Documents,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 /// A capture can hang for as long as a page is busy.
 const CAPTURE: Duration = Duration::from_secs(5);
@@ -22,6 +26,14 @@ pub struct Page {
     pub target: String,
     pub session: String,
     window: i64,
+    laid_out: Arc<Mutex<LaidOut>>,
+}
+
+/// The size a page was last given, and how often it was.
+#[derive(Debug, Default)]
+struct LaidOut {
+    times: u64,
+    metrics: Option<Metrics>,
 }
 
 /// How large the page is laid out and drawn.
@@ -148,6 +160,7 @@ impl Page {
             target: target.to_owned(),
             session: session.to_owned(),
             window: 0,
+            laid_out: Arc::default(),
         };
         frames::follow(cdp, session);
         for domain in ["Page", "Runtime", "Network", "Log"] {
@@ -208,7 +221,28 @@ impl Page {
         }
     }
 
+    fn laid_out(&self) -> MutexGuard<'_, LaidOut> {
+        self.laid_out.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Once a picture is taken, the browser gives the page back the size that it had before. A
+    /// size it was given meanwhile would be lost.
+    fn lay_out_again(&self, times: u64) {
+        let metrics = {
+            let laid_out = self.laid_out();
+            laid_out.metrics.filter(|_| laid_out.times != times)
+        };
+        if let Some(metrics) = metrics {
+            self.set_metrics(metrics);
+        }
+    }
+
     pub fn set_metrics(&self, metrics: Metrics) {
+        {
+            let mut laid_out = self.laid_out();
+            laid_out.times += 1;
+            laid_out.metrics = Some(metrics);
+        }
         self.tell(
             "Emulation.setDeviceMetricsOverride",
             json!({
@@ -315,11 +349,13 @@ impl Page {
                 "scale": 1,
             });
         }
+        let times = self.laid_out().times;
         let answer = self
             .cdp
             .call_within(CAPTURE, Some(&self.session), "Page.captureScreenshot", how)
-            .await?;
-        answer["data"]
+            .await;
+        self.lay_out_again(times);
+        answer?["data"]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| CdpError::Refused("there is no picture".into()))

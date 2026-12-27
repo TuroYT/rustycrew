@@ -37,7 +37,7 @@ const STILL_QUALITY: u8 = 85;
 /// Without anybody, a page is drawn no longer than this.
 const UNWATCHED: Duration = Duration::from_secs(10);
 /// A person who took control and left gives it back.
-const LEFT: Duration = Duration::from_secs(60);
+pub(super) const LEFT: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_millis(100);
 const REST: Duration = Duration::from_secs(2);
 
@@ -196,6 +196,8 @@ pub struct Stream {
     /// The best level at which pictures of this page are small enough to be sent.
     best: Level,
     last: Option<Frame>,
+    /// The last frame of the browser, which may have been replaced by a sharp picture.
+    drawn: Option<Arc<str>>,
     count: u64,
     /// The number of a frame that the browser waits to hear about.
     owed: Option<i64>,
@@ -246,7 +248,21 @@ impl Stream {
         }
     }
 
-    /// Takes a frame in. False for one that shows nothing new.
+    /// Takes in a frame of the browser. It also sends one after each sharp picture: that one
+    /// shows nothing new either.
+    fn draw(&mut self, data: &str, size: (f64, f64)) -> bool {
+        let has_size = |last: &Frame| (last.width, last.height) == size;
+        if self.drawn.as_deref() == Some(data) && self.last.as_ref().is_some_and(has_size) {
+            return false;
+        }
+        let is_new = self.take(data, size);
+        if is_new {
+            self.drawn = self.last.as_ref().map(|last| last.data.clone());
+        }
+        is_new
+    }
+
+    /// Takes a picture in. False for one that shows nothing new.
     fn take(&mut self, data: &str, (width, height): (f64, f64)) -> bool {
         let is_same = self.last.as_ref().is_some_and(|last| {
             (last.width, last.height) == (width, height) && &*last.data == data
@@ -361,7 +377,7 @@ impl Tab {
             return self.coarser();
         }
         live.stream.owed = Some(number);
-        if !live.stream.take(data, size) {
+        if !live.stream.draw(data, size) {
             return live.stream.answer(&live.page);
         }
         live.stream.moved = Some(Instant::now());
@@ -432,6 +448,12 @@ impl Tab {
         })
     }
 
+    #[cfg(test)]
+    pub fn picture_now(&self) -> Option<(u64, (f64, f64))> {
+        let last = self.live.as_ref()?.stream.last.as_ref()?;
+        Some((last.number, (last.width, last.height)))
+    }
+
     /// Gives control back when the person who has it went away. That an agent looks at the page
     /// does not bring them back.
     pub fn release_if_left(&mut self) {
@@ -472,14 +494,15 @@ struct Still {
 
 impl Still {
     async fn take(self) -> Option<(String, Option<(f64, f64)>)> {
-        // Only a page as on a phone is drawn smaller than it is.
+        // One that is busy will move again.
+        let picture = self.page.picture(Some(self.quality), None).await.ok()?;
+        // Only a page as on a phone is drawn smaller than it is. Asked for afterwards: before,
+        // it may not be laid out yet.
         let view = match self.is_mobile {
             true => self.page.view().await.ok(),
             false => None,
         };
-        let picture = self.page.picture(Some(self.quality), None).await;
-        // One that is busy will move again.
-        picture.ok().map(|picture| (picture, view))
+        Some((picture, view))
     }
 }
 
@@ -639,6 +662,18 @@ mod tests {
         assert!(stream.take("x", (980.0, 2121.0)));
         assert!(!stream.take("x", (980.0, 2121.0)));
         assert!(stream.take("x", (390.0, 844.0)));
+    }
+
+    #[test]
+    fn a_frame_from_before_the_sharp_picture_is_nothing_new() {
+        let mut stream = Stream::default();
+        let size = (800.0, 600.0);
+        assert!(stream.draw("rough", size));
+        assert!(stream.sharpen("sharp", size));
+        assert!(!stream.draw("rough", size));
+        assert!(stream.draw("rough", (400.0, 600.0)));
+        assert!(stream.draw("other", size));
+        assert!(stream.draw("rough", size));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! What is refused before any browser starts: these tests name one that does not exist. The
 //! last one uses the browser of this machine, and is skipped where there is none.
 
+mod real;
+
 use super::{Browser, Refusal, Use};
 use crate::{api::harness::World, mcp};
 use rustycrew_proto::{rpc::*, *};

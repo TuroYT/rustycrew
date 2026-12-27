@@ -81,7 +81,8 @@ impl State {
 
     fn is_idle(&self, after: Duration) -> bool {
         let is_used = self.used.is_some_and(|used| used.elapsed() < after);
-        !is_used && !self.tabs.values().any(Tab::is_watched)
+        let is_busy = |tab: &Tab| tab.is_watched() || tab.info.agent_acts;
+        !is_used && !self.tabs.values().any(is_busy)
     }
 }
 

@@ -76,7 +76,6 @@ impl Browser {
                     // Opened by this server, which attached to it as well.
                     "page" => {
                         frames::resume(&steering.cdp, session);
-                        frames::leave(&steering.cdp, session);
                     }
                     _ => self.on_worker(&steering.cdp, session, info),
                 }
