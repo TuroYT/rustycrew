@@ -299,6 +299,24 @@ mod tests {
     }
 
     #[test]
+    fn the_modes_of_claude_code_survive_a_client_that_does_not_know_them() {
+        let claude = AgentId::new("claude");
+        let mut stored = stored();
+        let agent = stored.agents.get_mut(&claude).unwrap();
+        (agent.chrome, agent.code_mode) = (true, true);
+        // What 0.1.1 sends when it turns the agent off and adds an argument.
+        let change = json!({ "agents": { "claude": { "enabled": false, "args": ["--x"] } } });
+        let saved = patch(change).apply(&stored).unwrap();
+        let agent = &saved.agents[&claude];
+        assert!(!agent.enabled && agent.chrome && agent.code_mode);
+        assert_eq!(
+            sent(&stored, |s| s.agents.get_mut(&claude).unwrap().chrome =
+                false),
+            json!({ "agents": { "claude": { "chrome": false } } })
+        );
+    }
+
+    #[test]
     fn an_older_server_refuses_what_it_would_lose() {
         for (change, path) in [
             (json!({ "later": true }), "later"),

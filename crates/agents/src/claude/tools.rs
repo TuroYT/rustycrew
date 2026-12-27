@@ -12,6 +12,8 @@ use std::{
     time::Duration,
 };
 
+/// The tool that runs the scripts of Code Mode.
+pub(super) const SCRIPT: &str = "REPL";
 const TITLE_CHARS: usize = 200;
 /// Files past this size are not read to draw a diff.
 const MAX_DIFFED: u64 = 1024 * 1024;
@@ -97,6 +99,7 @@ pub(super) fn title(name: &str, input: &Value, root: &Root) -> String {
         "Agent" | "Task" => field("description").or(field("prompt")).map(str::to_owned),
         "Workflow" => Some(workflow_name(input)),
         "StructuredOutput" => Some("Hand in the result".to_owned()),
+        SCRIPT => Some(field("description").unwrap_or("Run a script").to_owned()),
         "Skill" => field("skill").map(|skill| format!("Skill {skill}")),
         "AskUserQuestion" => input["questions"][0]["question"]
             .as_str()
@@ -315,6 +318,9 @@ pub(super) fn settle(
     root: &Root,
     stopped: bool,
 ) {
+    if call.name == SCRIPT && result.is_object() {
+        return settle_script(call, result, stopped);
+    }
     let failed = block["is_error"].as_bool().unwrap_or(false);
     call.output = output(&block["content"]);
     call.status = match (failed, stopped) {
@@ -361,6 +367,24 @@ pub(super) fn settle(
         call.status = ToolStatus::Running;
         call.exit_code = None;
     }
+}
+
+/// The same for a script of Code Mode, from what it printed and returned.
+pub(super) fn settle_script(call: &mut ToolCall, result: &Value, stopped: bool) {
+    let text = |key: &str| match &result[key] {
+        Value::Null => String::new(),
+        Value::String(text) => text.trim_end().to_owned(),
+        other => other.to_string(),
+    };
+    let error = text("error");
+    call.status = match (error.is_empty(), stopped) {
+        (true, _) => ToolStatus::Completed,
+        (false, true) => ToolStatus::Cancelled,
+        (false, false) => ToolStatus::Failed,
+    };
+    let parts = [text("stdout"), text("result"), text("stderr"), error];
+    let parts = parts.into_iter().filter(|part| !part.is_empty());
+    call.output = parts.collect::<Vec<_>>().join("\n");
 }
 
 /// What the model is told when a command printed nothing.

@@ -4,9 +4,11 @@
 //! process around it can be replaced: see [`Machine::wants_restart`].
 
 mod crew;
+mod script;
 
 use crate::{
     claude::{
+        extras::Browser,
         tasks::{self, Tasks},
         text::plain,
         tools::{self, Root},
@@ -26,6 +28,8 @@ use std::{collections::HashMap, path::Path};
 const SYNTHETIC: &str = "<synthetic>";
 /// The tools that run a command in the folder where the last one left the shell.
 const SHELLS: &str = "Bash|PowerShell|Monitor";
+/// How Claude Code begins to tell the user that a script of Code Mode failed.
+const SCRIPT_FAILED: &str = "Code that Claude ran failed";
 /// What to do about a model that is refused.
 const UPDATE_HINT: &str =
     "Update Claude Code with `claude update` in a terminal, or choose another model.";
@@ -198,6 +202,10 @@ pub(super) struct Machine {
     held: Vec<Prompt>,
     restart: bool,
     asks_settings: bool,
+    /// The one this conversation was promised, until Claude Code told whether it has it.
+    browser: Option<Browser>,
+    /// The user knows why Code Mode is off.
+    told_code_mode: bool,
     /// Why the process is about to end, when it said so.
     fatal: Option<String>,
     streams: HashMap<Option<String>, Stream>,
@@ -237,6 +245,8 @@ impl Machine {
             held: Vec::new(),
             restart: false,
             asks_settings: false,
+            browser: None,
+            told_code_mode: false,
             fatal: None,
             streams: HashMap::new(),
             rows: HashMap::new(),
@@ -298,6 +308,14 @@ impl Machine {
         self.asks_settings = true;
     }
 
+    pub fn expect_browser(&mut self, browser: Option<Browser>) {
+        self.browser = browser;
+    }
+
+    pub fn warn(&mut self, text: String) {
+        self.notice(NoticeLevel::Warning, text);
+    }
+
     /// Greets a new process.
     pub fn connect(&mut self) {
         self.restart = false;
@@ -311,7 +329,7 @@ impl Machine {
             Control::Initialize,
             json!({
                 "subtype": "initialize",
-                "hooks": { "PreToolUse": [{ "matcher": SHELLS, "hookCallbackIds": ["folder"] }] },
+                "hooks": Self::hooks(),
                 "forwardSubagentText": true,
             }),
         );
@@ -627,6 +645,14 @@ impl Machine {
             "task_progress" if self.workflow_progress(frame) => {}
             "task_progress" => self.progress(frame),
             "api_retry" => self.api_retry(frame),
+            // The row of the script has the whole error.
+            "informational" if text("content").starts_with(SCRIPT_FAILED) => {}
+            // Why this process has no Code Mode.
+            "notification" if frame["code_mode_refusal"].is_string() => {
+                if !std::mem::replace(&mut self.told_code_mode, true) {
+                    self.notice(NoticeLevel::Warning, plain(text("text")));
+                }
+            }
             "informational" if text("level") == "warning" => {
                 self.notice(NoticeLevel::Warning, plain(text("content")));
             }
@@ -665,6 +691,9 @@ impl Machine {
             self.emit(AgentEvent::SessionReady {
                 native_id: id.to_owned(),
             });
+        }
+        if let Some(problem) = self.browser.take().and_then(|own| own.problem(frame)) {
+            self.warn(problem);
         }
         // Some commands only make sense inside Claude Code's own terminal interface.
         let terminal = frame["terminal_slash_commands"].as_array();
@@ -1260,7 +1289,7 @@ impl Machine {
         match request["subtype"].as_str().unwrap_or_default() {
             "can_use_tool" => self.ask(id, request),
             "hook_callback" => {
-                self.note_folder(&request["input"]);
+                self.hook(&request["input"]);
                 // Says nothing about the call: the permissions decide as without it.
                 self.answer(id, json!({}));
             }
@@ -1276,8 +1305,8 @@ impl Machine {
         }
     }
 
-    fn note_folder(&mut self, call: &Value) {
-        if let (Some(id), Some(folder)) = (call["tool_use_id"].as_str(), call["cwd"].as_str()) {
+    fn note_folder(&mut self, id: &str, call: &Value) {
+        if let Some(folder) = call["cwd"].as_str() {
             self.folders.insert(id.to_owned(), folder.to_owned());
         }
     }

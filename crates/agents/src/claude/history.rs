@@ -416,7 +416,10 @@ impl<'a> Reader<'a> {
         self.story.at(date(record));
         match entry {
             Record::User(content) => {
-                self.results(content, &record["toolUseResult"]);
+                // The model did not read what the calls of a script returned.
+                let returned = Some(&record["hostContent"])
+                    .filter(|kept| record["isVirtual"] == true && kept.is_array());
+                self.results(returned.unwrap_or(content), &record["toolUseResult"]);
                 self.message(content, false);
             }
             Record::Queued(content) => self.message(content, true),

@@ -132,6 +132,7 @@ impl World {
             resume: None,
             fork: false,
             mcp: None,
+            extras: ClaudeExtras::default(),
         }
     }
 }

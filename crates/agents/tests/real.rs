@@ -120,6 +120,7 @@ async fn opencode_answers_with_a_free_model_and_reopens_its_conversation() {
         resume,
         fork: false,
         mcp: None,
+        extras: ClaudeExtras::default(),
     };
     let mut client = Client::start(spec(None)).await;
     client.patience = std::time::Duration::from_secs(120);

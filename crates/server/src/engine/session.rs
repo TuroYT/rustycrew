@@ -11,8 +11,8 @@ use futures_util::{
     future::{BoxFuture, Shared},
 };
 use rustycrew_agents::{
-    AgentCommand, AgentError, Launch, McpEndpoint, Session, SessionSpec, capabilities,
-    history::Source, models::Native,
+    AgentCommand, AgentError, ClaudeExtras, Launch, McpEndpoint, Session, SessionSpec,
+    capabilities, history::Source, models::Native,
 };
 use rustycrew_proto::*;
 use rustycrew_store::NativeSession;
@@ -30,6 +30,7 @@ pub(super) type Closing = Shared<BoxFuture<'static, ()>>;
 pub(super) struct Live {
     pub session: Session,
     launch: Launch,
+    extras: ClaudeExtras,
     cwd: PathBuf,
     /// The tools of this server that it knows.
     offer: Offer,
@@ -56,6 +57,7 @@ pub(super) struct ForkPoint {
 /// How a session starts.
 struct Start {
     launch: Launch,
+    extras: ClaudeExtras,
     cwd: PathBuf,
     mcp: Option<McpEndpoint>,
     offer: Offer,
@@ -77,6 +79,7 @@ impl Live {
     ) -> Result<Self, AgentError> {
         Ok(Self {
             launch: spec.launch.clone(),
+            extras: spec.extras,
             cwd: spec.cwd.clone(),
             offer,
             resumed: spec.resume.is_some(),
@@ -97,6 +100,7 @@ impl Live {
         (a.driver, &a.command, &a.args, &a.env) == (b.driver, &b.command, &b.args, &b.env)
             && self.cwd == start.cwd
             && self.offer == start.offer
+            && self.extras == start.extras
     }
 
     /// Applies settings that differ from the current ones. False when the agent is gone.
@@ -180,6 +184,7 @@ impl Actor {
             resume,
             fork: fork.unwrap_or(false),
             mcp: start.mcp,
+            extras: start.extras,
         };
         let closing = self.closing.clone();
         self.run_job(JobKind::Launch, async move {
@@ -218,8 +223,10 @@ impl Actor {
         if !capabilities(launch.driver).mcp || url.is_empty() {
             offer = Offer::default();
         }
+        let extras = extras(launch.driver, settings.agents.get(agent));
         Ok(Some(Start {
             launch,
+            extras,
             cwd: PathBuf::from(&self.thread.workspace.path),
             offer,
             mcp: (offer != Offer::default()).then(|| McpEndpoint {
@@ -275,6 +282,15 @@ impl Actor {
         self.timeline.forget_keys();
         closed
     }
+}
+
+/// What the settings of an agent turn on. Other agents have no such thing, whatever was saved.
+fn extras(driver: Driver, agent: Option<&AgentSettings>) -> ClaudeExtras {
+    let agent = agent.filter(|_| driver == Driver::Claude);
+    agent.map_or_else(ClaudeExtras::default, |agent| ClaudeExtras {
+        chrome: agent.chrome,
+        code_mode: agent.code_mode,
+    })
 }
 
 /// Points the agent at the conversation it continues, which may have begun in another folder.

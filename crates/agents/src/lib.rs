@@ -54,6 +54,17 @@ pub struct SessionSpec {
     /// With `resume`: branch the conversation instead of continuing it.
     pub fork: bool,
     pub mcp: Option<McpEndpoint>,
+    /// Ignored by the other agents.
+    pub extras: ClaudeExtras,
+}
+
+/// What the settings of a Claude Code entry turn on each time it starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClaudeExtras {
+    /// Connect to the browser of this machine, through the extension of Claude.
+    pub chrome: bool,
+    /// Write scripts that make several tool calls.
+    pub code_mode: bool,
 }
 
 /// What a model is asked besides an effort. `None` where it has no such choice, or where it is
