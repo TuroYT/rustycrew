@@ -9,14 +9,10 @@
 use crate::cdp::Cdp;
 use serde_json::{Value, json};
 
-/// The rest is not followed: its own session tells of it.
-fn only(kinds: &[&str]) -> Value {
-    let mut filter: Vec<Value> = kinds.iter().map(|kind| json!({ "type": kind })).collect();
-    filter.push(json!({ "exclude": true }));
-    filter.into()
-}
+/// Kinds of targets that belong to no single page.
+const SHARED: [&str; 3] = ["page", "shared_worker", "service_worker"];
 
-fn attach(cdp: &Cdp, session: Option<&str>, kinds: &[&str]) {
+fn attach(cdp: &Cdp, session: Option<&str>, filter: Vec<Value>) {
     cdp.tell(
         session,
         "Target.setAutoAttach",
@@ -24,20 +20,28 @@ fn attach(cdp: &Cdp, session: Option<&str>, kinds: &[&str]) {
             "autoAttach": true,
             "waitForDebuggerOnStart": true,
             "flatten": true,
-            "filter": only(kinds),
+            "filter": filter,
         }),
     );
 }
 
-/// Attaches to what belongs to no single page: pages that others open, and shared workers.
+/// Attaches to pages that others open, and to workers that pages share.
 pub fn follow_all(cdp: &Cdp) {
-    attach(cdp, None, &["page", "shared_worker", "service_worker"]);
+    let mut filter: Vec<Value> = SHARED.iter().map(|kind| json!({ "type": kind })).collect();
+    filter.push(json!({ "exclude": true }));
+    attach(cdp, None, filter);
 }
 
-/// Attaches to the frames inside of a page or of another frame.
+/// Attaches to the frames, the workers and the worklets of a page, or of another one of them.
+/// None of its own kinds may be left out: they stop as well, and nobody would let them go on.
 pub fn follow(cdp: &Cdp, session: &str) {
     cdp.tell(Some(session), "Network.enable", json!({}));
-    attach(cdp, Some(session), &["iframe"]);
+    let others = SHARED.iter().chain(&["tab", "browser"]);
+    let mut filter: Vec<Value> = others
+        .map(|kind| json!({ "type": kind, "exclude": true }))
+        .collect();
+    filter.push(json!({}));
+    attach(cdp, Some(session), filter);
 }
 
 pub fn guard(cdp: &Cdp, session: &str) {

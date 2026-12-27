@@ -111,7 +111,7 @@ struct Stray {
 /// What belongs to a page beside its own document.
 #[derive(Default)]
 pub struct Inside {
-    /// The sessions of its frames of other sites.
+    /// The sessions of its frames of other sites, its workers and worklets.
     frames: HashSet<String>,
     strays: HashMap<String, Stray>,
 }

@@ -94,15 +94,23 @@ fn to(url: &str) -> (String, String) {
 
 /// The address of this machine in its local network.
 fn lan() -> Option<IpAddr> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    // Sends nothing: it only asks which way out it would take.
-    socket.connect("10.255.255.255:9").ok()?;
-    let ip = socket.local_addr().ok()?.ip();
-    let is_local = super::super::guard::is_local(ip);
-    if !is_local {
-        eprintln!("skipped: this machine has no address in a local network");
+    let way_out = || {
+        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+        // Sends nothing: it only asks which way it would take.
+        socket.connect("10.254.254.254:9").ok()?;
+        Some(socket.local_addr().ok()?.ip())
+    };
+    let ip = way_out().filter(|ip| super::super::guard::is_local(*ip));
+    skipped(ip, "this machine has no address in a local network")
+}
+
+fn skipped<T>(needed: Option<T>, why: &str) -> Option<T> {
+    if needed.is_none() {
+        let is_wanted = std::env::var_os("RUSTYCREW_BROWSER_TESTS").is_some();
+        assert!(!is_wanted, "{why}");
+        eprintln!("skipped: {why}");
     }
-    is_local.then_some(ip)
+    needed
 }
 
 struct Real {
@@ -120,12 +128,7 @@ impl Real {
         }
         let me = world.thread(PermissionMode::FullAccess, None).await;
         let (said, has_failed) = tool(&world, &me, "preview_open", json!({})).await;
-        if has_failed {
-            let is_wanted = std::env::var_os("RUSTYCREW_BROWSER_TESTS").is_some();
-            assert!(!is_wanted, "{said}");
-            eprintln!("skipped: {said}");
-            return None;
-        }
+        skipped((!has_failed).then_some(()), &said)?;
         for tab in world.app.browser.list() {
             world.app.browser.close(&world.app, &tab.id).unwrap();
         }
@@ -204,7 +207,9 @@ fn asking(lan: &str) -> String {
            const of = (ask) => ask.then(() => 'in', () => 'out');
            const worker = new Worker(URL.createObjectURL(new Blob([
              `fetch('{lan}/worker').then(() => postMessage('in'), () => postMessage('out'))`])));
+           const sound = new OfflineAudioContext(1, 128, 44100).audioWorklet;
            const all = [
+             sound.addModule('data:text/javascript,1').then(() => 'sound', () => 'silence'),
              of(fetch('{lan}/fetch')), of(fetch('/hop')),
              of(fetch('{lan}/post', {{ method: 'POST', headers: {{ 'x-a': '1' }}, body: '{{}}' }})),
              new Promise(done => worker.onmessage = told => done(told.data)),
@@ -236,7 +241,7 @@ async fn a_page_that_an_agent_uses_cannot_ask_the_local_network() {
     let titled = json!({ "expression": "new Promise(done => { const look = () => \
         document.title === 'Page' ? setTimeout(look, 50) : done(document.title); look(); })" });
     let said = real.does("preview_evaluate", titled).await;
-    assert!(said.contains("out out out out"), "{said}");
+    assert!(said.contains("sound out out out out"), "{said}");
     let seen = real
         .does("preview_snapshot", json!({ "includeImage": false }))
         .await;
@@ -317,16 +322,19 @@ async fn an_agent_is_refused_a_page_with_the_local_network_in_it() {
         .go(&real.world.app, go(here.url("/frame")))
         .await
         .unwrap();
-    let seen = real
-        .does("preview_snapshot", json!({ "includeImage": false }))
+    real.world
+        .eventually("the frame again", async || router.asked().len() >= 3)
         .await;
-    assert!(seen.contains("Router"), "{seen}");
+    real.until_titled("Page").await;
+    real.does("preview_snapshot", json!({})).await;
+    real.does("preview_evaluate", json!({ "expression": "1" }))
+        .await;
     browser.unwatch(client, &id);
     browser.close(&real.world.app, &id).unwrap();
 
-    // Nobody can stop this one.
-    real.does("preview_open", json!({ "url": here.url("/socket") }))
-        .await;
+    // Nobody can stop this one, so the page is refused as soon as it is known.
+    let open = json!({ "url": here.url("/socket") });
+    tool(&real.world, &real.me, "preview_open", open).await;
     real.world
         .eventually("the refusal", async || {
             let look = tool(&real.world, &real.me, "preview_snapshot", json!({})).await;
