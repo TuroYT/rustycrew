@@ -106,7 +106,7 @@ class ApproveActivity : Screen() {
         val bar = View(context).apply { setBackgroundColor(getColor(R.color.muted_foreground)) }
         addView(bar, LinearLayout.LayoutParams(dp(3), LinearLayout.LayoutParams.MATCH_PARENT))
         val said = exact(words).apply {
-            setTypeface(Typeface.DEFAULT, Typeface.ITALIC)
+            setTypeface(resources.getFont(R.font.sans), Typeface.ITALIC)
             setTextColor(getColor(R.color.muted_foreground))
             setPadding(dp(12), 0, 0, 0)
         }
@@ -126,7 +126,7 @@ class ApproveActivity : Screen() {
         }
         return text("").apply {
             setText(shown)
-            typeface = Typeface.MONOSPACE
+            typeface = resources.getFont(R.font.mono)
             textDirection = View.TEXT_DIRECTION_LTR
             setTextIsSelectable(true)
         }

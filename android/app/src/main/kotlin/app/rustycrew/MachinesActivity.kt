@@ -200,7 +200,7 @@ class MachinesActivity : Screen() {
     }
 
     private fun command() = text(getString(R.string.pair_command), 14f).apply {
-        typeface = android.graphics.Typeface.MONOSPACE
+        typeface = resources.getFont(R.font.mono)
         setTextIsSelectable(true)
         background = outline()
         setPadding(dp(12), dp(10), dp(12), dp(10))

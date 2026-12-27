@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.hardware.biometrics.BiometricManager.Authenticators
@@ -224,10 +225,12 @@ abstract class Screen : ComponentActivity() {
     }
 
     protected fun title(text: String) = text(text, 20f).apply {
-        typeface = android.graphics.Typeface.create(typeface, 600, false)
+        typeface = weight(600)
         isAccessibilityHeading = true
         setPadding(0, dp(12), 0, dp(12))
     }
+
+    private fun weight(value: Int) = Typeface.create(resources.getFont(R.font.sans), value, false)
 
     protected fun text(text: String, size: Float = 16f, color: Int = R.color.foreground) =
         TextView(this).apply {
@@ -251,6 +254,7 @@ abstract class Screen : ComponentActivity() {
         Button(this).apply {
             text = label
             isAllCaps = false
+            typeface = weight(600)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setTextColor(getColor(color))
             gravity = Gravity.CENTER
@@ -291,7 +295,7 @@ abstract class Screen : ComponentActivity() {
         RippleDrawable(ColorStateList.valueOf(getColor(R.color.pressed)), shape, fill(R.color.card))
 
     protected fun fill(color: Int) = GradientDrawable().apply {
-        cornerRadius = dp(8).toFloat()
+        cornerRadius = dp(4).toFloat()
         setColor(getColor(color))
     }
 
