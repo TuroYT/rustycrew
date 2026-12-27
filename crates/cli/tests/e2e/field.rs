@@ -165,7 +165,7 @@ async fn markdown_is_written_as_it_is_typed_and_the_caret_keeps_up() {
     .await;
     assert!(text(&mut page).await.lines().count() >= 300);
     page.eval(
-        "window.frames_ = []; let last = performance.now(); const tick = (now) => { window.frames_.push(now - last); last = now; if (window.frames_) requestAnimationFrame(tick) }; requestAnimationFrame(tick)",
+        "window.frames_ = []; let last = performance.now(); const tick = (now) => { if (!window.frames_) return; window.frames_.push(now - last); last = now; requestAnimationFrame(tick) }; requestAnimationFrame(tick)",
     )
     .await;
     let before = page.metric("TaskDuration").await;
