@@ -107,6 +107,19 @@ These names and marks belong to their owners. RustyCrew is not affiliated with t
 and they do not endorse it. The MIT licence of this project does not cover them.
 
 ================================================================================
+Libraries of the Android app
+================================================================================
+
+The app contains these libraries, all under the Apache License 2.0, whose text is in
+THIRD_PARTY_LICENSES.txt. That file, this one and LICENSE are in the APK, in assets/licenses.
+
+AndroidX (Activity, CameraX, Core, WebKit and what they need), The Android Open Source Project
+Kotlin and kotlinx.coroutines, JetBrains s.r.o. and contributors
+ZXing, the ZXing authors
+Java Native Access (JNA), Timothy Wall and contributors, used under its Apache option
+rustls-platform-verifier, the rustls contributors, also under the MIT licence
+
+================================================================================
 Rust crates
 ================================================================================
 
