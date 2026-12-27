@@ -77,7 +77,7 @@
   .conversation-foot
     .composer-card:not(
       :focus-within,
-      :has(.attachments:not([hidden]), .pill, [aria-expanded="true"])
+      :has(.attachments:not([hidden]), .pill, .dictation, [aria-expanded="true"])
     ):has(.field-placeholder) {
     flex-direction: row;
     align-items: center;
@@ -92,10 +92,82 @@
     .composer-bar {
       padding: 0.375rem;
     }
-    .composer-bar > :not(.send) {
+    .composer-bar > :not(.send, .composer-mic) {
       display: none;
     }
   }
+}
+
+/* Dictation: how loud it is, the words that may still change, and the way out. */
+.composer-mic {
+  display: flex;
+  flex: none;
+}
+.dictation {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  padding: 0 0.75rem 0.5rem 1rem;
+}
+.dictation-level {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 1.5rem;
+}
+.dictation-level > i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--turn);
+  /* Set ten times a second by the sound itself: nothing moves while nothing is said. */
+  transform: scaleY(calc(0.14 + var(--level, 0) * var(--share, 1) * 0.86));
+  transition: transform 100ms linear;
+}
+.dictation-level > i:nth-child(1),
+.dictation-level > i:nth-child(5) {
+  --share: 0.45;
+}
+.dictation-level > i:nth-child(2),
+.dictation-level > i:nth-child(4) {
+  --share: 0.75;
+}
+.dictation-words {
+  flex: 1;
+  min-width: 0;
+}
+/* One line, whose end stays in sight when the words are longer. */
+.dictation-heard {
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+.dictation-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.dictation-problem {
+  justify-content: space-between;
+  color: var(--destructive-foreground);
+  font-size: var(--text-xs);
+}
+.dictation-problem > p {
+  flex: 1;
+}
+.dictation-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.dictation-key > input {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 
 /* The message, whose text is a contenteditable of src/composer/field */

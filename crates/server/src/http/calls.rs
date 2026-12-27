@@ -80,6 +80,7 @@ impl Drop for Registration {
         self.app.hub.disconnect(self.client);
         self.app.terminals.detach_all(self.client);
         self.app.browser.detach_all(self.client);
+        self.app.dictation.detach_all(self.client);
     }
 }
 
@@ -138,6 +139,8 @@ enum Lane {
     /// Whether they look at it. Must not wait for the page.
     View(BrowserTabId),
     Settings,
+    /// The sound of a dictation, and what surrounds it.
+    Dictation,
 }
 
 fn lane(call: &Call) -> Option<Lane> {
@@ -165,6 +168,10 @@ fn lane(call: &Call) -> Option<Lane> {
         | Call::ProjectUpdate(_)
         | Call::ProjectReorder(_)
         | Call::ScheduleSave(_) => Lane::Settings,
+        Call::DictationStart(_)
+        | Call::DictationAudio(_)
+        | Call::DictationStop(_)
+        | Call::DictationCancel(_) => Lane::Dictation,
         _ => return None,
     })
 }
@@ -585,6 +592,7 @@ async fn hello(app: &Shared, access: Access) -> Result<Hello, rustycrew_store::S
         schedules: app.store.schedules().await?,
         terminals: app.terminals.list(),
         browser_tabs: app.browser.list(),
+        dictation_key: app.dictation.has_key(),
     })
 }
 
@@ -785,6 +793,7 @@ mod tests {
             schedules: Vec::new(),
             terminals: vec![terminal.clone()],
             browser_tabs: vec![tab.clone()],
+            dictation_key: true,
         }));
         for frame in [hello, shell(ShellChange::Project { project })] {
             let sent = text(Access::ReadOnly, &frame).unwrap();

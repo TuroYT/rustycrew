@@ -33,6 +33,7 @@ pub struct Settings {
     pub agent_tools: bool,
     /// The browser that threads share with their agents.
     pub browser: BrowserSettings,
+    pub dictation: DictationSettings,
     /// Shell for terminals. Empty uses the login shell.
     pub shell: String,
     /// Agents besides the built-in ones, and overrides of the built-in ones.
@@ -68,6 +69,7 @@ impl Default for Settings {
             favorite_models: Vec::new(),
             agent_tools: true,
             browser: BrowserSettings::default(),
+            dictation: DictationSettings::default(),
             shell: String::new(),
             agents: BTreeMap::new(),
             keybindings: BTreeMap::new(),

@@ -9,6 +9,7 @@ pub mod blocker;
 mod branches;
 pub mod config;
 pub mod desk;
+mod dictate;
 mod dock;
 pub mod draft;
 pub mod editor;

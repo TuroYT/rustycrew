@@ -405,6 +405,7 @@ impl State {
             }
             ServerFrame::Reply { .. }
             | ServerFrame::Terminal { .. }
+            | ServerFrame::Dictation { .. }
             | ServerFrame::GitProgress { .. } => {}
             ServerFrame::Unknown => panic!("the server sent a frame it does not know"),
         }
@@ -429,6 +430,7 @@ impl State {
             ShellChange::TerminalRemoved { id } => hello.terminals.retain(|t| t.id != id),
             ShellChange::BrowserTab { tab } => put(&mut hello.browser_tabs, tab, |t| &t.id),
             ShellChange::BrowserTabRemoved { id } => hello.browser_tabs.retain(|t| t.id != id),
+            ShellChange::DictationKey { set } => hello.dictation_key = set,
             ShellChange::Unknown => panic!("the server sent a change it does not know"),
         }
     }

@@ -366,6 +366,18 @@ RustyCrew calls no address on the internet by itself. The server opens connectio
 server that the user linked (`server/connect/dial`) and to nothing else. Agents, `git` and `gh` are
 programs of their own. The Android app asks GitHub for a new version when the user presses the button.
 
+The one exception is dictation (`server/dictation`), with an OpenRouter key that the owner saved:
+it calls `openrouter.ai` when a device with full access sends sound, or asks for the list of models.
+
+- A client sends 16 kHz samples through `DictationAudio` and gets `ServerFrame::Dictation` events.
+  The key never leaves the server, and clients only learn whether there is one.
+- The live model is reached over `/api/alpha/realtime` and asked for final words at each pause
+  (`dictation/ear`). The pieces it did not write are kept, and written through
+  `/api/v1/audio/transcriptions` when it is missing or goes away.
+- Only the ElevenLabs Scribe protocol is spoken live (`dictation/scribe`).
+- Tests use `dictation/fake`, never OpenRouter. `serve --test-openrouter PORT` (hidden) points a
+  server at it, on this computer only.
+
 A thread can change its project (`ThreadMove`): it goes on in the folder of that project and
 tells the agent the conversation again. `ProjectFromThread` makes a project of the folder of a
 thread that has none, which keeps its session.

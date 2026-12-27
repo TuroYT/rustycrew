@@ -48,6 +48,11 @@ of the agents, and it downloads no list of models: the menu shows those that you
 you link the server to a Connect server, it connects to that one and to nothing else: see below. The
 Android app asks GitHub for a newer version only when you press the button for it.
 
+There is one exception, [dictation](dictation.md), which is off until you save an OpenRouter key.
+With a key, the server calls `openrouter.ai` when you press the microphone, to send it what you say,
+and when you press **Get the list** in the settings, to read its models. It calls it at no other
+time.
+
 Other programs do use the network:
 
 - **The agents** send your messages and what they read to the company that runs their model,

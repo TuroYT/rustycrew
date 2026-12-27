@@ -37,7 +37,9 @@ wasm-bindgen-futures = "0.4"
 [dependencies.web-sys]
 version = "0.3"
 features = [
-    "AbortController", "AbortSignal", "AddEventListenerOptions", "Blob", "BlobPropertyBag", "BroadcastChannel", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
+    "AudioContext", "AudioDestinationNode", "AudioNode", "AudioWorklet", "AudioWorkletNode", "BaseAudioContext", "MediaDevices",
+    "MediaStream", "MediaStreamAudioSourceNode", "MediaStreamConstraints", "MediaStreamTrack", "MessagePort", "Worklet",
+    "AbortController", "AbortSignal","AddEventListenerOptions", "Blob", "BlobPropertyBag", "BroadcastChannel", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
     "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect",
     "DomStringMap", "DomTokenList", "DragEvent", "Element", "Event", "EventInit", "EventTarget", "File", "FileList", "FocusEvent",
     "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",

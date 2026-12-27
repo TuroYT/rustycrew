@@ -2,6 +2,7 @@
 //! whether it can go.
 
 use super::blocker::{self, Blocker, Link};
+use super::dictate::Dictate;
 use super::draft::{Draft, Pending, SendState};
 use super::field::Field;
 use super::files::{self, FileEntry, Progress};
@@ -102,6 +103,8 @@ pub struct Desk {
     /// A message that waits for its files.
     held: RwSignal<Option<(Which, After)>>,
     way: Way,
+    /// Speaking the message instead of typing it.
+    pub dictate: Dictate,
 }
 
 impl Desk {
@@ -185,6 +188,7 @@ impl Desk {
             text,
             held: RwSignal::new(None),
             way,
+            dictate: Dictate::new(),
         };
         this.follow();
         this
@@ -261,6 +265,11 @@ impl Desk {
     }
 
     pub fn submit(&self, which: Which, after: After) {
+        // What is being said belongs to the message: it goes once the last words are there.
+        self.dictate.send_as.set_value((which, after));
+        if self.app.dictation.holds(self.dictate.owner) {
+            return;
+        }
         if let Some(answering) = self.quiz.filter(|_| untrack(|| self.is_answering())) {
             answering.advance();
             return;

@@ -40,7 +40,15 @@ impl Drop for Server {
 impl Server {
     /// Starts it and waits until it takes requests.
     pub async fn start(world: &World) -> Self {
-        let mut server = Self::spawn(world, &["--port", "0"]);
+        Self::start_with(world, &[]).await
+    }
+
+    pub async fn start_with(world: &World, more: &[&str]) -> Self {
+        let options: Vec<&str> = ["--port", "0"]
+            .into_iter()
+            .chain(more.iter().copied())
+            .collect();
+        let mut server = Self::spawn(world, &options);
         let started = eventually("the server to start", || {
             let said = std::fs::read_to_string(&server.stdout).unwrap();
             let url = said

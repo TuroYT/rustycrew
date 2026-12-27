@@ -247,6 +247,7 @@ pub fn hello(now: Millis) -> Hello {
                 ..super::pages::tab(now, "page-b", "review")
             },
         ],
+        dictation_key: false,
     }
 }
 

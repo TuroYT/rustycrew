@@ -130,7 +130,12 @@ impl World {
 
     /// Starts a server with both fake agents set up, and a browser paired with full access.
     pub async fn start(&self) -> (Server, Client) {
-        let server = Server::start(self).await;
+        self.start_with(&[]).await
+    }
+
+    /// The same, with more options of `serve`.
+    pub async fn start_with(&self, options: &[&str]) -> (Server, Client) {
+        let server = Server::start_with(self, options).await;
         let client = server.pair(self, false).await;
         self.set_up_agents(&client).await;
         (server, client)

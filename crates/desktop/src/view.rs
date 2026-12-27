@@ -354,8 +354,10 @@ fn accept(from: &str, body: &str, site: &Option<String>) -> Option<Message> {
 fn permission(kind: PermissionKind) -> PermissionResponse {
     match kind {
         // Reading the clipboard is for the terminal. Only Windows has a kind for it, and one
-        // for the second file that is saved in a row.
-        PermissionKind::Notifications
+        // for the second file that is saved in a row. The microphone is for dictation, which
+        // only asks once its button is pressed.
+        PermissionKind::Microphone
+        | PermissionKind::Notifications
         | PermissionKind::ClipboardRead
         | PermissionKind::AutomaticDownloads
         | PermissionKind::Other => PermissionResponse::Allow,
@@ -379,7 +381,7 @@ fn build(builder: wry::WebViewBuilder, window: &Window) -> anyhow::Result<WebVie
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use webkit2gtk::{SecurityOrigin, WebContextExt, WebViewExt};
+    use webkit2gtk::{SecurityOrigin, SettingsExt, WebContextExt, WebViewExt};
     use wry::WebViewExtUnix;
 
     /// Before the first page: a page learns what it may do when its process starts.
@@ -389,6 +391,10 @@ mod linux {
             .settings()
             .is_some_and(|all| crate::pace::follow_screen(&all));
         tracing::info!(follows, "pace of the screen");
+        if let Some(settings) = web.settings() {
+            // Without it the page has no microphone to ask for, which dictation needs.
+            settings.set_enable_media_stream(true);
+        }
         if let Some(context) = web.context() {
             let shown = shown.clone();
             // The web view forgets the permissions it gave, so each start gives them again.

@@ -108,6 +108,7 @@ pub fn General() -> impl IntoView {
                 options=choices(TimeFormat::ALL, TimeFormat::label)
             />
         </Block>
+        <super::dictation::Dictation/>
         <Block title="Browser">
             <SwitchRow entry=&index::BROWSER_AGENTS binding=Server::new(|s| s.browser.agents, |s, v| s.browser.agents = v)/>
             <ChoiceRow

@@ -119,6 +119,7 @@ Unless a note says otherwise, a shortcut works everywhere but in a terminal and 
 | Choose the branch | `Ctrl+Shift+G` |
 | Use the previous worktree again | `Ctrl+Shift+L` |
 | Attach files | none |
+| Dictate, or stop dictating | `Ctrl+Alt+M` |
 | Put the message aside, or take it back | `Ctrl+S` |
 | Send and go to the next thread | `Ctrl+Enter` (in the message field, no turn running) |
 | Send the other way: queue instead of steer, or the reverse | `Ctrl+Enter` (in the message field, during a turn) |

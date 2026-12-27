@@ -112,6 +112,7 @@ fn open_app(data: PathBuf, timing: Timing) -> Shared {
         browser: crate::browser::Browser::default(),
         auth: Auth::new(),
         connect: crate::connect::Connect::default(),
+        dictation: Default::default(),
         machine: rustycrew_peer::MachineSecret::generate().unwrap(),
         config,
     })

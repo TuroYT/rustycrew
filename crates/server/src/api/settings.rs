@@ -61,6 +61,7 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
             "The instructions for commit messages can have {MAX_TEXT_CHARS} characters at most."
         )));
     }
+    check_dictation(&settings.dictation)?;
     check_agents(settings)?;
     check_keybindings(settings)?;
     check_known_agent(
@@ -71,6 +72,24 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
     )?;
     if let Some(writer) = &settings.writer {
         check_known_agent(app, settings, &writer.agent, "agent that writes texts")?;
+    }
+    Ok(())
+}
+
+fn check_dictation(dictation: &DictationSettings) -> Reply<()> {
+    let is_id = crate::dictation::is_id;
+    if !(dictation.live.is_empty() || is_id(&dictation.live)) || !is_id(&dictation.pieces) {
+        return Err(invalid(
+            "A model for dictation has a name such as elevenlabs/scribe-v3.",
+        ));
+    }
+    let language = &dictation.language;
+    let is_code =
+        matches!(language.len(), 2 | 3) && language.bytes().all(|b| b.is_ascii_lowercase());
+    if !language.is_empty() && !is_code {
+        return Err(invalid(
+            "The language for dictation is a code of two or three letters, such as fr.",
+        ));
     }
     Ok(())
 }

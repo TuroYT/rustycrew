@@ -9,6 +9,7 @@ pub mod auth;
 pub mod browser;
 pub mod connect;
 pub mod crew;
+pub mod dictation;
 pub mod files;
 pub mod git;
 pub mod ids;
@@ -40,6 +41,7 @@ pub use crew::{
     CREW_ACTIONS, CREW_LINE_CHARS, CREW_PREVIEW_CHARS, Crew, CrewAction, CrewId, CrewMember,
     CrewPhase, CrewRun, CrewState, CrewWork,
 };
+pub use dictation::*;
 pub use files::*;
 pub use git::*;
 pub use ids::*;

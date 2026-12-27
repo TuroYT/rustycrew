@@ -16,6 +16,7 @@ mod conversation;
 mod crash;
 mod delegation;
 mod devices;
+mod dictation;
 mod limits;
 mod pages;
 mod projects;

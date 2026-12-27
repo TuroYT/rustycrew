@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -336,6 +337,16 @@ class MachineActivity : Screen(), PageHost {
             choosing = null
             chosen.onReceiveValue(null)
             Toast.makeText(this, R.string.no_file_app, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun useMicrophone(request: PermissionRequest) {
+        act {
+            if (allow(Manifest.permission.RECORD_AUDIO)) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else {
+                request.deny()
+            }
         }
     }
 

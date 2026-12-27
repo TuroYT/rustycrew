@@ -15,6 +15,7 @@ use crate::{
     catalog::Catalog,
     config::{self, HomeLock, Running, local_url, machine_secret},
     connect::{self, Connect},
+    dictation::Dictation,
     engine::Engine,
     hub::{ClientId, Hub},
     mcp, scheduler,
@@ -116,6 +117,8 @@ impl Server {
         let machine = machine_secret(&config.home)?;
         let connect = Connect::load(&config, &store).await?;
 
+        let dictation = Dictation::load(&config);
+
         let app = Arc::new(App {
             boot_id: random_token()[..16].to_owned(),
             store,
@@ -126,6 +129,7 @@ impl Server {
             browser: Browser::default(),
             auth: Auth::new(),
             connect,
+            dictation,
             machine,
             config,
         });
@@ -196,6 +200,7 @@ impl Server {
                 .context("the web server stopped"),
         };
         let _ = stopping.send(true);
+        app.dictation.shutdown();
         let agents_ended = tokio::time::timeout(ENGINE_SHUTDOWN, app.engine.shutdown(&app))
             .await
             .is_ok();
