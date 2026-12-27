@@ -43,7 +43,7 @@ T3 Code does more. It has voice input, access through its own cloud with no serv
 to set up, an app for iOS, and support of its own for more agents.
 [What is missing here](docs/guide/differences-from-t3-code.md)
 
-**Status: early, version 0.1.1.** Much of the program was written in December 2026, so expect bugs.
+**Status: early, version 0.2.0.** Much of the program was written in December 2026, so expect bugs.
 
 ## What it does
 
@@ -53,6 +53,8 @@ to set up, an app for iOS, and support of its own for more agents.
   agents yourself.
 - One git worktree per thread if you want it, a diff for each turn, and revert.
 - A terminal, a file editor, search in project files, commits and GitHub pull requests.
+- A browser beside the conversation, for you and the agent. It uses the Chrome, Chromium, Edge or Brave
+  that you have.
 - Scheduled prompts, and token usage per agent and per model.
 - Past sessions of Claude Code and Codex, imported from your terminal and continued.
 - The subagents and workflows that an agent starts, each with its state and what it does.
@@ -67,7 +69,7 @@ to set up, an app for iOS, and support of its own for more agents.
 | Linux | Developed and used here | Tried by hand | |
 | macOS | Tested on GitHub's machines only | Compiled only, never run | A program that an agent starts in a session of its own (`setsid`), or that keeps running after its terminal shell exited, is not stopped with its owner |
 | Windows 10 (1809) and 11 | Native, without WSL; tested on GitHub's machines only | Tested on GitHub's machines only | Needs [Git for Windows](https://git-scm.com), because Claude Code runs its commands in its Bash |
-| Android app | | | Built from source, tried on emulators and not on a real phone: [android/README.md](android/README.md) |
+| Android app | | | Tried on emulators with Android 16 and 17, not on a real phone: [android/README.md](android/README.md) |
 | RustyCrew Connect | A container for Linux, built from source | | Access from anywhere through a server you host yourself: [docs/CONNECT.md](docs/CONNECT.md) |
 
 ## Install
@@ -76,14 +78,14 @@ to set up, an app for iOS, and support of its own for more agents.
 |---|---|
 | Windows 10 (1809) and 11 | Run `rustycrew-…-setup.exe` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest). It needs no administrator. |
 | Linux, desktop window | Unpack `rustycrew-desktop-….tar.gz` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest), put the program where it can stay, and run `rustycrew-desktop --add-to-menu`. It needs GTK 3 and WebKitGTK 4.1. |
+| Android 12 or later | Open `rustycrew-…-android.apk` from the [latest release](https://github.com/TuroYT/rustycrew/releases/latest) on the phone, and allow your browser to install apps. |
 | Linux and macOS, server and command line | `curl -fsSL https://raw.githubusercontent.com/TuroYT/rustycrew/main/scripts/install.sh \| sh` |
 
 The Linux programs need glibc 2.35 or newer. The Windows programs are not signed, so SmartScreen may
 warn: choose **More info**, then **Run anyway**. Each release has a `SHA256SUMS` file, and
 `gh attestation verify FILE --repo TuroYT/rustycrew` tells whether GitHub built a file from this source.
 
-You also need at least one agent, installed and signed in, such as Claude Code. The Android app is not
-in the release yet.
+You also need at least one agent, installed and signed in, such as Claude Code.
 
 ## Build and run
 

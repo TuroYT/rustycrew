@@ -23,8 +23,7 @@ is about the versions we compared, in December 2026.
 
 ## Not here
 
-- An app for iOS. There is one for Android, which you build yourself for now and which was tried on
-  emulators only. Any phone can use the web page.
+- An app for iOS. There is [one for Android](pairing.md#with-the-android-app), which was tried on emulators only. Any phone can use the web page.
 - Access from anywhere through T3's cloud. In its place there is RustyCrew Connect, a relay that you
   host on a server of your own. [Tailscale or a reverse proxy](pairing.md) work as well.
 - In the [built-in browser](browser.md): recordings, cookies of your own browser, several profiles and a
@@ -47,7 +46,7 @@ nobody has asked for it.
 
 Open **Settings > General > Import from T3 Code** and press **Preview**. Untick what you do not want, then
 press **Import**. It takes projects, agents, settings and keyboard shortcuts. The files of T3 Code are
-never changed. Values marked as secret are not read: type them again in **Settings > Agents**.
+never changed. Values marked as secret are not read: type them again in **Settings > Providers**.
 
 In a terminal, `rustycrew import-t3-code` shows the preview and `--yes` imports, except for what belongs
 to the browser. Only the computer that RustyCrew runs on can import.

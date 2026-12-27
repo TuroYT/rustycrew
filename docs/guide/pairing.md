@@ -88,9 +88,15 @@ The end of the id is enough. Both commands also work while the server is stopped
 
 The app shows the same page, and adds what a browser on plain HTTP cannot do: notifications while it is
 closed, several machines in one list, a lock with the fingerprint or the PIN, and an encrypted
-connection on any network. You build it from the folder
-[`android`](https://github.com/TuroYT/rustycrew/blob/main/android/README.md). It is not
-in the release yet. It was tried on Android emulators, not on a real phone.
+connection on any network. It needs Android 12 or later and an up-to-date Android System WebView. It was
+tried on Android emulators, not on a real phone.
+
+1. On the phone, open the [latest release](https://github.com/TuroYT/rustycrew/releases/latest) and download the file that
+   ends in `-android.apk`.
+2. Open it. Android asks once whether your browser may install apps.
+
+The app talks to your machines and your Connect server only. It asks GitHub for a new version when you
+press the button for it, under **Settings > General > This phone**.
 
 In the app, choose **Scan a code** and scan the one that **Create link** or `rustycrew pair` shows.
 
