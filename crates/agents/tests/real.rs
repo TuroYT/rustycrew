@@ -1,7 +1,8 @@
 //! Real agents installed on this machine. Nothing here runs by default:
 //! `cargo test -p rustycrew-agents --test real -- --ignored --test-threads=1`.
 //!
-//! Only the last test sends a prompt, to a model that costs nothing.
+//! Only the last two tests send a prompt: one to a model that costs nothing, the other to the
+//! cheapest model of Claude Code.
 
 mod support;
 
@@ -120,6 +121,7 @@ async fn opencode_answers_with_a_free_model_and_reopens_its_conversation() {
         resume,
         fork: false,
         mcp: None,
+        extras: ClaudeExtras::default(),
     };
     let mut client = Client::start(spec(None)).await;
     client.patience = std::time::Duration::from_secs(120);
@@ -166,4 +168,54 @@ async fn opencode_answers_with_a_free_model_and_reopens_its_conversation() {
         .count();
     assert_eq!(said, 1, "the history that was replayed is not shown again");
     println!("reopened: {}", again.answers(0));
+}
+
+/// One short turn with both switches on, away from the settings of the user, who may have
+/// turned Code Mode off there.
+#[tokio::test]
+#[ignore = "needs Claude Code, its sign-in and its extension, and costs a little"]
+async fn claude_code_starts_with_its_browser_and_runs_a_script() {
+    let world = World::new();
+    let alone = ["--setting-sources", "", "--no-session-persistence"];
+    let spec = SessionSpec {
+        launch: launch(Driver::Claude, "claude", &alone),
+        cwd: world.project.path().to_owned(),
+        model: Some("haiku".to_owned()),
+        effort: None,
+        tuning: Default::default(),
+        mode: PermissionMode::FullAccess,
+        plan: false,
+        resume: None,
+        fork: false,
+        mcp: None,
+        extras: ClaudeExtras {
+            chrome: true,
+            code_mode: true,
+        },
+    };
+    let mut client = Client::start(spec).await;
+    client.patience = std::time::Duration::from_secs(120);
+    client
+        .prompt(
+            "In one script, run `echo one` and return how many letters it printed. Then say done.",
+        )
+        .await;
+    let ended = client.ended().await;
+    println!("{:?} {:?} {:?}", ended.status, ended.error, ended.usage);
+    for row in &client.rows {
+        println!("{:?}", row.body);
+    }
+    assert_eq!(ended.status, TurnStatus::Completed, "{:?}", ended.error);
+    let warned = client.rows.iter().any(
+        |row| matches!(&row.body, ItemBody::Notice { level, .. } if *level != NoticeLevel::Info),
+    );
+    assert!(!warned, "the browser and Code Mode are there");
+    let tools = client.tools();
+    let script = tools
+        .iter()
+        .find(|call| call.name == "REPL")
+        .expect("a script");
+    assert_eq!(script.status, ToolStatus::Completed);
+    assert!(script.input["code"].is_string() && script.output.contains('3'));
+    assert!(tools.iter().any(|call| call.kind == ToolKind::Command));
 }

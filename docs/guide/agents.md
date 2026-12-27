@@ -32,6 +32,45 @@ takes up to 20 seconds and sends nothing to a model.
 On Windows, Claude Code runs its commands in Git Bash, which comes with
 [Git for Windows](https://git-scm.com).
 
+**Settings > Providers > Claude Code** has two switches, both off at first. If you added Claude Code
+several times, each entry has its own. Only a device with full access can change them.
+
+### Claude in Chrome
+
+Claude can use your own browser: open pages, read them, click, type and send forms. It acts there as you,
+with every account you are signed in to. You choose in the extension on which sites. If you only want
+Claude to look at the app it builds, the [built-in browser](browser.md) keeps your accounts out of it.
+
+It needs, on the computer that runs RustyCrew:
+
+- Chrome, open, with the [Claude extension](https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn).
+  Edge and other browsers made from Chromium work if the extension does.
+- The extension and Claude Code signed in to the same account, with a paid Claude plan. An API key is
+  not enough.
+
+A change applies from the next message of each thread, and Claude Code then starts with the browser each time.
+If the extension is not found, or Claude Code leaves the browser out, the thread starts all the same and a
+line in it says why.
+
+### Code Mode
+
+Claude writes a short script that calls many tools in one go, where it otherwise makes one call at a
+time. This is an [experiment of Claude Code](https://code.claude.com/docs/en/code-mode), which not every model can do.
+
+In the thread, a script has a line of its own. Open it to read the code and what came out of it. The
+commands, reads and edits that it made follow it, and ask for your approval like any other. In the mode
+**Auto**, Claude Code judges the script as a whole.
+
+Turned on, it applies to new threads: one that began without it goes on without it. Turned off, every
+thread leaves it with its next message.
+
+Claude Code lets an "off" of your own win over this switch. If the thread says that Code Mode is not
+available because of an off value, remove the line `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` from
+`~/.claude/settings.json`, on the computer that runs RustyCrew.
+
+Claude Code says that its browser and Code Mode do not go together yet. You can turn on both, and a line
+in the thread tells you if the browser was left out.
+
 ## Codex
 
 1. Install the [Codex CLI](https://developers.openai.com/codex/cli).

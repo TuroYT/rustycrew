@@ -158,6 +158,12 @@ pub struct AgentSettings {
     pub env: BTreeMap<String, String>,
     /// Model ids offered besides those the agent lists.
     pub extra_models: Vec<String>,
+    /// Connect Claude Code to the browser of this machine through its extension. Only for
+    /// [`Driver::Claude`].
+    pub chrome: bool,
+    /// Have Claude Code write scripts that make several tool calls. Only for
+    /// [`Driver::Claude`].
+    pub code_mode: bool,
 }
 
 impl Default for AgentSettings {
@@ -170,6 +176,8 @@ impl Default for AgentSettings {
             args: Vec::new(),
             env: BTreeMap::new(),
             extra_models: Vec::new(),
+            chrome: false,
+            code_mode: false,
         }
     }
 }
@@ -257,6 +265,21 @@ mod tests {
         stored["agent_updates"] = false.into();
         let read: Settings = serde_json::from_value(stored).unwrap();
         assert_eq!(read, with_env("x"));
+    }
+
+    #[test]
+    fn the_modes_of_claude_code_are_off_in_older_settings() {
+        // As 0.1.1 wrote them.
+        let stored = r#"{"agents":{"claude":{"enabled":true,"name":"","driver":null,
+            "command":"","args":["--verbose"],"env":{},"extra_models":["x"]}}}"#;
+        let read: Settings = serde_json::from_str(stored).unwrap();
+        let claude = &read.agents[&AgentId::new("claude")];
+        assert_eq!(claude.args, ["--verbose"]);
+        assert!(!claude.chrome && !claude.code_mode);
+        assert_eq!(
+            AgentSettings::default(),
+            serde_json::from_str("{}").unwrap()
+        );
     }
 
     #[test]

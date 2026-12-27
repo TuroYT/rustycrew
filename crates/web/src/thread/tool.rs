@@ -3,12 +3,13 @@
 
 use super::ansi;
 use super::chat::Chat;
+use super::code::Code;
 use super::copy::CopyButton;
 use super::markdown::links::safe_url;
 use super::markdown::{Markdown, web_link};
 use super::output::{self, Section};
 use super::patch::{Patch, counts, read};
-use super::words::bare_command;
+use super::words::{bare_command, is_script};
 use crate::panel::{FileIcon, Surface};
 use crate::paths::{is_absolute, last_slash};
 use crate::ui::float::on_resize;
@@ -76,6 +77,7 @@ pub struct Details {
 impl Details {
     pub fn view(self) -> AnyView {
         match self.call.kind {
+            _ if is_script(&self.call) => self.script(),
             ToolKind::Command => self.command(),
             ToolKind::Edit if !self.call.changes.is_empty() => self.edit(),
             ToolKind::Read => self.read(),
@@ -114,6 +116,29 @@ impl Details {
                     <Output text=self.output end=true done/>
                     {code.map(|code| view! { <p class="exit-code">{format!("Exit code {code}")}</p> })}
                     {self.cut()}
+                </div>
+            </div>
+        }
+        .into_any()
+    }
+
+    /// The script as code. The calls it made have lines of their own below.
+    fn script(self) -> AnyView {
+        let Some(code) = self.input("code").map(str::to_owned) else {
+            return self.raw();
+        };
+        let done = self.is_done();
+        let cut = self.cut();
+        let copied = StoredValue::new(code.clone());
+        view! {
+            <div class="command-frame" dir="ltr">
+                <div class="script">
+                    <Code language="js" text=Signal::stored(code)/>
+                    <CopyButton label="Copy script" text=move || copied.get_value()/>
+                </div>
+                <div class="command-output">
+                    <Output text=self.output end=false done/>
+                    {cut}
                 </div>
             </div>
         }

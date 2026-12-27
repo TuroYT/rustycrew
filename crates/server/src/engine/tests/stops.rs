@@ -222,6 +222,34 @@ async fn restarting_the_session_ends_the_turn() {
     assert!(said(&view).last().unwrap().contains("1. endless"));
 }
 
+/// The fake agent has no browser, so a session that was started for one says so.
+#[tokio::test]
+async fn a_switch_of_claude_code_applies_from_the_next_message() {
+    let told = |view: &ThreadView| {
+        let warned = |item: &&Item| match &item.body {
+            ItemBody::Notice { text, .. } => text.contains("Claude in Chrome"),
+            _ => false,
+        };
+        view.items.iter().filter(warned).count()
+    };
+    let world = World::new().await;
+    let turn_chrome = async |on: bool| {
+        world
+            .set(|settings| settings.agents.get_mut(&"fake".into()).unwrap().chrome = on)
+            .await;
+    };
+    let id = world.start("hello").await;
+    assert_eq!(told(&world.settled(&id).await), 0);
+    turn_chrome(true).await;
+    let view = world.turn(&id, "history").await;
+    assert_eq!(told(&view), 1);
+    assert_eq!(statuses(&view), [TurnStatus::Completed; 2]);
+    assert!(said(&view).last().unwrap().contains("1. hello"));
+    assert_eq!(told(&world.turn(&id, "hello").await), 1, "the same session");
+    turn_chrome(false).await;
+    assert_eq!(told(&world.turn(&id, "hello").await), 1);
+}
+
 #[tokio::test]
 async fn shutdown_does_not_wait_forever_for_a_snapshot() {
     let timing = Timing {

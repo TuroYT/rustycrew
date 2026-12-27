@@ -5,7 +5,7 @@ use crate::{
     Shared,
     util::{first_chars, internal},
 };
-use rustycrew_agents::{AgentCommand, AgentEvent, Prompt, Session, SessionSpec};
+use rustycrew_agents::{AgentCommand, AgentEvent, ClaudeExtras, Prompt, Session, SessionSpec};
 use rustycrew_proto::*;
 use std::{path::Path, time::Duration};
 use tokio::time::timeout;
@@ -129,6 +129,8 @@ impl Engine {
             resume: None,
             fork: false,
             mcp: None,
+            // A short text needs neither a browser nor scripts.
+            extras: ClaudeExtras::default(),
         };
         let mut session = rustycrew_agents::start(spec).await.map_err(failed)?;
         let answer = timeout(TIME_LIMIT, ask(&mut session, prompt.to_owned())).await;

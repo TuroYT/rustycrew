@@ -1375,3 +1375,155 @@ fn a_workflow_ends_with_its_process_and_one_without_a_call_has_a_row() {
     assert_eq!(known.members[0].state, CrewState::Stopped);
     assert_eq!(tool(&rows(&said)[0].1).status, ToolStatus::Cancelled);
 }
+
+/// One turn of Claude Code 2.1.358 in Code Mode: a script that fails, then one that works.
+/// Reduced to the frames that matter here, with identifiers and paths replaced.
+const SCRIPTS: &str = include_str!("../../tests/fixtures/claude_scripts.jsonl");
+
+#[test]
+fn the_scripts_of_code_mode_get_a_row_around_their_calls() {
+    let mut machine = connected();
+    prompt(&mut machine, "Run two scripts");
+    let mut seen = Vec::new();
+    for line in SCRIPTS.lines() {
+        machine.frame(line);
+        let effects = machine.take();
+        let hooked = line.contains("hook_callback");
+        let answered = effects
+            .frames
+            .iter()
+            .any(|f| f["type"] == "control_response");
+        assert_eq!(
+            hooked, answered,
+            "a hook that is not answered holds the script"
+        );
+        seen.extend(effects.events);
+    }
+    let rows = rows(&seen);
+    let told: Vec<_> = rows
+        .iter()
+        .filter_map(|(_, body)| match body {
+            ItemBody::Tool(call) => Some((&*call.name, &*call.title, call.status, &*call.output)),
+            ItemBody::Notice { .. } => panic!("told twice: {body:?}"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told.len(), 4, "{told:?}");
+    let (name, title, status, output) = told[0];
+    assert_eq!((name, title), ("REPL", "Run echo one, then throw boom"));
+    assert_eq!(status, ToolStatus::Failed);
+    assert!(output.starts_with("one\nError: boom\n"), "{output}");
+    assert_eq!(told[1], ("Bash", "echo one", ToolStatus::Completed, "one"));
+    assert_eq!(
+        told[2],
+        (
+            "REPL",
+            "Log hi, echo two, return object",
+            ToolStatus::Completed,
+            "two\n{ a: 1 }"
+        )
+    );
+    assert_eq!(told[3], ("Bash", "echo two", ToolStatus::Completed, "two"));
+    let code = tool(&rows[0].1).input["code"].as_str().unwrap();
+    assert!(code.contains("throw new Error('boom');"), "{code}");
+}
+
+fn script_hook(event: &str, more: Value) -> Value {
+    let mut call = json!({"hook_event_name": event, "tool_name": "REPL", "tool_use_id": "s",
+        "cwd": "/work", "tool_input": {"code": "1", "description": "Count"}});
+    for (key, value) in more.as_object().into_iter().flatten() {
+        call[key] = value.clone();
+    }
+    json!({"type": "control_request", "request_id": "h",
+        "request": {"subtype": "hook_callback", "callback_id": "script", "input": call}})
+}
+
+#[test]
+fn a_script_that_is_stopped_or_ends_late_has_its_end_told() {
+    // Stopped by the user.
+    let mut machine = connected();
+    prompt(&mut machine, "x");
+    events(&mut machine, script_hook("PreToolUse", json!({})));
+    machine.command(AgentCommand::Interrupt);
+    let stopped = json!({"tool_response": {"code": "1", "stdout": "", "error": "Stopped"}});
+    let told = rows(&events(&mut machine, script_hook("PostToolUse", stopped)));
+    assert_eq!(tool(&told[0].1).status, ToolStatus::Cancelled);
+
+    // In the background, past the end of its turn.
+    let mut machine = connected();
+    prompt(&mut machine, "x");
+    events(&mut machine, script_hook("PreToolUse", json!({})));
+    let ended = events(
+        &mut machine,
+        json!({"type": "result", "subtype": "success"}),
+    );
+    assert_eq!(tool(&rows(&ended)[0].1).status, ToolStatus::Cancelled);
+    let done = json!({"tool_response": {"code": "1", "stdout": "é", "result": null}});
+    let told = rows(&events(&mut machine, script_hook("PostToolUse", done)));
+    assert_eq!(told[0].0, "s");
+    let call = tool(&told[0].1);
+    assert_eq!((call.status, &*call.output), (ToolStatus::Completed, "é"));
+    assert!(call.ended_at.is_some());
+
+    // One of an agent that has no row, and one without an id.
+    let hidden = script_hook("PreToolUse", json!({"agent_id": "nobody"}));
+    assert!(events(&mut machine, hidden).is_empty());
+    let nameless = script_hook("PreToolUse", json!({"tool_use_id": null}));
+    assert!(events(&mut machine, nameless).is_empty());
+}
+
+fn warnings(events: &[AgentEvent]) -> Vec<String> {
+    let bodies = events.iter().filter_map(|event| match event {
+        AgentEvent::Item {
+            body: ItemBody::Notice { text, .. },
+            ..
+        } => Some(text.clone()),
+        _ => None,
+    });
+    bodies.collect()
+}
+
+#[test]
+fn the_user_learns_once_why_code_mode_is_off() {
+    let mut machine = connected();
+    let refused = json!({"type": "system", "subtype": "notification", "key": "code-mode-opt-in",
+        "text": "Code Mode (experimental) isn't available: it is off.",
+        "code_mode_refusal": "turned_off"});
+    let told = warnings(&events(&mut machine, refused.clone()));
+    assert_eq!(
+        told,
+        ["Code Mode (experimental) isn't available: it is off."]
+    );
+    machine.connect();
+    machine.take();
+    assert!(events(&mut machine, refused).is_empty());
+    // A conversation from before the switch goes on as it was: nothing to warn about.
+    let mut machine = connected();
+    let earlier = json!({"type": "system", "subtype": "notification", "key": "code-mode-opt-in",
+        "text": "Code Mode is on, but this session isn't using it"});
+    assert!(events(&mut machine, earlier).is_empty());
+}
+
+#[test]
+fn a_browser_that_is_not_there_is_told_once_and_only_when_expected() {
+    let init = json!({"type": "system", "subtype": "init", "session_id": "a", "mcp_servers": []});
+    let mut machine = connected();
+    assert!(warnings(&events(&mut machine, init.clone())).is_empty());
+    let extras = ClaudeExtras {
+        chrome: true,
+        code_mode: false,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build();
+    let browser = runtime
+        .unwrap()
+        .block_on(super::extras::Browser::expected(extras, &[]));
+    machine.expect_browser(browser);
+    let told = warnings(&events(&mut machine, init.clone()));
+    assert!(
+        told.len() == 1 && told[0].contains("Claude in Chrome"),
+        "{told:?}"
+    );
+    assert!(warnings(&events(&mut machine, init)).is_empty());
+}
