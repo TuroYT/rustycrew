@@ -9,7 +9,7 @@ use rustycrew_connect_api::{
     link::{LinkOffer, MachineList},
 };
 use rustycrew_peer::{Side, Versions, *};
-use rustycrew_proto::{ClientFrame, Outcome, ServerFrame, rpc::Rpc};
+use rustycrew_proto::{BrowserFrame, ClientFrame, Outcome, ServerFrame, rpc::Rpc};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -392,6 +392,22 @@ impl Phone {
                             panic!("{outcome:?}")
                         };
                         return serde_json::from_value(value).unwrap();
+                    }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// The next picture of a page, and the size of the message that brought it.
+    pub async fn picture(&mut self, circuit: u32) -> (BrowserFrame, usize) {
+        loop {
+            match self.next(circuit).await {
+                Some(Event::Message { bytes, .. }) => {
+                    if let ServerFrame::Browser { frame, .. } =
+                        serde_json::from_slice(&bytes).unwrap()
+                    {
+                        return (frame, bytes.len());
                     }
                 }
                 other => panic!("{other:?}"),

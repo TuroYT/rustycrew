@@ -5,6 +5,7 @@ use crate::{
     harness::*,
 };
 use rustycrew_browser::find;
+use rustycrew_peer::{Goal, PairingKey};
 use rustycrew_proto::{rpc::*, *};
 use serde_json::json;
 use std::{
@@ -22,6 +23,13 @@ const SHOP: &str = "<!doctype html><meta charset=utf-8><title>Shop</title>\
     <button onclick=\"document.title=confirm('Sure é?')?'yes':'no'\">Ask</button>\
     <select onchange=\"document.title=value\"><option>one<option>two</select>\
     <a href=/file.zip>Download</a><div style='height:4000px'></div>";
+
+/// Nothing can make a small picture of it.
+const NOISE: &str = "<!doctype html><title>Noise</title><style>body{margin:0}</style>\
+    <canvas id=c width=3840 height=2160></canvas><script>\
+    const pen=c.getContext('2d'),all=pen.createImageData(3840,2160);\
+    for(let i=0;i<all.data.length;i++)all.data[i]=i%4==3?255:Math.random()*256;\
+    pen.putImageData(all,0,0)</script>";
 
 /// A small local site.
 struct Site {
@@ -43,11 +51,13 @@ impl Site {
                     let read = stream.read(&mut request).await.unwrap_or(0);
                     let request = String::from_utf8_lossy(&request[..read]).into_owned();
                     let is_file = request.starts_with("GET /file.zip");
-                    seen.lock().unwrap().push(request);
-                    let (kind, body) = match is_file {
-                        true => ("application/zip", "zip"),
-                        false => ("text/html", SHOP),
+                    let is_noise = request.starts_with("GET /noise");
+                    let (kind, body) = match (is_file, is_noise) {
+                        (true, _) => ("application/zip", "zip"),
+                        (_, true) => ("text/html", NOISE),
+                        _ => ("text/html", SHOP),
                     };
+                    seen.lock().unwrap().push(request);
                     let head = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\nconnection: close\r\n\
                          content-length: {}\r\n\r\n",
@@ -251,6 +261,49 @@ async fn a_page_is_opened_seen_and_used() {
             state.page(&id).is_none().then_some(())
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_page_is_seen_through_connect_however_large_its_picture() {
+    let world = World::new();
+    let (server, client) = world.start().await;
+    if !offer_browser(&client).await {
+        return;
+    }
+    let connect = Connect::start().await;
+    let ada = connect.owner("ada").await;
+    crate::connect::link(&world, &connect, &ada).await;
+    let machines = ada
+        .sees("the machine", |all| all.iter().any(|one| one.online))
+        .await;
+    let site = Site::start().await;
+    let thread = thread(&world, &client).await;
+    let id = open(&client, &thread, &site.url("/noise")).await;
+
+    let mut phone = Phone::dial(&ada, 1).await.unwrap();
+    let code = server.code(&world, false).await;
+    let goal = Goal::Pair(PairingKey::from_code(&code).unwrap());
+    let circuit = phone.enter(goal, &machines[0].id).await.unwrap();
+    let watch = BrowserWatch {
+        id: id.clone(),
+        width: 3840,
+        height: 2160,
+        scale: 1.0,
+    };
+    phone.call(circuit, watch).await;
+    loop {
+        let (frame, size) = phone.picture(circuit).await;
+        assert!(size < 8 << 20, "{size}");
+        // The first ones are of the empty page.
+        if size > 1 << 20 {
+            assert_eq!((frame.width, frame.height), (3840.0, 2160.0));
+            println!("a picture of {size} bytes");
+            break;
+        }
+        let number = frame.number;
+        let id = id.clone();
+        phone.call(circuit, BrowserSeen { id, number }).await;
+    }
 }
 
 // Elsewhere the system does not tell which process is the browser of this test.

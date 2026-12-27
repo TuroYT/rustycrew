@@ -66,6 +66,13 @@ impl Level {
         }
     }
 
+    fn lower(self) -> Self {
+        match self {
+            Self::Full => Self::Less,
+            Self::Less | Self::Least => Self::Least,
+        }
+    }
+
     /// The level for a connection on which a frame takes `trip` to be seen.
     fn after(self, trip: Duration) -> Self {
         const SLOW: Duration = Duration::from_millis(250);
@@ -114,12 +121,20 @@ impl Viewer {
     }
 }
 
+/// When to ask for one more frame. The browser has two on their way, so the last answer may
+/// still be waiting for its time.
+fn next_answer(last: Option<Instant>, now: Instant) -> Instant {
+    last.map_or(now, |last| now.max(last + PACE))
+}
+
 /// The frames of one page.
 #[derive(Default)]
 pub struct Stream {
     cast: Option<Cast>,
     pub level: Level,
     level_since: Option<Instant>,
+    /// The best level at which pictures of this page are small enough to be sent.
+    best: Level,
     last: Option<Frame>,
     count: u64,
     /// The number of a frame that the browser waits to hear about.
@@ -181,14 +196,26 @@ impl Stream {
         true
     }
 
+    /// The page, or its size, is another one.
+    pub fn forget_best(&mut self) {
+        self.best = Level::Full;
+    }
+
+    fn still_quality(&self) -> u8 {
+        match self.best {
+            Level::Full => STILL_QUALITY,
+            _ => Level::Less.quality(),
+        }
+    }
+
     fn answer(&mut self, page: &Page) {
         let Some(number) = self.owed.take() else {
             return;
         };
-        let wait = self
-            .answered
-            .map_or(Duration::ZERO, |at| PACE.saturating_sub(at.elapsed()));
-        self.answered = Some(Instant::now() + wait);
+        let now = Instant::now();
+        let at = next_answer(self.answered, now);
+        self.answered = Some(at);
+        let wait = at - now;
         if wait.is_zero() {
             return page.took_frame(number);
         }
@@ -234,6 +261,14 @@ impl Tab {
         let Some(live) = &mut self.live else {
             return;
         };
+        let is_too_large = data.len() > MAX_FRAME;
+        if is_too_large && live.stream.level != Level::Least {
+            live.stream.best = live.stream.level.lower();
+            live.stream.level = live.stream.best;
+            live.stream.level_since = Some(Instant::now());
+            // Starts it anew, which also answers this one.
+            return self.show();
+        }
         live.stream.owed = Some(number);
         if !live.stream.take(data, metrics) {
             return live.stream.answer(&live.page);
@@ -280,7 +315,7 @@ impl Tab {
         };
         let stream = &mut live.stream;
         let since = *stream.level_since.get_or_insert_with(Instant::now);
-        let level = stream.level.after(trip);
+        let level = stream.level.after(trip).max(stream.best);
         if level != stream.level && since.elapsed() > SETTLES_IN {
             stream.level = level;
             stream.level_since = Some(Instant::now());
@@ -289,7 +324,7 @@ impl Tab {
     }
 
     /// Whether the page came to rest and deserves a sharp picture.
-    fn wants_still(&mut self) -> Option<Page> {
+    fn wants_still(&mut self) -> Option<(Page, u8)> {
         let is_watched = self.is_watched();
         // It cannot be drawn while it waits for an answer.
         let is_blocked = self.info.dialog.is_some();
@@ -300,7 +335,7 @@ impl Tab {
             return None;
         }
         stream.needs_still = false;
-        Some(live.page.clone())
+        Some((live.page.clone(), stream.still_quality()))
     }
 
     /// What time brings: marks that end, and pages nobody looks at.
@@ -414,11 +449,11 @@ impl Browser {
         for (id, tab) in &mut state.tabs {
             tab.age();
             tab.deliver(&app.hub);
-            if let Some(page) = tab.wants_still() {
+            if let Some((page, quality)) = tab.wants_still() {
                 let (app, id) = (app.clone(), id.clone());
                 tokio::spawn(async move {
                     // One that is busy will move again.
-                    if let Ok(data) = page.picture(Some(STILL_QUALITY), None).await
+                    if let Ok(data) = page.picture(Some(quality), None).await
                         && let Some(tab) = app.browser.state().tabs.get_mut(&id)
                     {
                         tab.sharpened(&app.hub, &data);
@@ -455,6 +490,16 @@ mod tests {
         for level in [Level::Full, Level::Less, Level::Least] {
             assert_eq!(level.after(fair), level);
         }
+    }
+
+    #[test]
+    fn answers_keep_their_distance() {
+        let now = Instant::now();
+        assert_eq!(next_answer(None, now), now);
+        let second = next_answer(Some(now), now);
+        assert_eq!(second, now + PACE);
+        assert_eq!(next_answer(Some(second), now), now + PACE * 2);
+        assert_eq!(next_answer(Some(now), now + PACE * 3), now + PACE * 3);
     }
 
     #[test]

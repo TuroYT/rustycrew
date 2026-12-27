@@ -9,7 +9,7 @@ fn online(count: usize) -> impl Fn(&[rustycrew_connect_api::Machine]) -> bool {
 }
 
 /// Puts the machine of a world in the list, as its user does.
-async fn link(world: &World, connect: &Connect, browser: &Browser) -> Exit {
+pub async fn link(world: &World, connect: &Connect, browser: &Browser) -> Exit {
     let linking = Linking::start(world, connect).await;
     let asked = browser.ask_for(&linking.code).await;
     assert_eq!(asked.status, 204, "{asked:?}");

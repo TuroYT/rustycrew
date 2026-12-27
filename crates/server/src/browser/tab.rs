@@ -263,6 +263,7 @@ impl Tab {
                 live.page.set_dark(dark);
             }
             live.metrics = Some(metrics);
+            live.stream.forget_best();
             live.page.set_metrics(metrics);
         }
         live.stream.cast(&live.page, metrics, watched);

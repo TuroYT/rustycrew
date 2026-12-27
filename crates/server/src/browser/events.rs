@@ -248,6 +248,7 @@ impl Tab {
         live.loader = text(frame, "loaderId").to_owned();
         // Elements of the page before.
         live.refs.clear();
+        live.stream.forget_best();
         self.info.menu = None;
         let failed = live.failure.take();
         let Some(url) = frame["unreachableUrl"]
