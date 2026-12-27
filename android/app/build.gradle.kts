@@ -78,7 +78,7 @@ android {
 
 dependencies {
     // Named by the generated Kotlin.
-    compileOnly("androidx.annotation:annotation:1.10.0")
+    compileOnly("androidx.annotation:annotation:1.11.0")
     // CameraX and ZXing read pairing codes without Google's services.
     implementation("androidx.activity:activity-ktx:1.13.1")
     implementation("androidx.camera:camera-camera2:1.7.0")
