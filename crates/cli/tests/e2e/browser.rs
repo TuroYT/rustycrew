@@ -621,11 +621,11 @@ async fn a_web_page_in_the_size_of_a_phone_is_pressed_where_it_shows() {
             })()",
         )
         .await;
-    page.picture_everywhere("as-phone").await;
-    let [left, top, width] = serde_json::from_value(place).unwrap();
-    let scale: f64 = width / 980.0;
+    let [left, top, width]: [f64; 3] = serde_json::from_value(place).unwrap();
+    let scale = width / 980.0;
     page.click(left + 100.0 * scale, top + 60.0 * scale).await;
-    until_page(&client, "the button", |tab| tab.title == "Hello ").await;
+    until_page(&client, "the button", |tab| tab.title == "Hello").await;
+    page.picture_everywhere("as-phone").await;
 
     let long = format!("accounts.google.com.{}.localhost", "x".repeat(50));
     let long = site.url("/").replacen("127.0.0.1", &long, 1);
