@@ -6,8 +6,26 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-28
+
+The new phone layout was not tried on a real phone.
+
+### Added
+
+- RustyCrew Connect can be opened to anyone, with limits, an overview for its owner, and pages for the
+  legal notice, privacy and terms. It stays on invitation until the owner opens it.
+- Adding a phone through Connect shows a QR code in one click.
+
+### Changed
+
+- On a touch screen, buttons and rows are larger, and the right panel takes the width of a phone.
+- Long code blocks stay smooth while they are written.
+
 ### Fixed
 
+- A thread stays "Working" while the agents it started in the background still run.
+- The wheel and the touchpad scroll up past a long message.
+- No QR code is offered for an address that only the computer itself can open.
 - Importing from T3 Code turns `--chrome` into the Claude in Chrome switch instead of keeping it as an
   argument.
 - The preview of an import no longer lists an agent as changed when T3 Code only repeats its usual name
