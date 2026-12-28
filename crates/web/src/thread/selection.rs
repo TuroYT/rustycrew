@@ -1,5 +1,5 @@
-//! What is selected in the conversation: it is copied as the agent wrote it, with its
-//! marks, and can be answered to. Styles: `styles/thread.css`.
+//! What is selected in the conversation: it is copied with its Markdown marks, except those
+//! of code in a line, and can be answered to. Styles: `styles/thread.css`.
 
 use super::chat::Chat;
 use super::turn::quote;
@@ -171,7 +171,8 @@ fn words(piece: &Piece) -> String {
         "strong" => marked("**"),
         "em" => marked("*"),
         "s" => marked("~~"),
-        "code" => code(&piece.plain()),
+        // Without its marks: what is copied here is mostly pasted into a terminal or a form.
+        "code" => piece.plain(),
         "br" => "\n".to_owned(),
         "input" => String::new(),
         "a" => {
@@ -185,24 +186,13 @@ fn words(piece: &Piece) -> String {
             let label = piece.plain();
             let place = label.rsplit_once(':').map(|(_, line)| line);
             let place = place.filter(|line| line.parse::<u32>().is_ok());
-            code(&match place {
+            match place {
                 Some(line) => format!("{}:{line}", piece.text),
                 None => piece.text.clone(),
-            })
+            }
         }
         _ => inside(),
     }
-}
-
-/// With more marks around than there are inside.
-fn code(text: &str) -> String {
-    let marks = "`".repeat(longest(text) + 1);
-    let space = if text.starts_with('`') || text.ends_with('`') {
-        " "
-    } else {
-        ""
-    };
-    format!("{marks}{space}{text}{space}{marks}")
 }
 
 fn fence(language: &str, text: &str) -> String {
@@ -444,7 +434,7 @@ mod tests {
                 of("strong", vec![text("a")]),
                 text(" "),
                 of("em", vec![text(" ")]),
-                of("code", vec![text("b`")]),
+                of("code", vec![text("https://b.c/login")]),
                 text(" "),
                 link,
                 text(" "),
@@ -455,7 +445,7 @@ mod tests {
         )];
         assert_eq!(
             markdown(&pieces),
-            "**a**  `` b` `` [é](https://a.b) https://a.b `src/a.rs:12`"
+            "**a**  https://b.c/login [é](https://a.b) https://a.b src/a.rs:12"
         );
         assert_eq!(markdown(&[]), "");
         // A part of a paragraph.
