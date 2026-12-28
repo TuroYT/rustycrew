@@ -8,6 +8,27 @@ use rustycrew_proto::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+#[test]
+fn a_text_of_its_own_is_what_the_model_reads() {
+    let answer = |text: Option<&str>, picture: Option<&str>| {
+        super::Answer {
+            value: json!({ "url": "u" }),
+            text: text.map(str::to_owned),
+            picture: picture.map(str::to_owned),
+        }
+        .into_result()
+    };
+    // Claude Code would show the structured content and drop this text.
+    let said = answer(Some("the page"), Some("jpeg"));
+    assert!(said.get("structuredContent").is_none(), "{said}");
+    assert_eq!(said["content"][0]["text"], "the page");
+    assert_eq!(said["content"][1]["data"], "jpeg");
+
+    let data = answer(None, None);
+    assert_eq!(data["structuredContent"], json!({ "url": "u" }));
+    assert_eq!(data["content"][0]["text"], r#"{"url":"u"}"#);
+}
+
 fn request(id: u32, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }

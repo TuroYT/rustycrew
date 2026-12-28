@@ -85,12 +85,19 @@ impl From<Value> for Answer {
 
 impl Answer {
     fn into_result(self) -> Value {
+        // Claude Code gives its model the structured content instead of the content
+        // when there is one: a text of its own goes without.
+        let structured = self.text.is_none();
         let text = self.text.unwrap_or_else(|| self.value.to_string());
         let mut content = vec![json!({ "type": "text", "text": text })];
         if let Some(data) = self.picture {
             content.push(json!({ "type": "image", "data": data, "mimeType": "image/jpeg" }));
         }
-        json!({ "content": content, "structuredContent": self.value, "isError": false })
+        let mut result = json!({ "content": content, "isError": false });
+        if structured {
+            result["structuredContent"] = self.value;
+        }
+        result
     }
 }
 
