@@ -189,19 +189,27 @@
 @media (max-width: 767px) {
   .settings-nav {
     width: 3.5rem;
+    padding-inline: 0.375rem;
   }
-  .settings-nav:not(:focus-within) h2,
-  .settings-nav:not(:focus-within) a > span,
-  .settings-nav:not(:focus-within) .settings-search-input,
-  .settings-nav:not(:focus-within) .settings-search-key {
+  .settings-nav:not(:has(.settings-search-input:focus, .settings-results, :focus-visible))
+    :is(h2, a > span, .settings-search-key) {
     display: none;
+  }
+  /* Out of sight over the glass, where a tap still reaches it. */
+  .settings-nav:not(:has(.settings-search-input:focus, .settings-results, :focus-visible))
+    .settings-search-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    padding: 0;
+    opacity: 0;
   }
   .settings-nav a,
   .settings-search {
     justify-content: center;
   }
-  /* The search opens over the page while it has the focus. */
-  .settings-nav:focus-within {
+  /* It opens over the page for the search and the keyboard, not for a link that was tapped. */
+  .settings-nav:has(.settings-search-input:focus, .settings-results, :focus-visible) {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
@@ -215,7 +223,6 @@
     display: none;
   }
 }
-
 /* The page: one column that starts under the title. No box holds it together, only the
    distances: near inside a row, wider between rows, wide between sections. */
 .settings-body {

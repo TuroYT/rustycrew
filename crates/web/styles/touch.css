@@ -1,0 +1,223 @@
+/* Under a finger: what is aimed at is 44px high and wide. It comes after the other sheets, so
+   that the sizes drawn for a pointer give way. See DESIGN.md. */
+
+@media (pointer: coarse) {
+  /* Threads */
+  .brand,
+  .search-field {
+    height: 2.75rem;
+  }
+  .empty-button {
+    min-height: 2.75rem;
+  }
+  .corner-button {
+    min-width: 2.75rem;
+    height: 2.75rem;
+  }
+  /* 44px from the middle of one button to the next. */
+  .sidebar-tools {
+    gap: 0.75rem;
+  }
+
+  /* Conversation */
+  .crumbs a,
+  .crumbs button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .hero-else {
+    margin-top: 0.25rem;
+  }
+  .hero-else > * {
+    min-height: 2.75rem;
+  }
+  button.line,
+  .work-live > .line {
+    min-height: 2.75rem;
+    padding-block: 0.625rem;
+  }
+  .turn-fold,
+  .question-fold {
+    min-height: 2.75rem;
+  }
+  /* What does not fit beside the buttons goes under them, whole. */
+  .turn-footer {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .turn-footer time {
+    white-space: nowrap;
+  }
+  .turn-files {
+    flex: none;
+    height: 2.75rem;
+    white-space: nowrap;
+  }
+  .checks li,
+  .checks a,
+  .schedule-line a {
+    min-height: 2.75rem;
+  }
+  .checks a,
+  .schedule-line a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 2.75rem;
+  }
+  /* Drawn small beside the words of an offer: what is aimed at goes over the buttons
+     under it. */
+  .sidebar-offer > .corner-button {
+    position: relative;
+    z-index: 1;
+    width: 1.25rem;
+    min-width: 0;
+  }
+  .sidebar-offer > .corner-button::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2.75rem;
+    height: 2.75rem;
+    translate: -50% -50%;
+  }
+  .turn-footer,
+  .turn-footer > .quiet,
+  .queued-actions,
+  .queued-actions > .quiet {
+    gap: 1rem;
+  }
+  .queued-word {
+    margin-inline-end: 0;
+  }
+
+  /* Composer */
+  .suggest-item,
+  .model-row,
+  .branch-row,
+  .permission-modes button {
+    min-height: 2.75rem;
+  }
+  .model-star {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .model-rail button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .model-rail-mark {
+    top: calc(var(--at) * 3rem + 0.75rem);
+  }
+
+  /* Right panel. Its tabs are swiped, without the arrows. */
+  .panel-arrows {
+    display: none;
+  }
+  /* The button that adds one stays at the end of the strip, over the tabs that go on. */
+  .panel-scroll {
+    scroll-padding-inline-end: 2.75rem;
+  }
+  .panel-scroll:is(.more-before, .more-after) {
+    mask-image: none;
+  }
+  .panel-add {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 2;
+    flex: none;
+    width: 2.75rem;
+    min-height: 2.75rem;
+    background: var(--background);
+  }
+  .panel-tab {
+    height: 2.75rem;
+  }
+  .panel-tab-title {
+    min-width: 2.75rem;
+    line-height: 2.75rem;
+  }
+  .panel-tab-close {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .launcher-row,
+  .details-row {
+    height: 2.75rem;
+  }
+  .details-more {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .tree-row,
+  .diff-file-title {
+    min-height: 2.75rem;
+  }
+  .files-search,
+  .model-search input,
+  .picker-search input,
+  .diff-scope,
+  .diff-tools .button {
+    min-height: 2.75rem;
+  }
+  .diff-file-head {
+    height: 2.75rem;
+  }
+  .diff-file-fold {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .panel-head {
+    height: auto;
+    min-height: 2.75rem;
+  }
+  /* The buttons are 44px wide: no room is needed between them, and where they do not fit
+     beside what is compared they go under it. */
+  .diff-head {
+    flex-wrap: wrap;
+  }
+  .diff-refs,
+  .diff-scope {
+    min-width: 6rem;
+  }
+  .diff-tools {
+    gap: 0;
+  }
+  .terminal-tool {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  /* Settings, usage and forms */
+  .input,
+  .key-button,
+  .settings-nav a,
+  .settings-search {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .settings-groups {
+    gap: 0.5rem;
+  }
+  .segment span {
+    justify-content: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .settings-search-clear {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .toggle {
+    position: relative;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2.75rem;
+    height: 2.75rem;
+    translate: -50% -50%;
+  }
+}

@@ -114,8 +114,8 @@ impl Frame {
         let shown = self.app.router.workspace.with(has_buttons);
         match (shown && !over_panel, self.app.shell.full_access()) {
             (false, _) => "0rem",
-            (true, true) => "calc(2 * var(--titlebar-control) + 0.5rem)",
-            (true, false) => "calc(var(--titlebar-control) + 0.25rem)",
+            (true, true) => "calc(2 * var(--titlebar-control) + 2 * var(--titlebar-gap))",
+            (true, false) => "calc(var(--titlebar-control) + var(--titlebar-gap))",
         }
     }
 

@@ -179,6 +179,7 @@
 
   --topbar-height: 3.25rem;
   --titlebar-right: 0.75rem;
+  --titlebar-gap: 0.25rem;
   --titlebar-content-left: calc(var(--titlebar-left) + var(--titlebar-control) + 0.75rem);
   --details-width: 17.5rem;
   --floating-inset: 0.75rem;
@@ -235,9 +236,15 @@
     --lane-gutter: 3rem;
   }
 }
+/* The buttons of the bars of a phone stand 44px apart, so that each gets its own. */
+@media (pointer: coarse) and (max-width: 639px) {
+  :root {
+    --titlebar-gap: 0.75rem;
+  }
+}
 @media (pointer: coarse) {
   :root {
-    --row-height: 2.5rem;
+    --row-height: 2.75rem;
   }
 }
 

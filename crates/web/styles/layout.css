@@ -126,7 +126,7 @@
   z-index: var(--z-titlebar);
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--titlebar-gap);
   height: var(--topbar-height);
   pointer-events: none;
 }
@@ -241,7 +241,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--titlebar-gap);
 }
 @media (min-width: 640px) {
   .crumbs ol {
@@ -376,6 +376,15 @@
     min-width: 0;
   }
 }
+/* A phone has no room beside it. Its tabs start after the button of the threads. */
+@media (max-width: 639px) {
+  .panel.sheet-panel {
+    width: 100%;
+  }
+  .panel:is(.sheet-panel, .maximized) > .panel-tabs {
+    padding-inline-start: var(--titlebar-content-left);
+  }
+}
 .scrim {
   position: absolute;
   inset: 0;
@@ -393,6 +402,11 @@
   gap: 0.25rem;
   height: var(--topbar-height);
   padding-inline: 0.5rem 7rem;
+}
+@media (pointer: coarse) and (max-width: 639px) {
+  .panel-tabs {
+    padding-inline-end: 8.5rem;
+  }
 }
 .panel-body {
   flex: 1;

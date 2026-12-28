@@ -141,7 +141,8 @@ of the turn that runs: `<Mark state=MarkState::Working/>`. A word always stands 
 - The thread details, 280 wide, stand 12px from the corner, on the page itself. The
   conversation makes room when it can; when it cannot, they float over it.
 - Under 768px the sidebar is a sheet. Under 640px dialogs come from the bottom, with their
-  buttons one above the other. Touch targets are 44px, whatever the size drawn.
+  buttons one above the other. Touch targets are 44px, whatever the size drawn: small buttons
+  side by side stand 44px apart, and the right panel takes the whole width of a phone.
 
 ## Controls
 
