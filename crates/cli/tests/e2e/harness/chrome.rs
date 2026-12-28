@@ -249,10 +249,11 @@ impl Page {
         self.until(&format!("the end of {text:?}"), &script).await;
     }
 
-    /// Presses what is called this, once it is there.
+    /// Presses what is called this, once it is there and takes a press. A button that only says
+    /// it is off, to keep telling why, would swallow it.
     pub async fn press(&mut self, name: &str) {
         let script = format!(
-            "(() => {{ const e = named({}); if (!e || e.disabled) return false; e.click(); return true }})()",
+            "(() => {{ const e = named({}); if (!e || e.disabled || e.ariaDisabled === 'true') return false; e.click(); return true }})()",
             json!(name)
         );
         self.until(&format!("the button {name:?}"), &script).await;
