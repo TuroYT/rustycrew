@@ -210,13 +210,13 @@ pub enum Words {
 impl Words {
     pub fn title(&self) -> Signal<String> {
         match self {
-            Self::Entry(entry) => Signal::stored(entry.title.to_owned()),
+            Self::Entry(entry) => Signal::stored(entry.title.get().to_owned()),
             Self::Text { title, .. } => *title,
         }
     }
     fn hint(&self) -> Signal<String> {
         match self {
-            Self::Entry(entry) => Signal::stored(entry.hint.to_owned()),
+            Self::Entry(entry) => Signal::stored(entry.hint.get().to_owned()),
             Self::Text { hint, .. } => *hint,
         }
     }
@@ -377,7 +377,7 @@ where
         >
             <Select
                 options=choices value=Signal::derive(position) on_change=pick
-                label=entry.title size=Size::Sm disabled=locked
+                label=entry.title.get() size=Size::Sm disabled=locked
             />
         </Row>
     }
@@ -405,7 +405,7 @@ pub fn SliderRow<B: Binding<u16>>(
             <div class="slider">
                 <output class="slider-value">{move || format!("{}{unit}", value.get())}</output>
                 <input
-                    type="range" min=min max=max step=step aria-label=entry.title
+                    type="range" min=min max=max step=step aria-label=entry.title.get()
                     style=move || format!(
                         "--fill: {}%",
                         (f64::from(value.get().saturating_sub(min)) / f64::from((max - min).max(1)) * 100.0).round()
@@ -578,7 +578,7 @@ pub fn NumberRow<B: Binding<u32>>(
         >
             <div class="number">
                 <input
-                    type="text" inputmode="numeric" class="input input-sm mono" aria-label=entry.title
+                    type="text" inputmode="numeric" class="input input-sm mono" aria-label=entry.title.get()
                     autocomplete="off" disabled=locked prop:value=move || draft.get()
                     on:input=move |event| {
                         editing.set(true);

@@ -81,7 +81,7 @@ fn EditorRow() -> impl IntoView {
             note=move || none_found().then_some("No editor was found. Editors are offered only when RustyCrew runs on the computer you are using.")
         >
             <Select
-                options label=index::DEFAULT_EDITOR.title size=Size::Sm
+                options label=index::DEFAULT_EDITOR.title.get() size=Size::Sm
                 disabled=Signal::derive(none_found)
                 value=chosen
                 on_change=move |id: String| app.prefs.update(|p| p.default_editor = (!id.is_empty()).then_some(id))

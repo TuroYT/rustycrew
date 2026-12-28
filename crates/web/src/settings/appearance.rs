@@ -149,7 +149,7 @@ fn ColorScheme() -> impl IntoView {
     view! {
         <section class="sblock" id=index::MODE.id>
             <header class="sblock-head">
-                <h2>{index::MODE.title}</h2>
+                <h2>{index::MODE.title.get()}</h2>
                 <ResetBlock
                     changed label="Reset the color scheme to follow the system"
                     on_click=move |()| app.prefs.update(|p| p.theme = Theme::default())
@@ -208,7 +208,7 @@ fn Themes() -> impl IntoView {
     view! {
         <section class="sblock" id=index::THEMES.id>
             <header class="sblock-head">
-                <h2>{index::THEMES.title}</h2>
+                <h2>{index::THEMES.title.get()}</h2>
                 <ResetBlock
                     changed label="Reset both themes to the standard one"
                     on_click=move |()| app.prefs.update(|p| {

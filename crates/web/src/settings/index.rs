@@ -4,21 +4,22 @@
 //! page cannot disagree. Rows that exist once per agent, project or device are not listed.
 
 use crate::router::Section;
+use rustycrew_i18n::{Text, text};
 
 #[derive(Debug, PartialEq)]
 pub struct Entry {
     pub section: Section,
     /// The anchor of the row on its page. Unique.
     pub id: &'static str,
-    pub title: &'static str,
+    pub title: Text,
     /// Empty when the title says it all.
-    pub hint: &'static str,
+    pub hint: Text,
 }
 
 macro_rules! entries {
-    ($($name:ident = $section:ident, $id:literal, $title:literal, $hint:literal;)+) => {
+    ($($name:ident = $section:ident, $id:literal, ($title:literal, $title_fr:literal), ($hint:literal, $hint_fr:literal);)+) => {
         $(pub const $name: Entry = Entry {
-            section: Section::$section, id: $id, title: $title, hint: $hint,
+            section: Section::$section, id: $id, title: text!($title, $title_fr), hint: text!($hint, $hint_fr),
         };)+
         /// In the order of the pages.
         pub const ALL: &[&Entry] = &[$(&$name),+];
@@ -26,146 +27,223 @@ macro_rules! entries {
 }
 
 entries! {
-    NOTIFICATIONS = General, "notifications", "Thread notifications",
-        "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the page is hidden.";
-    NOTIFY_WAITING = General, "notify-waiting", "Only when a thread needs you",
-        "Approvals, questions and failures. Finished turns stay quiet.";
-    NOTIFY_IN_APP = General, "notify-in-app", "In-app notifications",
-        "Show a toast when another thread finishes, fails, or needs input or approval while you are in another thread.";
-    PROJECT_ORDER = General, "project-order", "Project order",
-        "Order of projects in the sidebar project picker and command palette.";
-    WORKING_SHELF = General, "working-shelf", "Working section",
-        "Fold working and monitoring threads into a Working section.";
-    CONFIRM_UNPIN = General, "confirm-unpin", "Unpin confirmation",
-        "Ask before unpinning a thread from the pinned section.";
-    CONFIRM_ARCHIVE = General, "confirm-archive", "Archive confirmation",
-        "Require a second click on the inline archive action before a thread is archived.";
-    CONFIRM_DELETE = General, "confirm-delete", "Delete confirmation",
-        "Ask before deleting a thread and its chat history.";
-    CONFIRM_TERMINAL = General, "confirm-terminal", "Terminal close confirmation",
-        "Ask before closing terminals and stopping their running processes.";
-    LANGUAGE = General, "language", "Language",
-        "System follows the language of your browser or of your system. The page starts again when it changes.";
-    USAGE_USED = General, "usage-used", "Show usage consumed",
-        "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.";
-    TIME_FORMAT = General, "time-format", "Time format",
-        "System default follows your browser or OS clock preference.";
-    AGENT_TOOLS = General, "agent-tools", "Give agents the RustyCrew tools",
-        "Lets an agent list threads, hand work to another thread and schedule prompts.";
-    DICTATION_KEY = General, "dictation-key", "OpenRouter key",
-        "Kept on the machine in a file that only you can read. It is never shown again.";
-    DICTATION_MODELS = General, "dictation-models", "Models on offer",
-        "Reads the list from OpenRouter, with your key.";
-    DICTATION_LIVE = General, "dictation-live", "Model while you speak",
-        "Writes the words as they are said. OpenRouter counts the time it is connected, silence included.";
-    DICTATION_PIECES = General, "dictation-pieces", "Model after a pause",
-        "Writes each piece of sound when there is no live model or it does not answer.";
-    DICTATION_LANGUAGE = General, "dictation-language", "Spoken language",
-        "A code such as fr or en. Empty lets the model find out.";
-    BROWSER_AGENTS = General,"browser-agents", "Agents may use the browser",
-        "An agent can open pages in the panel of its thread, look at them and act on them. It asks first as its permission mode says, and only looks in plan mode. A project can say otherwise.";
-    BROWSER_LINKS = General, "browser-links", "Links to localhost open in",
-        "Links in messages and terminals to servers of the machine. Hold Ctrl or Cmd on a link in a message to use your own browser for once. Applies to this device.";
-    BROWSER_SEARCH = General, "browser-search", "Search engine",
-        "For words typed in the address field of a page.";
-    BROWSER_PATH = General, "browser-path", "Browser program",
-        "The path of a Chrome, Chromium, Edge or Brave on the machine, which gets a profile of its own. Empty takes the first one found.";
-    SHELL = General, "shell", "Shell for terminals",
-        "A path or a command name. Empty uses your login shell, or PowerShell on Windows.";
-    IMPORT_T3 = General, "import-t3", "Import from T3 Code",
-        "Takes over its projects, agents, settings and keyboard shortcuts. A preview shows every change first.";
+    NOTIFICATIONS = General, "notifications",
+        ("Thread notifications", "Notifications des fils"),
+        ("System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the page is hidden.", "Alertes du système quand un fil se termine, échoue, ou attend une réponse ou une autorisation. S’applique à cet appareil tant que la page est masquée.");
+    NOTIFY_WAITING = General, "notify-waiting",
+        ("Only when a thread needs you", "Seulement quand un fil a besoin de vous"),
+        ("Approvals, questions and failures. Finished turns stay quiet.", "Autorisations, questions et échecs. Les tours terminés restent silencieux.");
+    NOTIFY_IN_APP = General, "notify-in-app",
+        ("In-app notifications", "Notifications dans l’application"),
+        ("Show a toast when another thread finishes, fails, or needs input or approval while you are in another thread.", "Affiche un message quand un autre fil se termine, échoue, ou attend une réponse ou une autorisation pendant que vous êtes sur un autre fil.");
+    PROJECT_ORDER = General, "project-order",
+        ("Project order", "Ordre des projets"),
+        ("Order of projects in the sidebar project picker and command palette.", "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.");
+    WORKING_SHELF = General, "working-shelf",
+        ("Working section", "Section En cours"),
+        ("Fold working and monitoring threads into a Working section.", "Range les fils au travail ou en surveillance dans une section En cours.");
+    CONFIRM_UNPIN = General, "confirm-unpin",
+        ("Unpin confirmation", "Confirmation de désépinglage"),
+        ("Ask before unpinning a thread from the pinned section.", "Demander avant de retirer un fil de la section épinglée.");
+    CONFIRM_ARCHIVE = General, "confirm-archive",
+        ("Archive confirmation", "Confirmation d’archivage"),
+        ("Require a second click on the inline archive action before a thread is archived.", "Exiger un second clic sur le bouton d’archivage de la liste avant d’archiver un fil.");
+    CONFIRM_DELETE = General, "confirm-delete",
+        ("Delete confirmation", "Confirmation de suppression"),
+        ("Ask before deleting a thread and its chat history.", "Demander avant de supprimer un fil et son historique.");
+    CONFIRM_TERMINAL = General, "confirm-terminal",
+        ("Terminal close confirmation", "Confirmation de fermeture d’un terminal"),
+        ("Ask before closing terminals and stopping their running processes.", "Demander avant de fermer des terminaux et d’arrêter leurs processus.");
+    LANGUAGE = General, "language",
+        ("Language", "Langue"),
+        ("System follows the language of your browser or of your system. The page starts again when it changes.", "Système suit la langue de votre navigateur ou de votre système. La page redémarre quand elle change.");
+    USAGE_USED = General, "usage-used",
+        ("Show usage consumed", "Afficher la consommation"),
+        ("Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.", "Les barres de limite se remplissent de 0 % à 100 % consommé au lieu de vider ce qui reste.");
+    TIME_FORMAT = General, "time-format",
+        ("Time format", "Format de l’heure"),
+        ("System default follows your browser or OS clock preference.", "Celui du système suit la préférence d’horloge du navigateur ou du système.");
+    AGENT_TOOLS = General, "agent-tools",
+        ("Give agents the RustyCrew tools", "Donner aux agents les outils RustyCrew"),
+        ("Lets an agent list threads, hand work to another thread and schedule prompts.", "Permet à un agent de lister les fils, de confier du travail à un autre fil et de planifier des prompts.");
+    DICTATION_KEY = General, "dictation-key",
+        ("OpenRouter key", "Clé OpenRouter"),
+        ("Kept on the machine in a file that only you can read. It is never shown again.", "Gardée sur la machine dans un fichier que vous seul pouvez lire. Elle n’est plus jamais affichée.");
+    DICTATION_MODELS = General, "dictation-models",
+        ("Models on offer", "Modèles proposés"),
+        ("Reads the list from OpenRouter, with your key.", "Lit la liste chez OpenRouter, avec votre clé.");
+    DICTATION_LIVE = General, "dictation-live",
+        ("Model while you speak", "Modèle pendant que vous parlez"),
+        ("Writes the words as they are said. OpenRouter counts the time it is connected, silence included.", "Écrit les mots au fur et à mesure. OpenRouter compte le temps de connexion, silences compris.");
+    DICTATION_PIECES = General, "dictation-pieces",
+        ("Model after a pause", "Modèle après une pause"),
+        ("Writes each piece of sound when there is no live model or it does not answer.", "Écrit chaque morceau de son quand il n’y a pas de modèle en direct ou qu’il ne répond pas.");
+    DICTATION_LANGUAGE = General, "dictation-language",
+        ("Spoken language", "Langue parlée"),
+        ("A code such as fr or en. Empty lets the model find out.", "Un code comme fr ou en. Vide, le modèle la détecte.");
+    BROWSER_AGENTS = General, "browser-agents",
+        ("Agents may use the browser", "Les agents peuvent utiliser le navigateur"),
+        ("An agent can open pages in the panel of its thread, look at them and act on them. It asks first as its permission mode says, and only looks in plan mode. A project can say otherwise.", "Un agent peut ouvrir des pages dans le panneau de son fil, les regarder et agir dessus. Il demande d’abord selon son mode d’autorisation, et se contente de regarder en mode plan. Un projet peut en décider autrement.");
+    BROWSER_LINKS = General, "browser-links",
+        ("Links to localhost open in", "Ouvrir les liens localhost dans"),
+        ("Links in messages and terminals to servers of the machine. Hold Ctrl or Cmd on a link in a message to use your own browser for once. Applies to this device.", "Liens des messages et des terminaux vers les serveurs de la machine. Maintenez Ctrl ou Cmd en cliquant un lien d’un message pour utiliser votre navigateur cette fois-là. S’applique à cet appareil.");
+    BROWSER_SEARCH = General, "browser-search",
+        ("Search engine", "Moteur de recherche"),
+        ("For words typed in the address field of a page.", "Pour les mots tapés dans la barre d’adresse d’une page.");
+    BROWSER_PATH = General, "browser-path",
+        ("Browser program", "Programme du navigateur"),
+        ("The path of a Chrome, Chromium, Edge or Brave on the machine, which gets a profile of its own. Empty takes the first one found.", "Le chemin d’un Chrome, Chromium, Edge ou Brave sur la machine, qui reçoit un profil à part. Vide, le premier trouvé est utilisé.");
+    SHELL = General, "shell",
+        ("Shell for terminals", "Shell des terminaux"),
+        ("A path or a command name. Empty uses your login shell, or PowerShell on Windows.", "Un chemin ou un nom de commande. Vide, votre shell de connexion est utilisé, ou PowerShell sous Windows.");
+    IMPORT_T3 = General, "import-t3",
+        ("Import from T3 Code", "Importer depuis T3 Code"),
+        ("Takes over its projects, agents, settings and keyboard shortcuts. A preview shows every change first.", "Reprend ses projets, ses agents, ses réglages et ses raccourcis clavier. Un aperçu montre d’abord chaque changement.");
 
-    APP_NOTICES = General, "app-notices", "Notifications on this phone",
-        "News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later.";
-    APP_NOTICES_BLOCKED = General, "app-notices-blocked", "Android blocks these notifications",
-        "Allow notifications for RustyCrew in the settings of Android.";
-    APP_NOTICES_WAITING = General, "app-notices-waiting", "Only when a thread needs you",
-        "Approvals, questions and failures. Finished turns stay quiet.";
-    APP_BATTERY = General, "app-battery", "Battery optimization",
-        "Many phones stop apps that stay in the background, to save battery. An exemption keeps RustyCrew connected.";
-    APP_WATCHED = General, "app-watched", "Machines", "";
-    APP_LOCK = General, "app-lock", "App lock",
-        "Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run.";
-    APP_VERSION = General, "app-version", "Version of the app",
-        "The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree.";
+    APP_NOTICES = General, "app-notices",
+        ("Notifications on this phone", "Notifications sur ce téléphone"),
+        ("News when a thread finishes, fails, or needs input or approval, also while the app is closed. RustyCrew then stays connected to your machines, shows that it does, and uses some battery all day. A machine that sleeps or that this phone cannot reach tells its news later.", "Des nouvelles quand un fil se termine, échoue, ou attend une réponse ou une autorisation, même quand l’application est fermée. RustyCrew reste alors connecté à vos machines, l’indique, et consomme un peu de batterie toute la journée. Une machine en veille ou injoignable depuis ce téléphone donne ses nouvelles plus tard.");
+    APP_NOTICES_BLOCKED = General, "app-notices-blocked",
+        ("Android blocks these notifications", "Android bloque ces notifications"),
+        ("Allow notifications for RustyCrew in the settings of Android.", "Autorisez les notifications de RustyCrew dans les paramètres d’Android.");
+    APP_NOTICES_WAITING = General, "app-notices-waiting",
+        ("Only when a thread needs you", "Seulement quand un fil a besoin de vous"),
+        ("Approvals, questions and failures. Finished turns stay quiet.", "Autorisations, questions et échecs. Les tours terminés restent silencieux.");
+    APP_BATTERY = General, "app-battery",
+        ("Battery optimization", "Optimisation de la batterie"),
+        ("Many phones stop apps that stay in the background, to save battery. An exemption keeps RustyCrew connected.", "Beaucoup de téléphones arrêtent les applications restées en arrière-plan pour économiser la batterie. Une exemption garde RustyCrew connecté.");
+    APP_WATCHED = General, "app-watched",
+        ("Machines", "Machines"),
+        ("", "");
+    APP_LOCK = General, "app-lock",
+        ("App lock", "Verrouillage de l’application"),
+        ("Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run.", "Demander l’empreinte, le visage ou le code de ce téléphone à l’ouverture de RustyCrew, et après une minute d’absence. Les notifications n’affichent alors plus la commande qu’un agent veut lancer.");
+    APP_VERSION = General, "app-version",
+        ("Version of the app", "Version de l’application"),
+        ("The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree.", "Le bouton demande à GitHub s’il en existe une plus récente. Rien n’est demandé avant que vous appuyiez, et rien n’est installé sans votre accord.");
 
-    MODE = Appearance, "mode", "Color scheme", "";
-    THEMES = Appearance, "themes", "Themes",
-        "Pick a palette for light mode and one for dark mode.";
-    CONTRAST = Appearance, "contrast", "Contrast",
-        "Adjust the contrast of colors and borders across the interface.";
-    SHARED_PANEL = Appearance, "shared-panel", "Shared panel width",
-        "Use one right panel width in every thread. When off, each thread keeps its own width.";
-    CHAT_WIDTH = Appearance, "chat-width", "Chat width",
-        "Set how wide messages and the composer can grow on large screens.";
-    EFFORT_DISPLAY = Appearance, "effort-display", "Effort display",
-        "Show reasoning effort in the composer as its name, such as High, or as bars.";
-    MOTION = Appearance, "motion", "Motion",
-        "How much panels, menus and messages move. Reduced only lets them fade. It is off while your system asks for less movement.";
-    COMPOSER_CONTEXT = Appearance, "composer-context", "Composer context",
-        "Keep branch and worktree controls below the composer after a thread starts.";
-    INTERFACE_SIZE = Appearance, "interface-size", "Interface text size",
-        "Scales the whole interface.";
-    PROMPT_SIZE = Appearance, "prompt-size", "Message text size",
-        "The size of messages and of what you type in the composer.";
-    CODE_SIZE = Appearance, "code-size", "Code text size", "Code blocks, diffs and files.";
-    TERMINAL_SIZE = Appearance, "terminal-size", "Terminal text size", "";
-    INTERFACE_FONT = Appearance, "interface-font", "Interface font",
-        "Put before the default fonts. Use the name of a font installed on this device.";
-    PROMPT_FONT = Appearance, "prompt-font", "Prompt font",
-        "For messages and the composer. Empty follows the interface font.";
-    CODE_FONT = Appearance, "code-font", "Code font", "For code, diffs and files.";
-    TERMINAL_FONT = Appearance, "terminal-font", "Terminal font",
-        "Empty follows the code font.";
-    FONT_SMOOTHING = Appearance, "font-smoothing", "Font smoothing",
-        "Render text with crisper edges. Turn it off if text looks thin.";
-    WRAP_CODE = Appearance, "wrap-code", "Word wrap",
-        "Wrap long lines of code instead of scrolling sideways.";
+    MODE = Appearance, "mode",
+        ("Color scheme", "Mode de couleur"),
+        ("", "");
+    THEMES = Appearance, "themes",
+        ("Themes", "Thèmes"),
+        ("Pick a palette for light mode and one for dark mode.", "Choisissez une palette pour le mode clair et une pour le mode sombre.");
+    CONTRAST = Appearance, "contrast",
+        ("Contrast", "Contraste"),
+        ("Adjust the contrast of colors and borders across the interface.", "Ajuste le contraste des couleurs et des bordures de toute l’interface.");
+    SHARED_PANEL = Appearance, "shared-panel",
+        ("Shared panel width", "Largeur de panneau commune"),
+        ("Use one right panel width in every thread. When off, each thread keeps its own width.", "Une seule largeur du panneau de droite pour tous les fils. Désactivé, chaque fil garde la sienne.");
+    CHAT_WIDTH = Appearance, "chat-width",
+        ("Chat width", "Largeur de la conversation"),
+        ("Set how wide messages and the composer can grow on large screens.", "Largeur maximale des messages et de la zone de saisie sur les grands écrans.");
+    EFFORT_DISPLAY = Appearance, "effort-display",
+        ("Effort display", "Affichage de l’effort"),
+        ("Show reasoning effort in the composer as its name, such as High, or as bars.", "Montre l’effort de raisonnement dans la zone de saisie par son nom, par exemple High, ou par des barres.");
+    MOTION = Appearance, "motion",
+        ("Motion", "Animations"),
+        ("How much panels, menus and messages move. Reduced only lets them fade. It is off while your system asks for less movement.", "Ampleur des mouvements des panneaux, menus et messages. Réduites ne garde que les fondus. Elles sont coupées tant que votre système demande moins de mouvement.");
+    COMPOSER_CONTEXT = Appearance, "composer-context",
+        ("Composer context", "Contexte sous la saisie"),
+        ("Keep branch and worktree controls below the composer after a thread starts.", "Garde les commandes de branche et de worktree sous la zone de saisie après le début d’un fil.");
+    INTERFACE_SIZE = Appearance, "interface-size",
+        ("Interface text size", "Taille du texte de l’interface"),
+        ("Scales the whole interface.", "Met toute l’interface à l’échelle.");
+    PROMPT_SIZE = Appearance, "prompt-size",
+        ("Message text size", "Taille du texte des messages"),
+        ("The size of messages and of what you type in the composer.", "La taille des messages et de ce que vous tapez.");
+    CODE_SIZE = Appearance, "code-size",
+        ("Code text size", "Taille du texte du code"),
+        ("Code blocks, diffs and files.", "Blocs de code, diffs et fichiers.");
+    TERMINAL_SIZE = Appearance, "terminal-size",
+        ("Terminal text size", "Taille du texte du terminal"),
+        ("", "");
+    INTERFACE_FONT = Appearance, "interface-font",
+        ("Interface font", "Police de l’interface"),
+        ("Put before the default fonts. Use the name of a font installed on this device.", "Placée avant les polices par défaut. Indiquez le nom d’une police installée sur cet appareil.");
+    PROMPT_FONT = Appearance, "prompt-font",
+        ("Prompt font", "Police des prompts"),
+        ("For messages and the composer. Empty follows the interface font.", "Pour les messages et la saisie. Vide, elle suit la police de l’interface.");
+    CODE_FONT = Appearance, "code-font",
+        ("Code font", "Police du code"),
+        ("For code, diffs and files.", "Pour le code, les diffs et les fichiers.");
+    TERMINAL_FONT = Appearance, "terminal-font",
+        ("Terminal font", "Police du terminal"),
+        ("Empty follows the code font.", "Vide, elle suit la police du code.");
+    FONT_SMOOTHING = Appearance, "font-smoothing",
+        ("Font smoothing", "Lissage des polices"),
+        ("Render text with crisper edges. Turn it off if text looks thin.", "Dessine le texte avec des bords plus nets. Désactivez-le si le texte paraît fin.");
+    WRAP_CODE = Appearance, "wrap-code",
+        ("Word wrap", "Retour à la ligne"),
+        ("Wrap long lines of code instead of scrolling sideways.", "Replie les longues lignes de code au lieu de défiler sur le côté.");
 
-    SEND_KEY = Chat, "send-key", "Send shortcut", "Choose when Enter sends a prompt or inserts a new line.";
-    FOLLOW_UP = Chat, "follow-up", "Follow-up behavior",
-        "Queue follow-ups while the agent runs or steer the current run. Press Alt+Enter to do the opposite for one message.";
-    TOOL_CALLS = Chat, "tool-calls", "Tool calls in chat",
-        "Choose which tool calls the conversation shows.";
-    OPEN_AT_LAST = Chat, "open-at-last", "Open threads at your last message",
-        "Start at the message you sent last instead of the end of the thread.";
-    RESIZE_IMAGES = Chat, "resize-images", "Resize image attachments",
-        "Shrink large images before they are sent, to spare tokens.";
-    DEFAULT_EDITOR = Chat, "default-editor", "Open file links in",
-        "The editor that \"Open in\" uses.";
+    SEND_KEY = Chat, "send-key",
+        ("Send shortcut", "Raccourci d’envoi"),
+        ("Choose when Enter sends a prompt or inserts a new line.", "Choisissez quand Entrée envoie un prompt ou insère une ligne.");
+    FOLLOW_UP = Chat, "follow-up",
+        ("Follow-up behavior", "Messages de suivi"),
+        ("Queue follow-ups while the agent runs or steer the current run. Press Alt+Enter to do the opposite for one message.", "Met les suivis en file pendant que l’agent travaille, ou réoriente le travail en cours. Alt+Entrée fait l’inverse pour un message.");
+    TOOL_CALLS = Chat, "tool-calls",
+        ("Tool calls in chat", "Appels d’outils dans la conversation"),
+        ("Choose which tool calls the conversation shows.", "Choisissez les appels d’outils que la conversation affiche.");
+    OPEN_AT_LAST = Chat, "open-at-last",
+        ("Open threads at your last message", "Ouvrir les fils à votre dernier message"),
+        ("Start at the message you sent last instead of the end of the thread.", "Commencer au dernier message que vous avez envoyé plutôt qu’à la fin du fil.");
+    RESIZE_IMAGES = Chat, "resize-images",
+        ("Resize image attachments", "Redimensionner les images jointes"),
+        ("Shrink large images before they are sent, to spare tokens.", "Réduit les grandes images avant l’envoi, pour économiser des tokens.");
+    DEFAULT_EDITOR = Chat, "default-editor",
+        ("Open file links in", "Ouvrir les liens de fichiers dans"),
+        ("The editor that \"Open in\" uses.", "L’éditeur utilisé par « Ouvrir dans ».");
 
-    DIFF_LAYOUT = Diffs, "diff-layout", "Diff layout", "Show changes in one column or side by side.";
-    DIFF_COLORS = Diffs, "diff-colors", "Diff colors",
-        "Blue and orange stay readable with red-green color blindness.";
-    DIFF_WHITESPACE = Diffs, "diff-whitespace", "Hide whitespace changes",
-        "Leave out lines that only differ in spaces and tabs.";
-    DIFF_COLLAPSED = Diffs, "diff-collapsed", "Collapse files by default",
-        "Open the changes with every file folded.";
-    PROACTIVE_PANELS = Diffs, "proactive-panels", "Open changes panels proactively",
-        "Open the changes or the pull request when a turn made some.";
+    DIFF_LAYOUT = Diffs, "diff-layout",
+        ("Diff layout", "Disposition des diffs"),
+        ("Show changes in one column or side by side.", "Affiche les changements sur une colonne ou côte à côte.");
+    DIFF_COLORS = Diffs, "diff-colors",
+        ("Diff colors", "Couleurs des diffs"),
+        ("Blue and orange stay readable with red-green color blindness.", "Le bleu et l’orange restent lisibles avec un daltonisme rouge-vert.");
+    DIFF_WHITESPACE = Diffs, "diff-whitespace",
+        ("Hide whitespace changes", "Masquer les changements d’espaces"),
+        ("Leave out lines that only differ in spaces and tabs.", "Ignore les lignes qui ne diffèrent que par des espaces et des tabulations.");
+    DIFF_COLLAPSED = Diffs, "diff-collapsed",
+        ("Collapse files by default", "Replier les fichiers par défaut"),
+        ("Open the changes with every file folded.", "Ouvre les changements avec tous les fichiers repliés.");
+    PROACTIVE_PANELS = Diffs, "proactive-panels",
+        ("Open changes panels proactively", "Ouvrir les panneaux de changements d’office"),
+        ("Open the changes or the pull request when a turn made some.", "Ouvre les changements ou la pull request quand un tour en a produit.");
 
-    AUTO_SETTLE = Threads, "auto-settle", "Settle idle threads after",
-        "A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off.";
-    SETTLE_ON_MERGE = Threads, "settle-on-merge", "Settle when the pull request ends",
-        "Settle a thread when its pull request is merged or closed.";
-    NEW_CONFIG = Threads, "new-config", "Agent, model and permissions",
-        "Used when you start a thread. You can change them for each thread.";
-    NEW_WORKSPACE = Threads, "new-workspace", "Where threads work",
-        "A worktree gives the thread its own branch and folder, so threads do not step on each other.";
+    AUTO_SETTLE = Threads, "auto-settle",
+        ("Settle idle threads after", "Classer les fils inactifs après"),
+        ("A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off.", "Un fil classé quitte la liste des fils actifs et revient à son prochain message. 0 désactive.");
+    SETTLE_ON_MERGE = Threads, "settle-on-merge",
+        ("Settle when the pull request ends", "Classer à la fin de la pull request"),
+        ("Settle a thread when its pull request is merged or closed.", "Classe un fil quand sa pull request est fusionnée ou fermée.");
+    NEW_CONFIG = Threads, "new-config",
+        ("Agent, model and permissions", "Agent, modèle et autorisations"),
+        ("Used when you start a thread. You can change them for each thread.", "Utilisés au démarrage d’un fil. Vous pouvez les changer pour chaque fil.");
+    NEW_WORKSPACE = Threads, "new-workspace",
+        ("Where threads work", "Où travaillent les fils"),
+        ("A worktree gives the thread its own branch and folder, so threads do not step on each other.", "Un worktree donne au fil sa propre branche et son propre dossier, pour que les fils ne se marchent pas dessus.");
 
-    GIT_INSTRUCTIONS = SourceControl, "commit-instructions", "Commit and pull request instructions",
-        "Added to what the agent is told when it writes a commit message or a pull request.";
-    GIT_WRITER = SourceControl, "writer", "Who writes them",
-        "An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names.";
-    GIT_BRANCH_PREFIX = Worktrees, "branch-prefix", "Branch prefix",
-        "Put before the name of the branches that threads create.";
-    GIT_WORKTREE_ROOT = Worktrees, "worktree-root", "Worktree folder",
-        "Where worktrees go. Empty uses the RustyCrew data folder.";
+    GIT_INSTRUCTIONS = SourceControl, "commit-instructions",
+        ("Commit and pull request instructions", "Consignes pour les commits et pull requests"),
+        ("Added to what the agent is told when it writes a commit message or a pull request.", "Ajoutées à ce que l’agent reçoit quand il rédige un message de commit ou une pull request.");
+    GIT_WRITER = SourceControl, "writer",
+        ("Who writes them", "Qui les rédige"),
+        ("An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names.", "Un agent nomme les nouveaux fils et prépare les messages de commit et les pull requests. Sans lui, Claude Code nomme ses fils avec Haiku, les autres gardent leurs premiers mots, et les messages viennent des noms de fichiers.");
+    GIT_BRANCH_PREFIX = Worktrees, "branch-prefix",
+        ("Branch prefix", "Préfixe des branches"),
+        ("Put before the name of the branches that threads create.", "Placé devant le nom des branches créées par les fils.");
+    GIT_WORKTREE_ROOT = Worktrees, "worktree-root",
+        ("Worktree folder", "Dossier des worktrees"),
+        ("Where worktrees go. Empty uses the RustyCrew data folder.", "Où vont les worktrees. Vide, le dossier de données de RustyCrew est utilisé.");
 
-    CONNECT = Access, "connect", "Connect server",
-        "Lists this machine on a Connect server, where you sign in from any device.";
-    CONNECT_BROWSERS = Access, "connect-browsers", "Browsers through Connect",
-        "A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it.";
+    CONNECT = Access, "connect",
+        ("Connect server", "Serveur Connect"),
+        ("Lists this machine on a Connect server, where you sign in from any device.", "Inscrit cette machine sur un serveur Connect, où vous vous connectez depuis n’importe quel appareil.");
+    CONNECT_BROWSERS = Access, "connect-browsers",
+        ("Browsers through Connect", "Navigateurs via Connect"),
+        ("A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it.", "Un navigateur exécute les pages que votre serveur Connect lui envoie : qui contrôle ce serveur pourrait les modifier. L’application n’en dépend pas.");
 }
 
 /// Rows that only the Android app has.
@@ -194,8 +272,8 @@ pub fn search(query: &str, in_app: bool) -> Vec<&'static Entry> {
             !others.contains(entry) && !HIDDEN_ROWS.contains(entry)
         })
         .filter_map(|entry| {
-            let title = entry.title.to_lowercase();
-            let rest = format!("{} {}", entry.hint, entry.section.label()).to_lowercase();
+            let title = entry.title.get().to_lowercase();
+            let rest = format!("{} {}", entry.hint.get(), entry.section.label()).to_lowercase();
             let all = |text: &str| words.iter().all(|word| text.contains(word.as_str()));
             let rank = if title.starts_with(words[0].as_str()) && all(&title) {
                 0
@@ -223,7 +301,9 @@ mod tests {
         let mut seen = HashSet::new();
         for entry in ALL {
             assert!(seen.insert(entry.id), "{} is used twice", entry.id);
-            assert!(!entry.title.is_empty() && !entry.id.contains(' '));
+            assert!(
+                !entry.title.en.is_empty() && !entry.title.fr.is_empty() && !entry.id.contains(' ')
+            );
         }
     }
 
@@ -231,7 +311,7 @@ mod tests {
     fn no_text_names_the_upstream_product() {
         // But for the row that imports from it.
         for entry in ALL.iter().filter(|entry| entry.id != IMPORT_T3.id) {
-            for text in [entry.title, entry.hint] {
+            for text in [entry.title.en, entry.title.fr, entry.hint.en, entry.hint.fr] {
                 assert!(!text.contains("T3"), "{text}");
             }
         }
@@ -251,15 +331,15 @@ mod tests {
             found
                 .iter()
                 .take(4)
-                .all(|e| e.title.contains("confirmation"))
+                .all(|e| e.title.en.contains("confirmation"))
         );
         let found = search("pull request", false);
         let first_title = found
             .iter()
-            .position(|e| !e.title.to_lowercase().contains("pull request"));
+            .position(|e| !e.title.en.to_lowercase().contains("pull request"));
         let last_title = found
             .iter()
-            .rposition(|e| e.title.to_lowercase().contains("pull request"));
+            .rposition(|e| e.title.en.to_lowercase().contains("pull request"));
         if let (Some(first), Some(last)) = (first_title, last_title) {
             assert!(last < first, "titles come first");
         }

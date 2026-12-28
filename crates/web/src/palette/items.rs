@@ -820,9 +820,17 @@ fn ranked(query: &Query, items: &[Item], typos: bool) -> Ranked {
 fn settings(query: &Query, text: &str) -> Ranked {
     let item = |entry: &&'static Entry| {
         let key = format!("setting:{}", entry.id);
-        let mut item = Item::new(key, Icon::Settings2, entry.title, Run::Setting(entry.id));
+        let mut item = Item::new(
+            key,
+            Icon::Settings2,
+            entry.title.get(),
+            Run::Setting(entry.id),
+        );
         item.detail = entry.section.label().to_owned();
-        item.keywords = vec![entry.hint.to_owned(), entry.section.label().to_owned()];
+        item.keywords = vec![
+            entry.hint.get().to_owned(),
+            entry.section.label().to_owned(),
+        ];
         item
     };
     let items: Vec<Item> = index::search(text, crate::phone::get().is_some())

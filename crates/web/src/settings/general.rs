@@ -224,7 +224,7 @@ fn ThreadNotifications() -> impl IntoView {
                 options=vec![SelectOption::new("off", "Off"), SelectOption::new("on", "Notifications")]
                 value=Signal::derive(move || if on.get() { "on" } else { "off" }.to_owned())
                 on_change=move |choice: String| set(choice == "on")
-                label=index::NOTIFICATIONS.title size=Size::Sm disabled=blocked
+                label=index::NOTIFICATIONS.title.get() size=Size::Sm disabled=blocked
             />
         </Row>
     }

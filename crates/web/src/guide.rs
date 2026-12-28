@@ -101,7 +101,13 @@ fn the_settings_of_the_guide_are_the_ones_of_the_program() {
         )
         .unwrap();
         for entry in entries {
-            writeln!(text, "| {} | {} |", cell(entry.title), cell(entry.hint)).unwrap();
+            writeln!(
+                text,
+                "| {} | {} |",
+                cell(entry.title.en),
+                cell(entry.hint.en)
+            )
+            .unwrap();
         }
     }
     check("settings-and-data.md", "settings", &text);

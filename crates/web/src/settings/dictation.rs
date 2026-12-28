@@ -118,7 +118,7 @@ fn KeyRow() -> impl IntoView {
                 <input
                     type="password" class="input input-sm mono"
                     autocomplete="off" autocapitalize="none" spellcheck="false"
-                    aria-label=index::DICTATION_KEY.title
+                    aria-label=index::DICTATION_KEY.title.get()
                     placeholder=move || if set.get() { "Paste a new key to replace it" } else { "Paste the key" }
                     disabled=move || locked.get()
                     prop:value=move || typed.get()
@@ -230,7 +230,7 @@ fn ModelRow(
                     .collect::<Vec<_>>();
                 view! {
                     <Select
-                        options value=chosen on_change=write label=entry.title
+                        options value=chosen on_change=write label=entry.title.get()
                         size=Size::Sm disabled=locked
                     />
                 }

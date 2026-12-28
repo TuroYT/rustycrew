@@ -307,7 +307,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
                             pick(entry);
                         }
                     >
-                        <span class="result-title">{entry.title}</span>
+                        <span class="result-title">{entry.title.get()}</span>
                         <span class="result-path">{entry.section.label()}</span>
                     </a>
                 }
