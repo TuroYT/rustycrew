@@ -149,13 +149,19 @@ impl Field {
                         && layout::whole_chips(blocks, start..start + 1).len() > 1
                 })
         });
+        let was_typing = was.typing;
         let known = Known {
             typing: typing.filter(|_| !was_chip),
             ..was
         };
-        let after = Rc::new(layout::blocks(&edited.text, &known));
-        let same = simple
-            && super::draw::same_shape((&before.text, &self.blocks()), (&edited.text, &after));
+        let now = self.blocks();
+        let cut = layout::Before {
+            text: &before.text,
+            blocks: &now,
+            typing: was_typing,
+        };
+        let after = Rc::new(layout::reblocks(&edited.text, &known, cut));
+        let same = simple && super::draw::same_shape((&before.text, &now), (&edited.text, &after));
         self.set_typing(known.typing);
         // The text the browser is about to write in must be the one of the range: anywhere
         // else, as between two lines, what it writes would become a line of its own.

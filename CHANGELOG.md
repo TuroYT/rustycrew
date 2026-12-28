@@ -6,6 +6,10 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Typing in a very long message is faster.
+
 ### Fixed
 
 - A project with gigabytes of files outside git no longer fills the memory. A diff reads up to 64 MB

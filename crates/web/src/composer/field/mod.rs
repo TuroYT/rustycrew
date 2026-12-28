@@ -44,9 +44,21 @@ struct Inner {
     drawing: Drawing,
     /// `shown` cut into blocks, until it or `known` changes.
     blocks: Option<Rc<Vec<Block>>>,
+    /// The last cut that stopped being true, to cut again from: a text, its blocks and the
+    /// start of the word typed then.
+    stale: Option<(String, Rc<Vec<Block>>, Option<usize>)>,
     /// The page as last read, until it changes.
     reading: Option<Reading>,
     observer: Option<web_sys::MutationObserver>,
+}
+
+impl Inner {
+    /// The blocks are no more those of `shown`, which was `text` when they were cut.
+    fn outdate(&mut self, text: String) {
+        if let Some(blocks) = self.blocks.take() {
+            self.stale = Some((text, blocks, self.known.typing));
+        }
+    }
 }
 
 /// The field and what can be done to it from outside. `Copy`, made with [`Field::new`] and
@@ -110,7 +122,9 @@ impl Field {
     pub fn know_path(&self, path: &str) {
         self.inner.update_value(|inner| {
             inner.known.paths.insert(path.to_owned());
+            // Other chips for the same lines: they are all to be read again.
             inner.blocks = None;
+            inner.stale = None;
         });
     }
 
@@ -118,6 +132,7 @@ impl Field {
         self.inner.update_value(|inner| {
             inner.known.skills = names;
             inner.blocks = None;
+            inner.stale = None;
         });
         self.redraw();
     }
@@ -159,8 +174,10 @@ impl Field {
     fn set_typing(&self, typing: Option<usize>) {
         self.inner.update_value(|inner| {
             if inner.known.typing != typing {
+                if inner.blocks.is_some() {
+                    inner.outdate(inner.shown.clone());
+                }
                 inner.known.typing = typing;
-                inner.blocks = None;
             }
         });
         if self.typing.get_untracked() != typing {
@@ -171,8 +188,8 @@ impl Field {
     fn set_shown(&self, text: &str) {
         self.inner.update_value(|inner| {
             if inner.shown != text {
-                text.clone_into(&mut inner.shown);
-                inner.blocks = None;
+                let was = std::mem::replace(&mut inner.shown, text.to_owned());
+                inner.outdate(was);
             }
         });
     }
@@ -180,10 +197,21 @@ impl Field {
     fn blocks(&self) -> Rc<Vec<Block>> {
         self.inner
             .try_update_value(|inner| {
-                inner
-                    .blocks
-                    .get_or_insert_with(|| Rc::new(layout::blocks(&inner.shown, &inner.known)))
-                    .clone()
+                let cut = inner.blocks.take().unwrap_or_else(|| {
+                    Rc::new(match inner.stale.take() {
+                        Some((text, blocks, typing)) => {
+                            let before = layout::Before {
+                                text: &text,
+                                blocks: &blocks,
+                                typing,
+                            };
+                            layout::reblocks(&inner.shown, &inner.known, before)
+                        }
+                        None => layout::blocks(&inner.shown, &inner.known),
+                    })
+                });
+                inner.blocks = Some(cut.clone());
+                cut
             })
             .unwrap_or_default()
     }
@@ -286,6 +314,27 @@ impl Field {
         self.with_reading(element, |reading| {
             dom::select(reading, &range);
             dom::reveal(element, reading, range.end);
+        });
+        if element.scroll_height() > element.client_height() {
+            self.reveal_again();
+        }
+    }
+
+    /// Lines out of sight have a guessed height until they are drawn, after the scroll that
+    /// brings them in: the caret may stand out of view by then.
+    fn reveal_again(&self) {
+        let field = *self;
+        request_animation_frame(move || {
+            request_animation_frame(move || {
+                let element = field.element().filter(|_| !field.is_composing());
+                let Some((element, selection)) = element.zip(field.selection.try_get_untracked())
+                else {
+                    return;
+                };
+                field.with_reading(&element, |reading| {
+                    dom::reveal(&element, reading, selection.end);
+                });
+            });
         });
     }
 
