@@ -287,6 +287,10 @@
   font: var(--text-code) / 1.4 var(--font-mono);
   scrollbar-width: thin;
 }
+/* A box for each line: a line that comes does not have the whole block laid out again. */
+.code code > span {
+  display: block;
+}
 .code.wrap {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
