@@ -188,7 +188,8 @@ teeth, in ink, and the word beside the model. Nothing of it moves under reduced 
 
 What does not move: the text one is reading, anything when a page or a thread opens, colours
 under the pointer. Only running work repeats: the gear of the thread turns, slowly, and stands
-still when less movement is asked for.
+still when less movement is asked for. All gears step on the same beat, so that many of them
+cost about what one does.
 
 "Motion" in the appearance settings is full, reduced (things fade in place) or off. The
 system can ask for less, never for more.

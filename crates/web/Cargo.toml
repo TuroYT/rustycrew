@@ -39,7 +39,7 @@ version = "0.3"
 features = [
     "AudioContext", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "AudioWorklet", "AudioWorkletNode", "BaseAudioContext", "GainNode", "MediaDevices",
     "MediaStream", "MediaStreamAudioSourceNode", "MediaStreamConstraints", "MediaStreamTrack", "MessagePort", "Worklet",
-    "AbortController", "AbortSignal","AddEventListenerOptions", "Blob", "BlobPropertyBag", "BroadcastChannel", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
+    "AbortController", "AbortSignal", "AnimationEvent","AddEventListenerOptions", "Blob", "BlobPropertyBag", "BroadcastChannel", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
     "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect",
     "DomStringMap", "DomTokenList", "DragEvent", "Element", "Event", "EventInit", "EventTarget", "File", "FileList", "FocusEvent",
     "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",
