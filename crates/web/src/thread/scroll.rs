@@ -48,9 +48,10 @@ fn hold_after(hold: Hold, before: f64, now: f64, left: f64) -> Hold {
 }
 
 /// Whether the browser moved the view from `before` to `now` because something got shorter: it
-/// can go down to `most`, and is there. A reader who goes up leaves the end.
+/// can go down to `most`, is there, and `before` is out of reach. A reader who goes up leaves
+/// the end, or starts from a place that is still there.
 fn was_cut(before: f64, now: f64, most: f64) -> bool {
-    now < before && now >= most - 1.0
+    now < before && now >= most - 1.0 && before > most + 0.5
 }
 
 /// Free space needed under `content` for the view to start at `top`.
@@ -637,6 +638,8 @@ mod tests {
         // The reader went up, by a little or by a lot.
         assert!(!was_cut(204.0, 201.0, 204.0));
         assert!(!was_cut(204.0, 0.0, 204.0));
+        // By the smallest step, with free space that keeps the start within reach.
+        assert!(!was_cut(204.0, 203.0, 204.0));
         // Down, or nowhere.
         assert!(!was_cut(201.0, 204.0, 204.0));
         assert!(!was_cut(204.0, 204.0, 204.0));

@@ -922,5 +922,22 @@ async fn the_wheel_goes_up_past_a_folded_message() {
         );
         (top, left) = now;
     }
+
+    // And by the smallest steps, as a touchpad does, under a message that was just sent and
+    // has free space under it.
+    page.type_in(MESSAGE, "hang").await;
+    page.enter().await;
+    page.until("the turn to run", "!!named('Stop generation')")
+        .await;
+    let (start, _) = rested(&mut page).await;
+    for _ in 0..30 {
+        page.wheel(700.0, 450.0, -1.0).await;
+        rested(&mut page).await;
+    }
+    let (end, _) = rested(&mut page).await;
+    assert!(
+        start - end >= 25.0,
+        "30 small steps went from {start} to {end}"
+    );
     page.check();
 }
