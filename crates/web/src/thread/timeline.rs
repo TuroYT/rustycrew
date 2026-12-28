@@ -293,8 +293,14 @@ fn follow_sent(chat: Chat, rows: RwSignal<Vec<std::sync::Arc<Row>>>) {
             let waited =
                 queued.with_value(|(before, now)| before.contains(&text) || now.contains(&text));
             if focus().composer_focus && !waited {
-                // Once it is drawn.
-                request_animation_frame(move || chat.scroller.to_sent(&key));
+                // Once it is drawn, and before a frame can show it at its place.
+                queue_microtask(move || {
+                    if !chat.scroller.to_sent(&key) {
+                        request_animation_frame(move || {
+                            chat.scroller.to_sent(&key);
+                        });
+                    }
+                });
             }
         }
         key

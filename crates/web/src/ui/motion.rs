@@ -128,6 +128,10 @@ pub fn animate(
     Reflect::set(&frames, &property.into(), &values)?;
     let timing = Object::new();
     Reflect::set(&timing, &"duration".into(), &lasts.into())?;
+    // The first step holds until the animation starts. A browser busy drawing can date the
+    // start after the frame it is on, and would show that frame without the animation: the
+    // element at its place, before it comes there.
+    Reflect::set(&timing, &"fill".into(), &"backwards".into())?;
     let animate: Function = Reflect::get(element, &"animate".into())?.dyn_into()?;
     animate.call2(element, &frames, &timing)
 }

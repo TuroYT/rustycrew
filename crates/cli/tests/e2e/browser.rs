@@ -590,6 +590,17 @@ const WATCH_SENT: &str = "new Promise((done) => {
   look();
 })";
 
+/// A browser busy drawing can date the start of an animation after the frame it is on. This one
+/// always does, by a few frames: what flies must not show at its place meanwhile.
+const LATE_START: &str = "{
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (...of) {
+    const animation = animate.apply(this, of);
+    animation.startTime = document.timeline.currentTime + 50;
+    return animation;
+  };
+}";
+
 #[tokio::test]
 async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
     let Some(chrome) = Chrome::start().await else {
@@ -613,6 +624,7 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
     page.sees("shop").await;
     page.go(&format!("{address}/t/{}", thread.id)).await;
     page.sees("Row 60").await;
+    page.eval(LATE_START).await;
 
     // Each one leaves another conversation behind: rows, then free space, then cut answers.
     for turn in 2..=4 {
