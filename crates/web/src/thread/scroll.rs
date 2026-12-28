@@ -165,7 +165,8 @@ impl Scroller {
         let top = f64::from(view.scroll_top());
         let before = self.last_top.get_value();
         let most = f64::from(view.scroll_height() - view.client_height());
-        if self.hold.get_value() == Hold::Sent && was_cut(before, top, most) {
+        // A row that got shorter under the view is not the reader reaching the end.
+        if self.hold.get_value() != Hold::End && was_cut(before, top, most) {
             self.settle(false);
         } else if (top - before).abs() >= 1.0 {
             // Not our own doing.

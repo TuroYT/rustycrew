@@ -195,6 +195,16 @@ fn Folded(key: String, source: Option<Source>, children: Children) -> impl IntoV
     let chat = Chat::expect();
     let content = NodeRef::<html::Div>::new();
     let tall = RwSignal::new(false);
+    // As soon as it is in the page: drawn whole for a frame and then folded, it would move
+    // what is around it.
+    Effect::new(move || {
+        if content
+            .get()
+            .is_some_and(|content| content.offset_height() >= TALL)
+        {
+            tall.set(true);
+        }
+    });
     on_resize(content, move || {
         if let Some(content) = content.try_get_untracked().flatten() {
             let now = content.offset_height() >= TALL;

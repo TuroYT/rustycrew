@@ -320,6 +320,12 @@ impl Page {
         }
     }
 
+    /// Turns the wheel over a point, down when `down` is positive.
+    pub async fn wheel(&mut self, x: f64, y: f64, down: f64) {
+        let mouse = json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": down});
+        self.ask("Input.dispatchMouseEvent", mouse).await;
+    }
+
     /// Presses a key that types nothing, with Ctrl and Alt or without.
     pub async fn key(&mut self, name: &str, code: &str, number: u32, ctrl: bool, alt: bool) {
         let held = u8::from(alt) + 2 * u8::from(ctrl);

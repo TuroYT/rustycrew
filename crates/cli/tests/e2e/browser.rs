@@ -849,3 +849,78 @@ async fn a_thread_reads_as_working_while_its_background_agent_does() {
     page.picture_everywhere("background-stopped").await;
     page.check();
 }
+
+/// Where the conversation stands once it has stopped moving: `[from its start, from its end]`.
+const RESTED: &str = "new Promise((done) => {
+  const view = document.querySelector('.timeline');
+  let last = view.scrollTop, same = 0;
+  const look = () => {
+    same = view.scrollTop === last ? same + 1 : 0;
+    last = view.scrollTop;
+    same < 20 ? requestAnimationFrame(look)
+      : done([last, view.scrollHeight - view.clientHeight - last]);
+  };
+  requestAnimationFrame(look);
+})";
+
+async fn rested(page: &mut Page) -> (f64, f64) {
+    let at = page.eval(RESTED).await;
+    (at[0].as_f64().unwrap(), at[1].as_f64().unwrap())
+}
+
+#[tokio::test]
+async fn the_wheel_goes_up_past_a_folded_message() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    // Tall enough to be folded, and far enough from the end not to be drawn there.
+    let long = "une longue ligne\n".repeat(60);
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message(&long)),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    let id = &thread.id;
+    client.follow(id).await;
+    client.turn_end(id, 1).await;
+    for turn in 2..=4 {
+        client
+            .call(MessageSend {
+                thread_id: id.clone(),
+                client_key: turn.to_string(),
+                message: message(&"encore une ligne\n".repeat(20)),
+                delivery: Delivery::Queue,
+            })
+            .await;
+        client.turn_end(id, turn).await;
+    }
+
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{id}")).await;
+    page.until(
+        "the end of the conversation",
+        "(() => { const v = document.querySelector('.timeline'); return !!v && v.scrollTop > 1000 && v.scrollHeight - v.clientHeight - v.scrollTop < 2 })()",
+    )
+    .await;
+
+    // Counted from the end, which what is drawn above does not move.
+    let (mut top, mut left) = rested(&mut page).await;
+    while top > 0.0 {
+        page.wheel(700.0, 450.0, -240.0).await;
+        let now = rested(&mut page).await;
+        assert!(
+            now.1 > left,
+            "a turn of the wheel went from {left} to {} of the end",
+            now.1
+        );
+        (top, left) = now;
+    }
+    page.check();
+}
