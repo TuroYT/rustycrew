@@ -941,3 +941,35 @@ async fn the_wheel_goes_up_past_a_folded_message() {
     );
     page.check();
 }
+
+#[tokio::test]
+async fn a_thread_at_its_usage_limit_says_when_it_resumes() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (_server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let pairing = run(&world, &["pair"]).await;
+    let link = pairing.stdout.lines().next().unwrap().to_owned();
+    let mut page = chrome.open(&link).await;
+    page.sees("shop").await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("limit")),
+            ..thread_in(&project, CLAUDE, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    page.press("limit").await;
+    page.sees("Resumes at").await;
+    page.picture_everywhere("limit").await;
+
+    page.as_phone(true).await;
+    page.press("Resume now").await;
+    client.turn_end(&thread.id, 2).await;
+    page.loses("Resumes at").await;
+    page.picture("limit-resumed").await;
+    page.check();
+}

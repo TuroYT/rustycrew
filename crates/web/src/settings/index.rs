@@ -146,6 +146,8 @@ entries! {
         "A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off.";
     SETTLE_ON_MERGE = Threads, "settle-on-merge", "Settle when the pull request ends",
         "Settle a thread when its pull request is merged or closed.";
+    AUTO_RESUME = Threads, "auto-resume", "Resume when the usage limit resets",
+        "A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit.";
     NEW_CONFIG = Threads, "new-config", "Agent, model and permissions",
         "Used when you start a thread. You can change them for each thread.";
     NEW_WORKSPACE = Threads, "new-workspace", "Where threads work",

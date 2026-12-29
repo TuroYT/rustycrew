@@ -22,6 +22,8 @@ pub struct Settings {
     /// Look for Claude Code's rate limit resets and use them when asked, which reads its
     /// sign-in on this machine and calls `api.anthropic.com`.
     pub claude_resets: bool,
+    /// Go on by itself with a thread that the usage limit stopped, once the limit is over.
+    pub auto_resume: bool,
     /// Name new threads and draft commit messages with this agent. `None` uses plain heuristics.
     pub writer: Option<WriterConfig>,
     /// Extra instructions for commit messages and pull requests.
@@ -66,6 +68,7 @@ impl Default for Settings {
             branch_prefix: "crew/".into(),
             worktree_root: String::new(),
             claude_resets: false,
+            auto_resume: true,
             writer: None,
             commit_instructions: String::new(),
             settle_after_days: 7,

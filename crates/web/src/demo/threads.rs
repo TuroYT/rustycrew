@@ -181,6 +181,12 @@ pub fn list(now: Millis) -> Vec<Thread> {
             &|t| {
                 let resets_at = Some(now + 2 * HOUR);
                 fail(t, Some(StatusReason::UsageLimited { resets_at }));
+                t.auto_resume = Some(AutoResume {
+                    turn_id: "limited".into(),
+                    at: resets_at,
+                    tries: 0,
+                    unpause: true,
+                });
             },
         ),
         make("woke", "atlas", "Check the nightly benchmark", DAY, &|t| {

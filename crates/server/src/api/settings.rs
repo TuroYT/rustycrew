@@ -33,6 +33,9 @@ pub async fn save(app: &Shared, device: &Device, changes: &SettingsPatch) -> Rep
     settings.migrate_keybindings();
     validate(app, &settings)?;
     app.store.settings_save(&settings).await.map_err(internal)?;
+    if settings.auto_resume != stored.auto_resume {
+        app.engine.ring_alarm();
+    }
     // The socket of each client hides what that device may not see.
     app.hub.shell(ShellChange::Settings {
         settings: settings.clone(),

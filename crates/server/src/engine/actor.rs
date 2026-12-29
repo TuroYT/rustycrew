@@ -438,7 +438,11 @@ impl Actor {
             self.thread.title = title;
         }
         self.thread.apply_place(&patch, now());
-        if self.thread.is_snoozed() {
+        if patch.archived == Some(true) || patch.settled == Some(true) {
+            self.thread.auto_resume = None;
+        }
+        // Also a thread waiting for its limit that was just woken: the alarm passed it over.
+        if self.thread.is_snoozed() || self.thread.auto_resume.is_some() {
             self.app.engine.alarm.notify_one();
         }
         if let Some(config) = config {
@@ -573,6 +577,7 @@ impl Actor {
 
     /// Stops the agent and holds the queue.
     pub(super) async fn interrupt(&mut self) -> Reply<()> {
+        self.disarm().await?;
         if !self.queue.is_empty() {
             self.pause_queue();
             self.urgent.clear();

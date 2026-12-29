@@ -52,6 +52,22 @@ pub enum StatusReason {
     Unknown,
 }
 
+/// A thread stopped by the usage limit, which the server takes up again when the limit is
+/// over, if [`Settings::auto_resume`] is on. Any new turn removes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoResume {
+    /// The turn that ran into the limit.
+    pub turn_id: TurnId,
+    /// When to go on. `None` after too many tries: only by hand then.
+    pub at: Option<Millis>,
+    /// Automatic tries that ran into the limit again.
+    #[serde(default)]
+    pub tries: u8,
+    /// Only the limit holds the queue back.
+    #[serde(default)]
+    pub unpause: bool,
+}
+
 /// How the latest finished turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +154,8 @@ pub struct Thread {
     /// When it last asked for an approval or an answer. Stays after that.
     #[serde(default)]
     pub waiting_since: Option<Millis>,
+    #[serde(default)]
+    pub auto_resume: Option<AutoResume>,
 
     /// Subagents at work right now.
     pub subagent_count: u32,
@@ -185,6 +203,7 @@ impl Thread {
             last_turn_ended_at: None,
             last_turn_outcome: None,
             waiting_since: None,
+            auto_resume: None,
             subagent_count: 0,
             queue_paused: false,
             pull_request: None,

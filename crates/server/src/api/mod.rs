@@ -149,6 +149,8 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
                 .await,
         ),
         Call::QueueResume(call) => done(app.engine.queue_resume(app, &call.thread_id).await),
+        Call::ResumeNow(call) => done(app.engine.resume_now(app, &call.thread_id).await),
+        Call::ResumeCancel(call) => done(app.engine.resume_cancel(app, &call.thread_id).await),
         Call::ThreadRevert(call) => done(
             app.engine
                 .revert(app, &call.thread_id, &call.turn_id, call.restore_files)
