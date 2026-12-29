@@ -35,6 +35,8 @@ const SKIPPED: &[&str] = &[
 const SILENT: &[&str] = &[
     "t",
     "text",
+    // The rows of the settings: the macro asks for both languages.
+    "entries",
     "assert",
     "assert_eq",
     "assert_ne",
