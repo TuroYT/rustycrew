@@ -4,6 +4,7 @@
 use crate::app::use_app;
 use crate::ui::{Glyph, Icon, InlineButton};
 use leptos::prelude::*;
+use rustycrew_i18n::{one, t};
 use std::time::Duration;
 
 const OFFERED_FOR: Duration = Duration::from_secs(5);
@@ -20,22 +21,29 @@ pub enum Done {
 }
 
 impl Done {
-    fn verb(self) -> &'static str {
+    fn verb(self, count: usize) -> &'static str {
+        // French agrees with what was done to.
+        let single = one(count);
         match self {
-            Self::Settled => "Settled",
-            Self::Snoozed => "Snoozed",
-            Self::Unpinned => "Unpinned",
-            Self::Archived => "Archived",
-            Self::Discarded => "Discarded",
+            Self::Settled if single => t!("Settled", "Classé"),
+            Self::Settled => t!("Settled", "Classés"),
+            Self::Snoozed => t!("Snoozed", "En pause"),
+            Self::Unpinned if single => t!("Unpinned", "Désépinglé"),
+            Self::Unpinned => t!("Unpinned", "Désépinglés"),
+            Self::Archived if single => t!("Archived", "Archivé"),
+            Self::Archived => t!("Archived", "Archivés"),
+            Self::Discarded if single => t!("Discarded", "Supprimé"),
+            Self::Discarded => t!("Discarded", "Supprimés"),
         }
     }
 }
 
 /// `Settled,` or `Settled 3,`: the button that follows ends the sentence.
 fn summary(done: Done, count: usize) -> String {
+    let verb = done.verb(count);
     match count {
-        1 => format!("{},", done.verb()),
-        count => format!("{} {count},", done.verb()),
+        1 => format!("{verb},"),
+        count => t!(format!("{verb} {count},"), format!("{count} {verb},")),
     }
 }
 
@@ -112,8 +120,8 @@ pub fn UndoNotice() -> impl IntoView {
         }
     });
     let label = move || match app.commands.shortcut("thread.undo") {
-        Some(keys) => format!("Undo ({keys})"),
-        None => "Undo".to_owned(),
+        Some(keys) => t!(format!("Undo ({keys})"), format!("Annuler ({keys})")),
+        None => t!("Undo", "Annuler").to_owned(),
     };
     view! {
         // Always there, so that a change of its text is read out.

@@ -13,6 +13,7 @@ use crate::state::sidebar::{Dot, FOLDER_FIRST, Folder, Place};
 use crate::thread_actions::open_project_settings;
 use crate::ui::{Glyph, Icon, Mark, MarkState, MenuEntry, Overlay, Renaming, copy};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{ProjectReorder, ProjectUpdate};
 use rustycrew_proto::{Project, ProjectId};
 
@@ -26,9 +27,9 @@ pub fn Folders(dragging: Memo<bool>) -> impl IntoView {
         })
     });
     view! {
-        <section data-zone=zone_name(Place::Active) aria-label="Projects">
+        <section data-zone=zone_name(Place::Active) aria-label=t!("Projects", "Projets")>
             <Show when=move || dragging.get()>
-                <Boundary name="Active" place=Place::Active empty=false/>
+                <Boundary name=t!("Active", "Actifs") place=Place::Active empty=false/>
             </Show>
             <ul>
                 <For each=move || ids.get() key=Clone::clone let:id>
@@ -100,9 +101,13 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
     let more = move || {
         (open.get() && count.get() > FOLDER_FIRST).then(|| {
             if all.get() {
-                "Show less".to_owned()
+                t!("Show less", "Afficher moins").to_owned()
             } else {
-                format!("Show {} more", count.get() - FOLDER_FIRST)
+                let hidden = count.get() - FOLDER_FIRST;
+                t!(
+                    format!("Show {hidden} more"),
+                    format!("Afficher {hidden} de plus")
+                )
             }
         })
     };
@@ -120,8 +125,8 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                 <span class="folder-title truncate" dir="auto">{name}</span>
                 <Show when=move || pinned.get()><Glyph icon=Icon::Pin/></Show>
                 <Show when=move || missing.get()>
-                    <span class="folder-missing" data-tip="The folder is gone. Put it back, or remove the project in its settings.">
-                        "Missing"
+                    <span class="folder-missing" data-tip=t!("The folder is gone. Put it back, or remove the project in its settings.", "Le dossier a disparu. Remettez-le, ou retirez le projet dans ses réglages.")>
+                        {t!("Missing", "Introuvable")}
                     </span>
                 </Show>
                 <span class="folder-end">
@@ -147,8 +152,8 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                 <a
                     class="folder-new" draggable="false"
                     href=move || app.router.href(Route::New { project: Some(id.get_value()) })
-                    aria-label=move || format!("New thread in {}", name.get())
-                    data-tip=move || format!("New thread in {}", name.get())
+                    aria-label=move || t!(format!("New thread in {}", name.get()), format!("Nouveau fil dans {}", name.get()))
+                    data-tip=move || t!(format!("New thread in {}", name.get()), format!("Nouveau fil dans {}", name.get()))
                 >
                     <Glyph icon=Icon::Plus/>
                 </a>
@@ -170,8 +175,8 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                     };
                     view! {
                         <RenameField
-                            name=name.get_untracked() label="Project name"
-                            empty="Project name cannot be empty" row on_rename=save
+                            name=name.get_untracked() label=t!("Project name", "Nom du projet")
+                            empty=t!("Project name cannot be empty", "Le nom du projet ne peut pas être vide") row on_rename=save
                         />
                     }.into_any()
                 } else {
@@ -195,7 +200,7 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                 >{text}</button>
             })}
             <Show when=move || open.get() && count.get() == 0>
-                <p class="folder-empty">"No threads yet"</p>
+                <p class="folder-empty">{t!("No threads yet", "Aucun fil pour l’instant")}</p>
             </Show>
         </li>
     }
@@ -222,7 +227,9 @@ pub fn toggle_pinned(app: App, project: &Project) {
 fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
     let id = project.id.clone();
     let path = project.path.clone();
-    let copy_path = MenuEntry::item("Copy path", move || copy(app, path.clone(), "Path"));
+    let copy_path = MenuEntry::item(t!("Copy path", "Copier le chemin"), move || {
+        copy(app, path.clone(), t!("Path", "Chemin"))
+    });
     if !untrack(|| app.shell.full_access()) {
         return vec![copy_path.into()];
     }
@@ -231,10 +238,12 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
         MenuEntry::from(MenuEntry::item(label, move || run(app, id.clone())))
     };
     let mut entries = vec![
-        on_id("New thread", |app, id| {
+        on_id(t!("New thread", "Nouveau fil"), |app, id| {
             app.router.go(Route::New { project: Some(id) });
         }),
-        on_id("Open a terminal", |app, id| app.open_terminal(&id, None)),
+        on_id(t!("Open a terminal", "Ouvrir un terminal"), |app, id| {
+            app.open_terminal(&id, None)
+        }),
     ];
     if project.scratch {
         entries.extend([MenuEntry::Separator, copy_path.into()]);
@@ -243,18 +252,27 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
     for action in &project.actions {
         let (id, command) = (id.clone(), action.command.clone());
         let run = move || app.open_terminal(&id, Some(command.clone()));
-        entries.push(MenuEntry::item(format!("Run {}", action.name), run).into());
+        entries.push(
+            MenuEntry::item(
+                t!(
+                    format!("Run {}", action.name),
+                    format!("Lancer {}", action.name)
+                ),
+                run,
+            )
+            .into(),
+        );
     }
     entries.push(MenuEntry::Separator);
     entries.push(copy_path.into());
     let pin = if project.pinned {
-        "Unpin project"
+        t!("Unpin project", "Désépingler le projet")
     } else {
-        "Pin project"
+        t!("Pin project", "Épingler le projet")
     };
     let pinned = project.clone();
     entries.push(MenuEntry::item(pin, move || toggle_pinned(app, &pinned)).into());
-    entries.push(on_id("Rename…", |app, id| {
+    entries.push(on_id(t!("Rename…", "Renommer…"), |app, id| {
         app.ui.renaming.set(Some(Renaming::Project(id)));
     }));
     // The arrows only mean something when the order is the user's own.
@@ -266,7 +284,10 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
             .shell
             .projects
             .with_untracked(|list| list.iter().map(|p| p.id.clone()).collect());
-        for (label, step) in [("Move up", -1), ("Move down", 1)] {
+        for (label, step) in [
+            (t!("Move up", "Monter"), -1),
+            (t!("Move down", "Descendre"), 1),
+        ] {
             if let Some(ids) = moved(&ids, &id, step) {
                 let reorder = move || app.run(ProjectReorder { ids: ids.clone() });
                 entries.push(MenuEntry::item(label, reorder).into());
@@ -274,13 +295,24 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
         }
     }
     entries.push(MenuEntry::Separator);
-    entries.push(on_id("Import past sessions…", |app, id| {
-        app.ui.show(Overlay::PastSessions(Some(id)));
-    }));
-    entries.push(on_id("Project actions…", |app, id| {
-        app.ui.show(Overlay::ProjectActions(id));
-    }));
-    entries.push(MenuEntry::item("Project settings", move || open_project_settings(app)).into());
+    entries.push(on_id(
+        t!("Import past sessions…", "Importer d’anciennes sessions…"),
+        |app, id| {
+            app.ui.show(Overlay::PastSessions(Some(id)));
+        },
+    ));
+    entries.push(on_id(
+        t!("Project actions…", "Actions du projet…"),
+        |app, id| {
+            app.ui.show(Overlay::ProjectActions(id));
+        },
+    ));
+    entries.push(
+        MenuEntry::item(t!("Project settings", "Réglages du projet"), move || {
+            open_project_settings(app)
+        })
+        .into(),
+    );
     entries
 }
 

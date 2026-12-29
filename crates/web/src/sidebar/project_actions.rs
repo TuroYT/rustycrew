@@ -3,6 +3,7 @@
 use crate::app::use_app;
 use crate::ui::{Button, Dialog, Icon, IconButton, Kind, Switch, TextField, unique};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::ProjectUpdate;
 use rustycrew_proto::{ProjectAction, ProjectId};
 
@@ -41,7 +42,12 @@ fn tidy(actions: impl IntoIterator<Item = ProjectAction>) -> Result<Vec<ProjectA
         let (name, command) = (action.name.trim(), action.command.trim());
         match (name.is_empty(), command.is_empty()) {
             (true, true) => {}
-            (false, true) => return Err(format!("Give {name} a command, or remove it.")),
+            (false, true) => {
+                return Err(t!(
+                    format!("Give {name} a command, or remove it."),
+                    format!("Donnez une commande à {name}, ou retirez-la.")
+                ));
+            }
             (unnamed, false) => tidied.push(ProjectAction {
                 name: if unnamed { command } else { name }.to_owned(),
                 command: command.to_owned(),
@@ -103,28 +109,32 @@ pub fn ProjectActions(id: ProjectId) -> impl IntoView {
     };
     let footer = move || {
         view! {
-            <Button on:click=move |_| close()>"Cancel"</Button>
-            <Button kind=Kind::Primary on:click=move |_| save()>"Save actions"</Button>
+            <Button on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
+            <Button kind=Kind::Primary on:click=move |_| save()>{t!("Save actions", "Enregistrer les actions")}</Button>
         }
         .into_any()
     };
     view! {
-        <Dialog title=format!("Actions of {name}") on_close=move |()| close() footer=Box::new(footer)>
-            <p>"Commands you run often, such as a test suite or a development server. Each runs in a terminal of the project."</p>
+        <Dialog title=t!(format!("Actions of {name}"), format!("Actions de {name}")) on_close=move |()| close() footer=Box::new(footer)>
+            <p>{t!("Commands you run often, such as a test suite or a development server. Each runs in a terminal of the project.", "Des commandes que vous lancez souvent, comme une suite de tests ou un serveur de développement. Chacune s’exécute dans un terminal du projet.")}</p>
             <For each=move || drafts.get() key=|draft| draft.key let:draft>
                 <div class="action-draft">
-                    <TextField label="Name" value=draft.name placeholder="Test"/>
-                    <TextField label="Command" value=draft.command placeholder="cargo test" mono=true/>
-                    <IconButton icon=Icon::Trash2 label="Remove this action" on:click=move |_| {
+                    <TextField label=t!("Name", "Nom") value=draft.name placeholder=t!("Test", "Tests")/>
+                    <TextField
+                        label=t!("Command", "Commande") value=draft.command mono=true
+                        // A command, not translated.
+                        placeholder="cargo test"
+                    />
+                    <IconButton icon=Icon::Trash2 label=t!("Remove this action", "Retirer cette action") on:click=move |_| {
                         drafts.update(|drafts| drafts.retain(|other| other.key != draft.key));
                     }/>
                     <Switch
-                        label="Also run it when a worktree is created" checked=draft.on_worktree
+                        label=t!("Also run it when a worktree is created", "La lancer aussi à la création d’un worktree") checked=draft.on_worktree
                         on_change=move |on| draft.on_worktree.set(on)
                     />
                 </div>
             </For>
-            <Button icon=Icon::Plus on:click=add>"Add an action"</Button>
+            <Button icon=Icon::Plus on:click=add>{t!("Add an action", "Ajouter une action")}</Button>
             {move || error.get().map(|error| view! { <p class="form-error" role="alert">{error}</p> })}
         </Dialog>
     }

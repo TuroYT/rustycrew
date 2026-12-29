@@ -12,17 +12,20 @@ const HELD: Duration = Duration::from_millis(200);
 /// The key to hold for a shortcut as it is written: `Alt+1`, `⌘1`.
 fn modifier(shortcut: &str) -> Option<&'static str> {
     let keys = [
-        ("Alt", "Alt"),
-        ("⌥", "Alt"),
-        ("⌘", "Meta"),
-        ("Ctrl", "Control"),
-        ("⌃", "Control"),
+        ("Alt", "Alt"),      // not translated
+        ("⌥", "Alt"),        // not translated
+        ("⌘", "Meta"),       // not translated
+        ("Ctrl", "Control"), // not translated
+        ("⌃", "Control"),    // not translated
     ];
     let mut found = keys.into_iter().filter(|(sign, _)| shortcut.contains(sign));
     let key = found.next()?.1;
     // Two keys to hold are never pressed at once: no numbers rather than wrong ones.
-    (found.next().is_none() && !shortcut.contains("Shift") && !shortcut.contains('⇧'))
-        .then_some(key)
+    // Shift as a shortcut writes it, in each language and on a Mac.
+    let shifted = shortcut.contains("Shift") // not translated
+        || shortcut.contains("Maj") // not translated
+        || shortcut.contains('⇧');
+    (found.next().is_none() && !shifted).then_some(key)
 }
 
 pub fn follow(app: App) {
@@ -75,6 +78,7 @@ mod tests {
         assert_eq!(modifier("⌥1"), Some("Alt"));
         assert_eq!(modifier("Ctrl+Alt+1"), None);
         assert_eq!(modifier("Alt+Shift+1"), None);
+        assert_eq!(modifier("Alt+Maj+1"), None);
         assert_eq!(modifier("F5"), None);
         assert_eq!(modifier(""), None);
     }

@@ -12,6 +12,7 @@ use crate::thread_actions::shorten;
 use crate::ui::{Glyph, Icon, InlineButton, InlineTone, Spinner};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{SearchHit, ThreadsSearch};
 use rustycrew_proto::*;
 use std::collections::HashMap;
@@ -297,7 +298,8 @@ pub fn SearchField(search: Search) -> impl IntoView {
         <div class="search-field">
             <Glyph icon=Icon::Search/>
             <input
-                type="text" placeholder="Search" aria-label="Search threads"
+                type="text" placeholder=t!("Search", "Rechercher")
+                aria-label=t!("Search threads", "Rechercher des fils")
                 autocomplete="off" spellcheck="false" enterkeyhint="search"
                 role="combobox" aria-autocomplete="list" aria-controls=search.cursor.list_id()
                 aria-expanded=move || if search.on.get() { "true" } else { "false" }
@@ -310,7 +312,7 @@ pub fn SearchField(search: Search) -> impl IntoView {
             />
             <Show when=move || search.on.get()>
                 <button
-                    type="button" class="search-clear" aria-label="Clear thread search"
+                    type="button" class="search-clear" aria-label=t!("Clear thread search", "Effacer la recherche")
                     on:click=move |_| {
                         search.clear();
                         search.focus();
@@ -353,7 +355,7 @@ pub fn RecentSearches(search: Search) -> impl IntoView {
                         search.recent.set(Vec::new());
                         storage::remove(RECENT_KEY);
                     }
-                >"Clear search history"</button>
+                >{t!("Clear search history", "Effacer l’historique")}</button>
             </div>
         </Show>
     }
@@ -361,30 +363,32 @@ pub fn RecentSearches(search: Search) -> impl IntoView {
 
 #[component]
 pub fn Results(search: Search) -> impl IntoView {
-    let state = move || match search.hits.get() {
+    let state = move || {
+        match search.hits.get() {
         Hits::Asked => Some(
             view! {
-                <p class="search-state"><Spinner/>"Searching thread messages…"</p>
+                <p class="search-state"><Spinner/>{t!("Searching thread messages…", "Recherche dans les messages…")}</p>
             }
             .into_any(),
         ),
         Hits::Failed => Some(
             view! {
                 <p class="search-state" role="alert">
-                    "Couldn't search thread messages"
+                    {t!("Couldn't search thread messages", "Impossible de chercher dans les messages")}
                     <InlineButton
                         tone=InlineTone::Muted
                         // The same words again ask again.
                         on:click=move |_| search.app.sidebar.query.update(|query| query.push(' '))
-                    >"Retry"</InlineButton>
+                    >{t!("Retry", "Réessayer")}</InlineButton>
                 </p>
             }
             .into_any(),
         ),
         _ if search.found.with(Vec::is_empty) => {
-            Some(view! { <p class="search-state">"No threads found"</p> }.into_any())
+            Some(view! { <p class="search-state">{t!("No threads found", "Aucun fil trouvé")}</p> }.into_any())
         }
         _ => None,
+    }
     };
     let rows = move || {
         let rows = search.found.get();
@@ -395,7 +399,7 @@ pub fn Results(search: Search) -> impl IntoView {
     };
     view! {
         <div class="search-results">
-            <div role="listbox" aria-label="Threads found" id=search.cursor.list_id()>{rows}</div>
+            <div role="listbox" aria-label=t!("Threads found", "Fils trouvés") id=search.cursor.list_id()>{rows}</div>
             <div role="status">{state}</div>
         </div>
     }

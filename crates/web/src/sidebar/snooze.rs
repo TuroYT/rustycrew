@@ -10,6 +10,7 @@ use crate::ui::{
     Button, Dialog, Icon, IconButton, Kind, MenuEntry, Segmented, Select, SelectOption, Size,
 };
 use leptos::prelude::*;
+use rustycrew_i18n::{Text, t, text};
 use rustycrew_proto::{Millis, SNOOZE_FOREVER, ThreadId};
 
 const MINUTE: Millis = 60_000;
@@ -38,25 +39,25 @@ fn presets(now: Millis, local: Local, at: impl Fn(u32, u32) -> Millis) -> Vec<Pr
     };
     let mut found = vec![
         Preset {
-            label: "In 1 hour",
+            label: t!("In 1 hour", "Dans 1 heure"),
             until: now + HOUR,
         },
         Preset {
-            label: "In 3 hours",
+            label: t!("In 3 hours", "Dans 3 heures"),
             until: now + 3 * HOUR,
         },
         Preset {
-            label: "Tomorrow",
+            label: t!("Tomorrow", "Demain"),
             until: at(1, 9),
         },
         Preset {
-            label: "Next week",
+            label: t!("Next week", "La semaine prochaine"),
             until: at(to_monday, 9),
         },
     ];
     if local.hour < 18 {
         found.push(Preset {
-            label: "This evening",
+            label: t!("This evening", "Ce soir"),
             until: at(0, 18),
         });
     }
@@ -65,7 +66,7 @@ fn presets(now: Millis, local: Local, at: impl Fn(u32, u32) -> Millis) -> Vec<Pr
     found.sort_by_key(|preset| preset.until / MINUTE);
     found.dedup_by_key(|preset| preset.until / MINUTE);
     found.push(Preset {
-        label: "Indefinitely",
+        label: t!("Indefinitely", "Sans limite"),
         until: SNOOZE_FOREVER,
     });
     found
@@ -78,16 +79,16 @@ pub fn wake_label(now: Millis, until: Millis) -> String {
     }
     let left = until - now;
     if left <= 0 {
-        return "now".into();
+        return t!("now", "à l’instant").into();
     }
     let minutes = (until.div_euclid(MINUTE) - now.div_euclid(MINUTE)).max(1);
     let up = |unit: Millis| (left + unit - 1) / unit;
     if minutes < 60 {
-        format!("{minutes}m")
+        t!(format!("{minutes}m"), format!("{minutes} min"))
     } else if up(HOUR) < 24 {
-        format!("{}h", up(HOUR))
+        t!(format!("{}h", up(HOUR)), format!("{} h", up(HOUR)))
     } else {
-        format!("{}d", up(DAY))
+        t!(format!("{}d", up(DAY)), format!("{} j", up(DAY)))
     }
 }
 
@@ -131,7 +132,7 @@ pub fn entries(app: App, ids: Vec<ThreadId>) -> Vec<MenuEntry> {
         .collect();
     entries.push(MenuEntry::Separator);
     let custom = move || app.sidebar.snoozing.set(Some(ids.clone()));
-    entries.push(MenuEntry::item("Custom…", custom).into());
+    entries.push(MenuEntry::item(t!("Custom…", "Personnalisé…"), custom).into());
     entries
 }
 
@@ -151,11 +152,20 @@ enum Unit {
 impl Unit {
     const ALL: [Self; 3] = [Self::Minutes, Self::Hours, Self::Days];
 
+    /// The value of the option, not translated.
     fn name(self) -> &'static str {
         match self {
-            Self::Minutes => "Minutes",
-            Self::Hours => "Hours",
-            Self::Days => "Days",
+            Self::Minutes => "Minutes", // not translated
+            Self::Hours => "Hours",     // not translated
+            Self::Days => "Days",       // not translated
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Minutes => t!("Minutes", "Minutes"),
+            Self::Hours => t!("Hours", "Heures"),
+            Self::Days => t!("Days", "Jours"),
         }
     }
 
@@ -168,8 +178,14 @@ impl Unit {
     }
 }
 
-const BAD_DATE: &str = "Choose a valid date and time in the future.";
-const BAD_DURATION: &str = "Enter a positive duration.";
+const BAD_DATE: Text = text!(
+    "Choose a valid date and time in the future.",
+    "Choisissez une date et une heure à venir."
+);
+const BAD_DURATION: Text = text!(
+    "Enter a positive duration.",
+    "Saisissez une durée positive."
+);
 
 /// `2`, `1.5` and `1,5` of a unit. The longest is a century, far from any overflow.
 fn parse_duration(amount: &str, unit: Unit) -> Option<Millis> {
@@ -284,7 +300,7 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
                 close();
                 thread_actions::snooze(app, &ids.get_value(), until);
             }
-            Err(message) => error.set(Some(message.into())),
+            Err(message) => error.set(Some(message.get().into())),
         }
     };
     Effect::new(move || {
@@ -310,28 +326,31 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
     };
     view! {
         <Dialog
-            title="Custom snooze" size="small"
-            description="Choose when snoozed threads return to your inbox."
+            title=t!("Custom snooze", "Pause personnalisée") size="small"
+            description=t!("Choose when snoozed threads return to your inbox.", "Choisissez quand les fils en pause reviennent dans la liste.")
             on_close=move |()| close()
             footer=Box::new(move || view! {
                 <span class="dialog-foot-start">
-                    <Button kind=Kind::GhostMuted icon=Icon::Settings2 on:click=settings>"Edit snooze options"</Button>
+                    <Button kind=Kind::GhostMuted icon=Icon::Settings2 on:click=settings>{t!("Edit snooze options", "Options de pause")}</Button>
                 </span>
-                <Button on:click=move |_| close()>"Cancel"</Button>
-                <Button kind=Kind::Primary on:click=move |_| submit()>"Snooze"</Button>
+                <Button on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
+                <Button kind=Kind::Primary on:click=move |_| submit()>{t!("Snooze", "Mettre en pause")}</Button>
             }.into_any())
         >
             <div class="snooze-form" on:keydown=on_enter>
                 <Segmented
-                    label="Schedule type"
-                    options=vec![(Schedule::Date, "Date and time"), (Schedule::Duration, "Duration")]
+                    label=t!("Schedule type", "Type d’échéance")
+                    options=vec![
+                        (Schedule::Date, t!("Date and time", "Date et heure")),
+                        (Schedule::Duration, t!("Duration", "Durée")),
+                    ]
                     value=schedule on_change=move |chosen| schedule.set(chosen)
                 />
                 {move || match schedule.get() {
                     Schedule::Date => view! {
                         <div class="snooze-fields">
                             <div class="field">
-                                <label for="snooze-date">"Date"</label>
+                                <label for="snooze-date">{t!("Date", "Date")}</label>
                                 <input
                                     type="date" class="input" id="snooze-date" required=true min=today.clone()
                                     aria-invalid=move || error.with(Option::is_some).then_some("true")
@@ -339,7 +358,7 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
                                 />
                             </div>
                             <div class="field">
-                                <label for="snooze-time">"Time"</label>
+                                <label for="snooze-time">{t!("Time", "Heure")}</label>
                                 <input
                                     type="time" class="input" id="snooze-time" required=true
                                     aria-invalid=move || error.with(Option::is_some).then_some("true")
@@ -352,11 +371,11 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
                         <div class="snooze-fields">
                             <div class="snooze-amount">
                                 <IconButton
-                                    icon=Icon::Minus label="Decrease duration" kind=Kind::Outline size=Size::Normal
+                                    icon=Icon::Minus label=t!("Decrease duration", "Réduire la durée") kind=Kind::Outline size=Size::Normal
                                     on:click=move |_| amount.update(|amount| *amount = stepped(amount, -1.0))
                                 />
                                 <div class="field">
-                                    <label for="snooze-amount">"Snooze for"</label>
+                                    <label for="snooze-amount">{t!("Snooze for", "Durée de la pause")}</label>
                                     <input
                                         type="text" inputmode="decimal" class="input" id="snooze-amount"
                                         autocomplete="off"
@@ -365,15 +384,15 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
                                     />
                                 </div>
                                 <IconButton
-                                    icon=Icon::Plus label="Increase duration" kind=Kind::Outline size=Size::Normal
+                                    icon=Icon::Plus label=t!("Increase duration", "Augmenter la durée") kind=Kind::Outline size=Size::Normal
                                     on:click=move |_| amount.update(|amount| *amount = stepped(amount, 1.0))
                                 />
                             </div>
                             <div class="field">
-                            <span class="field-label">"Unit"</span>
+                            <span class="field-label">{t!("Unit", "Unité")}</span>
                             <Select
-                                label="Unit"
-                                options=Unit::ALL.map(|unit| SelectOption::new(unit.name(), unit.name())).to_vec()
+                                label=t!("Unit", "Unité")
+                                options=Unit::ALL.map(|unit| SelectOption::new(unit.name(), unit.label())).to_vec()
                                 value=Signal::derive(move || unit.get().name().to_owned())
                                 on_change=move |chosen: String| {
                                     let chosen = Unit::ALL.into_iter().find(|unit| unit.name() == chosen);

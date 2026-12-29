@@ -120,7 +120,7 @@ choices! {
 }
 choices! {
     /// Folded lists at the bottom of the sidebar.
-    Shelf, Working { Working = ("Working", "En cours"), Snoozed = ("Snoozed", "En veille"), Settled = ("Settled", "Classés"), }
+    Shelf, Working { Working = ("Working", "En cours"), Snoozed = ("Snoozed", "En pause"), Settled = ("Settled", "Classés"), }
 }
 choices! {
     UsageMetric, Limits { Cost = ("Cost", "Coût"), Tokens = ("Tokens", "Tokens"), Limits = ("Limits", "Limites"), }

@@ -5,6 +5,7 @@ use crate::app::use_app;
 use crate::router::{Route, Section};
 use crate::ui::{Glyph, Icon};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{AgentInfo, AgentStatus};
 
 /// Whether no agent can work, so that the settings ask to be opened. One that is ready is
@@ -46,23 +47,23 @@ pub fn Footer() -> impl IntoView {
                         }
                     >
                         <Glyph icon=Icon::ArrowLeft/>
-                        "Back"
+                        {t!("Back", "Retour")}
                     </button>
                 }.into_any()
             } else {
                 let settings = view! {
                     <Glyph icon=Icon::Settings/>
                     <Show when=move || attention.get()>
-                        <span class="foot-dot" role="img" aria-label="No agent is ready"></span>
+                        <span class="foot-dot" role="img" aria-label=t!("No agent is ready", "Aucun agent n’est prêt")></span>
                     </Show>
                 }.into_any();
                 let pulls = view! { <Glyph icon=Icon::GitPullRequestArrow/> }.into_any();
                 let usage = view! { <Glyph icon=Icon::ChartNoAxesColumn/> }.into_any();
                 view! {
-                    <nav class="foot-links" aria-label="Screens">
-                        {link(Route::Settings(Section::General), "Settings", "settings.open", settings)}
-                        {link(Route::PullRequests, "Pull requests", "pull_requests.open", pulls)}
-                        {link(Route::Usage, "Usage", "usage.open", usage)}
+                    <nav class="foot-links" aria-label=t!("Screens", "Écrans")>
+                        {link(Route::Settings(Section::General), t!("Settings", "Réglages"), "settings.open", settings)}
+                        {link(Route::PullRequests, t!("Pull requests", "Pull requests"), "pull_requests.open", pulls)}
+                        {link(Route::Usage, t!("Usage", "Utilisation"), "usage.open", usage)}
                     </nav>
                 }.into_any()
             }}

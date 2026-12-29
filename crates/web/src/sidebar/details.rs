@@ -4,13 +4,21 @@ use super::icon::ProjectIcon;
 use crate::app::use_app;
 use crate::ui::{AgentLogo, Glyph, Icon};
 use leptos::prelude::*;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::{OriginKind, StatusReason, Thread, ThreadStatus, WorkspaceKind};
 
 /// `1 terminal process running`, `3 terminal processes running`.
 fn processes(count: usize) -> String {
-    match count {
-        1 => "1 terminal process running".into(),
-        count => format!("{count} terminal processes running"),
+    if one(count) {
+        t!(
+            format!("{count} terminal process running"),
+            format!("{count} processus en cours dans le terminal")
+        )
+    } else {
+        t!(
+            format!("{count} terminal processes running"),
+            format!("{count} processus en cours dans les terminaux")
+        )
     }
 }
 
@@ -57,10 +65,13 @@ pub fn ThreadDetails(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
         Memo::new(move |_| app.shell.agent(&id))
     };
     let trouble = match (shown.status, &shown.reason) {
-        (ThreadStatus::Failed, Some(StatusReason::UsageLimited { .. })) => {
-            Some(("warning", "Usage limit reached"))
+        (ThreadStatus::Failed, Some(StatusReason::UsageLimited { .. })) => Some((
+            "warning",
+            t!("Usage limit reached", "Limite d’utilisation atteinte"),
+        )),
+        (ThreadStatus::Failed, _) => {
+            Some(("error", t!("Error occurred", "Une erreur est survenue")))
         }
-        (ThreadStatus::Failed, _) => Some(("error", "Error occurred")),
         _ => None,
     };
     let origin = shown.origin.as_ref().and_then(|origin| {
@@ -70,9 +81,19 @@ pub fn ThreadDetails(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
             .and_then(|id| app.shell.thread_untracked(id));
         let title = from.map(|thread| thread.title);
         Some(match origin.kind {
-            OriginKind::Fork => format!("Forked from {}", title?),
-            OriginKind::Delegate => format!("Handed off from {}", title?),
-            OriginKind::Schedule => "Started by a scheduled task".into(),
+            OriginKind::Fork => t!(
+                format!("Forked from {}", title?),
+                format!("Dérivé de {}", title?)
+            ),
+            OriginKind::Delegate => t!(
+                format!("Handed off from {}", title?),
+                format!("Confié par {}", title?)
+            ),
+            OriginKind::Schedule => t!(
+                "Started by a scheduled task",
+                "Lancé par une tâche planifiée"
+            )
+            .into(),
             OriginKind::Unknown => return None,
         })
     });

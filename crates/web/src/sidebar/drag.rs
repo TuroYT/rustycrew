@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::state::sidebar::Place;
 use crate::thread_actions;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 use rustycrew_proto::rpc::ThreadSection;
 use wasm_bindgen::JsCast;
@@ -41,11 +42,11 @@ impl Drag {
             (Drop::Pinned(_), Place::Pinned)
             | (Drop::Active(_), Place::Active | Place::Working)
             | (Drop::Settled, Place::Settled) => None,
-            (Drop::Pinned(_), _) => Some("Pin"),
-            (Drop::Settled, _) => Some("Settle"),
-            (Drop::Active(_), Place::Pinned) => Some("Unpin"),
-            (Drop::Active(_), Place::Settled) => Some("Un-settle"),
-            (Drop::Active(_), Place::Snoozed) => Some("Wake"),
+            (Drop::Pinned(_), _) => Some(t!("Pin", "Épingler")),
+            (Drop::Settled, _) => Some(t!("Settle", "Classer")),
+            (Drop::Active(_), Place::Pinned) => Some(t!("Unpin", "Désépingler")),
+            (Drop::Active(_), Place::Settled) => Some(t!("Un-settle", "Rouvrir")),
+            (Drop::Active(_), Place::Snoozed) => Some(t!("Wake", "Réveiller")),
         }
     }
 
@@ -191,6 +192,7 @@ impl Handle {
         let on_button = event
             .target()
             .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            // A CSS selector, not translated.
             .is_some_and(|target| matches!(target.closest("button, input"), Ok(Some(_))));
         let allowed = untrack(|| self.app.shell.full_access());
         let plain = event.button() == 0 && event.pointer_type() == "mouse" && !modified;

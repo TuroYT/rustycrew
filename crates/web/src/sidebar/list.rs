@@ -13,6 +13,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{CollapsibleSectionHeader, Glyph, Icon, Overlay, ScrollFade};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use std::collections::BTreeSet;
 
 #[component]
@@ -44,7 +45,7 @@ pub fn List() -> impl IntoView {
     view! {
         <ScrollFade class="sidebar-list">
             <nav
-                class="sidebar-rows" aria-label="Threads" class:dragging=dragging
+                class="sidebar-rows" aria-label=t!("Threads", "Fils") class:dragging=dragging
                 on:focusin=move |event| rows.focus_in(&event)
                 on:focusout=move |event| rows.focus_out(&event)
             >
@@ -99,8 +100,11 @@ fn Zone(place: Place, dragging: Memo<bool>) -> impl IntoView {
     });
     let empty = Memo::new(move |_| ids.with(Vec::is_empty));
     let (name, label) = match place {
-        Place::Pinned => ("Pinned", "Pinned threads"),
-        _ => ("Active", "Active threads"),
+        Place::Pinned => (
+            t!("Pinned", "Épinglés"),
+            t!("Pinned threads", "Fils épinglés"),
+        ),
+        _ => (t!("Active", "Actifs"), t!("Active threads", "Fils actifs")),
     };
     let lands_last = move || {
         app.sidebar.drag.with(|drag| {
@@ -156,10 +160,19 @@ fn ShelfOf(place: Place, shelf: Shelf, dragging: Memo<bool>) -> impl IntoView {
             }
         });
     };
-    let name = match place {
-        Place::Working => "Working",
-        Place::Snoozed => "Snoozed",
-        _ => "Settled",
+    let (name, label) = match place {
+        Place::Working => (
+            t!("Working", "En cours"),
+            t!("Working threads", "Fils en cours"),
+        ),
+        Place::Snoozed => (
+            t!("Snoozed", "En pause"),
+            t!("Snoozed threads", "Fils en pause"),
+        ),
+        _ => (
+            t!("Settled", "Classés"),
+            t!("Settled threads", "Fils classés"),
+        ),
     };
     let has_threads = Memo::new(move |_| {
         app.sidebar
@@ -177,7 +190,7 @@ fn ShelfOf(place: Place, shelf: Shelf, dragging: Memo<bool>) -> impl IntoView {
         <Show when=move || listed.get()>
             <section
                 class="shelf" class:over=over data-zone=drag::zone_name(place)
-                aria-label=format!("{name} threads")
+                aria-label=label
             >
                 {move || if settled && dragging.get() && count.get() == 0 {
                     view! { <Boundary name place empty=true/> }.into_any()
@@ -199,7 +212,7 @@ fn ShelfOf(place: Place, shelf: Shelf, dragging: Memo<bool>) -> impl IntoView {
                         }
                     >
                         <Glyph icon=Icon::ChevronDown/>
-                        {move || format!("Show {} more", more.get())}
+                        {move || t!(format!("Show {} more", more.get()), format!("Afficher {} de plus", more.get()))}
                     </button>
                 </Show>
             </section>
@@ -222,16 +235,22 @@ enum Nothing {
 impl Nothing {
     fn text(&self) -> String {
         match self {
-            Self::NoProject => "No projects yet".into(),
-            Self::NoThread => "No threads yet".into(),
+            Self::NoProject => t!("No projects yet", "Aucun projet pour l’instant").into(),
+            Self::NoThread => t!("No threads yet", "Aucun fil pour l’instant").into(),
             Self::Filtered {
                 projects,
                 aside: true,
-            } => format!("No active threads in {projects}"),
+            } => t!(
+                format!("No active threads in {projects}"),
+                format!("Aucun fil actif dans {projects}")
+            ),
             Self::Filtered {
                 projects,
                 aside: false,
-            } => format!("No threads in {projects} yet"),
+            } => t!(
+                format!("No threads in {projects} yet"),
+                format!("Aucun fil dans {projects} pour l’instant")
+            ),
         }
     }
 }
@@ -281,7 +300,7 @@ fn Empty(offers: Memo<Vec<Offer>>) -> impl IntoView {
         Nothing::NoProject if app.shell.full_access() => view! {
             <button type="button" class="empty-button" on:click=move |_| app.ui.show(Overlay::AddProject)>
                 <Glyph icon=Icon::Plus/>
-                "Add project"
+                {t!("Add project", "Ajouter un projet")}
             </button>
         }
         .into_any(),
@@ -291,7 +310,7 @@ fn Empty(offers: Memo<Vec<Offer>>) -> impl IntoView {
                 on:click=move |_| app.ui.show(Overlay::PastSessions(None))
             >
                 <Glyph icon=Icon::History/>
-                "Import past sessions"
+                {t!("Import past sessions", "Importer d’anciennes sessions")}
             </button>
         }
         .into_any(),
@@ -299,7 +318,7 @@ fn Empty(offers: Memo<Vec<Offer>>) -> impl IntoView {
             <button
                 type="button" class="empty-button"
                 on:click=move |_| app.prefs.update(|prefs| prefs.project_filter = BTreeSet::new())
-            >"Show all projects"</button>
+            >{t!("Show all projects", "Afficher tous les projets")}</button>
         }
         .into_any(),
         _ => ().into_any(),

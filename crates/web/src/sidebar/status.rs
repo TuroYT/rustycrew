@@ -8,6 +8,7 @@ use crate::router::Route;
 use crate::state::sidebar::{Label, settled_time};
 use crate::ui::{Align, Glyph, HoverCard, Icon, Mark, MarkState, PrMark, Side};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::PrDetailGet;
 use rustycrew_proto::{CheckState, CheckStatus, Millis, PrState, PullRequest, Thread, ThreadId};
 
@@ -47,9 +48,11 @@ fn lost(app: App) -> Memo<Option<&'static str>> {
             | Connection::Unpaired
             | Connection::Incompatible(_)
             | Connection::Barred => None,
-            Connection::Connecting => Some("Connecting"),
-            Connection::Offline => Some("Offline"),
-            Connection::Retrying | Connection::Waiting { .. } => Some("Reconnecting"),
+            Connection::Connecting => Some(t!("Connecting", "Connexion")),
+            Connection::Offline => Some(t!("Offline", "Hors ligne")),
+            Connection::Retrying | Connection::Waiting { .. } => {
+                Some(t!("Reconnecting", "Reconnexion"))
+            }
         })
     })
 }
@@ -100,20 +103,20 @@ pub fn StatusLabel(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
 
 fn state_text(state: PrState) -> &'static str {
     match state {
-        PrState::Draft => "Draft",
-        PrState::Open => "Open",
-        PrState::Merged => "Merged",
-        PrState::Closed => "Closed",
-        PrState::Unknown => "Unknown state",
+        PrState::Draft => t!("Draft", "Brouillon"),
+        PrState::Open => t!("Open", "Ouverte"),
+        PrState::Merged => t!("Merged", "Fusionnée"),
+        PrState::Closed => t!("Closed", "Fermée"),
+        PrState::Unknown => t!("Unknown state", "État inconnu"),
     }
 }
 
 fn checks_text(checks: CheckState) -> Option<&'static str> {
     match checks {
         CheckState::None => None,
-        CheckState::Pending => Some("Checks are running"),
-        CheckState::Passing => Some("Checks passed"),
-        CheckState::Failing => Some("Some checks failed"),
+        CheckState::Pending => Some(t!("Checks are running", "Vérifications en cours")),
+        CheckState::Passing => Some(t!("Checks passed", "Vérifications réussies")),
+        CheckState::Failing => Some(t!("Some checks failed", "Des vérifications ont échoué")),
     }
 }
 
@@ -135,7 +138,10 @@ pub fn PrBadge(thread: ThreadId, #[prop(into)] pr: Signal<PullRequest>) -> impl 
         <HoverCard content=card side=Side::Beside align=Align::Start>
             <button
                 type="button" class="pr-badge tabular"
-                aria-label=move || format!("Pull request {}, {}", number.get(), state_text(state.get()))
+                aria-label=move || t!(
+                    format!("Pull request {}, {}", number.get(), state_text(state.get())),
+                    format!("Pull request {}, {}", number.get(), state_text(state.get()))
+                )
                 on:click=open
             >
                 <PrMark state/>
