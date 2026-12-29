@@ -4,6 +4,7 @@ use super::{Remote, path_of};
 use crate::sidebar::machine::MachineButton;
 use crate::ui::{Icon, MenuEntry};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// Another machine is another page: nothing of this one stays behind.
 fn leave(path: &str) {
@@ -27,13 +28,17 @@ pub fn Switcher(remote: Remote) -> impl IntoView {
                     }
                 };
                 MenuEntry::item(named.title, choose)
-                    .hint(if machine.online { "Online" } else { "Offline" })
+                    .hint(if machine.online {
+                        t!("Online", "En ligne")
+                    } else {
+                        t!("Offline", "Hors ligne")
+                    })
                     .checked(Signal::stored(is_current))
                     .into()
             })
             .collect();
         entries.push(MenuEntry::Separator);
-        let all = MenuEntry::item("All machines", || leave("/"));
+        let all = MenuEntry::item(t!("All machines", "Toutes les machines"), || leave("/"));
         entries.push(all.icon(Icon::Server).into());
         entries
     };
