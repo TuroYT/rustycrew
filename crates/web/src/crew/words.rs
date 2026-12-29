@@ -1,6 +1,7 @@
 //! What the crew does, in words. Pure.
 
 use crate::composer::meter::compact;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::*;
 
 const SECOND: i64 = 1000;
@@ -11,13 +12,13 @@ const DAY: i64 = 24 * HOUR;
 /// The state, for whoever cannot see the gear.
 pub fn state(state: CrewState) -> &'static str {
     match state {
-        CrewState::Queued => "Waiting",
-        CrewState::Running => "At work",
-        CrewState::Waiting => "Needs you",
-        CrewState::Done => "Finished",
-        CrewState::Failed => "Failed",
-        CrewState::Stopped => "Stopped",
-        CrewState::Unknown => "Unknown state",
+        CrewState::Queued => t!("Waiting", "En attente"),
+        CrewState::Running => t!("At work", "En cours"),
+        CrewState::Waiting => t!("Needs you", "Action requise"),
+        CrewState::Done => t!("Finished", "Terminé"),
+        CrewState::Failed => t!("Failed", "Échec"),
+        CrewState::Stopped => t!("Stopped", "Arrêté"),
+        CrewState::Unknown => t!("Unknown state", "État inconnu"),
     }
 }
 
@@ -35,7 +36,7 @@ pub fn duration(millis: i64) -> String {
     } else if millis < DAY {
         two(millis / HOUR, "h", millis % HOUR / MINUTE, "min")
     } else {
-        two(millis / DAY, "d", millis % DAY / HOUR, "h")
+        two(millis / DAY, t!("d", "j"), millis % DAY / HOUR, "h")
     }
 }
 
@@ -48,7 +49,7 @@ pub fn attempt(number: u32) -> Option<String> {
         (3, _) => "rd",
         _ => "th",
     };
-    (number > 1).then(|| format!("{number}{ending} try"))
+    (number > 1).then(|| t!(format!("{number}{ending} try"), format!("{number}e essai")))
 }
 
 /// `Opus 5.6` for `claude-opus-5-6-20261101[1m]`. What does not read that way stays as it is.
@@ -86,15 +87,23 @@ fn capital(word: &str) -> String {
 /// `2nd try, Explore, Opus 5.6, 84k tokens, 31 tool calls`. `model` is its name as shown.
 pub fn facts(member: &CrewMember, model: Option<String>) -> String {
     let calls = |count: u32| match count {
-        1 => "1 tool call".to_owned(),
-        count => format!("{count} tool calls"),
+        1 => t!("1 tool call", "1 appel d’outil").to_owned(),
+        count => t!(
+            format!("{count} tool calls"),
+            format!("{count} appels d’outils")
+        ),
     };
     let tokens = member.tokens.filter(|tokens| *tokens > 0);
     [
         attempt(member.attempt),
         member.role.clone(),
         model,
-        tokens.map(|tokens| format!("{} tokens", compact(tokens))),
+        tokens.map(|tokens| {
+            t!(
+                format!("{} tokens", compact(tokens)),
+                format!("{} tokens", compact(tokens))
+            )
+        }),
         member.tool_calls.filter(|count| *count > 0).map(calls),
     ]
     .into_iter()
@@ -115,20 +124,31 @@ fn first_line(text: &str) -> Option<String> {
 pub fn doing(member: &CrewMember, after: Option<String>) -> String {
     let result = || member.result.as_deref().and_then(first_line);
     match member.state {
-        CrewState::Waiting => "Waits for your answer".to_owned(),
-        CrewState::Queued => after.unwrap_or_else(|| "Waits for a free place".to_owned()),
+        CrewState::Waiting => t!("Waits for your answer", "Attend votre réponse").to_owned(),
+        CrewState::Queued => after
+            .unwrap_or_else(|| t!("Waits for a free place", "Attend une place libre").to_owned()),
         CrewState::Running => {
             let open = member.actions.iter().rfind(|act| act.ended_at.is_none());
             let last = open.or(member.actions.last());
             let now = member.now.clone().or(last.map(|act| act.text.clone()));
             now.filter(|text| !text.trim().is_empty())
-                .unwrap_or_else(|| "Thinking".to_owned())
+                .unwrap_or_else(|| t!("Thinking", "Réflexion").to_owned())
         }
-        CrewState::Done if member.cached => "Taken over from an earlier run".to_owned(),
-        CrewState::Done => result().unwrap_or_else(|| "Finished".to_owned()),
-        CrewState::Failed => result().unwrap_or_else(|| "Failed without saying why".to_owned()),
-        CrewState::Stopped => "Stopped".to_owned(),
-        CrewState::Unknown => "This version cannot tell what it does".to_owned(),
+        CrewState::Done if member.cached => t!(
+            "Taken over from an earlier run",
+            "Repris d’une exécution précédente"
+        )
+        .to_owned(),
+        CrewState::Done => result().unwrap_or_else(|| t!("Finished", "Terminé").to_owned()),
+        CrewState::Failed => result().unwrap_or_else(|| {
+            t!("Failed without saying why", "Échec sans explication").to_owned()
+        }),
+        CrewState::Stopped => t!("Stopped", "Arrêté").to_owned(),
+        CrewState::Unknown => t!(
+            "This version cannot tell what it does",
+            "Cette version ne sait pas dire ce qu’il fait"
+        )
+        .to_owned(),
     }
 }
 
@@ -189,7 +209,11 @@ pub fn log(member: &CrewMember) -> Vec<Logged> {
         // Between two actions the last one is still the news.
         let last = member.actions.last().filter(|last| last.text == text);
         let is_past = last.is_some_and(|last| last.ended_at.is_some());
-        let text = if is_past { "Thinking" } else { &text };
+        let text = if is_past {
+            t!("Thinking", "Réflexion")
+        } else {
+            &text
+        };
         lines.push(Logged::new(None, last.map(|last| last.kind), text, false));
     }
     lines
@@ -197,7 +221,37 @@ pub fn log(member: &CrewMember) -> Vec<Logged> {
 
 /// What follows the number of those that wait for the user.
 pub fn needs(count: usize) -> &'static str {
-    if count == 1 { "needs you" } else { "need you" }
+    if count == 1 {
+        t!(
+            "needs you",
+            if one(count) {
+                "vous attend"
+            } else {
+                "vous attendent"
+            }
+        )
+    } else {
+        t!(
+            "need you",
+            if one(count) {
+                "vous attend"
+            } else {
+                "vous attendent"
+            }
+        )
+    }
+}
+
+pub fn finished(count: usize) -> &'static str {
+    t!("finished", if one(count) { "terminé" } else { "terminés" })
+}
+
+fn failed(count: usize) -> &'static str {
+    t!("failed", if one(count) { "échec" } else { "échecs" })
+}
+
+fn stopped(count: usize) -> &'static str {
+    t!("stopped", if one(count) { "arrêté" } else { "arrêtés" })
 }
 
 /// `10 finished, 1 failed, 2 stopped`
@@ -211,7 +265,11 @@ pub fn ended(states: impl IntoIterator<Item = CrewState>) -> String {
             _ => {}
         }
     }
-    list(&[(done, "finished"), (failed, "failed"), (stopped, "stopped")])
+    list(&[
+        (done, finished(done)),
+        (failed, self::failed(failed)),
+        (stopped, self::stopped(stopped)),
+    ])
 }
 
 /// `2 finished, 1 at work, 3 waiting`: everybody, in the order of the work.
@@ -223,8 +281,8 @@ pub fn states(states: impl IntoIterator<Item = CrewState> + Clone) -> String {
     let need = count(CrewState::Waiting);
     let now = list(&[
         (need, needs(need)),
-        (count(CrewState::Running), "at work"),
-        (count(CrewState::Queued), "waiting"),
+        (count(CrewState::Running), t!("at work", "en cours")),
+        (count(CrewState::Queued), t!("waiting", "en attente")),
     ]);
     let parts = [ended(states.clone()), now];
     parts
@@ -246,7 +304,7 @@ pub fn list(counts: &[(usize, &str)]) -> String {
 pub fn names(names: &[&str]) -> Option<String> {
     match names {
         [one] => Some((*one).to_owned()),
-        [one, two] => Some(format!("{one} and {two}")),
+        [one, two] => Some(t!(format!("{one} and {two}"), format!("{one} et {two}"))),
         _ => None,
     }
 }

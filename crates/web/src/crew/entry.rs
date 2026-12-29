@@ -5,6 +5,7 @@ use super::{order, words};
 use crate::app::use_app;
 use crate::net::Connection;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,7 +28,7 @@ impl Face {
     pub fn of_member(member: &CrewMember, after: Option<String>) -> Self {
         Self {
             state: member.state,
-            title: named(&member.title, "Agent"),
+            title: named(&member.title, t!("Agent", "Agent")),
             again: words::attempt(member.attempt),
             doing: words::doing(member, after),
             span: words::span(member),
@@ -38,7 +39,7 @@ impl Face {
         let ended = run.ended_at.unwrap_or(run.created_at);
         Self {
             state: order::run_state(run, members),
-            title: named(&run.name, "Workflow"),
+            title: named(&run.name, t!("Workflow", "Workflow")),
             again: None,
             doing: order::run_words(run, members),
             span: Some((run.created_at, run.state.is_over().then_some(ended))),

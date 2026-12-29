@@ -9,6 +9,7 @@ use super::workshop::{Folded, Item};
 use crate::clock::{full_date, local_offset, time_of_day};
 use crate::net::Connection;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 
 /// Members of a workflow in sight before the finished ones are folded.
@@ -99,7 +100,7 @@ fn spans(crew: &Crew, shown: &[CrewId]) -> (Vec<(Millis, Option<Millis>)>, bool)
 pub fn Time() -> impl IntoView {
     let board = Board::expect();
     let (app, crew, listed) = (board.app, board.roster.crew, board.listed);
-    let fold = board.chat.fold("crew finished", false);
+    let fold = board.chat.fold("crew finished", false); // not translated
     // In the order they began, as one reads.
     let order = move |jobs: &[order::Job]| -> Vec<(CrewId, bool)> {
         let mut jobs: Vec<_> = jobs.iter().collect();
@@ -182,7 +183,10 @@ fn Hours(axis: Memo<Axis>) -> impl IntoView {
             view! {
                 <span
                     class="crew-gap" style:left=format!("{from}%") style:width=format!("{}%", to - from)
-                    data-tip=format!("Nobody worked for {}", words::duration(lasted))
+                    data-tip=t!(
+                        format!("Nobody worked for {}", words::duration(lasted)),
+                        format!("Personne n’a travaillé pendant {}", words::duration(lasted))
+                    )
                 ></span>
             }
         };
@@ -193,7 +197,7 @@ fn Hours(axis: Memo<Axis>) -> impl IntoView {
             {marks}
             {gaps}
             <span class="crew-line" style:left=move || format!("{}%", axis.with(|axis| axis.end))>
-                <span>"now"</span>
+                <span>{t!("now", "maintenant")}</span>
             </span>
         </div>
     }
@@ -249,6 +253,7 @@ fn Row(id: CrewId, columns: Memo<Vec<Column>>, axis: Memo<Axis>) -> impl IntoVie
 fn Run(row: ItemId, axis: Memo<Axis>) -> impl IntoView {
     let board = Board::expect();
     let crew = board.roster.crew;
+    // not translated
     let fold = board.chat.fold(&format!("crew {row} finished"), false);
     let own = StoredValue::new(row.clone());
     let columns = Memo::new(move |_| {
@@ -288,8 +293,8 @@ fn Run(row: ItemId, axis: Memo<Axis>) -> impl IntoView {
             let all: Vec<_> = columns.iter().flat_map(|c| c.members.clone()).collect();
             let fold = order::fold(&all, ROOM, None);
             words::list(&[
-                (fold.finished.len(), "finished"),
-                (fold.waiting.len(), "more waiting"),
+                (fold.finished.len(), words::finished(fold.finished.len())),
+                (fold.waiting.len(), t!("more waiting", "autres en attente")),
             ])
         })
     });
@@ -301,7 +306,12 @@ fn Run(row: ItemId, axis: Memo<Axis>) -> impl IntoView {
             let states = columns.iter().flat_map(|column| &column.members);
             let over = states.clone().filter(|(_, state)| state.is_over()).count();
             let all = states.count();
-            (all > 0).then(|| format!("{over} of {all} finished"))
+            (all > 0).then(|| {
+                t!(
+                    format!("{over} of {all} finished"),
+                    format!("{over} sur {all} terminés")
+                )
+            })
         })
     });
     view! {

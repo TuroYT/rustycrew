@@ -9,6 +9,7 @@ use crate::thread::chat::Chat;
 use crate::thread::timeline::Excerpt;
 use crate::ui::{Button, Skeleton};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::CrewWorkGet;
 use rustycrew_proto::*;
 use std::collections::HashSet;
@@ -143,6 +144,7 @@ fn Attempt(id: CrewId) -> impl IntoView {
     // The subagents it called are members of the same crew.
     state.crew = board.chat.state().crew;
     let phase = RwSignal::from(state.phase.clone());
+    // not translated
     let key = StoredValue::new(format!("crew {} whole prompt", super::board::name_of(&id)));
     let reader = Reader {
         board,
@@ -177,30 +179,30 @@ fn Attempt(id: CrewId) -> impl IntoView {
         match phase.get() {
         Phase::Loading => view! {
             <div class="crew-waits" role="status">
-                <span class="unseen">"Loading its work"</span>
+                <span class="unseen">{t!("Loading its work", "Chargement de son travail")}</span>
                 <Skeleton width="60%"/><Skeleton/><Skeleton width="80%"/>
             </div>
         }
         .into_any(),
         Phase::Failed(error) => view! {
             <div class="empty" role="alert">
-                <h2>"Could not load its work"</h2>
+                <h2>{t!("Could not load its work", "Impossible de charger son travail")}</h2>
                 <p>{error.message}</p>
-                <Button on:click=retry>"Try again"</Button>
+                <Button on:click=retry>{t!("Try again", "Réessayer")}</Button>
             </div>
         }
         .into_any(),
         Phase::Ready => view! {
             <Excerpt live=reader.open>
                 {move || reader.prompt.get().map(|text| {
-                    view! { <Told title="What it was asked" text key=key.get_value()/> }
+                    view! { <Told title={t!("What it was asked", "Sa consigne")} text key=key.get_value()/> }
                 })}
                 <Show when=move || reader.cut.get()>
-                    <p class="crew-cut muted">"It did so much that its first steps are left out."</p>
+                    <p class="crew-cut muted">{t!("It did so much that its first steps are left out.", "Il a tant fait que ses premières étapes sont omises.")}</p>
                 </Show>
                 <Show when=move || is_empty.get()>
                     <p class="muted">
-                        {move || if reader.open.get() { "Nothing to show yet." } else { "It left nothing to show." }}
+                        {move || if reader.open.get() { t!("Nothing to show yet.", "Rien à montrer pour l’instant.") } else { t!("It left nothing to show.", "Il n’a rien laissé à montrer.") }}
                     </p>
                 </Show>
             </Excerpt>
