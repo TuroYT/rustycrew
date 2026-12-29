@@ -3,6 +3,7 @@
 use super::Frame;
 use crate::ui::{Icon, IconButton, Kind};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// Ids of the buttons that get the focus back when what they opened closes.
 pub const SIDEBAR_TOGGLE: &str = "sidebar-toggle";
@@ -47,7 +48,7 @@ pub fn Titlebar() -> impl IntoView {
                 icon=Signal::derive(move || {
                     if sidebar.get() { Icon::PanelLeftClose } else { Icon::PanelLeft }
                 })
-                label="Toggle main sidebar" command="sidebar.toggle" attr:id=SIDEBAR_TOGGLE
+                label={t!("Toggle main sidebar", "Afficher ou masquer la barre latérale")} command="sidebar.toggle" attr:id=SIDEBAR_TOGGLE
                 attr:aria-expanded=move || if sidebar.get() { "true" } else { "false" }
                 on:click=move |_| toggle_sidebar()
             />
@@ -78,7 +79,11 @@ fn Controls() -> impl IntoView {
                         if maximized.get() { Icon::Minimize2 } else { Icon::Maximize2 }
                     })
                     label=Signal::derive(move || {
-                        let label = if maximized.get() { "Restore panel size" } else { "Maximize panel" };
+                        let label = if maximized.get() {
+                            t!("Restore panel size", "Rétablir la taille du panneau")
+                        } else {
+                            t!("Maximize panel", "Agrandir le panneau")
+                        };
                         label.to_owned()
                     })
                     command="panel.maximize" kind=Kind::GhostMuted
@@ -87,7 +92,7 @@ fn Controls() -> impl IntoView {
             </Show>
             <Show when=move || app.shell.full_access()>
                 <IconButton
-                    icon=Icon::PanelBottom label="Toggle terminal drawer" command="drawer.toggle"
+                    icon=Icon::PanelBottom label={t!("Toggle terminal drawer", "Afficher ou masquer le terminal")} command="drawer.toggle"
                     kind=Kind::GhostMuted
                     pressed=Signal::derive(move || drawer.get() && !no_project.get())
                     disabled=no_project
@@ -95,10 +100,10 @@ fn Controls() -> impl IntoView {
                 />
             </Show>
             <span
-                data-tip=move || no_thread.get().then_some("The panel opens once the thread has started.")
+                data-tip=move || no_thread.get().then_some(t!("The panel opens once the thread has started.", "Le panneau s’ouvre une fois le fil commencé."))
             >
                 <IconButton
-                    icon=Icon::PanelRight label="Toggle right panel" command="panel.toggle"
+                    icon=Icon::PanelRight label={t!("Toggle right panel", "Afficher ou masquer le panneau de droite")} command="panel.toggle"
                     kind=Kind::GhostMuted
                     pressed=open disabled=no_thread attr:id=PANEL_TOGGLE
                     on:click=move |_| run("panel.toggle")

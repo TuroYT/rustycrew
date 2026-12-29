@@ -9,6 +9,7 @@ use crate::ui::motion::{Edge, Slide};
 use crate::ui::{Icon, IconButton, Kind};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// The card, its margin, 32 px to the text, the margins of the text and a readable line.
 const INLINE_WIDTH: f64 = 640.0 + 96.0 + 32.0 + 280.0 + 12.0;
@@ -138,7 +139,7 @@ pub fn DetailsToggle() -> impl IntoView {
     let frame = expect_context::<Frame>();
     view! {
         <IconButton
-            icon=Icon::SquareMenu label="Toggle thread details" command="details.toggle"
+            icon=Icon::SquareMenu label={t!("Toggle thread details", "Afficher les détails du fil")} command="details.toggle"
             kind=Kind::GhostMuted
             pressed=Signal::derive(move || frame.details.get().is_some())
             on:click=move |_| { frame.app.commands.run("details.toggle"); }
