@@ -3,6 +3,7 @@
 
 use super::link::{Channel, Content, Link, Refusal, Task};
 use futures_util::FutureExt;
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 use std::future::ready;
 use web_sys::Blob;
@@ -12,7 +13,10 @@ pub struct Nowhere;
 fn refused() -> RpcError {
     RpcError::new(
         ErrorCode::NotFound,
-        "This is a demo without a server, so nothing can be sent.",
+        t!(
+            "This is a demo without a server, so nothing can be sent.",
+            "Ceci est une démo sans serveur : rien ne peut être envoyé."
+        ),
     )
 }
 
