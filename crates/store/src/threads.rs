@@ -2,8 +2,8 @@ use crate::codec::{from_json, tag, to_json, untag};
 use crate::{NativeSession, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use rustycrew_proto::{
-    ContextUsage, Millis, PullRequest, RunConfig, StatusReason, Thread, ThreadId, ThreadOrigin,
-    TurnOutcome, Workspace,
+    AutoResume, ContextUsage, Millis, PullRequest, RunConfig, StatusReason, Thread, ThreadId,
+    ThreadOrigin, TurnOutcome, Workspace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +59,7 @@ struct Extra {
     last_turn_ended_at: Option<Millis>,
     last_turn_outcome: Option<TurnOutcome>,
     waiting_since: Option<Millis>,
+    auto_resume: Option<AutoResume>,
 }
 
 impl Extra {
@@ -80,6 +81,7 @@ impl Extra {
             last_turn_ended_at: thread.last_turn_ended_at,
             last_turn_outcome: thread.last_turn_outcome,
             waiting_since: thread.waiting_since,
+            auto_resume: thread.auto_resume.clone(),
         }
     }
 }
@@ -152,6 +154,7 @@ impl ThreadRow {
             last_turn_ended_at: extra.last_turn_ended_at,
             last_turn_outcome: extra.last_turn_outcome,
             waiting_since: extra.waiting_since,
+            auto_resume: extra.auto_resume,
             queue_paused: self.queue_paused,
             pull_request: data.pull_request,
             context: data.context,

@@ -268,6 +268,58 @@ async fn large_files_are_cut_but_counted() {
     assert!(find(&diff, "huge").truncated);
 }
 
+/// Many untracked files, each small enough, once took gigabytes.
+#[tokio::test]
+async fn untracked_files_beyond_the_budget_are_counted_but_not_read() {
+    let sandbox = Sandbox::new();
+    let size = |name: &str, len: u64| {
+        let file = fs::File::create(sandbox.path.join(name)).unwrap();
+        file.set_len(len).unwrap();
+    };
+    let half = crate::diff::UNTRACKED_BUDGET / 2;
+    sandbox.write("z note", "small\n");
+    size("half 1", half - 6);
+    size("half 2", half);
+    let left_out = |diff: &Diff| -> Vec<String> {
+        let files = diff.files.iter().filter(|file| file.truncated);
+        files.map(|file| file.path.clone()).collect()
+    };
+    let diff = uncommitted(&sandbox).await;
+    assert_eq!(diff.files.len(), 3);
+    assert!(left_out(&diff).is_empty(), "exactly the budget");
+
+    size("half 2", half + 1);
+    let diff = uncommitted(&sandbox).await;
+    assert_eq!(left_out(&diff), ["half 2"], "one byte more");
+    assert_eq!(diff.files.len(), 3);
+    assert_eq!(find(&diff, "z note").additions, 1);
+    let repo = sandbox.repo().await;
+    let totals = repo.diff_totals(&Compare::Uncommitted).await.unwrap();
+    assert_eq!(
+        (totals.files, totals.additions, totals.deletions),
+        diff.totals()
+    );
+}
+
+#[tokio::test]
+async fn many_diffs_at_once_all_finish() {
+    let sandbox = Sandbox::new();
+    sandbox.write("new", "x\n");
+    let repo = sandbox.repo().await;
+    let bad = Compare::Commit { sha: "nope".into() };
+    for _ in 0..3 {
+        // A refused one gives its turn back.
+        refused(repo.diff(&bad, false).await);
+    }
+    let one = || repo.diff_totals(&Compare::Uncommitted);
+    let all = async { tokio::join!(one(), one(), one(), one(), one(), one()) };
+    let all = tokio::time::timeout(std::time::Duration::from_secs(60), all).await;
+    let (a, b, c, d, e, f) = all.expect("no diff waits forever");
+    for totals in [a, b, c, d, e, f] {
+        assert_eq!(totals.unwrap().files, 1);
+    }
+}
+
 #[tokio::test]
 async fn text_is_cut_on_a_line() {
     let sandbox = Sandbox::new();

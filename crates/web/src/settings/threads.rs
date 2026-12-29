@@ -17,6 +17,12 @@ const MAX_SETTLE_DAYS: u32 = 3650;
 pub fn Threads() -> impl IntoView {
     view! {
         <NewThreads/>
+        <Block title={t!("Usage limits", "Limites d’utilisation")}>
+            <SwitchRow
+                entry=&index::AUTO_RESUME
+                binding=Server::new(|s| s.auto_resume, |s, v| s.auto_resume = v)
+            />
+        </Block>
         <Block title={t!("Settling", "Classement")}>
             <NumberRow
                 entry=&index::AUTO_SETTLE unit="days"

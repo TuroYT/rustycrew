@@ -34,6 +34,7 @@ mod schedules;
 mod sessions;
 pub mod settings;
 mod sidebar;
+mod sound;
 pub mod state;
 mod t3_import;
 pub mod thread;

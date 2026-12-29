@@ -221,7 +221,8 @@ fn typed_text(element: &web_sys::Element) -> Option<String> {
     element
         .dyn_ref::<web_sys::HtmlElement>()
         .filter(|element| element.is_content_editable())
-        .map(|element| element.inner_text())
+        // Not `inner_text`: it lays out the whole element, at every key of a long message.
+        .map(|element| element.text_content().unwrap_or_default())
 }
 
 fn has_selection(element: &web_sys::Element) -> bool {

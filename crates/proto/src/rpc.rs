@@ -169,6 +169,10 @@ rpcs! {
     /// Sends it into the running turn, or starts a turn with it.
     write QueueSendNow { thread_id: ThreadId, id: QueuedId } -> ();
     write QueueResume { thread_id: ThreadId } -> ();
+    /// Goes on now instead of waiting for the usage limit, see [`crate::AutoResume`].
+    write ResumeNow { thread_id: ThreadId } -> ();
+    /// Does not go on by itself once the usage limit is over.
+    write ResumeCancel { thread_id: ThreadId } -> ();
     /// Goes back to the state before `turn_id`: later turns are removed, and files restored if asked.
     write ThreadRevert { thread_id: ThreadId, turn_id: TurnId, restore_files: bool } -> ();
     /// Stops the agent process. The next message starts a fresh one that resumes the conversation.
@@ -246,6 +250,9 @@ rpcs! {
     /// of, else `None`.
     private FilesResolve { thread_id: ThreadId, paths: Vec<String> } -> Vec<Option<String>>;
     private FileRead { thread_id: ThreadId, path: String } -> FileContent;
+    /// What a picture, video or sound file is, before it is loaded. Its bytes come from
+    /// `GET /api/threads/{id}/media`.
+    private FileMedia { thread_id: ThreadId, path: String } -> MediaInfo;
     /// Fails with `Conflict` when the file no longer matches `version`. `None` creates it.
     write FileWrite { thread_id: ThreadId, path: String, text: String, version: Option<String> } -> String;
     /// Searches the text of the files git would list: `.gitignore` is respected.

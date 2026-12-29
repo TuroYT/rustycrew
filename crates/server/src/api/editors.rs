@@ -228,7 +228,10 @@ pub async fn open(app: &Shared, client: ClientId, call: EditorOpen) -> Reply<()>
             None => None,
         };
         let places = Places::of_this_machine();
-        let launch = plan(&editor, &places, &root, target.as_deref(), line)?;
+        let launch = match (editor == SYSTEM, &target) {
+            (true, Some(file)) => system(&places, &root, file)?,
+            _ => plan(&editor, &places, &root, target.as_deref(), line)?,
+        };
         Ok(match in_own_scope() {
             true => launch.scoped(&places),
             false => launch,
@@ -237,6 +240,36 @@ pub async fn open(app: &Shared, client: ClientId, call: EditorOpen) -> Reply<()>
     .await
     .map_err(internal)??;
     start(launch).await
+}
+
+/// The id that asks for the system's own program for a file. It is in no list of editors.
+const SYSTEM: &str = "system";
+
+/// Opens a picture, video or sound with what the system uses for it. Nothing else: for other
+/// files that would be to run them.
+fn system(places: &Places, folder: &Path, file: &Path) -> Reply<Launch> {
+    let refused = || invalid("Only pictures, videos and sounds can be opened this way.");
+    let path = file.to_str().ok_or_else(refused)?;
+    let is_media = |path: &str| rustycrew_proto::media_kind(path).is_some();
+    let (_, info) = files::open_media(folder, path)?;
+    // The name decides which program starts, so it must say media too.
+    if info.mime.is_none() || !is_media(path) {
+        return Err(refused());
+    }
+    let names: &[&str] = if cfg!(windows) {
+        &["explorer"]
+    } else {
+        &["xdg-open", "open"]
+    };
+    let program = places
+        .in_path(names)
+        .filter(|_| !(cfg!(windows) && has_comma(file)))
+        .ok_or_else(|| invalid("This machine has no way to open this file from here."))?;
+    Ok(Launch {
+        program,
+        args: vec![file.as_os_str().to_owned()],
+        folder: folder.to_owned(),
+    })
 }
 
 /// A program and its arguments, chosen and checked, not yet started.
@@ -534,5 +567,35 @@ mod tests {
             Some(2),
         ));
         assert_eq!(args, ["/work", "--goto", "/work/--version; rm -rf x:2"]);
+    }
+
+    #[test]
+    fn the_system_opens_only_media_and_never_a_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "explorer"
+        } else {
+            "xdg-open"
+        };
+        let opener = program(bin.path(), name, true);
+        let root = rustycrew_platform::path::canonicalize(dir.path()).unwrap();
+        let put = |name: &str, bytes: &[u8]| {
+            std::fs::write(root.join(name), bytes).unwrap();
+            root.join(name)
+        };
+        let image = put("a.png", b"\x89PNG\r\n\x1a\nrest");
+        let launch = system(&only(bin.path()), &root, &image).unwrap();
+        assert_eq!(launch.program, opener);
+        assert_eq!(launch.args, [image.into_os_string()]);
+        for file in [
+            put("run.sh", b"#!/bin/sh\n"),
+            // A picture under the name of a program, and the reverse.
+            put("a.desktop", b"\x89PNG\r\n\x1a\nrest"),
+            put("b.png", b"[Desktop Entry]\n"),
+        ] {
+            assert!(system(&only(bin.path()), &root, &file).is_err(), "{file:?}");
+        }
+        assert!(system(&only(Path::new("")), &root, &put("c.gif", b"GIF89a")).is_err());
     }
 }

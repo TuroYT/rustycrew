@@ -1,4 +1,5 @@
-//! Ends snoozes on time. The dates are in the store, so a restart loses none.
+//! Ends snoozes on time, and takes up threads whose usage limit is over. The dates are in
+//! the store, so a restart loses none.
 
 use super::Reply;
 use crate::{
@@ -42,10 +43,31 @@ async fn ring(app: &Shared) -> Option<Millis> {
 
 pub(super) async fn wake_due(app: &Shared, now: Millis) -> Reply<Option<Millis>> {
     let mut next = None;
+    let resumes = app.store.settings().await.map_err(internal)?.auto_resume;
     for thread in app.store.threads(false).await.map_err(internal)? {
+        let plan = thread.auto_resume.as_ref().filter(|_| resumes);
+        let at = plan.and_then(|plan| plan.at);
         let Some(until) = thread.snoozed_until else {
+            match at {
+                Some(at) if at <= now => {
+                    let resumed = app.engine.ask(app, &thread.id, move |actor| {
+                        Box::pin(actor.resume_if_due(now))
+                    });
+                    match resumed.await {
+                        Ok(Some(later)) => next = earliest(next, later),
+                        Ok(None) => {}
+                        Err(_) => next = earliest(next, now + RETRY),
+                    }
+                }
+                Some(at) => next = earliest(next, at),
+                None => {}
+            }
             continue;
         };
+        // A snoozed thread is taken up once it is back.
+        if at.is_some() && until <= now {
+            next = earliest(next, now + 1000);
+        }
         if until <= now {
             // The actor looks again: the user may have chosen another time since.
             let woken = app.engine.ask(app, &thread.id, move |actor| {

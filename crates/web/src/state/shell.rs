@@ -29,6 +29,8 @@ pub struct Shell {
     pub scratch: RwSignal<Option<Project>>,
     /// Changes when threads come and go. Includes archived ones we happen to know.
     pub threads: RwSignal<Threads>,
+    /// How many times the server told everything: once at first, then after each reconnect.
+    pub greetings: RwSignal<u32>,
     pub agents: RwSignal<Vec<AgentInfo>>,
     pub settings: RwSignal<Settings>,
     pub schedules: RwSignal<Vec<Schedule>>,
@@ -47,6 +49,7 @@ impl Default for Shell {
             projects: RwSignal::new(Vec::new()),
             scratch: RwSignal::new(None),
             threads: RwSignal::new(BTreeMap::new()),
+            greetings: RwSignal::new(0),
             agents: RwSignal::new(Vec::new()),
             settings: RwSignal::new(Settings::default()),
             schedules: RwSignal::new(Vec::new()),
@@ -100,6 +103,8 @@ impl Shell {
         put(&self.projects, projects);
         put(&self.scratch, scratch.into_iter().next());
 
+        self.greetings
+            .update(|count| *count = count.wrapping_add(1));
         let known = self.threads.get_untracked();
         let threads: Threads = hello
             .threads

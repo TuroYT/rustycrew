@@ -128,6 +128,10 @@ pub fn animate(
     Reflect::set(&frames, &property.into(), &values)?;
     let timing = Object::new();
     Reflect::set(&timing, &"duration".into(), &lasts.into())?;
+    // The first step holds until the animation starts. A browser busy drawing can date the
+    // start after the frame it is on, and would show that frame without the animation: the
+    // element at its place, before it comes there.
+    Reflect::set(&timing, &"fill".into(), &"backwards".into())?;
     let animate: Function = Reflect::get(element, &"animate".into())?.dyn_into()?;
     animate.call2(element, &frames, &timing)
 }
@@ -549,6 +553,41 @@ pub fn watch_presses() {
         PRESS.set(Some((at.0, at.1, now())));
     });
     on_cleanup(move || press.remove());
+}
+
+/// Has all turning gears step on the same beat. Once for the page.
+///
+/// A CSS animation starts when its element appears, so gears shown one after the other step at
+/// different instants, and the page is drawn again for each: two dozen of them have it drawn at
+/// every frame of the screen instead of 8 times a second. From the same starting time, they all
+/// change in the same picture.
+pub fn keep_in_step() {
+    let started = window_event_listener(leptos::ev::animationstart, |event| {
+        // `spin` in `styles/base.css`.
+        if event.animation_name() == "spin"
+            && let Some(target) = event.target()
+        {
+            from_the_start(&target);
+        }
+    });
+    on_cleanup(move || started.remove());
+}
+
+/// Counts the turns of an element from the moment the page was opened.
+fn from_the_start(element: &JsValue) -> Option<()> {
+    let get: Function = Reflect::get(element, &"getAnimations".into())
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    let animations: Array = get.call0(element).ok()?.dyn_into().ok()?;
+    for animation in animations.iter() {
+        let name = Reflect::get(&animation, &"animationName".into()).ok()?;
+        // Another one, which ends, would jump to its end.
+        if name.as_string().as_deref() == Some("spin") {
+            Reflect::set(&animation, &"startTime".into(), &0.into()).ok()?;
+        }
+    }
+    Some(())
 }
 
 /// Has an element in the middle of the screen grow from what was just pressed.

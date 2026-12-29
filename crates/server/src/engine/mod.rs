@@ -14,6 +14,7 @@ mod moving;
 mod organize;
 mod queue;
 mod recovery;
+mod resume;
 mod session;
 mod setup;
 mod timeline;
@@ -65,7 +66,7 @@ pub struct Engine {
     timing: Timing,
     /// Woken whenever a thread was saved.
     changed: Notify,
-    /// Rung when a thread was snoozed.
+    /// Rung when a thread was snoozed, or waits for a usage limit.
     alarm: Arc<Notify>,
     /// Held while threads are put in order.
     ordering: AsyncMutex<()>,

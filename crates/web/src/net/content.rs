@@ -9,7 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_proto::{Attachment, ErrorCode, RpcError};
+use rustycrew_proto::{Attachment, ErrorCode, MEDIA_TYPES, RpcError};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, HtmlAnchorElement, Url};
@@ -32,6 +32,15 @@ fn raster(mime: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|known| known.eq_ignore_ascii_case(bare))
+}
+
+/// Our own name for a type of picture, video or sound. None of them holds script.
+fn media_type(mime: &str) -> Option<&'static str> {
+    let bare = mime.split(';').next().unwrap_or_default().trim();
+    MEDIA_TYPES
+        .iter()
+        .copied()
+        .find(|known| known.eq_ignore_ascii_case(bare))
 }
 
 /// The type of an icon. An SVG may hold script, so it is only shown from a `data:` address,
@@ -57,6 +66,12 @@ impl ObjectUrl {
     /// For `<img>`. `None` when it is not a type of picture that is safe to show.
     pub fn picture(blob: &Blob) -> Option<Self> {
         Self::new(&typed(blob, raster(&blob.type_())?)?)
+    }
+
+    /// For `<img>`, `<video>` and `<audio>`. `None` for a type that the workspace has no
+    /// media of.
+    pub fn media(blob: &Blob) -> Option<Self> {
+        Self::new(&typed(blob, media_type(&blob.type_())?)?)
     }
 
     fn new(blob: &Blob) -> Option<Self> {
@@ -128,19 +143,43 @@ pub fn offer(blob: &Blob, name: &str) -> Result<(), RpcError> {
     };
     let blob = typed(blob, BYTES).ok_or_else(refused)?;
     let url = ObjectUrl::new(&blob).ok_or_else(refused)?;
-    let link = document()
-        .create_element("a")
-        .map(JsValue::from)
-        .and_then(|link| link.dyn_into::<HtmlAnchorElement>())
-        .map_err(|_| refused())?;
-    link.set_href(url.address());
-    link.set_download(name);
-    link.click();
+    if !follow(url.address(), name) {
+        return Err(refused());
+    }
     spawn_local(async move {
         TimeoutFuture::new(SAVED_MS).await;
         drop(url);
     });
     Ok(())
+}
+
+/// Asks the browser to save what is at `address`. False when it refused.
+pub fn follow(address: &str, name: &str) -> bool {
+    let link = document()
+        .create_element("a")
+        .map(JsValue::from)
+        .and_then(|link| link.dyn_into::<HtmlAnchorElement>());
+    link.map(|link| {
+        link.set_href(address);
+        link.set_download(name);
+        link.click();
+    })
+    .is_ok()
+}
+
+/// Saves bytes that the page holds, on a phone through the app.
+pub fn save_blob(blob: &Blob, name: &str) -> bool {
+    match crate::phone::get() {
+        Some(phone) => {
+            let (blob, name) = (blob.clone(), name.to_owned());
+            spawn_local(async move {
+                // Bytes that the page holds can be read.
+                let _ = keep(phone, &blob, &name).await;
+            });
+            true
+        }
+        None => offer(blob, name).is_ok(),
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +192,14 @@ mod tests {
         assert_eq!(raster(" Image/JPEG ; charset=x"), Some("image/jpeg"));
         for other in ["", "text/html", "image/svg+xml", "image/", "image/png2"] {
             assert_eq!(raster(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn media_is_never_a_page_or_a_drawing_with_script() {
+        assert_eq!(media_type("Video/MP4; codecs=x"), Some("video/mp4"));
+        for other in ["", "text/html", "image/svg+xml", "application/octet-stream"] {
+            assert_eq!(media_type(other), None, "{other}");
         }
     }
 

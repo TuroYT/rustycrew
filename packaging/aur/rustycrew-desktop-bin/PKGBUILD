@@ -10,9 +10,12 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/TuroYT/rustycrew'
 license=('MIT')
 # The window has the server in it, and does not need rustycrew-bin.
-depends=('cairo' 'dbus' 'gdk-pixbuf2' 'git' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme' 'libgcc'
-         'libsoup3' 'webkit2gtk-4.1')
-optdepends=('github-cli: pull requests')
+depends=('cairo' 'dbus' 'gdk-pixbuf2' 'git' 'glib2' 'glibc'
+         # gst-plugins-good plays the sounds of the window, and the media of a project.
+         'gst-plugins-good' 'gtk3' 'hicolor-icon-theme' 'libgcc' 'libsoup3' 'webkit2gtk-4.1')
+optdepends=('github-cli: pull requests'
+            'gst-libav: play H.264 and AAC'
+            'gst-plugins-bad: play more formats')
 provides=("rustycrew-desktop=$pkgver")
 conflicts=('rustycrew-desktop')
 options=('!strip' '!debug')

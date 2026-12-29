@@ -5,13 +5,13 @@ use super::chat::Chat;
 use super::words;
 use super::work::call_of;
 use crate::app::App;
-use crate::clock::{Elapsed, ago_long, now, until};
+use crate::clock::{Elapsed, ago_long, now, until, upcoming};
 use crate::router::Route;
 use crate::state::thread::Row;
 use crate::thread_actions::{unsettle, wake};
 use crate::ui::{Glyph, Icon, InlineButton, InlineTone};
 use leptos::prelude::*;
-use rustycrew_proto::rpc::{QueueResume, SessionRestart, TurnInterrupt};
+use rustycrew_proto::rpc::{QueueResume, ResumeCancel, ResumeNow, SessionRestart, TurnInterrupt};
 use rustycrew_proto::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +35,7 @@ pub fn ThreadNow() -> impl IntoView {
         <Stopping/>
         <Background/>
         <Rest/>
+        <Limited/>
         <Paused/>
     }
 }
@@ -330,15 +331,85 @@ fn Rest() -> impl IntoView {
     }
 }
 
+/// The plan of a thread that the usage limit stopped, and whether the agent told when the
+/// limit ends.
+fn waiting(thread: &Thread) -> Option<(AutoResume, bool)> {
+    let Some(StatusReason::UsageLimited { resets_at }) = thread.reason else {
+        return None;
+    };
+    let plan = thread.auto_resume.clone()?;
+    (thread.status == ThreadStatus::Failed).then_some((plan, resets_at.is_some()))
+}
+
+/// What the line says, with the time already in words.
+fn limit_title(at: Option<String>, known: bool) -> String {
+    match at {
+        Some(at) if known => format!("Resumes at {at}"),
+        Some(at) => format!("Tries again at {at}"),
+        None => "Waiting for the usage limit".to_owned(),
+    }
+}
+
+/// The usage limit stopped the thread: when it goes on by itself.
+#[component]
+fn Limited() -> impl IntoView {
+    let chat = Chat::expect();
+    let app = chat.app;
+    let plan = Memo::new(move |_| chat.thread.with(|thread| waiting(thread.as_ref()?)));
+    let format = app.prefs.memo(|p| p.time_format);
+    let at = Memo::new(move |_| {
+        let automatic = app.shell.settings.with(|settings| settings.auto_resume);
+        plan.get()
+            .and_then(|(plan, _)| plan.at)
+            .filter(|_| automatic)
+    });
+    let title = Signal::derive(move || {
+        let known = plan.with(|plan| plan.as_ref().is_some_and(|(_, known)| *known));
+        let time = at
+            .get()
+            .map(|at| upcoming(app.clock.now.get(), at, format.get()));
+        limit_title(time, known)
+    });
+    let shown = Memo::new(move |_| plan.with(Option::is_some));
+    view! {
+        <Show when=move || shown.get()>
+            <Line icon=Icon::AlarmClock title>
+                <Show when=move || chat.can_act()>
+                    <Show when=move || at.get().is_some()>
+                        <span aria-hidden="true">"·"</span>
+                        <InlineButton on:click=move |_| {
+                            app.run(ResumeCancel { thread_id: chat.id() })
+                        }>"Cancel"</InlineButton>
+                    </Show>
+                    <span aria-hidden="true">"·"</span>
+                    <InlineButton on:click=move |_| {
+                        app.run(ResumeNow { thread_id: chat.id() })
+                    }>"Resume now"</InlineButton>
+                </Show>
+            </Line>
+        </Show>
+    }
+}
+
 /// The queue waits for the user.
 #[component]
 fn Paused() -> impl IntoView {
     let chat = Chat::expect();
     let queue = RwSignal::from(chat.state().queue);
     let paused = Memo::new(move |_| {
-        let paused = chat
-            .thread
-            .with(|thread| thread.as_ref().is_some_and(|thread| thread.queue_paused));
+        let automatic = chat
+            .app
+            .shell
+            .settings
+            .with(|settings| settings.auto_resume);
+        let paused = chat.thread.with(|thread| {
+            thread.as_ref().is_some_and(|thread| {
+                // The queue goes on by itself after the usage limit.
+                let follows = automatic
+                    && waiting(thread).is_some_and(|(plan, _)| plan.unpause && plan.at.is_some());
+                thread.queue_paused && !follows
+            })
+        });
         paused && queue.with(|queue| !queue.is_empty())
     });
     let resume = move |_| {
@@ -370,6 +441,14 @@ mod tests {
         // The next turn started since.
         assert!(!is_stopping(Some(5), true, Some(6)));
         assert!(!is_stopping(Some(5), false, Some(1)));
+    }
+
+    #[test]
+    fn a_limited_thread_says_when_it_goes_on() {
+        let time = || Some("21:30".to_owned());
+        assert_eq!(limit_title(time(), true), "Resumes at 21:30");
+        assert_eq!(limit_title(time(), false), "Tries again at 21:30");
+        assert_eq!(limit_title(None, true), "Waiting for the usage limit");
     }
 
     #[test]

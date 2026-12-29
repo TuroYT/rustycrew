@@ -15,7 +15,7 @@ use crate::sidebar::search::{Hits, search_messages};
 use crate::thread_actions;
 use crate::ui::dialog::Modal;
 use crate::ui::{Button, Glyph, Icon, IconButton, Kbd, Kind, Size, Spinner, Toast, refocus};
-use add_project::{Browser, Goal, HOME, is_path, next_goal};
+use add_project::{Browser, Goal, HOME, is_path, next_goal, rooted};
 use cursor::Cursor;
 use items::{Group, Item, Run, Sources, count_use};
 use leptos::html;
@@ -233,7 +233,13 @@ impl Palette {
         self.write(text.unwrap_or_default());
     }
 
-    fn typed(self, text: String) {
+    fn typed(self, mut text: String) {
+        if self
+            .page
+            .with_untracked(|page| matches!(page, Page::Folder(_)))
+        {
+            text = rooted(&text).to_owned();
+        }
         let takes_paths = self
             .page
             .with_untracked(|page| matches!(page, Page::Root | Page::AddProject));

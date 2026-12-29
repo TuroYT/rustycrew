@@ -384,6 +384,18 @@ impl Demo {
             }
             Call::QueueSendNow(call) => self.send_now(&call.thread_id, &call.id),
             Call::QueueResume(call) => self.resume(&call.thread_id),
+            Call::ResumeNow(call) => self.send(
+                &call.thread_id,
+                MessageInput {
+                    text: "Continue where you left off.".to_owned(),
+                    ..MessageInput::default()
+                },
+                Delivery::Queue,
+            ),
+            Call::ResumeCancel(call) => {
+                self.edit_thread(&call.thread_id, |thread| thread.auto_resume = None)?;
+                ok(())
+            }
 
             Call::GitStatusGet(call) => self.edit_git(&call.thread_id, |_| {}),
             Call::GitDiffGet(call) => {

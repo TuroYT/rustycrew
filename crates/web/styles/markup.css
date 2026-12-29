@@ -1,8 +1,11 @@
 /* Markdown as it is typed, and the caret drawn over it: src/composer/field. The marks stay,
    so no character moves when a word turns bold. */
 
+/* The lines out of sight of a long message are not laid out nor painted again at each key. */
 .field-line {
   min-height: 1lh;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1lh;
 }
 .md-mark {
   color: var(--muted-foreground);

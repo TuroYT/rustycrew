@@ -91,6 +91,71 @@ pub fn opening(line: &str) -> Option<&str> {
 /// Cuts a text into blocks. They are separated by exactly one line break, and there is
 /// always at least one. An opening fence that nothing closes is plain text.
 pub fn blocks(text: &str, known: &Known) -> Vec<Block> {
+    cut(text, known, &|_| None)
+}
+
+/// A text already cut, with the start of the word that was being typed then.
+#[derive(Clone, Copy)]
+pub struct Before<'a> {
+    pub text: &'a str,
+    pub blocks: &'a [Block],
+    pub typing: Option<usize>,
+}
+
+/// [`blocks`], taking from a text cut before the lines that did not change: reading the
+/// marks of every line again is too slow for a key in a long message. The names in `known`
+/// must be those of then, only the word being typed may differ.
+pub fn reblocks(text: &str, known: &Known, before: Before<'_>) -> Vec<Block> {
+    let (old, new) = (before.text.as_bytes(), text.as_bytes());
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let tail = old.iter().rev().zip(new.iter().rev());
+    let tail = tail.take_while(|(a, b)| a == b).count();
+    cut(text, known, &|line: Range<usize>| {
+        // Where the line stood, when it is whole in what stayed at one end.
+        let same_head = line.end < head || (line.end == head && old == new);
+        let was = if same_head {
+            line.start
+        } else if line.start > new.len() - tail {
+            line.start + old.len() - new.len()
+        } else {
+            return None;
+        };
+        let at = before
+            .blocks
+            .binary_search_by_key(&was, |block| block.range().start)
+            .ok()?;
+        let Block::Line {
+            range,
+            kind,
+            pieces,
+        } = &before.blocks[at]
+        else {
+            return None;
+        };
+        let typed = |typing: Option<usize>, range: &Range<usize>| {
+            typing.is_some_and(|at| range.contains(&at))
+        };
+        if range.len() != line.len() || typed(before.typing, range) || typed(known.typing, &line) {
+            return None;
+        }
+        let moved = |piece: &Range<usize>| {
+            piece.start - range.start + line.start..piece.end - range.start + line.start
+        };
+        let mut pieces = pieces.clone();
+        for piece in &mut pieces {
+            let (Piece::Text { range, .. } | Piece::Chip { range, .. }) = piece;
+            *range = moved(range);
+        }
+        Some(Block::Line {
+            kind: *kind,
+            pieces,
+            range: line,
+        })
+    })
+}
+
+/// Cuts a text, asking `reuse` for each line that is not of a code block.
+fn cut(text: &str, known: &Known, reuse: &dyn Fn(Range<usize>) -> Option<Block>) -> Vec<Block> {
     let mut lines = Vec::new();
     let mut at = 0;
     for line in text.split('\n') {
@@ -111,7 +176,8 @@ pub fn blocks(text: &str, known: &Known) -> Vec<Block> {
                 at += last + 1;
             }
             None => {
-                out.push(line(text, lines[at].clone(), known));
+                let range = lines[at].clone();
+                out.push(reuse(range.clone()).unwrap_or_else(|| line(text, range, known)));
                 at += 1;
             }
         }
@@ -542,6 +608,45 @@ mod tests {
             &edited.text[..edited.caret],
             &edited.text[edited.caret..]
         )
+    }
+
+    /// Every change of a part of a text by another gives the same blocks, cut again from
+    /// what was there or from nothing, whatever word is being typed before and after.
+    #[test]
+    fn cutting_again_gives_the_same_blocks() {
+        let text = "a @b/c\n```\nd\n```\n\né 🦀 **f**\n- g @h/i\n```x\n@j/k";
+        let parts = ["", "x", "é", "\n", "```", "\n```\n", "@l/m ", "**", "- "];
+        let edges: Vec<usize> = (0..=text.len())
+            .filter(|at| text.is_char_boundary(*at))
+            .collect();
+        for &from in &edges {
+            for &to in edges.iter().filter(|to| **to >= from).take(6) {
+                for part in parts {
+                    let next = format!("{}{part}{}", &text[..from], &text[to..]);
+                    for (was, now) in [(None, None), (Some(2), None), (None, Some(from))] {
+                        let before = Known {
+                            typing: was,
+                            ..Known::default()
+                        };
+                        let known = Known {
+                            typing: now,
+                            ..Known::default()
+                        };
+                        let old = blocks(text, &before);
+                        let before = Before {
+                            text,
+                            blocks: &old,
+                            typing: was,
+                        };
+                        assert_eq!(
+                            reblocks(&next, &known, before),
+                            blocks(&next, &known),
+                            "{from}..{to} {part:?} {was:?} {now:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

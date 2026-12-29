@@ -181,6 +181,7 @@ pub fn Layout() -> impl IntoView {
     frame.sidebar_closed.set(untrack(|| !frame.sidebar_shown()));
     provide_context(frame);
     crate::ui::motion::watch_presses();
+    crate::ui::motion::keep_in_step();
     commands(frame);
     back::follow(frame);
     follow_keyboard();

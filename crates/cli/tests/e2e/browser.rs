@@ -244,6 +244,76 @@ async fn a_link_pairs_a_browser_that_talks_to_an_agent_and_to_a_shell() {
     page.check();
 }
 
+/// The notes are counted: nobody listens to the tests.
+#[tokio::test]
+async fn a_thread_that_ends_or_asks_rings() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (_server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("hello")),
+            ..thread_in(&project, CLAUDE, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    // One more, for later, when the sounds are off.
+    let other = client
+        .call(thread_in(&project, CLAUDE, PermissionMode::FullAccess))
+        .await;
+    client.follow(&other.id).await;
+    let pairing = run(&world, &["pair"]).await;
+    let mut page = chrome.open(pairing.stdout.lines().next().unwrap()).await;
+    page.sees("shop").await;
+    page.eval(
+        "window.rung = []; const make = BaseAudioContext.prototype.createOscillator; \
+         BaseAudioContext.prototype.createOscillator = function () { \
+         const tone = make.call(this); rung.push(tone); return tone }",
+    )
+    .await;
+    let rung = |notes: &str| format!("rung.map((tone) => tone.type).join() === '{notes}'");
+
+    page.press("hello").await;
+    page.sees("You said: hello").await;
+    page.type_in(MESSAGE, "and again").await;
+    page.enter().await;
+    client.turn_end(&thread.id, 2).await;
+    page.until("the sound of a finished turn", &rung("sine,sine"))
+        .await;
+    page.type_in(MESSAGE, "ask").await;
+    page.enter().await;
+    let both = "sine,sine,triangle,triangle";
+    page.until("the sound of a question", &rung(both)).await;
+
+    // The settings try each sound, and turn them off.
+    page.eval("history.pushState(null, '', '/settings/general'); dispatchEvent(new PopStateEvent('popstate'))")
+        .await;
+    page.press("Finished").await;
+    let tried = format!("{both},sine,sine");
+    page.until("the sound that was tried", &rung(&tried)).await;
+    page.picture_everywhere("sounds").await;
+    let off = "(() => { const box = document.querySelector('#notify-sound input'); box.click(); return !box.checked })()";
+    assert_eq!(page.eval(off).await, true);
+    // Long enough for the last sound not to be what keeps the next one quiet.
+    tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
+    client
+        .call(MessageSend {
+            thread_id: other.id.clone(),
+            client_key: "quiet".into(),
+            message: message("hello"),
+            delivery: Delivery::Queue,
+        })
+        .await;
+    client.turn_end(&other.id, 1).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(page.eval(&rung(&tried)).await, true, "turned off");
+    page.check();
+}
+
 #[tokio::test]
 async fn a_machine_opens_through_connect_and_does_everything() {
     let Some(chrome) = Chrome::start().await else {
@@ -299,6 +369,16 @@ async fn a_machine_opens_through_connect_and_does_everything() {
     page.until("the change", lines).await;
     page.picture("diff").await;
 
+    // A picture of the workspace, which this way is loaded whole.
+    std::fs::copy(&picture, world.project().join("large.png")).unwrap();
+    page.type_in(MESSAGE, "see `large.png`").await;
+    page.press("Submit message").await;
+    client.turn_end(&thread.id, 3).await;
+    page.press("large.png").await;
+    let whole = "(() => { const i = document.querySelector('.files-media img'); \
+         return !!i && i.src.startsWith('blob:') && i.naturalWidth === 800 })()";
+    page.until("the picture of the workspace", whole).await;
+
     // A shell.
     let count = "echo $((40 + 2))-through";
     count_in_shell(&mut page, &client, &thread, count, "terminal").await;
@@ -315,7 +395,7 @@ async fn a_machine_opens_through_connect_and_does_everything() {
     page.type_in(MESSAGE, "and again").await;
     page.press("Submit message").await;
     page.sees("You said: and again").await;
-    client.turn_end(&thread.id, 3).await;
+    client.turn_end(&thread.id, 4).await;
     page.check();
 }
 
@@ -520,6 +600,17 @@ const WATCH_SENT: &str = "new Promise((done) => {
   look();
 })";
 
+/// A browser busy drawing can date the start of an animation after the frame it is on. This one
+/// always does, by a few frames: what flies must not show at its place meanwhile.
+const LATE_START: &str = "{
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (...of) {
+    const animation = animate.apply(this, of);
+    animation.startTime = document.timeline.currentTime + 50;
+    return animation;
+  };
+}";
+
 #[tokio::test]
 async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
     let Some(chrome) = Chrome::start().await else {
@@ -543,6 +634,7 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
     page.sees("shop").await;
     page.go(&format!("{address}/t/{}", thread.id)).await;
     page.sees("Row 60").await;
+    page.eval(LATE_START).await;
 
     // Each one leaves another conversation behind: rows, then free space, then cut answers.
     for turn in 2..=4 {
@@ -573,6 +665,81 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
             .await;
     }
     page.check();
+}
+
+/// The start of a sound of half a second, in silence.
+fn silence() -> Vec<u8> {
+    let data = 4000_u32;
+    let mut wav = [b"RIFF".as_slice(), &(36 + data).to_le_bytes(), b"WAVEfmt "].concat();
+    // PCM, one channel, 8000 samples a second of one byte.
+    for field in [16_u32, 0x0001_0001, 8000, 8000, 0x0008_0001] {
+        wav.extend(field.to_le_bytes());
+    }
+    wav.extend(b"data");
+    wav.extend(data.to_le_bytes());
+    wav.resize(wav.len() + data as usize, 128);
+    wav
+}
+
+const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+#[tokio::test]
+async fn media_named_in_a_message_plays_in_the_panel() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let put = |name: &str, bytes: &[u8]| std::fs::write(world.project().join(name), bytes).unwrap();
+    put("dot.png", &STANDARD.decode(DOT).unwrap());
+    put("beep.wav", &silence());
+    put("broken.mp4", b"\0\0\0\x18ftypisom\0\0\x02\0isommp41");
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("see `dot.png`, `beep.wav` and `broken.mp4`")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{}", thread.id)).await;
+
+    page.press("dot.png").await;
+    let drawn = "document.querySelector('.files-image img')?.naturalWidth === 1";
+    page.until("the picture", drawn).await;
+    page.sees("1 × 1").await;
+    page.picture_everywhere("media-picture").await;
+    page.press("Enlarge image").await;
+    let large = "document.querySelector('.files-enlarged')?.naturalWidth === 1";
+    page.until("the picture, larger", large).await;
+    escape(&mut page).await;
+
+    page.press("beep.wav").await;
+    let loaded = "document.querySelector('.files-audio')?.duration === 0.5";
+    page.until("the sound", loaded).await;
+    page.picture_everywhere("media-sound").await;
+
+    page.press("broken.mp4").await;
+    page.sees("may not be supported").await;
+    page.picture_everywhere("media-unsupported").await;
+    page.check();
+
+    // A whole path pasted in the field, which held the home folder.
+    page.go(&address).await;
+    page.sees("shop").await;
+    page.key("k", "KeyK", 75, true, false).await;
+    // `~/` starts browsing; the rest is pasted after it.
+    page.type_in(".palette-input", "~/").await;
+    page.sees("..").await;
+    page.type_in(".palette-input", "/srv/nowhere").await;
+    let field = "document.querySelector('.palette-input').value";
+    page.until("the path alone", &format!("{field} === '/srv/nowhere'"))
+        .await;
 }
 
 async fn escape(page: &mut Page) {
@@ -826,6 +993,13 @@ async fn a_thread_reads_as_working_while_its_background_agent_does() {
     page.picture_everywhere("background-list").await;
     page.press("bgagent").await;
     page.sees("Running").await;
+    // Gears that appeared one after the other step in the same picture: see `keep_in_step`.
+    page.until(
+        "the gears on one beat",
+        "(() => { const turning = document.getAnimations().filter((one) => one.animationName === 'spin'); \
+         return turning.length > 0 && turning.every((one) => one.startTime === 0) })()",
+    )
+    .await;
     page.type_in(MESSAGE, "status").await;
     page.picture_everywhere("background-thread").await;
     page.go(&format!("http://{}/", server.address)).await;
@@ -939,5 +1113,37 @@ async fn the_wheel_goes_up_past_a_folded_message() {
         start - end >= 25.0,
         "30 small steps went from {start} to {end}"
     );
+    page.check();
+}
+
+#[tokio::test]
+async fn a_thread_at_its_usage_limit_says_when_it_resumes() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (_server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let pairing = run(&world, &["pair"]).await;
+    let link = pairing.stdout.lines().next().unwrap().to_owned();
+    let mut page = chrome.open(&link).await;
+    page.sees("shop").await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("limit")),
+            ..thread_in(&project, CLAUDE, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    page.press("limit").await;
+    page.sees("Resumes at").await;
+    page.picture_everywhere("limit").await;
+
+    page.as_phone(true).await;
+    page.press("Resume now").await;
+    client.turn_end(&thread.id, 2).await;
+    page.loses("Resumes at").await;
+    page.picture("limit-resumed").await;
     page.check();
 }

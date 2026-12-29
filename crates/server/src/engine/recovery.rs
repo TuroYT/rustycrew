@@ -62,6 +62,7 @@ impl Actor {
         self.requeue_unread(&unfinished).await?;
         self.thread.subagent_count = 0;
         self.thread.reason = None;
+        self.thread.auto_resume = None;
         for request in self.app.store.requests(&self.id).await.map_err(internal)? {
             self.drop_request(request.id).await?;
         }

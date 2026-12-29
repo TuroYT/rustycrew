@@ -1834,7 +1834,12 @@ async fn a_thread_goes_on_in_the_worktree_of_another() {
     assert_eq!(refused(beside(&"nope".into()).await), ErrorCode::NotFound);
     // Windows keeps the folder that an agent works in.
     world.kill_agents();
-    files::remove_dir_all(Path::new(&tree.workspace.path)).unwrap();
+    // A killed program lets go of its folder a moment later.
+    let started = std::time::Instant::now();
+    while let Err(error) = files::remove_dir_all(Path::new(&tree.workspace.path)) {
+        assert!(started.elapsed().as_secs() < 30, "{error}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert_eq!(refused(beside(&tree.id).await), ErrorCode::Invalid);
 }
 

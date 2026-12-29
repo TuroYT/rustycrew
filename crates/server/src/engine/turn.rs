@@ -9,6 +9,7 @@ use super::{
     checkpoint::{FolderUse, Ready, baseline, measure},
     message,
     queue::Steer,
+    resume,
     session::Live,
     setup::{self, Progress},
     workspace::{self, Created},
@@ -38,6 +39,10 @@ pub(super) struct OpenTurn {
     pub steers: Vec<Steer>,
     /// What was done in a new worktree, until the agent starts in it.
     setup: Option<Progress>,
+    /// Automatic tries in a row that led to this turn, see [`super::resume`].
+    pub tries: u8,
+    /// The queue was paused by a usage limit alone, before this turn.
+    pub held: bool,
 }
 
 impl Actor {
@@ -88,12 +93,17 @@ impl Actor {
             baseline: false,
             steers: Vec::new(),
             setup: None,
+            tries: 0,
+            held: false,
         });
         self.prepare().await
     }
 
     /// The agent works without having been asked, e.g. because a background task ended.
     pub(super) async fn begin_agent_turn(&mut self) -> Reply<()> {
+        // The user did not take over: a limit met again still counts the earlier tries.
+        let plan = self.thread.auto_resume.as_ref();
+        let (tries, held) = plan.map_or((0, false), |plan| (plan.tries, plan.unpause));
         let mut turn = self.new_turn();
         if let Some(live) = &self.live {
             turn.config = live.config.clone();
@@ -110,6 +120,8 @@ impl Actor {
             baseline: false,
             steers: Vec::new(),
             setup: None,
+            tries,
+            held,
         });
         self.get_ready();
         Ok(())
@@ -121,6 +133,7 @@ impl Actor {
         self.thread.last_activity_at = started_at;
         self.thread.turn_started_at = Some(started_at);
         self.thread.reason = None;
+        self.thread.auto_resume = None;
         (self.hold, self.review_at) = (None, None);
         if self.thread.settled_at.take().is_some() {
             self.thread.unsettled_at = Some(started_at);
@@ -352,6 +365,7 @@ impl Actor {
         let mut turn = open.turn;
         turn.status = status;
         turn.ended_at = Some(now);
+        let was_paused = self.thread.queue_paused;
         turn.failure = match failure.as_ref().filter(|_| status == TurnStatus::Failed) {
             Some(failure) => Some(TurnFailure {
                 class: failure.class,
@@ -386,6 +400,17 @@ impl Actor {
             }
             _ => None,
         };
+        self.thread.auto_resume = match self.thread.reason {
+            Some(StatusReason::UsageLimited { resets_at }) if !open.interrupted => {
+                Some(AutoResume {
+                    turn_id: turn.id.clone(),
+                    at: resume::schedule(open.tries, resets_at, now, &self.id),
+                    tries: open.tries,
+                    unpause: open.held || !was_paused,
+                })
+            }
+            _ => None,
+        };
         self.follow_rows(false);
         self.thread.last_activity_at = now;
         self.thread.last_turn_ended_at = Some(now);
@@ -398,6 +423,9 @@ impl Actor {
             self.wake_up();
         }
         self.save_turn(&turn, items).await?;
+        if self.thread.auto_resume.is_some() {
+            self.app.engine.ring_alarm();
+        }
         if open.baseline {
             let (thread, path) = (self.id.clone(), self.thread.workspace.path.clone());
             let folder = open.folder;
@@ -461,7 +489,13 @@ impl Actor {
             return Ok(());
         }
         self.thread.reason = reason;
-        self.save_alone().await
+        let id = &self.id;
+        if let Some(plan) = self.thread.auto_resume.as_mut().filter(|p| p.at.is_some()) {
+            plan.at = resume::schedule(plan.tries, resets_at, now(), id);
+        }
+        self.save_alone().await?;
+        self.app.engine.ring_alarm();
+        Ok(())
     }
 
     /// Makes the thread tell what still runs. Returns whether that changed. With

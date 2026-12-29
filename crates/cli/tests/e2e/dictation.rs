@@ -8,7 +8,9 @@ use serde_json::json;
 use std::path::Path;
 
 const MESSAGE: &str = ".composer [contenteditable=true]";
-const WRITTEN: &str = "document.querySelector('.composer [contenteditable=true]').innerText";
+/// Line by line: `innerText` leaves out the lines of a tab that is not being drawn.
+const WRITTEN: &str = "[...document.querySelector('.composer [contenteditable=true]').children]\
+     .map((line) => line.textContent).join('\\n')";
 const MIC: &str = "document.querySelector('.composer-mic button')";
 const LISTENS: &str = "!!document.querySelector('.dictation-level')";
 

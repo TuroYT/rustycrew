@@ -17,6 +17,18 @@ const MOST_FOLDERS: usize = 200;
 /// Where browsing starts.
 pub const HOME: &str = "~/";
 
+/// The path meant by a field where a whole one was pasted after what it held: `~//srv` is
+/// `/srv`.
+pub fn rooted(mut text: &str) -> &str {
+    while let Some(rest) = text.strip_prefix(HOME) {
+        if !(is_absolute(rest) || rest.starts_with(HOME)) {
+            break;
+        }
+        text = rest;
+    }
+    text
+}
+
 /// What the chosen folder is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goal {
@@ -517,6 +529,24 @@ mod tests {
             (r"C:\Users\..", (r"C:\Users\..", "")),
         ] {
             assert_eq!(split(text), parts, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_whole_path_pasted_after_the_home_folder_is_that_path() {
+        for (text, meant) in [
+            ("~//tmp/x", "/tmp/x"),
+            ("~//", "/"),
+            ("~/~/x", "~/x"),
+            ("~/~//x", "/x"),
+            (r"~/C:\x", r"C:\x"),
+            ("~/", "~/"),
+            ("~/a//b", "~/a//b"),
+            ("~/~x", "~/~x"),
+            ("/srv/~//x", "/srv/~//x"),
+            ("", ""),
+        ] {
+            assert_eq!(rooted(text), meant, "{text:?}");
         }
     }
 

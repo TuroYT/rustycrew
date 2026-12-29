@@ -53,7 +53,8 @@
   color: var(--warning-foreground);
 }
 /* In steps, 8 pictures a second, since an agent may work for hours. The path turns and not
-   the svg: WebKit would make a layer of that and draw it at every frame of the screen. */
+   the svg: WebKit would make a layer of that and draw it at every frame of the screen. All
+   gears step on the same beat: see `keep_in_step` in src/ui/motion.rs. */
 .mark-working > path:first-child {
   transform-origin: 0 0;
   animation: spin 8s steps(64) infinite;

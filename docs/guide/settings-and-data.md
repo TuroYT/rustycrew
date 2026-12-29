@@ -29,6 +29,8 @@ This list is made from the program.
 | Thread notifications | System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the page is hidden. |
 | Only when a thread needs you | Approvals, questions and failures. Finished turns stay quiet. |
 | In-app notifications | Show a toast when another thread finishes, fails, or needs input or approval while you are in another thread. |
+| Sounds | A short sound when a thread finishes, fails, or needs input or approval. Applies to this device. |
+| Try the sounds | One for a finished turn, one for a thread that needs you. |
 | Project order | Order of projects in the sidebar project picker and command palette. |
 | Working section | Fold working and monitoring threads into a Working section. |
 | Unpin confirmation | Ask before unpinning a thread from the pinned section. |
@@ -107,6 +109,7 @@ This list is made from the program.
 |---|---|
 | Settle idle threads after | A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off. |
 | Settle when the pull request ends | Settle a thread when its pull request is merged or closed. |
+| Resume when the usage limit resets | A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit. |
 | Agent, model and permissions | Used when you start a thread. You can change them for each thread. |
 | Where threads work | A worktree gives the thread its own branch and folder, so threads do not step on each other. |
 

@@ -36,6 +36,12 @@ entries! {
     NOTIFY_IN_APP = General, "notify-in-app",
         ("In-app notifications", "Notifications dans l’application"),
         ("Show a toast when another thread finishes, fails, or needs input or approval while you are in another thread.", "Affiche un message quand un autre fil se termine, échoue, ou attend une réponse ou une autorisation pendant que vous êtes sur un autre fil.");
+    NOTIFY_SOUND = General, "notify-sound",
+        ("Sounds", "Sons"),
+        ("A short sound when a thread finishes, fails, or needs input or approval. Applies to this device.", "Un son bref quand un fil se termine, échoue, ou attend une réponse ou une autorisation. S’applique à cet appareil.");
+    NOTIFY_SOUND_TRY = General, "notify-sound-try",
+        ("Try the sounds", "Essayer les sons"),
+        ("One for a finished turn, one for a thread that needs you.", "Un pour un tour terminé, un pour un fil qui a besoin de vous.");
     PROJECT_ORDER = General, "project-order",
         ("Project order", "Ordre des projets"),
         ("Order of projects in the sidebar project picker and command palette.", "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.");
@@ -218,6 +224,9 @@ entries! {
     SETTLE_ON_MERGE = Threads, "settle-on-merge",
         ("Settle when the pull request ends", "Classer à la fin de la pull request"),
         ("Settle a thread when its pull request is merged or closed.", "Classe un fil quand sa pull request est fusionnée ou fermée.");
+    AUTO_RESUME = Threads, "auto-resume",
+        ("Resume when the usage limit resets", "Reprendre quand la limite d’utilisation est levée"),
+        ("A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit.", "Un fil arrêté par la limite d’utilisation reprend seul une fois la limite passée. Il n’utilise jamais de réinitialisation ni de crédit en plus.");
     NEW_CONFIG = Threads, "new-config",
         ("Agent, model and permissions", "Agent, modèle et autorisations"),
         ("Used when you start a thread. You can change them for each thread.", "Utilisés au démarrage d’un fil. Vous pouvez les changer pour chaque fil.");

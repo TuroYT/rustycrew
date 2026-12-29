@@ -209,6 +209,7 @@ impl Actor {
         let last = turns.iter().rfind(|turn| turn.ordinal < first.ordinal);
         self.thread.status = ThreadStatus::Idle;
         self.thread.reason = None;
+        self.thread.auto_resume = None;
         self.thread.context = None;
         self.thread.turn_started_at = last.map(|turn| turn.started_at);
         self.thread.last_turn_ended_at = last.and_then(|turn| turn.ended_at);

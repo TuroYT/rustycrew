@@ -4,6 +4,7 @@ mod attachments;
 mod calls;
 mod icon;
 mod locality;
+mod media;
 pub(crate) mod peer;
 mod socket;
 
@@ -49,7 +50,9 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::watch,
 };
-use tower_http::compression::CompressionLayer;
+use tower_http::compression::{
+    CompressionLayer, DefaultPredicate, Predicate, predicate::NotForContentType,
+};
 
 pub(crate) use calls::End;
 
@@ -297,6 +300,7 @@ fn device_routes() -> Router<Web> {
         .route("/api/attachments", post(attachments::upload))
         .route("/api/attachments/{id}", get(attachments::download))
         .route("/api/projects/{id}/icon", get(icon::project_icon))
+        .route("/api/threads/{id}/media", get(media::media))
 }
 
 fn router(web: Web) -> Router {
@@ -315,7 +319,14 @@ fn router(web: Web) -> Router {
         )
         .fallback(page)
         .layer(DefaultBodyLimit::max(MAX_JSON_BYTES))
-        .layer(CompressionLayer::new())
+        // Videos and sounds are compressed already, and are asked for in parts.
+        .layer(
+            CompressionLayer::new().compress_when(
+                DefaultPredicate::new()
+                    .and(NotForContentType::const_new("video/"))
+                    .and(NotForContentType::const_new("audio/")),
+            ),
+        )
         .layer(middleware::from_fn_with_state(web.clone(), guard))
         .with_state(web)
 }

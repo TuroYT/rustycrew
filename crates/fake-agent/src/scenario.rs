@@ -233,7 +233,12 @@ fn owed(time: Duration) -> Duration {
 }
 
 pub fn play(stage: &mut dyn Stage, prompt: &str) -> Step<End> {
-    let scenes = scenes(prompt);
+    // What RustyCrew sends once a usage limit is over names the limit itself.
+    let resumed = prompt.contains("Continue where you left off.");
+    if resumed && session::home().join("still-limited").exists() {
+        return Ok(End::Limited("You have reached your usage limit".to_owned()));
+    }
+    let scenes = if resumed { Vec::new() } else { scenes(prompt) };
     if scenes.is_empty() {
         say(stage, &format!("You said: {prompt}"))?;
     }

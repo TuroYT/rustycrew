@@ -650,3 +650,91 @@ fn two_saves_with_the_same_version_cannot_both_win() {
     );
     assert!(s.leftovers().is_empty());
 }
+
+#[test]
+fn media_is_told_by_its_first_bytes() {
+    let ftyp = |brands: &str| {
+        let mut bytes = ((brands.len() + 12) as u32).to_be_bytes().to_vec();
+        bytes.extend(b"ftyp");
+        bytes.extend(&brands.as_bytes()[..4]);
+        bytes.extend([0; 4]);
+        bytes.extend(&brands.as_bytes()[4..]);
+        bytes
+    };
+    for (head, path, expected) in [
+        (ftyp("isomavc1"), "a.mp4", Some("video/mp4")),
+        (ftyp("isom"), "a.m4a", Some("audio/mp4")),
+        (ftyp("M4A isom"), "a.mp4", Some("audio/mp4")),
+        (ftyp("qt  "), "a.mov", Some("video/quicktime")),
+        (ftyp("avifmif1"), "a.avif", Some("image/avif")),
+        (ftyp("mif1avif"), "a.avif", Some("image/avif")),
+        (ftyp("heicmif1"), "a.heic", Some("image/heic")),
+        (b"\0\0\x10\0moov".to_vec(), "a.mov", Some("video/quicktime")),
+        (
+            b"\x1aE\xdf\xa3..webm".to_vec(),
+            "a.webm",
+            Some("video/webm"),
+        ),
+        (
+            b"\x1aE\xdf\xa3..webm".to_vec(),
+            "a.weba",
+            Some("audio/webm"),
+        ),
+        (
+            b"\x1aE\xdf\xa3..matroska".to_vec(),
+            "a.mkv",
+            Some("video/x-matroska"),
+        ),
+        (b"OggS".to_vec(), "a.opus", Some("audio/ogg")),
+        (b"OggS".to_vec(), "a.ogv", Some("video/ogg")),
+        (b"fLaC".to_vec(), "a.flac", Some("audio/flac")),
+        (b"ID3\x04".to_vec(), "a.mp3", Some("audio/mpeg")),
+        (b"\xff\xfb\x90".to_vec(), "a.mp3", Some("audio/mpeg")),
+        (b"\xff\xf1\x50".to_vec(), "a.aac", Some("audio/aac")),
+        (b"RIFF1234WAVE".to_vec(), "a.wav", Some("audio/wav")),
+        (b"RIFF1234WEBP".to_vec(), "a.webp", Some("image/webp")),
+        (b"GIF89a".to_vec(), "a.gif", Some("image/gif")),
+        (b"BM1234\0\0\0\0".to_vec(), "a.bmp", Some("image/bmp")),
+        (b"BM is a text".to_vec(), "a.bmp", None),
+        (b"<svg/>".to_vec(), "a.png", None),
+        (b"<!DOCTYPE html>".to_vec(), "a.mp4", None),
+        (b"\xff\xfe<\0".to_vec(), "a.mp3", None),
+        (b"RIFF1234".to_vec(), "a.wav", None),
+        (b"\0\0\0".to_vec(), "a.mp4", None),
+        // A list of brands that claims more than there is.
+        (b"\xff\xff\xff\xffftyp".to_vec(), "a.mp4", Some("video/mp4")),
+        (Vec::new(), "a.mp4", None),
+    ] {
+        let found = media_type(&head, path);
+        assert_eq!(found, expected, "{path} {head:?}");
+        if let Some(mime) = found {
+            assert!(rustycrew_proto::MEDIA_TYPES.contains(&mime), "{mime}");
+        }
+    }
+}
+
+#[test]
+fn media_is_opened_at_its_start_and_never_through_dots() {
+    let s = space();
+    s.put("dir/a.png", b"\x89PNG\r\n\x1a\nrest");
+    let (mut file, info) = open_media(&s.root, "dir/a.png").unwrap();
+    let mut all = Vec::new();
+    file.read_to_end(&mut all).unwrap();
+    assert_eq!(all.len() as u64, info.size);
+    assert_eq!(info.mime.as_deref(), Some("image/png"));
+    assert!(info.modified > 0);
+    for path in ["dir/../dir/a.png", "../outside/secret.txt", ".."] {
+        assert_eq!(
+            error_of(open_media(&s.root, path).map(|_| ())).code,
+            ErrorCode::Invalid,
+            "{path}"
+        );
+    }
+    if link_file(s.outside.join("secret.txt"), s.root.join("out.png")) {
+        assert!(open_media(&s.root, "out.png").is_err());
+    }
+    // A folder that leads out hides what is below it.
+    link_folder(&s.outside, &s.root.join("away"));
+    assert!(open_media(&s.root, "away/secret.txt").is_err());
+    assert!(open_media(&s.root, "dir").is_err());
+}
