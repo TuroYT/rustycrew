@@ -70,8 +70,10 @@ async fn queued_messages_follow_the_resume_in_their_order() {
     assert_eq!(view.queue.len(), 2);
     assert!(view.thread.queue_paused);
     world.ring(&id).await;
-    let view = world.until(&id, |view| view.turns.len() == 4).await;
-    assert!(view.queue.is_empty());
+    // A turn can show a moment before its message leaves the queue.
+    world
+        .until(&id, |view| view.turns.len() == 4 && view.queue.is_empty())
+        .await;
     let view = world.settled(&id).await;
     let texts: Vec<&str> = wrote(&view).into_iter().map(|(text, _)| text).collect();
     assert!(texts[1].starts_with("Continue"), "{texts:?}");

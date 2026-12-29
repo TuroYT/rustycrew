@@ -314,10 +314,15 @@ async fn an_agent_is_refused_a_page_with_the_local_network_in_it() {
         .go(&real.world.app, go(router.url("/")))
         .await
         .unwrap();
-    let seen = real
-        .does("preview_snapshot", json!({ "includeImage": false }))
+    // The page may still be on its way.
+    real.world
+        .eventually("the page of the router", async || {
+            let seen = real
+                .does("preview_snapshot", json!({ "includeImage": false }))
+                .await;
+            seen.contains("Router")
+        })
         .await;
-    assert!(seen.contains("Router"), "{seen}");
     browser
         .go(&real.world.app, go(here.url("/frame")))
         .await
