@@ -6,6 +6,12 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A project with gigabytes of files outside git no longer fills the memory. A diff reads up to 64 MB
+  of them, smallest first, and lists the others without their content.
+- The count of changes is asked for once at a time instead of piling up while an agent works.
+
 ## [0.3.1] - 2026-12-28
 
 The new phone layout was not tried on a real phone.

@@ -10,11 +10,19 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::PathBuf;
 use tempfile::TempDir;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 pub(crate) mod lines;
 
 /// Beyond this git is stopped; the list of files comes before the patches, so it is complete.
 const READ_LIMIT: usize = 32 * 1024 * 1024;
+
+/// Untracked content one diff reads, smallest files first. To find renames git holds all of it
+/// in memory at once, so a folder of renders or photos would cost gigabytes.
+pub(crate) const UNTRACKED_BUDGET: u64 = 64 * 1000 * 1000;
+
+/// Diffs that run at the same time, all repositories together. Each one reads whole files.
+static RUNNING: Semaphore = Semaphore::const_new(2);
 
 /// What to hand to `git diff`.
 struct Sides {
@@ -24,6 +32,8 @@ struct Sides {
     index: Option<TempIndex>,
     /// Untracked files too large or impossible to read.
     left_out: Vec<RawPath>,
+    /// Held until git is done.
+    _turn: Option<SemaphorePermit<'static>>,
 }
 
 struct TempIndex {
@@ -144,14 +154,16 @@ impl Repo {
     }
 
     async fn sides(&self, compare: &Compare) -> Result<Sides> {
+        // Only a closed semaphore refuses, and this one never closes.
+        let turn = RUNNING.acquire().await.ok();
         match compare {
             Compare::Uncommitted => {
                 let head = self.head().await?;
-                self.working_tree_since(head).await
+                self.working_tree_since(head, turn).await
             }
             Compare::Since { base } => {
                 let start = self.fork_point(base).await?;
-                self.working_tree_since(start).await
+                self.working_tree_since(start, turn).await
             }
             Compare::Commit { sha } => {
                 let Some(commit) = self.commit_id(sha).await? else {
@@ -161,11 +173,12 @@ impl Repo {
                     Some(parent) => parent,
                     None => self.empty_tree().await?,
                 };
-                Ok(Sides::commits(parent, commit))
+                Ok(Sides::commits(parent, commit, turn))
             }
             Compare::Checkpoints { thread, from, to } => Ok(Sides::commits(
                 self.checkpoint_id(thread, from).await?,
                 self.checkpoint_id(thread, to).await?,
+                turn,
             )),
         }
     }
@@ -219,7 +232,11 @@ impl Repo {
         Ok(holds("HEAD").await? && !holds(&start).await?)
     }
 
-    async fn working_tree_since(&self, commit: Option<String>) -> Result<Sides> {
+    async fn working_tree_since(
+        &self,
+        commit: Option<String>,
+        turn: Option<SemaphorePermit<'static>>,
+    ) -> Result<Sides> {
         let start = match commit {
             Some(commit) => commit,
             None => self.empty_tree().await?,
@@ -230,6 +247,7 @@ impl Repo {
             index: self.index_with(&announced, &unmerged).await?,
             revisions: vec![start],
             left_out,
+            _turn: turn,
         })
     }
 
@@ -257,17 +275,31 @@ impl Repo {
             let mut tree = Tree::new(&root);
             let mut left_out = Vec::new();
             let mut readable = BTreeSet::new();
+            let mut files = Vec::new();
             for path in paths {
                 let Some(found) = tree.look(&path) else {
                     continue;
                 };
-                let is_file = found.is_file();
-                if is_file && (found.len() > HUGE || File::open(tree.full(&path)).is_err()) {
+                if !found.is_file() {
+                    readable.insert(path);
+                } else if found.len() > HUGE || File::open(tree.full(&path)).is_err() {
                     left_out.push(path);
                 } else {
-                    readable.insert(path);
+                    files.push((found.len(), path));
                 }
             }
+            files.sort_unstable();
+            let mut budget = UNTRACKED_BUDGET;
+            for (size, path) in files {
+                match budget.checked_sub(size) {
+                    Some(rest) => {
+                        budget = rest;
+                        readable.insert(path);
+                    }
+                    None => left_out.push(path),
+                }
+            }
+            left_out.sort_unstable();
             Ok((readable, left_out))
         })
         .await
@@ -310,11 +342,12 @@ impl Repo {
 }
 
 impl Sides {
-    fn commits(from: String, to: String) -> Self {
+    fn commits(from: String, to: String, turn: Option<SemaphorePermit<'static>>) -> Self {
         Self {
             revisions: vec![from, to],
             index: None,
             left_out: Vec::new(),
+            _turn: turn,
         }
     }
 }
