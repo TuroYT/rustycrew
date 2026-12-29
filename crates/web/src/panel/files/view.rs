@@ -18,6 +18,7 @@ use crate::thread::editor;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Icon, IconButton, Kind, Size, Spinner};
 use leptos::prelude::*;
+use rustycrew_i18n::{Text, t};
 use rustycrew_proto::{FileContent, FolderRef, media_kind};
 use std::sync::Arc;
 
@@ -101,7 +102,7 @@ pub fn TextView(folders: Folders, path: String, explorer: RwSignal<bool>) -> imp
                 <IconButton
                     icon=Icon::FolderTree pressed=explorer
                     label=Signal::derive(move || {
-                        if explorer.get() { "Hide file explorer" } else { "Show file explorer" }.to_owned()
+                        if explorer.get() { t!("Hide file explorer", "Masquer l’explorateur") } else { t!("Show file explorer", "Afficher l’explorateur") }.to_owned()
                     })
                     on:click=move |_| super::set_explorer(explorer, !explorer.get_untracked())
                 />
@@ -110,11 +111,11 @@ pub fn TextView(folders: Folders, path: String, explorer: RwSignal<bool>) -> imp
             <div class="file-main">
                 {move || match shape.get() {
                     Shape::Waiting => view! {
-                        <div class="panel-note"><Spinner label="Loading file"/></div>
+                        <div class="panel-note"><Spinner label={t!("Loading file", "Chargement du fichier")}/></div>
                     }.into_any(),
                     Shape::Failed => view! { <Failed file/> }.into_any(),
                     Shape::Unknown => view! {
-                        <p class="panel-note">"Update to see this file."</p>
+                        <p class="panel-note">{t!("Update to see this file.", "Mettez à jour pour voir ce fichier.")}</p>
                     }.into_any(),
                     Shape::Binary => {
                         let bytes = file.content.with_untracked(|content| match content {
@@ -123,7 +124,10 @@ pub fn TextView(folders: Folders, path: String, explorer: RwSignal<bool>) -> imp
                         });
                         view! {
                             <p class="panel-note">
-                                {format!("This file is not text, or is too large to show ({}).", size(bytes))}
+                                {t!(
+                                    format!("This file is not text, or is too large to show ({}).", size(bytes)),
+                                    format!("Ce fichier n’est pas du texte, ou est trop grand pour être affiché ({}).", size(bytes))
+                                )}
                             </p>
                         }
                         .into_any()
@@ -180,17 +184,19 @@ fn Actions(
     let wrap = prefs.memo(|p| p.wrap_code);
     let wrap_label = move || {
         if wrap.get() {
-            "Disable word wrap"
+            t!("Disable word wrap", "Désactiver le retour à la ligne")
         } else {
-            "Enable word wrap"
+            t!("Enable word wrap", "Activer le retour à la ligne")
         }
     };
     let other = move || match (kind, rendered.get()) {
-        (Some(Preview::Markdown), true) => "Show markdown source",
-        (Some(Preview::Markdown), false) => "Show rendered markdown",
-        (Some(Preview::Table(_)), false) => "Show table",
-        (Some(Preview::Svg), false) => "Show image",
-        _ => "Show source",
+        (Some(Preview::Markdown), true) => t!("Show markdown source", "Voir le source Markdown"),
+        (Some(Preview::Markdown), false) => {
+            t!("Show rendered markdown", "Voir le Markdown mis en forme")
+        }
+        (Some(Preview::Table(_)), false) => t!("Show table", "Voir le tableau"),
+        (Some(Preview::Svg), false) => t!("Show image", "Voir l’image"),
+        _ => t!("Show source", "Voir le source"),
     };
     let other_icon = move || match (kind, rendered.get()) {
         (_, true) => Icon::CodeXml,
@@ -219,9 +225,13 @@ fn Actions(
             }
         });
         if !done {
-            app.ui
-                .toasts
-                .error("The browser refused to save the file.".to_owned());
+            app.ui.toasts.error(
+                t!(
+                    "The browser refused to save the file.",
+                    "Le navigateur a refusé d’enregistrer le fichier."
+                )
+                .to_owned(),
+            );
         }
     };
     view! {
@@ -230,14 +240,15 @@ fn Actions(
                 icon=Icon::ExternalLink
                 label=Signal::derive(move || {
                     let name = editor::chosen(app).map(|editor| editor.name);
-                    format!("Open in {}", name.unwrap_or_default())
+                    let name = name.unwrap_or_default();
+                    t!(format!("Open in {name}"), format!("Ouvrir dans {name}"))
                 })
                 on:click=move |_| in_editor()
             />
         </Show>
         <Show when=move || may_comment.get()>
             <IconButton
-                icon=Icon::MessageSquarePlus label="Comment on the selected lines"
+                icon=Icon::MessageSquarePlus label={t!("Comment on the selected lines", "Commenter les lignes sélectionnées")}
                 // Else the selection of the text goes away.
                 on:mousedown=|event: web_sys::MouseEvent| event.prevent_default()
                 on:click=move |_| commenting.set(true)
@@ -259,12 +270,12 @@ fn Actions(
         </Show>
         <Show when=move || is_text.get()>
             <CopyButton
-                label="Copy contents" kind=Kind::Ghost size=Size::Sm
+                label={t!("Copy contents", "Copier le contenu")} kind=Kind::Ghost size=Size::Sm
                 text=move |()| file.draft.with_untracked(|draft| draft.text.clone())
             />
         </Show>
         <Show when=move || matches!(shape.get(), Shape::Image | Shape::Text { truncated: false })>
-            <IconButton icon=Icon::Download label="Save file" on:click=save_copy/>
+            <IconButton icon=Icon::Download label={t!("Save file", "Enregistrer le fichier")} on:click=save_copy/>
         </Show>
     }
 }
@@ -288,23 +299,23 @@ fn Bars(file: File, shape: Memo<Shape>) -> impl IntoView {
             <div class="panel-strip-note file-conflict" role="status">
                 <span class="grow">
                     {move || if is_gone() {
-                        "The file was deleted while you were editing it. Saving creates it again."
+                        t!("The file was deleted while you were editing it. Saving creates it again.", "Le fichier a été supprimé pendant que vous le modifiiez. L’enregistrer le recrée.")
                     } else {
-                        "The file changed on disk while you were editing it. Saving replaces that change."
+                        t!("The file changed on disk while you were editing it. Saving replaces that change.", "Le fichier a changé sur le disque pendant que vous le modifiiez. L’enregistrer remplace ce changement.")
                     }}
                 </span>
                 <Show when=move || !is_gone()>
                     <Button
                         size=Size::Xs
                         on:click=move |_| comparing.update(|on| *on = !*on)
-                    >{move || if comparing.get() { "Hide differences" } else { "Compare" }}</Button>
+                    >{move || if comparing.get() { t!("Hide differences", "Masquer les écarts") } else { t!("Compare", "Comparer") }}</Button>
                 </Show>
                 <Button size=Size::Xs busy=file.saving on:click=overwrite>
-                    {move || if is_gone() { "Save" } else { "Save anyway" }}
+                    {move || if is_gone() { t!("Save", "Enregistrer") } else { t!("Save anyway", "Enregistrer quand même") }}
                 </Button>
                 <Show when=move || !is_gone()>
                     <Button size=Size::Xs on:click=move |_| file.drop_edits()>
-                        "Drop my changes"
+                        {t!("Drop my changes", "Abandonner mes modifications")}
                     </Button>
                 </Show>
             </div>
@@ -315,19 +326,19 @@ fn Bars(file: File, shape: Memo<Shape>) -> impl IntoView {
     view! {
         <Show when=move || shape.get() == Shape::Text { truncated: false } && !app.shell.full_access()>
             <p class="panel-strip-note">
-                "Read-only connection. Unsaved edits are kept until write access returns."
+                {t!("Read-only connection. Unsaved edits are kept until write access returns.", "Connexion en lecture seule. Les modifications non enregistrées sont gardées jusqu’au retour de l’accès en écriture.")}
             </p>
         </Show>
         <Show when=move || has_conflict.get()>{conflict()}</Show>
         {move || file.problem.get().map(|message| view! {
             <div class="panel-strip-note" role="alert">
-                <span class="grow panel-failure">{format!("Your changes are not saved. {message}")}</span>
-                <Button size=Size::Xs busy=file.saving on:click=move |_| file.save()>"Try again"</Button>
+                <span class="grow panel-failure">{t!(format!("Your changes are not saved. {message}"), format!("Vos modifications ne sont pas enregistrées. {message}"))}</span>
+                <Button size=Size::Xs busy=file.saving on:click=move |_| file.save()>{t!("Try again", "Réessayer")}</Button>
             </div>
         })}
         <Show when=move || shape.get() == Shape::Text { truncated: true }>
             <p class="panel-strip-note warning">
-                "This file is too large to show in full. Only its start is here, to read."
+                {t!("This file is too large to show in full. Only its start is here, to read.", "Ce fichier est trop grand pour être affiché en entier. Seul son début est lisible ici.")}
             </p>
         </Show>
     }
@@ -356,7 +367,7 @@ fn Differences(file: File) -> impl IntoView {
     };
     view! {
         <div class="file-differences" node_ref=lazy.root>
-            <p class="files-note">"Removed lines are on disk only, added lines are in your text only."</p>
+            <p class="files-note">{t!("Removed lines are on disk only, added lines are in your text only.", "Les lignes supprimées ne sont que sur le disque, les lignes ajoutées que dans votre texte.")}</p>
             <Hunks file=model look/>
         </div>
     }
@@ -372,8 +383,8 @@ fn Failed(file: File) -> impl IntoView {
     };
     view! {
         <div class="panel-note" role="alert">
-            <p class="panel-failure">"Unable to load file preview.\n"{message}</p>
-            <Button size=Size::Xs on:click=move |_| file.refresh()>"Try again"</Button>
+            <p class="panel-failure">{t!("Unable to load file preview.\n", "Impossible de charger l’aperçu du fichier.\n")}{message}</p>
+            <Button size=Size::Xs on:click=move |_| file.refresh()>{t!("Try again", "Réessayer")}</Button>
         </div>
     }
 }

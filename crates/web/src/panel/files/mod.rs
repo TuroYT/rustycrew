@@ -21,6 +21,7 @@ use crate::app::use_app;
 use crate::prefs::storage;
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 
 const EXPLORER_OPEN: &str = "rustycrew:file-explorer-open";
@@ -66,7 +67,7 @@ pub fn FilesPanel(
             {move || path.get().map(|path| view! { <FileView folders path explorer/> })}
             <Show when=move || is_listed.get()>
                 <Explorer
-                    row label="Resize Files" width
+                    row label={t!("Resize Files", "Redimensionner la liste des fichiers")} width
                     on_resize_to=move |to| width.set(to)
                     on_done=move |()| {
                         storage::set(EXPLORER_WIDTH, &width.get_untracked());

@@ -2,6 +2,7 @@
 
 use super::text::for_field;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// Rows shown at first, and added by each "Show more".
 const PAGE: usize = 500;
@@ -74,13 +75,13 @@ pub fn Table(#[prop(into)] text: Signal<String>, separator: char) -> impl IntoVi
     };
     let left = move || rows.with(|rows| rows.len().saturating_sub(1 + shown.get()));
     view! {
-        <div class="files-table" tabindex="0" role="region" aria-label="Table">
+        <div class="files-table" tabindex="0" role="region" aria-label={t!("Table", "Tableau")}>
             {move || if columns.get() == 0 {
-                view! { <p class="panel-note">"This file is empty."</p> }.into_any()
+                view! { <p class="panel-note">{t!("This file is empty.", "Ce fichier est vide.")}</p> }.into_any()
             } else {
                 view! {
                     <table>
-                        <thead><tr><th><span class="unseen">"Row"</span></th>{head}</tr></thead>
+                        <thead><tr><th><span class="unseen">{t!("Row", "Ligne")}</span></th>{head}</tr></thead>
                         <tbody>{body}</tbody>
                     </table>
                 }
@@ -90,7 +91,7 @@ pub fn Table(#[prop(into)] text: Signal<String>, separator: char) -> impl IntoVi
                 <button
                     type="button" class="files-table-more"
                     on:click=move |_| shown.update(|shown| *shown += PAGE)
-                >{move || format!("Show more ({} left)", left())}</button>
+                >{move || t!(format!("Show more ({} left)", left()), format!("Afficher plus (encore {})", left()))}</button>
             </Show>
         </div>
     }
