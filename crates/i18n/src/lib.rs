@@ -42,6 +42,31 @@ impl Lang {
         }
     }
 
+    /// The language of a Unix program, from its environment: `var` reads one variable.
+    /// `LC_ALL`, then `LC_MESSAGES`, then `LANG` name the locale, empty ones counting as
+    /// unset. Unless that is the `C` locale, the list in `LANGUAGE` comes first, as in gettext.
+    pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Self {
+        let set = |name: &str| var(name).filter(|value| !value.is_empty());
+        let Some(locale) = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(set) else {
+            return Self::En;
+        };
+        if matches!(locale.split('.').next(), Some("C" | "POSIX")) {
+            return Self::En;
+        }
+        match set("LANGUAGE") {
+            // The first of its languages there is a text in.
+            Some(list) => list
+                .split(':')
+                .find_map(|tag| match Self::from_tag(tag) {
+                    Self::Fr => Some(Self::Fr),
+                    Self::En => (tag.split(['-', '_', '.', '@']).next() == Some("en"))
+                        .then_some(Self::En),
+                })
+                .unwrap_or_default(),
+            None => Self::from_tag(&locale),
+        }
+    }
+
     /// The code of the language, as in `<html lang>`.
     pub fn tag(self) -> &'static str {
         match self {
@@ -123,6 +148,46 @@ mod tests {
         }
         for tag in ["", "C", "POSIX", "en-US", "frr", "f", "de-FR", "-fr", "é"] {
             assert_eq!(Lang::from_tag(tag), Lang::En, "{tag}");
+        }
+    }
+
+    #[test]
+    fn the_environment_names_the_language_as_gettext_reads_it() {
+        let from = |vars: &[(&str, &str)]| {
+            Lang::from_env(|name| {
+                let found = vars.iter().find(|(known, _)| *known == name);
+                found.map(|(_, value)| (*value).to_owned())
+            })
+        };
+        let french: &[&[(&str, &str)]] = &[
+            &[("LANG", "fr_FR.UTF-8")],
+            &[("LANG", "fr_CA.UTF-8@euro")],
+            &[("LC_ALL", ""), ("LANG", "fr_FR")],
+            &[("LC_ALL", ""), ("LC_MESSAGES", ""), ("LANG", "fr")],
+            &[("LC_MESSAGES", "fr_FR"), ("LANG", "en_US")],
+            &[("LC_ALL", "fr_FR"), ("LC_MESSAGES", "en_US")],
+            &[("LANG", "en_US"), ("LANGUAGE", "fr:en")],
+            &[("LANG", "en_US"), ("LANGUAGE", "de:fr_BE:en")],
+            &[("LANG", "fr_FR"), ("LANGUAGE", "")],
+        ];
+        for vars in french {
+            assert_eq!(from(vars), Lang::Fr, "{vars:?}");
+        }
+        let english: &[&[(&str, &str)]] = &[
+            &[],
+            &[("LANG", "")],
+            &[("LANG", "C")],
+            &[("LANG", "C.UTF-8"), ("LANGUAGE", "fr")],
+            &[("LANG", "POSIX"), ("LANGUAGE", "fr")],
+            &[("LC_ALL", "C"), ("LANG", "fr_FR")],
+            &[("LC_MESSAGES", "en_GB"), ("LANG", "fr_FR")],
+            &[("LANG", "fr_FR"), ("LANGUAGE", "en:fr")],
+            &[("LANG", "fr_FR"), ("LANGUAGE", "de")],
+            &[("LANG", "fr_FR"), ("LANGUAGE", ":")],
+            &[("LANGUAGE", "fr")],
+        ];
+        for vars in english {
+            assert_eq!(from(vars), Lang::En, "{vars:?}");
         }
     }
 
