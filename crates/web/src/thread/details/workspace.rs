@@ -9,6 +9,7 @@ use crate::thread::editor;
 use crate::ui::{Align, Glyph, Icon, MenuButton, MenuEntry, PrMark};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::GitSwitch;
 use rustycrew_proto::{
     Branch as GitBranch, CheckState, Editor, FolderRef, Project, PullRequest, Thread, ThreadId,
@@ -29,9 +30,12 @@ pub fn Workspace(id: StoredValue<ThreadId>) -> impl IntoView {
     move || {
         workspace.get().map(|(kind, path)| {
             let (icon, label) = match kind {
-                WorkspaceKind::Local => (Icon::Folder, "Local checkout"),
-                WorkspaceKind::Worktree => (Icon::FolderGit, "Worktree"),
-                WorkspaceKind::Unknown => (Icon::Folder, "Other workspace"),
+                WorkspaceKind::Local => (Icon::Folder, t!("Local checkout", "Copie locale")),
+                WorkspaceKind::Worktree => (Icon::FolderGit, t!("Worktree", "Worktree")),
+                WorkspaceKind::Unknown => (
+                    Icon::Folder,
+                    t!("Other workspace", "Autre espace de travail"),
+                ),
             };
             view! {
                 <div class="details-row" data-tip=path data-tip-code="">
@@ -97,10 +101,10 @@ pub fn OpenIn(folder: Signal<FolderRef>) -> impl IntoView {
     // Nothing on another computer: its editors would not see the folder.
     move || {
         chosen.get().map(|editor| {
-            let label = format!("Open in {}", editor.name);
+            let label = t!(format!("Open in {}", editor.name), format!("Ouvrir dans {}", editor.name));
             view! {
                 <Split
-                    icon=editor::mark(&editor.id) label command="thread.open_editor" menu="Choose an editor"
+                    icon=editor::mark(&editor.id) label command="thread.open_editor" menu=t!("Choose an editor", "Choisir un éditeur")
                     on_press=move |()| open(&editor) entries
                 />
             }
@@ -119,7 +123,7 @@ pub fn Scripts(project: Memo<Option<Project>>) -> impl IntoView {
             return Some(
                 view! {
                     <button type="button" class="details-row" on:click=move |_| edit()>
-                        <Glyph icon=Icon::Plus/><span class="truncate">"Add project script"</span>
+                        <Glyph icon=Icon::Plus/><span class="truncate">{t!("Add project script", "Ajouter un script")}</span>
                     </button>
                 }
                 .into_any(),
@@ -141,7 +145,7 @@ pub fn Scripts(project: Memo<Option<Project>>) -> impl IntoView {
                 .collect();
             entries.extend([
                 MenuEntry::Separator,
-                MenuEntry::item("Edit project scripts", edit)
+                MenuEntry::item(t!("Edit project scripts", "Modifier les scripts"), edit)
                     .icon(Icon::Settings)
                     .into(),
             ]);
@@ -151,7 +155,7 @@ pub fn Scripts(project: Memo<Option<Project>>) -> impl IntoView {
             view! {
                 <Split
                     icon=view! { <Glyph icon=Icon::Play/> }.into_any() label=first.name tip=Some(first.command.clone())
-                    menu="Project scripts" on_press=move |()| run(&first.command) entries
+                    menu=t!("Project scripts", "Scripts du projet") on_press=move |()| run(&first.command) entries
                 />
             }
             .into_any(),
@@ -193,7 +197,10 @@ pub fn Branch(id: StoredValue<ThreadId>) -> impl IntoView {
         });
         spawn_local(async move {
             if let Err(error) = reply.await {
-                let text = format!("Failed to switch branch: {}", error.message);
+                let text = t!(
+                    format!("Failed to switch branch: {}", error.message),
+                    format!("Impossible de changer de branche : {}", error.message)
+                );
                 app.ui.toasts.error(text);
             }
         });
@@ -213,9 +220,9 @@ pub fn Branch(id: StoredValue<ThreadId>) -> impl IntoView {
 fn checks(state: CheckState) -> Option<&'static str> {
     match state {
         CheckState::None => None,
-        CheckState::Pending => Some("Checks running"),
-        CheckState::Passing => Some("Checks passed"),
-        CheckState::Failing => Some("Checks failed"),
+        CheckState::Pending => Some(t!("Checks running", "Vérifications en cours")),
+        CheckState::Passing => Some(t!("Checks passed", "Vérifications réussies")),
+        CheckState::Failing => Some(t!("Checks failed", "Vérifications échouées")),
     }
 }
 

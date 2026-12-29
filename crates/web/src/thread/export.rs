@@ -5,6 +5,7 @@ use super::message::lines_of;
 use crate::ui::copy;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::ItemsBefore;
 use rustycrew_proto::*;
 use std::collections::BTreeMap;
@@ -31,7 +32,11 @@ pub fn copy_conversation(chat: Chat) {
         .rows
         .with_untracked(|rows| rows.first().map(|row| row.ordinal));
     let Some(ordinal) = first.filter(|_| state.has_older.get_untracked()) else {
-        copy(app, markdown(&title, &agent, &loaded), "Conversation");
+        copy(
+            app,
+            markdown(&title, &agent, &loaded),
+            t!("Conversation", "Conversation"),
+        );
         return;
     };
     let id = chat.id();
@@ -39,7 +44,11 @@ pub fn copy_conversation(chat: Chat) {
         match older(app, id, ordinal).await {
             Ok(mut items) => {
                 items.extend(loaded);
-                copy(app, markdown(&title, &agent, &items), "Conversation");
+                copy(
+                    app,
+                    markdown(&title, &agent, &items),
+                    t!("Conversation", "Conversation"),
+                );
             }
             Err(error) => app.ui.toasts.error(error.message),
         }
@@ -99,13 +108,20 @@ fn markdown(title: &str, agent: &str, items: &[ItemBody]) -> String {
                 attachments,
                 comments,
                 ..
-            } => ("You", said(text, attachments, comments), false),
+            } => (t!("You", "Vous"), said(text, attachments, comments), false),
             ItemBody::Assistant { text, .. } => (agent, text.trim().to_owned(), false),
-            ItemBody::Plan { markdown } => (agent, format!("Plan:\n\n{}", markdown.trim()), false),
+            ItemBody::Plan { markdown } => (
+                agent,
+                t!(
+                    format!("Plan:\n\n{}", markdown.trim()),
+                    format!("Plan :\n\n{}", markdown.trim())
+                ),
+                false,
+            ),
             ItemBody::Todo { steps } => (agent, checklist(steps), false),
             ItemBody::Tool(call) => (agent, tool(call), true),
             ItemBody::Answered { questions, answers } => {
-                ("You", answered(questions, answers), false)
+                (t!("You", "Vous"), answered(questions, answers), false)
             }
             ItemBody::Notice { text, .. } => (
                 agent,
@@ -145,16 +161,29 @@ fn said(text: &str, attachments: &[Attachment], comments: &[ReviewComment]) -> S
     if !attachments.is_empty() {
         let names: Vec<String> = attachments
             .iter()
-            .map(|file| format!("- Attached: {}", file.name))
+            .map(|file| {
+                t!(
+                    format!("- Attached: {}", file.name),
+                    format!("- Pièce jointe : {}", file.name)
+                )
+            })
             .collect();
         parts.push(names.join("\n"));
     }
     parts.extend(comments.iter().map(|comment| {
-        format!(
-            "On {}:\n\n{}\n\n{}",
-            code(&lines_of(comment)),
-            fence(comment.excerpt.trim_end()),
-            comment.text.trim()
+        t!(
+            format!(
+                "On {}:\n\n{}\n\n{}",
+                code(&lines_of(comment)),
+                fence(comment.excerpt.trim_end()),
+                comment.text.trim()
+            ),
+            format!(
+                "Sur {} :\n\n{}\n\n{}",
+                code(&lines_of(comment)),
+                fence(comment.excerpt.trim_end()),
+                comment.text.trim()
+            )
         )
     }));
     parts.join("\n\n")
@@ -168,7 +197,7 @@ pub fn answered(questions: &[Question], answers: &BTreeMap<String, Vec<String>>)
         format!(
             "**{}** {}",
             question.text.trim(),
-            given.as_deref().unwrap_or("Skipped")
+            given.as_deref().unwrap_or(t!("Skipped", "Ignorée"))
         )
     });
     lines.collect::<Vec<_>>().join("\n\n")
@@ -191,8 +220,8 @@ fn checklist(steps: &[PlanStep]) -> String {
 
 fn tool(call: &ToolCall) -> String {
     let state = match call.status {
-        ToolStatus::Failed => ", failed",
-        ToolStatus::Cancelled => ", not run to the end",
+        ToolStatus::Failed => t!(", failed", ", échec"),
+        ToolStatus::Cancelled => t!(", not run to the end", ", pas exécuté jusqu’au bout"),
         ToolStatus::Running | ToolStatus::Completed | ToolStatus::Unknown => "",
     };
     format!("- {}: {}{state}", call.name, code(&call.title))

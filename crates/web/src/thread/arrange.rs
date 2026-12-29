@@ -57,29 +57,30 @@ fn is_structured(text: &str) -> bool {
 
 /// First-person progress notes, in English only.
 fn narrates(text: &str) -> bool {
+    // What agents write, matched and not translated.
     const STARTS: [&str; 12] = [
-        "let me ",
-        "now let me ",
-        "i'll ",
-        "i’ll ",
-        "now i'll ",
-        "now i’ll ",
-        "i will ",
-        "i'm ",
-        "i’m ",
-        "i am ",
-        "now i'm ",
-        "now i’m ",
+        "let me ",     // not translated
+        "now let me ", // not translated
+        "i'll ",       // not translated
+        "i’ll ",       // not translated
+        "now i'll ",   // not translated
+        "now i’ll ",   // not translated
+        "i will ",     // not translated
+        "i'm ",        // not translated
+        "i’m ",        // not translated
+        "i am ",       // not translated
+        "now i'm ",    // not translated
+        "now i’m ",    // not translated
     ];
     const ANSWERS: [&str; 8] = [
-        "let me know",
-        "let me be ",
-        "let me summari",
-        "let me explain",
-        "let me clarify",
-        "let me recap",
-        "let me answer",
-        "let me restate",
+        "let me know",    // not translated
+        "let me be ",     // not translated
+        "let me summari", // not translated
+        "let me explain", // not translated
+        "let me clarify", // not translated
+        "let me recap",   // not translated
+        "let me answer",  // not translated
+        "let me restate", // not translated
     ];
     let start: String = text.chars().take(24).collect::<String>().to_lowercase();
     STARTS.iter().any(|opening| start.starts_with(opening))

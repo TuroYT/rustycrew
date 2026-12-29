@@ -18,6 +18,7 @@ use chip::file_chip;
 use files::Found;
 use leptos::prelude::*;
 use links::{FileRef, Piece, file_ref, pieces, safe_url};
+use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 use split::Splitter;
 use std::sync::Arc;
@@ -225,10 +226,10 @@ fn block_view(block: Block, place: Place) -> AnyView {
         Block::Code { language, text } => view! { <CodeBlock language text=text/> }.into_any(),
         Block::Table(table) => table_view(table, |cell| inlines(cell, place)),
         Block::Alert { tone, blocks } => {
-            let (class, icon, label) = alert(tone);
+            let (class, icon, mark, label) = alert(tone);
             view! {
                 <div class=format!("alert {class}")>
-                    <p class="alert-label"><Glyph icon/>{label}</p>
+                    <p class="alert-label" data-mark=mark><Glyph icon/>{label}</p>
                     {blocks_view(blocks, place)}
                 </div>
             }
@@ -250,14 +251,45 @@ fn block_view(block: Block, place: Place) -> AnyView {
     }
 }
 
-fn alert(tone: Tone) -> (&'static str, Icon, &'static str) {
+/// The class, the icon, the mark it is written with and its name.
+fn alert(tone: Tone) -> (&'static str, Icon, &'static str, &'static str) {
     match tone {
-        Tone::Note => ("alert-note", Icon::Info, "Note"),
-        Tone::Tip => ("alert-tip", Icon::Lightbulb, "Tip"),
-        Tone::Important => ("alert-important", Icon::MessageSquareText, "Important"),
-        Tone::Warning => ("alert-warning", Icon::TriangleAlert, "Warning"),
-        Tone::Caution => ("alert-caution", Icon::OctagonX, "Caution"),
-        Tone::Insight => ("alert-note", Icon::Star, "Insight"),
+        Tone::Note => (
+            "alert-note",
+            Icon::Info,
+            "Note", // not translated
+            t!("Note", "Remarque"),
+        ),
+        Tone::Tip => (
+            "alert-tip",
+            Icon::Lightbulb,
+            "Tip", // not translated
+            t!("Tip", "Conseil"),
+        ),
+        Tone::Important => (
+            "alert-important",
+            Icon::MessageSquareText,
+            "Important", // not translated
+            t!("Important", "Important"),
+        ),
+        Tone::Warning => (
+            "alert-warning",
+            Icon::TriangleAlert,
+            "Warning", // not translated
+            t!("Warning", "Attention"),
+        ),
+        Tone::Caution => (
+            "alert-caution",
+            Icon::OctagonX,
+            "Caution", // not translated
+            t!("Caution", "Prudence"),
+        ),
+        Tone::Insight => (
+            "alert-note",
+            Icon::Star,
+            "Insight", // not translated
+            t!("Insight", "À retenir"),
+        ),
     }
 }
 
@@ -266,7 +298,7 @@ fn item_view(item: ListItem, place: Place) -> AnyView {
     match item.done {
         Some(done) => view! {
             <li class="task">
-                <input type="checkbox" checked=done disabled=true aria-label=if done { "Done" } else { "To do" }/>
+                <input type="checkbox" checked=done disabled=true aria-label=if done { t!("Done", "Terminé") } else { t!("To do", "À faire") }/>
                 <div>{children}</div>
             </li>
         }

@@ -234,6 +234,7 @@ fn css(style: Style) -> String {
             _ => "var(--muted-foreground)".to_owned(),
         },
         Colour::Rgb(r, g, b) => {
+            // A CSS colour, not translated.
             format!("color-mix(in srgb, rgb({r} {g} {b}) 45%, var(--foreground))")
         }
     };

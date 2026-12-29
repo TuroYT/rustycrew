@@ -18,6 +18,7 @@ use crate::ui::{
 use crate::usage::data::money;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::rpc::{Delivery, MessageSend, ThreadFork, ThreadRevert};
 use rustycrew_proto::*;
 use std::sync::Arc;
@@ -30,26 +31,43 @@ fn worked(head: &Head) -> String {
     let took = head.to.map(|end| duration((end - head.from).max(0)));
     let stopped = head.status == TurnStatus::Interrupted;
     match (took, stopped) {
-        (Some(took), true) => format!("You stopped after {took}"),
-        (None, true) => "You stopped this response".to_owned(),
-        (Some(took), false) if head.continued => format!("Continued for {took}"),
-        (None, false) if head.continued => "Continued".to_owned(),
-        (Some(took), false) => format!("Worked for {took}"),
-        (None, false) => "Worked".to_owned(),
+        (Some(took), true) => t!(
+            format!("You stopped after {took}"),
+            format!("Vous avez arrêté après {took}")
+        ),
+        (None, true) => t!(
+            "You stopped this response",
+            "Vous avez arrêté cette réponse"
+        )
+        .to_owned(),
+        (Some(took), false) if head.continued => t!(
+            format!("Continued for {took}"),
+            format!("A continué pendant {took}")
+        ),
+        (None, false) if head.continued => t!("Continued", "A continué").to_owned(),
+        (Some(took), false) => t!(
+            format!("Worked for {took}"),
+            format!("A travaillé pendant {took}")
+        ),
+        (None, false) => t!("Worked", "A travaillé").to_owned(),
     }
 }
 
 /// The tooltip of a finished turn.
 fn cost(usage: &TokenUsage) -> String {
-    let tokens = format!(
-        "{} tokens: {} in, {} out, {} from cache",
-        compact(usage.total()),
-        compact(usage.input + usage.cache_write),
-        compact(usage.output),
-        compact(usage.cache_read),
+    let total = compact(usage.total());
+    let read = compact(usage.input + usage.cache_write);
+    let written = compact(usage.output);
+    let cached = compact(usage.cache_read);
+    let tokens = t!(
+        format!("{total} tokens: {read} in, {written} out, {cached} from cache"),
+        format!("{total} tokens : {read} en entrée, {written} en sortie, {cached} du cache")
     );
     match usage.cost_usd.filter(|cost| *cost > 0.0) {
-        Some(cost) => format!("{tokens}. About {} at API prices", money(cost)),
+        Some(cost) => t!(
+            format!("{tokens}. About {} at API prices", money(cost)),
+            format!("{tokens}. Environ {} au tarif de l’API", money(cost))
+        ),
         None => tokens,
     }
 }
@@ -87,11 +105,11 @@ pub fn TurnHead(head: ArcRwSignal<Head>) -> impl IntoView {
                 <p class="turn-head" role="status">
                     <Mark state=MarkState::Working/>
                     {move || if preparing.get() {
-                        view! { <span class="shine" data-text="Setting up worktree…">"Setting up worktree…"</span> }.into_any()
+                        view! { <span class="shine" data-text=t!("Setting up worktree…", "Préparation du worktree…")>{t!("Setting up worktree…", "Préparation du worktree…")}</span> }.into_any()
                     } else {
                         // The clock of the server may be ahead of this one.
                         let start = from.min(now());
-                        view! { <span>"Working for "<Elapsed start end=NOT_YET/></span> }.into_any()
+                        view! { <span>{t!("Working for ", "En cours depuis ")}<Elapsed start end=NOT_YET/></span> }.into_any()
                     }}
                 </p>
             }
@@ -99,8 +117,11 @@ pub fn TurnHead(head: ArcRwSignal<Head>) -> impl IntoView {
         }
         let label = worked(&head);
         let agents = (head.agents > 0 && !head.open).then(|| match head.agents {
-            1 => " · 1 active agent".to_owned(),
-            n => format!(" · {n} active agents"),
+            1 => t!(" · 1 active agent", " · 1 agent actif").to_owned(),
+            n => t!(
+                format!(" · {n} active agents"),
+                format!(" · {n} agents actifs")
+            ),
         });
         if !head.folds {
             return view! { <p class="turn-head" data-tip=usage>{label}{agents}</p> }.into_any();
@@ -141,8 +162,8 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
     let status = move || {
         turn.with(|turn| turn.as_ref().map(|turn| turn.status))
             .and_then(|status| match status {
-                TurnStatus::Interrupted => Some(("Stopped", BadgeKind::Secondary)),
-                TurnStatus::Failed => Some(("Failed", BadgeKind::Error)),
+                TurnStatus::Interrupted => Some((t!("Stopped", "Arrêté"), BadgeKind::Secondary)),
+                TurnStatus::Failed => Some((t!("Failed", "Échec"), BadgeKind::Error)),
                 TurnStatus::Completed | TurnStatus::Running | TurnStatus::Unknown => None,
             })
             .map(|(word, kind)| view! { <Badge kind small=true>{word}</Badge> })
@@ -153,15 +174,15 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
             {has_text.then_some(status)}
             {has_text.then(|| view! {
                 <span class="quiet">
-                    <CopyButton label="Copy message" text=read/>
+                    <CopyButton label=t!("Copy message", "Copier le message") text=read/>
                     <Show when=move || chat.can_act()>
                         <IconButton
-                            icon=Icon::GitFork label="Fork from this response" kind=Kind::GhostMuted size=Size::Xs
+                            icon=Icon::GitFork label=t!("Fork from this response", "Créer un fork depuis cette réponse") kind=Kind::GhostMuted size=Size::Xs
                             disabled=forking attr:aria-busy=move || forking.get().then_some("true")
                             on:click=move |_| fork(chat, id.get_value(), forking)
                         />
                         <IconButton
-                            icon=Icon::Reply label="Reply to this response" kind=Kind::GhostMuted size=Size::Xs
+                            icon=Icon::Reply label=t!("Reply to this response", "Répondre à cette réponse") kind=Kind::GhostMuted size=Size::Xs
                             on:click=move |_| quote(chat, &read())
                         />
                     </Show>
@@ -198,12 +219,13 @@ fn Changed(turn: Memo<Option<Turn>>) -> impl IntoView {
     };
     move || {
         changed.get().map(|(files, added, removed)| {
-            let count = match files {
-                1 => "1 file".to_owned(),
-                n => format!("{n} files"),
+            let count = if one(files) {
+                t!(format!("{files} file"), format!("{files} fichier"))
+            } else {
+                t!(format!("{files} files"), format!("{files} fichiers"))
             };
             view! {
-                <button type="button" class="turn-files" data-tip="Show what this turn changed" on:click=open>
+                <button type="button" class="turn-files" data-tip=t!("Show what this turn changed", "Voir ce que ce tour a modifié") on:click=open>
                     <Glyph icon=Icon::FileDiff/>{count}<Counts added removed/>
                 </button>
             }
@@ -242,10 +264,13 @@ pub fn fork(chat: Chat, turn_id: TurnId, busy: RwSignal<bool>) {
                     app.router.go(Route::Thread(thread.id));
                 }
             }
-            Err(error) => app
-                .ui
-                .toasts
-                .error(format!("Failed to fork this response. {}", error.message)),
+            Err(error) => app.ui.toasts.error(t!(
+                format!("Failed to fork this response. {}", error.message),
+                format!(
+                    "Impossible de créer un fork depuis cette réponse. {}",
+                    error.message
+                )
+            )),
         }
         busy.try_set(false);
     });
@@ -261,21 +286,41 @@ pub fn ask_revert(chat: Chat, turn_id: TurnId) {
         let turn_id = turn_id.clone();
         move || revert(chat, turn_id.clone(), restore_files)
     };
-    let start =
-        "Rewind chat to before this message. Your prompt and attachments return to the composer.";
+    let start = t!(
+        "Rewind chat to before this message. Your prompt and attachments return to the composer.",
+        "Revenez avant ce message. Votre prompt et vos pièces jointes retournent dans la zone de saisie."
+    );
     let (rest, mut choices) = if can_restore {
         (
-            "“Revert files too” also undoes your own edits.",
-            vec![Choice::quiet_danger("Revert files too", go(true))],
+            t!(
+                "“Revert files too” also undoes your own edits.",
+                "« Rétablir aussi les fichiers » annule aussi vos propres modifications."
+            ),
+            vec![Choice::quiet_danger(
+                t!("Revert files too", "Rétablir aussi les fichiers"),
+                go(true),
+            )],
         )
     } else {
         (
-            "The files stay as they are: there is no snapshot of them from before it.",
+            t!(
+                "The files stay as they are: there is no snapshot of them from before it.",
+                "Les fichiers restent tels quels : il n’en existe pas d’instantané antérieur."
+            ),
             Vec::new(),
         )
     };
-    choices.push(Choice::primary("Revert and keep changes", go(false)));
-    let question = Question::new("Edit from here?", format!("{start} {rest}"));
+    choices.push(Choice::primary(
+        t!(
+            "Revert and keep changes",
+            "Revenir sans toucher aux fichiers"
+        ),
+        go(false),
+    ));
+    let question = Question::new(
+        t!("Edit from here?", "Modifier à partir d’ici ?"),
+        format!("{start} {rest}"),
+    );
     chat.app.ui.ask(question, choices);
 }
 
@@ -328,9 +373,10 @@ pub fn Failure(turn: TurnId) -> impl IntoView {
     let sent = RwSignal::new(false);
     let retry = move |_| match first_message(&chat, &id.get_value()) {
         Some(message) => send_again(&chat, message, sent),
-        None => chat.app.ui.toasts.error(
+        None => chat.app.ui.toasts.error(t!(
             "The message of this turn is no longer loaded. Send it again from the field below.",
-        ),
+            "Le message de ce tour n’est plus chargé. Renvoyez-le depuis le champ ci-dessous."
+        )),
     };
     let format = chat.app.prefs.memo(|prefs| prefs.time_format);
     move || {
@@ -350,7 +396,7 @@ pub fn Failure(turn: TurnId) -> impl IntoView {
                     {text.map(|text| view! { <p dir="auto">{text}</p> })}
                     <Show when=move || newest.get()>
                         <Button kind=Kind::Outline size=Size::Xs icon=Icon::RotateCcw busy=sent on:click=retry>
-                            "Retry"
+                            {t!("Retry", "Réessayer")}
                         </Button>
                     </Show>
                 </section>
@@ -396,7 +442,7 @@ fn trouble(turn: &Turn, at: impl Fn(Millis) -> String) -> Trouble {
     let text = turn.error.clone().filter(|error| !error.trim().is_empty());
     if turn.status == TurnStatus::Interrupted {
         return Trouble {
-            title: "Run interrupted".to_owned(),
+            title: t!("Run interrupted", "Exécution interrompue").to_owned(),
             text,
             look: Look::Quiet,
         };
@@ -406,8 +452,14 @@ fn trouble(turn: &Turn, at: impl Fn(Millis) -> String) -> Trouble {
         Some(FailureClass::UsageLimit) => {
             let retry_at = turn.failure.as_ref().and_then(|failure| failure.retry_at);
             let title = match retry_at {
-                Some(time) => format!("Usage limit reached. Retry after {}.", at(time)),
-                None => "Usage limit reached.".to_owned(),
+                Some(time) => t!(
+                    format!("Usage limit reached. Retry after {}.", at(time)),
+                    format!(
+                        "Limite d’utilisation atteinte. Réessayez après {}.",
+                        at(time)
+                    )
+                ),
+                None => t!("Usage limit reached.", "Limite d’utilisation atteinte.").to_owned(),
             };
             return Trouble {
                 title,
@@ -415,13 +467,20 @@ fn trouble(turn: &Turn, at: impl Fn(Millis) -> String) -> Trouble {
                 look: Look::Warning,
             };
         }
-        Some(FailureClass::Auth) => "The agent is not signed in",
-        Some(FailureClass::Network) => "Connection to the provider failed",
-        Some(FailureClass::Other) | None => "The agent stopped on an error",
+        Some(FailureClass::Auth) => t!("The agent is not signed in", "L’agent n’est pas connecté"),
+        Some(FailureClass::Network) => t!(
+            "Connection to the provider failed",
+            "La connexion au fournisseur a échoué"
+        ),
+        Some(FailureClass::Other) | None => t!(
+            "The agent stopped on an error",
+            "L’agent s’est arrêté sur une erreur"
+        ),
     };
     Trouble {
         title: title.to_owned(),
-        text: text.or_else(|| Some("It did not say why.".to_owned())),
+        text: text
+            .or_else(|| Some(t!("It did not say why.", "Il n’a pas dit pourquoi.").to_owned())),
         look: Look::Error,
     }
 }

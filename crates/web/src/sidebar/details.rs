@@ -83,7 +83,7 @@ pub fn ThreadDetails(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
         Some(match origin.kind {
             OriginKind::Fork => t!(
                 format!("Forked from {}", title?),
-                format!("Dérivé de {}", title?)
+                format!("Fork de {}", title?)
             ),
             OriginKind::Delegate => t!(
                 format!("Handed off from {}", title?),

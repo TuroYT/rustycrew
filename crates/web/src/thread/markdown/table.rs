@@ -4,6 +4,7 @@ use super::ast::{Align, Cell, Inline, plain};
 use crate::app::use_app;
 use crate::ui::{self, Glyph, Icon, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// What a table holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,23 +161,32 @@ pub fn table_view(table: Table, cell: impl Fn(Cell) -> AnyView) -> AnyView {
     let table = StoredValue::new(table);
     let entries = move || {
         let entry = |label: &'static str, write: fn(&Table) -> String| {
-            MenuEntry::item(label, move || copy(app, table.with_value(write), "Table")).into()
+            MenuEntry::item(label, move || {
+                copy(app, table.with_value(write), t!("Table", "Tableau"))
+            })
+            .into()
         };
         vec![
-            entry("Copy as Markdown", Table::markdown),
-            entry("Copy as CSV", Table::csv),
-            entry("Copy as HTML", Table::html),
-            entry("Copy for chat apps", Table::aligned),
+            entry(
+                t!("Copy as Markdown", "Copier en Markdown"),
+                Table::markdown,
+            ),
+            entry(t!("Copy as CSV", "Copier en CSV"), Table::csv),
+            entry(t!("Copy as HTML", "Copier en HTML"), Table::html),
+            entry(
+                t!("Copy for chat apps", "Copier pour une messagerie"),
+                Table::aligned,
+            ),
         ]
     };
     view! {
         <div class="table">
-            <div class="table-scroll" tabindex="0" role="group" aria-label="Table">
+            <div class="table-scroll" tabindex="0" role="group" aria-label=t!("Table", "Tableau")>
                 <table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>
             </div>
             <div class="table-actions">
                 <MenuButton
-                    label="Copy table" entries align=ui::Align::End
+                    label=t!("Copy table", "Copier le tableau") entries align=ui::Align::End
                     class=format!("{} button-icon", button_classes(Kind::GhostMuted, Size::Xs))
                 >
                     <Glyph icon=Icon::Copy/>

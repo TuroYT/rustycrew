@@ -10,6 +10,7 @@ use crate::state::thread::Row;
 use crate::ui::highlights::paint;
 use crate::ui::{InlineButton, Spinner};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -242,7 +243,7 @@ fn Bar(
     view! {
         <div class="thread-find">
             <FindBar
-                label="Find in thread" query asked at
+                label=t!("Find in thread", "Rechercher dans le fil") query asked at
                 count=Signal::derive(move || hits.with(Vec::len))
                 on_step=move |forward| {
                     let next = hits.with_untracked(|hits| {
@@ -255,12 +256,12 @@ fn Bar(
             {move || match older.get() {
                 Older::Done => ().into_any(),
                 Older::Coming => view! {
-                    <p class="thread-find-older" role="status"><Spinner/>"Searching earlier turns…"</p>
+                    <p class="thread-find-older" role="status"><Spinner/>{t!("Searching earlier turns…", "Recherche dans les tours précédents…")}</p>
                 }.into_any(),
                 Older::Failed(again) => view! {
                     <p class="thread-find-older" role="alert">
-                        "Could not load the earlier turns."
-                        <InlineButton on:click=move |_| again.run(())>"Retry"</InlineButton>
+                        {t!("Could not load the earlier turns.", "Impossible de charger les tours précédents.")}
+                        <InlineButton on:click=move |_| again.run(())>{t!("Retry", "Réessayer")}</InlineButton>
                     </p>
                 }.into_any(),
             }}
@@ -468,8 +469,9 @@ impl Letters {
 }
 
 /// Controls and labels among the text.
+// CSS selectors, not translated.
 const SKIPPED: &str = "button:not(.file-link), .code-head, .alert-label, [aria-hidden]";
-const INLINE: &str = "a, b, button, code, del, em, i, mark, s, span, strong, sub, sup";
+const INLINE: &str = "a, b, button, code, del, em, i, mark, s, span, strong, sub, sup"; // not translated
 
 /// The words selected in an element, when they are on one line.
 pub fn selected(within: &str) -> Option<String> {

@@ -7,6 +7,7 @@ use super::timeline::Window;
 use crate::ui::{Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::ItemBody;
 
 /// From one mark to the next, when there is room.
@@ -253,15 +254,16 @@ fn Rail(stops: Memo<Vec<Stop>>, look: RwSignal<Look>, rail: NodeRef<html::Div>) 
     view! {
         <nav
             class="minimap" class:lasting=move || look.with(|look| look.gutter >= LASTING)
-            aria-label="Messages"
+            aria-label=t!("Messages", "Messages")
         >
             <div
                 class="minimap-rail" node_ref=rail
+                // A style, not translated.
                 style=move || format!("--natural: {}px; left: {}px; width: {}px", height(), left().0, left().1)
             >
                 <span class="minimap-step">
                     <IconButton
-                        icon=Icon::ChevronUp label="Previous turn" kind=Kind::GhostMuted size=Size::Micro
+                        icon=Icon::ChevronUp label=t!("Previous turn", "Tour précédent") kind=Kind::GhostMuted size=Size::Micro
                         disabled=Signal::derive(move || previous.get().is_none())
                         on:click=move |_| step(previous.get_untracked())
                     />
@@ -269,7 +271,7 @@ fn Rail(stops: Memo<Vec<Stop>>, look: RwSignal<Look>, rail: NodeRef<html::Div>) 
                 <button
                     type="button" class="minimap-strip"
                     data-takes-escape=move || at.get().is_some().then_some("")
-                    aria-label=move || format!("Jump to message: {}", text().unwrap_or_default())
+                    aria-label=move || t!(format!("Jump to message: {}", text().unwrap_or_default()), format!("Aller au message : {}", text().unwrap_or_default()))
                     on:pointerdown=move |event| event.prevent_default()
                     on:mousemove=move |event| shown.set(pointed(&event))
                     on:mouseleave=move |_| shown.set(None)
@@ -281,7 +283,7 @@ fn Rail(stops: Memo<Vec<Stop>>, look: RwSignal<Look>, rail: NodeRef<html::Div>) 
                 </button>
                 <span class="minimap-step minimap-next">
                     <IconButton
-                        icon=Icon::ChevronDown label="Next turn" kind=Kind::GhostMuted size=Size::Micro
+                        icon=Icon::ChevronDown label=t!("Next turn", "Tour suivant") kind=Kind::GhostMuted size=Size::Micro
                         disabled=Signal::derive(move || next.get().is_none())
                         on:click=move |_| step(next.get_untracked())
                     />
@@ -294,7 +296,7 @@ fn Rail(stops: Memo<Vec<Stop>>, look: RwSignal<Look>, rail: NodeRef<html::Div>) 
 
 fn label(text: &str) -> &str {
     let line = text.lines().find(|line| !line.trim().is_empty());
-    line.map_or("Your message", str::trim)
+    line.map_or(t!("Your message", "Votre message"), str::trim)
 }
 
 /// What was asked, and how it ended.

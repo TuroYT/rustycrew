@@ -17,6 +17,7 @@ use crate::ui::motion::Rolling;
 use crate::ui::{Axis, Button, InlineButton, InlineTone, Kind, Size, Splitter};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::*;
 use serde_json::Value;
 
@@ -35,7 +36,16 @@ pub fn Counts(
     #[prop(into)] added: Signal<u32>,
     #[prop(into)] removed: Signal<u32>,
 ) -> impl IntoView {
-    let label = move || format!("{} lines added, {} removed", added.get(), removed.get());
+    let label = move || {
+        t!(
+            format!("{} lines added, {} removed", added.get(), removed.get()),
+            format!(
+                "Lignes ajoutées : {}, supprimées : {}",
+                added.get(),
+                removed.get()
+            )
+        )
+    };
     view! {
         <span class="counts" aria-label=label>
             <span class="added">"+"<Rolling value=added text=short/></span>
@@ -101,7 +111,7 @@ impl Details {
 
     fn cut(&self) -> impl IntoView + use<> {
         self.call.output_truncated.then(|| {
-            view! { <p class="aside">"Output truncated: its middle was left out."</p> }
+            view! { <p class="aside">{t!("Output truncated: its middle was left out.", "Sortie tronquée : le milieu a été retiré.")}</p> }
         })
     }
 
@@ -114,7 +124,7 @@ impl Details {
                 <Command command/>
                 <div class="command-output">
                     <Output text=self.output end=true done/>
-                    {code.map(|code| view! { <p class="exit-code">{format!("Exit code {code}")}</p> })}
+                    {code.map(|code| view! { <p class="exit-code">{t!(format!("Exit code {code}"), format!("Code de sortie {code}"))}</p> })}
                     {self.cut()}
                 </div>
             </div>
@@ -134,7 +144,7 @@ impl Details {
             <div class="command-frame" dir="ltr">
                 <div class="script">
                     <Code language="js" text=Signal::stored(code)/>
-                    <CopyButton label="Copy script" text=move || copied.get_value()/>
+                    <CopyButton label=t!("Copy script", "Copier le script") text=move || copied.get_value()/>
                 </div>
                 <div class="command-output">
                     <Output text=self.output end=false done/>
@@ -206,7 +216,7 @@ impl Details {
                 <p class="read-head"><FilePath path=shown/><span class="muted">{range}</span></p>
                 <div class="read-lines" tabindex="0">{grid}</div>
                 <Show when=more>
-                    <InlineButton tone=InlineTone::Muted on:click=move |_| all.set(true)>"Show the other lines"</InlineButton>
+                    <InlineButton tone=InlineTone::Muted on:click=move |_| all.set(true)>{t!("Show the other lines", "Afficher les autres lignes")}</InlineButton>
                 </Show>
                 {self.cut()}
             </div>
@@ -223,7 +233,7 @@ impl Details {
                 {move || {
                     let sections = output.with(|text| output::sections(text));
                     if sections.is_empty() {
-                        return done.then(|| view! { <p class="aside">"Nothing was found."</p> }).into_any();
+                        return done.then(|| view! { <p class="aside">{t!("Nothing was found.", "Aucun résultat.")}</p> }).into_any();
                     }
                     sections.iter().map(|section| section_view(section, &needles)).collect_view().into_any()
                 }}
@@ -281,8 +291,8 @@ impl Details {
 fn section_view(section: &Section, needles: &[String]) -> impl IntoView + use<> {
     let matches = match section.hits.len() {
         0 => None,
-        1 => Some("1 match".to_owned()),
-        n => Some(format!("{n} matches")),
+        n if one(n) => Some(t!(format!("{n} match"), format!("{n} résultat"))),
+        n => Some(t!(format!("{n} matches"), format!("{n} résultats"))),
     };
     let path = section.path.clone();
     let hits = section
@@ -396,11 +406,11 @@ pub fn Command(command: String) -> impl IntoView {
                 </pre>
                 {long.then(|| view! {
                     <InlineButton tone=InlineTone::Muted on:click=move |_| all.update(|all| *all = !*all)>
-                        {move || if all.get() { "Show less" } else { "Show more" }}
+                        {move || if all.get() { t!("Show less", "Afficher moins") } else { t!("Show more", "Afficher plus") }}
                     </InlineButton>
                 })}
             </div>
-            <CopyButton label="Copy command" text=move || copied.get_value()/>
+            <CopyButton label=t!("Copy command", "Copier la commande") text=move || copied.get_value()/>
         </div>
     }
 }
@@ -446,14 +456,14 @@ fn Output(
     let earlier = move || {
         view! {
             <InlineButton tone=InlineTone::Muted on:click=move |_| all.set(true)>
-                {if end { "Show the earlier lines" } else { "Show the other lines" }}
+                {if end { t!("Show the earlier lines", "Afficher les lignes précédentes") } else { t!("Show the other lines", "Afficher les autres lignes") }}
             </InlineButton>
         }
     };
     view! {
         <Show
             when=move || !nothing.get()
-            fallback=move || done.then(|| view! { <p class="aside no-output">"No output."</p> })
+            fallback=move || done.then(|| view! { <p class="aside no-output">{t!("No output.", "Aucune sortie.")}</p> })
         >
             {move || (end && more()).then(earlier)}
             <pre
@@ -464,7 +474,7 @@ fn Output(
             </pre>
             {move || (!end && more()).then(earlier)}
             <Splitter
-                axis=Axis::Vertical label="Output height" min=48.0 max=most default=OUTPUT_HEIGHT
+                axis=Axis::Vertical label=t!("Output height", "Hauteur de la sortie") min=48.0 max=most default=OUTPUT_HEIGHT
                 size=Signal::derive(move || height.get().unwrap_or(OUTPUT_HEIGHT))
                 on_resize=move |to| height.set(Some(to)) on_done=|()| ()
             />
@@ -498,9 +508,9 @@ pub fn Changes(
             let lines = change.patch.as_deref().map(read).unwrap_or_default();
             let (added, removed) = counts(&lines);
             let kind = match change.kind {
-                ChangeKind::Added => Some("New file"),
-                ChangeKind::Deleted => Some("Deleted"),
-                ChangeKind::Renamed => Some("Renamed"),
+                ChangeKind::Added => Some(t!("New file", "Nouveau fichier")),
+                ChangeKind::Deleted => Some(t!("Deleted", "Supprimé")),
+                ChangeKind::Renamed => Some(t!("Renamed", "Renommé")),
                 ChangeKind::Modified => None,
             };
             let (path, opened) = (change.path.clone(), change.path.clone());
@@ -516,11 +526,11 @@ pub fn Changes(
                         {kind.map(|kind| view! { <small>{kind}</small> })}
                         {(!lines.is_empty()).then(|| view! { <Counts added removed/> })}
                         {turn.with_value(Option::is_some).then(|| view! {
-                            <Button kind=Kind::Outline size=Size::Xs on:click=open>"Open diff"</Button>
+                            <Button kind=Kind::Outline size=Size::Xs on:click=open>{t!("Open diff", "Ouvrir le diff")}</Button>
                         })}
                     </figcaption>
                     {if lines.is_empty() {
-                        view! { <p class="aside">"The change cannot be shown here."</p> }.into_any()
+                        view! { <p class="aside">{t!("The change cannot be shown here.", "La modification ne peut pas être affichée ici.")}</p> }.into_any()
                     } else {
                         view! { <Patch lines path/> }.into_any()
                     }}

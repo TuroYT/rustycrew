@@ -7,6 +7,7 @@ use crate::router::{Route, Section};
 use crate::state::sidebar::Label;
 use crate::ui::{AgentLogo, Glyph, Icon};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 
 /// Shown before "Show more".
@@ -76,8 +77,11 @@ fn sort(relatives: &mut [Relative]) {
 
 fn heading(running: usize) -> String {
     match running {
-        0 => "Lineage".to_owned(),
-        _ => format!("Lineage · {running} running"),
+        0 => t!("Lineage", "Filiation").to_owned(),
+        _ => t!(
+            format!("Lineage · {running} running"),
+            format!("Filiation · {running} en cours")
+        ),
     }
 }
 
@@ -143,7 +147,7 @@ pub fn Lineage(id: StoredValue<ThreadId>) -> impl IntoView {
             </ul>
             <Show when=move || { hidden.get() > 0 }>
                 <button type="button" class="details-row details-fold" on:click=move |_| all.set(true)>
-                    {move || format!("Show {} more", hidden.get())}
+                    {move || t!(format!("Show {} more", hidden.get()), format!("Afficher {} de plus", hidden.get()))}
                 </button>
             </Show>
             <Show when=move || !past.with(Vec::is_empty)>
@@ -152,7 +156,7 @@ pub fn Lineage(id: StoredValue<ThreadId>) -> impl IntoView {
                     aria-expanded=move || past_open.get().to_string()
                     on:click=move |_| past_open.update(|open| *open = !*open)
                 >
-                    "Previous agents"
+                    {t!("Previous agents", "Agents précédents")}
                     <span class="details-end">{move || past.with(Vec::len)}</span>
                     <span class="chevron" class:open=past_open><Glyph icon=Icon::ChevronRight/></span>
                 </button>
@@ -186,9 +190,9 @@ fn Row(relative: Relative) -> impl IntoView {
         }
     };
     let tie = match tie {
-        Tie::Parent => "Parent: ",
-        Tie::Fork => "Fork: ",
-        Tie::Child => "Subagent: ",
+        Tie::Parent => t!("Parent: ", "Parent : "),
+        Tie::Fork => t!("Fork: ", "Fork : "),
+        Tie::Child => t!("Subagent: ", "Sous-agent : "),
     };
     let state = match (since, label) {
         (Some(start), _) => view! { <Elapsed start/> }.into_any(),
@@ -219,9 +223,9 @@ fn Row(relative: Relative) -> impl IntoView {
 /// When a schedule runs next.
 fn next_run(schedule: &Schedule, now: Millis) -> String {
     match (schedule.spec.enabled, schedule.next_run_at) {
-        (false, _) => "Paused".to_owned(),
+        (false, _) => t!("Paused", "En pause").to_owned(),
         (true, Some(at)) => until(now, at),
-        (true, None) => "Done".to_owned(),
+        (true, None) => t!("Done", "Terminé").to_owned(),
     }
 }
 
@@ -256,7 +260,7 @@ pub fn Automations(id: StoredValue<ThreadId>) -> impl IntoView {
     };
     view! {
         <Show when=move || !schedules.with(Vec::is_empty)>
-            <h3 class="details-heading">"Scheduled tasks"</h3>
+            <h3 class="details-heading">{t!("Scheduled tasks", "Tâches planifiées")}</h3>
             <ul class="details-list">
                 <For each=move || schedules.get() key=|schedule| schedule.id.clone() children=row/>
             </ul>

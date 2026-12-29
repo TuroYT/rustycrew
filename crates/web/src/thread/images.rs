@@ -3,6 +3,7 @@
 
 use crate::ui::{Dialog, Icon, IconButton, Kind};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
@@ -23,7 +24,10 @@ pub fn Pictures(pictures: Vec<Picture>) -> impl IntoView {
         .iter()
         .enumerate()
         .map(|(at, picture)| {
-            let label = format!("Preview {}", picture.name);
+            let label = t!(
+                format!("Preview {}", picture.name),
+                format!("Aperçu de {}", picture.name)
+            );
             view! {
                 <button type="button" aria-label=label on:click=move |_| open.set(Some(at))>
                     <img src=picture.url alt=picture.name.clone() loading="lazy"/>
@@ -56,7 +60,10 @@ fn Viewer(pictures: Vec<Picture>, open: RwSignal<Option<usize>>) -> impl IntoVie
     let title = Signal::derive(move || {
         let name = picture().map(|picture| picture.name).unwrap_or_default();
         if count > 1 {
-            format!("{name} ({} of {count})", at() + 1)
+            t!(
+                format!("{name} ({} of {count})", at() + 1),
+                format!("{name} ({} sur {count})", at() + 1)
+            )
         } else {
             name
         }
@@ -76,10 +83,10 @@ fn Viewer(pictures: Vec<Picture>, open: RwSignal<Option<usize>>) -> impl IntoVie
                 {move || picture().map(|picture| view! { <img src=picture.url alt=picture.name/> })}
                 {(count > 1).then(|| view! {
                     <span class="viewer-back">
-                        <IconButton icon=Icon::ChevronLeft label="Previous image" kind=Kind::Floating on:click=move |_| go(-1)/>
+                        <IconButton icon=Icon::ChevronLeft label=t!("Previous image", "Image précédente") kind=Kind::Floating on:click=move |_| go(-1)/>
                     </span>
                     <span class="viewer-next">
-                        <IconButton icon=Icon::ChevronRight label="Next image" kind=Kind::Floating on:click=move |_| go(1)/>
+                        <IconButton icon=Icon::ChevronRight label=t!("Next image", "Image suivante") kind=Kind::Floating on:click=move |_| go(1)/>
                     </span>
                 })}
             </div>

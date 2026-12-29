@@ -6,6 +6,7 @@ use crate::ui::{Icon, IconButton, Kind, Size, write_clipboard};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use std::time::Duration;
 
 /// `text` is read when the button is pressed.
@@ -31,14 +32,20 @@ pub fn CopyButton(
                     Duration::from_secs(2),
                 );
             } else {
-                toasts.error("The browser refused to copy.".to_owned());
+                toasts.error(
+                    t!(
+                        "The browser refused to copy.",
+                        "Le navigateur a refusé la copie."
+                    )
+                    .to_owned(),
+                );
             }
         });
     };
     view! {
         <IconButton
             icon=Signal::derive(move || if done.get() { Icon::Check } else { Icon::Copy })
-            label=Signal::derive(move || if done.get() { "Copied" } else { label }.to_owned())
+            label=Signal::derive(move || if done.get() { t!("Copied", "Copié") } else { label }.to_owned())
             kind size
             class:copied=done
             on:click=copy

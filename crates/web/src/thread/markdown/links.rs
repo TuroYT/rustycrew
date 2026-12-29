@@ -32,10 +32,10 @@ const EXTENSIONS: &[&str] = &[
 
 /// Files without an extension that are worth opening.
 const NAMES: &[&str] = &[
-    "Dockerfile",
-    "Justfile",
+    "Dockerfile", // not translated
+    "Justfile",   // not translated
     "LICENSE",
-    "Makefile",
+    "Makefile", // not translated
     "justfile",
     ".dockerignore",
     ".editorconfig",

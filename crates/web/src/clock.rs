@@ -2,6 +2,7 @@
 
 use crate::prefs::TimeFormat;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::Millis;
 use std::cell::RefCell;
 use std::time::Duration;
@@ -17,33 +18,47 @@ const DAY: i64 = 24 * HOUR;
 pub fn ago(now: Millis, at: Millis) -> String {
     let age = now.saturating_sub(at);
     if age < MINUTE {
-        "now".into()
+        t!("now", "à l’instant").into()
     } else if age < HOUR {
-        format!("{}m", age / MINUTE)
+        t!(
+            format!("{}m", age / MINUTE),
+            format!("{} min", age / MINUTE)
+        )
     } else if age < DAY {
-        format!("{}h", age / HOUR)
+        t!(format!("{}h", age / HOUR), format!("{} h", age / HOUR))
     } else {
-        format!("{}d", age / DAY)
+        t!(format!("{}d", age / DAY), format!("{} j", age / DAY))
     }
+}
+
+/// Whether [`ago`] said that no time has passed.
+pub fn is_now(ago: &str) -> bool {
+    ago == t!("now", "à l’instant")
 }
 
 /// `just now`, `42s ago`, `5m ago`, `2d ago`: [`ago`] for the middle of a sentence.
 pub fn ago_long(now: Millis, at: Millis) -> String {
     let age = now.saturating_sub(at);
     if age < 5 * SECOND {
-        "just now".into()
+        t!("just now", "à l’instant").into()
     } else if age < MINUTE {
-        format!("{}s ago", age / SECOND)
+        t!(
+            format!("{}s ago", age / SECOND),
+            format!("il y a {} s", age / SECOND)
+        )
     } else {
-        format!("{} ago", ago(now, at))
+        t!(
+            format!("{} ago", ago(now, at)),
+            format!("il y a {}", ago(now, at))
+        )
     }
 }
 
 /// `in 5m`, `in 3h`, `in 2d`, or `now` once the time has come.
 pub fn until(now: Millis, at: Millis) -> String {
     match ago(at, now) {
-        soon if soon == "now" => soon,
-        rest => format!("in {rest}"),
+        soon if is_now(&soon) => soon,
+        rest => t!(format!("in {rest}"), format!("dans {rest}")),
     }
 }
 
@@ -52,9 +67,15 @@ pub fn short_duration(millis: i64) -> String {
     let millis = millis.max(0);
     let (minutes, hours) = (millis / MINUTE, millis / HOUR);
     match (hours, minutes) {
-        (0, 0) => format!("{}s", millis / SECOND),
-        (0, _) => format!("{minutes}m"),
-        _ => format!("{hours}h {}m", minutes % 60),
+        (0, 0) => t!(
+            format!("{}s", millis / SECOND),
+            format!("{} s", millis / SECOND)
+        ),
+        (0, _) => t!(format!("{minutes}m"), format!("{minutes} min")),
+        _ => t!(
+            format!("{hours}h {}m", minutes % 60),
+            format!("{hours} h {} min", minutes % 60)
+        ),
     }
 }
 
@@ -63,10 +84,16 @@ pub fn live_duration(millis: i64) -> String {
     let seconds = millis.max(0) / SECOND;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match (hours, minutes, seconds) {
-        (0, 0, _) => format!("{seconds}s"),
-        (0, _, _) => format!("{minutes}m {seconds}s"),
-        (_, 0, 0) => format!("{hours}h"),
-        _ => format!("{hours}h {minutes}m {seconds}s"),
+        (0, 0, _) => t!(format!("{seconds}s"), format!("{seconds} s")),
+        (0, _, _) => t!(
+            format!("{minutes}m {seconds}s"),
+            format!("{minutes} min {seconds} s")
+        ),
+        (_, 0, 0) => t!(format!("{hours}h"), format!("{hours} h")),
+        _ => t!(
+            format!("{hours}h {minutes}m {seconds}s"),
+            format!("{hours} h {minutes} min {seconds} s")
+        ),
     }
 }
 
@@ -74,9 +101,13 @@ pub fn live_duration(millis: i64) -> String {
 pub fn duration(millis: i64) -> String {
     let millis = millis.max(0);
     if millis < SECOND {
-        format!("{millis}ms")
+        t!(format!("{millis}ms"), format!("{millis} ms"))
     } else if millis < 10 * SECOND {
-        format!("{}.{}s", millis / SECOND, millis % SECOND / 100)
+        let (seconds, tenths) = (millis / SECOND, millis % SECOND / 100);
+        t!(
+            format!("{seconds}.{tenths}s"),
+            format!("{seconds},{tenths} s")
+        )
     } else {
         live_duration(millis)
     }
@@ -114,7 +145,8 @@ fn formatter(options: &[(&'static str, Choice)]) -> js_sys::Function {
         };
         let _ = js_sys::Reflect::set(&all, &(*name).into(), &value);
     }
-    let language = js_sys::Array::of1(&"default".into());
+    // The browser's own, unless the interface is in a language it may not be.
+    let language = js_sys::Array::of1(&t!("default", "fr").into());
     js_sys::Intl::DateTimeFormat::new(&language, &all).format()
 }
 
@@ -201,8 +233,8 @@ pub fn timestamp(now: Millis, at: Millis, format: TimeFormat) -> String {
     let time = time_of_day(at, format);
     match day_from(local_day(now), local_day(at)) {
         Day::Today => time,
-        Day::Yesterday => format!("yesterday at {time}"),
-        Day::Tomorrow => format!("tomorrow at {time}"),
+        Day::Yesterday => t!(format!("yesterday at {time}"), format!("hier à {time}")),
+        Day::Tomorrow => t!(format!("tomorrow at {time}"), format!("demain à {time}")),
         Day::Other { year } => {
             let mut parts: Options = vec![
                 ("day", Choice::Text("2-digit")),
