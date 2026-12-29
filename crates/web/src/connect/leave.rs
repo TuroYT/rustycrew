@@ -11,15 +11,16 @@ use crate::settings::controls::{Block, Row};
 use crate::ui::{Button, Dialog, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 
 #[component]
 pub fn DeleteAccount() -> impl IntoView {
     let open = RwSignal::new(false);
     view! {
-        <Block title="Leave this server">
-            <Row words=words("Delete my account", "Removes your account, your machines from this list and your sessions. Nothing on your computers is touched.")>
+        <Block title={t!("Leave this server", "Quitter ce serveur")}>
+            <Row words=words(t!("Delete my account", "Supprimer mon compte"), t!("Removes your account, your machines from this list and your sessions. Nothing on your computers is touched.", "Supprime votre compte, vos machines de cette liste et vos sessions. Rien n’est touché sur vos ordinateurs."))>
                 <Button kind=Kind::DestructiveOutline size=Size::Sm on:click=move |_| open.set(true)>
-                    "Delete my account"
+                    {t!("Delete my account", "Supprimer mon compte")}
                 </Button>
             </Row>
         </Block>
@@ -41,7 +42,9 @@ fn Confirm(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
         }
         let typed = password.get_untracked();
         if typed.is_empty() {
-            problem.set(Some("Type your password.".into()));
+            problem.set(Some(
+                t!("Type your password.", "Saisissez votre mot de passe.").into(),
+            ));
             return;
         }
         problem.set(None);
@@ -54,7 +57,10 @@ fn Confirm(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                     if let Err(failed) = vault::forget_all().await {
                         app.ui.toasts.error(failed);
                     }
-                    app.ui.toasts.info("Your account was deleted");
+                    app.ui.toasts.info(t!(
+                        "Your account was deleted",
+                        "Votre compte a été supprimé"
+                    ));
                     connect.go(Page::Machines);
                     connect.load();
                 }
@@ -67,14 +73,14 @@ fn Confirm(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     };
     view! {
         <Dialog
-            title="Delete your account?"
-            description="This cannot be undone. Your machines stop being reachable through this server at once."
+            title={t!("Delete your account?", "Supprimer votre compte ?")}
+            description={t!("This cannot be undone. Your machines stop being reachable through this server at once.", "Cette action est définitive. Vos machines ne sont aussitôt plus accessibles par ce serveur.")}
             size="small"
             on_close
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| on_close.run(())>"Cancel"</Button>
+                <Button size=Size::Sm on:click=move |_| on_close.run(())>{t!("Cancel", "Annuler")}</Button>
                 <Button kind=Kind::Destructive size=Size::Sm busy attr:r#type="submit" attr:form=FORM>
-                    "Delete account"
+                    {t!("Delete account", "Supprimer le compte")}
                 </Button>
             }.into_any())
         >
@@ -83,7 +89,7 @@ fn Confirm(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                 submit();
             }>
                 <Field
-                    label="Password" purpose=Purpose::Password value=password autofocus=true
+                    label={t!("Password", "Mot de passe")} purpose=Purpose::Password value=password autofocus=true
                     disabled=busy error=problem
                 />
             </form>

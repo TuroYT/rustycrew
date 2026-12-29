@@ -15,6 +15,7 @@ workspace = true
 address = ["dep:url"]
 
 [dependencies]
+rustycrew-i18n.workspace = true
 serde.workspace = true
 url = { version = "2.5", optional = true }
 

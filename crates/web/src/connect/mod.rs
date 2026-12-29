@@ -25,6 +25,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use page::Page;
 use rustycrew_connect_api::{Me, PAGE_MARK, Public, State};
+use rustycrew_i18n::t;
 use rustycrew_proto::PRODUCT;
 use std::time::Duration;
 
@@ -149,11 +150,11 @@ fn follow_title(connect: Connect) {
         let title = match (connect.state.get(), connect.page.get()) {
             (_, page) if page.is_legal() => page.title(),
             (Load::Ready(State::SignedIn(_)), page) => page.title(),
-            (Load::Ready(State::Setup), _) => "Set up",
+            (Load::Ready(State::Setup), _) => t!("Set up", "Configuration"),
             (Load::Ready(State::SignIn), Page::Reset) => Page::Reset.title(),
             (Load::Ready(State::SignIn), Page::Join) => Page::Join.title(),
-            (Load::Ready(State::SignIn), _) => "Sign in",
-            _ => "Connect",
+            (Load::Ready(State::SignIn), _) => t!("Sign in", "Connexion"),
+            _ => "Connect", // not translated
         };
         document().set_title(&format!("{title} - {PRODUCT}"));
     });
@@ -188,7 +189,7 @@ fn Inside(me: Signal<Option<Me>>) -> impl IntoView {
 
 #[component]
 fn Loading() -> impl IntoView {
-    view! { <Late>"Connecting to the server"</Late> }
+    view! { <Late>{t!("Connecting to the server", "Connexion au serveur")}</Late> }
 }
 
 /// The server cannot be reached. The page goes on by itself when it answers.
@@ -199,10 +200,10 @@ fn Down(message: String) -> impl IntoView {
         on_cleanup(move || timer.clear());
     }
     view! {
-        <Standalone title="Connect does not answer">
+        <Standalone title={t!("Connect does not answer", "Connect ne répond pas")}>
             <p class="muted">{message}</p>
             <div class="standalone-actions">
-                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| connect.load()>"Retry now"</Button>
+                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| connect.load()>{t!("Retry now", "Réessayer")}</Button>
             </div>
         </Standalone>
     }

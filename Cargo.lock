@@ -4435,6 +4435,7 @@ dependencies = [
 name = "rustycrew-connect-api"
 version = "0.3.2"
 dependencies = [
+ "rustycrew-i18n",
  "serde",
  "serde_json",
  "url",

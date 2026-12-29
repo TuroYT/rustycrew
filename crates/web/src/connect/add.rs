@@ -11,6 +11,7 @@ use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::link::{LINK_CODE_CHARS, LinkAsk, LinkOffer, LinkStep};
+use rustycrew_i18n::t;
 use rustycrew_proto::PRODUCT;
 
 /// How often the answer of the machine is asked for, in milliseconds.
@@ -81,7 +82,9 @@ pub fn Add() -> impl IntoView {
         }
         let code = typed.get_untracked().trim().to_owned();
         if code.is_empty() {
-            problem.set(Some("Type the code first.".into()));
+            problem.set(Some(
+                t!("Type the code first.", "Saisissez d’abord le code.").into(),
+            ));
             return;
         }
         problem.set(None);
@@ -180,52 +183,54 @@ pub fn Add() -> impl IntoView {
         <section class="connect-empty">
             {move || match shown.get() {
                 View::Typing => view! {
-                    <h1 class="cut-lg">"Add a machine"</h1>
+                    <h1 class="cut-lg">{t!("Add a machine", "Ajouter une machine")}</h1>
                     <p class="muted">
-                        "Run "<code class="mono">"rustycrew connect link"</code>
-                        " on the machine to add. It prints a link and a code."
+                        {t!("Run ", "Lancez ")}
+                        // not translated
+                        <code class="mono">"rustycrew connect link"</code>
+                        {t!(" on the machine to add. It prints a link and a code.", " sur la machine à ajouter. La commande affiche un lien et un code.")}
                     </p>
                     <form class="connect-form" novalidate on:submit=move |event| {
                         event.prevent_default();
                         find();
                     }>
                         <Field
-                            label="Code" purpose=Purpose::Code value=typed autofocus=true disabled=busy
-                            error=problem hint="8 characters. They work for 15 minutes."
+                            label={t!("Code", "Code")} purpose=Purpose::Code value=typed autofocus=true disabled=busy
+                            error=problem hint={t!("8 characters. They work for 15 minutes.", "8 caractères, valables 15 minutes.")}
                         />
                         <div class="standalone-actions">
-                            <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">"Continue"</Button>
+                            <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">{t!("Continue", "Continuer")}</Button>
                         </div>
                     </form>
                 }.into_any(),
                 View::Approving { name } => view! {
-                    <h1 class="cut-lg" dir="auto">{format!("{name} was added")}</h1>
+                    <h1 class="cut-lg" dir="auto">{t!(format!("{name} was added"), format!("{name} a été ajoutée"))}</h1>
                     <p class="connect-wait" role="status">
                         <Spinner/>
-                        <span>"Approving this browser on "<bdi>{name}</bdi></span>
+                        <span>{t!("Approving this browser on ", "Autorisation de ce navigateur sur ")}<bdi>{name}</bdi></span>
                     </p>
                 }.into_any(),
                 View::Done { name, machine, approved } => view! {
-                    <h1 class="cut-lg" dir="auto">{format!("{name} was added")}</h1>
+                    <h1 class="cut-lg" dir="auto">{t!(format!("{name} was added"), format!("{name} a été ajoutée"))}</h1>
                     <p role="status">
                         {if approved {
-                            "It is linked to your account, and this browser is approved on it."
+                            t!("It is linked to your account, and this browser is approved on it.", "Elle est liée à votre compte, et ce navigateur y est autorisé.")
                         } else {
-                            "It is linked to your account. It asks for a pairing code the first time you open it."
+                            t!("It is linked to your account. It asks for a pairing code the first time you open it.", "Elle est liée à votre compte. Elle demandera un code d’association à la première ouverture.")
                         }}
                     </p>
                     <div class="standalone-actions">
                         <a class=button_classes(Kind::Primary, Size::Sm) href=crate::remote::path_of(&machine) rel="external">
-                            <bdi>"Open "{name}</bdi>
+                            <bdi>{t!("Open ", "Ouvrir ")}{name}</bdi>
                         </a>
-                        <PageLink to=Page::Machines class="connect-link">"See my machines"</PageLink>
+                        <PageLink to=Page::Machines class="connect-link">{t!("See my machines", "Voir mes machines")}</PageLink>
                     </div>
                 }.into_any(),
                 View::Offer { offer, .. } => view! {
                     <Offer offer approves=pairing.with_value(Option::is_some) problem busy ask/>
                     <Show when=move || !busy.get()>
                         <p class="note">
-                            <button type="button" class="connect-link" on:click=again>"Type another code"</button>
+                            <button type="button" class="connect-link" on:click=again>{t!("Type another code", "Saisir un autre code")}</button>
                         </p>
                     </Show>
                 }.into_any(),
@@ -251,40 +256,40 @@ fn Offer(
         step,
         ..
     } = offer;
-    let title = format!("Add {name}?");
+    let title = t!(format!("Add {name}?"), format!("Ajouter {name} ?"));
     view! {
         <h1 class="cut-lg" dir="auto">{title}</h1>
         <dl class="connect-facts">
-            <dt>"System"</dt><dd>{system}</dd>
-            <dt>"Address"</dt><dd class="mono">{address}</dd>
-            <dt>{PRODUCT}</dt><dd>{format!("Version {version}")}</dd>
+            <dt>{t!("System", "Système")}</dt><dd>{system}</dd>
+            <dt>{t!("Address", "Adresse")}</dt><dd class="mono">{address}</dd>
+            <dt>{PRODUCT}</dt><dd>{t!(format!("Version {version}"), format!("Version {version}"))}</dd>
         </dl>
         {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
         {match step {
             LinkStep::Refused { message } => view! {
                 <p class="form-error" role="alert">{message}</p>
-                <p class="muted">"Start again on the machine to get a new code."</p>
+                <p class="muted">{t!("Start again on the machine to get a new code.", "Recommencez sur la machine pour obtenir un nouveau code.")}</p>
             }.into_any(),
             LinkStep::Asked => view! {
                 <p class="connect-wait" role="status">
                     <Spinner/>
-                    <span>"Answer the question on "<bdi>{name}</bdi>", where you asked for this code."</span>
+                    <span>{t!("Answer the question on ", "Répondez à la question sur ")}<bdi>{name}</bdi>{t!(", where you asked for this code.", ", là où vous avez demandé ce code.")}</span>
                 </p>
                 // A page that was loaded again does not know that it was waiting.
                 <Show when=move || !busy.get()>
                     <div class="standalone-actions">
-                        <Button size=Size::Sm on:click=move |_| ask()>"I have answered"</Button>
+                        <Button size=Size::Sm on:click=move |_| ask()>{t!("I have answered", "J’ai répondu")}</Button>
                     </div>
                 </Show>
             }.into_any(),
             LinkStep::Waiting | LinkStep::Linked { .. } => view! {
                 <p>
-                    "Continue only if you have just asked for this code yourself."
-                    {approves.then_some(" The machine then also lets this browser in.")}
+                    {t!("Continue only if you have just asked for this code yourself.", "Continuez seulement si vous venez de demander ce code vous-même.")}
+                    {approves.then_some(t!(" The machine then also lets this browser in.", " La machine autorisera aussi ce navigateur."))}
                 </p>
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm busy on:click=move |_| ask()>"Add machine"</Button>
-                    <PageLink to=Page::Machines class="connect-link">"Cancel"</PageLink>
+                    <Button kind=Kind::Primary size=Size::Sm busy on:click=move |_| ask()>{t!("Add machine", "Ajouter la machine")}</Button>
+                    <PageLink to=Page::Machines class="connect-link">{t!("Cancel", "Annuler")}</PageLink>
                 </div>
             }.into_any(),
         }}

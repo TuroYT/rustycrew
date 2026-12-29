@@ -67,7 +67,7 @@ just been added never opens by itself.
 
 Off by default. The owner switches it on in Settings > Registration, once Settings > Legal notice
 names a publisher and a contact. The pages `/mentions-legales`, `/confidentialite` and
-`/conditions` then show them, in French. Until both are filled there are no legal pages, and
+`/conditions` then show them, in French or English. Until both are filled there are no legal pages, and
 neither can be emptied while registration is open.
 
 A stranger picks a name and a password at `/`, or on the page that a new machine leads to, and is a

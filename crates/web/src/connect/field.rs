@@ -2,6 +2,7 @@
 
 use crate::ui::{InlineButton, InlineTone, unique};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// What a field is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,10 +52,10 @@ pub fn Field(
                 {purpose.is_secret().then(|| view! {
                     <InlineButton
                         tone=InlineTone::Muted
-                        attr:aria-label=move || if shown.get() { "Hide password" } else { "Show password" }
+                        attr:aria-label=move || if shown.get() { t!("Hide password", "Masquer le mot de passe") } else { t!("Show password", "Afficher le mot de passe") }
                         on:click=move |_| shown.update(|shown| *shown = !*shown)
                     >
-                        {move || if shown.get() { "Hide" } else { "Show" }}
+                        {move || if shown.get() { t!("Hide", "Masquer") } else { t!("Show", "Afficher") }}
                     </InlineButton>
                 })}
             </div>

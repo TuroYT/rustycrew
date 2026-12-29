@@ -7,6 +7,7 @@
 pub mod address;
 pub mod link;
 
+use rustycrew_i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// Name of the `<meta>` tag by which the page knows that Connect serves it.
@@ -141,7 +142,10 @@ impl Settings {
         if (1..=MOST_MACHINES).contains(&self.machines_per_account) {
             Ok(())
         } else {
-            Err(format!("Choose a number from 1 to {MOST_MACHINES}."))
+            Err(t!(
+                format!("Choose a number from 1 to {MOST_MACHINES}."),
+                format!("Choisissez un nombre de 1 à {MOST_MACHINES}.")
+            ))
         }
     }
 }
@@ -169,7 +173,10 @@ impl Registration {
         if (1..=MOST_ACCOUNTS).contains(&self.max_accounts) {
             Ok(())
         } else {
-            Err(format!("Choose a number from 1 to {MOST_ACCOUNTS}."))
+            Err(t!(
+                format!("Choose a number from 1 to {MOST_ACCOUNTS}."),
+                format!("Choisissez un nombre de 1 à {MOST_ACCOUNTS}.")
+            ))
         }
     }
 }
@@ -195,19 +202,31 @@ impl Legal {
 
     pub fn check(&self) -> Result<(), String> {
         let fields = [
-            ("The publisher", &self.publisher, MAX_PUBLISHER_CHARS),
-            ("The contact", &self.contact, MAX_CONTACT_CHARS),
-            ("The host", &self.host, MAX_HOST_CHARS),
+            (
+                t!("The publisher", "L’éditeur"),
+                &self.publisher,
+                MAX_PUBLISHER_CHARS,
+            ),
+            (
+                t!("The contact", "Le contact"),
+                &self.contact,
+                MAX_CONTACT_CHARS,
+            ),
+            (t!("The host", "L’hébergeur"), &self.host, MAX_HOST_CHARS),
         ];
         for (name, text, most) in fields {
             if text.chars().count() > most {
-                return Err(format!("{name} takes {most} characters at most."));
+                return Err(t!(
+                    format!("{name} takes {most} characters at most."),
+                    format!("{name} : {most} caractères au maximum.")
+                ));
             }
         }
         match self.log_days {
-            Some(days) if !(1..=MOST_LOG_DAYS).contains(&days) => {
-                Err(format!("Keep the logs from 1 to {MOST_LOG_DAYS} days."))
-            }
+            Some(days) if !(1..=MOST_LOG_DAYS).contains(&days) => Err(t!(
+                format!("Keep the logs from 1 to {MOST_LOG_DAYS} days."),
+                format!("Conservez les journaux de 1 à {MOST_LOG_DAYS} jours.")
+            )),
             _ => Ok(()),
         }
     }
@@ -334,13 +353,24 @@ pub struct Join {
 pub fn check_name(name: &str) -> Result<(), String> {
     let allowed = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
     if name.is_empty() {
-        Err("Type a name.".into())
+        Err(t!("Type a name.", "Saisissez un nom.").into())
     } else if !name.bytes().all(allowed) {
-        Err("Use only letters from A to Z, digits, dots, dashes and underscores.".into())
+        Err(t!(
+            "Use only letters from A to Z, digits, dots, dashes and underscores.",
+            "N’utilisez que des lettres de A à Z, des chiffres, des points, des tirets et des tirets bas."
+        )
+        .into())
     } else if !name.starts_with(|c: char| c.is_ascii_alphanumeric()) {
-        Err("Start the name with a letter or a digit.".into())
+        Err(t!(
+            "Start the name with a letter or a digit.",
+            "Commencez le nom par une lettre ou un chiffre."
+        )
+        .into())
     } else if name.len() > MAX_NAME_CHARS {
-        Err(format!("Use {MAX_NAME_CHARS} characters at most."))
+        Err(t!(
+            format!("Use {MAX_NAME_CHARS} characters at most."),
+            format!("Utilisez au maximum {MAX_NAME_CHARS} caractères.")
+        ))
     } else {
         Ok(())
     }
@@ -349,9 +379,16 @@ pub fn check_name(name: &str) -> Result<(), String> {
 /// For a new password. An existing one is only compared.
 pub fn check_password(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
-        Err(format!("Use {MIN_PASSWORD_CHARS} characters or more."))
+        Err(t!(
+            format!("Use {MIN_PASSWORD_CHARS} characters or more."),
+            format!("Utilisez au moins {MIN_PASSWORD_CHARS} caractères.")
+        ))
     } else if password.len() > MAX_PASSWORD_BYTES {
-        Err("This password is too long.".into())
+        Err(t!(
+            "This password is too long.",
+            "Ce mot de passe est trop long."
+        )
+        .into())
     } else {
         Ok(())
     }

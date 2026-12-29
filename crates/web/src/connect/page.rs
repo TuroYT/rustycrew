@@ -5,6 +5,7 @@ use crate::app::use_app;
 use crate::ui::{Button, Glyph, Icon, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::PRODUCT;
 use wasm_bindgen::JsValue;
 
@@ -57,14 +58,14 @@ impl Page {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Machines => "Machines",
-            Self::Settings => "Settings",
-            Self::Reset => "New password",
-            Self::Add => "Add a machine",
-            Self::Join => "Join",
-            Self::Notice => "Mentions légales",
-            Self::Privacy => "Confidentialité",
-            Self::Terms => "Conditions d'utilisation",
+            Self::Machines => t!("Machines", "Machines"),
+            Self::Settings => t!("Settings", "Réglages"),
+            Self::Reset => t!("New password", "Nouveau mot de passe"),
+            Self::Add => t!("Add a machine", "Ajouter une machine"),
+            Self::Join => t!("Join", "Rejoindre"),
+            Self::Notice => t!("Legal notice", "Mentions légales"),
+            Self::Privacy => t!("Privacy", "Confidentialité"),
+            Self::Terms => t!("Terms of use", "Conditions d’utilisation"),
         }
     }
 
@@ -152,17 +153,17 @@ pub fn Frame(children: Children) -> impl IntoView {
                     <img src="/icon.svg" alt="" width="20" height="20"/>
                     <span class="cut">{PRODUCT}</span>
                 </PageLink>
-                <nav class="connect-nav" aria-label="Pages">
+                <nav class="connect-nav" aria-label={t!("Pages", "Pages")}>
                     <PageLink to=Page::Machines>
                         <Glyph icon=Icon::Server/>
-                        <span>"Machines"</span>
+                        <span>{t!("Machines", "Machines")}</span>
                     </PageLink>
                     <PageLink to=Page::Settings>
                         <Glyph icon=Icon::Settings2/>
-                        <span>"Settings"</span>
+                        <span>{t!("Settings", "Réglages")}</span>
                     </PageLink>
                 </nav>
-                <Button kind=Kind::Ghost size=Size::Sm busy on:click=sign_out>"Sign out"</Button>
+                <Button kind=Kind::Ghost size=Size::Sm busy on:click=sign_out>{t!("Sign out", "Se déconnecter")}</Button>
             </header>
             <main class="page-scroll topbar-fade">
                 <div class="page settings-body">{children()}</div>

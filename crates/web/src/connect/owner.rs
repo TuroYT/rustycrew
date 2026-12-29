@@ -11,6 +11,7 @@ use rustycrew_connect_api::{
     Legal, MAX_CONTACT_CHARS, MAX_HOST_CHARS, MAX_PUBLISHER_CHARS, MOST_ACCOUNTS, MOST_LOG_DAYS,
     Overview, Registration,
 };
+use rustycrew_i18n::{one, t};
 
 /// The counts of the server, never what anyone does with it.
 #[component]
@@ -27,14 +28,14 @@ pub fn Numbers() -> impl IntoView {
     load();
     view! {
         <Block
-            title="Overview"
-            description="Counts only. An account is active on a day when a browser or a machine of it used the server (UTC)."
+            title={t!("Overview", "Vue d’ensemble")}
+            description={t!("Counts only. An account is active on a day when a browser or a machine of it used the server (UTC).", "Des chiffres seulement. Un compte est actif un jour donné si l’un de ses navigateurs ou l’une de ses machines a utilisé le serveur (UTC).")}
             actions=move || view! {
-                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| load()>"Refresh"</Button>
+                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| load()>{t!("Refresh", "Actualiser")}</Button>
             }
         >
             {move || match overview.get() {
-                None => view! { <p class="srow-plain" role="status">"Loading numbers"</p> }.into_any(),
+                None => view! { <p class="srow-plain" role="status">{t!("Loading numbers", "Chargement des chiffres")}</p> }.into_any(),
                 Some(Err(message)) => view! {
                     <p class="srow-plain form-error" role="alert">{message}</p>
                 }.into_any(),
@@ -47,14 +48,23 @@ pub fn Numbers() -> impl IntoView {
 #[component]
 fn Counts(overview: Overview) -> impl IntoView {
     let tiles = [
-        ("Accounts", overview.accounts.to_string()),
-        ("Disabled", overview.disabled.to_string()),
+        (t!("Accounts", "Comptes"), overview.accounts.to_string()),
+        (t!("Disabled", "Désactivés"), overview.disabled.to_string()),
         (
-            "Machines online",
-            format!("{} of {}", overview.online, overview.machines),
+            t!("Machines online", "Machines en ligne"),
+            t!(
+                format!("{} of {}", overview.online, overview.machines),
+                format!("{} sur {}", overview.online, overview.machines)
+            ),
         ),
-        ("Active today", overview.active_today.to_string()),
-        ("Active in 30 days", overview.active_month.to_string()),
+        (
+            t!("Active today", "Actifs aujourd’hui"),
+            overview.active_today.to_string(),
+        ),
+        (
+            t!("Active in 30 days", "Actifs sur 30 jours"),
+            overview.active_month.to_string(),
+        ),
     ];
     let most = overview.days.iter().copied().max().unwrap_or(0).max(1);
     let count = overview.days.len();
@@ -66,10 +76,20 @@ fn Counts(overview: Overview) -> impl IntoView {
             // A day without anyone still has a line to see it by.
             let height = (f64::from(*active) / f64::from(most) * 38.0).max(1.0);
             let ago = count - 1 - index;
+            let actifs = if one(*active) { "actif" } else { "actifs" };
             let tip = match ago {
-                0 => format!("Today: {active} active"),
-                1 => format!("Yesterday: {active} active"),
-                days => format!("{days} days ago: {active} active"),
+                0 => t!(
+                    format!("Today: {active} active"),
+                    format!("Aujourd’hui : {active} {actifs}")
+                ),
+                1 => t!(
+                    format!("Yesterday: {active} active"),
+                    format!("Hier : {active} {actifs}")
+                ),
+                days => t!(
+                    format!("{days} days ago: {active} active"),
+                    format!("Il y a {days} jours : {active} {actifs}")
+                ),
             };
             view! {
                 <rect x=index * 10 y=40.0 - height width="8" height=height rx="1">
@@ -85,15 +105,21 @@ fn Counts(overview: Overview) -> impl IntoView {
         <figure class="srow-plain curve">
             <svg
                 viewBox=format!("0 0 {} 40", count.max(1) * 10) preserveAspectRatio="none"
-                role="img" aria-label=format!("Active accounts of each of the last {count} days, at most {most}")
+                role="img" aria-label=t!(
+                    format!("Active accounts of each of the last {count} days, at most {most}"),
+                    format!("Comptes actifs sur chacun des {count} derniers jours, {most} au plus")
+                )
             >
                 {bars}
             </svg>
-            <figcaption class="note">{format!("Active accounts per day, last {count} days")}</figcaption>
+            <figcaption class="note">{t!(
+                format!("Active accounts per day, last {count} days"),
+                format!("Comptes actifs par jour, {count} derniers jours")
+            )}</figcaption>
         </figure>
         <p class="srow-plain note">
-            "This server sees you as "<span class="mono">{overview.your_address}</span>
-            ". If that is not your own address, a proxy in front of the server is not passing it on, and everyone shares the same limits."
+            {t!("This server sees you as ", "Ce serveur vous voit comme ")}<span class="mono">{overview.your_address}</span>
+            {t!(". If that is not your own address, a proxy in front of the server is not passing it on, and everyone shares the same limits.", ". Si ce n’est pas votre adresse, un proxy placé devant le serveur ne la transmet pas, et tout le monde partage les mêmes limites.")}
         </p>
     }
 }
@@ -159,25 +185,28 @@ pub fn OpenRegistration() -> impl IntoView {
                 max_accounts,
                 ..now
             }),
-            None => problem.set(Some(format!("Choose a number from 1 to {MOST_ACCOUNTS}."))),
+            None => problem.set(Some(t!(
+                format!("Choose a number from 1 to {MOST_ACCOUNTS}."),
+                format!("Choisissez un nombre de 1 à {MOST_ACCOUNTS}.")
+            ))),
         }
     };
     view! {
         <Block
-            title="Registration"
-            description="Off, people join with a link that you make. Anyone, a stranger can create an account with a name and a password. The legal notice below has to be filled in first."
+            title={t!("Registration", "Inscriptions")}
+            description={t!("Off, people join with a link that you make. Anyone, a stranger can create an account with a name and a password. The legal notice below has to be filled in first.", "Sur invitation, on rejoint avec un lien que vous créez. Ouvert à tous, un inconnu peut créer un compte avec un nom et un mot de passe. Les mentions légales ci-dessous doivent d’abord être remplies.")}
         >
-            <Row words=words("Who can create an account", "Each address gets a few tries an hour.")>
+            <Row words=words(t!("Who can create an account", "Qui peut créer un compte"), t!("Each address gets a few tries an hour.", "Chaque adresse a droit à quelques essais par heure."))>
                 <Segmented
-                    label="Who can create an account" disabled=busy value=shown on_change=choose
-                    options=vec![(false, "By invitation"), (true, "Anyone")]
+                    label={t!("Who can create an account", "Qui peut créer un compte")} disabled=busy value=shown on_change=choose
+                    options=vec![(false, t!("By invitation", "Sur invitation")), (true, t!("Anyone", "Tous"))]
                 />
             </Row>
-            <Row words=words("Accounts at most", "Yours counts. No stranger gets an account beyond it.")>
+            <Row words=words(t!("Accounts at most", "Nombre de comptes maximum"), t!("Yours counts. No stranger gets an account beyond it.", "Le vôtre compte. Au-delà, aucun inconnu n’obtient de compte."))>
                 <div class="number">
                     <input
                         type="text" inputmode="numeric" class="input input-sm mono"
-                        aria-label="Accounts at most" autocomplete="off"
+                        aria-label={t!("Accounts at most", "Nombre de comptes maximum")} autocomplete="off"
                         disabled=move || saved.get().is_none() bind:value=draft
                         on:blur=move |_| commit()
                         on:keydown=move |event| {
@@ -209,11 +238,14 @@ pub fn LegalNotice() -> impl IntoView {
     });
     view! {
         <Block
-            title="Legal notice"
-            description="Shown in French on public pages: notice, privacy and terms, once publisher and contact are filled in."
+            title={t!("Legal notice", "Mentions légales")}
+            description={t!(
+                "Shown on public pages: notice, privacy and terms, once publisher and contact are filled in.",
+                "Affichées sur des pages publiques : mentions, confidentialité et conditions, une fois l’éditeur et le contact remplis."
+            )}
         >
             {move || match saved.get() {
-                None => view! { <p class="srow-plain" role="status">"Loading the notice"</p> }.into_any(),
+                None => view! { <p class="srow-plain" role="status">{t!("Loading the notice", "Chargement des mentions")}</p> }.into_any(),
                 Some(Err(message)) => view! {
                     <p class="srow-plain form-error" role="alert">{message}</p>
                 }.into_any(),
@@ -253,8 +285,9 @@ fn LegalForm(now: Legal) -> impl IntoView {
             {
                 Some(days) => Some(days),
                 None => {
-                    problem.set(Some(format!(
-                        "Keep the logs from 1 to {MOST_LOG_DAYS} days."
+                    problem.set(Some(t!(
+                        format!("Keep the logs from 1 to {MOST_LOG_DAYS} days."),
+                        format!("Conservez les journaux de 1 à {MOST_LOG_DAYS} jours.")
                     )));
                     return;
                 }
@@ -291,29 +324,29 @@ fn LegalForm(now: Legal) -> impl IntoView {
             save();
         }>
             <label class="field">
-                <span>"Publisher"</span>
+                <span>{t!("Publisher", "Éditeur")}</span>
                 <textarea class="input" rows="3" maxlength=MAX_PUBLISHER_CHARS bind:value=publisher></textarea>
-                <span class="note">"Your name or company, and what the law asks you to say."</span>
+                <span class="note">{t!("Your name or company, and what the law asks you to say.", "Votre nom ou votre société, et ce que la loi demande d’indiquer.")}</span>
             </label>
             <label class="field">
-                <span>"Contact"</span>
+                <span>{t!("Contact", "Contact")}</span>
                 <input type="text" class="input" maxlength=MAX_CONTACT_CHARS autocomplete="off" bind:value=contact/>
-                <span class="note">"Where people write, an e-mail address as a rule."</span>
+                <span class="note">{t!("Where people write, an e-mail address as a rule.", "Où vous écrire, en général une adresse e-mail.")}</span>
             </label>
             <label class="field">
-                <span>"Host"</span>
+                <span>{t!("Host", "Hébergeur")}</span>
                 <textarea class="input" rows="3" maxlength=MAX_HOST_CHARS bind:value=host></textarea>
-                <span class="note">"Who hosts the server: name, address and telephone number."</span>
+                <span class="note">{t!("Who hosts the server: name, address and telephone number.", "Qui héberge le serveur : nom, adresse et numéro de téléphone.")}</span>
             </label>
             <label class="field">
-                <span>"Days the logs are kept"</span>
+                <span>{t!("Days the logs are kept", "Jours de conservation des journaux")}</span>
                 <input type="text" inputmode="numeric" class="input mono" autocomplete="off" bind:value=days/>
-                <span class="note">"As your host or your proxy keeps them. Empty if you do not know."</span>
+                <span class="note">{t!("As your host or your proxy keeps them. Empty if you do not know.", "Comme les garde votre hébergeur ou votre proxy. Vide si vous ne savez pas.")}</span>
             </label>
             {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
             <div class="standalone-actions">
-                <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">"Save notice"</Button>
-                <span class="note" role="status">{move || saved.get().then_some("Saved")}</span>
+                <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">{t!("Save notice", "Enregistrer les mentions")}</Button>
+                <span class="note" role="status">{move || saved.get().then_some(t!("Saved", "Enregistré"))}</span>
             </div>
         </form>
     }

@@ -10,6 +10,7 @@ use crate::ui::{Badge, BadgeKind, Button, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{self as wire, MOST_MACHINES, Me, Role, Session};
+use rustycrew_i18n::{Text, t, text};
 
 #[component]
 pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
@@ -17,7 +18,7 @@ pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
     let version = Memo::new(move |_| me.get().map(|me| me.version).unwrap_or_default());
     let renewed = RwSignal::new(0u32);
     view! {
-        <h1 class="cut-lg">"Settings"</h1>
+        <h1 class="cut-lg">{t!("Settings", "Réglages")}</h1>
         <Account me on_password=move |()| renewed.update(|count| *count += 1)/>
         {move || {
             // A new password ended the other sessions.
@@ -31,9 +32,9 @@ pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
             <super::owner::OpenRegistration/>
             <super::owner::LegalNotice/>
         </Show>
-        <Block title="This server">
+        <Block title={t!("This server", "Ce serveur")}>
             <Show when=move || is_owner.get()><MachineLimit/></Show>
-            <Row words=words("Version", "Update the container to get a newer one.")>
+            <Row words=words(t!("Version", "Version"), t!("Update the container to get a newer one.", "Mettez à jour le conteneur pour en avoir une plus récente."))>
                 <span class="mono">{version}</span>
             </Row>
         </Block>
@@ -64,15 +65,15 @@ fn Sessions() -> impl IntoView {
     load();
     view! {
         <Block
-            title="Signed-in browsers"
-            description="Signing one out ends its access to Connect. It stays approved on your machines until you revoke it there."
+            title={t!("Signed-in browsers", "Navigateurs connectés")}
+            description={t!("Signing one out ends its access to Connect. It stays approved on your machines until you revoke it there.", "Déconnecter un navigateur coupe son accès à Connect. Il reste autorisé sur vos machines tant que vous ne le révoquez pas là-bas.")}
         >
             {move || match sessions.get() {
-                None => view! { <p class="srow-plain" role="status">"Loading browsers"</p> }.into_any(),
+                None => view! { <p class="srow-plain" role="status">{t!("Loading browsers", "Chargement des navigateurs")}</p> }.into_any(),
                 Some(Err(message)) => view! {
                     <div class="srow-plain">
                         <p class="form-error" role="alert">{message}</p>
-                        <Button on:click=move |_| load()>"Try again"</Button>
+                        <Button on:click=move |_| load()>{t!("Try again", "Réessayer")}</Button>
                     </div>
                 }.into_any(),
                 Some(Ok(list)) => list
@@ -97,12 +98,15 @@ fn SessionRow(session: Session, on_end: impl Fn() + Copy + Send + Sync + 'static
         created_at,
         current,
     } = session;
-    let label = format!("Sign out {name}");
+    let label = t!(format!("Sign out {name}"), format!("Déconnecter {name}"));
     let end = move |_| {
         busy.set(true);
         spawn_local(async move {
             match api::end_session(id).await {
-                Ok(()) => app.ui.toasts.info("Browser signed out"),
+                Ok(()) => app
+                    .ui
+                    .toasts
+                    .info(t!("Browser signed out", "Navigateur déconnecté")),
                 Err(problem) => app.ui.toasts.error(connect.explain(problem)),
             }
             let _ = busy.try_set(false);
@@ -111,21 +115,21 @@ fn SessionRow(session: Session, on_end: impl Fn() + Copy + Send + Sync + 'static
     };
     let note = move || {
         view! {
-            "Signed in " <AgoLong at=created_at/>
-            {(!current).then(|| view! { " · Last used " <AgoLong at=last_seen_at/> })}
+            {t!("Signed in ", "Connecté ")} <AgoLong at=created_at/>
+            {(!current).then(|| view! { {t!(" · Last used ", " · Dernière utilisation : ")} <AgoLong at=last_seen_at/> })}
         }
     };
     view! {
         <Row words=words(&name, "") note>
             {if current {
-                view! { <Badge kind=BadgeKind::Outline small=true>"This browser"</Badge> }.into_any()
+                view! { <Badge kind=BadgeKind::Outline small=true>{t!("This browser", "Ce navigateur")}</Badge> }.into_any()
             } else {
                 view! {
                     <Button
                         kind=Kind::DestructiveOutline size=Size::Xs busy
                         attr:aria-label=label on:click=end
                     >
-                        "Sign out"
+                        {t!("Sign out", "Se déconnecter")}
                     </Button>
                 }.into_any()
             }}
@@ -136,7 +140,7 @@ fn SessionRow(session: Session, on_end: impl Fn() + Copy + Send + Sync + 'static
 /// How many machines each account may have. Saved when the field loses the focus.
 #[component]
 fn MachineLimit() -> impl IntoView {
-    const TITLE: &str = "Machines per account";
+    const TITLE: Text = text!("Machines per account", "Machines par compte");
     let connect = use_connect();
     let status = RwSignal::new(Status::Idle);
     let saved = RwSignal::new(None::<u32>);
@@ -185,13 +189,13 @@ fn MachineLimit() -> impl IntoView {
     };
     view! {
         <Row
-            words=words(TITLE, "Machines above a new limit stay. No more can be added.") status
+            words=words(TITLE.get(), t!("Machines above a new limit stay. No more can be added.", "Les machines au-delà d’une nouvelle limite restent. Impossible d’en ajouter d’autres.")) status
             changed=Signal::derive(move || saved.get().is_some_and(|now| now != default))
             on_reset=move |()| save(default)
         >
             <div class="number">
                 <input
-                    type="text" inputmode="numeric" class="input input-sm mono" aria-label=TITLE
+                    type="text" inputmode="numeric" class="input input-sm mono" aria-label=TITLE.get()
                     autocomplete="off" disabled=move || saved.get().is_none() bind:value=draft
                     on:blur=move |_| commit()
                     on:keydown=move |event| {
