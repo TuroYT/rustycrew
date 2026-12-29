@@ -6,6 +6,7 @@ use crate::net::Connection;
 use crate::ui::{Button, Glyph, Icon, PrMark, Size, Skeleton};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::PrSearch;
 use rustycrew_proto::{PrSummary, ProjectId, RpcError};
 use std::time::Duration;
@@ -34,8 +35,8 @@ pub fn PullRequests() -> impl IntoView {
         if !full_access.get() {
             return view! {
                 <div class="empty">
-                    <h2>"This device cannot list pull requests"</h2>
-                    <p>"It needs full access to this server. Give it from another device, in Settings."</p>
+                    <h2>{t!("This device cannot list pull requests", "Cet appareil ne peut pas lister les pull requests")}</h2>
+                    <p>{t!("It needs full access to this server. Give it from another device, in Settings.", "Il lui faut un accès complet à ce serveur. Accordez-le depuis un autre appareil, dans les réglages.")}</p>
                 </div>
             }
             .into_any();
@@ -43,8 +44,8 @@ pub fn PullRequests() -> impl IntoView {
         if projects.with(Vec::is_empty) {
             return view! {
                 <div class="empty">
-                    <h2>"No repository yet"</h2>
-                    <p>"Add a project whose folder is a Git repository to see its pull requests here."</p>
+                    <h2>{t!("No repository yet", "Aucun dépôt pour l’instant")}</h2>
+                    <p>{t!("Add a project whose folder is a Git repository to see its pull requests here.", "Ajoutez un projet dont le dossier est un dépôt Git pour voir ses pull requests ici.")}</p>
                 </div>
             }
             .into_any();
@@ -56,8 +57,8 @@ pub fn PullRequests() -> impl IntoView {
             <label class="pr-search">
                 <Glyph icon=Icon::Search/>
                 <input
-                    type="search" class="input" aria-label="Search pull requests"
-                    placeholder="Search by title or number" autocomplete="off" dir="auto"
+                    type="search" class="input" aria-label={t!("Search pull requests", "Rechercher des pull requests")}
+                    placeholder={t!("Search by title or number", "Rechercher par titre ou numéro")} autocomplete="off" dir="auto"
                     prop:value=query.get_untracked()
                     on:input=move |event| search(event_target_value(&event))
                 />
@@ -73,7 +74,7 @@ pub fn PullRequests() -> impl IntoView {
         <div class="page-frame">
             <div class="page-scroll topbar-fade">
                 <div class="page-lane lane">
-                    <h1 class="cut-lg">"Pull requests"</h1>
+                    <h1 class="cut-lg">{t!("Pull requests", "Pull requests")}</h1>
                     {list}
                 </div>
             </div>
@@ -115,22 +116,23 @@ fn OfProject(id: ProjectId, name: String, query: RwSignal<String>) -> impl IntoV
         found.set(None);
         again.update(|times| *times += 1);
     };
-    let list = move |found: Found| match found {
+    let list = move |found: Found| {
+        match found {
         None => view! {
-            <span class="unseen" role="status">"Loading pull requests"</span>
+            <span class="unseen" role="status">{t!("Loading pull requests", "Chargement des pull requests")}</span>
             <Skeleton height="2.5rem"/>
         }
         .into_any(),
         Some(Err(error)) => view! {
             <p class="note-error" role="alert">{error.message}</p>
-            <div><Button size=Size::Sm on:click=retry>"Try again"</Button></div>
+            <div><Button size=Size::Sm on:click=retry>{t!("Try again", "Réessayer")}</Button></div>
         }
         .into_any(),
         Some(Ok(list)) if list.is_empty() => {
             let nothing = if query.with_untracked(|query| query.trim().is_empty()) {
-                "No open pull request."
+                t!("No open pull request.", "Aucune pull request ouverte.")
             } else {
-                "No pull request matches."
+                t!("No pull request matches.", "Aucune pull request ne correspond.")
             };
             view! { <p class="note">{nothing}</p> }.into_any()
         }
@@ -139,11 +141,15 @@ fn OfProject(id: ProjectId, name: String, query: RwSignal<String>) -> impl IntoV
             view! {
                 <ul class="pr-list">{list.into_iter().map(line).collect_view()}</ul>
                 {is_cut.then(|| view! {
-                    <p class="note">{format!("Only the {MOST} newest are shown. Search to find others.")}</p>
+                    <p class="note">{t!(
+                        format!("Only the {MOST} newest are shown. Search to find others."),
+                        format!("Seules les {MOST} plus récentes sont affichées. Faites une recherche pour trouver les autres.")
+                    )}</p>
                 })}
             }
             .into_any()
         }
+    }
     };
     view! {
         <section class="pr-project">
