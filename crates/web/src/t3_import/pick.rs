@@ -1,7 +1,7 @@
 //! What of a plan is proposed, ticked and written on this device.
 
 use crate::prefs::PrefsData;
-use crate::sessions::count_of;
+use crate::sessions::{Thing, count_of};
 use rustycrew_proto::{ImportGroup, ImportLine, ImportPlan, ImportPref, ImportState, pref_words};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -130,16 +130,16 @@ pub fn state_words(state: ImportState) -> &'static str {
 pub fn button_words(picked: usize) -> String {
     match picked {
         0 => "Import".into(),
-        n => format!("Import {}", count_of(n, "item")),
+        n => format!("Import {}", count_of(n, Thing::Item)),
     }
 }
 
 pub fn result_words(done: usize, failed: usize) -> String {
     match (done, failed) {
         (0, 0) => "Nothing was left to import.".into(),
-        (done, 0) => format!("Imported {}.", count_of(done, "item")),
+        (done, 0) => format!("Imported {}.", count_of(done, Thing::Item)),
         (0, _) => "Nothing was imported.".into(),
-        (done, failed) => format!("Imported {}, {failed} not.", count_of(done, "item")),
+        (done, failed) => format!("Imported {}, {failed} not.", count_of(done, Thing::Item)),
     }
 }
 

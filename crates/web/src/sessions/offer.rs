@@ -2,11 +2,12 @@
 //! or nothing to offer, is remembered on this device.
 
 use super::bring::{self, RECENT_MS, Wanted};
-use super::pick::{count_of, is_wanted};
+use super::pick::{Thing, count_of, is_wanted};
 use crate::app::{App, use_app};
 use crate::ui::{Glyph, Icon, Overlay};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::rpc::SessionsList;
 use rustycrew_proto::{AgentId, Millis, ProjectId, SessionFolder};
 use std::collections::BTreeSet;
@@ -47,15 +48,23 @@ fn recent(offers: &[Offer], now: Millis) -> Vec<Wanted> {
 
 /// "12 past Claude sessions in ledger": who had them, when it is always the same, and where.
 fn words(count: usize, agent: Option<&str>, places: &[String]) -> String {
-    let kind = match agent {
-        Some(agent) => format!("past {agent} session"),
-        None => "past session".to_owned(),
-    };
     let place = match places {
-        [one] => one.clone(),
-        all => count_of(all.len(), "project"),
+        [only] => only.clone(),
+        all => count_of(all.len(), Thing::Project),
     };
-    format!("{} in {place}", count_of(count, &kind))
+    let of = agent.map(|agent| format!("{agent} ")).unwrap_or_default();
+    let with = agent.map(|agent| format!(" {agent}")).unwrap_or_default();
+    if one(count) {
+        t!(
+            format!("{count} past {of}session in {place}"),
+            format!("{count} session{with} passée dans {place}")
+        )
+    } else {
+        t!(
+            format!("{count} past {of}sessions in {place}"),
+            format!("{count} sessions{with} passées dans {place}")
+        )
+    }
 }
 
 /// Looks for the past sessions of each project that nobody was asked about yet.
@@ -186,7 +195,7 @@ pub fn Offers(offers: Memo<Vec<Offer>>) -> impl IntoView {
                 <Glyph icon=Icon::History/>
                 <p dir="auto">{text}</p>
                 <button
-                    type="button" class="corner-button" aria-label="Not now" data-tip="Not now"
+                    type="button" class="corner-button" aria-label=t!("Not now", "Plus tard") data-tip=t!("Not now", "Plus tard")
                     on:click=move |_| answered()
                 >
                     <Glyph icon=Icon::X/>
@@ -195,12 +204,12 @@ pub fn Offers(offers: Memo<Vec<Offer>>) -> impl IntoView {
                     <Show when=move || has_recent.get()>
                         <button
                             type="button" class="empty-button" on:click=bring_in
-                            data-tip="Those of the last 30 days"
+                            data-tip=t!("Those of the last 30 days", "Celles des 30 derniers jours")
                         >
-                            "Bring in"
+                            {t!("Bring in", "Reprendre")}
                         </button>
                     </Show>
-                    <button type="button" class="empty-button" on:click=choose>"Choose…"</button>
+                    <button type="button" class="empty-button" on:click=choose>{t!("Choose…", "Choisir…")}</button>
                 </div>
             </div>
         </Show>

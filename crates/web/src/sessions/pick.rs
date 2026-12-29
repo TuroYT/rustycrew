@@ -1,5 +1,6 @@
 //! Which sessions are listed and ticked, and the words about them.
 
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::{AgentId, PastSession, ProjectId, SessionFolder, SessionHolder};
 use std::collections::BTreeSet;
 
@@ -103,19 +104,42 @@ pub fn short_path(path: &str, home: &str) -> String {
     }
 }
 
-pub fn count_of(count: usize, thing: &str) -> String {
-    match count {
-        1 => format!("1 {thing}"),
-        n => format!("{n} {thing}s"),
-    }
+/// What is counted, for [`count_of`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thing {
+    Session,
+    Message,
+    Project,
+    Item,
+}
+
+/// `1 session`, `3 projects`.
+pub fn count_of(count: usize, thing: Thing) -> String {
+    let (single, many) = match thing {
+        Thing::Session => (t!("session", "session"), t!("sessions", "sessions")),
+        Thing::Message => (t!("message", "message"), t!("messages", "messages")),
+        Thing::Project => (t!("project", "projet"), t!("projects", "projets")),
+        Thing::Item => (t!("item", "élément"), t!("items", "éléments")),
+    };
+    let noun = if one(count) { single } else { many };
+    format!("{count} {noun}")
 }
 
 /// The main button. It says which of the two it does when it only does one.
 pub fn import_words(new: usize, behind: usize) -> String {
     match (new, behind) {
-        (0, 0) => "Import".into(),
-        (0, n) => format!("Update {}", count_of(n, "session")),
-        (n, m) => format!("Import {}", count_of(n + m, "session")),
+        (0, 0) => t!("Import", "Importer").into(),
+        (0, n) => {
+            let sessions = count_of(n, Thing::Session);
+            t!(
+                format!("Update {sessions}"),
+                format!("Mettre à jour {sessions}")
+            )
+        }
+        (n, m) => {
+            let sessions = count_of(n + m, Thing::Session);
+            t!(format!("Import {sessions}"), format!("Importer {sessions}"))
+        }
     }
 }
 
@@ -123,12 +147,18 @@ pub fn import_words(new: usize, behind: usize) -> String {
 pub fn open_words(holder: SessionHolder) -> (&'static str, &'static str) {
     match holder {
         SessionHolder::Terminal => (
-            "Open in a terminal",
-            "Your next message goes on in a copy, so that the one in the terminal stays as it is.",
+            t!("Open in a terminal", "Ouverte dans un terminal"),
+            t!(
+                "Your next message goes on in a copy, so that the one in the terminal stays as it is.",
+                "Votre prochain message continue dans une copie : celle du terminal reste telle quelle."
+            ),
         ),
         SessionHolder::Program => (
-            "Open in another program",
-            "Your next message goes on in a copy, so that the one in the other program stays as it is.",
+            t!("Open in another program", "Ouverte dans un autre programme"),
+            t!(
+                "Your next message goes on in a copy, so that the one in the other program stays as it is.",
+                "Votre prochain message continue dans une copie : celle de l’autre programme reste telle quelle."
+            ),
         ),
     }
 }
