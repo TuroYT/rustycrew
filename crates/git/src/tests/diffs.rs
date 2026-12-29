@@ -257,7 +257,7 @@ async fn large_files_are_cut_but_counted() {
     sandbox.write("one line", "x".repeat(500_000));
     sandbox.write("z", "small\n");
     let huge = fs::File::create(sandbox.path.join("huge")).unwrap();
-    huge.set_len(crate::checkpoint::HUGE + 1).unwrap();
+    huge.set_len(crate::diff::HUGE + 1).unwrap();
     let diff = uncommitted(&sandbox).await;
     let file = find(&diff, "long");
     assert!(file.truncated && file.additions == 20_000);

@@ -6,6 +6,11 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Snapshots leave out files over 1 MB that git does not follow, instead of 50 MB. They filled `.git`
+  with a second copy of renders and photos. Going back leaves these files as they are.
+
 ### Fixed
 
 - A project with gigabytes of files outside git no longer fills the memory. A diff reads up to 64 MB

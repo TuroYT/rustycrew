@@ -21,8 +21,11 @@ use tokio::sync::RwLock;
 
 const ROOT: &str = "refs/rustycrew";
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// Untracked files above this are left out of checkpoints and diffs.
-pub(crate) const HUGE: u64 = 50 * 1000 * 1000;
+/// Untracked files above this are left out. Each version of a file in a checkpoint stays in the
+/// repository, so a folder of renders or photos would fill the disk a second time. The limit is
+/// for one file and not for their sum: a file must not come and go between two checkpoints
+/// because of the others, or the turn would seem to have made or deleted it.
+pub(crate) const LARGEST_COPY: u64 = 1000 * 1000;
 const SKIPPED: &str = "skipped ";
 const IDENTITY: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "RustyCrew"),
@@ -48,7 +51,7 @@ impl Repo {
     /// Snapshots the working tree (untracked files included, ignored ones not) under
     /// `refs/rustycrew/<thread>/<name>` without touching the index, HEAD or any branch.
     ///
-    /// Untracked files over 50 MB are left out, with a warning in the log.
+    /// Untracked files over 1 MB are left out, and a restore leaves them alone.
     pub async fn checkpoint(&self, thread: &ThreadId, name: &str) -> Result<()> {
         let reference = reference(thread, name)?;
         let repo = self.clone();
@@ -152,10 +155,11 @@ impl Repo {
                 Err(error) => return Err(error),
             }
         };
-        for path in &selection.skipped {
-            tracing::warn!(
-                path = %String::from_utf8_lossy(path),
-                "left out of the checkpoint: larger than 50 MB or unreadable"
+        if let Some(first) = selection.skipped.first() {
+            tracing::info!(
+                files = selection.skipped.len(),
+                first = %String::from_utf8_lossy(first),
+                "left out of the checkpoint: larger than 1 MB or unreadable"
             );
         }
         // Even this one reads recent files again, through their filter unless told not to.
@@ -209,9 +213,9 @@ impl Repo {
                 if !is_kind_of_git || selection.kept.contains(&path) {
                     continue;
                 }
-                let huge = !forced && found.len() > HUGE;
+                let large = !forced && found.len() > LARGEST_COPY;
                 let unreadable = probe && found.is_file() && File::open(tree.full(&path)).is_err();
-                if huge || unreadable {
+                if large || unreadable {
                     selection.skipped.insert(path);
                 } else {
                     selection.kept.insert(path);
