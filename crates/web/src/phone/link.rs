@@ -7,6 +7,7 @@ use crate::net::link::{Channel, Content, Link, Outbox, Refusal, Task};
 use crate::net::request::{self, Answer, AnswerHead, nothing, part_of};
 use futures_channel::{mpsc, oneshot};
 use futures_util::{FutureExt, StreamExt};
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -334,7 +335,10 @@ impl Link for Native {
 
     /// The screens of the app do it, which also know the address.
     fn pair(&self, _: &str) -> Task<Result<(), RpcError>> {
-        let message = "Pair this phone in the list of machines.";
+        let message = t!(
+            "Pair this phone in the list of machines.",
+            "Associez ce téléphone dans la liste des machines."
+        );
         std::future::ready(Err(RpcError::new(ErrorCode::Invalid, message))).boxed_local()
     }
 

@@ -30,7 +30,7 @@ class ShareActivity : Screen() {
             val read = try {
                 app.shares.read(intent, contentResolver, shareLimits())
             } catch (error: IOException) {
-                say(getString(R.string.failed), getString(R.string.share_no_room, error.message))
+                say(getString(R.string.failed), getString(R.string.share_no_room, why(error)))
                 return@act finish()
             }
             share = read

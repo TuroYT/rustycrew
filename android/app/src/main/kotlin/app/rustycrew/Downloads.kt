@@ -35,9 +35,9 @@ suspend fun Context.keep(file: PageFile) = withContext(Dispatchers.IO) {
         put(Downloads.IS_PENDING, 1)
     }
     val place = contentResolver.insert(Downloads.EXTERNAL_CONTENT_URI, about)
-        ?: throw IOException("Android gave no place for it")
+        ?: throw Trouble(R.string.no_place)
     try {
-        val stream = contentResolver.openOutputStream(place) ?: throw IOException("no access")
+        val stream = contentResolver.openOutputStream(place) ?: throw Trouble(R.string.no_access)
         stream.use { it.write(file.message, file.start, file.message.size - file.start) }
         val done = ContentValues().apply { put(Downloads.IS_PENDING, 0) }
         contentResolver.update(place, done, null, null)

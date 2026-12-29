@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -65,6 +66,13 @@ class WatchService : Service(), Watcher {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /** Another language: the channels and the lasting notice are written again. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        notices.prepare()
+        notices.showWatching(app.watching.machines.value)
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class) // Channel.isEmpty
     override fun onCreate() {

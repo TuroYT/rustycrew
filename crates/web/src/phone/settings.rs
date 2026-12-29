@@ -7,6 +7,7 @@ use crate::settings::index;
 use crate::settings::save::Status;
 use crate::ui::{Button, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -39,11 +40,17 @@ impl AppState {
     /// What the button does, or what goes on.
     fn action(&self) -> String {
         match (self.step, &self.update) {
-            (Step::Checking, _) => "Checking…".into(),
-            (Step::Loading(percent), _) => format!("Downloading, {percent}%"),
-            (Step::Installing, _) => "Installing…".into(),
-            (Step::Idle, Some(version)) => format!("Update to {version}"),
-            (Step::Idle, None) => "Check now".into(),
+            (Step::Checking, _) => t!("Checking…", "Vérification…").into(),
+            (Step::Loading(percent), _) => t!(
+                format!("Downloading, {percent}%"),
+                format!("Téléchargement, {percent} %")
+            ),
+            (Step::Installing, _) => t!("Installing…", "Installation…").into(),
+            (Step::Idle, Some(version)) => t!(
+                format!("Update to {version}"),
+                format!("Passer à la {version}")
+            ),
+            (Step::Idle, None) => t!("Check now", "Vérifier").into(),
         }
     }
 }
@@ -100,7 +107,7 @@ pub fn AppRows(phone: Phone) -> impl IntoView {
     };
     let busy = Signal::derive(move || state().step != Step::Idle);
     view! {
-        <Block title="This phone">
+        <Block title={t!("This phone", "Ce téléphone")}>
             <NoticeRows phone/>
             <SwitchRow entry=&index::APP_LOCK binding=lock/>
             <Row

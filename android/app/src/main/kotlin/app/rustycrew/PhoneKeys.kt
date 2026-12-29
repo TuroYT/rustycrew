@@ -1,5 +1,6 @@
 package app.rustycrew
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
@@ -18,7 +19,7 @@ internal const val ANDROID_KEYSTORE = "AndroidKeyStore"
 internal fun keystore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
 /** One P-256 key for each machine. None can be exported. */
-class PhoneKeys : Keystore {
+class PhoneKeys(private val context: Context) : Keystore {
     override fun create(alias: String): ByteArray = guarded {
         try {
             generate(alias, strongBox = true)
@@ -41,7 +42,7 @@ class PhoneKeys : Keystore {
 
     override fun sign(alias: String, message: ByteArray): ByteArray = guarded {
         val key = keystore().getKey(alias, null) as? PrivateKey
-            ?: throw GeneralSecurityException("the key of this machine is gone, pair again")
+            ?: throw GeneralSecurityException(context.getString(R.string.machine_key_gone))
         Signature.getInstance("SHA256withECDSA").run {
             initSign(key)
             update(message)
