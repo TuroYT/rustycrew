@@ -4,6 +4,7 @@ use crate::app::{App, use_app};
 use crate::ui::{Button, Checkbox, Glyph, Icon, Kind, ScrollFade, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::rpc::{ProjectAdd, ProjectsScan};
 use rustycrew_proto::{Millis, ProjectId, RepoCandidate};
 use std::collections::BTreeSet;
@@ -27,8 +28,8 @@ fn proposed(found: &[RepoCandidate], now: Millis) -> BTreeSet<String> {
 fn about(repo: &RepoCandidate, now: Millis) -> String {
     let sessions = match repo.sessions {
         0 => None,
-        1 => Some("1 session".to_owned()),
-        n => Some(format!("{n} sessions")),
+        n if one(n) => Some(t!(format!("{n} session"), format!("{n} session"))),
+        n => Some(t!(format!("{n} sessions"), format!("{n} sessions"))),
     };
     let when = repo.last_active.map(|at| crate::clock::ago_long(now, at));
     let parts = [sessions, when, repo.git_remote.clone()];
@@ -119,7 +120,10 @@ impl Import {
                         this.selected.try_update(|selected| selected.remove(&path));
                     }
                     Err(error) => {
-                        let words = format!("Could not add {path}: {}", error.message);
+                        let words = t!(
+                            format!("Could not add {path}: {}", error.message),
+                            format!("Impossible d’ajouter {path} : {}", error.message)
+                        );
                         let _ = this.failed.try_set(Some(words));
                         let _ = this.busy.try_set(false);
                         return;
@@ -140,7 +144,7 @@ impl Import {
 pub(super) fn Projects(import: Import) -> impl IntoView {
     let retry = move || {
         view! {
-            <Button kind=Kind::Ghost size=Size::Sm on:click=move |_| import.find()>"Retry"</Button>
+            <Button kind=Kind::Ghost size=Size::Sm on:click=move |_| import.find()>{t!("Retry", "Réessayer")}</Button>
         }
     };
     view! {
@@ -149,26 +153,29 @@ pub(super) fn Projects(import: Import) -> impl IntoView {
                 <div class="welcome-find">
                     <Glyph icon=Icon::FolderSearch/>
                     <span class="welcome-words">
-                        <strong>"Bring in your projects"</strong>
+                        <strong>{t!("Bring in your projects", "Ajoutez vos projets")}</strong>
                         <small>
-                            "RustyCrew can read the session history of your agents to find the folders you worked in, and their git remotes."
+                            {t!(
+                                "RustyCrew can read the session history of your agents to find the folders you worked in, and their git remotes.",
+                                "RustyCrew peut lire l’historique des sessions de vos agents pour trouver les dossiers où vous avez travaillé, et leurs dépôts distants Git."
+                            )}
                         </small>
                     </span>
-                    <Button size=Size::Sm on:click=move |_| import.find()>"Find my projects"</Button>
+                    <Button size=Size::Sm on:click=move |_| import.find()>{t!("Find my projects", "Trouver mes projets")}</Button>
                 </div>
             }.into_any(),
             Scan::Running => view! {
-                <p class="welcome-line" role="status">"Looking for projects in the history of your agents…"</p>
+                <p class="welcome-line" role="status">{t!("Looking for projects in the history of your agents…", "Recherche de projets dans l’historique de vos agents…")}</p>
             }.into_any(),
             Scan::Failed(why) => view! {
                 <div class="welcome-find" role="alert">
-                    <span class="welcome-words">{format!("Could not check projects. {why}")}</span>
+                    <span class="welcome-words">{t!(format!("Could not check projects. {why}"), format!("Impossible de vérifier les projets. {why}"))}</span>
                     {retry()}
                 </div>
             }.into_any(),
             Scan::Done if import.found.with(Vec::is_empty) => view! {
                 <div class="welcome-find" role="status">
-                    <span class="welcome-words">"No projects found. You can add a folder once you start."</span>
+                    <span class="welcome-words">{t!("No projects found. You can add a folder once you start.", "Aucun projet trouvé. Vous pourrez ajouter un dossier après le démarrage.")}</span>
                     {retry()}
                 </div>
             }.into_any(),
@@ -223,27 +230,34 @@ fn Found(import: Import) -> impl IntoView {
     };
     view! {
         <div class="welcome-select">
-            <span role="status">{move || format!("{} of {} selected", import.count(), total())}</span>
+            <span role="status">{move || {
+                let (on, all) = (import.count(), total());
+                if one(on) {
+                    t!(format!("{on} of {all} selected"), format!("{on} sur {all} sélectionné"))
+                } else {
+                    t!(format!("{on} of {all} selected"), format!("{on} sur {all} sélectionnés"))
+                }
+            }}</span>
             <Button
                 kind=Kind::Ghost size=Size::Xs on:click=all
                 disabled=Signal::derive(move || locked.get() || import.count() == total())
             >
-                "Select all"
+                {t!("Select all", "Tout sélectionner")}
             </Button>
             <Button
                 kind=Kind::Ghost size=Size::Xs on:click=move |_| import.selected.set(BTreeSet::new())
                 disabled=Signal::derive(move || locked.get() || import.count() == 0)
             >
-                "Select none"
+                {t!("Select none", "Tout désélectionner")}
             </Button>
         </div>
-        <ScrollFade class="welcome-repos"><ul aria-label="Projects found">{rows}</ul></ScrollFade>
+        <ScrollFade class="welcome-repos"><ul aria-label=t!("Projects found", "Projets trouvés")>{rows}</ul></ScrollFade>
         <div class="welcome-sessions">
             <Checkbox
-                label="Also bring in their conversations of the last 30 days"
+                label=t!("Also bring in their conversations of the last 30 days", "Reprendre aussi leurs conversations des 30 derniers jours")
                 checked=import.sessions disabled=locked on_change=move |on| import.sessions.set(on)
             />
-            <small>"Older ones stay on this machine. Import them any time from the list of projects."</small>
+            <small>{t!("Older ones stay on this machine. Import them any time from the list of projects.", "Les plus anciennes restent sur cette machine. Importez-les quand vous voulez depuis la liste des projets.")}</small>
         </div>
     }
 }

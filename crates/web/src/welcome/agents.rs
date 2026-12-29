@@ -5,6 +5,7 @@ use crate::settings::save::change_settings;
 use crate::ui::{AgentLogo, Button, Glyph, Icon, Kind, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{AgentId, AgentInfo, AgentStatus};
 
@@ -51,9 +52,9 @@ fn need(status: &AgentStatus) -> Option<Need> {
     match status {
         AgentStatus::Ready | AgentStatus::Checking | AgentStatus::Unknown => None,
         AgentStatus::Disabled => Some(Need::TurnOn),
-        AgentStatus::Missing { .. } => Some(Need::Steps("Set up")),
-        AgentStatus::SignedOut { .. } => Some(Need::Steps("Sign in")),
-        AgentStatus::Error { .. } => Some(Need::Steps("Details")),
+        AgentStatus::Missing { .. } => Some(Need::Steps(t!("Set up", "Installer"))),
+        AgentStatus::SignedOut { .. } => Some(Need::Steps(t!("Sign in", "Se connecter"))),
+        AgentStatus::Error { .. } => Some(Need::Steps(t!("Details", "Détails"))),
     }
 }
 
@@ -69,11 +70,17 @@ fn state(agent: &AgentInfo) -> String {
     match &agent.status {
         AgentStatus::Ready => agent.version.clone().unwrap_or_default(),
         AgentStatus::Checking => String::new(),
-        AgentStatus::Disabled => "Turned off".into(),
-        AgentStatus::Missing { .. } => "Not installed on this machine".into(),
-        AgentStatus::SignedOut { .. } => "Installed, not signed in".into(),
-        AgentStatus::Error { .. } => "Does not start".into(),
-        AgentStatus::Unknown => "Unknown state".into(),
+        AgentStatus::Disabled => t!("Turned off", "Désactivé").into(),
+        AgentStatus::Missing { .. } => t!(
+            "Not installed on this machine",
+            "Pas installé sur cette machine"
+        )
+        .into(),
+        AgentStatus::SignedOut { .. } => {
+            t!("Installed, not signed in", "Installé, non connecté").into()
+        }
+        AgentStatus::Error { .. } => t!("Does not start", "Ne démarre pas").into(),
+        AgentStatus::Unknown => t!("Unknown state", "État inconnu").into(),
     }
 }
 
@@ -95,7 +102,10 @@ pub(super) fn Agents() -> impl IntoView {
         spawn_local(async move {
             if let Err(error) = reply.await {
                 let toasts = app.ui.toasts;
-                toasts.error(format!("Could not check the agents: {}", error.message));
+                toasts.error(t!(
+                    format!("Could not check the agents: {}", error.message),
+                    format!("Impossible de vérifier les agents : {}", error.message)
+                ));
             }
             let _ = checking.try_set(false);
         });
@@ -103,7 +113,7 @@ pub(super) fn Agents() -> impl IntoView {
     view! {
         <Show
             when=move || !ids.with(Vec::is_empty)
-            fallback=|| view! { <p class="welcome-line">"No agent is known to this server."</p> }
+            fallback=|| view! { <p class="welcome-line">{t!("No agent is known to this server.", "Ce serveur ne connaît aucun agent.")}</p> }
         >
             <ul class="welcome-agents">
                 <For each=move || ids.get() key=AgentId::clone let:id>
@@ -139,23 +149,24 @@ fn AgentRow(id: AgentId, refresh: Callback<()>, checking: RwSignal<bool>) -> imp
         spawn_local(async move {
             match saved.await {
                 Ok(settings) => app.shell.settings.set(settings),
-                Err(error) => app
-                    .ui
-                    .toasts
-                    .error(format!("Could not turn it on: {}", error.message)),
+                Err(error) => app.ui.toasts.error(t!(
+                    format!("Could not turn it on: {}", error.message),
+                    format!("Impossible de l’activer : {}", error.message)
+                )),
             }
             let _ = saving.try_set(false);
         });
     };
-    let trailing = move || match (status.get(), status.with(need)) {
+    let trailing = move || {
+        match (status.get(), status.with(need)) {
         (AgentStatus::Ready, _) => view! {
-            <span class="welcome-ready"><Glyph icon=Icon::Check/>"Ready"</span>
+            <span class="welcome-ready"><Glyph icon=Icon::Check/>{t!("Ready", "Prêt")}</span>
         }
         .into_any(),
         (_, Some(Need::TurnOn)) => {
             let turn_on = turn_on.clone();
             view! {
-                <Button size=Size::Xs busy=saving on:click=move |_| turn_on()>"Turn on"</Button>
+                <Button size=Size::Xs busy=saving on:click=move |_| turn_on()>{t!("Turn on", "Activer")}</Button>
             }
             .into_any()
         }
@@ -169,7 +180,8 @@ fn AgentRow(id: AgentId, refresh: Callback<()>, checking: RwSignal<bool>) -> imp
             </Button>
         }
         .into_any(),
-        _ => view! { <span class="welcome-checking" role="status">"Checking…"</span> }.into_any(),
+        _ => view! { <span class="welcome-checking" role="status">{t!("Checking…", "Vérification…")}</span> }.into_any(),
+    }
     };
     let has_steps =
         move || open.get() && status.with(|status| matches!(need(status), Some(Need::Steps(_))));
@@ -193,7 +205,7 @@ fn AgentRow(id: AgentId, refresh: Callback<()>, checking: RwSignal<bool>) -> imp
                         size=Size::Xs icon=Icon::RefreshCw busy=checking
                         on:click=move |_| refresh.run(())
                     >
-                        "Check again"
+                        {t!("Check again", "Vérifier à nouveau")}
                     </Button>
                 </div>
             </Show>
@@ -211,9 +223,9 @@ fn Command(command: String) -> impl IntoView {
             <code dir="ltr">{command}</code>
             <Button
                 kind=Kind::Ghost size=Size::Xs icon=Icon::Copy
-                on:click=move |_| copy(app, text.clone(), "Command")
+                on:click=move |_| copy(app, text.clone(), t!("Command", "Commande"))
             >
-                "Copy"
+                {t!("Copy", "Copier")}
             </Button>
         </span>
     }
