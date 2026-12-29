@@ -43,7 +43,10 @@ fn summary(done: Done, count: usize) -> String {
     let verb = done.verb(count);
     match count {
         1 => format!("{verb},"),
-        count => t!(format!("{verb} {count},"), format!("{count} {verb},")),
+        count => t!(
+            format!("{verb} {count},"),
+            format!("{count} {},", verb.to_lowercase())
+        ),
     }
 }
 
