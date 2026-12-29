@@ -19,6 +19,7 @@ use crate::ui::{Button, Icon, InlineButton, InlineTone, Kind, Overlay, Size, Toa
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use projects::ProjectPicker;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{ProjectScratch, ThreadCreate, ThreadCreateBeside};
 use rustycrew_proto::{Project, ProjectId, RpcError, RunConfig, ShellChange, WorkspaceKind};
 
@@ -60,7 +61,10 @@ pub async fn scratch(app: App) -> Result<ProjectId, RpcError> {
 
 /// Says that [`scratch`] failed.
 pub fn no_scratch(app: App, error: RpcError) {
-    let title = "Unable to start without a project";
+    let title = t!(
+        "Unable to start without a project",
+        "Impossible de démarrer sans projet"
+    );
     app.ui.toasts.show(Toast::error(title).text(error.message));
 }
 
@@ -118,7 +122,7 @@ pub fn NewThread(
                 <Show when=move || id.with(Option::is_some)>
                     <li class="crumb-project"><span class="truncate" dir="auto">{name}</span></li>
                 </Show>
-                <Crumb>"New thread"</Crumb>
+                <Crumb>{t!("New thread", "Nouveau fil")}</Crumb>
             }
             actions=move || view! {
                 <Show when=move || id.with(Option::is_some)><DetailsToggle/></Show>
@@ -137,26 +141,26 @@ fn NoProjects() -> impl IntoView {
     let locked = Signal::derive(move || !app.shell.full_access());
     view! {
         <div class="hero-empty lane">
-            <h2 class="cut-xl">"What should we work on?"</h2>
-            <p>"Add a project, or start without one."</p>
+            <h2 class="cut-xl">{t!("What should we work on?", "Sur quoi travaillons-nous ?")}</h2>
+            <p>{t!("Add a project, or start without one.", "Ajoutez un projet, ou commencez sans.")}</p>
             <div class="hero-choices">
                 <Button
                     kind=Kind::Primary size=Size::Sm icon=Icon::Plus disabled=locked
                     on:click=move |_| app.ui.show(Overlay::AddProject)
                 >
-                    "Add project"
+                    {t!("Add project", "Ajouter un projet")}
                 </Button>
                 <Button
                     kind=Kind::Outline size=Size::Sm icon=Icon::MessageSquareDashed disabled=locked
                     on:click=move |_| start_without_project(app, None)
                 >
-                    "Start without a project"
+                    {t!("Start without a project", "Commencer sans projet")}
                 </Button>
                 <Button
                     kind=Kind::Outline size=Size::Sm icon=Icon::History disabled=locked
                     on:click=move |_| app.ui.show(Overlay::PastSessions(None))
                 >
-                    "Import past sessions"
+                    {t!("Import past sessions", "Importer d’anciennes sessions")}
                 </Button>
             </div>
         </div>
@@ -171,9 +175,9 @@ fn ImportLink(project: Option<ProjectId>, disabled: Signal<bool>) -> impl IntoVi
         <InlineButton
             tone=InlineTone::Muted disabled
             on:click=move |_| app.ui.show(Overlay::PastSessions(project.clone()))
-            attr:data-tip="Go on with a conversation of Claude Code or Codex"
+            attr:data-tip={t!("Go on with a conversation of Claude Code or Codex", "Reprendre une conversation de Claude Code ou Codex")}
         >
-            "import a past session"
+            {t!("import a past session", "importer une ancienne session")}
         </InlineButton>
     }
 }
@@ -272,13 +276,14 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
     });
     let command = Callback::new(move |command: AppCommand| {
         match tune(app, command, config.into(), on_config) {
-            Some(AppCommand::Fork) => app
-                .ui
-                .toasts
-                .info("There is nothing to fork yet. Start the thread first."),
-            Some(AppCommand::New | AppCommand::Clear) => {
-                app.ui.toasts.info("This already is a new thread.")
-            }
+            Some(AppCommand::Fork) => app.ui.toasts.info(t!(
+                "There is nothing to fork yet. Start the thread first.",
+                "Rien à bifurquer pour l’instant. Démarrez d’abord le fil."
+            )),
+            Some(AppCommand::New | AppCommand::Clear) => app.ui.toasts.info(t!(
+                "This already is a new thread.",
+                "C’est déjà un nouveau fil."
+            )),
             _ => {}
         }
     });
@@ -311,12 +316,12 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                                 class="hero-headline"
                                 class:cut-xl=move || !has_long_name.get() class:cut-lg=has_long_name
                             >
-                                "What should we build in "
-                                <ProjectPicker project on_pick on_none after="?"/>
+                                {t!("What should we build in ", "Que construisons-nous dans ")}
+                                <ProjectPicker project on_pick on_none after={t!("?", "\u{a0}?")}/>
                             </h2>
                         }
                     >
-                        <h2 class="hero-headline cut-xl">"What should we work on?"</h2>
+                        <h2 class="hero-headline cut-xl">{t!("What should we work on?", "Sur quoi travaillons-nous ?")}</h2>
                     </Show>
                     <p class="hero-else">
                         <Show
@@ -329,9 +334,9 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                                         tone=InlineTone::Muted disabled=read_only
                                         on:click=move |_| start_without_project(app, Some(from.clone()))
                                         attr:data-tip-keys=move || app.commands.shortcut("thread.new_without_project")
-                                        attr:data-tip="Start in a folder of its own"
+                                        attr:data-tip={t!("Start in a folder of its own", "Démarrer dans un dossier à part")}
                                     >
-                                        "or start without a project"
+                                        {t!("or start without a project", "ou commencer sans projet")}
                                     </InlineButton>
                                     <ImportLink project=Some(here) disabled=read_only/>
                                 }
@@ -347,7 +352,7 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
                     draft project_id thread_id=None config on_config blocker
                     history=Callback::new(|()| Vec::new())
                     on_submit=start on_command=command duplicates=true
-                    label="Message that starts the thread"
+                    label={t!("Message that starts the thread", "Message qui démarre le fil")}
                     strip=move || view! { <SetupStrip setup agent config on_config disabled=read_only/> }
                 />
             </div>
@@ -443,11 +448,16 @@ fn start(
             remember_place();
             app.router.go(to);
         } else {
-            app.ui
-                .toasts
-                .with_action(format!("Started \"{}\"", thread.title), "Open", move || {
+            app.ui.toasts.with_action(
+                t!(
+                    format!("Started \"{}\"", thread.title),
+                    format!("Fil « {} » démarré", thread.title)
+                ),
+                t!("Open", "Ouvrir"),
+                move || {
                     app.router.go(to.clone());
-                });
+                },
+            );
         }
     });
 }
