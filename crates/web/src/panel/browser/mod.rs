@@ -13,6 +13,7 @@ mod screen;
 mod start;
 
 pub use links::{follow as follow_links, is_local, open_link};
+use rustycrew_i18n::t;
 
 use super::Surface;
 use crate::app::{App, use_app};
@@ -135,7 +136,7 @@ fn name(tab: &BrowserTab) -> String {
     if !tab.title.is_empty() {
         tab.title.clone()
     } else if tab.is_blank() {
-        "New page".to_owned()
+        t!("New page", "Nouvelle page").to_owned()
     } else {
         short(&tab.url)
     }
@@ -143,7 +144,7 @@ fn name(tab: &BrowserTab) -> String {
 
 /// The title of the tab in the panel. Tracked.
 pub fn title(app: App, id: &BrowserTabId) -> String {
-    tab(app, id).map_or_else(|| "Browser".to_owned(), |tab| name(&tab))
+    tab(app, id).map_or_else(|| t!("Browser", "Navigateur").to_owned(), |tab| name(&tab))
 }
 
 /// Opens a page in the panel of the thread on screen. Without an address one can be typed.
@@ -266,8 +267,8 @@ pub fn BrowserPanel(id: BrowserTabId) -> impl IntoView {
             when=move || !closed.get()
             fallback=move || view! {
                 <div class="empty">
-                    <p>"This page is closed."</p>
-                    <Button size=Size::Sm on:click=close_tab>"Close the tab"</Button>
+                    <p>{t!("This page is closed.", "Cette page est fermée.")}</p>
+                    <Button size=Size::Sm on:click=close_tab>{t!("Close the tab", "Fermer l’onglet")}</Button>
                 </div>
             }
         >
@@ -279,12 +280,12 @@ pub fn BrowserPanel(id: BrowserTabId) -> impl IntoView {
                         Body::Start => view! { <start::Start page/> }.into_any(),
                         Body::Page => view! { <screen::Screen page/> }.into_any(),
                         Body::Failed(error) => view! {
-                            <Problem title="This page did not open" text=error page action="Try again"/>
+                            <Problem title={t!("This page did not open", "Cette page ne s’est pas ouverte")} text=error page action={t!("Try again", "Réessayer")}/>
                         }.into_any(),
                         Body::Crashed => view! {
                             <Problem
-                                title="The page stopped" page action="Start again"
-                                text="The page or its browser ended by itself. What was typed in it is lost."
+                                title={t!("The page stopped", "La page s’est arrêtée")} page action={t!("Start again", "Relancer")}
+                                text={t!("The page or its browser ended by itself. What was typed in it is lost.", "La page ou son navigateur s’est arrêté tout seul. Ce qui y était saisi est perdu.")}
                             />
                         }.into_any(),
                     }}

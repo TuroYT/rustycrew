@@ -4,6 +4,7 @@
 use super::Page;
 use crate::ui::{Button, Glyph, Icon, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{BrowserHostGet, DevServersList};
 use rustycrew_proto::{BrowserHost, BrowserMove, DevServer};
 use std::time::Duration;
@@ -48,17 +49,17 @@ pub fn Start(page: Page) -> impl IntoView {
         {move || match problem.get() {
             Some(problem) => view! {
                 <div class="empty browser-problem" role="status">
-                    <h2>"No browser to show pages with"</h2>
+                    <h2>{t!("No browser to show pages with", "Aucun navigateur pour afficher les pages")}</h2>
                     <p>{problem}</p>
                     <Button size=Size::Sm on:click=move |_| crate::settings::open_row(app, "browser-path")>
-                        "Choose a browser"
+                        {t!("Choose a browser", "Choisir un navigateur")}
                     </Button>
                 </div>
             }.into_any(),
             None => view! {
                 <div class="launcher">
                     <div>
-                        <h3 class="cut">"Servers of this thread"</h3>
+                        <h3 class="cut">{t!("Servers of this thread", "Serveurs de ce fil")}</h3>
                         {move || servers.get().map(|found| view! { <Servers page found/> })}
                     </div>
                 </div>
@@ -72,7 +73,7 @@ fn Servers(page: Page, found: Vec<DevServer>) -> impl IntoView {
     if found.is_empty() {
         return view! {
             <p class="browser-none">
-                "None is running. Start one in a terminal of this thread and it shows here, or type an address above."
+                {t!("None is running. Start one in a terminal of this thread and it shows here, or type an address above.", "Aucun n’est lancé. Démarrez-en un dans un terminal de ce fil et il apparaîtra ici, ou saisissez une adresse ci-dessus.")}
             </p>
         }
         .into_any();

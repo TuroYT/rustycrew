@@ -4,6 +4,7 @@ use super::attach;
 use super::input::Hands;
 use super::place::over;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::PageElement;
 use rustycrew_proto::rpc::BrowserElementAt;
 use web_sys::PointerEvent;
@@ -61,7 +62,10 @@ impl Picker {
                 page.picking.set(false);
                 attach::element(page, found);
             }
-            None => page.app.ui.toasts.info("There is no element here."),
+            None => page.app.ui.toasts.info(t!(
+                "There is no element here.",
+                "Il n’y a aucun élément ici."
+            )),
         });
     }
 }
