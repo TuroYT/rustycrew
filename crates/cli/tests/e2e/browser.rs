@@ -996,7 +996,8 @@ async fn a_thread_reads_as_working_while_its_background_agent_does() {
     // Gears that appeared one after the other step in the same picture: see `keep_in_step`.
     page.until(
         "the gears on one beat",
-        "(() => { const turning = document.getAnimations().filter((one) => one.animationName === 'spin'); \
+        "(() => { if (document.documentElement.dataset.motion === 'reduced') return true; \
+         const turning = document.getAnimations().filter((one) => one.animationName === 'spin'); \
          return turning.length > 0 && turning.every((one) => one.startTime === 0) })()",
     )
     .await;
