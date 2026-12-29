@@ -87,11 +87,7 @@ const GROUPS: [(Text, bool, &[Section]); 5] = [
             Section::Worktrees,
         ],
     ),
-    (
-        text!("Connections", "Connexions"),
-        true,
-        &[Section::Access],
-    ),
+    (text!("Connections", "Connexions"), true, &[Section::Access]),
     (
         text!("More", "Plus"),
         false,
