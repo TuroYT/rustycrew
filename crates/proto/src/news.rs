@@ -2,6 +2,7 @@
 //! of the app, which gets them on the `watch` stream of `docs/CONNECT.md`.
 
 use crate::{Millis, Request, RequestBody, RequestId, Thread, ThreadId, ThreadStatus, TurnOutcome};
+use rustycrew_i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// What an approved device says of itself in the handshake to be told what needs the user, and
@@ -72,12 +73,12 @@ impl News {
 
     pub fn text(self) -> &'static str {
         match self {
-            Self::Approval => "Wants your approval",
-            Self::Question => "Asks you a question",
-            Self::Failed => "Failed",
-            Self::Finished => "Finished",
-            Self::Stopped => "Stopped",
-            Self::Unknown => "Has news",
+            Self::Approval => t!("Wants your approval", "Attend votre autorisation"),
+            Self::Question => t!("Asks you a question", "Vous pose une question"),
+            Self::Failed => t!("Failed", "Échec"),
+            Self::Finished => t!("Finished", "Terminé"),
+            Self::Stopped => t!("Stopped", "Arrêté"),
+            Self::Unknown => t!("Has news", "Il y a du nouveau"),
         }
     }
 }

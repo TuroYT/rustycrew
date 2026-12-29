@@ -1,5 +1,6 @@
 //! How often the other end should send a sign of life, and what proxies on the way make of it.
 
+use rustycrew_i18n::t;
 use std::time::Duration;
 
 /// Phones and routers keep a quiet connection for longer than this.
@@ -45,8 +46,13 @@ impl Cuts {
     /// What the user can do about it.
     pub fn advice(&self) -> Option<String> {
         let limit = (self.limit?.as_secs_f64() / 5.0).round() * 5.0;
-        Some(format!(
-            "Your proxy closes idle connections after {limit} s, so this phone is woken up more often. Set a longer limit there, 15 minutes for instance: proxy_read_timeout 15m; in nginx."
+        Some(t!(
+            format!(
+                "Your proxy closes idle connections after {limit} s, so this phone is woken up more often. Set a longer limit there, 15 minutes for instance: proxy_read_timeout 15m; in nginx."
+            ),
+            format!(
+                "Votre proxy ferme les connexions inactives après {limit} s, ce qui réveille ce téléphone plus souvent. Allongez ce délai sur le proxy, à 15 minutes par exemple : proxy_read_timeout 15m; dans nginx."
+            )
         ))
     }
 }

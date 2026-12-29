@@ -10,6 +10,7 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
+use rustycrew_i18n::t;
 use rustycrew_proto::RpcError;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{sync::Arc, time::Duration};
@@ -63,7 +64,7 @@ impl Site<'_> {
         timeout(patience, exchange).await.unwrap_or_else(|_| {
             Err(CoreError::ConnectUnreachable {
                 address: self.origin.to_owned(),
-                reason: "it does not answer in time".into(),
+                reason: t!("it does not answer in time", "pas de réponse à temps").into(),
             })
         })
     }
@@ -119,7 +120,7 @@ impl Site<'_> {
         }
         CoreError::ConnectUnreachable {
             address: self.origin.to_owned(),
-            reason: "it closed the connection".into(),
+            reason: t!("it closed the connection", "la connexion a été fermée").into(),
         }
     }
 
@@ -174,7 +175,11 @@ pub(crate) fn status_error(origin: &str, status: u16) -> CoreError {
     match status {
         502..=504 => CoreError::ConnectUnreachable {
             address,
-            reason: "its proxy answers, but Connect does not run behind it".into(),
+            reason: t!(
+                "its proxy answers, but Connect does not run behind it",
+                "son proxy répond, mais Connect ne tourne pas derrière"
+            )
+            .into(),
         },
         _ => CoreError::NotConnect {
             address,

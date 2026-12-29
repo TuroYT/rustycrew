@@ -9,6 +9,7 @@ use crate::{
     wire::{Step, Wire},
 };
 use rustls::ClientConfig;
+use rustycrew_i18n::t;
 use rustycrew_peer::{
     Challenge, CloseCode, DeviceKey, Event, Fault, Goal, HANDSHAKE_TIME, Lane, LinkEvent,
     MachineKey, Proof, Refusal,
@@ -125,9 +126,9 @@ impl Net {
         // The machine counts its own 10 s, and the key store may be slow the first time.
         let deadline = Instant::now() + HANDSHAKE_TIME;
         let signing = shell::sign(self.keys.clone(), alias, challenge);
-        let signature = timeout_at(deadline, signing)
-            .await
-            .map_err(|_| CoreError::Keystore("it does not answer".into()))??;
+        let signature = timeout_at(deadline, signing).await.map_err(|_| {
+            CoreError::Keystore(t!("it does not answer", "pas de réponse").into())
+        })??;
         let proof = Proof {
             device,
             signature,
@@ -212,7 +213,11 @@ fn dropped(place: &str) -> CoreError {
 fn too_long(place: &Place) -> CoreError {
     let error = CoreError::Unreachable {
         address: place.to_string(),
-        reason: "no answer within 10 seconds".into(),
+        reason: t!(
+            "no answer within 10 seconds",
+            "pas de réponse en 10 secondes"
+        )
+        .into(),
     };
     match place {
         Place::Direct(_) => error,
@@ -254,7 +259,13 @@ impl Opened {
             if let Ok(ServerFrame::Reply { id: ID, outcome }) = serde_json::from_slice(&bytes) {
                 return Ok(match outcome {
                     Outcome::Ok(result) => serde_json::from_value(result).map_err(|error| {
-                        RpcError::new(ErrorCode::Internal, format!("unreadable answer: {error}"))
+                        RpcError::new(
+                            ErrorCode::Internal,
+                            t!(
+                                format!("unreadable answer: {error}"),
+                                format!("réponse illisible : {error}")
+                            ),
+                        )
                     }),
                     Outcome::Err(error) => Err(error),
                 });

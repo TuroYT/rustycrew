@@ -8,6 +8,7 @@ use crate::{
 };
 use rustls::{ClientConfig, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
+use rustycrew_i18n::{Text, text};
 use rustycrew_peer::{HEADER, MAX_PAYLOAD};
 use std::{io, sync::Arc};
 use tokio::{
@@ -147,6 +148,7 @@ fn unreachable(address: &Address, error: &io::Error) -> CoreError {
 
 /// Without the number that Rust adds to errors of the system, which tells the user nothing.
 fn plain(reason: &str) -> String {
+    // not translated: what Rust writes
     match reason.split_once(" (os error ") {
         Some((words, _)) => words.to_owned(),
         None => reason.to_owned(),
@@ -174,7 +176,10 @@ fn tls_failed(address: &Address, error: &io::Error) -> CoreError {
     }
 }
 
-const HUNG_UP: &str = "the connection was closed without an answer";
+const HUNG_UP: Text = text!(
+    "the connection was closed without an answer",
+    "la connexion a été fermée sans réponse"
+);
 
 /// A proxy or a tunnel takes the connection, and nothing runs behind it.
 fn hung_up(error: &tungstenite::Error) -> bool {
@@ -197,7 +202,7 @@ fn refused(address: &Address, error: tungstenite::Error) -> CoreError {
         tungstenite::Error::Io(error) => unreachable(address, &error),
         error if hung_up(&error) => CoreError::Unreachable {
             address: place,
-            reason: HUNG_UP.to_owned(),
+            reason: HUNG_UP.get().to_owned(),
         },
         other => CoreError::NotAMachine {
             address: place,
@@ -220,7 +225,7 @@ fn refused_by_connect(origin: &str, error: tungstenite::Error) -> CoreError {
         },
         error if hung_up(&error) => CoreError::ConnectUnreachable {
             address,
-            reason: HUNG_UP.to_owned(),
+            reason: HUNG_UP.get().to_owned(),
         },
         other => CoreError::NotConnect {
             address,

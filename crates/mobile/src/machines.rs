@@ -6,6 +6,7 @@ use crate::{
     error::CoreError,
     shell::{Vault, blocking},
 };
+use rustycrew_i18n::t;
 use rustycrew_peer::{DeviceKey, MachineKey};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -255,7 +256,10 @@ impl Machines {
 fn read(bytes: &[u8]) -> Result<File, CoreError> {
     let file: File = serde_json::from_slice(bytes).map_err(storage)?;
     if file.version > FILE_VERSION {
-        return Err(storage("a newer version of the app wrote it"));
+        return Err(storage(t!(
+            "a newer version of the app wrote it",
+            "une version plus récente de l’appli l’a écrite"
+        )));
     }
     Ok(file)
 }
@@ -314,6 +318,7 @@ mod as_hex {
         let text = String::deserialize(from)?;
         parse(&text)
             .and_then(|bytes| K::read(&bytes))
+            // not translated: an error of the file, for developers
             .ok_or_else(|| D::Error::custom("not a public key"))
     }
 
