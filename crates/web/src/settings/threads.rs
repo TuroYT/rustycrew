@@ -25,7 +25,7 @@ pub fn Threads() -> impl IntoView {
         </Block>
         <Block title={t!("Settling", "Classement")}>
             <NumberRow
-                entry=&index::AUTO_SETTLE unit="days"
+                entry=&index::AUTO_SETTLE unit={t!("days", "jours")}
                 binding=Server::new(|s| s.settle_after_days, |s, v| s.settle_after_days = v)
                 max=MAX_SETTLE_DAYS
             />

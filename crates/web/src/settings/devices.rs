@@ -10,7 +10,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::rpc::{
     ConnectStatusGet, DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses,
 };
@@ -245,8 +245,21 @@ pub fn Devices() -> impl IntoView {
         let count = others.len();
         app.ui.ask(
             Question::new(
-                format!("Revoke {count} other device{}?", if count == 1 { "" } else { "s" }),
-                "They are signed out at once and need a new pairing link to come back. This device stays signed in.",
+                if one(count) {
+                    t!(
+                        format!("Revoke {count} other device?"),
+                        format!("Révoquer {count} autre appareil ?")
+                    )
+                } else {
+                    t!(
+                        format!("Revoke {count} other devices?"),
+                        format!("Révoquer {count} autres appareils ?")
+                    )
+                },
+                t!(
+                    "They are signed out at once and need a new pairing link to come back. This device stays signed in.",
+                    "Ils sont déconnectés immédiatement et auront besoin d’un nouveau lien d’association. Cet appareil reste connecté."
+                ),
             ),
             vec![Choice::danger(t!("Revoke others", "Révoquer les autres"), move || {
                 revoke(others.clone(), t!("Other devices revoked", "Autres appareils révoqués"));

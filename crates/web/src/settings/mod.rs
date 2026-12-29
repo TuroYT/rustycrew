@@ -33,7 +33,7 @@ use crate::ui::{Button, Choice, Glyph, Icon, Kind, Question, Size};
 use index::Entry;
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{Text, t, text};
 use std::time::Duration;
 
 /// Opens the settings at a section, over the screen.
@@ -57,9 +57,9 @@ struct Target(RwSignal<Option<&'static str>>);
 const MARK_FOR: Duration = Duration::from_millis(1400);
 
 /// The navigation: groups in order, with the title of those that show one.
-const GROUPS: [(&str, bool, &[Section]); 5] = [
+const GROUPS: [(Text, bool, &[Section]); 5] = [
     (
-        "Preferences",
+        text!("Preferences", "Préférences"),
         false,
         &[
             Section::General,
@@ -70,7 +70,7 @@ const GROUPS: [(&str, bool, &[Section]); 5] = [
         ],
     ),
     (
-        "Agents",
+        text!("Agents", "Agents"),
         true,
         &[
             Section::Providers,
@@ -79,7 +79,7 @@ const GROUPS: [(&str, bool, &[Section]); 5] = [
         ],
     ),
     (
-        "Code",
+        text!("Code", "Code"),
         true,
         &[
             Section::Projects,
@@ -87,8 +87,16 @@ const GROUPS: [(&str, bool, &[Section]); 5] = [
             Section::Worktrees,
         ],
     ),
-    ("Connections", true, &[Section::Access]),
-    ("More", false, &[Section::About, Section::Archive]),
+    (
+        text!("Connections", "Connexions"),
+        true,
+        &[Section::Access],
+    ),
+    (
+        text!("More", "Plus"),
+        false,
+        &[Section::About, Section::Archive],
+    ),
 ];
 
 fn icon(section: Section) -> Icon {
@@ -279,8 +287,8 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
             .iter()
             .map(|(title, shown, sections)| {
                 view! {
-                    <section aria-label=*title>
-                        <h2 class:unseen=!*shown>{*title}</h2>
+                    <section aria-label=title.get()>
+                        <h2 class:unseen=!*shown>{title.get()}</h2>
                         {sections.iter().map(|&other| link(other)).collect_view()}
                     </section>
                 }

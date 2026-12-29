@@ -15,9 +15,9 @@ use rustycrew_proto::rpc::{Delivery, EditorsList};
 pub fn Chat() -> impl IntoView {
     let app = use_app();
     let mod_enter = if app.commands.is_mac() {
-        "Cmd+Enter"
+        t!("Cmd+Enter", "Cmd+Entrée")
     } else {
-        "Ctrl+Enter"
+        t!("Ctrl+Enter", "Ctrl+Entrée")
     };
     view! {
         <Block title={t!("Composer", "Saisie")}>

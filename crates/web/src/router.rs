@@ -7,6 +7,7 @@
 //! its base, which only the address bar and the links of [`Router::href`] carry.
 
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{ProjectId, ThreadId};
 use std::cell::RefCell;
 use wasm_bindgen::{JsCast, JsValue};
@@ -49,7 +50,7 @@ impl Route {
 
 /// Names the sections in addresses and on screen.
 macro_rules! sections {
-    ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident = $slug:literal, $label:literal;)+ }) => {
+    ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident = $slug:literal, ($label:literal, $fr:literal);)+ }) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum $name { $($(#[$vdoc])* $variant),+ }
@@ -60,7 +61,7 @@ macro_rules! sections {
                 match self { $(Self::$variant => $slug),+ }
             }
             pub fn label(self) -> &'static str {
-                match self { $(Self::$variant => $label),+ }
+                match self { $(Self::$variant => t!($label, $fr)),+ }
             }
             pub fn from_slug(slug: &str) -> Option<Self> {
                 Self::ALL.iter().copied().find(|value| value.slug() == slug)
@@ -72,20 +73,20 @@ macro_rules! sections {
 sections! {
     /// A page of the settings, in the order of their navigation.
     Section {
-        General = "general", "General";
-        Appearance = "appearance", "Appearance";
-        Chat = "chat", "Chat";
-        Diffs = "diffs", "Diffs & pull requests";
-        Keybindings = "keybindings", "Keybindings";
-        Providers = "providers", "Providers";
-        Threads = "threads", "Threads";
-        ScheduledTasks = "scheduled-tasks", "Scheduled tasks";
-        Projects = "projects", "Projects";
-        SourceControl = "source-control", "Source control";
-        Worktrees = "worktrees", "Worktrees";
-        Access = "access", "Sharing & access";
-        About = "about", "About";
-        Archive = "archived", "Archive";
+        General = "general", ("General", "Général");
+        Appearance = "appearance", ("Appearance", "Apparence");
+        Chat = "chat", ("Chat", "Conversation");
+        Diffs = "diffs", ("Diffs & pull requests", "Diffs et pull requests");
+        Keybindings = "keybindings", ("Keybindings", "Raccourcis clavier");
+        Providers = "providers", ("Providers", "Fournisseurs");
+        Threads = "threads", ("Threads", "Fils");
+        ScheduledTasks = "scheduled-tasks", ("Scheduled tasks", "Tâches planifiées");
+        Projects = "projects", ("Projects", "Projets");
+        SourceControl = "source-control", ("Source control", "Contrôle de source");
+        Worktrees = "worktrees", ("Worktrees", "Worktrees");
+        Access = "access", ("Sharing & access", "Partage et accès");
+        About = "about", ("About", "À propos");
+        Archive = "archived", ("Archive", "Archive");
     }
 }
 

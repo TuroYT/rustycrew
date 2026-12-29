@@ -37,6 +37,10 @@ const SILENT: &[&str] = &[
     "text",
     // The rows of the settings: the macro asks for both languages.
     "entries",
+    // The settings of this device, named in both languages where they are listed.
+    "choices",
+    // The pages of the settings, the same way.
+    "sections",
     "assert",
     "assert_eq",
     "assert_ne",

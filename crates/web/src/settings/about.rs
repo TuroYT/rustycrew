@@ -5,7 +5,7 @@ use crate::app::use_app;
 use crate::state::shell::ServerInfo;
 use crate::ui::{Button, Icon, copy};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{Text, t, text};
 use rustycrew_proto::{Access, PROTOCOL_VERSION};
 
 fn access_label(access: Access) -> &'static str {
@@ -31,7 +31,10 @@ fn browser() -> String {
 
 /// What RustyCrew is, and where it comes from. The one place of the product that names T3 Code, with
 /// the import from it.
-const ORIGIN: &str = "RustyCrew is an unofficial Rust transcription of T3 Code, which is published under the MIT licence. It is not affiliated with the authors of T3 Code.";
+const ORIGIN: Text = text!(
+    "RustyCrew is an unofficial Rust transcription of T3 Code, which is published under the MIT licence. It is not affiliated with the authors of T3 Code.",
+    "RustyCrew est une transcription non officielle en Rust de T3 Code, publié sous licence MIT. Il n’est pas affilié aux auteurs de T3 Code."
+);
 
 /// Where everything is on a server of either system.
 fn data_folder(windows: bool) -> &'static str {
@@ -81,7 +84,7 @@ pub fn About() -> impl IntoView {
     };
     view! {
         <Block title="RustyCrew">
-            <p class="srow-plain" data-about-origin="">{ORIGIN}</p>
+            <p class="srow-plain" data-about-origin="">{ORIGIN.get()}</p>
         </Block>
         <Block title={t!("This installation", "Cette installation")}>
             <Fact label={t!("Version", "Version")} value=text(|s| s.version.clone())/>
@@ -115,8 +118,8 @@ mod tests {
 
     #[test]
     fn the_origin_is_stated_plainly() {
-        assert!(ORIGIN.contains("unofficial") && ORIGIN.contains("MIT"));
-        assert!(ORIGIN.contains("not affiliated"));
+        assert!(ORIGIN.en.contains("unofficial") && ORIGIN.en.contains("MIT"));
+        assert!(ORIGIN.en.contains("not affiliated"));
     }
 
     #[test]
