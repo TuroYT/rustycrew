@@ -12,13 +12,17 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{Text, t, text};
 use rustycrew_proto::rpc::{GitTotals, PrRefresh};
 use rustycrew_proto::{
     DiffScope, DiffTotals, GitOperation, GitProgress, GitStatus, GitTarget, Millis, ProjectId,
     ThreadId,
 };
 
-const READ_ONLY: &str = "This connection cannot change source control.";
+const READ_ONLY: Text = text!(
+    "This connection cannot change source control.",
+    "Cette connexion ne permet pas de modifier la gestion de versions."
+);
 
 /// The project of a thread, and whether it is a git repository.
 fn project_of(app: App, thread_id: ThreadId) -> Memo<Option<(ProjectId, bool)>> {
@@ -56,10 +60,11 @@ fn Initialize(project_id: ProjectId) -> impl IntoView {
         <button
             type="button" class="details-row"
             disabled=read_only
-            data-tip=move || read_only.get().then_some(READ_ONLY)
+            data-tip=move || read_only.get().then_some(READ_ONLY.get())
+            // not translated
             on:click=move |_| app.open_terminal(&project_id, Some("git init".into()))
         >
-            <Glyph icon=Icon::GitBranchPlus/><span class="truncate">"Initialize Git"</span>
+            <Glyph icon=Icon::GitBranchPlus/><span class="truncate">{t!("Initialize Git", "Initialiser Git")}</span>
         </button>
     }
 }
@@ -121,10 +126,13 @@ fn Group(repo: Repo) -> impl IntoView {
         repo.status.with(|_| ());
         let mut quick = match repo.read(plan::quick) {
             Some(quick) => quick,
-            None => Quick::blocked("Commit", repo.error().unwrap_or(plan::NO_STATUS.into())),
+            None => Quick::blocked(
+                "Commit", // not translated
+                repo.error().unwrap_or(plan::NO_STATUS.get().into()),
+            ),
         };
         if read_only {
-            quick.action = Err(READ_ONLY.into());
+            quick.action = Err(READ_ONLY.get().into());
         }
         quick
     });
@@ -132,7 +140,7 @@ fn Group(repo: Repo) -> impl IntoView {
     // Only what changes is drawn again: an output line leaves the buttons alone.
     let is_running = Memo::new(move |_| running.with(Option::is_some));
     view! {
-        <div class="git-group" class:git-running=is_running role="group" aria-label="Git actions">
+        <div class="git-group" class:git-running=is_running role="group" aria-label={t!("Git actions", "Actions Git")}>
             {move || {
                 if is_running.get() {
                     view! { <Running repo running stopping/> }.into_any()
@@ -163,7 +171,7 @@ fn Running(repo: Repo, running: Memo<Option<Progress>>, stopping: RwSignal<bool>
             <Spinner/>
             <span class="git-state-text">
                 <span role="status">
-                    {move || if stopping.get() { Some("Cancelling...".into()) } else { label.get() }}
+                    {move || if stopping.get() { Some(t!("Cancelling...", "Annulation…").into()) } else { label.get() }}
                 </span>
                 {move || output.get().map(|line| {
                     view! { <small class="truncate" data-tip=line.clone()>{line.clone()}</small> }
@@ -178,7 +186,7 @@ fn Running(repo: Repo, running: Memo<Option<Progress>>, stopping: RwSignal<bool>
                 <Button
                     kind=Kind::GhostDestructive size=Size::Xs disabled=stopping
                     on:click=move |_| work::cancel(repo.app, &repo.thread())
-                >"Cancel"</Button>
+                >{t!("Cancel", "Annuler")}</Button>
             </span>
         </Show>
     }
@@ -204,9 +212,10 @@ fn icon_of(quick: &Quick) -> Icon {
         Ok(Action::Pull) => Icon::CloudDownload,
         Ok(Action::Request | Action::CommitPushRequest) => Icon::GitPullRequestArrow,
         Err(_) => match quick.label.as_str() {
-            "Commit" => Icon::GitCommitHorizontal,
-            "Push" | "Commit & push" => Icon::CloudUpload,
-            "Pull" => Icon::CloudDownload,
+            "Commit" => Icon::GitCommitHorizontal, // not translated
+            "Push" => Icon::CloudUpload,           // not translated
+            "Pull" => Icon::CloudDownload,         // not translated
+            label if label == t!("Commit & push", "Commit et push") => Icon::CloudUpload,
             _ => Icon::Info,
         },
     }
@@ -255,7 +264,7 @@ fn entry(
 ) -> MenuEntry {
     let read_only = untrack(|| !repo.app.shell.full_access());
     let reason = if read_only {
-        Some(READ_ONLY.into())
+        Some(READ_ONLY.get().into())
     } else {
         reason
     };
@@ -275,7 +284,7 @@ fn entries(repo: Repo, status: &GitStatus) -> Vec<MenuEntry> {
     let reason = plan::commit_obstacle(status).map(str::to_owned);
     let mut entries = vec![entry(
         repo,
-        "Commit".into(),
+        "Commit".into(), // not translated
         Icon::GitCommitHorizontal,
         reason,
         commit,
@@ -283,10 +292,13 @@ fn entries(repo: Repo, status: &GitStatus) -> Vec<MenuEntry> {
     if status.has_remote {
         let reason = plan::push_obstacle(status).map(str::to_owned);
         let push = move || begin(repo, Action::Push);
-        entries.push(entry(repo, "Push".into(), Icon::CloudUpload, reason, push));
+        entries.push(entry(repo, "Push".into(), Icon::CloudUpload, reason, push)); // not translated
         if !plan::has_open_request(status) {
             let reason = plan::request_obstacle(status);
-            let label = format!("Create {}", term.short);
+            let label = t!(
+                format!("Create {}", term.short),
+                format!("Créer la {}", term.short)
+            );
             let icon = Icon::GitPullRequestArrow;
             entries.push(entry(repo, label, icon, reason, move || {
                 begin(repo, Action::Request);
@@ -294,12 +306,24 @@ fn entries(repo: Repo, status: &GitStatus) -> Vec<MenuEntry> {
         }
     }
     let note = if status.branch.is_none() {
-        Some(format!(
-            "Detached HEAD: create and check out a branch to enable push and {} actions.",
-            term.long
+        Some(t!(
+            format!(
+                "Detached HEAD: create and check out a branch to enable push and {} actions.",
+                term.long
+            ),
+            format!(
+                "HEAD détachée : créez une branche et placez-vous dessus pour le push et la {}.",
+                term.long
+            )
         ))
     } else if status.behind > 0 && status.files.is_empty() {
-        Some("Behind upstream. Pull/rebase first.".into())
+        Some(
+            t!(
+                "Behind upstream. Pull/rebase first.",
+                "En retard sur la branche distante. Faites d’abord un pull ou un rebase."
+            )
+            .into(),
+        )
     } else {
         None
     };
@@ -315,7 +339,7 @@ fn Options(repo: Repo) -> impl IntoView {
     };
     view! {
         <MenuButton
-            label="Git action options" class="git-options" align=Align::End entries=list
+            label={t!("Git action options", "Options des actions Git")} class="git-options" align=Align::End entries=list
             disabled=Signal::derive(move || repo.read(|_| ()).is_none())
         >
             <Glyph icon=Icon::ChevronDown/>
@@ -354,12 +378,14 @@ fn totals(branch: DiffTotals, uncommitted: Option<&DiffTotals>, current: Option<
         uncommitted.filter(|totals| on_base || (is_nothing(&branch) && !is_nothing(totals)));
     match uncommitted {
         Some(totals) => Totals {
-            label: Some("Uncommitted".into()),
+            label: Some(t!("Uncommitted", "Non commité").into()),
             additions: totals.additions,
             deletions: totals.deletions,
         },
         None => Totals {
-            label: branch.base.map(|base| format!("vs {base}")),
+            label: branch
+                .base
+                .map(|base| t!(format!("vs {base}"), format!("vs {base}"))),
             additions: branch.additions,
             deletions: branch.deletions,
         },
@@ -442,7 +468,7 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
             on:click=move |_| panel::open(app, Surface::DIFF)
         >
             <Glyph icon=Icon::FileDiff/>
-            <span>"Changes"</span>
+            <span>{t!("Changes", "Changements")}</span>
             {move || label().map(|label| view! {
                 <span class="git-base truncate" data-tip=label.clone()><bdi>{label.clone()}</bdi></span>
             })}
@@ -452,7 +478,7 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
                     <span class="git-counting">
                         <Skeleton width="1.25rem" height="0.75rem"/>
                         <Skeleton width="1.25rem" height="0.75rem"/>
-                        <span class="unseen">"Loading totals"</span>
+                        <span class="unseen">{t!("Loading totals", "Chargement des totaux")}</span>
                     </span>
                 })
             >

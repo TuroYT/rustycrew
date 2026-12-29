@@ -12,6 +12,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{PrDetailGet, PrRefresh};
 use rustycrew_proto::{Mergeable, PrDetail, PrState, ReviewDecision, ThreadId};
 use std::time::Duration;
@@ -22,11 +23,11 @@ const CHECK_AGAIN: Duration = Duration::from_secs(30);
 
 fn state_name(state: PrState) -> &'static str {
     match state {
-        PrState::Draft => "Draft",
-        PrState::Open => "Open",
-        PrState::Merged => "Merged",
-        PrState::Closed => "Closed",
-        PrState::Unknown => "Unknown state",
+        PrState::Draft => t!("Draft", "Brouillon"),
+        PrState::Open => t!("Open", "Ouverte"),
+        PrState::Merged => t!("Merged", "Fusionnée"),
+        PrState::Closed => t!("Closed", "Fermée"),
+        PrState::Unknown => t!("Unknown state", "État inconnu"),
     }
 }
 
@@ -37,15 +38,27 @@ fn is_open(state: PrState) -> bool {
 /// Icon, class and words of the review. `None` when none is asked for.
 fn review_of(detail: &PrDetail) -> Option<(Icon, &'static str, &'static str)> {
     match detail.review {
-        ReviewDecision::Approved => Some((Icon::UserCheck, "review-approved", "Approved")),
-        ReviewDecision::ChangesRequested => {
-            Some((Icon::UserRoundX, "review-changes", "Changes requested"))
-        }
-        ReviewDecision::ReviewRequired => {
-            Some((Icon::UserRound, "review-awaited", "Awaiting review"))
-        }
+        ReviewDecision::Approved => Some((
+            Icon::UserCheck,
+            "review-approved",
+            t!("Approved", "Approuvée"),
+        )),
+        ReviewDecision::ChangesRequested => Some((
+            Icon::UserRoundX,
+            "review-changes",
+            t!("Changes requested", "Modifications demandées"),
+        )),
+        ReviewDecision::ReviewRequired => Some((
+            Icon::UserRound,
+            "review-awaited",
+            t!("Awaiting review", "Relecture attendue"),
+        )),
         ReviewDecision::None => (is_open(detail.pr.state) && !detail.reviewers.is_empty())
-            .then_some((Icon::UserRound, "review-awaited", "Awaiting review")),
+            .then_some((
+                Icon::UserRound,
+                "review-awaited",
+                t!("Awaiting review", "Relecture attendue"),
+            )),
     }
 }
 
@@ -156,7 +169,7 @@ pub fn PullRequestPanel(thread_id: ThreadId, number: u64) -> impl IntoView {
         match request.found.get() {
             Load::Waiting | Load::Ready(Some(_)) => view! {
                 <div class="request" aria-busy="true">
-                    <span class="unseen" role="status">"Loading the pull request"</span>
+                    <span class="unseen" role="status">{t!("Loading the pull request", "Chargement de la pull request")}</span>
                     <Skeleton width="70%" height="1.25rem"/>
                     <Skeleton width="45%"/>
                     <Skeleton height="8rem"/>
@@ -165,17 +178,17 @@ pub fn PullRequestPanel(thread_id: ThreadId, number: u64) -> impl IntoView {
             .into_any(),
             Load::Failed(error) => view! {
                 <div class="empty">
-                    <h2>"The pull request could not be read"</h2>
+                    <h2>{t!("The pull request could not be read", "Impossible de lire la pull request")}</h2>
                     <pre class="panel-failure">{error.message}</pre>
-                    <Button on:click=retry>"Try again"</Button>
+                    <Button on:click=retry>{t!("Try again", "Réessayer")}</Button>
                 </div>
             }
             .into_any(),
             Load::Ready(None) => view! {
                 <div class="empty">
-                    <h2>{format!("Pull request #{number} was not found")}</h2>
-                    <p>"It may have been deleted, or the gh tool of the server cannot see it."</p>
-                    <Button on:click=retry>"Try again"</Button>
+                    <h2>{t!(format!("Pull request #{number} was not found"), format!("Pull request #{number} introuvable"))}</h2>
+                    <p>{t!("It may have been deleted, or the gh tool of the server cannot see it.", "Elle a peut-être été supprimée, ou l’outil gh du serveur ne la voit pas.")}</p>
+                    <Button on:click=retry>{t!("Try again", "Réessayer")}</Button>
                 </div>
             }
             .into_any(),
@@ -221,33 +234,33 @@ fn Detail(
                     </p>
                     {conflicts.then(|| view! {
                         <p class="request-conflict">
-                            <Glyph icon=Icon::TriangleAlert/>{format!("Conflicts with {}", pr.base)}
+                            <Glyph icon=Icon::TriangleAlert/>{t!(format!("Conflicts with {}", pr.base), format!("En conflit avec {}", pr.base))}
                         </p>
                     })}
                     <div class="request-links">
                         <a
                             class=button_classes(Kind::Outline, Size::Xs)
                             href=pr.url.clone() target="_blank" rel="noopener noreferrer"
-                        ><Glyph icon=Icon::ExternalLink/>"Open in browser"</a>
+                        ><Glyph icon=Icon::ExternalLink/>{t!("Open in browser", "Ouvrir dans le navigateur")}</a>
                         <IconButton
-                            icon=Icon::RefreshCw label="Refresh" size=Size::Xs disabled=asking
+                            icon=Icon::RefreshCw label={t!("Refresh", "Actualiser")} size=Size::Xs disabled=asking
                             on:click=move |event| on_refresh.run(event)
                         />
                     </div>
                 </header>
                 <Facts review reviewers labels/>
                 <section>
-                    <h3>"Description"</h3>
+                    <h3>{t!("Description", "Description")}</h3>
                     {if body.trim().is_empty() {
-                        view! { <p class="note"><em>"No description provided."</em></p> }.into_any()
+                        view! { <p class="note"><em>{t!("No description provided.", "Aucune description.")}</em></p> }.into_any()
                     } else {
                         view! { <Markdown text=body streaming=false/> }.into_any()
                     }}
                     {truncated.then(|| view! {
-                        <p class="note">"Some of the text or of the comments was left out here. Open it in the browser to read the rest."</p>
+                        <p class="note">{t!("Some of the text or of the comments was left out here. Open it in the browser to read the rest.", "Une partie du texte ou des commentaires n’est pas affichée ici. Ouvrez-la dans le navigateur pour lire la suite.")}</p>
                     })}
                 </section>
-                <section><h3>"Checks"</h3><Checks checks/></section>
+                <section><h3>{t!("Checks", "Vérifications")}</h3><Checks checks/></section>
                 <Comments comments reviews_error asking on_retry=on_refresh/>
             </article>
     }
@@ -263,7 +276,7 @@ fn Facts(
     view! {
         <dl class="request-facts">
             {has_review.then(|| view! {
-                <dt><Glyph icon=Icon::Users/>"Reviewers"</dt>
+                <dt><Glyph icon=Icon::Users/>{t!("Reviewers", "Relecteurs")}</dt>
                 <dd>
                     {review.map(|(icon, class, words)| view! {
                         <span class=class><Glyph icon/>{words}</span>
@@ -272,7 +285,7 @@ fn Facts(
                 </dd>
             })}
             {(!labels.is_empty()).then(|| view! {
-                <dt><Glyph icon=Icon::Tag/>"Labels"</dt>
+                <dt><Glyph icon=Icon::Tag/>{t!("Labels", "Étiquettes")}</dt>
                 <dd>{labels.into_iter().map(|name| view! {
                     <span class="badge badge-outline" dir="auto">{name}</span>
                 }).collect_view()}</dd>

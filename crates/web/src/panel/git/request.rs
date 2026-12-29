@@ -7,6 +7,7 @@ use crate::panel::drafts::{self, Field};
 use crate::ui::{Button, Dialog, Icon, Kind, Size, Switch};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{one, t};
 use rustycrew_proto::ThreadId;
 use rustycrew_proto::rpc::{PrDraft, PrText};
 
@@ -59,7 +60,14 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
                             text.try_set(before.clone());
                         };
                         let toasts = app.ui.toasts;
-                        toasts.with_action("Your text was replaced by the draft", "Undo", undo);
+                        toasts.with_action(
+                            t!(
+                                "Your text was replaced by the draft",
+                                "Le brouillon a remplacé votre texte"
+                            ),
+                            t!("Undo", "Annuler"),
+                            undo,
+                        );
                     }
                 }
                 Err(error) => {
@@ -80,8 +88,9 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
         repo.read(|status| {
             let from = status.branch.as_deref()?;
             let base = status.default_branch.as_deref()?;
-            Some(format!(
-                "From {from} into {base}. Commits are pushed first if needed."
+            Some(t!(
+                format!("From {from} into {base}. Commits are pushed first if needed."),
+                format!("De {from} vers {base}. Les commits sont d’abord envoyés si besoin.")
             ))
         })
         .flatten()
@@ -105,13 +114,16 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
     };
     view! {
         <Dialog
-            title=Signal::derive(move || format!("Create {}", term().long))
+            title=Signal::derive(move || t!(
+                format!("Create {}", term().long),
+                format!("Créer une {}", term().long)
+            ))
             description=Signal::derive(into)
             on_close=move |()| app.ui.close_overlay()
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>"Cancel"</Button>
+                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>{t!("Cancel", "Annuler")}</Button>
                 <Button kind=Kind::Primary size=Size::Sm disabled=unready on:click=move |_| open()>
-                    {move || format!("Create {}", term().short)}
+                    {move || t!(format!("Create {}", term().short), format!("Créer la {}", term().short))}
                 </Button>
             }.into_any())
         >
@@ -125,10 +137,10 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
                 }
             >
                 <label>
-                    "Title"
+                    {t!("Title", "Titre")}
                     <input
                         type="text" class="input" dir="auto" autocomplete="off" autofocus
-                        placeholder=move || if drafting.get() { "Writing a title..." } else { "" }
+                        placeholder=move || if drafting.get() { t!("Writing a title...", "Rédaction d’un titre…") } else { "" }
                         prop:value=move || text.with(|text| text.title.clone())
                         on:input=move |event| {
                             write(PrText { title: event_target_value(&event), ..text.get_untracked() });
@@ -136,10 +148,14 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
                     />
                 </label>
                 <label>
-                    "Description"
+                    {t!("Description", "Description")}
                     <textarea
                         class="input" rows="8" dir="auto"
-                        placeholder=move || if drafting.get() { "Writing a description..." } else { "In Markdown" }
+                        placeholder=move || if drafting.get() {
+                            t!("Writing a description...", "Rédaction d’une description…")
+                        } else {
+                            t!("In Markdown", "En Markdown")
+                        }
                         prop:value=move || text.with(|text| text.body.clone())
                         on:input=move |event| {
                             write(PrText { body: event_target_value(&event), ..text.get_untracked() });
@@ -147,18 +163,29 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
                     ></textarea>
                 </label>
                 <div class="request-tools">
-                    <Switch label="Open as draft" checked=as_draft on_change=move |on| as_draft.set(on)/>
+                    <Switch label={t!("Open as draft", "Ouvrir en brouillon")} checked=as_draft on_change=move |on| as_draft.set(on)/>
                     <Button
                         kind=Kind::GhostMuted size=Size::Xs icon=Icon::RefreshCw busy=drafting
                         on:click=move |_| draft()
-                    >"Write again"</Button>
+                    >{t!("Write again", "Rédiger à nouveau")}</Button>
                 </div>
                 {move || problem.get().map(|message| view! {
                     <p class="commit-error" role="alert">{message}</p>
                 })}
                 <Show when=move || { left_out.get() > 0 }>
                     <p class="note">
-                        {move || format!("{} not committed will not be part of it.", count(left_out.get(), "changed file"))}
+                        {move || {
+                            let left = left_out.get();
+                            let files = count(left, t!("changed file", "fichier modifié"), t!("changed files", "fichiers modifiés"));
+                            t!(
+                                format!("{files} not committed will not be part of it."),
+                                if one(left) {
+                                    format!("{files} non commité n’en fera pas partie.")
+                                } else {
+                                    format!("{files} non commités n’en feront pas partie.")
+                                }
+                            )
+                        }}
                     </p>
                 </Show>
             </div>

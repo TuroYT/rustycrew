@@ -1,5 +1,6 @@
 //! What git can do next for a thread, and why it cannot do the rest.
 
+use rustycrew_i18n::{Text, t, text};
 use rustycrew_proto::{GitHost, GitStatus, PrState};
 
 /// How the host calls a change request.
@@ -14,9 +15,12 @@ pub struct Term {
 impl Term {
     pub fn of(host: GitHost) -> Self {
         let (short, long) = match host {
-            GitHost::GitHub => ("PR", "pull request"),
-            GitHost::GitLab => ("MR", "merge request"),
-            GitHost::Other => ("change request", "change request"),
+            GitHost::GitHub => ("PR", "pull request"), // not translated
+            GitHost::GitLab => ("MR", "merge request"), // not translated
+            GitHost::Other => (
+                t!("change request", "demande de modification"),
+                t!("change request", "demande de modification"),
+            ),
         };
         Self { short, long }
     }
@@ -72,9 +76,18 @@ impl Quick {
     }
 }
 
-const UP_TO_DATE: &str = "Branch is up to date. No action needed.";
-pub const NO_STATUS: &str = "Git status is unavailable.";
-const NO_REMOTE: &str = "Add an \"origin\" remote before pushing.";
+const UP_TO_DATE: Text = text!(
+    "Branch is up to date. No action needed.",
+    "La branche est à jour. Rien à faire."
+);
+pub const NO_STATUS: Text = text!(
+    "Git status is unavailable.",
+    "L’état de Git est indisponible."
+);
+const NO_REMOTE: Text = text!(
+    "Add an \"origin\" remote before pushing.",
+    "Ajoutez un dépôt distant « origin » avant le push."
+);
 
 pub fn is_default(status: &GitStatus) -> bool {
     status.branch.is_some() && status.branch == status.default_branch
@@ -99,71 +112,102 @@ fn has_unpushed(status: &GitStatus) -> bool {
 pub fn quick(status: &GitStatus) -> Quick {
     let term = Term::of(status.host);
     if status.branch.is_none() {
-        let reason = format!(
-            "Create and checkout a ref before pushing or opening a {}.",
-            term.long
+        let reason = t!(
+            format!(
+                "Create and checkout a ref before pushing or opening a {}.",
+                term.long
+            ),
+            format!(
+                "Créez une branche et placez-vous dessus avant de faire un push ou d’ouvrir une {}.",
+                term.long
+            )
         );
-        return Quick::blocked("Commit", reason);
+        return Quick::blocked("Commit", reason); // not translated
     }
     // A request can be opened from here, and would be the next step.
     let wants_request = !has_open_request(status) && !is_default(status) && status.can_open_pr;
     if !status.files.is_empty() {
         return if status.behind > 0 || !status.has_remote {
-            Quick::new("Commit", Action::Commit)
+            Quick::new("Commit", Action::Commit) // not translated
         } else if wants_request {
-            let label = format!("Commit, push & {}", term.short);
+            let label = t!(
+                format!("Commit, push & {}", term.short),
+                format!("Commit, push et {}", term.short)
+            );
             Quick::new(label, Action::CommitPushRequest)
         } else {
-            Quick::new("Commit & push", Action::CommitPush)
+            Quick::new(t!("Commit & push", "Commit et push"), Action::CommitPush)
         };
     }
     match (status.ahead > 0, status.behind > 0) {
         (true, true) => {
             return Quick::blocked(
-                "Sync ref",
-                "Branch has diverged from upstream. Rebase/merge first.",
+                t!("Sync ref", "Synchroniser"),
+                t!(
+                    "Branch has diverged from upstream. Rebase/merge first.",
+                    "La branche a divergé de la branche distante. Faites d’abord un rebase ou un merge."
+                ),
             );
         }
-        (false, true) => return Quick::new("Pull", Action::Pull),
+        (false, true) => return Quick::new("Pull", Action::Pull), // not translated
         _ => {}
     }
     if has_unpushed(status) {
         return if !status.has_remote {
-            Quick::blocked("Push", NO_REMOTE)
+            Quick::blocked("Push", NO_REMOTE.get()) // not translated
         } else if wants_request {
-            let label = format!("Push & create {}", term.short);
+            let label = t!(
+                format!("Push & create {}", term.short),
+                format!("Push et créer la {}", term.short)
+            );
             Quick::new(label, Action::Request)
         } else {
-            Quick::new("Push", Action::Push)
+            Quick::new("Push", Action::Push) // not translated
         };
     }
     if wants_request && status.ahead_of_default > 0 && status.has_remote {
-        return Quick::new(format!("Create {}", term.short), Action::Request);
+        let label = t!(
+            format!("Create {}", term.short),
+            format!("Créer la {}", term.short)
+        );
+        return Quick::new(label, Action::Request);
     }
     if status.upstream.is_none() && status.has_remote && !has_open_request(status) {
-        return Quick::blocked("Push", "No local commits to push.");
+        return Quick::blocked(
+            "Push", // not translated
+            t!("No local commits to push.", "Aucun commit local à envoyer."),
+        );
     }
-    Quick::blocked("Commit", UP_TO_DATE)
+    Quick::blocked("Commit", UP_TO_DATE.get()) // not translated
 }
 
 /// Why nothing can be committed.
 pub fn commit_obstacle(status: &GitStatus) -> Option<&'static str> {
-    status
-        .files
-        .is_empty()
-        .then_some("Worktree is clean. Make changes before committing.")
+    status.files.is_empty().then_some(t!(
+        "Worktree is clean. Make changes before committing.",
+        "Rien n’a changé dans le worktree. Modifiez des fichiers avant de faire un commit."
+    ))
 }
 
 /// Why nothing can be pushed.
 pub fn push_obstacle(status: &GitStatus) -> Option<&'static str> {
     if status.branch.is_none() {
-        Some("Detached HEAD: check out a branch before pushing.")
+        Some(t!(
+            "Detached HEAD: check out a branch before pushing.",
+            "HEAD détachée : placez-vous sur une branche avant le push."
+        ))
     } else if status.behind > 0 {
-        Some("Branch is behind upstream. Pull/rebase before pushing.")
+        Some(t!(
+            "Branch is behind upstream. Pull/rebase before pushing.",
+            "La branche est en retard sur la branche distante. Faites un pull ou un rebase avant le push."
+        ))
     } else if !status.has_remote {
-        Some(NO_REMOTE)
+        Some(NO_REMOTE.get())
     } else if !has_unpushed(status) {
-        Some("No local commits to push.")
+        Some(t!(
+            "No local commits to push.",
+            "Aucun commit local à envoyer."
+        ))
     } else {
         None
     }
@@ -173,18 +217,37 @@ pub fn push_obstacle(status: &GitStatus) -> Option<&'static str> {
 pub fn request_obstacle(status: &GitStatus) -> Option<String> {
     let term = Term::of(status.host);
     let reason = if status.branch.is_none() {
-        format!(
-            "Detached HEAD: check out a branch before creating a {}.",
-            term.long
+        t!(
+            format!(
+                "Detached HEAD: check out a branch before creating a {}.",
+                term.long
+            ),
+            format!(
+                "HEAD détachée : placez-vous sur une branche avant de créer une {}.",
+                term.long
+            )
         )
     } else if !status.can_open_pr {
-        "Pull requests need a GitHub repository and the gh tool, signed in on the server. Run gh auth login there.".into()
+        t!(
+            "Pull requests need a GitHub repository and the gh tool, signed in on the server. Run gh auth login there.",
+            "Les pull requests demandent un dépôt GitHub et l’outil gh, connecté sur le serveur. Lancez-y gh auth login."
+        )
+        .into()
     } else if is_default(status) || status.ahead_of_default == 0 {
-        format!("No local commits to include in a {}.", term.long)
+        t!(
+            format!("No local commits to include in a {}.", term.long),
+            format!("Aucun commit local à mettre dans une {}.", term.long)
+        )
     } else if status.behind > 0 {
-        format!(
-            "Branch is behind upstream. Pull/rebase before creating a {}.",
-            term.long
+        t!(
+            format!(
+                "Branch is behind upstream. Pull/rebase before creating a {}.",
+                term.long
+            ),
+            format!(
+                "La branche est en retard sur la branche distante. Faites un pull ou un rebase avant de créer une {}.",
+                term.long
+            )
         )
     } else {
         return None;
@@ -203,22 +266,39 @@ pub struct Guard {
 /// `None` when the action leaves the default branch of the remote alone.
 pub fn guard(action: Action, status: &GitStatus) -> Option<Guard> {
     let branch = status.branch.as_deref().filter(|_| is_default(status))?;
-    let (title, does, go_on) = match action {
+    let (title, text, go_on) = match action {
         Action::Commit | Action::Pull => return None,
         Action::Push | Action::Request => (
-            "Push to default ref?",
-            "push local commits",
-            format!("Push to {branch}"),
+            t!("Push to default ref?", "Push sur la branche par défaut ?"),
+            t!(
+                format!(
+                    "This action will push local commits on \"{branch}\". You can continue on this ref or create a feature ref and run the same action there."
+                ),
+                format!(
+                    "Cette action va envoyer les commits locaux sur « {branch} ». Vous pouvez continuer sur cette branche, ou créer une branche de travail et y lancer la même action."
+                )
+            ),
+            t!(format!("Push to {branch}"), format!("Push sur {branch}")),
         ),
         Action::CommitPush | Action::CommitPushRequest => (
-            "Commit & push to default ref?",
-            "commit and push changes",
-            format!("Commit & push to {branch}"),
+            t!(
+                "Commit & push to default ref?",
+                "Commit et push sur la branche par défaut ?"
+            ),
+            t!(
+                format!(
+                    "This action will commit and push changes on \"{branch}\". You can continue on this ref or create a feature ref and run the same action there."
+                ),
+                format!(
+                    "Cette action va faire un commit et un push des changements sur « {branch} ». Vous pouvez continuer sur cette branche, ou créer une branche de travail et y lancer la même action."
+                )
+            ),
+            t!(
+                format!("Commit & push to {branch}"),
+                format!("Commit et push sur {branch}")
+            ),
         ),
     };
-    let text = format!(
-        "This action will {does} on \"{branch}\". You can continue on this ref or create a feature ref and run the same action there."
-    );
     Some(Guard { title, text, go_on })
 }
 
@@ -381,7 +461,7 @@ mod tests {
             has_remote: false,
             ..ahead
         };
-        assert_eq!(quick(&alone), Quick::blocked("Push", NO_REMOTE));
+        assert_eq!(quick(&alone), Quick::blocked("Push", NO_REMOTE.get()));
     }
 
     #[test]
@@ -397,8 +477,11 @@ mod tests {
 
     #[test]
     fn nothing_to_do_says_why() {
-        assert_eq!(quick(&status()), Quick::blocked("Commit", UP_TO_DATE));
-        assert_eq!(quick(&on_main()), Quick::blocked("Commit", UP_TO_DATE));
+        assert_eq!(quick(&status()), Quick::blocked("Commit", UP_TO_DATE.get()));
+        assert_eq!(
+            quick(&on_main()),
+            Quick::blocked("Commit", UP_TO_DATE.get())
+        );
         let new = GitStatus {
             upstream: None,
             ..status()

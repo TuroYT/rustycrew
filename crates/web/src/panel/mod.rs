@@ -19,6 +19,7 @@ pub mod terminal;
 mod tree;
 
 pub use file_icon::FileIcon;
+use rustycrew_i18n::one;
 pub use state::{Panels, Surface, Tab, ThreadPanel};
 
 use crate::app::App;
@@ -236,9 +237,9 @@ fn fence(text: &str) -> String {
 }
 
 /// `1 file`, `3 files`.
-fn count(number: usize, one: &str) -> String {
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {one}{plural}")
+fn count(number: usize, singular: &str, plural: &str) -> String {
+    let noun = if one(number) { singular } else { plural };
+    format!("{number} {noun}")
 }
 
 fn copy_path(app: App, path: &str) -> MenuEntry {
@@ -270,8 +271,8 @@ mod tests {
 
     #[test]
     fn counts_agree_with_their_noun() {
-        assert_eq!(count(0, "file"), "0 files");
-        assert_eq!(count(1, "file"), "1 file");
-        assert_eq!(count(2, "file"), "2 files");
+        assert_eq!(count(0, "file", "files"), "0 files");
+        assert_eq!(count(1, "file", "files"), "1 file");
+        assert_eq!(count(2, "file", "files"), "2 files");
     }
 }
