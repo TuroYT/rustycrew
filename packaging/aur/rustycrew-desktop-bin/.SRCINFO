@@ -12,6 +12,7 @@ pkgbase = rustycrew-desktop-bin
 	depends = git
 	depends = glib2
 	depends = glibc
+	depends = gst-plugins-good
 	depends = gtk3
 	depends = hicolor-icon-theme
 	depends = libgcc

@@ -29,6 +29,8 @@ This list is made from the program.
 | Thread notifications | System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the page is hidden. |
 | Only when a thread needs you | Approvals, questions and failures. Finished turns stay quiet. |
 | In-app notifications | Show a toast when another thread finishes, fails, or needs input or approval while you are in another thread. |
+| Sounds | A short sound when a thread finishes, fails, or needs input or approval. Applies to this device. |
+| Try the sounds | One for a finished turn, one for a thread that needs you. |
 | Project order | Order of projects in the sidebar project picker and command palette. |
 | Working section | Fold working and monitoring threads into a Working section. |
 | Unpin confirmation | Ask before unpinning a thread from the pinned section. |

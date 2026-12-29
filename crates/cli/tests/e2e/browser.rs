@@ -244,6 +244,76 @@ async fn a_link_pairs_a_browser_that_talks_to_an_agent_and_to_a_shell() {
     page.check();
 }
 
+/// The notes are counted: nobody listens to the tests.
+#[tokio::test]
+async fn a_thread_that_ends_or_asks_rings() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (_server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("hello")),
+            ..thread_in(&project, CLAUDE, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    // One more, for later, when the sounds are off.
+    let other = client
+        .call(thread_in(&project, CLAUDE, PermissionMode::FullAccess))
+        .await;
+    client.follow(&other.id).await;
+    let pairing = run(&world, &["pair"]).await;
+    let mut page = chrome.open(pairing.stdout.lines().next().unwrap()).await;
+    page.sees("shop").await;
+    page.eval(
+        "window.rung = []; const make = BaseAudioContext.prototype.createOscillator; \
+         BaseAudioContext.prototype.createOscillator = function () { \
+         const tone = make.call(this); rung.push(tone); return tone }",
+    )
+    .await;
+    let rung = |notes: &str| format!("rung.map((tone) => tone.type).join() === '{notes}'");
+
+    page.press("hello").await;
+    page.sees("You said: hello").await;
+    page.type_in(MESSAGE, "and again").await;
+    page.enter().await;
+    client.turn_end(&thread.id, 2).await;
+    page.until("the sound of a finished turn", &rung("sine,sine"))
+        .await;
+    page.type_in(MESSAGE, "ask").await;
+    page.enter().await;
+    let both = "sine,sine,triangle,triangle";
+    page.until("the sound of a question", &rung(both)).await;
+
+    // The settings try each sound, and turn them off.
+    page.eval("history.pushState(null, '', '/settings/general'); dispatchEvent(new PopStateEvent('popstate'))")
+        .await;
+    page.press("Finished").await;
+    let tried = format!("{both},sine,sine");
+    page.until("the sound that was tried", &rung(&tried)).await;
+    page.picture_everywhere("sounds").await;
+    let off = "(() => { const box = document.querySelector('#notify-sound input'); box.click(); return !box.checked })()";
+    assert_eq!(page.eval(off).await, true);
+    // Long enough for the last sound not to be what keeps the next one quiet.
+    tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
+    client
+        .call(MessageSend {
+            thread_id: other.id.clone(),
+            client_key: "quiet".into(),
+            message: message("hello"),
+            delivery: Delivery::Queue,
+        })
+        .await;
+    client.turn_end(&other.id, 1).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(page.eval(&rung(&tried)).await, true, "turned off");
+    page.check();
+}
+
 #[tokio::test]
 async fn a_machine_opens_through_connect_and_does_everything() {
     let Some(chrome) = Chrome::start().await else {

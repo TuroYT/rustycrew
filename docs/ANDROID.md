@@ -213,7 +213,9 @@ LAN alone.
 | Periodic checks | At best every 15 minutes, useless for approvals |
 
 **What is notified:** finished, stopped by a restart, failed, needs an approval, needs an answer. The rules are
-`News::of` in `crates/proto`, for the machine and the browser alike. There is one notification for each
+`News::of` in `crates/proto`, for the machine and the browser alike. The page
+also has two sounds of its own (Settings, General, Sounds). In the app they ring only while the page is
+on the screen. Away from it, the sound of Android's notification is the only one. There is one notification for each
 request that waits, or for the end of a turn. Opening the thread on any device removes them, and an
 answer removes its own. A switch leaves
 finished turns out. While a machine is on the screen, its notices

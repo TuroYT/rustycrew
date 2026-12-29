@@ -37,7 +37,7 @@ wasm-bindgen-futures = "0.4"
 [dependencies.web-sys]
 version = "0.3"
 features = [
-    "AudioContext", "AudioDestinationNode", "AudioNode", "AudioWorklet", "AudioWorkletNode", "BaseAudioContext", "MediaDevices",
+    "AudioContext", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "AudioWorklet", "AudioWorkletNode", "BaseAudioContext", "GainNode", "MediaDevices",
     "MediaStream", "MediaStreamAudioSourceNode", "MediaStreamConstraints", "MediaStreamTrack", "MessagePort", "Worklet",
     "AbortController", "AbortSignal","AddEventListenerOptions", "Blob", "BlobPropertyBag", "BroadcastChannel", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent",
     "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect",
@@ -45,7 +45,7 @@ features = [
     "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",
     "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList",
     "MediaQueryListEvent", "MessageEvent", "MouseEvent", "MutationObserver", "MutationObserverInit", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
-    "NotificationPermission", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "ScrollBehavior",
+    "NotificationPermission", "OscillatorNode", "OscillatorType", "console", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "ScrollBehavior",
     "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Selection", "Storage", "StorageEvent", "Text",
     "TextMetrics", "TouchEvent", "Url", "UrlSearchParams", "VisibilityState", "VisualViewport", "WebSocket", "WheelEvent",
     "BinaryType", "CloseEvent", "Crypto", "CryptoKey", "SubtleCrypto", "StorageManager", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode",

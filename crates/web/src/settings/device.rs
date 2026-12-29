@@ -48,6 +48,7 @@ pub fn restore(data: &PrefsData) -> PrefsData {
         notifications: d.notifications,
         notify_only_waiting: d.notify_only_waiting,
         notify_in_app: d.notify_in_app,
+        notify_sound: d.notify_sound,
         usage_show_used: d.usage_show_used,
         ..data.clone()
     }

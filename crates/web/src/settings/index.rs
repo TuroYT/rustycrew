@@ -32,6 +32,10 @@ entries! {
         "Approvals, questions and failures. Finished turns stay quiet.";
     NOTIFY_IN_APP = General, "notify-in-app", "In-app notifications",
         "Show a toast when another thread finishes, fails, or needs input or approval while you are in another thread.";
+    NOTIFY_SOUND = General, "notify-sound", "Sounds",
+        "A short sound when a thread finishes, fails, or needs input or approval. Applies to this device.";
+    NOTIFY_SOUND_TRY = General, "notify-sound-try", "Try the sounds",
+        "One for a finished turn, one for a thread that needs you.";
     PROJECT_ORDER = General, "project-order", "Project order",
         "Order of projects in the sidebar project picker and command palette.";
     WORKING_SHELF = General, "working-shelf", "Working section",

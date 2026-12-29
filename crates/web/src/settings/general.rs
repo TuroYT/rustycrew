@@ -5,7 +5,8 @@ use super::index;
 use crate::app::use_app;
 use crate::notify;
 use crate::prefs::{LocalLinks, ProjectOrder, TimeFormat};
-use crate::ui::{Select, SelectOption, Size};
+use crate::sound::{self, Cue};
+use crate::ui::{Button, Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_proto::rpc::BrowserHostGet;
@@ -85,6 +86,11 @@ pub fn General() -> impl IntoView {
                 <SwitchRow entry=&index::NOTIFY_WAITING binding=Pref::new(|p| p.notify_only_waiting, |p, v| p.notify_only_waiting = v)/>
             })}
             <SwitchRow entry=&index::NOTIFY_IN_APP binding=Pref::new(|p| p.notify_in_app, |p, v| p.notify_in_app = v)/>
+            <SwitchRow entry=&index::NOTIFY_SOUND binding=Pref::new(|p| p.notify_sound, |p, v| p.notify_sound = v)/>
+            <Row words=&index::NOTIFY_SOUND_TRY>
+                <Button size=Size::Sm on:click=|_| sound::play(Cue::Done)>"Finished"</Button>
+                <Button size=Size::Sm on:click=|_| sound::play(Cue::NeedsYou)>"Needs you"</Button>
+            </Row>
         </Block>
         <Block title="Sidebar">
             <ChoiceRow

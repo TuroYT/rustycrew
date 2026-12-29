@@ -248,6 +248,8 @@ pub struct PrefsData {
     pub notify_only_waiting: bool,
     /// A toast when another thread ends or needs something.
     pub notify_in_app: bool,
+    /// A sound when a thread ends or needs something.
+    pub notify_sound: bool,
 
     // Usage
     pub usage_metric: UsageMetric,
@@ -321,6 +323,7 @@ impl Default for PrefsData {
             notifications: false,
             notify_only_waiting: false,
             notify_in_app: false,
+            notify_sound: true,
             usage_metric: UsageMetric::Limits,
             usage_period: UsagePeriod::Month,
             usage_show_used: false,
