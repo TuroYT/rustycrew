@@ -6,6 +6,7 @@ use crate::panel::terminal::selection::Unit;
 use crate::ui::MenuEntry;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{MouseEvent, PointerEvent, WheelEvent};
@@ -264,12 +265,12 @@ impl View {
         if let Some(url) = self.locate(event).and_then(|spot| self.link(spot)) {
             let open = url.clone();
             entries.extend([
-                MenuEntry::item("Open link", move || {
+                MenuEntry::item(t!("Open link", "Ouvrir le lien"), move || {
                     crate::panel::browser::open_link(self.app, &open);
                 })
                 .into(),
-                MenuEntry::item("Copy link", move || {
-                    crate::ui::copy(self.app, url.clone(), "Link");
+                MenuEntry::item(t!("Copy link", "Copier le lien"), move || {
+                    crate::ui::copy(self.app, url.clone(), t!("Link", "Lien"));
                 })
                 .into(),
                 MenuEntry::Separator,
@@ -277,23 +278,31 @@ impl View {
         }
         if let Some(text) = self.selected() {
             entries.extend([
-                MenuEntry::item("Add to chat", move || self.add_to_chat(&text)).into(),
-                MenuEntry::item("Copy", move || self.copy())
+                MenuEntry::item(t!("Add to chat", "Ajouter à la discussion"), move || {
+                    self.add_to_chat(&text)
+                })
+                .into(),
+                MenuEntry::item(t!("Copy", "Copier"), move || self.copy())
                     .shortcut(keys("C"))
                     .into(),
             ]);
         }
         let running = self.info().is_some_and(|info| info.exit_code.is_none());
         entries.extend([
-            MenuEntry::item("Paste", move || self.paste_from_menu())
+            MenuEntry::item(t!("Paste", "Coller"), move || self.paste_from_menu())
                 .shortcut(keys("V"))
                 .disabled(!running)
                 .into(),
-            MenuEntry::item("Select all", move || self.select_all())
-                .shortcut(keys("A"))
-                .into(),
-            MenuEntry::item("Jump to latest", move || self.scroll_to_end()).into(),
-            MenuEntry::item("Find", move || self.open_find())
+            MenuEntry::item(t!("Select all", "Tout sélectionner"), move || {
+                self.select_all()
+            })
+            .shortcut(keys("A"))
+            .into(),
+            MenuEntry::item(t!("Jump to latest", "Aller à la fin"), move || {
+                self.scroll_to_end()
+            })
+            .into(),
+            MenuEntry::item(t!("Find", "Rechercher"), move || self.open_find())
                 .shortcut(keys("F"))
                 .into(),
         ]);
@@ -310,8 +319,13 @@ impl View {
         let refused = move || {
             let mac = self.app.commands.is_mac();
             let keys = if mac { "⌘V" } else { "Ctrl+V" };
-            let message = format!(
-                "The browser does not let the page read the clipboard. Use {keys} instead."
+            let message = t!(
+                format!(
+                    "The browser does not let the page read the clipboard. Use {keys} instead."
+                ),
+                format!(
+                    "Le navigateur ne laisse pas la page lire le presse-papiers. Utilisez plutôt {keys}."
+                )
             );
             self.app.ui.toasts.error(message);
         };
@@ -337,6 +351,7 @@ impl View {
 /// Terminal output as a block of code, under the name of the terminal.
 fn quote(title: &str, text: &str) -> String {
     let fence = crate::panel::fence(text);
+    // not translated
     format!("From the terminal \"{title}\":\n{fence}\n{text}\n{fence}\n")
 }
 

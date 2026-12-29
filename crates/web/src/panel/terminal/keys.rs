@@ -104,10 +104,12 @@ fn named(key: &Key, application_cursor: bool) -> Option<Vec<u8>> {
     let text = match key.name.as_str() {
         "Enter" => with_alt("\r"),
         "Escape" => with_alt("\x1b"),
+        // not translated
         "Backspace" if key.ctrl => with_alt("\x08"),
         "Backspace" => with_alt("\x7f"),
         // Ctrl+Tab changes the browser's tab.
-        "Tab" if key.ctrl => return None,
+        "Tab" if key.ctrl => return None, // not translated
+        // not translated
         "Tab" if key.shift => "\x1b[Z".into(),
         "Tab" => with_alt("\t"),
         "ArrowUp" => letter('A'),

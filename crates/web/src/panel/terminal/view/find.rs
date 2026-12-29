@@ -4,6 +4,7 @@ use super::View;
 use crate::panel::find::{FindBar, step};
 use crate::panel::terminal::selection::Point;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 type Place = (Point, Point);
 
@@ -75,7 +76,7 @@ pub fn Find(view: View) -> impl IntoView {
     };
     view! {
         <FindBar
-            label="Find in terminal" query
+            label={t!("Find in terminal", "Rechercher dans le terminal")} query
             count=Signal::derive(move || found.places.with(Vec::len))
             at=found.at asked=view.find_asked on_step on_close
         />
