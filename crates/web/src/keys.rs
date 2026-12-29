@@ -72,9 +72,11 @@ impl Stroke {
 
 /// The unshifted character of a physical key on a US layout.
 fn character_of(code: &str) -> Option<char> {
+    // not translated
     if let Some(letter) = code.strip_prefix("Key") {
         return letter.chars().next().map(|c| c.to_ascii_lowercase());
     }
+    // not translated
     if let Some(digit) = code.strip_prefix("Digit") {
         return digit.chars().next();
     }

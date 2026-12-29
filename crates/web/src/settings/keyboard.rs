@@ -47,13 +47,13 @@ fn entries(lines: &[Line]) -> Vec<Entry> {
         if mine.is_empty() {
             out.push(Entry {
                 command: spec.id.to_owned(),
-                group: spec.group,
+                group: spec.group.get(),
                 line: None,
             });
         }
         out.extend(mine.into_iter().map(|at| Entry {
             command: spec.id.to_owned(),
-            group: spec.group,
+            group: spec.group.get(),
             line: Some(at),
         }));
     }
@@ -70,7 +70,7 @@ fn entries(lines: &[Line]) -> Vec<Entry> {
 }
 
 fn title_of(command: &str) -> String {
-    spec(command).map_or_else(|| command.to_owned(), |spec| spec.title.to_owned())
+    spec(command).map_or_else(|| command.to_owned(), |spec| spec.title.get().to_owned())
 }
 
 /// Whether an entry matches the search box: command, group, id, keys or condition.
@@ -473,8 +473,8 @@ fn RuleDialog(
     let commands: Vec<SelectOption> = CATALOG
         .iter()
         .map(|spec| {
-            let mut option = SelectOption::new(spec.id, spec.title);
-            option.group = spec.group.to_owned();
+            let mut option = SelectOption::new(spec.id, spec.title.get());
+            option.group = spec.group.get().to_owned();
             option
         })
         .collect();

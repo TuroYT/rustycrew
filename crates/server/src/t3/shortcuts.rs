@@ -243,7 +243,7 @@ fn also(rules: &[Keybinding], chord: &Chord, command: &str, when: &When) -> Vec<
                 && rule.key.parse().as_ref() == Ok(chord)
                 && overlap(when, &when_of(rule))
         })
-        .filter_map(|rule| Some(spec(&rule.command)?.title))
+        .filter_map(|rule| Some(spec(&rule.command)?.title.en))
         .collect();
     titles.dedup();
     titles
@@ -293,7 +293,7 @@ fn one(
         };
         return shown(blocked(id, named, why));
     };
-    let title = spec(command).map_or(named, |spec| spec.title);
+    let title = spec(command).map_or(named, |spec| spec.title.en);
     let (chord, when) = match chord(key).and_then(|chord| Ok((chord, condition(when)?))) {
         Ok(read) => read,
         Err(why) => return shown(blocked(id, title, why)),

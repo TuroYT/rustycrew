@@ -500,9 +500,10 @@ fn other_commands(commands: &Commands, actions: &[Item]) -> Vec<Item> {
         .filter(|spec| commands.answers(spec.id) && !is_listed_apart(spec) && !listed(spec))
         .map(|spec| {
             let key = format!("command:{}", spec.id);
-            let mut item = Item::new(key, Icon::Command, spec.title, Run::Command(spec.id));
+            let title = spec.title.get();
+            let mut item = Item::new(key, Icon::Command, title, Run::Command(spec.id));
             item.keys = Some(Keys::Of(spec.id));
-            item.keywords.push(spec.group.to_owned());
+            item.keywords.push(spec.group.get().to_owned());
             item
         })
         .collect()
