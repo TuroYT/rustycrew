@@ -6,12 +6,20 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pictures, videos and sounds of a project show in the file panel. On Linux, the desktop window needs
+  GStreamer plugins to play them. Through Connect and on Android, files up to 20 MB.
+
 ### Changed
 
 - Typing in a very long message is faster.
+- Many turning gears cost about as much as one.
 
 ### Fixed
 
+- A message just sent no longer shows at its final place before it flies there.
+- In Add project, pasting a full path after `~/` opens that path, not one under the home folder.
 - A project with gigabytes of files outside git no longer fills the memory. A diff reads up to 64 MB
   of them, smallest first, and lists the others without their content.
 - The count of changes is asked for once at a time instead of piling up while an agent works.

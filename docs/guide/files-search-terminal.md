@@ -18,7 +18,16 @@ adds one. In an empty panel, the letters `T`, `B`, `F`, `D`, `C` and `P` open th
 name. `main.rs:12` goes to line 12.
 
 A text file can be edited in place, up to 2 MiB. Edits save on their own. `Tab` indents, and
-`Shift+Tab` leaves the text. Images up to 10 MiB are shown. Files in `.git` cannot be saved.
+`Shift+Tab` leaves the text. Files in `.git` cannot be saved.
+
+Pictures, videos and sounds open in the same panel, from the tree or from a file name in a message.
+Press a picture to see it larger. Videos do not start by themselves. Which formats play depends on
+the browser or the [desktop window](desktop-window.md). When one cannot be shown, the page says so.
+On the server's own computer, **Open in system app** hands it to the usual program. SVG files are
+shown as pictures without running their scripts.
+
+Through [Connect](pairing.md) and in the Android app, a file is loaded whole, so only files up to
+20 MB are shown. Read-only devices see no files.
 
 If an agent changes a file while you edit it, the page says "The file changed on disk while you
 were editing it. Saving replaces that change." You then choose **Compare**, **Save anyway** or

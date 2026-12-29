@@ -43,7 +43,7 @@ features = [
     "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect",
     "DomStringMap", "DomTokenList", "DragEvent", "Element", "Event", "EventInit", "EventTarget", "File", "FileList", "FocusEvent",
     "FocusOptions", "FontFaceSet", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlImageElement",
-    "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList",
+    "HtmlInputElement", "HtmlMediaElement", "HtmlVideoElement","HtmlTextAreaElement", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList",
     "MediaQueryListEvent", "MessageEvent", "MouseEvent", "MutationObserver", "MutationObserverInit", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions",
     "NotificationPermission", "OscillatorNode", "OscillatorType", "console", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "ScrollBehavior",
     "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Selection", "Storage", "StorageEvent", "Text",

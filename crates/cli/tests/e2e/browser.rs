@@ -369,6 +369,16 @@ async fn a_machine_opens_through_connect_and_does_everything() {
     page.until("the change", lines).await;
     page.picture("diff").await;
 
+    // A picture of the workspace, which this way is loaded whole.
+    std::fs::copy(&picture, world.project().join("large.png")).unwrap();
+    page.type_in(MESSAGE, "see `large.png`").await;
+    page.press("Submit message").await;
+    client.turn_end(&thread.id, 3).await;
+    page.press("large.png").await;
+    let whole = "(() => { const i = document.querySelector('.files-media img'); \
+         return !!i && i.src.startsWith('blob:') && i.naturalWidth === 800 })()";
+    page.until("the picture of the workspace", whole).await;
+
     // A shell.
     let count = "echo $((40 + 2))-through";
     count_in_shell(&mut page, &client, &thread, count, "terminal").await;
@@ -385,7 +395,7 @@ async fn a_machine_opens_through_connect_and_does_everything() {
     page.type_in(MESSAGE, "and again").await;
     page.press("Submit message").await;
     page.sees("You said: and again").await;
-    client.turn_end(&thread.id, 3).await;
+    client.turn_end(&thread.id, 4).await;
     page.check();
 }
 
@@ -655,6 +665,81 @@ async fn a_message_sent_in_a_long_conversation_stays_under_the_top() {
             .await;
     }
     page.check();
+}
+
+/// The start of a sound of half a second, in silence.
+fn silence() -> Vec<u8> {
+    let data = 4000_u32;
+    let mut wav = [b"RIFF".as_slice(), &(36 + data).to_le_bytes(), b"WAVEfmt "].concat();
+    // PCM, one channel, 8000 samples a second of one byte.
+    for field in [16_u32, 0x0001_0001, 8000, 8000, 0x0008_0001] {
+        wav.extend(field.to_le_bytes());
+    }
+    wav.extend(b"data");
+    wav.extend(data.to_le_bytes());
+    wav.resize(wav.len() + data as usize, 128);
+    wav
+}
+
+const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+#[tokio::test]
+async fn media_named_in_a_message_plays_in_the_panel() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let put = |name: &str, bytes: &[u8]| std::fs::write(world.project().join(name), bytes).unwrap();
+    put("dot.png", &STANDARD.decode(DOT).unwrap());
+    put("beep.wav", &silence());
+    put("broken.mp4", b"\0\0\0\x18ftypisom\0\0\x02\0isommp41");
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("see `dot.png`, `beep.wav` and `broken.mp4`")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    client.follow(&thread.id).await;
+    client.turn_end(&thread.id, 1).await;
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+    page.go(&format!("{address}/t/{}", thread.id)).await;
+
+    page.press("dot.png").await;
+    let drawn = "document.querySelector('.files-image img')?.naturalWidth === 1";
+    page.until("the picture", drawn).await;
+    page.sees("1 × 1").await;
+    page.picture_everywhere("media-picture").await;
+    page.press("Enlarge image").await;
+    let large = "document.querySelector('.files-enlarged')?.naturalWidth === 1";
+    page.until("the picture, larger", large).await;
+    escape(&mut page).await;
+
+    page.press("beep.wav").await;
+    let loaded = "document.querySelector('.files-audio')?.duration === 0.5";
+    page.until("the sound", loaded).await;
+    page.picture_everywhere("media-sound").await;
+
+    page.press("broken.mp4").await;
+    page.sees("may not be supported").await;
+    page.picture_everywhere("media-unsupported").await;
+    page.check();
+
+    // A whole path pasted in the field, which held the home folder.
+    page.go(&address).await;
+    page.sees("shop").await;
+    page.key("k", "KeyK", 75, true, false).await;
+    // `~/` starts browsing; the rest is pasted after it.
+    page.type_in(".palette-input", "~/").await;
+    page.sees("..").await;
+    page.type_in(".palette-input", "/srv/nowhere").await;
+    let field = "document.querySelector('.palette-input').value";
+    page.until("the path alone", &format!("{field} === '/srv/nowhere'"))
+        .await;
 }
 
 async fn escape(page: &mut Page) {

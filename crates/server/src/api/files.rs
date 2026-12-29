@@ -5,14 +5,17 @@ use super::paths::explain;
 use crate::util::{hex, sha256_hex};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustycrew_platform::{files, path};
-use rustycrew_proto::{DirEntry, ErrorCode, FileContent, RpcError};
+use rustycrew_proto::{
+    DirEntry, ErrorCode, FileContent, MediaInfo, MediaKind, RpcError, media_kind,
+};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsStr,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     path::{Component, Path, PathBuf},
     sync::{Mutex, PoisonError},
+    time::UNIX_EPOCH,
 };
 
 /// Text shown or saved by the editor, in bytes. Longer files come cut.
@@ -215,6 +218,104 @@ fn entry_of(root: &Path, parent: &[String], entry: &fs::DirEntry) -> Option<DirE
 pub fn read(root: &Path, path: &str) -> Result<FileContent, RpcError> {
     let (file, size, at) = open(root, path)?;
     read_content(file, size, &at)
+}
+
+/// A picture, video or sound of the workspace, opened at its start. Stricter than the other
+/// calls about the path: `..` is refused even when it stays inside.
+pub fn open_media(root: &Path, path: &str) -> Result<(File, MediaInfo), RpcError> {
+    if path.split(std::path::is_separator).any(|part| part == "..") {
+        return Err(invalid(format!("{path} is outside the workspace.")));
+    }
+    let (mut file, size, at) = open(root, path)?;
+    let failed = |error: io::Error| explain(&at.full, &error);
+    let mut head = Vec::with_capacity(MEDIA_SNIFF);
+    (&mut file)
+        .take(MEDIA_SNIFF as u64)
+        .read_to_end(&mut head)
+        .map_err(failed)?;
+    file.rewind().map_err(failed)?;
+    let modified = file
+        .metadata()
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_millis() as u64);
+    let mime = media_type(&head, path).map(str::to_owned);
+    Ok((
+        file,
+        MediaInfo {
+            mime,
+            size,
+            modified,
+        },
+    ))
+}
+
+/// Enough for every signature of [`media_type`], the list of brands of an MP4 included.
+const MEDIA_SNIFF: usize = 64;
+
+/// One of [`MEDIA_TYPES`](rustycrew_proto::MEDIA_TYPES), told by the first bytes. The name
+/// only decides between sound and picture where the container holds both.
+fn media_type(head: &[u8], path: &str) -> Option<&'static str> {
+    let sound = media_kind(path) == Some(MediaKind::Audio);
+    if let Some(image) = image_type(head) {
+        return Some(image);
+    }
+    if head.get(4..8) == Some(b"ftyp") {
+        return Some(mp4_type(head, sound));
+    }
+    Some(match head {
+        [0x1a, 0x45, 0xdf, 0xa3, ..] if head.windows(8).any(|part| part == b"matroska") => {
+            "video/x-matroska"
+        }
+        [0x1a, 0x45, 0xdf, 0xa3, ..] if sound => "audio/webm",
+        [0x1a, 0x45, 0xdf, 0xa3, ..] => "video/webm",
+        _ if head.starts_with(b"OggS") && sound => "audio/ogg",
+        _ if head.starts_with(b"OggS") => "video/ogg",
+        _ if head.starts_with(b"fLaC") => "audio/flac",
+        _ if head.starts_with(b"ID3") => "audio/mpeg",
+        _ if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") => "audio/wav",
+        // A reserved word and the size of the header follow, which text does not have.
+        [b'B', b'M', _, _, _, _, 0, 0, 0, 0, ..] => "image/bmp",
+        // QuickTime files from before `ftyp` start with one of these boxes.
+        _ if matches!(head.get(4..8), Some(b"moov" | b"mdat" | b"wide")) => "video/quicktime",
+        // The frames of AAC and MP3 have no name: eleven set bits, then the layer.
+        [0xff, second, ..] if second & 0xf6 == 0xf0 => "audio/aac",
+        [0xff, second, ..] if second & 0xe0 == 0xe0 && second & 0x06 != 0 && *second != 0xfe => {
+            "audio/mpeg"
+        }
+        _ => return None,
+    })
+}
+
+fn mp4_type(head: &[u8], sound: bool) -> &'static str {
+    let length = head
+        .first_chunk()
+        .map_or(0, |size| u32::from_be_bytes(*size) as usize);
+    // The main brand, then after its version the ones it is compatible with.
+    let brands = || {
+        let listed = head.get(..length.min(head.len())).unwrap_or_default();
+        head.get(8..12).into_iter().chain(
+            listed
+                .get(16..)
+                .unwrap_or_default()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|brand| brand.as_slice()),
+        )
+    };
+    if brands().any(|brand| brand == b"avif" || brand == b"avis") {
+        "image/avif"
+    } else if brands().any(|brand| matches!(brand, b"heic" | b"heix" | b"heim" | b"mif1")) {
+        "image/heic"
+    } else if sound || brands().take(1).any(|brand| brand == b"M4A ") {
+        "audio/mp4"
+    } else if brands().take(1).any(|brand| brand == b"qt  ") {
+        "video/quicktime"
+    } else {
+        "video/mp4"
+    }
 }
 
 fn open(root: &Path, path: &str) -> Result<(File, u64, Located), RpcError> {

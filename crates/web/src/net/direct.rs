@@ -83,6 +83,10 @@ impl Link for Direct {
         }
         .boxed_local()
     }
+
+    fn address(&self, content: &Content) -> Option<String> {
+        Some(content.path())
+    }
 }
 
 /// Gives a request up when dropped, which does nothing to one that is over.

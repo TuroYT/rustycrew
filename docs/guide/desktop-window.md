@@ -27,6 +27,15 @@ install -D rustycrew-desktop-*/rustycrew-desktop ~/.local/bin/rustycrew-desktop
 
 It needs GTK 3 and WebKitGTK 4.1, which many desktops have already. On macOS you have to build it.
 
+To play videos and sounds of a project on Linux, WebKitGTK also needs GStreamer plugins: the "good"
+ones for MP4, WebM and MP3, and `libav` for H.264 and AAC.
+
+| System | Command |
+|---|---|
+| Debian, Ubuntu | `sudo apt install gstreamer1.0-plugins-good gstreamer1.0-libav` |
+| Fedora | `sudo dnf install gstreamer1-plugins-good gstreamer1-plugin-libav` |
+| Arch | `sudo pacman -S --needed gst-plugins-good gst-libav gst-plugins-bad` |
+
 ## Build it
 
 On Linux it needs development files of GTK 3, WebKitGTK 4.1 and D-Bus (macOS and Windows need nothing

@@ -218,10 +218,10 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 |---|---|
 | `main` | Today's `ClientFrame` and `ServerFrame` JSON, length-prefixed, cut into frames |
 | `terminals` | Terminal output and the reply to `TerminalAttach`, so a snapshot still precedes its changes |
-| `http` | One per request: upload, attachment, project icon, session, logout |
+| `http` | One per request: upload, attachment, project icon, workspace media, session, logout |
 | `watch` | What needs the user, for notifications (see ANDROID.md) |
 
-- `http` requests run in process against an axum router that has the five requests above and
+- `http` requests run in process against an axum router that has the requests above and
   nothing else, with the device attached by the session instead of a cookie. Any other method or
   path, such as `/mcp`, `/api/pair` or `/api/call`, answers 403.
 - The head of a request is JSON, `{"method", "path", "content_type"?}`, with the query in `path`.

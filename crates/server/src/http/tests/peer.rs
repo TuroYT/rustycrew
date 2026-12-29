@@ -626,7 +626,7 @@ async fn an_upload_given_up_leaves_no_file() {
 }
 
 #[tokio::test]
-async fn only_the_five_requests_are_served() {
+async fn only_the_requests_of_a_device_are_served() {
     let server = TestServer::start().await;
     let (mut phone, circuit) = Phone::paired(&server, 1, Access::Full).await;
     for (method, path) in [
@@ -1120,4 +1120,28 @@ async fn stopping_closes_the_circuits_then_the_socket() {
     assert_eq!(end, Some(Event::Closed(CloseCode::Done)));
     assert_eq!(phone.close_code().await, Some(1001));
     until_true(|| server.app.auth.no_open_sockets()).await;
+}
+
+#[tokio::test]
+async fn a_phone_gets_media_and_a_watching_one_does_not() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let work = rustycrew_platform::path::canonicalize(dir.path()).unwrap();
+    std::fs::write(work.join("a.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
+    let mut thread = stored_thread(&server).await;
+    thread.workspace.path = work.to_str().unwrap().into();
+    server.app.store.thread_save(&thread).await.unwrap();
+    let head = r#"{"method":"GET","path":"/api/threads/t/media?path=a.png&v=1"}"#;
+
+    let (mut phone, circuit) = Phone::paired(&server, 1, Access::Full).await;
+    let (answer, body) = phone.ask(circuit, head, b"").await;
+    assert_eq!(
+        answer,
+        json!({ "status": 200, "content_type": "image/png" })
+    );
+    assert_eq!(body, b"\x89PNG\r\n\x1a\nrest");
+
+    let (mut watcher, circuit) = Phone::paired(&server, 2, Access::ReadOnly).await;
+    let (answer, _) = watcher.ask(circuit, head, b"").await;
+    assert_eq!(answer["status"], 403);
 }
