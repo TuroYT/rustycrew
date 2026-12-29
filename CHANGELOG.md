@@ -6,8 +6,16 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-29
+
+Not tried yet: video playback in the desktop window, the sounds by ear, and resuming after a real
+usage limit.
+
 ### Added
 
+- A thread stopped by the usage limit resumes by itself after the reset. It can be cancelled, started
+  at once, or turned off in Settings > Threads.
+- A sound when a thread is finished, and another when it needs you. Both can be turned off.
 - Pictures, videos and sounds of a project show in the file panel. On Linux, the desktop window needs
   GStreamer plugins to play them. Through Connect and on Android, files up to 20 MB.
 
@@ -18,6 +26,8 @@ All notable changes to this project are written here. The format follows
 
 ### Fixed
 
+- Code in a line and file names are copied without their backticks.
+- Claude Code reads the text of the pages of the built-in browser, not only their address and title.
 - A message just sent no longer shows at its final place before it flies there.
 - In Add project, pasting a full path after `~/` opens that path, not one under the home folder.
 - A project with gigabytes of files outside git no longer fills the memory. A diff reads up to 64 MB
