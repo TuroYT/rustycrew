@@ -53,7 +53,7 @@ const ROWS: &[Row] = &[
             settings.default_config.mode = mode(value)?;
             Ok(())
         },
-        show: |settings| settings.default_config.mode.label().into(),
+        show: |settings| settings.default_config.mode.name().en.into(),
     },
     Row {
         id: "workspace",
