@@ -8,6 +8,7 @@ use crate::prefs::{SendKey, ToolCalls};
 use crate::ui::{Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{Delivery, EditorsList};
 
 #[component]
@@ -19,29 +20,29 @@ pub fn Chat() -> impl IntoView {
         "Ctrl+Enter"
     };
     view! {
-        <Block title="Composer">
+        <Block title={t!("Composer", "Saisie")}>
             <ChoiceRow
                 entry=&index::SEND_KEY binding=Pref::new(|p| p.send_key, |p, v| p.send_key = v)
-                options=vec![(SendKey::Enter, "Enter"), (SendKey::ModEnter, mod_enter)]
+                options=vec![(SendKey::Enter, t!("Enter", "Entrée")), (SendKey::ModEnter, mod_enter)]
             />
             <SwitchRow entry=&index::RESIZE_IMAGES binding=Pref::new(|p| p.resize_images, |p, v| p.resize_images = v)/>
         </Block>
-        <Block title="Follow-ups">
+        <Block title={t!("Follow-ups", "Suivis")}>
             <ChoiceRow
                 entry=&index::FOLLOW_UP binding=Pref::new(|p| p.follow_up, |p, v| p.follow_up = v)
-                options=vec![(Delivery::Steer, "Steer"), (Delivery::Queue, "Queue")]
+                options=vec![(Delivery::Steer, t!("Steer", "Réorienter")), (Delivery::Queue, t!("Queue", "Mettre en file"))]
             />
         </Block>
-        <Block title="Activity">
+        <Block title={t!("Activity", "Activité")}>
             <ChoiceRow
                 entry=&index::TOOL_CALLS binding=Pref::new(|p| p.tool_calls, |p, v| p.tool_calls = v)
                 options=choices(ToolCalls::ALL, ToolCalls::label)
             />
         </Block>
-        <Block title="File links">
+        <Block title={t!("File links", "Liens de fichiers")}>
             <EditorRow/>
         </Block>
-        <Block title="Opening threads">
+        <Block title={t!("Opening threads", "Ouverture des fils")}>
             <SwitchRow entry=&index::OPEN_AT_LAST binding=Pref::new(|p| p.open_at_last_message, |p, v| p.open_at_last_message = v)/>
         </Block>
     }
@@ -69,7 +70,10 @@ fn EditorRow() -> impl IntoView {
         .memo(|p| p.default_editor.clone().unwrap_or_default());
     let changed = Signal::derive(move || !chosen.get().is_empty());
     let options = Signal::derive(move || {
-        let mut all = vec![SelectOption::new("", "First one found")];
+        let mut all = vec![SelectOption::new(
+            "",
+            t!("First one found", "Le premier trouvé"),
+        )];
         all.extend(editors.get().unwrap_or_default());
         all
     });
@@ -78,7 +82,7 @@ fn EditorRow() -> impl IntoView {
         <Row
             words=&index::DEFAULT_EDITOR changed
             on_reset=move |()| app.prefs.update(|p| p.default_editor = None)
-            note=move || none_found().then_some("No editor was found. Editors are offered only when RustyCrew runs on the computer you are using.")
+            note=move || none_found().then_some(t!("No editor was found. Editors are offered only when RustyCrew runs on the computer you are using.", "Aucun éditeur trouvé. Les éditeurs ne sont proposés que si RustyCrew tourne sur l’ordinateur que vous utilisez."))
         >
             <Select
                 options label=index::DEFAULT_EDITOR.title.get() size=Size::Sm

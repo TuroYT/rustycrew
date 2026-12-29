@@ -6,6 +6,7 @@ use crate::app::use_app;
 use crate::ui::{Button, Kind, Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{DictationKeySave, DictationModelsList};
 use rustycrew_proto::{
     DictationModel, DictationModels, DictationSettings, OPENROUTER_KEYS_PAGE, Settings,
@@ -28,8 +29,13 @@ fn choices(listed: &[DictationModel], chosen: &str, none: Option<&str>) -> Vec<(
 fn language(text: &str) -> Result<String, String> {
     let code = text.trim().to_ascii_lowercase();
     let fits = matches!(code.len(), 0 | 2 | 3) && code.bytes().all(|b| b.is_ascii_lowercase());
-    fits.then_some(code)
-        .ok_or_else(|| "Enter a code of two or three letters, such as fr, or nothing.".into())
+    fits.then_some(code).ok_or_else(|| {
+        t!(
+            "Enter a code of two or three letters, such as fr, or nothing.",
+            "Saisissez un code de deux ou trois lettres, comme fr, ou rien."
+        )
+        .into()
+    })
 }
 
 #[component]
@@ -37,8 +43,8 @@ pub fn Dictation() -> impl IntoView {
     let listed = RwSignal::new(DictationModels::default());
     view! {
         <Block
-            title="Dictation"
-            description="Speak a message instead of typing it. The sound goes from the machine of RustyCrew to OpenRouter, only while you dictate, and OpenRouter charges the owner of the key."
+            title={t!("Dictation", "Dictée")}
+            description={t!("Speak a message instead of typing it. The sound goes from the machine of RustyCrew to OpenRouter, only while you dictate, and OpenRouter charges the owner of the key.", "Dictez un message au lieu de le taper. Le son part de la machine de RustyCrew vers OpenRouter, uniquement pendant que vous dictez, et OpenRouter facture le propriétaire de la clé.")}
         >
             <KeyRow/>
             <ModelsRow listed/>
@@ -56,7 +62,7 @@ pub fn Dictation() -> impl IntoView {
                     |s: &Settings| s.dictation.language.clone(),
                     |s: &mut Settings, v| s.dictation.language = v,
                 )
-                check=language mono=true placeholder="auto"
+                check=language mono=true placeholder={t!("auto", "auto")}
             />
         </Block>
     }
@@ -99,10 +105,10 @@ fn KeyRow() -> impl IntoView {
     };
     let note = move || {
         view! {
-            {move || set.get().then(|| view! { <span role="status">"A key is saved."</span> })}
+            {move || set.get().then(|| view! { <span role="status">{t!("A key is saved.", "Une clé est enregistrée.")}</span> })}
             {move || problem.get().map(|words| view! { <span role="alert">{words}</span> })}
             <a href=OPENROUTER_KEYS_PAGE target="_blank" rel="noreferrer noopener">
-                "Make a key on openrouter.ai"
+                {t!("Make a key on openrouter.ai", "Créer une clé sur openrouter.ai")}
             </a>
         }
     };
@@ -119,7 +125,7 @@ fn KeyRow() -> impl IntoView {
                     type="password" class="input input-sm mono"
                     autocomplete="off" autocapitalize="none" spellcheck="false"
                     aria-label=index::DICTATION_KEY.title.get()
-                    placeholder=move || if set.get() { "Paste a new key to replace it" } else { "Paste the key" }
+                    placeholder=move || if set.get() { t!("Paste a new key to replace it", "Collez une nouvelle clé pour la remplacer") } else { t!("Paste the key", "Collez la clé") }
                     disabled=move || locked.get()
                     prop:value=move || typed.get()
                     on:input=move |event| typed.set(event_target_value(&event))
@@ -131,7 +137,7 @@ fn KeyRow() -> impl IntoView {
                     })
                     on:click=move |_| submit()
                 >
-                    "Save key"
+                    {t!("Save key", "Enregistrer la clé")}
                 </Button>
                 <Show when=move || set.get()>
                     <Button
@@ -139,7 +145,7 @@ fn KeyRow() -> impl IntoView {
                         disabled=Signal::derive(move || locked.get() || busy.get())
                         on:click=move |_| save(String::new())
                     >
-                        "Remove key"
+                        {t!("Remove key", "Supprimer la clé")}
                     </Button>
                 </Show>
             </form>
@@ -183,7 +189,7 @@ fn ModelsRow(listed: RwSignal<DictationModels>) -> impl IntoView {
                 disabled=Signal::derive(move || locked.get() || !app.shell.dictation_key.get())
                 on:click=move |_| read()
             >
-                "Get the list"
+                {t!("Get the list", "Obtenir la liste")}
             </Button>
         </Row>
     }
@@ -219,7 +225,7 @@ fn ModelRow(
             on_reset=move |()| write(usual.clone())
         >
             {move || {
-                let none = live.then_some("None: write after each pause");
+                let none = live.then_some(t!("None: write after each pause", "Aucun : écrire après chaque pause"));
                 let choices = listed.with(|listed| {
                     let listed = if live { &listed.live } else { &listed.pieces };
                     choices(listed, &chosen.get(), none)

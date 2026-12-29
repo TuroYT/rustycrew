@@ -1,1 +1,19 @@
 # Strings that look like text and are not, one per line. Prefer a comment next to the code.
+RustyCrew {} (protocol {PROTOCOL_VERSION}) Server: {} Address: {page} Access: {} Browser: {browser}
+RustyCrew
+Claude Code
+Codex
+Agent Client Protocol
+Claude in Chrome
+Code Mode
+Atkinson Hyperlegible Next
+Atkinson Hyperlegible Mono
+connect.example.com
+Escape
+Enter
+input, button
+Notification
+/usr/bin/chromium
+Git
+crew/
+mod+shift+k

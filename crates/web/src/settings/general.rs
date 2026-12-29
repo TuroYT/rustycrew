@@ -8,6 +8,7 @@ use crate::prefs::{Language, LocalLinks, ProjectOrder, TimeFormat};
 use crate::ui::{Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::BrowserHostGet;
 use rustycrew_proto::{BrowserHost, BrowserSettings};
 
@@ -37,13 +38,18 @@ impl Permission {
     /// Why the choice cannot be used, if it cannot.
     pub fn problem(self) -> Option<&'static str> {
         match self {
-            Self::Unsupported => Some("This browser has no notifications."),
-            Self::Insecure => Some(
+            Self::Unsupported => Some(t!(
+                "This browser has no notifications.",
+                "Ce navigateur n’a pas de notifications."
+            )),
+            Self::Insecure => Some(t!(
                 "Browsers only allow notifications on HTTPS and on localhost. Open RustyCrew through one of them.",
-            ),
-            Self::Denied => Some(
+                "Les navigateurs n’autorisent les notifications qu’en HTTPS et sur localhost. Ouvrez RustyCrew de cette façon."
+            )),
+            Self::Denied => Some(t!(
                 "Notifications are blocked for this site. Allow them in the browser's site settings, then come back.",
-            ),
+                "Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du site du navigateur, puis revenez."
+            )),
             Self::Ask | Self::Granted => None,
         }
     }
@@ -78,7 +84,7 @@ pub fn General() -> impl IntoView {
     };
     view! {
         {crate::phone::get().map(|phone| view! { <crate::phone::settings::AppRows phone/> })}
-        <Block title="Notifications">
+        <Block title={t!("Notifications", "Notifications")}>
             // The app has its own, which do not need an open page.
             {crate::phone::get().is_none().then(|| view! {
                 <ThreadNotifications/>
@@ -86,7 +92,7 @@ pub fn General() -> impl IntoView {
             })}
             <SwitchRow entry=&index::NOTIFY_IN_APP binding=Pref::new(|p| p.notify_in_app, |p, v| p.notify_in_app = v)/>
         </Block>
-        <Block title="Sidebar">
+        <Block title={t!("Sidebar", "Barre latérale")}>
             <ChoiceRow
                 entry=&index::PROJECT_ORDER
                 binding=Pref::new(|p| p.project_order, |p, v| p.project_order = v)
@@ -94,13 +100,13 @@ pub fn General() -> impl IntoView {
             />
             <SwitchRow entry=&index::WORKING_SHELF binding=Pref::new(|p| p.working_shelf, |p, v| p.working_shelf = v)/>
         </Block>
-        <Block title="Confirmations">
+        <Block title={t!("Confirmations", "Confirmations")}>
             <SwitchRow entry=&index::CONFIRM_UNPIN binding=Pref::new(|p| p.confirm_unpin, |p, v| p.confirm_unpin = v)/>
             <SwitchRow entry=&index::CONFIRM_ARCHIVE binding=Pref::new(|p| p.confirm_archive, |p, v| p.confirm_archive = v)/>
             <SwitchRow entry=&index::CONFIRM_DELETE binding=Pref::new(|p| p.confirm_delete, |p, v| p.confirm_delete = v)/>
             <SwitchRow entry=&index::CONFIRM_TERMINAL binding=Pref::new(|p| p.confirm_terminal_close, |p, v| p.confirm_terminal_close = v)/>
         </Block>
-        <Block title="Display">
+        <Block title={t!("Display", "Affichage")}>
             <ChoiceRow
                 entry=&index::LANGUAGE
                 binding=Pref::new(|p| p.language, |p, v| p.language = v)
@@ -114,7 +120,7 @@ pub fn General() -> impl IntoView {
             />
         </Block>
         <super::dictation::Dictation/>
-        <Block title="Browser">
+        <Block title={t!("Browser", "Navigateur")}>
             <SwitchRow entry=&index::BROWSER_AGENTS binding=Server::new(|s| s.browser.agents, |s, v| s.browser.agents = v)/>
             <ChoiceRow
                 entry=&index::BROWSER_LINKS
@@ -128,7 +134,7 @@ pub fn General() -> impl IntoView {
             />
             <BrowserProgram/>
         </Block>
-        <Block title="Agents and terminals">
+        <Block title={t!("Agents and terminals", "Agents et terminaux")}>
             <SwitchRow entry=&index::AGENT_TOOLS binding=Server::new(|s| s.agent_tools, |s, v| s.agent_tools = v)/>
             <TextRow
                 words=&index::SHELL
@@ -136,7 +142,7 @@ pub fn General() -> impl IntoView {
                 mono=true placeholder=shell
             />
         </Block>
-        <Block title="Import">
+        <Block title={t!("Import", "Importation")}>
             <crate::t3_import::ImportRow/>
         </Block>
     }
@@ -178,8 +184,12 @@ fn BrowserProgram() -> impl IntoView {
     });
     let state = move || {
         let host = host.get()?;
-        host.problem
-            .or_else(|| Some(format!("Uses {} at {}", host.name?, host.path?)))
+        host.problem.or_else(|| {
+            Some(t!(
+                format!("Uses {} at {}", host.name?, host.path?),
+                format!("Utilise {} à {}", host.name?, host.path?)
+            ))
+        })
     };
     view! {
         <TextRow
@@ -221,7 +231,7 @@ fn ThreadNotifications() -> impl IntoView {
             note=move || permission.get().problem().map(|text| view! { <span role="status">{text}</span> })
         >
             <Select
-                options=vec![SelectOption::new("off", "Off"), SelectOption::new("on", "Notifications")]
+                options=vec![SelectOption::new("off", t!("Off", "Désactivées")), SelectOption::new("on", t!("Notifications", "Notifications"))]
                 value=Signal::derive(move || if on.get() { "on" } else { "off" }.to_owned())
                 on_change=move |choice: String| set(choice == "on")
                 label=index::NOTIFICATIONS.title.get() size=Size::Sm disabled=blocked

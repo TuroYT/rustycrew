@@ -11,6 +11,7 @@ use crate::prefs::PrefsData;
 use crate::ui::{Glyph, Icon, Select, SelectOption, Size, unique};
 use leptos::children::ViewFn;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::Settings;
 
 /// True on a device that may not change anything on the server.
@@ -269,8 +270,8 @@ pub fn Row(
                     <Show when=move || changed.get() && on_reset.is_some()>
                         <button
                             type="button" class="reset"
-                            aria-label=move || format!("Reset {} to default", title.get())
-                            data-tip="Reset to default"
+                            aria-label=move || {t!(format!("Reset {} to default", title.get()), format!("Réinitialiser {}", title.get()))}
+                            data-tip={t!("Reset to default", "Réinitialiser")}
                             on:click=move |_| {
                                 if let Some(reset) = on_reset {
                                     reset.run(());
@@ -600,7 +601,12 @@ pub fn NumberRow<B: Binding<u32>>(
 
 /// A whole number from 0 to `max`, written with digits only.
 pub fn parse_whole(text: &str, max: u32) -> Result<u32, String> {
-    let wrong = || format!("Enter a whole number from 0 to {max}.");
+    let wrong = || {
+        t!(
+            format!("Enter a whole number from 0 to {max}."),
+            format!("Saisissez un nombre entier de 0 à {max}.")
+        )
+    };
     let text = text.trim();
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err(wrong());

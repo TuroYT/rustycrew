@@ -6,6 +6,7 @@ use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{RunConfig, Settings, WorkspaceKind};
 
 /// Beyond ten years the number is a typo.
@@ -16,7 +17,7 @@ const MAX_SETTLE_DAYS: u32 = 3650;
 pub fn Threads() -> impl IntoView {
     view! {
         <NewThreads/>
-        <Block title="Settling">
+        <Block title={t!("Settling", "Classement")}>
             <NumberRow
                 entry=&index::AUTO_SETTLE unit="days"
                 binding=Server::new(|s| s.settle_after_days, |s, v| s.settle_after_days = v)
@@ -40,7 +41,7 @@ fn NewThreads() -> impl IntoView {
     let changed =
         Signal::derive(move || config.with(|config| *config != Settings::default().default_config));
     view! {
-        <Block title="New threads">
+        <Block title={t!("New threads", "Nouveaux fils")}>
             <Row
                 words=&index::NEW_CONFIG changed status wide=true
                 on_reset=move |()| saver.apply(status, |s| s.default_config = Settings::default().default_config)
@@ -55,7 +56,7 @@ fn NewThreads() -> impl IntoView {
             <ChoiceRow
                 entry=&index::NEW_WORKSPACE
                 binding=Server::new(|s| s.default_workspace, |s, v| s.default_workspace = v)
-                options=vec![(WorkspaceKind::Local, "Project folder"), (WorkspaceKind::Worktree, "Worktree")]
+                options=vec![(WorkspaceKind::Local, t!("Project folder", "Dossier du projet")), (WorkspaceKind::Worktree, t!("Worktree", "Worktree"))]
             />
         </Block>
     }

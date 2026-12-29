@@ -5,11 +5,12 @@ use crate::app::use_app;
 use crate::state::shell::ServerInfo;
 use crate::ui::{Button, Icon, copy};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{Access, PROTOCOL_VERSION};
 
 fn access_label(access: Access) -> &'static str {
     match access {
-        Access::Full => "Full access",
+        Access::Full => t!("Full access", "Accès complet"),
         Access::ReadOnly => "Read-only",
     }
 }
@@ -35,9 +36,15 @@ const ORIGIN: &str = "RustyCrew is an unofficial Rust transcription of T3 Code, 
 /// Where everything is on a server of either system.
 fn data_folder(windows: bool) -> &'static str {
     if windows {
-        r"Conversations, attachments and worktrees are kept in %RUSTYCREW_HOME%, or else in %LOCALAPPDATA%\rustycrew on the server."
+        t!(
+            r"Conversations, attachments and worktrees are kept in %RUSTYCREW_HOME%, or else in %LOCALAPPDATA%\rustycrew on the server.",
+            r"Les conversations, les pièces jointes et les worktrees sont conservés dans %RUSTYCREW_HOME%, sinon dans %LOCALAPPDATA%\rustycrew sur le serveur."
+        )
     } else {
-        "Conversations, attachments and worktrees are kept in $RUSTYCREW_HOME, or else in $XDG_DATA_HOME/rustycrew, or else in ~/.local/share/rustycrew on the server."
+        t!(
+            "Conversations, attachments and worktrees are kept in $RUSTYCREW_HOME, or else in $XDG_DATA_HOME/rustycrew, or else in ~/.local/share/rustycrew on the server.",
+            "Les conversations, les pièces jointes et les worktrees sont conservés dans $RUSTYCREW_HOME, sinon dans $XDG_DATA_HOME/rustycrew, sinon dans ~/.local/share/rustycrew sur le serveur."
+        )
     }
 }
 
@@ -76,13 +83,13 @@ pub fn About() -> impl IntoView {
         <Block title="RustyCrew">
             <p class="srow-plain" data-about-origin="">{ORIGIN}</p>
         </Block>
-        <Block title="This installation">
-            <Fact label="Version" value=text(|s| s.version.clone())/>
-            <Fact label="Protocol" value=PROTOCOL_VERSION.to_string()/>
-            <Fact label="Server" value=text(|s| s.name.clone())/>
-            <Fact label="Address" value=Signal::derive(move || app.address()) mono=true/>
-            <Fact label="This device" value=text(|s| access_label(s.access).to_owned())/>
-            <Fact label="Server user's home" value=text(|s| s.home.clone()) mono=true/>
+        <Block title={t!("This installation", "Cette installation")}>
+            <Fact label={t!("Version", "Version")} value=text(|s| s.version.clone())/>
+            <Fact label={t!("Protocol", "Protocole")} value=PROTOCOL_VERSION.to_string()/>
+            <Fact label={t!("Server", "Serveur")} value=text(|s| s.name.clone())/>
+            <Fact label={t!("Address", "Adresse")} value=Signal::derive(move || app.address()) mono=true/>
+            <Fact label={t!("This device", "Cet appareil")} value=text(|s| access_label(s.access).to_owned())/>
+            <Fact label={t!("Server user's home", "Dossier personnel de l’utilisateur du serveur")} value=text(|s| s.home.clone()) mono=true/>
         </Block>
         <p class="note">
             {move || data_folder(app.shell.is_on_windows())}
@@ -92,11 +99,11 @@ pub fn About() -> impl IntoView {
                 icon=Icon::Copy disabled=Signal::derive(move || report_text().is_none())
                 on:click=move |_| {
                     if let Some(text) = report_text() {
-                        copy(app, text, "Details");
+                        copy(app, text, t!("Details", "Détails"));
                     }
                 }
             >
-                "Copy details for a bug report"
+                {t!("Copy details for a bug report", "Copier les détails pour un rapport de bug")}
             </Button>
         </div>
     }

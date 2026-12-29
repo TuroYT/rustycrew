@@ -10,6 +10,7 @@ use crate::prefs::{
 };
 use crate::ui::{Button, Glyph, Icon, Kind, Size, unique};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 fn set_terminal_size(prefs: &mut PrefsData, size: u16) {
     prefs.terminal_font_size = u8::try_from(size).unwrap_or(u8::MAX);
@@ -24,7 +25,7 @@ pub fn Appearance() -> impl IntoView {
     view! {
         <ColorScheme/>
         <Themes/>
-        <Block title="Interface">
+        <Block title={t!("Interface", "Interface")}>
             <SliderRow
                 entry=&index::CONTRAST binding=Pref::new(|p| p.contrast, |p, v| p.contrast = v)
                 min=50 max=200 step=5 unit="%"
@@ -44,7 +45,7 @@ pub fn Appearance() -> impl IntoView {
             />
             <SwitchRow entry=&index::COMPOSER_CONTEXT binding=Pref::new(|p| p.composer_context, |p, v| p.composer_context = v)/>
         </Block>
-        <Block title="Typography">
+        <Block title={t!("Typography", "Typographie")}>
             <SliderRow
                 entry=&index::INTERFACE_SIZE binding=Pref::new(|p| p.interface_size, |p, v| p.interface_size = v)
                 min=12 max=20 step=1 unit=" px"
@@ -91,7 +92,7 @@ fn ResetBlock(
         <Show when=move || changed.get()>
             <Button kind=Kind::Ghost size=Size::Xs attr:aria-label=label on:click=move |_| on_click.run(())>
                 <Glyph icon=Icon::Undo2/>
-                "Reset"
+                {t!("Reset", "Réinitialiser")}
             </Button>
         </Show>
     }
@@ -151,14 +152,14 @@ fn ColorScheme() -> impl IntoView {
             <header class="sblock-head">
                 <h2>{index::MODE.title.get()}</h2>
                 <ResetBlock
-                    changed label="Reset the color scheme to follow the system"
+                    changed label={t!("Reset the color scheme to follow the system", "Revenir au mode de couleur du système")}
                     on_click=move |()| app.prefs.update(|p| p.theme = Theme::default())
                 />
             </header>
-            <div class="tiles" role="radiogroup" aria-label="Appearance mode">
-                {tile(Theme::System, "Follow the system appearance")}
-                {tile(Theme::Light, "Use light mode")}
-                {tile(Theme::Dark, "Use dark mode")}
+            <div class="tiles" role="radiogroup" aria-label={t!("Appearance mode", "Mode d’apparence")}>
+                {tile(Theme::System, t!("Follow the system appearance", "Suivre l’apparence du système"))}
+                {tile(Theme::Light, t!("Use light mode", "Utiliser le mode clair"))}
+                {tile(Theme::Dark, t!("Use dark mode", "Utiliser le mode sombre"))}
             </div>
         </section>
     }
@@ -184,8 +185,8 @@ fn Themes() -> impl IntoView {
                     type="button" class="shade" class:chosen=chosen
                     style=look.style()
                     aria-pressed=move || chosen().to_string()
-                    aria-label=format!("Use {} in {mode} mode", palette.label())
-                    data-tip=format!("{} in {mode} mode", palette.label())
+                    aria-label={t!(format!("Use {} in {mode} mode", palette.label()), format!("Utiliser {} en mode {mode}", palette.label()))}
+                    data-tip={t!(format!("{} in {mode} mode", palette.label()), format!("{} en mode {mode}", palette.label()))}
                     on:click=move |_| app.prefs.update(|p| {
                         if is_dark {
                             p.palette_dark = palette;
@@ -210,7 +211,7 @@ fn Themes() -> impl IntoView {
             <header class="sblock-head">
                 <h2>{index::THEMES.title.get()}</h2>
                 <ResetBlock
-                    changed label="Reset both themes to the standard one"
+                    changed label={t!("Reset both themes to the standard one", "Remettre les deux thèmes sur le thème standard")}
                     on_click=move |()| app.prefs.update(|p| {
                         p.palette_light = Palette::default();
                         p.palette_dark = Palette::default();
@@ -226,10 +227,10 @@ fn Themes() -> impl IntoView {
 #[component]
 pub fn Diffs() -> impl IntoView {
     view! {
-        <Block title="Changes">
+        <Block title={t!("Changes", "Changements")}>
             <ChoiceRow
                 entry=&index::DIFF_LAYOUT binding=Pref::new(|p| p.diff_layout, |p, v| p.diff_layout = v)
-                options=vec![(DiffLayout::Unified, "Unified"), (DiffLayout::Split, "Side by side")]
+                options=vec![(DiffLayout::Unified, t!("Unified", "Unifié")), (DiffLayout::Split, t!("Side by side", "Côte à côte"))]
             />
             <ChoiceRow
                 entry=&index::DIFF_COLORS binding=Pref::new(|p| p.diff_colors, |p, v| p.diff_colors = v)

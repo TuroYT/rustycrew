@@ -11,6 +11,7 @@ use crate::ui::{
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{
     ConnectAnswer, ConnectBrowsers, ConnectStart, ConnectStatusGet, ConnectUnlink,
 };
@@ -168,10 +169,13 @@ impl Control {
         self.run(async move {
             let gone = app.net.call(ConnectUnlink {}).await?;
             if let Some(gone) = gone.filter(|gone| !gone.told) {
-                app.ui.toasts.info(format!(
+                app.ui.toasts.info(t!(format!(
                     "Unlinked. {} could not be told: remove the machine from its list there.",
                     gone.url
-                ));
+                ), format!(
+                    "Dissocié. {} n’a pas pu être prévenu : retirez la machine de sa liste là-bas.",
+                    gone.url
+                )));
             }
             app.net.call(ConnectStatusGet {}).await
         });
@@ -196,11 +200,11 @@ pub fn Connect() -> impl IntoView {
     view! {
         <div id=BLOCK_ID>
         <Block
-            title="Connect"
-            description="Reach this machine from your phone, anywhere, through a Connect server: the one below or your own. What you do stays encrypted between your devices and this machine."
+            title={t!("Connect", "Connect")}
+            description={t!("Reach this machine from your phone, anywhere, through a Connect server: the one below or your own. What you do stays encrypted between your devices and this machine.", "Accédez à cette machine depuis votre téléphone, n’importe où, via un serveur Connect : celui ci-dessous ou le vôtre. Ce que vous faites reste chiffré entre vos appareils et cette machine.")}
         >
             {move || match stage.get() {
-                Stage::Loading => view! { <p class="srow-plain" role="status">"Loading"</p> }.into_any(),
+                Stage::Loading => view! { <p class="srow-plain" role="status">{t!("Loading", "Chargement")}</p> }.into_any(),
                 Stage::Failed(message) => view! {
                     <p class="srow-plain" role="alert"><span class="form-error">{message}</span></p>
                 }.into_any(),
@@ -231,28 +235,28 @@ fn Unlinked(control: Control, url: RwSignal<String>) -> impl IntoView {
             <form class="connect-start" on:submit=submit>
                 <input
                     type="text" inputmode="url" class="input input-sm" placeholder="connect.example.com"
-                    aria-label="Address of your Connect server" autocomplete="off"
+                    aria-label={t!("Address of your Connect server", "Adresse de votre serveur Connect")} autocomplete="off"
                     autocapitalize="none" spellcheck="false" bind:value=url
                 />
                 <Button
                     size=Size::Sm busy=control.busy attr:r#type="submit"
                     disabled=Signal::derive(move || url.with(|url| url.trim().is_empty()))
                 >
-                    "Show QR code"
+                    {t!("Show QR code", "Afficher le QR code")}
                 </Button>
             </form>
         </Row>
-        <p class="srow-plain note">"Nothing is sent to that server until you press the button."</p>
+        <p class="srow-plain note">{t!("Nothing is sent to that server until you press the button.", "Rien n’est envoyé à ce serveur tant que vous n’appuyez pas sur le bouton.")}</p>
     }
 }
 
 fn state_badge(state: ConnectState) -> (BadgeKind, &'static str) {
     match state {
-        ConnectState::Online => (BadgeKind::Success, "Online"),
-        ConnectState::Connecting => (BadgeKind::Secondary, "Connecting"),
-        ConnectState::Offline => (BadgeKind::Warning, "Offline"),
-        ConnectState::Removed => (BadgeKind::Error, "Removed"),
-        ConnectState::Unknown => (BadgeKind::Outline, "Unknown"),
+        ConnectState::Online => (BadgeKind::Success, t!("Online", "En ligne")),
+        ConnectState::Connecting => (BadgeKind::Secondary, t!("Connecting", "Connexion")),
+        ConnectState::Offline => (BadgeKind::Warning, t!("Offline", "Hors ligne")),
+        ConnectState::Removed => (BadgeKind::Error, t!("Removed", "Retirée")),
+        ConnectState::Unknown => (BadgeKind::Outline, t!("Unknown", "Inconnu")),
     }
 }
 
@@ -270,34 +274,34 @@ fn Linked(control: Control, link: ConnectLink) -> impl IntoView {
     let note = move || {
         view! {
             <Badge kind small=true>{label}</Badge>
-            " " <span class="mono">{shown.clone()}</span> " as " <bdi>{account.clone()}</bdi>
+            " " <span class="mono">{shown.clone()}</span> {t!(" as ", " en tant que ")} <bdi>{account.clone()}</bdi>
             {problem.clone().map(|text| view! { <p>{text}</p> })}
         }
     };
     let ask = move |_| {
         control.app.ui.ask(
             Question::new(
-                "Unlink this machine?",
-                format!("It leaves the list at {url}, and nobody can reach it there any more. Paired devices still work on your network."),
+                t!("Unlink this machine?", "Dissocier cette machine ?"),
+                t!(format!("It leaves the list at {url}, and nobody can reach it there any more. Paired devices still work on your network."), format!("Elle quitte la liste de {url}, et plus personne ne peut l’y joindre. Les appareils appairés fonctionnent toujours sur votre réseau.")),
             ),
-            vec![Choice::danger("Unlink", move || control.unlink())],
+            vec![Choice::danger(t!("Unlink", "Dissocier"), move || control.unlink())],
         );
     };
     view! {
         {move || (control.fresh.get() && state != ConnectState::Removed).then(|| view! {
             <p class="srow-plain connect-success" role="status">
                 <Glyph icon=Icon::Check/>
-                <span>"This computer is linked. You can open it from your phone now."</span>
+                <span>{t!("This computer is linked. You can open it from your phone now.", "Cet ordinateur est associé. Vous pouvez maintenant l’ouvrir depuis votre téléphone.")}</span>
             </p>
         })}
         <Row words=&index::CONNECT note>
             {again.map(|url| view! {
                 <Button size=Size::Sm busy=control.busy on:click=move |_| control.start(url.clone())>
-                    "Link again"
+                    {t!("Link again", "Associer à nouveau")}
                 </Button>
             })}
             <Button kind=Kind::DestructiveOutline size=Size::Sm disabled=control.busy on:click=ask>
-                "Unlink"
+                {t!("Unlink", "Dissocier")}
             </Button>
         </Row>
     }
@@ -307,16 +311,28 @@ fn Linked(control: Control, link: ConnectLink) -> impl IntoView {
 fn consequence(rule: BrowserRule, here: bool) -> Option<String> {
     let text = match rule {
         BrowserRule::Full => return None,
-        BrowserRule::Watch => "Browsers that are connected through Connect can then only watch.",
-        BrowserRule::Off => "Browsers that are connected through Connect are cut off at once.",
+        BrowserRule::Watch => t!(
+            "Browsers that are connected through Connect can then only watch.",
+            "Les navigateurs connectés via Connect ne pourront alors que regarder."
+        ),
+        BrowserRule::Off => t!(
+            "Browsers that are connected through Connect are cut off at once.",
+            "Les navigateurs connectés via Connect sont coupés immédiatement."
+        ),
     };
     let here = match (here, rule) {
         (false, _) => "",
         (true, BrowserRule::Off) => {
-            " So is this page: only the app, or a browser on your network, can allow it again."
+            t!(
+                " So is this page: only the app, or a browser on your network, can allow it again.",
+                " Cette page aussi : seuls l’application ou un navigateur de votre réseau peuvent l’autoriser à nouveau."
+            )
         }
         (true, _) => {
-            " So can this page: only the app, or a browser on your network, can allow more again."
+            t!(
+                " So can this page: only the app, or a browser on your network, can allow more again.",
+                " Cette page aussi : seuls l’application ou un navigateur de votre réseau peuvent en autoriser davantage."
+            )
         }
     };
     Some(format!("{text}{here}"))
@@ -338,20 +354,26 @@ fn Browsers(control: Control, rule: BrowserRule) -> impl IntoView {
             }
         });
         let title = match rule {
-            BrowserRule::Off => "Block browsers through Connect?",
-            _ => "Only let browsers through Connect watch?",
+            BrowserRule::Off => t!(
+                "Block browsers through Connect?",
+                "Bloquer les navigateurs via Connect ?"
+            ),
+            _ => t!(
+                "Only let browsers through Connect watch?",
+                "Limiter les navigateurs via Connect à l’observation ?"
+            ),
         };
-        let choice = Choice::danger("Change", move || control.limit(rule));
+        let choice = Choice::danger(t!("Change", "Changer"), move || control.limit(rule));
         control.app.ui.ask(Question::new(title, text), vec![choice]);
     };
     view! {
         <Row words=&index::CONNECT_BROWSERS>
             <Segmented
-                label="Browsers through Connect" disabled=control.busy value=shown on_change=change
+                label={t!("Browsers through Connect", "Navigateurs via Connect")} disabled=control.busy value=shown on_change=change
                 options=vec![
-                    (BrowserRule::Full, "Full access"),
-                    (BrowserRule::Watch, "Watch only"),
-                    (BrowserRule::Off, "Blocked"),
+                    (BrowserRule::Full, t!("Full access", "Accès complet")),
+                    (BrowserRule::Watch, t!("Watch only", "Observation seule")),
+                    (BrowserRule::Off, t!("Blocked", "Bloqués")),
                 ]
             />
         </Row>
@@ -370,8 +392,14 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
         }
     };
     let also = request.approves.map(|access| match access {
-        Access::Full => "The browser that opened the link can then use this machine as you.",
-        Access::ReadOnly => "The browser that opened the link can then watch this machine.",
+        Access::Full => t!(
+            "The browser that opened the link can then use this machine as you.",
+            "Le navigateur qui a ouvert le lien pourra alors utiliser cette machine en votre nom."
+        ),
+        Access::ReadOnly => t!(
+            "The browser that opened the link can then watch this machine.",
+            "Le navigateur qui a ouvert le lien pourra alors observer cette machine."
+        ),
     });
     let server = request.url.clone();
     let again = move |label: &'static str| {
@@ -388,9 +416,9 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
     match request.step.clone() {
         ConnectStep::Waiting | ConnectStep::Unknown => {
             let again = again.clone();
-            let renew = ViewFn::from(move || again("New code"));
+            let renew = ViewFn::from(move || again(t!("New code", "Nouveau code")));
             view! {
-                <div class="srow-plain"><Invitation request renew>{give_up("Cancel")}</Invitation></div>
+                <div class="srow-plain"><Invitation request renew>{give_up(t!("Cancel", "Annuler"))}</Invitation></div>
             }
         }
         .into_any(),
@@ -400,11 +428,11 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
             address,
         } => view! {
             <div class="srow-plain connect-question" role="alert" node_ref=in_sight()>
-                <p class="connect-title">"Link this machine to account "<bdi>{account}</bdi>"?"</p>
+                <p class="connect-title">{t!("Link this machine to account ", "Associer cette machine au compte ")}<bdi>{account}</bdi>"?"</p>
                 <p>
-                    "Asked by "<bdi>{browser}</bdi>" ("<span class="mono">{address}</span>") at "
+                    {t!("Asked by ", "Demandé par ")}<bdi>{browser}</bdi>" ("<span class="mono">{address}</span>{t!(") at ", ") à ")}
                     <span class="mono">{request.url}</span>
-                    ". Accept only if that was you."
+                    {t!(". Accept only if that was you.", ". N’acceptez que si c’était vous.")}
                 </p>
                 {also.map(|text| view! { <p>{text}</p> })}
                 <div class="connect-actions">
@@ -412,21 +440,21 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
                         kind=Kind::Primary size=Size::Sm busy=control.busy
                         on:click=move |_| answer(true)
                     >
-                        "Link machine"
+                        {t!("Link machine", "Associer la machine")}
                     </Button>
-                    {give_up("Refuse")}
+                    {give_up(t!("Refuse", "Refuser"))}
                 </div>
             </div>
         }
         .into_any(),
         ConnectStep::Adding => view! {
-            <p class="srow-plain connect-progress" role="status"><Spinner/>"Linking this machine"</p>
+            <p class="srow-plain connect-progress" role="status"><Spinner/>{t!("Linking this machine", "Association de la machine")}</p>
         }
         .into_any(),
         ConnectStep::Ended { message } => view! {
             <div class="srow-plain connect-question">
                 <p class="form-error" role="alert">{message}</p>
-                <div class="connect-actions">{again("Try again")}{give_up("Close")}</div>
+                <div class="connect-actions">{again(t!("Try again", "Réessayer"))}{give_up(t!("Close", "Fermer"))}</div>
             </div>
         }
         .into_any(),
@@ -477,7 +505,7 @@ fn Invitation(
         if expired.get() {
             return view! {
                 <div class="connect-question">
-                    <p class="form-error" role="alert">"This code expired before it was used."</p>
+                    <p class="form-error" role="alert">{t!("This code expired before it was used.", "Ce code a expiré avant d’être utilisé.")}</p>
                     <div class="connect-actions">{renew.run()}{children()}</div>
                 </div>
             }
@@ -490,7 +518,7 @@ fn Invitation(
             <div class="pairing pairing-large">
                 {(side > 0).then(|| view! {
                     <div class="qr">
-                        <svg viewBox=view_box role="img" aria-label="QR code of the link" shape-rendering="crispEdges">
+                        <svg viewBox=view_box role="img" aria-label={t!("QR code of the link", "QR code du lien")} shape-rendering="crispEdges">
                             <path d=path/>
                         </svg>
                     </div>
@@ -498,22 +526,22 @@ fn Invitation(
                 <div class="pairing-text">
                     <p class="connect-title">
                         {if side > 0 {
-                            "Scan with your phone"
+                            t!("Scan with your phone", "Scannez avec votre téléphone")
                         } else {
-                            "No phone can open a server on this computer"
+                            t!("No phone can open a server on this computer", "Aucun téléphone ne peut ouvrir un serveur sur cet ordinateur")
                         }}
                     </p>
-                    <p>"Sign in or create an account there, then press Add machine. This computer then asks you to confirm."</p>
-                    <p class="connect-progress" role="status"><Spinner/>"Waiting for your phone"</p>
+                    <p>{t!("Sign in or create an account there, then press Add machine. This computer then asks you to confirm.", "Connectez-vous ou créez un compte là-bas, puis appuyez sur Add machine. Cet ordinateur vous demandera de confirmer.")}</p>
+                    <p class="connect-progress" role="status"><Spinner/>{t!("Waiting for your phone", "En attente de votre téléphone")}</p>
                     <p class="mono pairing-url">{link}</p>
                     <p class="note">
-                        "Or type "<span class="mono">{code}</span>" at "
+                        {t!("Or type ", "Ou saisissez ")}<span class="mono">{code}</span>{t!(" at ", " sur ")}
                         <span class="mono pairing-url">{typed_at}</span>"."
                     </p>
                     <p class="note">{move || left.get()}</p>
                     <div class="connect-actions">
-                        <Button size=Size::Sm icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), "Link")>
-                            "Copy link"
+                        <Button size=Size::Sm icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), t!("Link", "Lien"))>
+                            {t!("Copy link", "Copier le lien")}
                         </Button>
                         {children()}
                     </div>
@@ -526,8 +554,11 @@ fn Invitation(
 
 fn time_left(now: Millis, expires_at: Millis) -> String {
     match countdown(now, expires_at) {
-        Some(left) => format!("Works once, for {left} more."),
-        None => "This link expired.".into(),
+        Some(left) => t!(
+            format!("Works once, for {left} more."),
+            format!("Utilisable une fois, encore {left}.")
+        ),
+        None => t!("This link expired.", "Ce lien a expiré.").into(),
     }
 }
 

@@ -7,6 +7,7 @@ use crate::router::Route;
 use crate::ui::{Button, Choice, Glyph, Icon, IconButton, Kind, MenuEntry, Question};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{ThreadDelete, ThreadPatch, ThreadUpdate, ThreadsArchived};
 use rustycrew_proto::{ProjectId, Thread, ThreadId, WorkspaceKind};
 
@@ -104,19 +105,19 @@ pub fn Archive() -> impl IntoView {
     let more = move || found.with(Vec::len) > rows.get();
     view! {
         {move || match load.get() {
-            Load::Loading => view! { <p class="settings-empty" role="status">"Loading archived threads"</p> }.into_any(),
+            Load::Loading => view! { <p class="settings-empty" role="status">{t!("Loading archived threads", "Chargement des fils archivés")}</p> }.into_any(),
             Load::Failed(message) => view! {
                 <p class="form-error" role="alert">{message}</p>
-                <p class="settings-empty">"Could not load archived threads."</p>
-                <Button on:click=move |_| fetch()>"Try again"</Button>
+                <p class="settings-empty">{t!("Could not load archived threads.", "Impossible de charger les fils archivés.")}</p>
+                <Button on:click=move |_| fetch()>{t!("Try again", "Réessayer")}</Button>
             }.into_any(),
             Load::Ready if threads.with(Vec::is_empty) => view! { <Nothing/> }.into_any(),
             Load::Ready => view! {
                 <div class="archive-search">
                     <Glyph icon=Icon::Search/>
                     <input
-                        type="search" class="input input-sm" placeholder="Search archived threads"
-                        aria-label="Search archived threads" autocomplete="off" spellcheck="false"
+                        type="search" class="input input-sm" placeholder={t!("Search archived threads", "Rechercher dans les fils archivés")}
+                        aria-label={t!("Search archived threads", "Rechercher dans les fils archivés")} autocomplete="off" spellcheck="false"
                         prop:value=move || query.get()
                         on:input=move |event| query.set(event_target_value(&event))
                     />
@@ -125,8 +126,8 @@ pub fn Archive() -> impl IntoView {
                     when=move || !found.with(Vec::is_empty)
                     fallback=|| view! {
                         <div class="settings-empty">
-                            <p><strong>"No matching archived threads"</strong></p>
-                            <p>"Try another title, project, or branch."</p>
+                            <p><strong>{t!("No matching archived threads", "Aucun fil archivé ne correspond")}</strong></p>
+                            <p>{t!("Try another title, project, or branch.", "Essayez un autre titre, projet ou branche.")}</p>
                         </div>
                     }
                 >
@@ -135,7 +136,7 @@ pub fn Archive() -> impl IntoView {
                     </For>
                     <Show when=more>
                         <div class="archive-more">
-                            <Button on:click=move |_| rows.update(|rows| *rows += CHUNK)>"Show more"</Button>
+                            <Button on:click=move |_| rows.update(|rows| *rows += CHUNK)>{t!("Show more", "Afficher plus")}</Button>
                         </div>
                     </Show>
                 </Show>
@@ -149,11 +150,11 @@ pub fn Archive() -> impl IntoView {
 fn Nothing() -> impl IntoView {
     view! {
         <div class="archive-empty">
-            <h2 class="cut">"No archived threads"</h2>
-            <p>"Threads you archive stay here and can be restored at any time."</p>
+            <h2 class="cut">{t!("No archived threads", "Aucun fil archivé")}</h2>
+            <p>{t!("Threads you archive stay here and can be restored at any time.", "Les fils que vous archivez restent ici et peuvent être restaurés à tout moment.")}</p>
             <div class="archive-tiles">
-                <div><strong>"Archive a thread"</strong><span>"From its menu in the sidebar."</span></div>
-                <div><strong>"Settled threads"</strong><span>"Cleared from Settled."</span></div>
+                <div><strong>{t!("Archive a thread", "Archivez un fil")}</strong><span>{t!("From its menu in the sidebar.", "Depuis son menu dans la barre latérale.")}</span></div>
+                <div><strong>{t!("Settled threads", "Fils classés")}</strong><span>{t!("Cleared from Settled.", "Retirés de Classés.")}</span></div>
             </div>
         </div>
     }
@@ -200,11 +201,13 @@ fn restore(app: App, threads: RwSignal<Vec<Thread>>, id: ThreadId) {
             Ok(thread) => {
                 forget(threads, &id);
                 let target = thread.id.clone();
-                app.ui
-                    .toasts
-                    .with_action("Thread restored", "Open it", move || {
+                app.ui.toasts.with_action(
+                    t!("Thread restored", "Fil restauré"),
+                    t!("Open it", "L’ouvrir"),
+                    move || {
                         app.router.go(Route::Thread(target.clone()));
-                    });
+                    },
+                );
             }
             Err(error) => app.ui.toasts.error(error.message),
         }
@@ -220,7 +223,7 @@ fn delete(app: App, threads: RwSignal<Vec<Thread>>, id: ThreadId, delete_worktre
         match reply.await {
             Ok(()) => {
                 forget(threads, &id);
-                app.ui.toasts.info("Thread deleted");
+                app.ui.toasts.info(t!("Thread deleted", "Fil supprimé"));
             }
             Err(error) => app.ui.toasts.error(error.message),
         }
@@ -239,20 +242,32 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
     let ask = {
         let (id, title) = (id.clone(), title.clone());
         move || {
-            let mut choices = vec![Choice::danger("Delete thread", {
+            let mut choices = vec![Choice::danger(t!("Delete thread", "Supprimer le fil"), {
                 let id = id.clone();
                 move || delete(app, threads, id.clone(), false)
             })];
             if has_worktree {
                 let id = id.clone();
-                choices.push(Choice::danger("Delete thread and worktree", move || {
-                    delete(app, threads, id.clone(), true);
-                }));
+                choices.push(Choice::danger(
+                    t!(
+                        "Delete thread and worktree",
+                        "Supprimer le fil et le worktree"
+                    ),
+                    move || {
+                        delete(app, threads, id.clone(), true);
+                    },
+                ));
             }
             let body = if has_worktree {
-                "The conversation is deleted for good. The worktree and its branch stay on disk unless you delete them too."
+                t!(
+                    "The conversation is deleted for good. The worktree and its branch stay on disk unless you delete them too.",
+                    "La conversation est supprimée définitivement. Le worktree et sa branche restent sur le disque, sauf si vous les supprimez aussi."
+                )
             } else {
-                "The conversation is deleted for good."
+                t!(
+                    "The conversation is deleted for good.",
+                    "La conversation est supprimée définitivement."
+                )
             };
             if app.prefs.with_untracked(|p| p.confirm_delete) || has_worktree {
                 app.ui
@@ -267,7 +282,7 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
         move || restore(app, threads, id.clone())
     };
     let note = move || {
-        view! { "Archived " <AgoLong at=archived/> " \u{b7} Created " <AgoLong at=created/> }
+        view! { {t!("Archived ", "Archivé ")} <AgoLong at=archived/> {t!(" \u{b7} Created ", " \u{b7} Créé ")} <AgoLong at=created/> }
     };
     let words = Words::Text {
         title: Signal::stored(title.clone()),
@@ -280,10 +295,10 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
             app.ui.context_menu(
                 &event,
                 vec![
-                    MenuEntry::item("Unarchive", unarchive)
+                    MenuEntry::item(t!("Unarchive", "Désarchiver"), unarchive)
                         .icon(Icon::ArchiveX)
                         .into(),
-                    MenuEntry::item("Delete", ask)
+                    MenuEntry::item(t!("Delete", "Supprimer"), ask)
                         .icon(Icon::Trash2)
                         .danger()
                         .into(),
@@ -296,11 +311,11 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
             <Row words note=note>
                 <div class="archive-actions">
                     <IconButton
-                        icon=Icon::ArchiveX label=format!("Unarchive {title}") kind=Kind::Outline
+                        icon=Icon::ArchiveX label={t!(format!("Unarchive {title}"), format!("Désarchiver {title}"))} kind=Kind::Outline
                         disabled=locked on:click=move |_| unarchive()
                     />
                     <IconButton
-                        icon=Icon::Trash2 label=format!("Delete {title}") kind=Kind::DestructiveOutline
+                        icon=Icon::Trash2 label={t!(format!("Delete {title}"), format!("Supprimer {title}"))} kind=Kind::DestructiveOutline
                         disabled=locked on:click=move |_| ask()
                     />
                 </div>
