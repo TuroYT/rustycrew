@@ -7,6 +7,7 @@ use crate::settings::index;
 use crate::ui::{Button, InlineButton, Overlay, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::ImportSource;
 use rustycrew_proto::rpc::ImportFind;
 
@@ -65,23 +66,38 @@ pub fn ImportRow() -> impl IntoView {
     };
     let note = move || {
         match found.get() {
-        _ if locked.get() => "Only a device with full access can import.".into_any(),
-        Found::Looking => "Looking for T3 Code…".into_any(),
+        _ if locked.get() => t!(
+            "Only a device with full access can import.",
+            "Seul un appareil avec accès complet peut importer."
+        )
+        .into_any(),
+        Found::Looking => t!("Looking for T3 Code…", "Recherche de T3 Code…").into_any(),
         Found::Elsewhere => {
-            "Open RustyCrew on the computer it runs on to import: only that computer may read those files.".into_any()
+            t!(
+                "Open RustyCrew on the computer it runs on to import: only that computer may read those files.",
+                "Pour importer, ouvrez RustyCrew sur l’ordinateur où il tourne : lui seul peut lire ces fichiers."
+            )
+            .into_any()
         }
         Found::At(folder) => {
             let home = app.shell.server.with(|server| {
                 server.as_ref().map(|server| server.home.clone()).unwrap_or_default()
             });
-            view! { "Found in "<code dir="ltr">{short_path(&folder, &home)}</code> }.into_any()
+            view! { {t!("Found in ", "Trouvé dans ")}<code dir="ltr">{short_path(&folder, &home)}</code> }.into_any()
         }
         Found::Nowhere => {
-            "T3 Code was not found in its usual folder. If its data is elsewhere, give the folder.".into_any()
+            t!(
+                "T3 Code was not found in its usual folder. If its data is elsewhere, give the folder.",
+                "T3 Code n’est pas dans son dossier habituel. Si ses données sont ailleurs, indiquez le dossier."
+            )
+            .into_any()
         }
         Found::Failed(why) => view! {
-            {format!("Could not look for T3 Code. {why} ")}
-            <InlineButton on:click=move |_| find()>"Retry"</InlineButton>
+            {t!(
+                format!("Could not look for T3 Code. {why} "),
+                format!("Impossible de chercher T3 Code. {why} ")
+            )}
+            <InlineButton on:click=move |_| find()>{t!("Retry", "Réessayer")}</InlineButton>
         }
         .into_any(),
     }
@@ -101,20 +117,20 @@ pub fn ImportRow() -> impl IntoView {
                         size=Size::Sm disabled=Signal::derive(move || !usual.get())
                         on:click=move |_| open(None)
                     >
-                        "Preview…"
+                        {t!("Preview…", "Aperçu…")}
                     </Button>
                 }
             >
                 <div class="import-folder">
                     <input
-                        class="input input-sm mono" type="text" aria-label="Folder of T3 Code"
+                        class="input input-sm mono" type="text" aria-label=t!("Folder of T3 Code", "Dossier de T3 Code")
                         placeholder="~/.t3" autocomplete="off" autocapitalize="none" spellcheck="false"
                         prop:value=typed
                         on:input=move |event| typed.set(event_target_value(&event))
                         on:keydown=move |event| if event.key() == "Enter" { look_there() }
                     />
                     <Button size=Size::Sm disabled=nothing on:click=move |_| look_there()>
-                        "Preview…"
+                        {t!("Preview…", "Aperçu…")}
                     </Button>
                 </div>
             </Show>

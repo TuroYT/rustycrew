@@ -21,6 +21,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use pick::{Picked, button_words, compare, proposed, result_words, with_pref};
 use rows::{Group, Lines};
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{ImportApply, ImportPreview};
 use rustycrew_proto::{ImportLine, ImportPlan, ImportResult, ImportState};
 use serde_json::Value;
@@ -135,8 +136,13 @@ impl Importer {
                 }
                 _ => {
                     line.state = ImportState::Blocked;
-                    line.notes =
-                        vec!["The browser does not allow notifications for this page.".into()];
+                    line.notes = vec![
+                        t!(
+                            "The browser does not allow notifications for this page.",
+                            "Le navigateur n’autorise pas les notifications pour cette page."
+                        )
+                        .into(),
+                    ];
                     result.failed.push(line);
                 }
             }
@@ -179,11 +185,11 @@ pub fn ImportT3(folder: Option<String>) -> impl IntoView {
         view! {
             {move || if done.get() {
                 view! {
-                    <Button kind=Kind::Primary on:click=move |_| close()>"Done"</Button>
+                    <Button kind=Kind::Primary on:click=move |_| close()>{t!("Done", "Terminé")}</Button>
                 }.into_any()
             } else {
                 view! {
-                    <Button disabled=importer.busy on:click=move |_| close()>"Cancel"</Button>
+                    <Button disabled=importer.busy on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
                     <Button
                         kind=Kind::Primary disabled=idle busy=importer.busy
                         on:click=move |_| importer.import()
@@ -197,31 +203,37 @@ pub fn ImportT3(folder: Option<String>) -> impl IntoView {
     };
     let description = Signal::derive(move || {
         (!done.get()).then(|| {
-            "Nothing changes before you press Import. T3 Code keeps its own files as they are."
-                .to_owned()
+            t!(
+                "Nothing changes before you press Import. T3 Code keeps its own files as they are.",
+                "Rien ne change avant que vous appuyiez sur Importer. T3 Code garde ses fichiers tels quels."
+            )
+            .to_owned()
         })
     });
     view! {
         <Dialog
-            title="Import from T3 Code" size="large" description
+            title=t!("Import from T3 Code", "Importer depuis T3 Code") size="large" description
             on_close=move |()| close() footer=Box::new(footer)
         >
             <div class="sessions import">
                 {move || importer.failed.get().map(|why| view! {
-                    <p class="form-error" role="alert">{format!("Nothing was imported. {why}")}</p>
+                    <p class="form-error" role="alert">{t!(
+                        format!("Nothing was imported. {why}"),
+                        format!("Rien n’a été importé. {why}")
+                    )}</p>
                 })}
                 {move || match importer.look.get() {
                     Look::Reading => view! {
                         <div class="sessions-none">
-                            <Spinner label="Reading the setup of T3 Code"/>
-                            <p>"Reading the setup of T3 Code…"</p>
+                            <Spinner label=t!("Reading the setup of T3 Code", "Lecture de la configuration de T3 Code")/>
+                            <p>{t!("Reading the setup of T3 Code…", "Lecture de la configuration de T3 Code…")}</p>
                         </div>
                     }.into_any(),
                     Look::Failed(why) => view! {
                         <div class="sessions-none" role="alert">
                             <Glyph icon=Icon::TriangleAlert/>
                             <p>{why}</p>
-                            <Button size=Size::Sm on:click=move |_| importer.read()>"Retry"</Button>
+                            <Button size=Size::Sm on:click=move |_| importer.read()>{t!("Retry", "Réessayer")}</Button>
                         </div>
                     }.into_any(),
                     Look::Ready => view! { <Preview importer/> }.into_any(),
@@ -241,28 +253,31 @@ fn Preview(importer: Importer) -> impl IntoView {
     let to_sessions = move |_| importer.app.ui.show(Overlay::PastSessions(None));
     view! {
         <div class="sessions-list">
-            <p class="import-note">"Read from "<code dir="ltr">{folder}</code></p>
+            <p class="import-note">{t!("Read from ", "Lu dans ")}<code dir="ltr">{folder}</code></p>
             {empty.then(|| view! {
-                <p class="import-note" role="status">"There is nothing to import: T3 Code was left as it came."</p>
+                <p class="import-note" role="status">{t!("There is nothing to import: T3 Code was left as it came.", "Rien à importer : T3 Code est resté tel qu’à l’installation.")}</p>
             })}
             {plan.groups.into_iter().map(|group| view! { <Group importer group/> }).collect_view()}
             <section class="import-about">
-                <h3>"Good to know"</h3>
+                <h3>{t!("Good to know", "Bon à savoir")}</h3>
                 <ul>
                     {has_prefs.then(|| view! {
-                        <li>"Look, chat, diff and notification settings only apply to this browser."</li>
+                        <li>{t!("Look, chat, diff and notification settings only apply to this browser.", "Les réglages d’apparence, de conversation, de diff et de notifications ne s’appliquent qu’à ce navigateur.")}</li>
                     })}
                     {plan.notes.into_iter().map(|note| view! { <li>{note}</li> }).collect_view()}
                     <li>
-                        "Conversations are not part of this. RustyCrew lists those of Claude Code and Codex in "
-                        <InlineButton disabled=importer.busy on:click=to_sessions>"past sessions"</InlineButton>
+                        {t!(
+                            "Conversations are not part of this. RustyCrew lists those of Claude Code and Codex in ",
+                            "Les conversations n’en font pas partie. RustyCrew liste celles de Claude Code et Codex dans les "
+                        )}
+                        <InlineButton disabled=importer.busy on:click=to_sessions>{t!("past sessions", "sessions passées")}</InlineButton>
                         "."
                     </li>
                 </ul>
             </section>
             {(!plan.left_out.is_empty()).then(|| view! {
                 <section class="import-about">
-                    <h3>"Not in RustyCrew"</h3>
+                    <h3>{t!("Not in RustyCrew", "Sans équivalent dans RustyCrew")}</h3>
                     <p>{plan.left_out.join(", ")}</p>
                 </section>
             })}
@@ -280,13 +295,13 @@ fn Outcome(result: ImportResult) -> impl IntoView {
             <p class="import-result" role="status">{words}</p>
             {(!failed.is_empty()).then(|| view! {
                 <section class="sessions-folder">
-                    <header class="sessions-head"><h3>"Not imported"</h3></header>
+                    <header class="sessions-head"><h3>{t!("Not imported", "Non importé")}</h3></header>
                     <Lines lines=failed/>
                 </section>
             })}
             {(!done.is_empty()).then(|| view! {
                 <section class="sessions-folder">
-                    <header class="sessions-head"><h3>"Imported"</h3></header>
+                    <header class="sessions-head"><h3>{t!("Imported", "Importé")}</h3></header>
                     <Lines lines=done/>
                 </section>
             })}
