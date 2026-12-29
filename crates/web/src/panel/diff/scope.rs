@@ -1,5 +1,6 @@
 //! Which changes to show, and whether they can be asked for yet.
 
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,18 +55,25 @@ pub fn resolve(choice: &Choice, turns: &[Turn]) -> Wanted {
 /// The name of a choice on the button that changes it.
 pub fn title(choice: &Choice, turns: &[Turn], commits: &[Commit]) -> String {
     match choice {
-        Choice::LastTurn => "Latest turn".into(),
-        Choice::Fixed(DiffScope::Branch) => "Changes".into(),
-        Choice::Fixed(DiffScope::Uncommitted) => "Uncommitted".into(),
-        Choice::Fixed(DiffScope::Turn { turn_id }) => turns
-            .iter()
-            .find(|turn| turn.id == *turn_id)
-            .map_or_else(|| "Turn".into(), |turn| format!("Turn {}", turn.ordinal)),
+        Choice::LastTurn => t!("Latest turn", "Dernier tour").into(),
+        Choice::Fixed(DiffScope::Branch) => t!("Changes", "Changements").into(),
+        Choice::Fixed(DiffScope::Uncommitted) => t!("Uncommitted", "Non commité").into(),
+        Choice::Fixed(DiffScope::Turn { turn_id }) => {
+            turns.iter().find(|turn| turn.id == *turn_id).map_or_else(
+                || t!("Turn", "Tour").into(),
+                |turn| {
+                    t!(
+                        format!("Turn {}", turn.ordinal),
+                        format!("Tour {}", turn.ordinal)
+                    )
+                },
+            )
+        }
         Choice::Fixed(DiffScope::Commit { sha }) => commits
             .iter()
             .find(|commit| commit.sha == *sha)
             .map_or_else(
-                || format!("Commit {}", short_sha(sha)),
+                || format!("Commit {}", short_sha(sha)), // not translated
                 |commit| commit.subject.clone(),
             ),
     }
@@ -78,11 +86,17 @@ pub fn short_sha(sha: &str) -> &str {
 /// What is said while the changes load.
 pub fn loading(choice: &Choice) -> &'static str {
     match choice {
-        Choice::Fixed(DiffScope::Branch) => "Loading changes…",
-        Choice::Fixed(DiffScope::Uncommitted) => "Loading uncommitted changes…",
-        Choice::Fixed(DiffScope::Commit { .. }) => "Loading commit…",
+        Choice::Fixed(DiffScope::Branch) => t!("Loading changes…", "Chargement des changements…"),
+        Choice::Fixed(DiffScope::Uncommitted) => t!(
+            "Loading uncommitted changes…",
+            "Chargement des changements non commités…"
+        ),
+        Choice::Fixed(DiffScope::Commit { .. }) => t!("Loading commit…", "Chargement du commit…"),
         Choice::LastTurn | Choice::Fixed(DiffScope::Turn { .. }) => {
-            "Loading the changes of the turn…"
+            t!(
+                "Loading the changes of the turn…",
+                "Chargement des changements du tour…"
+            )
         }
     }
 }

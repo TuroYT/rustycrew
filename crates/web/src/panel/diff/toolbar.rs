@@ -11,6 +11,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{GitBranches, GitCommits};
 use rustycrew_proto::{Branch, Commit, DiffScope, Millis};
 
@@ -18,7 +19,7 @@ use rustycrew_proto::{Branch, Commit, DiffScope, Millis};
 const COMMITS: u32 = 100;
 /// Branches offered to compare with. A search finds the others.
 const BRANCHES: u32 = 100;
-/// The value of "Automatic" among the branches: no branch has an empty name.
+/// The value of t!("Automatic", "Automatique") among the branches: no branch has an empty name.
 const AUTOMATIC: &str = "";
 
 #[component]
@@ -85,9 +86,15 @@ fn ScopePicker(changes: Changes) -> impl IntoView {
                     turn_id: turn.id.clone(),
                 });
                 let at = turn.ended_at.unwrap_or(turn.started_at);
-                entry(format!("Turn {}", turn.ordinal), choice)
-                    .detail(time_of_day(at, format))
-                    .into()
+                entry(
+                    t!(
+                        format!("Turn {}", turn.ordinal),
+                        format!("Tour {}", turn.ordinal)
+                    ),
+                    choice,
+                )
+                .detail(time_of_day(at, format))
+                .into()
             };
             turns.iter().rev().map(row).collect()
         })
@@ -96,9 +103,15 @@ fn ScopePicker(changes: Changes) -> impl IntoView {
         let now = app.clock.now.get_untracked();
         let note = |text: String| vec![MenuEntry::item(text, || {}).disabled(true).into()];
         commits.with_untracked(|commits| match commits {
-            Load::Waiting => note("Loading commits…".into()),
+            Load::Waiting => note(t!("Loading commits…", "Chargement des commits…").into()),
             Load::Failed(error) => note(error.message.clone()),
-            Load::Ready(commits) if commits.is_empty() => note("No commits on this branch.".into()),
+            Load::Ready(commits) if commits.is_empty() => note(
+                t!(
+                    "No commits on this branch.",
+                    "Aucun commit sur cette branche."
+                )
+                .into(),
+            ),
             Load::Ready(commits) => commits
                 .iter()
                 .map(|commit| commit_entry(commit, now, entry))
@@ -108,17 +121,28 @@ fn ScopePicker(changes: Changes) -> impl IntoView {
     let entries = move || {
         let has_turns = turns.with_untracked(|turns| !turns.is_empty());
         let mut entries: Vec<MenuEntry> = vec![
-            entry("Changes".into(), Choice::Fixed(DiffScope::Branch)).into(),
-            entry("Uncommitted".into(), Choice::Fixed(DiffScope::Uncommitted)).into(),
+            entry(
+                t!("Changes", "Changements").into(),
+                Choice::Fixed(DiffScope::Branch),
+            )
+            .into(),
+            entry(
+                t!("Uncommitted", "Non commité").into(),
+                Choice::Fixed(DiffScope::Uncommitted),
+            )
+            .into(),
         ];
         if has_turns {
-            entries.push(entry("Latest turn".into(), Choice::LastTurn).into());
+            entries.push(entry(t!("Latest turn", "Dernier tour").into(), Choice::LastTurn).into());
             entries.push(MenuEntry::Separator);
-            entries.push(MenuEntry::submenu("Turn", turn_entries).into());
+            entries.push(MenuEntry::submenu(t!("Turn", "Tour"), turn_entries).into());
         } else {
             entries.push(MenuEntry::Separator);
         }
-        entries.push(MenuEntry::submenu("Commits", commit_entries).into());
+        entries.push(
+            MenuEntry::submenu("Commits", commit_entries) /* not translated */
+                .into(),
+        );
         entries
     };
     let label = Memo::new(move |_| {
@@ -140,7 +164,10 @@ fn ScopePicker(changes: Changes) -> impl IntoView {
     };
     view! {
         <MenuButton
-            label=Signal::derive(move || format!("Diff scope: {}", label.get()))
+            label=Signal::derive(move || t!(
+                format!("Diff scope: {}", label.get()),
+                format!("Portée du diff : {}", label.get())
+            ))
             entries class=format!("{} diff-scope", button_classes(Kind::Secondary, Size::Xs))
         >
             <span class="truncate">{move || label.get()}</span>
@@ -160,18 +187,28 @@ fn commit_entry(
     });
     entry(commit.subject.clone(), choice)
         .detail(ago(now, commit.committed_at))
-        .tip(format!("{} by {}", short_sha(&commit.sha), commit.author))
+        .tip(t!(
+            format!("{} by {}", short_sha(&commit.sha), commit.author),
+            format!("{} par {}", short_sha(&commit.sha), commit.author)
+        ))
         .into()
 }
 
 fn options(branches: &[Branch], head: Option<&str>) -> Vec<SelectOption> {
-    let mut options = vec![SelectOption::new(AUTOMATIC, "Automatic")];
+    let mut options = vec![SelectOption::new(AUTOMATIC, t!("Automatic", "Automatique"))];
     let others = branches
         .iter()
         .filter(|branch| Some(branch.name.as_str()) != head);
-    options.extend(others.map(|branch| SelectOption {
-        detail: if branch.remote { "Remote" } else { "" }.into(),
-        ..SelectOption::new(&branch.name, &branch.name)
+    options.extend(others.map(|branch| {
+        SelectOption {
+            detail: if branch.remote {
+                t!("Remote", "Distante")
+            } else {
+                ""
+            }
+            .into(),
+            ..SelectOption::new(&branch.name, &branch.name)
+        }
     }));
     options
 }
@@ -215,29 +252,37 @@ fn Comparison(changes: Changes) -> impl IntoView {
     });
     let status = move || {
         branches.with(|branches| match branches {
-            Load::Waiting => Some("Loading refs…".to_owned()),
+            Load::Waiting => Some(t!("Loading refs…", "Chargement des branches…").to_owned()),
             Load::Failed(error) => Some(error.message.clone()),
             Load::Ready(_) => None,
         })
     };
-    let base = move || changes.base.get().unwrap_or_else(|| "Automatic".into());
+    let base = move || {
+        changes
+            .base
+            .get()
+            .unwrap_or_else(|| t!("Automatic", "Automatique").into())
+    };
     view! {
         <div class="diff-comparison">
             <span class="diff-head-ref">
                 <span class="truncate">{move || head.get()}</span>
                 <Glyph icon=Icon::ArrowRight/>
             </span>
-            <span class="diff-versus">"vs"</span>
+            <span class="diff-versus">{t!("vs", "vs")}</span>
             <Combobox
                 options value=Signal::derive(move || changes.base.get().unwrap_or_default())
                 on_change=move |name: String| {
                     changes.base.set(Some(name).filter(|name| name != AUTOMATIC));
                 }
                 label=Signal::derive(move || {
-                    format!("Change comparison target. Currently {}", base())
+                    t!(
+                        format!("Change comparison target. Currently {}", base()),
+                        format!("Changer la cible de comparaison. Actuellement : {}", base())
+                    )
                 })
                 class=button_classes(Kind::GhostMuted, Size::Xs)
-                search="Search refs…" empty="No matching refs." status
+                search={t!("Search refs…", "Rechercher une branche…")} empty={t!("No matching refs.", "Aucune branche trouvée.")} status
             >
                 <span class="truncate">{base}</span>
                 <Glyph icon=Icon::ChevronDown/>
@@ -291,7 +336,7 @@ fn Tools(changes: Changes) -> impl IntoView {
             </Show>
             <span class:refreshing=move || changes.asking.get()>
                 <IconButton
-                    icon=Icon::RefreshCw label=either(changes.asking.into(), "Refreshing diff…", "Refresh diff")
+                    icon=Icon::RefreshCw label=either(changes.asking.into(), t!("Refreshing diff…", "Actualisation du diff…"), t!("Refresh diff", "Actualiser le diff"))
                     on:click=move |_| changes.refresh()
                 />
             </span>
@@ -300,22 +345,22 @@ fn Tools(changes: Changes) -> impl IntoView {
                     icon=Signal::derive(move || {
                         if all_closed.get() { Icon::ChevronsUpDown } else { Icon::ChevronsDownUp }
                     })
-                    label=either(all_closed.into(), "Expand all files", "Collapse all files")
+                    label=either(all_closed.into(), t!("Expand all files", "Déplier tous les fichiers"), t!("Collapse all files", "Replier tous les fichiers"))
                     on:click=move |_| changes.fold_all(all_closed.get_untracked())
                 />
             </Show>
-            <span class="diff-optional icon-segments" role="group" aria-label="Diff layout">
-                {layout(Icon::Rows3, "Stacked diff view", DiffLayout::Unified)}
-                {layout(Icon::Columns2, "Split diff view", DiffLayout::Split)}
+            <span class="diff-optional icon-segments" role="group" aria-label={t!("Diff layout", "Disposition du diff")}>
+                {layout(Icon::Rows3, t!("Stacked diff view", "Diff sur une colonne"), DiffLayout::Unified)}
+                {layout(Icon::Columns2, t!("Split diff view", "Diff sur deux colonnes"), DiffLayout::Split)}
             </span>
             <IconButton
                 icon=Icon::TextWrap pressed=wrap
-                label=either(wrap.into(), "Disable line wrapping", "Enable line wrapping")
+                label=either(wrap.into(), t!("Disable line wrapping", "Désactiver le retour à la ligne"), t!("Enable line wrapping", "Activer le retour à la ligne"))
                 on:click=move |_| prefs.update(|p| p.wrap_code = !p.wrap_code)
             />
             <IconButton
                 icon=Icon::Pilcrow pressed=spaces
-                label=either(spaces.into(), "Show whitespace changes", "Hide whitespace changes")
+                label=either(spaces.into(), t!("Show whitespace changes", "Voir les changements d’espaces"), t!("Hide whitespace changes", "Masquer les changements d’espaces"))
                 on:click=move |_| {
                     prefs.update(|p| p.diff_ignore_whitespace = !p.diff_ignore_whitespace);
                 }
@@ -324,9 +369,13 @@ fn Tools(changes: Changes) -> impl IntoView {
                 <IconButton
                     icon=Icon::FlaskConicalOff pressed=hide_tests
                     label=Signal::derive(move || match (hide_tests.get(), tests.get()) {
-                        (false, _) => "Hide test files".to_owned(),
-                        (true, 1) => "Show 1 hidden test file".to_owned(),
-                        (true, count) => format!("Show {count} hidden test files"),
+                        (false, _) => t!("Hide test files", "Masquer les tests").to_owned(),
+                        (true, 1) => t!("Show 1 hidden test file", "Afficher 1 fichier de test masqué")
+                            .to_owned(),
+                        (true, count) => t!(
+                            format!("Show {count} hidden test files"),
+                            format!("Afficher {count} fichiers de test masqués")
+                        ),
                     })
                     on:click=move |_| changes.toggle_tests()
                 />
@@ -334,7 +383,7 @@ fn Tools(changes: Changes) -> impl IntoView {
             <Show when=move || some.get()>
                 <IconButton
                     icon=Icon::FolderTree pressed=tree
-                    label=either(tree.into(), "Hide file tree", "Show file tree")
+                    label=either(tree.into(), t!("Hide file tree", "Masquer l’arborescence"), t!("Show file tree", "Afficher l’arborescence"))
                     on:click=move |_| prefs.update(|p| p.diff_tree_open = !p.diff_tree_open)
                 />
             </Show>
