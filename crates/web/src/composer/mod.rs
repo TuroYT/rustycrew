@@ -250,7 +250,7 @@ fn follow_queue(app: App, draft: &Draft, queue: ArcRwSignal<Vec<QueuedMessage>>)
             .is_some_and(|id| queue.with(|queue| queue.iter().all(|queued| queued.id != id)));
         if gone && !sending && draft.outlive_edit() == Some(EditEnd::Kept) {
             app.ui.toasts.info(
-                t!("That message left the queue before your change. Your version is still in the field.", "Ce message a quitté la file avant votre modification. Votre version reste dans la zone de saisie."),
+                t!("That message left the queue before your change. Your version is still in the field.", "Ce message a quitté la file d’attente avant votre modification. Votre version reste dans la zone de saisie."),
             );
         }
     });

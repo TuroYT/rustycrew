@@ -163,7 +163,7 @@ pub fn BranchButton(
     let label = move || {
         current
             .get()
-            .unwrap_or_else(|| t!("Select ref", "Choisir une réf.").to_owned())
+            .unwrap_or_else(|| t!("Select ref", "Choisir une branche").to_owned())
     };
     let tip = Signal::derive(move || {
         let keys = app.commands.shortcut("composer.branch");
@@ -173,7 +173,7 @@ pub fn BranchButton(
         <Popover
             label=Signal::derive(move || match current.get() {
                 Some(name) => t!(format!("Branch: {name}"), format!("Branche : {name}")),
-                None => t!("Select ref", "Choisir une réf.").to_owned(),
+                None => t!("Select ref", "Choisir une branche").to_owned(),
             })
             class side align=Align::End
             panel="branches" opener tip disabled
@@ -307,9 +307,9 @@ fn Panel(
         let empty = search.found.with(Vec::is_empty) && new_name.with(Option::is_none);
         empty.then(|| {
             if search.loading.get() {
-                t!("Loading refs...", "Chargement des références…").to_owned()
+                t!("Loading refs...", "Chargement des branches…").to_owned()
             } else {
-                t!("No refs found.", "Aucune référence trouvée.").to_owned()
+                t!("No refs found.", "Aucune branche trouvée.").to_owned()
             }
         })
     };
@@ -317,7 +317,7 @@ fn Panel(
         <label class="picker-search">
             <Glyph icon=Icon::Search/>
             <input
-                type="text" autofocus placeholder={t!("Search refs...", "Rechercher une référence…")} aria-label={t!("Search refs", "Rechercher une référence")} dir="ltr"
+                type="text" autofocus placeholder={t!("Search refs...", "Rechercher une branche…")} aria-label={t!("Search refs", "Rechercher une branche")} dir="ltr"
                 role="combobox" aria-expanded="true" aria-controls=format!("branches-{id}")
                 aria-activedescendant=move || format!("branch-{id}-{}", at.get())
                 autocomplete="off" spellcheck="false"
@@ -327,7 +327,7 @@ fn Panel(
             />
         </label>
         <div
-            class="branch-list" role="listbox" aria-label={t!("Refs", "Références")} id=format!("branches-{id}")
+            class="branch-list" role="listbox" aria-label={t!("Refs", "Branches")} id=format!("branches-{id}")
             node_ref=list on:scroll=on_scroll
         >
             {lines}
@@ -348,7 +348,7 @@ fn Panel(
             })}
             {move || nothing().map(|words| view! { <p class="picker-empty" role="status">{words}</p> })}
             <Show when=move || search.loading.get() && !search.found.with(Vec::is_empty)>
-                <p class="branch-more" role="status"><Spinner/>{t!("Loading more refs...", "Chargement d’autres références…")}</p>
+                <p class="branch-more" role="status"><Spinner/>{t!("Loading more refs...", "Chargement d’autres branches…")}</p>
             </Show>
         </div>
         {move || note.get().map(|note| view! { <p class="branch-note">{note}</p> })}

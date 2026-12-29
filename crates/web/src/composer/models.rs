@@ -927,7 +927,7 @@ fn Models(
                 };
                 view! {
                     <div class="model-setup">
-                        <strong>{format!("{}: {}", agent.name, status_note(&agent.status).to_lowercase())}</strong>
+                        <strong>{t!(format!("{}: {}", agent.name, status_note(&agent.status).to_lowercase()), format!("{} : {}", agent.name, status_note(&agent.status).to_lowercase()))}</strong>
                         {(!hint.trim().is_empty()).then_some(view! { <p>{hint}</p> })}
                         <Button
                             size=Size::Xs kind=Kind::Outline

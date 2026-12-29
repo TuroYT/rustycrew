@@ -76,10 +76,13 @@ impl Act {
     pub fn label(self) -> &'static str {
         match self {
             Self::Send => t!("Submit message", "Envoyer le message"),
-            Self::Queue => t!("Queue message", "Mettre en file"),
+            Self::Queue => t!("Queue message", "Mettre en file d’attente"),
             Self::Steer => t!("Steer message", "Réorienter"),
             Self::Feedback => t!("Decline and send feedback", "Refuser et envoyer un retour"),
-            Self::Update => t!("Update queued message", "Modifier le message en file"),
+            Self::Update => t!(
+                "Update queued message",
+                "Modifier le message en file d’attente"
+            ),
             Self::Resume => t!("Resume thread", "Reprendre le fil"),
             Self::Stop => t!("Stop generation", "Arrêter la génération"),
         }
@@ -99,8 +102,14 @@ impl Act {
 /// `Click to steer, Ctrl-click or Ctrl+Enter to queue`.
 fn both_ways(usual: Delivery, mac: bool, shortcut: Option<&str>) -> String {
     let (first, second) = match usual {
-        Delivery::Steer => t!(("steer", "queue"), ("réorienter", "mettre en file")),
-        Delivery::Queue => t!(("queue", "steer"), ("mettre en file", "réorienter")),
+        Delivery::Steer => t!(
+            ("steer", "queue"),
+            ("réorienter", "mettre en file d’attente")
+        ),
+        Delivery::Queue => t!(
+            ("queue", "steer"),
+            ("mettre en file d’attente", "réorienter")
+        ),
     };
     // not translated
     let key = if mac { "Cmd" } else { "Ctrl" };
@@ -287,9 +296,11 @@ pub fn SendButton(
             },
         ),
         _ if held.get() => t!("Sending when ready", "Envoi dès que possible").to_owned(),
-        Act::Update if sending.get() => {
-            t!("Updating queued message", "Modification du message en file").to_owned()
-        }
+        Act::Update if sending.get() => t!(
+            "Updating queued message",
+            "Modification du message en file d’attente"
+        )
+        .to_owned(),
         _ if sending.get() => t!("Submitting message", "Envoi du message").to_owned(),
         act => why.get().unwrap_or_else(|| match act {
             Act::Queue | Act::Steer if both.get() => {

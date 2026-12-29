@@ -509,7 +509,7 @@ pub fn CommandPalette(#[prop(optional)] page: Page) -> impl IntoView {
                 })}
                 <span class="kbd-group"><Kbd keys={t!("Enter", "Entrée")}/><span>{move || enter_label(palette)}</span></span>
                 {move || palette.is_deep().then(|| view! {
-                    <span class="kbd-group"><Kbd keys={t!("Backspace", "Retour")}/><span>{t!("Back", "Retour")}</span></span>
+                    <span class="kbd-group"><Kbd keys={t!("Backspace", "Retour")}/><span>{t!("Back", "Revenir")}</span></span>
                 })}
                 <span class="kbd-group"><Kbd keys={t!("Esc", "Échap")}/><span>{label}</span></span>
             </footer>
@@ -623,9 +623,12 @@ fn Note(palette: Palette) -> impl IntoView {
     let browser = palette.browser;
     let folder = move |goal: &Goal| {
         if browser.is_busy.get() {
-            let label = browser
-                .progress(goal)
-                .unwrap_or_else(|| format!("{}...", busy_label(goal)));
+            let label = browser.progress(goal).unwrap_or_else(|| {
+                t!(
+                    format!("{}...", busy_label(goal)),
+                    format!("{}…", busy_label(goal))
+                )
+            });
             return Some((label, Tone::Busy));
         }
         let more = browser.rows.with(|(_, more)| *more);

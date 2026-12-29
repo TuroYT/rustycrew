@@ -518,8 +518,8 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
         command(
             "usage.open",
             Icon::ChartNoAxesColumn,
-            t!("Open usage", "Ouvrir la consommation"),
-            t!("usage, tokens, cost, spend, limits, stats, analytics", "consommation, coût, dépenses, limites, statistiques, usage, tokens, cost, spend, limits, stats, analytics"),
+            t!("Open usage", "Ouvrir l’utilisation"),
+            t!("usage, tokens, cost, spend, limits, stats, analytics", "utilisation, consommation, coût, dépenses, limites, statistiques, usage, tokens, cost, spend, limits, stats, analytics"),
         ),
         next,
         previous,

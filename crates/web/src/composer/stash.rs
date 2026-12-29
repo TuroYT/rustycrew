@@ -111,7 +111,7 @@ impl Stash {
         if draft.editing.with_untracked(Option::is_some) {
             return Err(t!(
                 "Update the queued message first, or cancel the change.",
-                "Modifiez d’abord le message en file, ou annulez la modification."
+                "Modifiez d’abord le message en file d’attente, ou annulez la modification."
             )
             .into());
         }
