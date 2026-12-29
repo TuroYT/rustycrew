@@ -12,6 +12,7 @@ use crate::settings::index::{self, Entry};
 use crate::state::sidebar::folders;
 use crate::ui::{Brand, Icon};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{MessageHit, SearchHit};
 use rustycrew_proto::*;
 use std::cmp::Reverse;
@@ -228,7 +229,10 @@ pub fn themes(prefs: &PrefsData, dark: bool) -> Vec<Item> {
         let key = format!("theme:{palette:?}");
         let mut item = Item::new(key, Icon::Palette, palette.label(), Run::Palette(palette));
         item.current = prefs.palette(dark) == palette;
-        item.words("theme, colors, appearance")
+        item.words(t!(
+            "theme, colors, appearance",
+            "thème, couleurs, apparence, theme, colors, appearance"
+        ))
     };
     Palette::ALL.iter().map(item).collect()
 }
@@ -243,7 +247,10 @@ fn appearance(prefs: &PrefsData) -> Vec<Item> {
         let key = format!("appearance:{theme:?}");
         let mut item = Item::new(key, icon, theme.label(), Run::Theme(theme));
         item.current = prefs.theme == theme;
-        item.words("appearance, mode, color scheme")
+        item.words(t!(
+            "appearance, mode, color scheme",
+            "apparence, mode, jeu de couleurs, appearance, mode, color scheme"
+        ))
     };
     Theme::ALL.iter().map(item).collect()
 }
@@ -252,25 +259,59 @@ fn appearance(prefs: &PrefsData) -> Vec<Item> {
 fn add_project() -> Vec<Item> {
     use super::add_project::Goal;
     let page = |key: &str, icon, title: &str, page| Item::new(key, icon, title, Run::Page(page));
-    let mut github = page("add:github", Icon::Link, "GitHub repository", Page::GitHub)
-        .below("Clone from its owner and name")
-        .words("clone, remote, repository, repo, git, github");
+    let mut github = page(
+        "add:github",
+        Icon::Link,
+        t!("GitHub repository", "Dépôt GitHub"),
+        Page::GitHub,
+    )
+    .below(t!(
+        "Clone from its owner and name",
+        "Cloner à partir du propriétaire et du nom"
+    ))
+    .words(t!(
+        "clone, remote, repository, repo, git, github",
+        "cloner, distant, dépôt, clone, remote, repository, repo, git, github"
+    ));
     github.picture = Picture::Brand(Brand::GitHub);
     vec![
         page(
             "add:folder",
             Icon::FolderPlus,
-            "Local folder",
+            t!("Local folder", "Dossier local"),
             Page::Folder(Goal::Add),
         )
-        .below("Browse a folder on disk")
-        .words("local, folder, directory, browse, existing"),
-        page("add:new", Icon::FolderGit2, "New project", Page::Name)
-            .below("Start a new Git repository from a name")
-            .words("new project, create, empty, repository, git init"),
-        page("add:url", Icon::Link, "Git URL", Page::Url)
-            .below("Clone from a remote URL")
-            .words("clone, remote, repository, repo, git, ssh, https"),
+        .below(t!(
+            "Browse a folder on disk",
+            "Parcourir un dossier du disque"
+        ))
+        .words(t!(
+            "local, folder, directory, browse, existing",
+            "dossier, répertoire, parcourir, existant, local, folder, directory, browse, existing"
+        )),
+        page(
+            "add:new",
+            Icon::FolderGit2,
+            t!("New project", "Nouveau projet"),
+            Page::Name,
+        )
+        .below(t!(
+            "Start a new Git repository from a name",
+            "Créer un dépôt Git à partir d’un nom"
+        ))
+        .words(t!(
+            "new project, create, empty, repository, git init",
+            "nouveau projet, créer, vide, dépôt, new project, create, empty, repository, git init"
+        )),
+        page("add:url", Icon::Link, t!("Git URL", "URL Git"), Page::Url)
+            .below(t!(
+                "Clone from a remote URL",
+                "Cloner à partir d’une URL distante"
+            ))
+            .words(t!(
+                "clone, remote, repository, repo, git, ssh, https",
+                "cloner, distant, dépôt, clone, remote, repository, repo, git, ssh, https"
+            )),
         github,
     ]
 }
@@ -300,24 +341,30 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
     let full = here.full_access;
     let new_here = here.project.filter(|_| full).map(|project| {
         let run = Run::NewThread(project.id.clone());
-        let start = "New thread in ";
+        let start = t!("New thread in ", "Nouveau fil dans ");
         let mut item = Item::new(
             "new-here",
             Icon::SquarePen,
             format!("{start}{}", project.name),
             run,
         );
-        item.name_from = Some(start.len());
+        item.name_from = Some(start.chars().count());
         item.keys = Some(Keys::Of("thread.new_here"));
-        item.words("new thread, chat, create, draft")
+        item.words(t!(
+            "new thread, chat, create, draft",
+            "nouveau fil, discussion, créer, brouillon, new thread, chat, create, draft"
+        ))
     });
     let new_in = full.then(|| {
         page(
             "new-in",
             Icon::SquarePen,
-            "New thread in...",
+            t!("New thread in...", "Nouveau fil dans…"),
             Page::NewThread,
-            "new thread, project, pick, choose, select",
+            t!(
+                "new thread, project, pick, choose, select",
+                "nouveau fil, projet, choisir, new thread, project, pick, choose, select"
+            ),
             Some("thread.new"),
         )
     });
@@ -325,35 +372,38 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
         command(
             "thread.new_without_project",
             Icon::MessageSquareDashed,
-            "New thread without a project",
-            "new thread, no project, scratch, chat, question",
+            t!("New thread without a project", "Nouveau fil sans projet"),
+            t!("new thread, no project, scratch, chat, question", "nouveau fil, sans projet, discussion, question, new thread, no project, scratch, chat, question"),
         )
     });
     let copy_link = here.thread.map(|id| {
         Item::new(
             "copy-link",
             Icon::Link,
-            "Copy thread link",
+            t!("Copy thread link", "Copier le lien du fil"),
             Run::CopyLink(id.clone()),
         )
-        .words("copy, share, link, url, thread")
+        .words(t!(
+            "copy, share, link, url, thread",
+            "copier, partager, lien, fil, copy, share, link, url, thread"
+        ))
     });
     let restart = here.thread.filter(|_| full).map(|id| {
         Item::new(
             "restart",
             Icon::RotateCcw,
-            "Restart agent session",
+            t!("Restart agent session", "Redémarrer la session de l’agent"),
             Run::Restart(id.clone()),
         )
-        .words("restart, reset, reload, agent, session, skills, plugins, mcp")
+        .words(t!("restart, reset, reload, agent, session, skills, plugins, mcp", "redémarrer, relancer, recharger, restart, reset, reload, agent, session, skills, plugins, mcp"))
     });
     let new_project = full.then(|| {
         page(
             "new-project",
             Icon::FolderGit2,
-            "New project",
+            t!("New project", "Nouveau projet"),
             Page::Name,
-            "new project, create project, empty, repository, repo, git init",
+            t!("new project, create project, empty, repository, repo, git init", "nouveau projet, créer un projet, vide, dépôt, new project, create project, empty, repository, repo, git init"),
             None,
         )
     });
@@ -361,24 +411,27 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
         page(
             "add-project",
             Icon::FolderPlus,
-            "Add project",
+            t!("Add project", "Ajouter un projet"),
             Page::AddProject,
-            "add project, open, folder, directory, browse, clone, repository, git url, github",
+            t!("add project, open, folder, directory, browse, clone, repository, git url, github", "ajouter un projet, ouvrir, dossier, répertoire, parcourir, cloner, dépôt, add project, open, folder, directory, browse, clone, repository, git url, github"),
             None,
         )
     });
     let boring = if here.folder_mode {
-        "Turn off boring sidebar"
+        t!(
+            "Turn off boring sidebar",
+            "Désactiver la barre latérale sobre"
+        )
     } else {
-        "Turn on boring sidebar"
+        t!("Turn on boring sidebar", "Activer la barre latérale sobre")
     };
     let boring = Item::new("folder-mode", Icon::Folder, boring, Run::FolderMode)
-        .words("toggle boring sidebar, projects, folders, list, classic");
+        .words(t!("toggle boring sidebar, projects, folders, list, classic", "barre latérale sobre, projets, dossiers, liste, classique, toggle boring sidebar, projects, folders, list, classic"));
     let pin = here.project.filter(|_| full).map(|project| {
         let (icon, title) = if project.pinned {
-            (Icon::PinOff, "Unpin project")
+            (Icon::PinOff, t!("Unpin project", "Désépingler le projet"))
         } else {
-            (Icon::Pin, "Pin project")
+            (Icon::Pin, t!("Pin project", "Épingler le projet"))
         };
         Item::new(
             "pin-project",
@@ -387,29 +440,41 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
             Run::PinProject(project.id.clone()),
         )
         .detail(project.name.clone())
-        .words("pin, unpin, project, favorite")
+        .words(t!(
+            "pin, unpin, project, favorite",
+            "épingler, désépingler, projet, favori, pin, unpin, project, favorite"
+        ))
     });
     let settings = here.project.map(|project| {
         Item::new(
             "project-settings",
             Icon::Folder,
-            "Project settings",
+            t!("Project settings", "Réglages du projet"),
             Run::ProjectSettings,
         )
         .detail(project.name.clone())
-        .words("project, settings, configure, scripts, model, name")
+        .words(t!("project, settings, configure, scripts, model, name", "projet, réglages, configurer, modèle, nom, project, settings, configure, scripts, model, name"))
     });
     let next = command(
         "area.next",
         Icon::Monitor,
-        "Focus Next Workspace Area",
-        "accessibility, navigation, focus, F6",
+        t!("Focus Next Workspace Area", "Aller à la zone suivante"),
+        t!(
+            "accessibility, navigation, focus, F6",
+            "accessibilité, accessibility, navigation, focus, F6"
+        ),
     );
     let previous = command(
         "area.previous",
         Icon::Monitor,
-        "Focus Previous Workspace Area",
-        "accessibility, navigation, focus, F6",
+        t!(
+            "Focus Previous Workspace Area",
+            "Aller à la zone précédente"
+        ),
+        t!(
+            "accessibility, navigation, focus, F6",
+            "accessibilité, accessibility, navigation, focus, F6"
+        ),
     );
     [
         new_here,
@@ -418,66 +483,66 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
         command(
             "thread.find",
             Icon::TextSearch,
-            "Find in current thread",
-            "find, search, messages, plans",
+            t!("Find in current thread", "Rechercher dans ce fil"),
+            t!("find, search, messages, plans", "rechercher, chercher, messages, plans, find, search, messages, plans"),
         ),
         copy_link,
         restart,
         command(
             "files.go",
             Icon::FileSearch,
-            "Go to file",
-            "open file, file picker, find file, quick open",
+            t!("Go to file", "Aller au fichier"),
+            t!("open file, file picker, find file, quick open", "ouvrir un fichier, trouver un fichier, open file, file picker, find file, quick open"),
         ),
         command(
             "project.search",
             Icon::TextSearch,
-            "Search project contents",
-            "search project, find in files, grep, content search, text search",
+            t!("Search project contents", "Rechercher dans le projet"),
+            t!("search project, find in files, grep, content search, text search", "chercher dans les fichiers, recherche de texte, search project, find in files, grep, content search, text search"),
         ),
         new_project,
         command(
             "sessions.import",
             Icon::History,
-            "Import Claude sessions",
-            "import, past sessions, history, conversations, threads, resume, continue, terminal, codex, claude code",
+            t!("Import Claude sessions", "Importer des sessions Claude"),
+            t!("import, past sessions, history, conversations, threads, resume, continue, terminal, codex, claude code", "importer, anciennes sessions, historique, fils, reprendre, import, past sessions, history, conversations, threads, resume, continue, terminal, codex, claude code"),
         ),
         add,
         Some(boring),
         command(
             "pull_requests.open",
             Icon::GitPullRequestArrow,
-            "Open pull requests",
-            "pull requests, prs, review, github, merge",
+            t!("Open pull requests", "Ouvrir les pull requests"),
+            t!("pull requests, prs, review, github, merge", "relecture, fusion, pull requests, prs, review, github, merge"),
         ),
         command(
             "usage.open",
             Icon::ChartNoAxesColumn,
-            "Open usage",
-            "usage, tokens, cost, spend, limits, stats, analytics",
+            t!("Open usage", "Ouvrir la consommation"),
+            t!("usage, tokens, cost, spend, limits, stats, analytics", "consommation, coût, dépenses, limites, statistiques, usage, tokens, cost, spend, limits, stats, analytics"),
         ),
         next,
         previous,
         command(
             "settings.open",
             Icon::Settings,
-            "Open settings",
-            "settings, preferences, configuration, keybindings",
+            t!("Open settings", "Ouvrir les réglages"),
+            t!("settings, preferences, configuration, keybindings", "réglages, préférences, raccourcis, settings, preferences, configuration, keybindings"),
         ),
         Some(page(
             "theme",
             Icon::Palette,
-            "Change theme",
+            t!("Change theme", "Changer de thème"),
             Page::Themes,
-            "appearance, colors, palette",
+            t!("appearance, colors, palette", "apparence, couleurs, palette, appearance, colors, palette"),
             Some("theme.choose"),
         )),
         Some(page(
             "appearance",
             Icon::Monitor,
-            "Change appearance",
+            t!("Change appearance", "Changer d’apparence"),
             Page::Appearance,
-            "light, dark, system, mode, toggle",
+            t!("light, dark, system, mode, toggle", "clair, sombre, système, mode, basculer, light, dark, system, mode, toggle"),
             Some("theme.next"),
         )),
         pin,
@@ -516,7 +581,15 @@ fn scripts(projects: &[Project]) -> impl Iterator<Item = Item> {
     each.map(|(project, action)| {
         let run = Run::Script(project.id.clone(), action.command.clone());
         let key = format!("script:{}:{}", project.id, action.name);
-        let item = Item::new(key, Icon::Play, format!("Run {}", action.name), run);
+        let item = Item::new(
+            key,
+            Icon::Play,
+            t!(
+                format!("Run {}", action.name),
+                format!("Lancer {}", action.name)
+            ),
+            run,
+        );
         let mut item = item.detail(project.name.clone()).words("script");
         item.keywords
             .extend([project.name.clone(), action.command.clone()]);
@@ -541,8 +614,19 @@ fn new_in(projects: &[Project], current: Option<&ProjectId>) -> Vec<Item> {
 /// Last in the list of projects to start a thread in.
 fn no_project() -> Item {
     let run = Run::Command("thread.new_without_project");
-    let mut item = Item::new("new-in:none", Icon::MessageSquareDashed, "No project", run);
-    item.below = Below::Text("Start in a folder of its own".into());
+    let mut item = Item::new(
+        "new-in:none",
+        Icon::MessageSquareDashed,
+        t!("No project", "Aucun projet"),
+        run,
+    );
+    item.below = Below::Text(
+        t!(
+            "Start in a folder of its own",
+            "Démarrer dans un dossier à part"
+        )
+        .into(),
+    );
     item
 }
 
@@ -655,11 +739,14 @@ impl Sources {
             Page::NewThread => {
                 let mut items = self.new_in.clone();
                 items.push(no_project());
-                ("Projects", items)
+                (t!("Projects", "Projets"), items)
             }
-            Page::Themes => ("Change theme", self.themes.clone()),
-            Page::Appearance => ("Change appearance", self.appearance.clone()),
-            Page::AddProject => ("Add project", add_project()),
+            Page::Themes => (t!("Change theme", "Changer de thème"), self.themes.clone()),
+            Page::Appearance => (
+                t!("Change appearance", "Changer d’apparence"),
+                self.appearance.clone(),
+            ),
+            Page::AddProject => (t!("Add project", "Ajouter un projet"), add_project()),
             // These have lists of their own, or none.
             Page::Name | Page::Url | Page::GitHub | Page::Folder(_) => return Vec::new(),
         };
@@ -684,7 +771,10 @@ impl Sources {
         let new_in = new_in.collect::<Vec<_>>();
         let query = Query::new(text);
         let groups = |threads, new_in| {
-            let groups = [group("Threads", threads), group("New thread in", new_in)];
+            let groups = [
+                group(t!("Threads", "Fils"), threads),
+                group(t!("New thread in", "Nouveau fil dans"), new_in),
+            ];
             groups.into_iter().flatten().collect::<Vec<_>>()
         };
         if query.is_empty() {
@@ -711,7 +801,7 @@ impl Sources {
                     .filter(|items| !items.is_empty())
                     .unwrap_or_else(|| ranked(&query, &all, true).items)
             };
-            return group("Actions", items).into_iter().collect();
+            return group(t!("Actions", "Actions"), items).into_iter().collect();
         }
         let query = Query::new(text);
         if query.is_empty() {
@@ -721,8 +811,8 @@ impl Sources {
             });
             let recent = recent.take(RECENT).cloned().collect();
             let groups = [
-                group("Actions", self.actions.clone()),
-                group("Recent Threads", recent),
+                group(t!("Actions", "Actions"), self.actions.clone()),
+                group(t!("Recent Threads", "Fils récents"), recent),
             ];
             return groups.into_iter().flatten().collect();
         }
@@ -735,7 +825,7 @@ impl Sources {
         found
             .into_iter()
             .map(|(_, group)| group)
-            .chain(group("In messages", messages))
+            .chain(group(t!("In messages", "Dans les messages"), messages))
             .collect()
     }
 
@@ -754,9 +844,9 @@ impl Sources {
                 })
                 .collect()
         };
-        let mut suggestions = steps("New thread in ", &self.new_in);
-        suggestions.extend(steps("Theme: ", &self.themes));
-        suggestions.extend(steps("Appearance: ", &self.appearance));
+        let mut suggestions = steps(t!("New thread in ", "Nouveau fil dans "), &self.new_in);
+        suggestions.extend(steps(t!("Theme: ", "Thème : "), &self.themes));
+        suggestions.extend(steps(t!("Appearance: ", "Apparence : "), &self.appearance));
         let threads = ranked(query, &self.threads, typos);
         let projects = ranked(query, &self.projects, typos);
         let most = if threads.items.is_empty() {
@@ -765,14 +855,14 @@ impl Sources {
             MOST_PROJECTS
         };
         let groups = [
-            ("Actions", ranked(query, &actions, typos)),
+            (t!("Actions", "Actions"), ranked(query, &actions, typos)),
             (
-                "Suggestions",
+                t!("Suggestions", "Suggestions"),
                 ranked(query, &suggestions, typos).most(MOST_SUGGESTIONS),
             ),
-            ("Threads", threads.most(MOST_THREADS)),
-            ("Projects", projects.most(most)),
-            ("Settings", settings(query, text)),
+            (t!("Threads", "Fils"), threads.most(MOST_THREADS)),
+            (t!("Projects", "Projets"), projects.most(most)),
+            (t!("Settings", "Réglages"), settings(query, text)),
         ];
         groups
             .into_iter()
