@@ -6,6 +6,7 @@
 
 use crate::message::Zoom;
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use rustycrew_i18n::{Lang, Text, t, text};
 use std::sync::Arc;
 use tao::window::Window;
 
@@ -24,28 +25,63 @@ pub enum Command {
 
 /// Every item of our own, with the keys to show next to it. Not on macOS, which would take
 /// them from the page.
-const ITEMS: &[(&str, Command, &str, &str)] = &[
-    ("settings", Command::Settings, "Settings...", "Ctrl+,"),
-    ("close", Command::Close, "Quit", "Ctrl+Q"),
-    ("reload", Command::Reload, "Reload", "Ctrl+R"),
+const ITEMS: &[(&str, Command, Text, &str)] = &[
+    (
+        "settings",
+        Command::Settings,
+        text!("Settings...", "Réglages…"),
+        "Ctrl+,",
+    ),
+    ("close", Command::Close, text!("Quit", "Quitter"), "Ctrl+Q"),
+    (
+        "reload",
+        Command::Reload,
+        text!("Reload", "Recharger"),
+        "Ctrl+R",
+    ),
     #[cfg(debug_assertions)]
-    ("inspect", Command::Inspect, "Developer Tools", ""),
+    (
+        "inspect",
+        Command::Inspect,
+        text!("Developer Tools", "Outils de développement"),
+        "",
+    ),
     (
         "zoom_reset",
         Command::Zoom(Zoom::Reset),
-        "Actual Size",
+        text!("Actual Size", "Taille réelle"),
         "Ctrl+0",
     ),
-    ("zoom_in", Command::Zoom(Zoom::In), "Zoom In", "Ctrl+="),
-    ("zoom_out", Command::Zoom(Zoom::Out), "Zoom Out", "Ctrl+-"),
+    (
+        "zoom_in",
+        Command::Zoom(Zoom::In),
+        text!("Zoom In", "Zoom avant"),
+        "Ctrl+=",
+    ),
+    (
+        "zoom_out",
+        Command::Zoom(Zoom::Out),
+        text!("Zoom Out", "Zoom arrière"),
+        "Ctrl+-",
+    ),
     (
         "fullscreen",
         Command::Fullscreen,
-        "Toggle Full Screen",
+        text!("Toggle Full Screen", "Plein écran"),
         "F11",
     ),
-    ("minimize", Command::Minimize, "Minimize", ""),
-    ("logs", Command::OpenLogs, "Open Logs", ""),
+    (
+        "minimize",
+        Command::Minimize,
+        text!("Minimize", "Réduire"),
+        "",
+    ),
+    (
+        "logs",
+        Command::OpenLogs,
+        text!("Open Logs", "Ouvrir les journaux"),
+        "",
+    ),
 ];
 
 pub struct MenuBar {
@@ -54,10 +90,7 @@ pub struct MenuBar {
 
 impl MenuBar {
     pub fn new(window: &Window, chosen: impl Fn(Command) + Send + Sync + 'static) -> Self {
-        let menu = build().unwrap_or_else(|error| {
-            tracing::warn!("no menu bar: {error}");
-            Menu::new()
-        });
+        let menu = menu();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let item = ITEMS.iter().find(|(id, ..)| event.id() == *id);
             if let Some((_, command, ..)) = item {
@@ -67,6 +100,33 @@ impl MenuBar {
         let bar = Self { menu };
         bar.attach(window);
         bar
+    }
+
+    /// Writes the menus again, in the language of now. The bar is hidden afterwards.
+    pub fn rebuild(&mut self, window: &Window) {
+        self.detach(window);
+        self.menu = menu();
+        self.attach(window);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn detach(&self, _window: &Window) {
+        self.menu.remove_for_nsapp();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn detach(&self, window: &Window) {
+        use tao::platform::unix::WindowExtUnix;
+        if let Err(error) = self.menu.remove_for_gtk_window(window.gtk_window()) {
+            tracing::warn!("the menu bar stays: {error}");
+        }
+    }
+
+    #[cfg(windows)]
+    fn detach(&self, window: &Window) {
+        if let Err(error) = crate::windows::detach_menu(&self.menu, window) {
+            tracing::warn!("the menu bar stays: {error}");
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -132,29 +192,45 @@ impl MenuBar {
     }
 }
 
+fn menu() -> Menu {
+    build().unwrap_or_else(|error| {
+        tracing::warn!("no menu bar: {error}");
+        Menu::new()
+    })
+}
+
+/// The words of an item that the system draws. In English it has its own, so `word` only
+/// takes the French ones.
+fn word(french: Text) -> Option<&'static str> {
+    match rustycrew_i18n::lang() {
+        Lang::En => None,
+        Lang::Fr => Some(french.fr),
+    }
+}
+
 fn build() -> muda::Result<Menu> {
     let own = |id: &str| {
         let label = ITEMS
             .iter()
             .find(|(known, ..)| *known == id)
-            .map_or(id, |(_, _, label, _)| label);
+            .map_or(id, |(_, _, label, _)| label.get());
         MenuItem::with_id(id, label, true, keys_to_show(id))
     };
     let line = PredefinedMenuItem::separator;
     let edit = Submenu::with_items(
-        "Edit",
+        t!("Edit", "Édition"),
         true,
         &[
-            &PredefinedMenuItem::undo(None),
-            &PredefinedMenuItem::redo(None),
+            &PredefinedMenuItem::undo(word(text!("Undo", "Annuler"))),
+            &PredefinedMenuItem::redo(word(text!("Redo", "Rétablir"))),
             &line(),
-            &PredefinedMenuItem::cut(None),
-            &PredefinedMenuItem::copy(None),
-            &PredefinedMenuItem::paste(None),
-            &PredefinedMenuItem::select_all(None),
+            &PredefinedMenuItem::cut(word(text!("Cu&t", "Co&uper"))),
+            &PredefinedMenuItem::copy(word(text!("&Copy", "&Copier"))),
+            &PredefinedMenuItem::paste(word(text!("&Paste", "C&oller"))),
+            &PredefinedMenuItem::select_all(word(text!("Select &All", "Tout &sélectionner"))),
         ],
     )?;
-    let view = Submenu::with_items("View", true, &[&own("reload")])?;
+    let view = Submenu::with_items(t!("View", "Affichage"), true, &[&own("reload")])?;
     #[cfg(debug_assertions)]
     view.append(&own("inspect"))?;
     view.append_items(&[
@@ -165,28 +241,28 @@ fn build() -> muda::Result<Menu> {
         &line(),
         &own("fullscreen"),
     ])?;
-    let window = Submenu::with_items("Window", true, &[&own("minimize")])?;
-    let help = Submenu::with_items("Help", true, &[&own("logs")])?;
+    let window = Submenu::with_items(t!("Window", "Fenêtre"), true, &[&own("minimize")])?;
+    let help = Submenu::with_items(t!("Help", "Aide"), true, &[&own("logs")])?;
     let menu = Menu::new();
     #[cfg(target_os = "macos")]
     menu.append(&Submenu::with_items(
         rustycrew_proto::PRODUCT,
         true,
         &[
-            &PredefinedMenuItem::about(None, None),
+            &PredefinedMenuItem::about(word(text!("&About", "À propos de RustyCrew")), None),
             &line(),
             &own("settings"),
             &line(),
-            &PredefinedMenuItem::hide(None),
-            &PredefinedMenuItem::hide_others(None),
-            &PredefinedMenuItem::show_all(None),
+            &PredefinedMenuItem::hide(word(text!("&Hide", "Masquer RustyCrew"))),
+            &PredefinedMenuItem::hide_others(word(text!("Hide Others", "Masquer les autres"))),
+            &PredefinedMenuItem::show_all(word(text!("Show All", "Tout afficher"))),
             &line(),
             &own("close"),
         ],
     )?)?;
     #[cfg(not(target_os = "macos"))]
     menu.append(&Submenu::with_items(
-        "File",
+        t!("File", "Fichier"),
         true,
         &[&own("settings"), &line(), &own("close")],
     )?)?;
@@ -220,7 +296,7 @@ fn show_keys(bar: &gtk::MenuBar) {
         let text = label.text();
         let keys = ITEMS
             .iter()
-            .find(|(_, _, known, _)| *known == text.as_str())
+            .find(|(_, _, known, _)| known.get() == text.as_str())
             .map(|(_, _, _, keys)| *keys);
         if let Some(keys) = keys.filter(|keys| !keys.is_empty()) {
             let (key, modifiers) = gtk::accelerator_parse(&gtk_keys(keys));

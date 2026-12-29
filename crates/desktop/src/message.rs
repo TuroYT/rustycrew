@@ -1,5 +1,6 @@
 //! What the page may ask of its window. Anything else is ignored.
 
+use rustycrew_i18n::Lang;
 use serde::{Deserialize, Serialize};
 
 /// From `page.js` and the pages of `local.rs`.
@@ -11,6 +12,8 @@ pub enum Message {
         choice: Choice,
         /// A CSS colour, `rgb(…)` or `#rrggbb`.
         background: String,
+        #[serde(default)]
+        language: LanguageChoice,
     },
     Zoom {
         to: Zoom,
@@ -42,6 +45,27 @@ pub enum Choice {
     System,
     Light,
     Dark,
+}
+
+/// The language chosen in the preferences of the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageChoice {
+    #[default]
+    System,
+    English,
+    French,
+}
+
+impl LanguageChoice {
+    /// The language to write in on a computer whose own is `system`.
+    pub fn lang(self, system: Lang) -> Lang {
+        match self {
+            Self::System => system,
+            Self::English => Lang::En,
+            Self::French => Lang::Fr,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -100,6 +124,27 @@ mod tests {
         let padded = |length: usize| format!("{:length$}", r#"{"type":"reload"}"#);
         assert!(parse(&padded(MAX_BYTES)).is_some());
         assert!(parse(&padded(MAX_BYTES + 1)).is_none());
+    }
+
+    #[test]
+    fn a_look_may_name_a_language() {
+        let look = |end: &str| {
+            let text =
+                format!(r##"{{"type":"look","choice":"dark","background":"#000000"{end}}}"##);
+            match parse(&text) {
+                Some(Message::Look { language, .. }) => Some(language),
+                _ => None,
+            }
+        };
+        assert_eq!(look(""), Some(LanguageChoice::System));
+        assert_eq!(
+            look(r#","language":"french""#),
+            Some(LanguageChoice::French)
+        );
+        assert_eq!(look(r#","language":"german""#), None);
+        assert_eq!(LanguageChoice::System.lang(Lang::Fr), Lang::Fr);
+        assert_eq!(LanguageChoice::English.lang(Lang::Fr), Lang::En);
+        assert_eq!(LanguageChoice::French.lang(Lang::En), Lang::Fr);
     }
 
     #[test]

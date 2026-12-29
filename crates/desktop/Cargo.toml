@@ -36,6 +36,10 @@ wry = "0.58"
 [target.'cfg(not(windows))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+# The language of the user, where no environment variable names it.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+sys-locale = "0.3"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 libc = "0.2"

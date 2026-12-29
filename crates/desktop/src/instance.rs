@@ -2,6 +2,7 @@
 
 use crate::folder::Folder;
 use anyhow::{Context, bail};
+use rustycrew_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions, TryLockError},
@@ -99,7 +100,12 @@ fn claim_within(folder: &Folder, patience: Duration) -> anyhow::Result<Option<In
         .truncate(false)
         .write(true)
         .open(&path)
-        .with_context(|| format!("cannot open {}", path.display()))?;
+        .with_context(|| {
+            t!(
+                format!("cannot open {}", path.display()),
+                format!("impossible d’ouvrir {}", path.display())
+            )
+        })?;
     let started = Instant::now();
     loop {
         match file.try_lock() {
@@ -112,14 +118,22 @@ fn claim_within(folder: &Folder, patience: Duration) -> anyhow::Result<Option<In
             }
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(error)) => {
-                return Err(error).with_context(|| format!("cannot lock {}", path.display()));
+                return Err(error).with_context(|| {
+                    t!(
+                        format!("cannot lock {}", path.display()),
+                        format!("impossible de verrouiller {}", path.display())
+                    )
+                });
             }
         }
         if folder.read(DOOR).is_some_and(|door| knock(&door)) {
             return Ok(None);
         }
         if started.elapsed() >= patience {
-            bail!("RustyCrew is already open but does not answer. Close it, then try again");
+            bail!(t!(
+                "RustyCrew is already open but does not answer. Close it, then try again",
+                "RustyCrew est déjà ouvert mais ne répond pas. Fermez-le, puis réessayez"
+            ));
         }
         thread::sleep(PAUSE);
     }

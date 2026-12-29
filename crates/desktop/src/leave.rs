@@ -1,5 +1,6 @@
 //! What quitting would lose, and the question about it.
 
+use rustycrew_i18n::{Text, t, text};
 use tao::window::Window;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -15,14 +16,25 @@ impl Losses {
     fn question(self) -> Option<String> {
         let agents = match self.working {
             0 => None,
-            1 => Some("An agent is still working. Quitting stops it.".to_owned()),
-            many => Some(format!(
-                "{many} agents are still working. Quitting stops them."
+            1 => Some(
+                t!(
+                    "An agent is still working. Quitting stops it.",
+                    "Un agent travaille encore. Quitter l’arrête."
+                )
+                .to_owned(),
+            ),
+            many => Some(t!(
+                format!("{many} agents are still working. Quitting stops them."),
+                format!("{many} agents travaillent encore. Quitter les arrête.")
             )),
         };
-        let files = self
-            .unsaved
-            .then(|| "You have changes to files that are not saved. Quitting loses them.".into());
+        let files = self.unsaved.then(|| {
+            t!(
+                "You have changes to files that are not saved. Quitting loses them.",
+                "Des fichiers ont des modifications non enregistrées. Quitter les perd."
+            )
+            .into()
+        });
         let parts: Vec<String> = agents.into_iter().chain(files).collect();
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
@@ -36,7 +48,9 @@ pub fn confirm(window: &Window, losses: Losses, answer: impl Fn(bool) + Send + '
     }
 }
 
-const TITLE: &str = "Quit RustyCrew?";
+const TITLE: Text = text!("Quit RustyCrew?", "Quitter RustyCrew ?");
+const QUIT: Text = text!("Quit", "Quitter");
+const CANCEL: Text = text!("Cancel", "Annuler");
 
 #[cfg(target_os = "linux")]
 fn ask(window: &Window, question: &str, answer: impl Fn(bool) + 'static) {
@@ -47,11 +61,11 @@ fn ask(window: &Window, question: &str, answer: impl Fn(bool) + 'static) {
         .transient_for(window.gtk_window())
         .modal(true)
         .message_type(gtk::MessageType::Question)
-        .text(TITLE)
+        .text(TITLE.get())
         .secondary_text(question)
         .build();
-    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
-    let quit = dialog.add_button("Quit", gtk::ResponseType::Accept);
+    dialog.add_button(CANCEL.get(), gtk::ResponseType::Cancel);
+    let quit = dialog.add_button(QUIT.get(), gtk::ResponseType::Accept);
     quit.style_context().add_class("destructive-action");
     dialog.set_default_response(gtk::ResponseType::Cancel);
     dialog.connect_response(move |dialog, response| {
@@ -74,17 +88,17 @@ fn ask(window: &Window, question: &str, answer: impl Fn(bool) + Send + 'static) 
 }
 
 #[cfg(not(target_os = "linux"))]
-const QUIT: &str = "Quit";
-
-#[cfg(not(target_os = "linux"))]
 fn dialog(window: &Window, question: &str) -> rfd::MessageDialog {
     use rfd::{MessageButtons, MessageDialog, MessageLevel};
     MessageDialog::new()
         .set_parent(window)
         .set_level(MessageLevel::Warning)
-        .set_title(TITLE)
+        .set_title(TITLE.get())
         .set_description(question)
-        .set_buttons(MessageButtons::OkCancelCustom(QUIT.into(), "Cancel".into()))
+        .set_buttons(MessageButtons::OkCancelCustom(
+            QUIT.get().into(),
+            CANCEL.get().into(),
+        ))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -92,7 +106,7 @@ fn is_quit(answer: &rfd::MessageDialogResult) -> bool {
     use rfd::MessageDialogResult::{Custom, Ok};
     match answer {
         Ok => true,
-        Custom(button) => button == QUIT,
+        Custom(button) => button == QUIT.get(),
         _ => false,
     }
 }

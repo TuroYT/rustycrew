@@ -11,6 +11,7 @@ mod drop;
 mod environment;
 mod folder;
 mod instance;
+mod language;
 mod leave;
 mod links;
 mod local;
@@ -29,6 +30,7 @@ mod windows;
 use anyhow::Context;
 use clap::Parser;
 use folder::Folder;
+use rustycrew_i18n::t;
 use rustycrew_server::Config;
 use std::{path::PathBuf, process::ExitCode};
 use tracing_appender::{
@@ -43,8 +45,10 @@ const PROGRAM: &str = "rustycrew-desktop";
 const APP_ID: &str = "io.github.turoyt.RustyCrew";
 const LOG_DAYS: usize = 7;
 const HOME_HELP: &str = if cfg!(windows) {
+    // not translated: the command line stays English
     r"Data folder [default: %LOCALAPPDATA%\rustycrew]"
 } else {
+    // not translated
     "Data folder [default: ~/.local/share/rustycrew]"
 };
 
@@ -72,15 +76,26 @@ impl Args {
     fn home(&self) -> anyhow::Result<PathBuf> {
         let home = match &self.home {
             Some(home) if !home.as_os_str().is_empty() => home.clone(),
-            _ => Config::default_home()
-                .context("cannot find your home folder, set one with --home")?,
+            _ => Config::default_home().context(t!(
+                "cannot find your home folder, set one with --home",
+                "dossier personnel introuvable, indiquez-en un avec --home"
+            ))?,
         };
-        std::path::absolute(&home)
-            .with_context(|| format!("cannot use the data folder {}", home.display()))
+        std::path::absolute(&home).with_context(|| {
+            t!(
+                format!("cannot use the data folder {}", home.display()),
+                format!(
+                    "impossible d’utiliser le dossier de données {}",
+                    home.display()
+                )
+            )
+        })
     }
 }
 
 fn main() -> ExitCode {
+    // Before anything is said. The window then takes the choice of its page.
+    rustycrew_i18n::set(language::system());
     let args = match Args::try_parse() {
         Ok(args) => args,
         Err(answer) => return explain(&answer),
@@ -88,7 +103,10 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(code) => code,
         Err(error) => {
-            report(&format!("error: {error:#}"));
+            report(&t!(
+                format!("error: {error:#}"),
+                format!("erreur : {error:#}")
+            ));
             ExitCode::FAILURE
         }
     }
@@ -142,15 +160,24 @@ fn run(args: &Args) -> anyhow::Result<ExitCode> {
 /// To `logs/` in the data folder, where the server on its own writes too.
 fn start_logging(folder: &Folder) -> anyhow::Result<WorkerGuard> {
     let logs = folder.logs();
-    rustycrew_server::config::create_private_dir(&logs)
-        .with_context(|| format!("cannot create {}", logs.display()))?;
+    rustycrew_server::config::create_private_dir(&logs).with_context(|| {
+        t!(
+            format!("cannot create {}", logs.display()),
+            format!("impossible de créer {}", logs.display())
+        )
+    })?;
     let file = Builder::new()
         .rotation(Rotation::DAILY)
         .filename_prefix("desktop")
         .filename_suffix("log")
         .max_log_files(LOG_DAYS)
         .build(&logs)
-        .with_context(|| format!("cannot write logs in {}", logs.display()))?;
+        .with_context(|| {
+            t!(
+                format!("cannot write logs in {}", logs.display()),
+                format!("impossible d’écrire les journaux dans {}", logs.display())
+            )
+        })?;
     let (file, guard) = tracing_appender::non_blocking(file);
     tracing_subscriber::fmt()
         .with_writer(file)
