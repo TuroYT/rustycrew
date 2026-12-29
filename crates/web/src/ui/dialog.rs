@@ -7,6 +7,7 @@ use super::motion::{grow_from_press, leave_on_cleanup};
 use super::{focused, refocus, unique};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use wasm_bindgen::JsCast;
 
 /// A modal dialog, open for as long as it is mounted: centred, or at the bottom of a
@@ -30,9 +31,9 @@ pub fn Dialog(
 ) -> impl IntoView {
     let id = format!("dialog-{}", unique());
     let class = match size {
-        "small" => "dialog floating dialog-small",
-        "large" => "dialog floating dialog-large",
-        _ => "dialog floating",
+        "small" => "dialog floating dialog-small", // not translated
+        "large" => "dialog floating dialog-large", // not translated
+        _ => "dialog floating",                    // not translated
     };
     view! {
         <Modal labelled_by=id.clone() on_close class>
@@ -107,7 +108,7 @@ fn Head(
 fn CloseButton(on_close: Callback<()>) -> impl IntoView {
     view! {
         <span class="dialog-close">
-            <IconButton icon=Icon::X label="Close" on:click=move |_| on_close.run(())/>
+            <IconButton icon=Icon::X label={t!("Close", "Fermer")} on:click=move |_| on_close.run(())/>
         </span>
     }
 }

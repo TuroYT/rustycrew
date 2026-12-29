@@ -212,7 +212,7 @@ pub fn float(
         let _ = (*element).style().set_property(
             "max-height",
             &format!(
-                "min({}px, var(--most, 100vh), 100dvh - {}px)",
+                "min({}px, var(--most, 100vh), 100dvh - {}px)", // not translated
                 placed.max_height,
                 placed.edge.distance() + EDGE,
             ),

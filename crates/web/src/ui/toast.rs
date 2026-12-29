@@ -13,6 +13,7 @@ use super::small::Spinner;
 use crate::app::use_app;
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 use std::sync::Arc;
 use std::time::Duration;
@@ -211,11 +212,14 @@ impl Toasts {
 
     /// The server came back as another version than this page.
     pub fn updated(&self, version: &str) {
-        let toast = Toast::info(format!("The server now runs version {version}."))
-            .action("Reload the page", || {
-                let _ = location().reload();
-            })
-            .stay();
+        let toast = Toast::info(t!(
+            format!("The server now runs version {version}."),
+            format!("Le serveur est passé à la version {version}.")
+        ))
+        .action(t!("Reload the page", "Recharger la page"), || {
+            let _ = location().reload();
+        })
+        .stay();
         self.show(toast);
     }
 }
@@ -284,7 +288,7 @@ pub fn ToastHost() -> impl IntoView {
     };
     view! {
         <div
-            class="toasts" popover="manual" role="region" aria-label="Notifications" node_ref=host
+            class="toasts" popover="manual" role="region" aria-label={t!("Notifications", "Notifications")} node_ref=host
             style:--stack-height=move || format!("{}px", shown.with(|s| s.first().map_or(0.0, |id| height_of(*id))))
         >
             <For each=move || shown.get() key=|id| *id let:id>
@@ -356,11 +360,11 @@ fn Card(
     let moved = RwSignal::new((0.0, 0.0));
     let tone = toast.tone;
     let class = match tone {
-        Tone::Info => "toast floating toast-info",
-        Tone::Success => "toast floating toast-success",
-        Tone::Warning => "toast floating toast-warning",
-        Tone::Error => "toast floating toast-error",
-        Tone::Loading => "toast floating toast-loading",
+        Tone::Info => "toast floating toast-info", // not translated
+        Tone::Success => "toast floating toast-success", // not translated
+        Tone::Warning => "toast floating toast-warning", // not translated
+        Tone::Error => "toast floating toast-error", // not translated
+        Tone::Loading => "toast floating toast-loading", // not translated
     };
     let icon = match tone {
         Tone::Info => Some(Icon::Info),
@@ -455,23 +459,23 @@ fn Card(
                     }).collect_view()}
                     {long.then(|| view! {
                         <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| whole.update(|w| *w = !*w)>
-                            {move || if whole.get() { "Show less" } else { "Show more" }}
+                            {move || if whole.get() { t!("Show less", "Voir moins") } else { t!("Show more", "Voir plus") }}
                         </Button>
                     })}
                     {has_details.then(|| view! {
                         <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| unfolded.update(|u| *u = !*u)>
-                            {move || if unfolded.get() { "Hide details" } else { "Show details" }}
+                            {move || if unfolded.get() { t!("Hide details", "Masquer les détails") } else { t!("Show details", "Voir les détails") }}
                         </Button>
                     })}
                     {failed.then(|| view! {
                         <Button kind=Kind::Ghost size=Size::Xs on:click=copy>
-                            {move || if copied.get() { "Copied error" } else { "Copy error" }}
+                            {move || if copied.get() { t!("Copied error", "Erreur copiée") } else { t!("Copy error", "Copier l’erreur") }}
                         </Button>
                     })}
                 </div>
             })}
             <button
-                type="button" class="toast-close" aria-label="Dismiss notification"
+                type="button" class="toast-close" aria-label={t!("Dismiss notification", "Fermer le message")}
                 on:click=move |_| toasts.dismiss(id)
             >
                 <Glyph icon=Icon::X/>

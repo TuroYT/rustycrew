@@ -40,6 +40,7 @@ use crate::palette::{CommandPalette, Page};
 use crate::panel::git::{GitDialog, GitDialogHost};
 use float::Anchor;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{ProjectId, TerminalId, ThreadId};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
@@ -249,11 +250,17 @@ pub fn scroll_to(element: &web_sys::Element) {
 pub fn copy(app: crate::app::App, text: String, what: &'static str) {
     leptos::task::spawn_local(async move {
         if write_clipboard(&text).await {
-            app.ui.toasts.at_focus(format!("{what} copied"));
-        } else {
             app.ui
                 .toasts
-                .error("The browser refused to copy.".to_owned());
+                .at_focus(t!(format!("{what} copied"), format!("Copié : {what}")));
+        } else {
+            app.ui.toasts.error(
+                t!(
+                    "The browser refused to copy.",
+                    "Le navigateur a refusé la copie."
+                )
+                .to_owned(),
+            );
         }
     });
 }
