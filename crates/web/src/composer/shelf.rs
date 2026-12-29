@@ -12,13 +12,21 @@ use super::question::QuestionDrawer;
 use super::stash::StashTab;
 use crate::ui::{Button, Icon, Kind, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{AgentId, ThreadId};
 
 /// What a message that waits for its files says.
 fn waiting_for(files: usize) -> String {
     match files {
-        0 | 1 => "Sending once the file is ready".to_owned(),
-        n => format!("Sending once {n} files are ready"),
+        0 | 1 => t!(
+            "Sending once the file is ready",
+            "Envoi dès que le fichier est prêt"
+        )
+        .to_owned(),
+        n => t!(
+            format!("Sending once {n} files are ready"),
+            format!("Envoi dès que {n} fichiers sont prêts")
+        ),
     }
 }
 
@@ -26,16 +34,16 @@ fn waiting_for(files: usize) -> String {
 fn failure(message: &str, unsure: bool, duplicates: bool) -> (&'static str, String) {
     match (unsure, duplicates) {
         (false, _) => (
-            "The message was not sent",
-            format!("{message} It is still here."),
+            t!("The message was not sent", "Le message n’a pas été envoyé"),
+            t!(format!("{message} It is still here."), format!("{message} Il est toujours là.")),
         ),
         (true, false) => (
-            "The connection dropped before the server answered",
-            "The message may have arrived. Sending it again is safe: it goes out once.".to_owned(),
+            t!("The connection dropped before the server answered", "La connexion a coupé avant la réponse du serveur"),
+            t!("The message may have arrived. Sending it again is safe: it goes out once.", "Le message est peut-être arrivé. Le renvoyer est sans risque : il ne part qu’une fois.").to_owned(),
         ),
         (true, true) => (
-            "The connection dropped before the server answered",
-            "The thread may have been started: look in the list before starting it again."
+            t!("The connection dropped before the server answered", "La connexion a coupé avant la réponse du serveur"),
+            t!("The thread may have been started: look in the list before starting it again.", "Le fil a peut-être démarré : regardez la liste avant de le relancer.")
                 .to_owned(),
         ),
     }
@@ -79,28 +87,28 @@ pub fn Shelf(
                 })}
                 <Show when=move || is_offline.get()>
                     <Banner
-                        icon=None title="Not connected"
+                        icon=None title={t!("Not connected", "Non connecté")}
                         about=Signal::derive(move || desk.link_note.get().map(str::to_owned))
                     />
                 </Show>
                 <Show when=move || unsaved.get() && !warned.get()>
                     <Banner
-                        tone=Tone::Warning icon=Some(Icon::TriangleAlert) title="Draft not saved"
-                        about="This message could not be saved in the browser and may be lost when the page closes."
-                        dismiss=("Dismiss warning", Callback::new(move |()| warned.set(true)))
+                        tone=Tone::Warning icon=Some(Icon::TriangleAlert) title={t!("Draft not saved", "Brouillon non enregistré")}
+                        about={t!("This message could not be saved in the browser and may be lost when the page closes.", "Ce message n’a pas pu être enregistré dans le navigateur et pourrait être perdu à la fermeture de la page.")}
+                        dismiss=(t!("Dismiss warning", "Fermer l’avertissement"), Callback::new(move |()| warned.set(true)))
                     />
                 </Show>
                 <Show when=move || desk.fresh.get()>
                     <Banner
-                        icon=Some(Icon::Eraser) title="Your next message starts a fresh session"
-                        about="The agent won't see earlier messages in this thread."
-                        dismiss=("Keep the current session", Callback::new(move |()| desk.fresh.set(false)))
+                        icon=Some(Icon::Eraser) title={t!("Your next message starts a fresh session", "Votre prochain message démarre une nouvelle session")}
+                        about={t!("The agent won't see earlier messages in this thread.", "L’agent ne verra pas les messages précédents de ce fil.")}
+                        dismiss=(t!("Keep the current session", "Garder la session actuelle"), Callback::new(move |()| desk.fresh.set(false)))
                     />
                 </Show>
                 <For each=numbered key=|(at, note)| (*at, note.clone()) let:item>
                     <Banner
                         icon=Some(Icon::Paperclip) title=item.1
-                        dismiss=("Dismiss the note", Callback::new(move |()| {
+                        dismiss=(t!("Dismiss the note", "Fermer la note"), Callback::new(move |()| {
                             desk.intake.notes.update(|notes| {
                                 if item.0 < notes.len() {
                                     notes.remove(item.0);
@@ -114,12 +122,12 @@ pub fn Shelf(
                     view! {
                         <Banner
                             tone=Tone::Error icon=Some(Icon::CircleAlert) title about
-                            dismiss=("Dismiss", Callback::new(move |()| {
+                            dismiss=(t!("Dismiss", "Fermer"), Callback::new(move |()| {
                                 desk.draft.with_value(Draft::dismiss_failure);
                             }))
                             actions=move || view! {
                                 <Button size=Size::Xs on:click=move |_| desk.send(Which::Usual)>
-                                    {if unsure && duplicates { "Start anyway" } else { "Send again" }}
+                                    {if unsure && duplicates { t!("Start anyway", "Démarrer quand même") } else { t!("Send again", "Renvoyer") }}
                                 </Button>
                             }
                         />
@@ -128,9 +136,9 @@ pub fn Shelf(
                 <Show when=move || desk.is_held()>
                     <Banner
                         icon=None title=Signal::derive(move || waiting_for(desk.progress.get().uploading))
-                        about="Edit or press Esc to cancel"
+                        about={t!("Edit or press Esc to cancel", "Modifiez ou appuyez sur Échap pour annuler")}
                         actions=move || view! {
-                            <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| { desk.let_go(); }>"Cancel"</Button>
+                            <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| { desk.let_go(); }>{t!("Cancel", "Annuler")}</Button>
                         }
                     />
                 </Show>

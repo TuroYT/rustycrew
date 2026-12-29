@@ -7,6 +7,7 @@ use crate::clock::Ago;
 use crate::prefs::storage;
 use crate::ui::{Glyph, Icon, IconButton, Kind, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{Attachment, Millis, ReviewComment};
 use serde::{Deserialize, Serialize};
 
@@ -32,19 +33,19 @@ impl Stashed {
                 Some((end, _)) => format!("{}…", &line[..end]),
                 None => line.to_owned(),
             },
-            None => "(empty)".to_owned(),
+            None => t!("(empty)", "(vide)").to_owned(),
         }
     }
 
     fn extras(&self) -> Option<String> {
-        let count = |n: usize, one: &str| match n {
+        let count = |n: usize, noun: &str| match n {
             0 => None,
-            1 => Some(format!("1 {one}")),
-            n => Some(format!("{n} {one}s")),
+            1 => Some(format!("1 {noun}")),
+            n => Some(format!("{n} {noun}s")),
         };
         let parts = [
-            count(self.attachments.len(), "file"),
-            count(self.comments.len(), "comment"),
+            count(self.attachments.len(), t!("file", "fichier")),
+            count(self.comments.len(), t!("comment", "commentaire")),
         ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         (!parts.is_empty()).then(|| parts.join(", "))
@@ -108,16 +109,26 @@ impl Stash {
     /// Puts a draft aside and empties it. Says why not.
     pub fn put(&self, draft: &Draft) -> Result<(), String> {
         if draft.editing.with_untracked(Option::is_some) {
-            return Err("Update the queued message first, or cancel the change.".into());
+            return Err(t!(
+                "Update the queued message first, or cancel the change.",
+                "Modifiez d’abord le message en file, ou annulez la modification."
+            )
+            .into());
         }
         let files = draft.files.with_untracked(|files| progress(files));
         if files.uploading > 0 {
-            return Err("Wait for the files to upload before stashing this prompt.".into());
+            return Err(t!(
+                "Wait for the files to upload before stashing this prompt.",
+                "Attendez l’envoi des fichiers avant de mettre ce prompt en réserve."
+            )
+            .into());
         }
         if files.failed > 0 {
-            return Err(
-                "Try the files that did not upload again, or remove them, before stashing.".into(),
-            );
+            return Err(t!(
+                "Try the files that did not upload again, or remove them, before stashing.",
+                "Réessayez les fichiers non envoyés, ou retirez-les, avant la mise en réserve."
+            )
+            .into());
         }
         let saved = draft.snapshot(crate::clock::now());
         let stashed = Stashed {
@@ -129,12 +140,19 @@ impl Stash {
         let mut fits = true;
         let saved = change(|list| fits = push(list, stashed));
         if !fits {
-            return Err(format!(
-                "The stash holds {MOST} prompts. Restore or delete one to make room."
+            return Err(t!(
+                format!("The stash holds {MOST} prompts. Restore or delete one to make room."),
+                format!(
+                    "La réserve contient {MOST} prompts. Restaurez-en ou supprimez-en un pour faire de la place."
+                )
             ));
         }
         if !saved {
-            return Err("The browser has no room left for it, so the prompt stays here.".into());
+            return Err(t!(
+                "The browser has no room left for it, so the prompt stays here.",
+                "Le navigateur n’a plus de place, le prompt reste donc ici."
+            )
+            .into());
         }
         self.pulse.update(|pulse| *pulse += 1);
         draft.discard();
@@ -171,13 +189,13 @@ pub fn StashTab(stash: Stash) -> impl IntoView {
         <Show when=move || count.with(|count| *count > 0)>
             <button
                 type="button" class=class
-                aria-label=move || format!("Stashed prompts: {}. Open stash.", count.get())
+                aria-label=move || t!(format!("Stashed prompts: {}. Open stash.", count.get()), format!("Prompts en réserve : {}. Ouvrir la réserve.", count.get()))
                 aria-expanded=move || if stash.open.get() { "true" } else { "false" }
                 on:pointerdown=|event| event.prevent_default()
                 on:click=move |_| stash.open.update(|open| *open = !*open)
             >
                 <Glyph icon=Icon::Bookmark/>
-                <span>"Stash"</span>
+                <span>{t!("Stash", "Réserve")}</span>
                 <span class="stash-count">{move || count.get()}</span>
             </button>
         </Show>
@@ -226,16 +244,16 @@ pub fn StashMenu(
     view! {
         <div class="shelf-banner stash-menu" data-layer="stash" on:keydown=on_key>
             <div class="stash-head">
-                <span>"Stashed prompts"</span>
+                <span>{t!("Stashed prompts", "Prompts en réserve")}</span>
                 <IconButton
-                    icon=Icon::X label="Close stash" kind=Kind::Ghost size=Size::Xs
+                    icon=Icon::X label={t!("Close stash", "Fermer la réserve")} kind=Kind::Ghost size=Size::Xs
                     on:click=move |_| {
                         stash.open.set(false);
                         on_close.run(());
                     }
                 />
             </div>
-            <ul aria-label="Stashed prompts">
+            <ul aria-label={t!("Stashed prompts", "Prompts en réserve")}>
                 <For each=rows key=|item| (item.at, item.text.clone()) let:item>
                     {
                         let snippet = item.snippet();
@@ -244,7 +262,7 @@ pub fn StashMenu(
                         view! {
                             <li class="stash-row">
                                 <button
-                                    type="button" aria-label=format!("Restore stashed prompt: {snippet}")
+                                    type="button" aria-label=t!(format!("Restore stashed prompt: {snippet}"), format!("Restaurer le prompt : {snippet}"))
                                     on:click=move |_| on_take.run(taken.clone())
                                 >
                                     <span class="stash-text" dir="auto">{snippet.clone()}</span>
@@ -254,10 +272,10 @@ pub fn StashMenu(
                                     <small><Ago at=Signal::stored(item.at)/></small>
                                 </button>
                                 <IconButton
-                                    icon=Icon::Trash2 label="Delete stashed prompt" kind=Kind::GhostMuted size=Size::Xs
+                                    icon=Icon::Trash2 label={t!("Delete stashed prompt", "Supprimer le prompt en réserve")} kind=Kind::GhostMuted size=Size::Xs
                                     on:click=move |_| {
                                         stash.remove(&gone);
-                                        app.ui.toasts.info("Stashed prompt deleted");
+                                        app.ui.toasts.info(t!("Stashed prompt deleted", "Prompt en réserve supprimé"));
                                     }
                                 />
                             </li>

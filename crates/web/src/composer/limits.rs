@@ -7,6 +7,7 @@ use crate::ui::Icon;
 use crate::usage::data::{LimitState, limit_state, percent};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::UsageGet;
 use rustycrew_proto::{AgentId, AgentInfo, LimitWindow, Millis, UsageBucket};
 
@@ -30,9 +31,15 @@ fn resets_in(millis: i64) -> String {
     let minutes = (millis / 60_000).max(1);
     let (hours, days) = (minutes / 60, minutes / 1440);
     match (days, hours) {
-        (0, 0) => format!("{minutes}m"),
-        (0, _) => format!("{hours}h {}m", minutes % 60),
-        _ => format!("{days}d {}h", hours % 24),
+        (0, 0) => t!(format!("{minutes}m"), format!("{minutes} min")),
+        (0, _) => t!(
+            format!("{hours}h {}m", minutes % 60),
+            format!("{hours} h {} min", minutes % 60)
+        ),
+        _ => t!(
+            format!("{days}d {}h", hours % 24),
+            format!("{days} j {} h", hours % 24)
+        ),
     }
 }
 
@@ -46,9 +53,9 @@ fn line(window: &LimitWindow, now: Millis, show_used: bool) -> Line {
     Line {
         label: window.label.clone(),
         figure: if show_used {
-            format!("{used}% used")
+            t!(format!("{used}% used"), format!("{used} % utilisés"))
         } else {
-            format!("{left}% left")
+            t!(format!("{left}% left"), format!("{left} % restants"))
         },
         fill: if show_used { used } else { left },
         tone: match used {
@@ -56,10 +63,12 @@ fn line(window: &LimitWindow, now: Millis, show_used: bool) -> Line {
             TIGHT.. => "limit-tight",
             _ => "",
         },
-        resets: window
-            .resets_at
-            .filter(|at| *at > now)
-            .map(|at| format!("resets in {}", resets_in(at - now))),
+        resets: window.resets_at.filter(|at| *at > now).map(|at| {
+            t!(
+                format!("resets in {}", resets_in(at - now)),
+                format!("réinitialisation dans {}", resets_in(at - now))
+            )
+        }),
     }
 }
 
@@ -94,16 +103,17 @@ pub fn LimitsBanner(agent: Memo<Option<AgentInfo>>, on_dismiss: Callback<()>) ->
         let own = limits.iter().filter(|limit| Some(&limit.agent) == id);
         own.cloned().collect()
     };
-    let more = move || match report.get() {
+    let more = move || {
+        match report.get() {
         Report::Loading => None,
         Report::Failed(why) => Some(
-            view! { <p class="limits-note">{format!("They could not be read: {why}")}</p> }
+            view! { <p class="limits-note">{t!(format!("They could not be read: {why}"), format!("Impossible de les lire : {why}"))}</p> }
                 .into_any(),
         ),
         Report::Ready(limits) => {
             let limits = id.with(|id| of(&limits, id.as_ref()));
             if limits.is_empty() {
-                let note = "This agent has not reported any limit yet. It does when it works.";
+                let note = t!("This agent has not reported any limit yet. It does when it works.", "Cet agent n’a encore indiqué aucune limite. Il le fait en travaillant.");
                 return Some(view! { <p class="limits-note">{note}</p> }.into_any());
             }
             let show_used = app.prefs.with(|prefs| prefs.usage_show_used);
@@ -125,11 +135,12 @@ pub fn LimitsBanner(agent: Memo<Option<AgentInfo>>, on_dismiss: Callback<()>) ->
             });
             Some(view! { <ul class="limits">{rows.collect_view()}</ul> }.into_any())
         }
+    }
     };
     view! {
         <Banner
-            icon=Icon::Gauge title="Usage limits" about=Signal::derive(about)
-            dismiss=("Dismiss usage limits", on_dismiss) more
+            icon=Icon::Gauge title={t!("Usage limits", "Limites d’utilisation")} about=Signal::derive(about)
+            dismiss=(t!("Dismiss usage limits", "Fermer les limites d’utilisation"), on_dismiss) more
         />
     }
 }

@@ -6,6 +6,7 @@ use crate::app::use_app;
 use crate::ui::float::{Align, Side};
 use crate::ui::{Glyph, Icon, Popover};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{AgentInfo, PermissionMode, RunConfig};
 
 pub fn icon_of(mode: PermissionMode) -> Icon {
@@ -86,8 +87,8 @@ pub fn PermissionsSection(
     };
     view! {
         <div class="permissions">
-            <h3>"Permissions"</h3>
-            <div class="permission-modes" role="radiogroup" aria-label="Permissions" on:keydown=on_key>
+            <h3>{t!("Permissions", "Autorisations")}</h3>
+            <div class="permission-modes" role="radiogroup" aria-label={t!("Permissions", "Autorisations")} on:keydown=on_key>
                 {PermissionMode::ALL.map(|option| {
                     let is_on = Memo::new(move |_| mode.get() == option);
                     // Tab must reach one of them, also when none is chosen.
@@ -140,13 +141,18 @@ pub fn PermissionsButton(
     let tip = Signal::derive(move || {
         let keys = app.commands.shortcut("composer.permissions");
         keys.map_or_else(
-            || "Permissions".to_owned(),
-            |keys| format!("Permissions · {keys}"),
+            || t!("Permissions", "Autorisations").to_owned(),
+            |keys| {
+                t!(
+                    format!("Permissions · {keys}"),
+                    format!("Autorisations · {keys}")
+                )
+            },
         )
     });
     view! {
         <Popover
-            label=Signal::derive(move || format!("Permissions: {}", mode.get().label()))
+            label=Signal::derive(move || t!(format!("Permissions: {}", mode.get().label()), format!("Autorisations : {}", mode.get().label())))
             class side=Side::Above align=Align::End panel="permissions-panel" opener tip
             disabled=Signal::derive(move || !app.shell.full_access())
             content=move |_| view! { <PermissionsSection agent config on_change/> }.into_any()

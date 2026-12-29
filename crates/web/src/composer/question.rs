@@ -6,6 +6,7 @@ use crate::thread::markdown::Markdown;
 use crate::ui::{Glyph, Icon, IconButton, Kbd, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{Question, RequestId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -72,6 +73,7 @@ fn digit(key: &str, code: &str, held: Held, in_field: bool, mac: bool) -> Option
         if held.meta || held.shift || writes || !(option || control) {
             return None;
         }
+        // not translated
         code.strip_prefix("Digit")?
     } else {
         if held.meta || held.ctrl || held.alt {
@@ -299,6 +301,7 @@ pub fn QuestionDrawer(
             .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
             .and_then(|target| {
                 target
+                    // not translated
                     .closest("[data-layer], dialog, input, textarea, select, [data-keys=terminal]")
                     .ok()
                     .flatten()
@@ -333,7 +336,7 @@ pub fn QuestionDrawer(
         let text = question.text.clone();
         Some(view! {
             <section
-                class="shelf-banner question" aria-label="The agent has a question"
+                class="shelf-banner question" aria-label=t!("The agent has a question", "L’agent a une question")
                 data-takes-digits=move || (!folded.get()).then_some("")
             >
                 <div class="question-head">
@@ -341,9 +344,9 @@ pub fn QuestionDrawer(
                         type="button" class="question-fold" aria-expanded=move || if folded.get() { "false" } else { "true" }
                         aria-controls=format!("question-{id}")
                         data-tip=move || if folded.get() {
-                            "Show the question and its options"
+                            t!("Show the question and its options", "Afficher la question et ses options")
                         } else {
-                            "Hide the question and its options"
+                            t!("Hide the question and its options", "Masquer la question et ses options")
                         }
                         on:click=move |_| folded.update(|folded| *folded = !*folded)
                     >
@@ -361,7 +364,7 @@ pub fn QuestionDrawer(
                         </span>
                     </button></h2>
                     <IconButton
-                        icon=Icon::X label="Dismiss question without answering" kind=Kind::Ghost size=Size::Xs
+                        icon=Icon::X label={t!("Dismiss question without answering", "Fermer la question sans répondre")} kind=Kind::Ghost size=Size::Xs
                         disabled=locked on:click=move |_| on_dismiss.run(())
                     />
                 </div>

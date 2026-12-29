@@ -17,6 +17,7 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{
     AgentId, AgentInfo, AgentStatus, Driver, EffortInfo, FavoriteModel, ModelOption, RunConfig,
@@ -77,7 +78,7 @@ fn rows_of(agent: &AgentInfo, favorites: &[FavoriteModel]) -> Vec<Row> {
     let unnamed_default = effective_model(agent, None).is_none().then(|| Row {
         agent: agent.id.clone(),
         model: None,
-        name: "Default".into(),
+        name: t!("Default", "Par défaut").into(),
         group: String::new(),
         favorite: false,
         legacy: false,
@@ -278,6 +279,7 @@ fn remember_model(app: App, agent: &AgentId, model: String) {
 
 /// The name of a model next to the logo of its agent, which says the rest.
 fn short_name(name: &str) -> &str {
+    // not translated
     name.strip_prefix("Claude ")
         .map(str::trim_start)
         .filter(|rest| !rest.is_empty())
@@ -379,13 +381,16 @@ impl Picker {
         let chosen = self.config.with_untracked(|config| config.effort.clone());
         let toasts = self.app.ui.toasts;
         if efforts.is_empty() {
-            toasts.info("This model has no effort levels.");
+            toasts.info(t!(
+                "This model has no effort levels.",
+                "Ce modèle n’a pas de niveaux d’effort."
+            ));
             return;
         }
         if let Some(next) = effort::shift(&efforts, chosen.as_deref(), by) {
             let label = efforts.iter().find(|effort| effort.id == next);
             let label = label.map_or(next.clone(), |effort| effort.label.clone());
-            toasts.info(format!("Effort: {label}"));
+            toasts.info(t!(format!("Effort: {label}"), format!("Effort : {label}")));
             self.choose_effort(next);
         }
     }
@@ -393,12 +398,19 @@ impl Picker {
     fn toggle_plan(self) {
         let toasts = self.app.ui.toasts;
         if !untrack(|| self.can_plan()) {
-            toasts.info("This agent has no plan mode.");
+            toasts.info(t!(
+                "This agent has no plan mode.",
+                "Cet agent n’a pas de mode plan."
+            ));
             return;
         }
         let plan = !self.config.with_untracked(|config| config.plan);
         self.set_plan(plan);
-        toasts.info(if plan { "Plan first" } else { "Plan mode off" });
+        toasts.info(if plan {
+            t!("Plan first", "Plan d’abord")
+        } else {
+            t!("Plan mode off", "Mode plan désactivé")
+        });
     }
 }
 
@@ -446,7 +458,7 @@ pub fn ModelButton(
                     let own = agent.default_model.as_ref();
                     own.unwrap_or(&agent.name).clone()
                 }
-                (None, None, None) => "Choose a model".to_owned(),
+                (None, None, None) => t!("Choose a model", "Choisir un modèle").to_owned(),
             }
         })
     });
@@ -467,10 +479,10 @@ pub fn ModelButton(
         let parts = [
             Some(model.get()),
             level.get(),
-            is_ultra.get().then(|| "Ultracode".to_owned()),
+            is_ultra.get().then(|| "Ultracode".to_owned()), // not translated
             config
                 .with(|config| config.plan)
-                .then(|| "Plan first".to_owned()),
+                .then(|| t!("Plan first", "Plan d’abord").to_owned()),
             commands.shortcut("composer.model"),
         ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
@@ -480,7 +492,7 @@ pub fn ModelButton(
         <Popover
             label=Signal::derive(move || {
                 let more = if is_ultra.get() { ", Ultracode" } else { "" };
-                format!("Model: {}{more}", model.get())
+                t!(format!("Model: {}{more}", model.get()), format!("Modèle : {}{more}", model.get()))
             })
             class="control control-model" side=Side::Above align=Align::Start
             panel="model-panel" opener tip
@@ -505,9 +517,10 @@ pub fn ModelButton(
                 }
             })}
             {move || config.with(|config| config.plan).then(|| view! {
-                <span class="control-effort">"Plan"</span>
+                <span class="control-effort">{t!("Plan", "Plan")}</span>
             })}
             {move || is_ultra.get().then(|| view! {
+                // not translated
                 <span class="control-effort control-ultra">"Ultracode"</span>
             })}
         </Popover>
@@ -654,9 +667,9 @@ fn Rail(
     };
     view! {
         <div class="model-rail">
-            <div role="tablist" aria-label="Agents" aria-orientation="vertical" on:keydown=on_key style:--at=place>
+            <div role="tablist" aria-label={t!("Agents", "Agents")} aria-orientation="vertical" on:keydown=on_key style:--at=place>
                 <span class="model-rail-mark" aria-hidden="true"></span>
-                {button(Tab::Favorites, "Favorites".into(), view! { <Glyph icon=Icon::Star/> }.into_any())}
+                {button(Tab::Favorites, t!("Favorites", "Favoris").into(), view! { <Glyph icon=Icon::Star/> }.into_any())}
                 <For each=move || agents.get() key=|agent| (agent.id.clone(), status_note(&agent.status)) let:agent>
                     {
                         let note = status_note(&agent.status);
@@ -675,7 +688,7 @@ fn Rail(
                 </For>
             </div>
             <button
-                type="button" class="model-add" aria-label="Add an agent" data-tip="Add an agent"
+                type="button" class="model-add" aria-label={t!("Add an agent", "Ajouter un agent")} data-tip={t!("Add an agent", "Ajouter un agent")}
                 on:click=move |_| app.router.go(Route::Settings(Section::Providers))
             >
                 <Glyph icon=Icon::Plus/>
@@ -785,6 +798,7 @@ fn Models(
             "ArrowUp" => at.update(|at| *at = around(*at, count, -1)),
             "Enter" => current().into_iter().for_each(press),
             "ArrowLeft" if blank => on_left.run(()),
+            // not translated
             "Tab" if event.shift_key() => on_left.run(()),
             "ArrowRight" if at_end => {
                 let row = match current() {
@@ -813,11 +827,11 @@ fn Models(
     };
     let nothing = move || {
         if query.with(|query| !query.trim().is_empty()) {
-            return "No models found";
+            return t!("No models found", "Aucun modèle trouvé");
         }
         match tab.get() {
-            Tab::Favorites => "No favorites yet",
-            Tab::Agent(_) => "No models found",
+            Tab::Favorites => t!("No favorites yet", "Aucun favori pour l’instant"),
+            Tab::Agent(_) => t!("No models found", "Aucun modèle trouvé"),
         }
     };
     let rows = move || {
@@ -862,7 +876,7 @@ fn Models(
                     >
                         {match line {
                             Line::Group { name, count, open } => {
-                                let models = if count == 1 { "1 model".to_owned() } else { format!("{count} models") };
+                                let models = if count == 1 { t!("1 model", "1 modèle").to_owned() } else { t!(format!("{count} models"), format!("{count} modèles")) };
                                 view! {
                                     <span class="model-name">{name}</span>
                                     <small>{models}</small>
@@ -871,14 +885,14 @@ fn Models(
                             }
                             Line::Model(row) => view! { <ModelLine app row is_on/> }.into_any(),
                             Line::More { open } => view! {
-                                <span class="model-name">{if open { "Show less" } else { "Show more" }}</span>
+                                <span class="model-name">{if open { t!("Show less", "Voir moins") } else { t!("Show more", "Voir plus") }}</span>
                             }.into_any(),
                             Line::Typed { agent, model } => {
                                 let agent = app.shell.agent_untracked(&agent);
                                 view! {
                                     <AgentLogo agent=Signal::derive(move || agent.clone())/>
-                                    <span class="model-name" dir="auto">{format!("Use {model}")}</span>
-                                    <small>"Not in the list"</small>
+                                    <span class="model-name" dir="auto">{t!(format!("Use {model}"), format!("Utiliser {model}"))}</span>
+                                    <small>{t!("Not in the list", "Absent de la liste")}</small>
                                 }.into_any()
                             }
                         }}
@@ -892,14 +906,14 @@ fn Models(
             <div class="model-search">
                 <Glyph icon=Icon::Search/>
                 <input
-                    type="text" placeholder="Search models..." aria-label="Search models" autocomplete="off"
+                    type="text" placeholder={t!("Search models...", "Rechercher un modèle…")} aria-label={t!("Search models", "Rechercher un modèle")} autocomplete="off"
                     spellcheck="false" autofocus=true role="combobox" aria-expanded="true"
                     aria-controls=format!("models-{id}")
                     aria-activedescendant=move || format!("model-{id}-{}", at.get())
                     node_ref=search bind:value=query on:keydown=on_key
                 />
             </div>
-            <div class="model-rows" role="listbox" aria-label="Models" id=format!("models-{id}")>
+            <div class="model-rows" role="listbox" aria-label={t!("Models", "Modèles")} id=format!("models-{id}")>
                 {rows}
                 <Show when=move || lines.with(Vec::is_empty)>
                     <p class="picker-empty" role="status">{nothing}</p>
@@ -918,7 +932,7 @@ fn Models(
                         <Button
                             size=Size::Xs kind=Kind::Outline
                             on:click=move |_| app.router.go(Route::Settings(Section::Providers))
-                        >"Agent settings"</Button>
+                        >{t!("Agent settings", "Réglages de l’agent")}</Button>
                     </div>
                 }
             })}
@@ -932,9 +946,9 @@ fn ModelLine(app: App, row: Row, is_on: Signal<bool>) -> impl IntoView {
     let favorite = row.favorite;
     let can_star = row.model.is_some();
     let label = if favorite {
-        "Remove from favorites"
+        t!("Remove from favorites", "Retirer des favoris")
     } else {
-        "Add to favorites"
+        t!("Add to favorites", "Ajouter aux favoris")
     };
     let unavailable = row.off.is_some();
     let name = row.name.clone();
@@ -942,7 +956,7 @@ fn ModelLine(app: App, row: Row, is_on: Signal<bool>) -> impl IntoView {
         <AgentLogo agent=Signal::derive(move || agent.clone())/>
         <span class="model-name" dir="auto">{name}</span>
         <Show when=move || is_on.get()><span class="model-check"><Glyph icon=Icon::Check/></span></Show>
-        {unavailable.then(|| view! { <small>"Unavailable"</small> })}
+        {unavailable.then(|| view! { <small>{t!("Unavailable", "Indisponible")}</small> })}
         {can_star.then(|| view! {
             <button
                 type="button" class="model-star" class:starred=favorite tabindex="-1"
@@ -973,7 +987,7 @@ fn Speed(picker: Picker, option: ModelOption) -> impl IntoView {
     view! {
         <span class="model-speed" data-tip=hint>
             <Segmented
-                label="Speed" options=vec![(false, "Standard"), (true, "Fast")] value=is_on
+                label={t!("Speed", "Vitesse")} options=vec![(false, t!("Standard", "Normale")), (true, t!("Fast", "Rapide"))] value=is_on
                 on_change=move |on: bool| {
                     let value = if on { ModelOption::ON } else { ModelOption::OFF };
                     picker.set_option(&option, value.to_owned());
@@ -1132,10 +1146,10 @@ fn Efforts(
     view! {
         <div class="model-column">
             <header>
-                <span>{move || if levels.with(Vec::is_empty) { "Options" } else { "Effort" }}</span>
+                <span>{move || if levels.with(Vec::is_empty) { t!("Options", "Options") } else { t!("Effort", "Effort") }}</span>
                 <span class="model-of" dir="auto">{name}</span>
             </header>
-            <div class="model-levels" role="radiogroup" aria-label="Effort" on:keydown=on_key>
+            <div class="model-levels" role="radiogroup" aria-label={t!("Effort", "Effort")} on:keydown=on_key>
                 {move || levels.get().into_iter().enumerate().map(|(at, level)| {
                     let id = level.id.clone();
                     let is_on = {
@@ -1154,7 +1168,7 @@ fn Efforts(
                             on:click=move |_| picker.choose_effort(id.clone())
                         >
                             <span class="model-name">{level.label.clone()}</span>
-                            {(level.default && !level.id.is_empty()).then(|| view! { <small>"Default"</small> })}
+                            {(level.default && !level.id.is_empty()).then(|| view! { <small>{t!("Default", "Par défaut")}</small> })}
                             <Show when=move || is_on.get()>
                                 <span class="model-check"><Glyph icon=Icon::Check/></span>
                             </Show>
@@ -1162,7 +1176,7 @@ fn Efforts(
                     }
                 }).collect_view()}
                 <Show when=move || levels.with(Vec::is_empty)>
-                    <p class="picker-empty">"No effort levels"</p>
+                    <p class="picker-empty">{t!("No effort levels", "Aucun niveau d’effort")}</p>
                 </Show>
             </div>
             {move || ultra.get().map(|option| view! { <Ultracode picker option close/> })}
@@ -1172,7 +1186,7 @@ fn Efforts(
                 </For>
                 <Show when=move || picker.can_plan()>
                     <Switch
-                        label="Plan first"
+                        label={t!("Plan first", "Plan d’abord")}
                         checked=Signal::derive(move || picker.config.with(|config| config.plan))
                         on_change=move |plan: bool| picker.set_plan(plan)
                     />

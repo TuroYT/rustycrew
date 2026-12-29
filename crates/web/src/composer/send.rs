@@ -6,6 +6,7 @@ use super::question::Quiz;
 use crate::app::use_app;
 use crate::ui::{Glyph, Icon, Spinner};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::Delivery;
 use std::time::Duration;
 
@@ -74,13 +75,13 @@ pub fn act(now: Situation, delivery: Delivery) -> Act {
 impl Act {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Send => "Submit message",
-            Self::Queue => "Queue message",
-            Self::Steer => "Steer message",
-            Self::Feedback => "Decline and send feedback",
-            Self::Update => "Update queued message",
-            Self::Resume => "Resume thread",
-            Self::Stop => "Stop generation",
+            Self::Send => t!("Submit message", "Envoyer le message"),
+            Self::Queue => t!("Queue message", "Mettre en file"),
+            Self::Steer => t!("Steer message", "Réorienter"),
+            Self::Feedback => t!("Decline and send feedback", "Refuser et envoyer un retour"),
+            Self::Update => t!("Update queued message", "Modifier le message en file"),
+            Self::Resume => t!("Resume thread", "Reprendre le fil"),
+            Self::Stop => t!("Stop generation", "Arrêter la génération"),
         }
     }
 
@@ -98,12 +99,18 @@ impl Act {
 /// `Click to steer, Ctrl-click or Ctrl+Enter to queue`.
 fn both_ways(usual: Delivery, mac: bool, shortcut: Option<&str>) -> String {
     let (first, second) = match usual {
-        Delivery::Steer => ("steer", "queue"),
-        Delivery::Queue => ("queue", "steer"),
+        Delivery::Steer => t!(("steer", "queue"), ("réorienter", "mettre en file")),
+        Delivery::Queue => t!(("queue", "steer"), ("mettre en file", "réorienter")),
     };
+    // not translated
     let key = if mac { "Cmd" } else { "Ctrl" };
-    let or = shortcut.map_or_else(String::new, |keys| format!(" or {keys}"));
-    format!("Click to {first}, {key}-click{or} to {second}")
+    let or = shortcut.map_or_else(String::new, |keys| {
+        t!(format!(" or {keys}"), format!(" ou {keys}"))
+    });
+    t!(
+        format!("Click to {first}, {key}-click{or} to {second}"),
+        format!("Cliquez pour {first}, {key}-clic{or} pour {second}")
+    )
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -257,19 +264,33 @@ pub fn SendButton(
         _ => waits() || !can_send.get(),
     };
     let label = move || match shown.get() {
-        Act::Stop if stopper.is_some_and(|stopper| stopper.is_pending()) => "Stopping",
+        Act::Stop if stopper.is_some_and(|stopper| stopper.is_pending()) => {
+            t!("Stopping", "Arrêt en cours")
+        }
         act => act.label(),
     };
     let tip = move || match shown.get() {
-        act if read_only.get() => format!("{}: this device can only read", act.label()),
-        Act::Stop if stopper.is_some_and(|stopper| stopper.is_pending()) => "Stopping…".to_owned(),
-        Act::Stop => commands.shortcut("thread.stop").map_or_else(
-            || "Interrupt".to_owned(),
-            |keys| format!("Interrupt ({keys})"),
+        act if read_only.get() => t!(
+            format!("{}: this device can only read", act.label()),
+            format!("{} : cet appareil peut seulement lire", act.label())
         ),
-        _ if held.get() => "Sending when ready".to_owned(),
-        Act::Update if sending.get() => "Updating queued message".to_owned(),
-        _ if sending.get() => "Submitting message".to_owned(),
+        Act::Stop if stopper.is_some_and(|stopper| stopper.is_pending()) => {
+            t!("Stopping…", "Arrêt en cours…").to_owned()
+        }
+        Act::Stop => commands.shortcut("thread.stop").map_or_else(
+            || t!("Interrupt", "Interrompre").to_owned(),
+            |keys| {
+                t!(
+                    format!("Interrupt ({keys})"),
+                    format!("Interrompre ({keys})")
+                )
+            },
+        ),
+        _ if held.get() => t!("Sending when ready", "Envoi dès que possible").to_owned(),
+        Act::Update if sending.get() => {
+            t!("Updating queued message", "Modification du message en file").to_owned()
+        }
+        _ if sending.get() => t!("Submitting message", "Envoi du message").to_owned(),
         act => why.get().unwrap_or_else(|| match act {
             Act::Queue | Act::Steer if both.get() => {
                 let keys = commands.shortcut("composer.send_other");
@@ -334,10 +355,10 @@ pub fn SendButton(
 /// `Next question`, `Submit answer`...
 fn answer_label(busy: bool, last: bool, at: usize) -> &'static str {
     match (busy, last, at) {
-        (true, ..) => "Submitting...",
-        (_, false, _) => "Next question",
-        (_, true, 0) => "Submit answer",
-        (_, true, _) => "Submit answers",
+        (true, ..) => t!("Submitting...", "Envoi…"),
+        (_, false, _) => t!("Next question", "Question suivante"),
+        (_, true, 0) => t!("Submit answer", "Envoyer la réponse"),
+        (_, true, _) => t!("Submit answers", "Envoyer les réponses"),
     }
 }
 
@@ -355,7 +376,7 @@ pub fn AnswerButtons(
                 type="button" class="pill pill-outline" disabled=off
                 on:pointerdown=keep_focus on:click=move |_| quiz.previous()
             >
-                "Previous"
+                {t!("Previous", "Précédent")}
             </button>
         </Show>
         <button

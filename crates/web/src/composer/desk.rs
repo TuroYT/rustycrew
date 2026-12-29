@@ -15,6 +15,7 @@ use super::stash::Stash;
 use super::text;
 use crate::app::App;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::Delivery;
 use rustycrew_proto::{AgentInfo, ReviewComment, RunConfig};
 
@@ -327,7 +328,10 @@ impl Desk {
         }
         let stashed = self.stash.items.get_untracked();
         match stashed.as_slice() {
-            [] => self.app.ui.toasts.info("Nothing stashed yet."),
+            [] => self.app.ui.toasts.info(t!(
+                "Nothing stashed yet.",
+                "Rien en réserve pour l’instant."
+            )),
             [one] => self.unstash(one),
             _ => self.stash.open.set(true),
         }

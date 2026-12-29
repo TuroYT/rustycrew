@@ -16,6 +16,7 @@ thread_local! {
 }
 
 fn form() -> Option<HtmlElement> {
+    // not translated
     let form = document().query_selector(".main .composer").ok()??;
     form.dyn_into().ok()
 }

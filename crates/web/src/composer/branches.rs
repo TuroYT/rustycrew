@@ -8,6 +8,7 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::GitBranches;
 use rustycrew_proto::{Branch, ProjectId};
 
@@ -159,7 +160,11 @@ pub fn BranchButton(
     };
     let opener = RwSignal::new(false);
     app.commands.on("composer.branch", move || opener.set(true));
-    let label = move || current.get().unwrap_or_else(|| "Select ref".to_owned());
+    let label = move || {
+        current
+            .get()
+            .unwrap_or_else(|| t!("Select ref", "Choisir une réf.").to_owned())
+    };
     let tip = Signal::derive(move || {
         let keys = app.commands.shortcut("composer.branch");
         keys.map_or_else(label, |keys| format!("{} · {keys}", label()))
@@ -167,8 +172,8 @@ pub fn BranchButton(
     view! {
         <Popover
             label=Signal::derive(move || match current.get() {
-                Some(name) => format!("Branch: {name}"),
-                None => "Select ref".to_owned(),
+                Some(name) => t!(format!("Branch: {name}"), format!("Branche : {name}")),
+                None => t!("Select ref", "Choisir une réf.").to_owned(),
             })
             class side align=Align::End
             panel="branches" opener tip disabled
@@ -260,25 +265,25 @@ fn Panel(
             let is_current = now.as_deref() == Some(branch.name.as_str());
             let name = branch.name.clone();
             let badge = if is_current {
-                Some("current")
+                Some(t!("current", "actuelle"))
             } else if branch.checked_out_at.is_some() {
                 Some("worktree")
             } else if branch.default {
-                Some("default")
+                Some(t!("default", "par défaut"))
             } else {
-                branch.remote.then_some("remote")
+                branch.remote.then_some(t!("remote", "distante"))
             };
             view! {
                 <div
                     class=class id=id role="option" class:current=is_at
                     aria-selected=if is_current { "true" } else { "false" }
-                    data-tip=branch.checked_out_at.clone().map(|path| format!("Checked out in {path}"))
+                    data-tip=branch.checked_out_at.clone().map(|path| t!(format!("Checked out in {path}"), format!("Extraite dans {path}")))
                     on:mousedown=|event| event.prevent_default()
                     on:pointermove=move |_| if at.get_untracked() != line { at.set(line) }
                     on:click=move |_| choose(line)
                     on:contextmenu=move |event| {
                         event.prevent_default();
-                        copy(app, name.clone(), "Branch name");
+                        copy(app, name.clone(), t!("Branch name", "Nom de branche"));
                     }
                 >
                     <Glyph icon=if is_current { Icon::Check } else { Icon::GitBranch }/>
@@ -294,14 +299,17 @@ fn Panel(
     };
     let nothing = move || {
         if let Some(why) = search.failed.get() {
-            return Some(format!("The branches could not be read: {why}"));
+            return Some(t!(
+                format!("The branches could not be read: {why}"),
+                format!("Impossible de lire les branches : {why}")
+            ));
         }
         let empty = search.found.with(Vec::is_empty) && new_name.with(Option::is_none);
         empty.then(|| {
             if search.loading.get() {
-                "Loading refs...".to_owned()
+                t!("Loading refs...", "Chargement des références…").to_owned()
             } else {
-                "No refs found.".to_owned()
+                t!("No refs found.", "Aucune référence trouvée.").to_owned()
             }
         })
     };
@@ -309,7 +317,7 @@ fn Panel(
         <label class="picker-search">
             <Glyph icon=Icon::Search/>
             <input
-                type="text" autofocus placeholder="Search refs..." aria-label="Search refs" dir="ltr"
+                type="text" autofocus placeholder={t!("Search refs...", "Rechercher une référence…")} aria-label={t!("Search refs", "Rechercher une référence")} dir="ltr"
                 role="combobox" aria-expanded="true" aria-controls=format!("branches-{id}")
                 aria-activedescendant=move || format!("branch-{id}-{}", at.get())
                 autocomplete="off" spellcheck="false"
@@ -319,7 +327,7 @@ fn Panel(
             />
         </label>
         <div
-            class="branch-list" role="listbox" aria-label="Refs" id=format!("branches-{id}")
+            class="branch-list" role="listbox" aria-label={t!("Refs", "Références")} id=format!("branches-{id}")
             node_ref=list on:scroll=on_scroll
         >
             {lines}
@@ -334,20 +342,20 @@ fn Panel(
                         on:click=move |_| choose(line)
                     >
                         <Glyph icon=Icon::GitBranchPlus/>
-                        <span class="branch-name">"Create "<strong dir="ltr">{name}</strong></span>
+                        <span class="branch-name">{t!("Create ", "Créer ")}<strong dir="ltr">{name}</strong></span>
                     </div>
                 }
             })}
             {move || nothing().map(|words| view! { <p class="picker-empty" role="status">{words}</p> })}
             <Show when=move || search.loading.get() && !search.found.with(Vec::is_empty)>
-                <p class="branch-more" role="status"><Spinner/>"Loading more refs..."</p>
+                <p class="branch-more" role="status"><Spinner/>{t!("Loading more refs...", "Chargement d’autres références…")}</p>
             </Show>
         </div>
         {move || note.get().map(|note| view! { <p class="branch-note">{note}</p> })}
         {from_remote.map(|from| view! {
-            <div class="branch-foot" data-tip="Uses the latest commit of the branch on its remote, instead of the one on this machine.">
+            <div class="branch-foot" data-tip={t!("Uses the latest commit of the branch on its remote, instead of the one on this machine.", "Utilise le dernier commit de la branche sur le dépôt distant, plutôt que celui de cette machine.")}>
                 <Glyph icon=Icon::RefreshCw/>
-                <Switch label="Start from remote" checked=from.on on_change=move |on: bool| from.change.run(on)/>
+                <Switch label={t!("Start from remote", "Partir du distant")} checked=from.on on_change=move |on: bool| from.change.run(on)/>
             </div>
         })}
     }

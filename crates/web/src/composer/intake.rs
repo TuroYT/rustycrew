@@ -8,6 +8,7 @@ use super::upload::{self, Rules};
 use crate::app::use_app;
 use crate::net::Net;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{AgentInfo, MAX_MESSAGE_CHARS};
 use wasm_bindgen::JsCast;
 
@@ -24,6 +25,7 @@ fn carries_files(event: &web_sys::DragEvent) -> bool {
         transfer
             .types()
             .iter()
+            // not translated
             .any(|kind| kind.as_string().as_deref() == Some("Files"))
     })
 }
@@ -82,12 +84,18 @@ impl Intake {
             return;
         }
         if self.read_only.get_untracked() {
-            let note = "This device is read-only, so it cannot attach files.";
+            let note = t!(
+                "This device is read-only, so it cannot attach files.",
+                "Cet appareil est en lecture seule : il ne peut pas joindre de fichiers."
+            );
             self.notes.set(vec![note.into()]);
             return;
         }
         if self.answering.get_untracked() {
-            let note = "Answer the question first, then attach files to a message.";
+            let note = t!(
+                "Answer the question first, then attach files to a message.",
+                "Répondez d’abord à la question, puis joignez des fichiers à un message."
+            );
             self.notes.set(vec![note.into()]);
             return;
         }
@@ -100,9 +108,10 @@ impl Intake {
             images: agent
                 .as_ref()
                 .is_some_and(|agent| agent.capabilities.images),
-            agent: agent
-                .as_ref()
-                .map_or_else(|| "The agent".to_owned(), |agent| agent.name.clone()),
+            agent: agent.as_ref().map_or_else(
+                || t!("The agent", "L’agent").to_owned(),
+                |agent| agent.name.clone(),
+            ),
             shrink: self.shrink.get_untracked(),
         });
         let refused = self
@@ -122,8 +131,9 @@ impl Intake {
             let long = text::paste_as_file(&text, written, false);
             match long.then(|| self.text_file(&text)).flatten() {
                 Some((file, name)) => {
-                    notes.push(format!(
-                        "The shared text is long, so it was attached as {name}."
+                    notes.push(t!(
+                        format!("The shared text is long, so it was attached as {name}."),
+                        format!("Le texte partagé est long : il a été joint sous le nom {name}.")
                     ));
                     files.insert(0, file);
                 }
@@ -186,15 +196,28 @@ impl Intake {
             return false;
         };
         let reason = if pasted.len() >= text::LONG_PASTE_BYTES {
-            format!(
-                "The pasted text is over {} KB, so it was attached as {name}. {} pastes it as text.",
-                text::LONG_PASTE_BYTES / 1024,
-                paste_keys(self.mac),
+            t!(
+                format!(
+                    "The pasted text is over {} KB, so it was attached as {name}. {} pastes it as text.",
+                    text::LONG_PASTE_BYTES / 1024,
+                    paste_keys(self.mac),
+                ),
+                format!(
+                    "Le texte collé dépasse {} Ko : il a été joint sous le nom {name}. {} le colle en texte.",
+                    text::LONG_PASTE_BYTES / 1024,
+                    paste_keys(self.mac),
+                )
             )
         } else {
-            format!(
-                "The pasted text would pass the limit of {} characters, so it was attached as {name}.",
-                group_digits(MAX_MESSAGE_CHARS),
+            t!(
+                format!(
+                    "The pasted text would pass the limit of {} characters, so it was attached as {name}.",
+                    group_digits(MAX_MESSAGE_CHARS),
+                ),
+                format!(
+                    "Avec le texte collé, le message dépasserait {} caractères : il a été joint sous le nom {name}.",
+                    group_digits(MAX_MESSAGE_CHARS),
+                )
             )
         };
         self.add(vec![file]);
