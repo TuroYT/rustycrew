@@ -19,7 +19,7 @@ pub mod terminal;
 mod tree;
 
 pub use file_icon::FileIcon;
-use rustycrew_i18n::one;
+use rustycrew_i18n::{one, t};
 pub use state::{Panels, Surface, Tab, ThreadPanel};
 
 use crate::app::App;
@@ -244,9 +244,11 @@ fn count(number: usize, singular: &str, plural: &str) -> String {
 
 fn copy_path(app: App, path: &str) -> MenuEntry {
     let path = path.to_owned();
-    MenuEntry::item("Copy path", move || copy(app, path.clone(), "Path"))
-        .icon(Icon::Copy)
-        .into()
+    MenuEntry::item(t!("Copy path", "Copier le chemin"), move || {
+        copy(app, path.clone(), t!("Path", "Chemin"))
+    })
+    .icon(Icon::Copy)
+    .into()
 }
 
 #[cfg(test)]

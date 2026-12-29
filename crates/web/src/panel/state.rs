@@ -4,6 +4,7 @@ use crate::prefs::storage;
 use crate::router::{Route, Router};
 use crate::ui::Icon;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{BrowserTabId, DiffScope, Millis, ProjectId, TerminalId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -57,13 +58,13 @@ impl Surface {
     /// The title of the tab. Those of terminals and pages are live: see `tabs::title`.
     pub fn title(&self) -> String {
         match self {
-            Self::Diff { .. } => "Diff".into(),
-            Self::Files => "Files".into(),
+            Self::Diff { .. } => "Diff".into(), // not translated
+            Self::Files => t!("Files", "Fichiers").into(),
             Self::File { path, .. } => super::split_path(path).1.to_owned(),
-            Self::Terminal(_) => "Terminal".into(),
+            Self::Terminal(_) => "Terminal".into(), // not translated
             Self::PullRequest(number) => format!("#{number}"),
-            Self::Browser(_) => "Browser".into(),
-            Self::Crew => "Crew".into(),
+            Self::Browser(_) => t!("Browser", "Navigateur").into(),
+            Self::Crew => "Crew".into(), // not translated
         }
     }
 

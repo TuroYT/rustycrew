@@ -11,6 +11,7 @@ use crate::ui::{
 };
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::TerminalOpen;
 use rustycrew_proto::{BrowserTabId, PrState, TerminalId, ThreadId};
 use wasm_bindgen::JsCast;
@@ -38,12 +39,12 @@ impl Offer {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Terminal => "Terminal",
-            Self::Browser => "Browser",
-            Self::Files => "Files",
-            Self::Diff => "Diff",
-            Self::Crew => "Crew",
-            Self::PullRequest => "Pull request",
+            Self::Terminal => "Terminal", // not translated
+            Self::Browser => t!("Browser", "Navigateur"),
+            Self::Files => t!("Files", "Fichiers"),
+            Self::Diff => "Diff",                // not translated
+            Self::Crew => "Crew",                // not translated
+            Self::PullRequest => "Pull request", // not translated
         }
     }
     fn letter(self) -> char {
@@ -70,7 +71,10 @@ impl Offer {
     /// Why it cannot open now. Tracked.
     fn missing(self, app: App) -> Option<&'static str> {
         let Some(thread) = app.current_thread() else {
-            return Some("Available when a project is open.");
+            return Some(t!(
+                "Available when a project is open.",
+                "Disponible quand un projet est ouvert."
+            ));
         };
         let is_git = app
             .shell
@@ -78,13 +82,18 @@ impl Offer {
             .is_some_and(|p| p.is_git);
         match self {
             // They show more of the machine than a read-only device may see.
-            Self::Terminal | Self::Browser | Self::Files if !app.shell.full_access() => {
-                Some("This device is read-only.")
-            }
-            Self::Diff if !is_git => Some("Available for Git repositories."),
-            Self::PullRequest if thread.pull_request.is_none() => {
-                Some("No pull request on this branch yet.")
-            }
+            Self::Terminal | Self::Browser | Self::Files if !app.shell.full_access() => Some(t!(
+                "This device is read-only.",
+                "Cet appareil est en lecture seule."
+            )),
+            Self::Diff if !is_git => Some(t!(
+                "Available for Git repositories.",
+                "Disponible pour les dépôts Git."
+            )),
+            Self::PullRequest if thread.pull_request.is_none() => Some(t!(
+                "No pull request on this branch yet.",
+                "Pas encore de pull request sur cette branche."
+            )),
             _ => None,
         }
     }
@@ -193,17 +202,25 @@ fn tab_menu(app: App, tab: &Tab, selected: Vec<String>) -> Vec<MenuEntry> {
     if tab.preview {
         let id = id.clone();
         let keep = move || change(app, |panel| panel.keep(&id));
-        entries.push(MenuEntry::item("Keep open", keep).into());
+        entries.push(MenuEntry::item(t!("Keep open", "Garder ouvert"), keep).into());
     }
     if let Surface::File { path, .. } = &tab.surface {
         let path = path.clone();
-        entries.push(MenuEntry::item("Copy path", move || copy(app, path.clone(), "Path")).into());
+        entries.push(
+            MenuEntry::item(t!("Copy path", "Copier le chemin"), move || {
+                copy(app, path.clone(), t!("Path", "Chemin"))
+            })
+            .into(),
+        );
     }
     if let Surface::Browser(id) = &tab.surface
         && let Some(url) = untrack(|| super::browser::address(app, id))
     {
         entries.push(
-            MenuEntry::item("Copy address", move || copy(app, url.clone(), "Address")).into(),
+            MenuEntry::item(t!("Copy address", "Copier l’adresse"), move || {
+                copy(app, url.clone(), t!("Address", "Adresse"))
+            })
+            .into(),
         );
     }
     if !entries.is_empty() {
@@ -219,13 +236,16 @@ fn tab_menu(app: App, tab: &Tab, selected: Vec<String>) -> Vec<MenuEntry> {
     let right = all[at.saturating_add(1).min(all.len())..].to_vec();
     entries.extend([
         if selected.contains(&id) {
-            closing("Close selected tabs", selected)
+            closing(
+                t!("Close selected tabs", "Fermer les onglets sélectionnés"),
+                selected,
+            )
         } else {
-            closing("Close", vec![id])
+            closing(t!("Close", "Fermer"), vec![id])
         },
-        closing("Close others", others),
-        closing("Close to the right", right),
-        closing("Close all", all),
+        closing(t!("Close others", "Fermer les autres"), others),
+        closing(t!("Close to the right", "Fermer ceux de droite"), right),
+        closing(t!("Close all", "Tout fermer"), all),
     ]);
     entries
 }
@@ -443,14 +463,14 @@ pub fn TabStrip() -> impl IntoView {
         <Scroller overflows=strip.overflows>
             <div
                 class="panel-tab-list" class:dragging=dragging node_ref=strip.list
-                role="tablist" aria-label="Panel tabs"
+                role="tablist" aria-label={t!("Panel tabs", "Onglets du panneau")}
                 on:keydown=move |event| strip.key(&event)
             >
                 <For each=move || all.get() key=|tab| (tab.id(), tab.preview) let:tab>
                     <TabButton tab strip/>
                 </For>
                 <MenuButton
-                    label="Add panel surface" command="panel.new" opener=adding
+                    label={t!("Add panel surface", "Ajouter un onglet au panneau")} command="panel.new" opener=adding
                     class=format!("{} button-icon panel-add", button_classes(Kind::GhostMuted, Size::Xs))
                     entries=move || Offer::ALL.map(|offer| {
                         let missing = untrack(|| offer.missing(app));
@@ -560,14 +580,14 @@ fn Scroller(overflows: RwSignal<bool>, children: Children) -> impl IntoView {
                 <div class="panel-scrolled" node_ref=inner>{children()}</div>
             </div>
             <Show when=move || overflows.get()>
-                <div class="panel-arrows" role="group" aria-label="Scroll panel tabs">
+                <div class="panel-arrows" role="group" aria-label={t!("Scroll panel tabs", "Faire défiler les onglets")}>
                     <IconButton
-                        icon=Icon::ChevronLeft label="Scroll tabs left" size=Size::Xs
+                        icon=Icon::ChevronLeft label={t!("Scroll tabs left", "Défiler vers la gauche")} size=Size::Xs
                         disabled=Signal::derive(move || !more.get().0)
                         on:click=move |_| go(false)
                     />
                     <IconButton
-                        icon=Icon::ChevronRight label="Scroll tabs right" size=Size::Xs
+                        icon=Icon::ChevronRight label={t!("Scroll tabs right", "Défiler vers la droite")} size=Size::Xs
                         disabled=Signal::derive(move || !more.get().1)
                         on:click=move |_| go(true)
                     />
@@ -639,6 +659,7 @@ fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
             class="panel-tab"
             class:chosen=chosen
             class:selected=selected
+            // not translated
             style:transform=move || offset.get().map(|x| format!("translateX({x}px)"))
             node_ref=node
             on:contextmenu=move |event| {
@@ -670,7 +691,10 @@ fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
         >
             <button
                 type="button" class="panel-tab-close" tabindex="-1"
-                aria-label=move || format!("Close {}", title.get())
+                aria-label=move || t!(
+                    format!("Close {}", title.get()),
+                    format!("Fermer {}", title.get())
+                )
                 on:click=move |_| shut()
             >
                 <TabIcon surface/>
@@ -745,8 +769,8 @@ fn TerminalSurface(id: TerminalId) -> impl IntoView {
         } else {
             view! {
                 <div class="empty">
-                    <p>"This terminal is closed."</p>
-                    <crate::ui::Button size=Size::Sm on:click=close>"Close the tab"</crate::ui::Button>
+                    <p>{t!("This terminal is closed.", "Ce terminal est fermé.")}</p>
+                    <crate::ui::Button size=Size::Sm on:click=close>{t!("Close the tab", "Fermer l’onglet")}</crate::ui::Button>
                 </div>
             }
             .into_any()
@@ -779,6 +803,7 @@ fn Launcher() -> impl IntoView {
             _ => return,
         };
         event.prevent_default();
+        // not translated
         crate::ui::step_focus(".launcher button", step);
     };
     let rows = Offer::ALL.map(|offer| {
@@ -797,9 +822,9 @@ fn Launcher() -> impl IntoView {
         }
     });
     view! {
-        <div class="launcher" role="group" aria-label="Open a surface" on:keydown=on_key>
+        <div class="launcher" role="group" aria-label={t!("Open a surface", "Ouvrir un onglet")} on:keydown=on_key>
             <div>
-                <h3 class="cut">"Open a surface"</h3>
+                <h3 class="cut">{t!("Open a surface", "Ouvrir un onglet")}</h3>
                 {rows.into_iter().collect_view()}
             </div>
         </div>
