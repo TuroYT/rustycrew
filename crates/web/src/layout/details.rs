@@ -139,7 +139,7 @@ pub fn DetailsToggle() -> impl IntoView {
     let frame = expect_context::<Frame>();
     view! {
         <IconButton
-            icon=Icon::SquareMenu label={t!("Toggle thread details", "Afficher les détails du fil")} command="details.toggle"
+            icon=Icon::SquareMenu label={t!("Toggle thread details", "Afficher ou masquer les détails du fil")} command="details.toggle"
             kind=Kind::GhostMuted
             pressed=Signal::derive(move || frame.details.get().is_some())
             on:click=move |_| { frame.app.commands.run("details.toggle"); }
