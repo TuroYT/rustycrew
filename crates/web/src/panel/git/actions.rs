@@ -386,10 +386,25 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
     let failed = RwSignal::new(false);
     let revision = workspace_changes(app, &thread_id);
     let latest = Latest::new();
+    // One question at a time: in a large repository an answer takes longer than an agent needs
+    // for its next change, and the questions would pile up on the server.
+    let asking = StoredValue::new(false);
+    let changed = StoredValue::new(false);
+    let again = RwSignal::new(0u64);
     Effect::new(move || {
+        again.track();
         if revision.get() == 0 {
+            // Whatever was asked is lost with the connection.
+            latest.next();
+            asking.set_value(false);
             return;
         }
+        if asking.get_value() {
+            changed.set_value(true);
+            return;
+        }
+        asking.set_value(true);
+        changed.set_value(false);
         let ticket = latest.next();
         let ask = |scope| {
             app.net.call(GitTotals {
@@ -405,12 +420,16 @@ fn Changes(thread_id: ThreadId) -> impl IntoView {
             if !latest.is(ticket) {
                 return;
             }
+            asking.set_value(false);
             // Without a base to compare with, there is still what is not committed.
             let branch = branch.ok().or_else(|| uncommitted.clone());
             failed.set(branch.is_none());
             let current = untrack(|| app.shell.thread(&id)).and_then(|t| t.workspace.branch);
             shown
                 .set(branch.map(|branch| totals(branch, uncommitted.as_ref(), current.as_deref())));
+            if changed.get_value() {
+                again.update(|times| *times += 1);
+            }
         });
     });
     let label = move || shown.with(|totals| totals.as_ref()?.label.clone());
