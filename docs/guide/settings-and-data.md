@@ -37,6 +37,7 @@ This list is made from the program.
 | Archive confirmation | Require a second click on the inline archive action before a thread is archived. |
 | Delete confirmation | Ask before deleting a thread and its chat history. |
 | Terminal close confirmation | Ask before closing terminals and stopping their running processes. |
+| Language | System follows the language of your browser or of your system. The page starts again when it changes. |
 | Show usage consumed | Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance. |
 | Time format | System default follows your browser or OS clock preference. |
 | Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
