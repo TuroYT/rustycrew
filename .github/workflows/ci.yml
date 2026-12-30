@@ -7,11 +7,6 @@ on:
   # For a branch without a pull request.
   workflow_dispatch:
 
-# Some Linux jobs run on the runners of the repository variable PITLANE_RUNNER (self-hosted, see
-# Pitlane) and on GitHub's where it is not set. The expressions below also send pull requests from
-# forks to GitHub, but that only routes well-behaved ones: a fork can edit this file. What protects
-# a self-hosted runner is the approval that the repository asks before running a fork's workflows.
-
 permissions:
   contents: read
 
@@ -26,8 +21,6 @@ env:
 jobs:
   check:
     name: Format, lints and tests
-    # Stays on GitHub: on a Pitlane runner, with cold caches and five other jobs beside it, the tests
-    # took 24 minutes and a SQLite lock test timed out.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -37,6 +30,9 @@ jobs:
       # Reads the channel, the components and the target from rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The caches of pull requests pushed those of main out of the 10 GB that GitHub keeps.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude rustycrew-desktop --all-targets -- -D warnings
       # The tests make commits.
@@ -44,11 +40,17 @@ jobs:
           git config --global user.name CI
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
-      - run: cargo test --workspace --exclude rustycrew-desktop --no-fail-fast
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-nextest@0.9.155
+      # Each test is a process of its own: without this, all of them would build these programs.
+      - run: cargo build -p rustycrew-fake-agent -p rustycrew-connect
+      # Runs the tests of all the crates side by side: many of them mostly wait.
+      - run: cargo nextest run --workspace --exclude rustycrew-desktop --no-fail-fast
 
   licenses:
     name: Licences and advisories
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || vars.PITLANE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,7 +70,7 @@ jobs:
 
   scripts:
     name: Install and release scripts
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || vars.PITLANE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,7 +85,7 @@ jobs:
 
   desktop:
     name: Desktop app on ${{ matrix.os }}
-    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || vars.PITLANE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -96,25 +98,25 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # dpkg waits for the disk at every step of every package: up to 28 minutes on a busy Pitlane
-          # host. The machine is thrown away after the job, so eatmydata skips these waits.
-          sudo apt-get install --yes --no-install-recommends eatmydata
-          sudo eatmydata apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev desktop-file-utils
+          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev desktop-file-utils
           desktop-file-validate crates/desktop/linux/*.desktop
       - uses: ./.github/actions/rustup
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: desktop-${{ runner.environment }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: desktop
       - run: cargo clippy -p rustycrew-desktop --all-targets -- -D warnings
       - run: cargo test -p rustycrew-desktop
 
   web:
     name: Web client
-    # Stays on GitHub: in a Pitlane container Chrome cannot start its sandbox ("failed to move to new
-    # namespaces"), and three browser tests failed.
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # The bundle of a release takes five minutes to optimise. release.yml still does it.
+      CARGO_PROFILE_WEB_LTO: "off"
+      CARGO_PROFILE_WEB_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +124,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: wasm
       - run: cargo clippy -p rustycrew-web --target wasm32-unknown-unknown --all-targets -- -D warnings
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10

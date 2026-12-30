@@ -72,6 +72,14 @@ incremental = true
 [profile.dev.package."*"]
 debug = false
 
+# The tests hash passwords and open encrypted channels, which is slow without optimisation.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
 # Its component types make debug information enormous.
 [profile.dev.package.rustycrew-web]
 debug = false
