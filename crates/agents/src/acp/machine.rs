@@ -629,14 +629,5 @@ fn poll_now<T>(answer: &mut Pin<Box<dyn Future<Output = T> + Send>>) -> Option<T
     }
 }
 
-/// Milliseconds since the Unix epoch.
-fn now() -> Millis {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|time| Millis::try_from(time.as_millis()).ok())
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests;

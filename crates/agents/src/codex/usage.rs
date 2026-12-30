@@ -6,18 +6,9 @@ use crate::{
 };
 use rustycrew_proto::*;
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Longest extra detail added to an error.
 const DETAILS_CHARS: usize = 500;
-
-pub(super) fn now() -> Millis {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| Millis::try_from(elapsed.as_millis()).ok())
-        .unwrap_or_default()
-}
 
 /// One count of tokens, as Codex's `TokenUsageBreakdown` has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

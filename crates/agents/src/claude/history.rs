@@ -5,10 +5,11 @@ use super::{
     branches,
     machine::is_quiet,
     tasks::{self, Tasks},
-    tools::{self, Root},
+    tools,
 };
 use crate::{
     PromptImage,
+    changes::Root,
     history::{self, Glance, History, Lines, SessionFile, Story, Tally, date, without_block},
     text::cut,
 };

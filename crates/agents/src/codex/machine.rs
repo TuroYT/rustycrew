@@ -7,10 +7,12 @@ mod agents;
 
 use super::{
     items::{self, MAX_OUTPUT, Shape},
-    patch::{self, Root},
-    usage::{self, Meter, now},
+    patch,
+    usage::{self, Meter},
 };
 use crate::{
+    changes::Root,
+    now,
     probe::codex_model,
     rpc::{CallError, Incoming, RpcError},
     text::{cut, one_line},

@@ -2,15 +2,6 @@
 
 use rustycrew_proto::*;
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-pub(super) fn now() -> Millis {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| Millis::try_from(elapsed.as_millis()).ok())
-        .unwrap_or_default()
-}
 
 /// Works out what one turn cost from totals that cover the whole conversation.
 #[derive(Debug)]

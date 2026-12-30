@@ -5,6 +5,7 @@
 //! one [`Session`] per live thread, sends [`AgentCommand`]s and records events.
 
 pub mod acp;
+mod changes;
 pub mod claude;
 pub mod codex;
 mod efforts;
@@ -22,6 +23,15 @@ pub use orphans::{end_orphans, mark};
 use rustycrew_proto::*;
 use std::{collections::BTreeMap, path::PathBuf};
 use tokio::sync::mpsc;
+
+/// Milliseconds since the Unix epoch.
+pub(crate) fn now() -> Millis {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| Millis::try_from(elapsed.as_millis()).ok())
+        .unwrap_or_default()
+}
 
 /// How to launch an agent.
 #[derive(Clone, Debug)]

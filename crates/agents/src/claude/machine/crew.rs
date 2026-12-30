@@ -20,7 +20,7 @@ impl Machine {
         if frame["task_type"] == WORKFLOW {
             let row = self.workflow_row(frame, task);
             self.workflows.reopen(&row);
-            self.workflows.note(&row, frame, usage::now());
+            self.workflows.note(&row, frame, crate::now());
         } else if let Some(row) = frame["tool_use_id"].as_str() {
             self.note_task(row, task);
         }
@@ -64,7 +64,7 @@ impl Machine {
             return false;
         }
         let row = self.workflow_row(frame, task);
-        let now = usage::now();
+        let now = crate::now();
         self.workflows.note(&row, &json!({ "task_id": task }), now);
         self.workflows.progress(&row, frame, now);
         true
@@ -73,7 +73,7 @@ impl Machine {
     /// What the answer to a call tells about the work it left behind.
     pub(super) fn launched(&mut self, id: &str, result: &Value) {
         if result["taskType"] == WORKFLOW {
-            self.workflows.note(id, result, usage::now());
+            self.workflows.note(id, result, crate::now());
         } else if let Some(task) = result["agentId"].as_str() {
             self.note_task(id, task);
         }

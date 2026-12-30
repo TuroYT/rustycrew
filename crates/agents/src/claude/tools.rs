@@ -1,25 +1,18 @@
 //! Turns Claude Code's tool inputs and results into what a timeline row shows.
 
-use crate::text::{cut, one_line};
-use rustycrew_platform::path;
+use crate::{
+    changes::{MAX_PATCH, Root, hunks},
+    text::{cut, one_line},
+};
 use rustycrew_proto::*;
 use serde_json::Value;
-use similar::TextDiff;
-use std::{
-    fmt::Write,
-    io::Read,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fmt::Write, io::Read};
 
 /// The tool that runs the scripts of Code Mode.
 pub(super) const SCRIPT: &str = "REPL";
 const TITLE_CHARS: usize = 200;
 /// Files past this size are not read to draw a diff.
 const MAX_DIFFED: u64 = 1024 * 1024;
-/// Patches past this size are left out: the change itself is still listed.
-const MAX_PATCH: usize = 512 * 1024;
-const DIFF_TIME: Duration = Duration::from_millis(200);
 
 pub(super) fn kind(name: &str) -> ToolKind {
     match name {
@@ -35,50 +28,27 @@ pub(super) fn kind(name: &str) -> ToolKind {
     }
 }
 
-/// The working folder, used to shorten paths and to find files.
-#[derive(Clone, Debug)]
-pub(super) struct Root {
-    path: PathBuf,
-    /// Agents report paths with symbolic links resolved.
-    real: Option<PathBuf>,
-}
-
-impl Root {
-    pub fn new(folder: &Path) -> Self {
-        Self {
-            path: folder.to_owned(),
-            real: path::canonicalize(folder)
-                .ok()
-                .filter(|real| real != folder),
-        }
-    }
-
-    /// Relative inside the working folder, untouched outside.
-    pub fn shorten(&self, path: &str) -> String {
-        path::shorten(path, std::iter::once(&self.path).chain(&self.real))
-    }
-
-    fn read(&self, path: &str) -> Current {
-        let Ok(file) = std::fs::File::open(self.path.join(path)) else {
-            return Current::Missing;
-        };
-        let small = file
-            .metadata()
-            .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_DIFFED);
-        let mut text = String::new();
-        if small && file.take(MAX_DIFFED).read_to_string(&mut text).is_ok() {
-            Current::Text(text)
-        } else {
-            Current::Unreadable
-        }
-    }
-}
-
 enum Current {
     Missing,
     Text(String),
     /// Too large, binary, or not a file.
     Unreadable,
+}
+
+/// The file as it is now.
+fn current(root: &Root, path: &str) -> Current {
+    let Ok(file) = std::fs::File::open(root.join(path)) else {
+        return Current::Missing;
+    };
+    let small = file
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_DIFFED);
+    let mut text = String::new();
+    if small && file.take(MAX_DIFFED).read_to_string(&mut text).is_ok() {
+        Current::Text(text)
+    } else {
+        Current::Unreadable
+    }
 }
 
 /// One line that says what the call does.
@@ -145,7 +115,7 @@ pub(super) fn proposed(name: &str, input: &Value, root: &Root) -> Vec<FileChange
 
 fn proposed_write(path: &str, content: &str, root: &Root) -> FileChange {
     let short = root.shorten(path);
-    let (kind, patch) = match root.read(path) {
+    let (kind, patch) = match current(root, path) {
         Current::Missing => (ChangeKind::Added, patch(&short, None, content)),
         Current::Text(old) => (ChangeKind::Modified, patch(&short, Some(&old), content)),
         Current::Unreadable => (ChangeKind::Modified, None),
@@ -159,7 +129,7 @@ fn proposed_write(path: &str, content: &str, root: &Root) -> FileChange {
 
 fn proposed_edits(path: &str, edits: &[Value], root: &Root) -> FileChange {
     let short = root.shorten(path);
-    let (kind, patch) = match root.read(path) {
+    let (kind, patch) = match current(root, path) {
         Current::Missing => {
             let created = edits
                 .iter()
@@ -232,15 +202,6 @@ fn headers(path: &str, added: bool) -> String {
     } else {
         format!("--- a/{path}\n+++ b/{path}\n")
     }
-}
-
-fn hunks(old: &str, new: &str) -> String {
-    TextDiff::configure()
-        .timeout(DIFF_TIME)
-        .diff_lines(old, new)
-        .unified_diff()
-        .context_radius(3)
-        .to_string()
 }
 
 /// The change as Claude Code made it, from the structured result of an edit tool.
@@ -520,6 +481,7 @@ pub(super) fn questions(input: &Value) -> Vec<Question> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::path::Path;
 
     fn root() -> (tempfile::TempDir, Root) {
         let dir = tempfile::tempdir().unwrap();

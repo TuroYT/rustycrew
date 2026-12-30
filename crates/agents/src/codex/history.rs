@@ -3,10 +3,8 @@
 //! Calls and their results are put into the form that a running Codex reports them in, so that
 //! they look the same.
 
-use super::{
-    items::{self, Shape},
-    patch::Root,
-};
+use super::items::{self, Shape};
+use crate::changes::Root;
 use crate::history::{
     self, Glance, History, Lines, Place, SessionFile, Story, Tally, date, without_block,
 };

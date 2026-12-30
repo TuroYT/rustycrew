@@ -7,10 +7,11 @@ mod crew;
 mod script;
 
 use crate::{
+    changes::Root,
     claude::{
         extras::Browser,
         tasks::{self, Tasks},
-        tools::{self, Root},
+        tools,
         usage::{self, Spending},
         workflow::Workflows,
     },
@@ -416,7 +417,7 @@ impl Machine {
         for id in open {
             self.stop_row(&id);
         }
-        self.workflows.stop_all(usage::now());
+        self.workflows.stop_all(crate::now());
         self.task_ids.clear();
         self.running.clear();
         self.first_calls.clear();
@@ -660,7 +661,7 @@ impl Machine {
             "control_response" => self.control_response(&frame["response"]),
             "control_cancel_request" => self.control_cancelled(&frame),
             "rate_limit_event" => {
-                let limits = usage::limits(&frame["rate_limit_info"], usage::now());
+                let limits = usage::limits(&frame["rate_limit_info"], crate::now());
                 if !limits.is_empty() {
                     self.emit(AgentEvent::Limits { limits });
                 }
@@ -1070,7 +1071,7 @@ impl Machine {
             agent.progress = None;
         }
         if !row.call.background {
-            row.call.ended_at = Some(usage::now());
+            row.call.ended_at = Some(crate::now());
         }
         let (parent, call) = (row.parent.clone(), row.call.clone());
         if !call.background {
@@ -1186,7 +1187,7 @@ impl Machine {
             row.call.background = false;
             row.call.status = ToolStatus::Cancelled;
         }
-        self.workflows.stop(id, usage::now());
+        self.workflows.stop(id, crate::now());
         self.settle_row(id);
     }
 
@@ -1194,7 +1195,7 @@ impl Machine {
         let Some(id) = self.task_row(frame) else {
             return;
         };
-        self.workflows.ended(&id, frame, usage::now());
+        self.workflows.ended(&id, frame, crate::now());
         let stopped = self.workflows.is_stopped(&id);
         let Some(row) = self.rows.get_mut(&id).filter(|row| row.call.background) else {
             return;
