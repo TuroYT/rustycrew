@@ -43,7 +43,16 @@ fn plain(bytes: &[u8]) -> String {
         }
         match rest.next() {
             Some('[') => while rest.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
-            Some(']') => while rest.next().is_some_and(|c| c != '\u{7}' && c != '\\') {},
+            // A title, which may hold a path: a backslash alone does not end it.
+            Some(']') => {
+                let mut last = ' ';
+                while let Some(c) = rest.next()
+                    && c != '\u{7}'
+                    && (last, c) != ('\u{1b}', '\\')
+                {
+                    last = c;
+                }
+            }
             _ => {}
         }
     }
