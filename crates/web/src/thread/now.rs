@@ -269,12 +269,12 @@ fn Background() -> impl IntoView {
                         attr:aria-expanded=move || if open.get() { "true" } else { "false" }
                         on:click=move |_| open.update(|open| *open = !*open)
                     >
-                        {move || if open.get() { t!("Hide", "Masquer") } else { common::SHOW.get() }}
+                        {move || if open.get() { t!("Hide", "Masquer") } else { t!("Show", "Afficher") }}
                     </InlineButton>
                 </Show>
                 <Show when=move || can_stop.get()>
                     <InlineButton disabled=stopping on:click=stop>
-                        {move || if stopping.get() { t!("Stopping...", "Arrêt...") } else { common::STOP.get() }}
+                        {move || if stopping.get() { t!("Stopping...", "Arrêt...") } else { t!("Stop", "Arrêter") }}
                     </InlineButton>
                 </Show>
             </Line>

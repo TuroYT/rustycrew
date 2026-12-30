@@ -68,7 +68,7 @@ fn NewThreads() -> impl IntoView {
             <ChoiceRow
                 entry=&index::NEW_WORKSPACE
                 binding=Server::new(|s| s.default_workspace, |s, v| s.default_workspace = v)
-                options=vec![(WorkspaceKind::Local, t!("Project folder", "Dossier du projet")), (WorkspaceKind::Worktree, common::WORKTREE.get())]
+                options=vec![(WorkspaceKind::Local, t!("Project folder", "Dossier du projet")), (WorkspaceKind::Worktree, t!("Worktree", "Worktree"))]
             />
         </Block>
     }
