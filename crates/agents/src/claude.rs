@@ -13,11 +13,11 @@ mod machine;
 #[cfg(test)]
 mod replay;
 mod tasks;
-mod text;
 mod tools;
 mod usage;
 mod workflow;
 
+pub(crate) use crate::text::one_line;
 use crate::{
     process::{Output, Process},
     *,
@@ -26,7 +26,6 @@ use extras::Browser;
 use machine::{Config, Machine};
 use serde_json::{Value, json};
 use std::time::Duration;
-pub(crate) use text::one_line;
 use tokio::time::{Instant, sleep_until};
 
 /// Starting may include connecting to the user's own MCP servers.

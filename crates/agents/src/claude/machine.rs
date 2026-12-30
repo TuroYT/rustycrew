@@ -10,13 +10,13 @@ use crate::{
     claude::{
         extras::Browser,
         tasks::{self, Tasks},
-        text::plain,
         tools::{self, Root},
         usage::{self, Spending},
         workflow::Workflows,
     },
     models::{claude_default, claude_models},
     probe::claude_commands,
+    text::plain,
     *,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};

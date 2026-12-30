@@ -4,7 +4,7 @@
 //! and `modes`. Which options exist can change when one is set: a model without
 //! reasoning has no effort option.
 
-use crate::acp::text::{cut, plain};
+use crate::text::{cut, plain};
 use rustycrew_proto::{EffortInfo, ModelInfo};
 use serde_json::Value;
 

@@ -8,12 +8,12 @@ mod agents;
 use super::{
     items::{self, MAX_OUTPUT, Shape},
     patch::{self, Root},
-    text::{cut, one_line},
     usage::{self, Meter, now},
 };
 use crate::{
     probe::codex_model,
     rpc::{CallError, Incoming, RpcError},
+    text::{cut, one_line},
     *,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -1269,7 +1269,7 @@ impl Machine {
         let Some(Row::Tool(call)) = self.rows.get_mut(&key) else {
             return;
         };
-        let delta = super::text::plain(delta);
+        let delta = crate::text::plain(delta);
         let room = MAX_OUTPUT.saturating_sub(call.output.len());
         let kept = fit(&delta, room);
         if kept.len() < delta.len() {

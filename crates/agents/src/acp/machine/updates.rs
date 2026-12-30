@@ -1,10 +1,8 @@
 //! What the agent reports while it works: messages, tool calls, plans, commands.
 
 use super::*;
-use crate::acp::{
-    text::{cut, plain},
-    tools,
-};
+use crate::acp::tools;
+use crate::text::{cut, plain};
 
 const COMMAND_CHARS: usize = 300;
 const STEP_CHARS: usize = 500;

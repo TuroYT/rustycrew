@@ -1,6 +1,6 @@
 //! What an agent says about itself when the connection opens.
 
-use crate::acp::text::{cut, plain};
+use crate::text::{cut, plain};
 use serde_json::Value;
 
 /// The only version of the protocol RustyCrew speaks.

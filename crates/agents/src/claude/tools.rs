@@ -1,6 +1,6 @@
 //! Turns Claude Code's tool inputs and results into what a timeline row shows.
 
-use crate::claude::text::{cut, one_line};
+use crate::text::{cut, one_line};
 use rustycrew_platform::path;
 use rustycrew_proto::*;
 use serde_json::Value;

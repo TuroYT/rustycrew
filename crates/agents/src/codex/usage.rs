@@ -1,7 +1,9 @@
 //! Tokens, subscription limits and errors, as Codex reports them.
 
-use super::text::{cut, plain};
-use crate::Failure;
+use crate::{
+    Failure,
+    text::{cut, plain},
+};
 use rustycrew_proto::*;
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};

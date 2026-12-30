@@ -1,14 +1,14 @@
 //! Cutting and cleaning text for display.
 
 /// At most `max` characters.
-pub(super) fn cut(text: &str, max: usize) -> &str {
+pub(crate) fn cut(text: &str, max: usize) -> &str {
     text.char_indices()
         .nth(max)
         .map_or(text, |(end, _)| &text[..end])
 }
 
 /// Whitespace runs become single spaces. Longer texts end with an ellipsis.
-pub(super) fn one_line(text: &str, max: usize) -> String {
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     // Enough words to fill the line: the input may be a whole file.
     let start = cut(text.trim_start(), max.saturating_mul(4));
     let line = start.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -19,7 +19,7 @@ pub(super) fn one_line(text: &str, max: usize) -> String {
 }
 
 /// Without control characters and terminal escape sequences, but with its line breaks.
-pub(super) fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(char) = chars.next() {

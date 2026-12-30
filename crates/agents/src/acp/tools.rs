@@ -1,9 +1,7 @@
 //! Turns what an agent says about a tool call into what a timeline row shows.
 
-use crate::acp::{
-    text::{one_line, plain},
-    workspace::Root,
-};
+use crate::acp::workspace::Root;
+use crate::text::{one_line, plain};
 use rustycrew_proto::*;
 use serde_json::Value;
 use similar::TextDiff;

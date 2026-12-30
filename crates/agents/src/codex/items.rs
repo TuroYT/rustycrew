@@ -2,8 +2,9 @@
 
 use super::{
     patch::{self, Root},
-    text::{cut_middle, inner_command, one_line, plain},
+    text::{cut_middle, inner_command},
 };
+use crate::text::{one_line, plain};
 use rustycrew_proto::*;
 use serde_json::{Value, json};
 

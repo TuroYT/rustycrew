@@ -11,10 +11,10 @@ use crate::{
     acp::{
         agent::{AUTH_REQUIRED, Agent},
         settings::{Change, Initial, Kind, Settings, Source, Wanted},
-        text::cut,
         workspace::Root,
     },
     rpc::{CallError, Incoming, Peer, RpcError},
+    text::cut,
     *,
 };
 use serde_json::{Value, json};

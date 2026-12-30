@@ -17,6 +17,7 @@ mod orphans;
 pub mod probe;
 mod process;
 pub mod rpc;
+mod text;
 pub use orphans::{end_orphans, mark};
 use rustycrew_proto::*;
 use std::{collections::BTreeMap, path::PathBuf};

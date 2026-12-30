@@ -13,7 +13,6 @@ mod detect;
 mod machine;
 mod permission;
 mod settings;
-mod text;
 mod tools;
 mod workspace;
 
