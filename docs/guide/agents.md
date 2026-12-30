@@ -54,22 +54,9 @@ line in it says why.
 
 ### Code Mode
 
-Claude writes a short script that calls many tools in one go, where it otherwise makes one call at a
-time. This is an [experiment of Claude Code](https://code.claude.com/docs/en/code-mode), which not every model can do.
-
-In the thread, a script has a line of its own. Open it to read the code and what came out of it. The
-commands, reads and edits that it made follow it, and ask for your approval like any other. In the mode
-**Auto**, Claude Code judges the script as a whole.
-
-Turned on, it applies to new threads: one that began without it goes on without it. Turned off, every
-thread leaves it with its next message.
-
-Claude Code lets an "off" of your own win over this switch. If the thread says that Code Mode is not
-available because of an off value, remove the line `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` from
-`~/.claude/settings.json`, on the computer that runs RustyCrew.
-
-Claude Code says that its browser and Code Mode do not go together yet. You can turn on both, and a line
-in the thread tells you if the browser was left out.
+Code Mode is not available in RustyCrew. [Claude Code offers it](https://code.claude.com/docs/en/code-mode)
+in an interactive terminal only, and RustyCrew runs Claude Code in the background. The switch is shown
+locked. To use Code Mode, run `claude` in a terminal.
 
 ## Codex
 
