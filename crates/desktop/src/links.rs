@@ -27,7 +27,9 @@ pub fn place(url: &str, site: Option<&str>) -> Place {
     }
     if let Some(path) = site.and_then(|site| within(url, site)) {
         // The answers of the server are not pages.
-        return if path.starts_with("/api/attachments/") {
+        // The media of a workspace, asked for to be saved.
+        let saved = path.starts_with("/api/threads/") && path.ends_with("&download=1");
+        return if path.starts_with("/api/attachments/") || saved {
             Place::Download
         } else if path.starts_with("/api/") {
             Place::Nowhere
@@ -75,6 +77,14 @@ mod tests {
             (local::STARTING, Place::Here),
             ("http://127.0.0.1:4577/api/attachments/a", Place::Download),
             ("http://127.0.0.1:4577/api/session", Place::Nowhere),
+            (
+                "http://127.0.0.1:4577/api/threads/t/media?path=a.mp4&v=1&download=1",
+                Place::Download,
+            ),
+            (
+                "http://127.0.0.1:4577/api/threads/t/media?path=a.mp4&v=1",
+                Place::Nowhere,
+            ),
             ("blob:http://127.0.0.1:4577/0f-1", Place::Made),
             ("blob:http://127.0.0.1:45771/0f-1", Place::Nowhere),
             ("blob:https://example.com/0f-1", Place::Nowhere),

@@ -92,7 +92,7 @@ internal fun contentPolicy(html: String): String {
         " 'sha256-${Base64.getEncoder().encodeToString(hash)}'"
     }
     return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'$scripts; " +
-        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; " +
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; " +
         "connect-src 'self'; manifest-src 'self'; worker-src 'self'; " +
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }

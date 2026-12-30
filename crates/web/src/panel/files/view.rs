@@ -3,6 +3,7 @@
 use super::crumbs::Breadcrumbs;
 use super::edit::File;
 use super::folders::Folders;
+use super::media::MediaView;
 use super::source::SourceView;
 use super::table::Table;
 use super::text::{Preview, preview, size};
@@ -17,7 +18,7 @@ use crate::thread::editor;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Icon, IconButton, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_proto::{FileContent, FolderRef};
+use rustycrew_proto::{FileContent, FolderRef, media_kind};
 use std::sync::Arc;
 
 /// How the content is shown.
@@ -53,6 +54,15 @@ fn name(path: &str) -> &str {
 
 #[component]
 pub fn FileView(folders: Folders, path: String, explorer: RwSignal<bool>) -> impl IntoView {
+    match media_kind(&path) {
+        Some(kind) => view! { <MediaView folders path kind explorer/> }.into_any(),
+        None => view! { <TextView folders path explorer/> }.into_any(),
+    }
+}
+
+/// A file read whole: text to edit, or what the server says it is instead.
+#[component]
+pub fn TextView(folders: Folders, path: String, explorer: RwSignal<bool>) -> impl IntoView {
     let app = folders.app;
     let file = File::new(folders, path.clone());
     let kind = preview(&path);
@@ -122,7 +132,9 @@ pub fn FileView(folders: Folders, path: String, explorer: RwSignal<bool>) -> imp
                         let source = move || file.content.with(image).unwrap_or_default();
                         view! { <Picture file source=Signal::derive(source)/> }.into_any()
                     }
-                    Shape::Text { .. } => match kind.filter(|_| rendered.get()) {
+                    Shape::Text { truncated } => match kind.filter(|kind| {
+                        rendered.get() && !(truncated && *kind == Preview::Svg)
+                    }) {
                         // Shown as an image, so that scripts inside it do not run.
                         Some(Preview::Svg) => {
                             let source = move || format!("data:image/svg+xml,{}", encode(&text.get()));

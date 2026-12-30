@@ -11,8 +11,30 @@ All notable changes to this project are written here. The format follows
 - Snapshots leave out files over 1 MB that git does not follow, instead of 50 MB. They filled `.git`
   with a second copy of renders and photos. Going back leaves these files as they are.
 
+## [0.3.2] - 2026-12-29
+
+Not tried yet: video playback in the desktop window, the sounds by ear, and resuming after a real
+usage limit.
+
+### Added
+
+- A thread stopped by the usage limit resumes by itself after the reset. It can be cancelled, started
+  at once, or turned off in Settings > Threads.
+- A sound when a thread is finished, and another when it needs you. Both can be turned off.
+- Pictures, videos and sounds of a project show in the file panel. On Linux, the desktop window needs
+  GStreamer plugins to play them. Through Connect and on Android, files up to 20 MB.
+
+### Changed
+
+- Typing in a very long message is faster.
+- Many turning gears cost about as much as one.
+
 ### Fixed
 
+- Code in a line and file names are copied without their backticks.
+- Claude Code reads the text of the pages of the built-in browser, not only their address and title.
+- A message just sent no longer shows at its final place before it flies there.
+- In Add project, pasting a full path after `~/` opens that path, not one under the home folder.
 - A project with gigabytes of files outside git no longer fills the memory. A diff reads up to 64 MB
   of them, smallest first, and lists the others without their content.
 - The count of changes is asked for once at a time instead of piling up while an agent works.

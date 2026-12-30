@@ -32,6 +32,11 @@ pub trait Link {
     /// Reads a file of the machine. The type of the blob is what the machine says it is:
     /// see [`super::content`] before showing it.
     fn fetch(&self, content: &Content) -> Task<Result<Blob, RpcError>>;
+    /// Where the page itself can load a file from, in parts if it likes. `None` when only
+    /// [`Self::fetch`] gets it.
+    fn address(&self, _content: &Content) -> Option<String> {
+        None
+    }
 }
 
 /// An open connection. Its frames end with it.
@@ -66,6 +71,13 @@ pub enum Refusal {
 pub enum Content {
     Attachment(AttachmentId),
     ProjectIcon(ProjectId),
+    /// A picture, video or sound of a thread's workspace.
+    Media {
+        thread: ThreadId,
+        path: String,
+        /// Makes the address of a changed file a new one.
+        modified: u64,
+    },
 }
 
 impl Content {
@@ -75,6 +87,15 @@ impl Content {
         match self {
             Self::Attachment(file) => format!("{}/{}", http::ATTACHMENTS, id(file.as_str())),
             Self::ProjectIcon(project) => format!("/api/projects/{}/icon", id(project.as_str())),
+            Self::Media {
+                thread,
+                path,
+                modified,
+            } => format!(
+                "/api/threads/{}/media?path={}&v={modified}",
+                id(thread.as_str()),
+                id(path)
+            ),
         }
     }
 }
@@ -112,6 +133,15 @@ mod tests {
         assert_eq!(
             Content::ProjectIcon("../é".into()).path(),
             "/api/projects/..%2F%C3%A9/icon"
+        );
+        let media = Content::Media {
+            thread: "t".into(),
+            path: "a b/&v=é.mp4".into(),
+            modified: 7,
+        };
+        assert_eq!(
+            media.path(),
+            "/api/threads/t/media?path=a%20b%2F%26v%3D%C3%A9.mp4&v=7"
         );
     }
 }

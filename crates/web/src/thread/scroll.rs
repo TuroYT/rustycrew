@@ -235,10 +235,11 @@ impl Scroller {
 
     /// Puts the last row the user wrote under the top, with room for the answer. It leaves
     /// the message field for there, and what was on screen goes up with it.
-    pub fn to_sent(self, part: &str) {
+    /// Returns whether the row was there.
+    pub fn to_sent(self, part: &str) -> bool {
         let mut places = Places::of(self.near("[data-part]"), Along::Y);
         if !self.go(part) {
-            return;
+            return false;
         }
         self.set_hold(Hold::Sent);
         if let (Some(row), Some(field)) = (self.part(part), self.field()) {
@@ -246,6 +247,7 @@ impl Scroller {
             land(row);
         }
         after_layout(move || places.play());
+        true
     }
 
     /// The top of the message field on the screen.

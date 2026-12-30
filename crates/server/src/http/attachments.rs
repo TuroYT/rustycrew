@@ -185,7 +185,7 @@ pub(super) async fn download(
 }
 
 /// Read as it is sent: many downloads that wait must not hold their files in memory.
-fn contents(file: File) -> Body {
+pub(super) fn contents(file: impl AsyncReadExt + Unpin + Send + 'static) -> Body {
     Body::from_stream(stream::try_unfold(file, async |mut file| {
         let mut bytes = Vec::with_capacity(PIECE);
         let read = file.read_buf(&mut bytes).await?;

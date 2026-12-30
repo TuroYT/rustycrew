@@ -255,6 +255,9 @@ Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `Git
   count limit, and never writes. Addresses are returned without credentials.
 - `SkillsList` reads the head of `SKILL.md` files in the folders each agent uses. Skills linked from a
   project to somewhere outside it are ignored.
+- `GET /api/threads/{id}/media` serves a picture, video or sound of a thread's workspace to a device
+  with full access, whole or one range of it. Only types told by the first bytes are served, never a
+  page or an SVG, under `nosniff` and a sandbox policy.
 - `GET /api/projects/{id}/icon` serves a favicon from fixed paths in the project, typed from its
   content, under `nosniff` and a sandbox policy, because an SVG can hold script.
 

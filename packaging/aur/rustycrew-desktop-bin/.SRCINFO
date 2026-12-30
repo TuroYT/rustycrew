@@ -19,6 +19,8 @@ pkgbase = rustycrew-desktop-bin
 	depends = libsoup3
 	depends = webkit2gtk-4.1
 	optdepends = github-cli: pull requests
+	optdepends = gst-libav: play H.264 and AAC
+	optdepends = gst-plugins-bad: play more formats
 	provides = rustycrew-desktop=@PKGVER@
 	conflicts = rustycrew-desktop
 	options = !strip
