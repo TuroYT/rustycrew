@@ -109,11 +109,16 @@ impl Repo {
         if !root.is_dir() {
             return Ok(None);
         }
-        let run = Run::git(&root).args(["rev-parse", "--is-inside-work-tree"]);
+        // Any folder of a clone can look like a bare repository, with settings that name programs
+        // to run. Only what `.git` leads to is one that the user made.
+        let run = Run::git(&root)
+            .args(["-c", "safe.bareRepository=explicit"])
+            .args(["rev-parse", "--is-inside-work-tree"]);
         let command = run.describe();
         let output = run.output().await?;
         if !output.ok() {
-            if output.stderr.contains("not a git repository") {
+            let refusals = ["not a git repository", "safe.bareRepository"];
+            if refusals.iter().any(|sign| output.stderr.contains(sign)) {
                 return Ok(None);
             }
             return Err(exec::failure(command, &output));
