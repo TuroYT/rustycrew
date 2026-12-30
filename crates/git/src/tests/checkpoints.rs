@@ -402,14 +402,14 @@ async fn submodules_are_left_alone() {
 }
 
 #[tokio::test]
-async fn huge_untracked_files_are_skipped_and_survive() {
+async fn large_untracked_files_are_skipped_and_survive() {
     let sandbox = Sandbox::new();
     let size = |name: &str, bytes: u64| {
         let file = fs::File::create(sandbox.path.join(name)).unwrap();
         file.set_len(bytes).unwrap();
     };
-    size("just over", crate::checkpoint::HUGE + 1);
-    size("just under", crate::checkpoint::HUGE);
+    size("just over", crate::checkpoint::LARGEST_COPY + 1);
+    size("just under", crate::checkpoint::LARGEST_COPY);
     let repo = sandbox.repo().await;
     save(&repo, "start").await;
     assert_eq!(
@@ -420,15 +420,50 @@ async fn huge_untracked_files_are_skipped_and_survive() {
     // Now small enough to be in the safety checkpoint, but it was there at the start.
     size("just over", 3);
     // Grown since: replaced, so it has to be backed up whatever its size.
-    size("just under", crate::checkpoint::HUGE + 1);
-    size("new", crate::checkpoint::HUGE + 1);
+    size("just under", crate::checkpoint::LARGEST_COPY + 1);
+    size("new", crate::checkpoint::LARGEST_COPY + 1);
     restore(&repo, "start").await;
     assert_eq!(sandbox.read("just over").len(), 3);
     assert_eq!(
         sandbox.path.join("just under").metadata().unwrap().len(),
-        crate::checkpoint::HUGE
+        crate::checkpoint::LARGEST_COPY
     );
     assert!(sandbox.has("new"), "it could not be backed up");
+}
+
+/// The limit is for files git does not follow: the others are in the repository anyway.
+#[tokio::test]
+async fn large_tracked_files_still_come_back() {
+    let sandbox = Sandbox::new();
+    let large = "x".repeat(usize::try_from(crate::checkpoint::LARGEST_COPY).unwrap() + 1);
+    sandbox.write("large", &large);
+    sandbox.commit_all("large");
+    let repo = sandbox.repo().await;
+    save(&repo, "start").await;
+    assert!(holds(&sandbox, "start").contains(&"large".to_owned()));
+    sandbox.remove("large");
+    restore(&repo, "start").await;
+    assert_eq!(sandbox.read("large"), large);
+}
+
+/// Checkpoints of older versions hold untracked files of up to 50 MB.
+#[tokio::test]
+async fn a_large_file_of_an_older_checkpoint_comes_back() {
+    let sandbox = Sandbox::new();
+    let large = "x".repeat(usize::try_from(crate::checkpoint::LARGEST_COPY).unwrap() + 1);
+    sandbox.write("render", &large);
+    let repo = sandbox.repo().await;
+    let reference = crate::checkpoint::reference(&thread(), "old").unwrap();
+    let every_size = [b"render".to_vec()].into();
+    repo.save(&reference, &every_size).await.unwrap();
+    // Left out of the ones made since, which must not make a restore delete it.
+    save(&repo, "new").await;
+    assert_eq!(holds(&sandbox, "new"), ["a.txt", "dir/b.txt"]);
+    restore(&repo, "new").await;
+    assert_eq!(sandbox.read("render"), large);
+    sandbox.write("render", "damaged");
+    restore(&repo, "old").await;
+    assert_eq!(sandbox.read("render"), large);
 }
 
 #[tokio::test]

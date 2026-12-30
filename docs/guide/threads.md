@@ -133,8 +133,9 @@ message. Your text and its files return to the message field. You choose what ha
   you changed yourself since then.
 
 The second choice exists only where RustyCrew could take a snapshot, which needs a git
-repository. Files that git ignores are not in the snapshots, and neither are new files over
-50 MB. Files are not restored while another thread works in the same folder.
+repository. Files that git ignores are not in the snapshots, and neither are files over 1 MB that
+git does not follow yet: going back leaves them as they are, and cannot bring one back that was
+deleted. Files are not restored while another thread works in the same folder.
 
 After going back, the agent starts a new session with the messages that remain.
 
