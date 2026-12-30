@@ -8,6 +8,7 @@
 mod places;
 
 use super::{Reply, conflict, drafts, invalid, not_found, paths, projects};
+use crate::api::NO_PROJECT;
 use crate::util::lock;
 use crate::{
     Shared,
@@ -577,7 +578,7 @@ async fn destination(
     let project = match (id, &place) {
         (Some(id), _) => {
             let found = projects.into_iter().find(|project| project.id == id);
-            found.ok_or_else(|| not_found("This project no longer exists."))?
+            found.ok_or_else(|| not_found(NO_PROJECT))?
         }
         (None, Some(place)) if !place.missing => {
             let path = paths::text(&place.folder)?;

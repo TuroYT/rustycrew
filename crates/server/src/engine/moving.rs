@@ -1,6 +1,7 @@
 //! Taking a thread to another project, or making one of the folder it works in.
 
-use super::{Engine, Reply, actor::Actor, conflict, invalid, not_found, workspace};
+use super::{Engine, Reply, actor::Actor, conflict, invalid, workspace};
+use crate::api::existing_project;
 use crate::{Shared, util::internal};
 use rustycrew_proto::*;
 
@@ -12,10 +13,7 @@ impl Engine {
         id: &ThreadId,
         project: &ProjectId,
     ) -> Reply<Thread> {
-        let found = app.store.project(project).await.map_err(internal)?;
-        let Some(project) = found else {
-            return not_found("This project no longer exists.");
-        };
+        let project = existing_project(app, project).await?;
         if project.scratch {
             return invalid("Choose a project to move this thread to.");
         }

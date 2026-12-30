@@ -1,7 +1,8 @@
 //! Where a thread stands in the user's list: pinned, active, snoozed or settled, and
 //! whether it wants a look.
 
-use super::{Engine, Reply, actor::Actor, conflict, not_found};
+use super::{Engine, Reply, actor::Actor, conflict};
+use crate::api::existing_thread;
 use crate::{
     Shared,
     util::{internal, now},
@@ -130,9 +131,7 @@ pub(super) fn is_forgotten(thread: &Thread, time: Millis) -> bool {
 impl Engine {
     /// Names a thread again from its conversation, as it was named at its start.
     pub async fn retitle(&self, app: &Shared, id: &ThreadId) -> Reply<Thread> {
-        let Some(thread) = app.store.thread(id).await.map_err(internal)? else {
-            return not_found(super::NO_THREAD);
-        };
+        let thread = existing_thread(app, id).await?;
         let messages = app.store.messages(id).await.map_err(internal)?;
         let Some(prompt) = super::writer::retitle_prompt(&messages) else {
             return conflict(

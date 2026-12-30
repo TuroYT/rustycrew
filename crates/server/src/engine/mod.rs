@@ -26,6 +26,7 @@ mod writer;
 #[cfg(test)]
 mod tests;
 
+use crate::api::{NO_THREAD, existing_project, existing_thread};
 use crate::util::lock;
 use crate::{
     Shared,
@@ -328,8 +329,6 @@ impl Engine {
     }
 }
 
-const NO_THREAD: &str = "This thread no longer exists.";
-
 /// Threads.
 impl Engine {
     pub async fn create(&self, app: &Shared, new: NewThread) -> Reply<Thread> {
@@ -349,9 +348,7 @@ impl Engine {
         config: RunConfig,
         message: Option<MessageInput>,
     ) -> Reply<Thread> {
-        let Some(known) = app.store.thread(other).await.map_err(internal)? else {
-            return not_found(NO_THREAD);
-        };
+        let known = existing_thread(app, other).await?;
         let new = NewThread {
             project_id: known.project_id,
             config,
@@ -371,10 +368,7 @@ impl Engine {
 
     /// `place` is where another thread already works, else it is planned.
     async fn draft(&self, app: &Shared, new: NewThread, place: Option<Workspace>) -> Reply<Draft> {
-        let project = app.store.project(&new.project_id).await.map_err(internal)?;
-        let Some(project) = project else {
-            return not_found("This project no longer exists.");
-        };
+        let project = existing_project(app, &new.project_id).await?;
         let mut config = self.supported(app, new.config).await?;
         if let Some(limit) = self.parent_mode(app, new.origin.as_ref()).await? {
             config.mode = lower(config.mode, limit);
@@ -451,10 +445,8 @@ impl Engine {
         project: &ProjectId,
         branch: Option<String>,
     ) -> Reply<String> {
-        match app.store.project(project).await.map_err(internal)? {
-            Some(project) => workspace::remote_base(&project, branch).await,
-            None => not_found("This project no longer exists."),
-        }
+        let project = existing_project(app, project).await?;
+        workspace::remote_base(&project, branch).await
     }
 
     /// The configuration, limited to what the agent can do.
@@ -531,9 +523,7 @@ impl Engine {
     ) -> Reply<ThreadView> {
         let store = &app.store;
         let mut gate = app.hub.gate(id).await;
-        let Some(thread) = store.thread(id).await.map_err(internal)? else {
-            return not_found(NO_THREAD);
-        };
+        let thread = existing_thread(app, id).await?;
         let turns = store.turns(id).await.map_err(internal)?;
         let page = store.items_before(id, None, PAGE).await;
         let (mut items, mut has_older) = page.map_err(internal)?;
@@ -596,9 +586,7 @@ impl Engine {
             tokio::pin!(changed);
             // From here on no change is missed.
             changed.as_mut().enable();
-            let Some(thread) = app.store.thread(id).await.map_err(internal)? else {
-                return not_found(NO_THREAD);
-            };
+            let thread = existing_thread(app, id).await?;
             if thread.status.needs_user() {
                 return Ok(thread);
             }

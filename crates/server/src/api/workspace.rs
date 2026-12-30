@@ -1,6 +1,7 @@
 //! Where a thread works, and whether anything is working there.
 
 use super::{Reply, conflict, invalid, not_found, paths};
+use crate::api::existing_thread;
 use crate::{Shared, util::internal};
 use rustycrew_git::Repo;
 use rustycrew_proto::*;
@@ -62,10 +63,7 @@ pub fn is_pending(workspace: &Workspace, project: &Project) -> bool {
 }
 
 pub async fn locate(app: &Shared, id: &ThreadId) -> Reply<Located> {
-    let thread = app.store.thread(id).await.map_err(internal)?;
-    let Some(thread) = thread else {
-        return Err(not_found("This thread no longer exists."));
-    };
+    let thread = existing_thread(app, id).await?;
     let project = app
         .store
         .project(&thread.project_id)
