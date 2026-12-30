@@ -3,20 +3,23 @@
 //! Commands and frames go in, events and frames come out of [`Machine::take`]. The
 //! process around it can be replaced: see [`Machine::wants_restart`].
 
+mod control;
 mod crew;
 mod script;
+mod stream;
 
 use crate::{
+    changes::Root,
     claude::{
         extras::Browser,
         tasks::{self, Tasks},
-        text::plain,
-        tools::{self, Root},
+        tools,
         usage::{self, Spending},
         workflow::Workflows,
     },
     models::{claude_default, claude_models},
     probe::claude_commands,
+    text::plain,
     *,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -416,7 +419,7 @@ impl Machine {
         for id in open {
             self.stop_row(&id);
         }
-        self.workflows.stop_all(usage::now());
+        self.workflows.stop_all(crate::now());
         self.task_ids.clear();
         self.running.clear();
         self.first_calls.clear();
@@ -569,78 +572,6 @@ impl Machine {
         let request = json!({ "subtype": "set_permission_mode", "mode": mode });
         self.control(Control::Mode(mode), request);
     }
-
-    fn respond(&mut self, request_id: &str, answer: RequestAnswer) {
-        // The agent may have stopped waiting meanwhile.
-        let Some(ask) = self.asks.remove(request_id) else {
-            return;
-        };
-        self.workflows.answered(request_id);
-        let allow = |input: Value, permissions: Vec<Value>| {
-            let mut response = json!({ "behavior": "allow", "updatedInput": input });
-            if !permissions.is_empty() {
-                response["updatedPermissions"] = permissions.into();
-            }
-            response
-        };
-        let deny = |message: String| json!({ "behavior": "deny", "message": message });
-        let response = match (answer, ask.tool.as_str()) {
-            (RequestAnswer::Allow { scope }, _) => allow(ask.input, kept(scope, ask.suggestions)),
-            (RequestAnswer::Answers { answers }, "AskUserQuestion") => {
-                allow(with_answers(ask.input, &answers), Vec::new())
-            }
-            (RequestAnswer::ApprovePlan { mode }, "ExitPlanMode") => {
-                self.config.mode = mode;
-                self.config.plan = false;
-                let mode = native_mode(mode);
-                let update = json!({ "type": "setMode", "mode": mode, "destination": "session" });
-                allow(ask.input, vec![update])
-            }
-            (RequestAnswer::RejectPlan { feedback }, _) => {
-                deny(refusal("The user did not approve the plan", Some(feedback)))
-            }
-            (RequestAnswer::Deny { feedback }, tool) => {
-                let what = match tool {
-                    "AskUserQuestion" => "The user dismissed the questions",
-                    _ => "The user declined this action",
-                };
-                deny(refusal(what, feedback))
-            }
-            (RequestAnswer::Answers { .. } | RequestAnswer::ApprovePlan { .. }, _) => {
-                deny("The user's answer did not fit this request".to_owned())
-            }
-        };
-        if response["behavior"] == "deny" {
-            self.denied.push(ask.tool_use_id);
-        }
-        self.answer(request_id, response);
-    }
-
-    /// Nobody is going to answer these. Claude Code hears it too: a subagent in the
-    /// background would wait for ever.
-    fn refuse_asks(&mut self, which: impl Fn(&Self, &Ask) -> bool) {
-        let ids: Vec<String> = self
-            .asks
-            .iter()
-            .filter(|(_, ask)| which(self, ask))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            self.asks.remove(&id);
-            self.workflows.answered(&id);
-            let message = refusal("The user stopped the work before answering", None);
-            self.answer(&id, json!({ "behavior": "deny", "message": message }));
-            self.emit(AgentEvent::RequestCancelled { id });
-        }
-    }
-
-    /// The process that asked is gone.
-    fn forget_asks(&mut self) {
-        for (id, _) in std::mem::take(&mut self.asks) {
-            self.workflows.answered(&id);
-            self.emit(AgentEvent::RequestCancelled { id });
-        }
-    }
 }
 
 /// Frames.
@@ -660,7 +591,7 @@ impl Machine {
             "control_response" => self.control_response(&frame["response"]),
             "control_cancel_request" => self.control_cancelled(&frame),
             "rate_limit_event" => {
-                let limits = usage::limits(&frame["rate_limit_info"], usage::now());
+                let limits = usage::limits(&frame["rate_limit_info"], crate::now());
                 if !limits.is_empty() {
                     self.emit(AgentEvent::Limits { limits });
                 }
@@ -789,298 +720,6 @@ impl Machine {
         }
     }
 
-    fn stream_event(&mut self, frame: &Value) {
-        let parent = frame["parent_tool_use_id"].as_str();
-        let event = &frame["event"];
-        let index = event["index"].as_u64().unwrap_or_default();
-        match event["type"].as_str().unwrap_or_default() {
-            "message_start" => {
-                self.note_activity(parent);
-                if parent.is_none() {
-                    self.prompts_read();
-                }
-                self.close_stream(parent);
-                let message = &event["message"];
-                self.note_model(message, parent);
-                let stream = Stream {
-                    message: message["id"].as_str().unwrap_or_default().to_owned(),
-                    blocks: Vec::new(),
-                };
-                self.streams.insert(parent.map(str::to_owned), stream);
-            }
-            "content_block_start" => self.block_started(parent, index, &event["content_block"]),
-            "content_block_delta" => {
-                let delta = &event["delta"];
-                let text = delta["text"].as_str().or(delta["thinking"].as_str());
-                self.append(parent, index, text.unwrap_or_default());
-            }
-            "content_block_stop" => {
-                let stream = self.streams.get_mut(&parent.map(str::to_owned));
-                let block = stream
-                    .and_then(|stream| stream.blocks.iter_mut().find(|block| block.index == index));
-                let event = block.and_then(|block| close_block(block, parent));
-                self.effects.events.extend(event);
-            }
-            _ => {}
-        }
-    }
-
-    fn block_started(&mut self, parent: Option<&str>, index: u64, content: &Value) {
-        let kind = match content["type"].as_str() {
-            Some("text") => BlockKind::Text,
-            Some("thinking") => BlockKind::Thinking,
-            Some("tool_use") => BlockKind::Tool,
-            _ => return,
-        };
-        let stream = self.streams.entry(parent.map(str::to_owned)).or_default();
-        let key = match content["id"].as_str() {
-            Some(id) => id.to_owned(),
-            None => format!("{}:{index}", stream.message),
-        };
-        stream.blocks.push(Block {
-            index,
-            kind,
-            key: key.clone(),
-            text: String::new(),
-            closed: false,
-            confirmed: false,
-        });
-        if kind == BlockKind::Tool {
-            // The input is still being written, which takes a while for a large file.
-            let name = content["name"].as_str().unwrap_or_default();
-            if !is_quiet(name) {
-                self.open_row(&key, name, Value::Null, parent);
-            }
-        } else {
-            let text = content["text"].as_str().or(content["thinking"].as_str());
-            self.append(parent, index, text.unwrap_or_default());
-        }
-    }
-
-    fn append(&mut self, parent: Option<&str>, index: u64, text: &str) {
-        let Some(stream) = self.streams.get_mut(&parent.map(str::to_owned)) else {
-            return;
-        };
-        let block = stream.blocks.iter_mut().find(|block| block.index == index);
-        let Some(block) = block.filter(|block| !text.is_empty() && !block.closed) else {
-            return;
-        };
-        let first = block.text.is_empty();
-        block.text.push_str(text);
-        let event = if first {
-            row(block, parent, true)
-        } else {
-            AgentEvent::Append {
-                key: block.key.clone(),
-                text: text.to_owned(),
-            }
-        };
-        self.emit(event);
-    }
-
-    fn close_stream(&mut self, parent: Option<&str>) {
-        if let Some(mut stream) = self.streams.remove(&parent.map(str::to_owned)) {
-            let closed = stream.blocks.iter_mut();
-            let events = closed.filter_map(|block| close_block(block, parent));
-            self.effects.events.extend(events);
-        }
-    }
-
-    fn note_model(&mut self, message: &Value, parent: Option<&str>) {
-        let Some(model) = message["model"]
-            .as_str()
-            .filter(|model| *model != SYNTHETIC)
-        else {
-            return;
-        };
-        match (parent, &mut self.turn) {
-            (Some(parent), _) => self.note_subagent_model(parent, model),
-            (None, Some(turn)) => turn.model = Some(model.to_owned()),
-            (None, None) => {}
-        }
-    }
-
-    /// Complete blocks, usually one per frame, each after its stream events.
-    fn assistant(&mut self, frame: &Value) {
-        let parent = frame["parent_tool_use_id"].as_str();
-        let message = &frame["message"];
-        let blocks = message["content"].as_array().into_iter().flatten();
-        if let Some(error) = frame["error"].as_str() {
-            // The message is about the failure, and the result that follows repeats it.
-            let text = tools::output(&message["content"]);
-            if let Some(turn) = self.turn.as_mut().filter(|_| parent.is_none()) {
-                let model = self.config.model.as_deref();
-                turn.api_error = Some(api_error(error, &text, model));
-            }
-            return;
-        }
-        if message["model"] != SYNTHETIC {
-            self.note_activity(parent);
-            self.note_model(message, parent);
-        }
-        for (position, block) in blocks.enumerate() {
-            match block["type"].as_str().unwrap_or_default() {
-                "text" => self.complete_text(frame, position, BlockKind::Text, &block["text"]),
-                "thinking" => {
-                    self.complete_text(frame, position, BlockKind::Thinking, &block["thinking"]);
-                }
-                "tool_use" => self.tool_use(block, parent),
-                _ => {}
-            }
-        }
-    }
-
-    fn complete_text(&mut self, frame: &Value, position: usize, kind: BlockKind, text: &Value) {
-        let parent = frame["parent_tool_use_id"].as_str();
-        let message = frame["message"]["id"].as_str().unwrap_or_default();
-        let text = text.as_str().unwrap_or_default();
-        let streamed = self
-            .streams
-            .get_mut(&parent.map(str::to_owned))
-            .filter(|stream| stream.message == message)
-            .and_then(|stream| {
-                let mut blocks = stream.blocks.iter_mut();
-                blocks.find(|block| block.kind == kind && !block.confirmed)
-            });
-        let mut unstreamed = Block {
-            index: 0,
-            kind,
-            key: format!(
-                "{message}:{}:{position}",
-                frame["uuid"].as_str().unwrap_or_default()
-            ),
-            text: String::new(),
-            closed: false,
-            confirmed: false,
-        };
-        let block = streamed.unwrap_or(&mut unstreamed);
-        block.confirmed = true;
-        // The complete text wins over the pieces, unless it was withheld.
-        if !text.is_empty() && block.text != text {
-            text.clone_into(&mut block.text);
-            block.closed = false;
-        }
-        let event = close_block(block, parent);
-        self.effects.events.extend(event);
-    }
-
-    fn tool_use(&mut self, block: &Value, parent: Option<&str>) {
-        let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else {
-            return;
-        };
-        let input = block["input"].clone();
-        if is_quiet(name) {
-            match name {
-                "TodoWrite" => self.todo(parent, tasks::todo_steps(&input)),
-                "ExitPlanMode" => {
-                    self.show_plan(id, &input);
-                }
-                _ => {}
-            }
-            self.quiet.insert(id.to_owned(), (name.to_owned(), input));
-            return;
-        }
-        let path = input["file_path"].as_str().unwrap_or_default();
-        if name == "Write" && with_slashes(path).contains("/plans/") {
-            self.plan = input["content"].as_str().map(str::to_owned);
-        }
-        self.open_row(id, name, input, parent);
-    }
-
-    fn open_row(&mut self, id: &str, name: &str, input: Value, parent: Option<&str>) {
-        let kind = tools::kind(name);
-        let call = ToolCall {
-            changes: tools::proposed(name, &input, &self.root),
-            agent: (kind == ToolKind::Subagent).then(|| tools::subagent(name, &input)),
-            ..ToolCall::new(name, kind, tools::title(name, &input, &self.root))
-        };
-        let call = ToolCall { input, ..call };
-        let parent = parent.map(str::to_owned);
-        self.item(id, parent.clone(), ItemBody::Tool(call.clone()));
-        self.rows.insert(id.to_owned(), ToolRow { call, parent });
-    }
-
-    fn todo(&mut self, parent: Option<&str>, steps: Vec<PlanStep>) {
-        let owner = parent.map(|parent| format!(":{parent}"));
-        let key = format!("todo:{}{}", self.turns, owner.unwrap_or_default());
-        self.item(&key, parent.map(str::to_owned), ItemBody::Todo { steps });
-    }
-
-    fn show_plan(&mut self, id: &str, input: &Value) -> Option<String> {
-        let plan = input["plan"].as_str().filter(|plan| !plan.is_empty())?;
-        let markdown = plan.to_owned();
-        self.item(id, None, ItemBody::Plan { markdown });
-        Some(plan.to_owned())
-    }
-
-    /// Tool results, and messages Claude Code writes in the user's name.
-    fn user(&mut self, frame: &Value) {
-        let Some(blocks) = frame["message"]["content"].as_array() else {
-            return;
-        };
-        // Claude Code adds the messages that wait to the results it sends to the model.
-        if frame["parent_tool_use_id"].is_null()
-            && let Some(turn) = &mut self.turn
-        {
-            turn.due = turn.steers;
-        }
-        for block in blocks {
-            if block["type"] == "tool_result"
-                && let Some(id) = block["tool_use_id"].as_str()
-            {
-                self.tool_result(id, block, &frame["tool_use_result"]);
-            }
-        }
-    }
-
-    fn tool_result(&mut self, id: &str, block: &Value, result: &Value) {
-        let failed = block["is_error"].as_bool().unwrap_or(false);
-        let denied = self.take_denied(id);
-        self.folders.remove(id);
-        if let Some((name, input)) = self.quiet.remove(id) {
-            if !failed && self.tasks.apply(&name, &input, result) {
-                let steps = self.tasks.steps();
-                self.todo(None, steps);
-            }
-            return;
-        }
-        let interrupting = self.turn.as_ref().is_some_and(|turn| turn.interrupting);
-        let Some(row) = self.rows.get_mut(id) else {
-            return;
-        };
-        let stopped = denied || interrupting;
-        tools::settle(&mut row.call, block, result, &self.root, stopped);
-        // Not every launch says so in its result: resuming a subagent and watching a
-        // command do not.
-        if !failed && self.running.values().any(|call| call == id) {
-            row.call.background = true;
-            row.call.status = ToolStatus::Running;
-            row.call.exit_code = None;
-        }
-        self.launched(id, result);
-        self.settle_row(id);
-    }
-
-    /// Publishes a row that returned. It is forgotten unless its work goes on.
-    fn settle_row(&mut self, id: &str) {
-        let Some(row) = self.rows.get_mut(id) else {
-            return;
-        };
-        if let Some(agent) = &mut row.call.agent {
-            agent.progress = None;
-        }
-        if !row.call.background {
-            row.call.ended_at = Some(usage::now());
-        }
-        let (parent, call) = (row.parent.clone(), row.call.clone());
-        if !call.background {
-            self.rows.remove(id);
-            self.task_ids.remove(id);
-            self.streams.remove(&Some(id.to_owned()));
-        }
-        self.item(id, parent, ItemBody::Tool(call));
-    }
-
     /// What a subagent does now.
     fn progress(&mut self, frame: &Value) {
         let Some(id) = frame["tool_use_id"].as_str() else {
@@ -1186,7 +825,7 @@ impl Machine {
             row.call.background = false;
             row.call.status = ToolStatus::Cancelled;
         }
-        self.workflows.stop(id, usage::now());
+        self.workflows.stop(id, crate::now());
         self.settle_row(id);
     }
 
@@ -1194,7 +833,7 @@ impl Machine {
         let Some(id) = self.task_row(frame) else {
             return;
         };
-        self.workflows.ended(&id, frame, usage::now());
+        self.workflows.ended(&id, frame, crate::now());
         let stopped = self.workflows.is_stopped(&id);
         let Some(row) = self.rows.get_mut(&id).filter(|row| row.call.background) else {
             return;
@@ -1331,241 +970,11 @@ impl Machine {
     fn ask_context(&mut self) {
         self.control(Control::Context, json!({ "subtype": "get_context_usage" }));
     }
-
-    fn control_request(&mut self, frame: &Value) {
-        let Some(id) = frame["request_id"].as_str() else {
-            return;
-        };
-        let request = &frame["request"];
-        match request["subtype"].as_str().unwrap_or_default() {
-            "can_use_tool" => self.ask(id, request),
-            "hook_callback" => {
-                self.hook(&request["input"]);
-                // Says nothing about the call: the permissions decide as without it.
-                self.answer(id, json!({}));
-            }
-            "elicitation" => self.answer(id, json!({ "action": "cancel" })),
-            other => self.effects.frames.push(json!({
-                "type": "control_response",
-                "response": {
-                    "subtype": "error",
-                    "request_id": id,
-                    "error": format!("{other} is not supported by {PRODUCT}"),
-                },
-            })),
-        }
-    }
-
-    fn note_folder(&mut self, id: &str, call: &Value) {
-        if let Some(folder) = call["cwd"].as_str() {
-            self.folders.insert(id.to_owned(), folder.to_owned());
-        }
-    }
-
-    fn ask(&mut self, id: &str, request: &Value) {
-        let text = |key: &str| request[key].as_str().unwrap_or_default().to_owned();
-        let (tool, tool_use_id) = (text("tool_name"), text("tool_use_id"));
-        let input = request["input"].clone();
-        let folder = self.folders.remove(&tool_use_id);
-        let suggestions = match request["suppress_always_allow_rule"] == true {
-            true => Vec::new(),
-            false => lasting(&request["permission_suggestions"]),
-        };
-        let mut item_key = self
-            .rows
-            .contains_key(&tool_use_id)
-            .then(|| tool_use_id.clone());
-        let agent = request["agent_id"].as_str();
-        let agent = agent.filter(|agent| self.workflows.has_member(agent));
-        if let Some(agent) = agent {
-            let run = self.workflows.row_with(agent).map(str::to_owned);
-            item_key = item_key.or(run);
-            self.workflows.asked(agent, id);
-        }
-        let body = match tool.as_str() {
-            "AskUserQuestion" => RequestBody::Questions {
-                questions: tools::questions(&input),
-            },
-            "ExitPlanMode" => {
-                let shown = self.show_plan(&tool_use_id, &input).or_else(|| {
-                    let plan = json!({ "plan": self.plan });
-                    self.show_plan(&tool_use_id, &plan)
-                });
-                item_key = shown.is_some().then(|| tool_use_id.clone());
-                RequestBody::Plan {
-                    markdown: shown.unwrap_or_default(),
-                }
-            }
-            _ => {
-                let title = tools::title(&tool, &input, &self.root);
-                let lasting = !suggestions.is_empty();
-                let covers: Vec<&str> = suggestions.iter().map(|(what, _)| &**what).collect();
-                let covers =
-                    lasting.then(|| format!("“Always allow” would cover: {}", covers.join(", ")));
-                let given = reason(request).filter(|reason| *reason != title);
-                let reason: Vec<String> = given.into_iter().chain(covers).collect();
-                RequestBody::Approval {
-                    kind: tools::kind(&tool),
-                    reason: (!reason.is_empty()).then(|| reason.join("\n")),
-                    changes: tools::proposed(&tool, &input, &self.root),
-                    can_allow_session: lasting,
-                    can_allow_project: lasting,
-                    title,
-                    tool: tool.clone(),
-                    input: in_folder(input.clone(), folder),
-                }
-            }
-        };
-        let ask = Ask {
-            tool,
-            tool_use_id,
-            agent: agent.map(str::to_owned),
-            input,
-            suggestions: suggestions.into_iter().map(|(_, rule)| rule).collect(),
-            item_key: item_key.clone(),
-            body: body.clone(),
-        };
-        self.asks.insert(id.to_owned(), ask);
-        self.emit(AgentEvent::Request {
-            id: id.to_owned(),
-            item_key,
-            body,
-        });
-    }
-
-    fn control_cancelled(&mut self, frame: &Value) {
-        let id = frame["request_id"].as_str().unwrap_or_default();
-        if self.asks.remove(id).is_some() {
-            self.workflows.answered(id);
-            self.emit(AgentEvent::RequestCancelled { id: id.to_owned() });
-        }
-    }
-
-    fn control_response(&mut self, response: &Value) {
-        let id = response["request_id"].as_str().unwrap_or_default();
-        let Some(control) = self.controls.remove(id) else {
-            return;
-        };
-        let error = (response["subtype"] == "error").then(|| {
-            let error = response["error"].as_str().unwrap_or("unknown error");
-            plain(error)
-        });
-        let answer = &response["response"];
-        match (control, error) {
-            (Control::Initialize, None) => {
-                let models = claude_models(&answer["models"]);
-                let own = self.config.model.clone();
-                let current = own.or_else(|| claude_default(&answer["models"]));
-                self.emit(AgentEvent::Models { models, current });
-                self.set_commands(&answer["commands"]);
-            }
-            (Control::Initialize, Some(error)) => {
-                self.fatal = Some(format!("Claude Code refused to start: {error}"));
-            }
-            (Control::StopTask(row), error) => self.stop_answered(&row, error),
-            (Control::Mode(wanted), error) => self.mode_answered(wanted, answer, error),
-            (Control::Model, Some(error)) => {
-                let model = self.config.model.as_deref().unwrap_or("the usual one");
-                let text = format!("The model was not changed to {model}: {error}. {UPDATE_HINT}");
-                self.notice(NoticeLevel::Warning, text);
-            }
-            (Control::Settings, error) => {
-                // Older versions only take these when they start.
-                self.restart |= error.is_some();
-                self.release_prompts();
-            }
-            (Control::Ultracode, None) => self.ultracode_answered(&answer["applied"]),
-            (Control::Context, None) => {
-                if let Some(used) = answer["totalTokens"].as_u64() {
-                    let compacts = answer["isAutoCompactEnabled"] == true;
-                    self.emit(AgentEvent::Context(ContextUsage {
-                        used,
-                        window: answer["maxTokens"].as_u64(),
-                        auto_compact_at: answer["autoCompactThreshold"]
-                            .as_u64()
-                            .filter(|_| compacts),
-                    }));
-                }
-            }
-            (Control::Model, None)
-            | (Control::Ultracode | Control::Context, Some(_))
-            | (Control::Other, _) => {}
-        }
-    }
-
-    fn ultracode_answered(&mut self, applied: &Value) {
-        let asked_again = self
-            .controls
-            .values()
-            .any(|control| matches!(control, Control::Settings | Control::Ultracode));
-        // Without a word about it, nobody knows.
-        if applied["ultracode"] == false
-            && self.config.wants_ultracode()
-            && !asked_again
-            && !self.restart
-        {
-            let why = if applied["ultracodeAvailable"] == false {
-                "this model does not have it, or workflows are turned off in the settings of \
-                 Claude Code"
-            } else {
-                "Claude Code did not take it"
-            };
-            let text = format!("Ultracode is not on: {why}.");
-            self.notice(NoticeLevel::Warning, text);
-        }
-    }
-
-    fn mode_answered(&mut self, wanted: &str, answer: &Value, error: Option<String>) {
-        let superseded = self
-            .controls
-            .values()
-            .any(|control| matches!(control, Control::Mode(_)));
-        let actual = answer["mode"].as_str().unwrap_or(wanted);
-        let reason = match error {
-            Some(error) => error,
-            None if actual != wanted => format!("{wanted} mode is not available here"),
-            None => return,
-        };
-        if !superseded {
-            let text = format!("The permission mode was not changed: {reason}");
-            self.notice(NoticeLevel::Warning, text);
-        }
-    }
-}
-
-/// The input to show, with the folder under the name that other agents use too. Claude Code gets
-/// its own input back.
-fn in_folder(mut input: Value, folder: Option<String>) -> Value {
-    if let (Some(fields), Some(folder)) = (input.as_object_mut(), folder) {
-        fields.insert("cwd".to_owned(), folder.into());
-    }
-    input
 }
 
 /// Tools whose calls appear as something else than a tool row.
 pub(super) fn is_quiet(name: &str) -> bool {
     matches!(name, "ExitPlanMode" | "AskUserQuestion") || tasks::is_task_tool(name)
-}
-
-fn row(block: &Block, parent: Option<&str>, streaming: bool) -> AgentEvent {
-    let text = block.text.clone();
-    AgentEvent::Item {
-        key: block.key.clone(),
-        parent: parent.map(str::to_owned),
-        body: match block.kind {
-            BlockKind::Thinking => ItemBody::Reasoning { text, streaming },
-            BlockKind::Text | BlockKind::Tool => ItemBody::Assistant { text, streaming },
-        },
-    }
-}
-
-/// The final row of a text block, once. Blocks without text have none.
-fn close_block(block: &mut Block, parent: Option<&str>) -> Option<AgentEvent> {
-    if block.closed || block.kind == BlockKind::Tool || block.text.is_empty() {
-        return None;
-    }
-    block.closed = true;
-    Some(row(block, parent, false))
 }
 
 fn user_frame(prompt: &Prompt) -> Value {
@@ -1589,85 +998,6 @@ fn user_frame(prompt: &Prompt) -> Value {
         // Lets Claude Code cancel it from its queue when the user presses Stop.
         "uuid": uuid::Uuid::new_v4(),
     })
-}
-
-/// The agent's proposals name where they are kept. The user's choice wins over it, and what
-/// is kept for the project stays on this machine: it is not in the shared settings file.
-fn kept(scope: AllowScope, mut suggestions: Vec<Value>) -> Vec<Value> {
-    let destination = match scope {
-        AllowScope::Once => return Vec::new(),
-        AllowScope::Session => "session",
-        AllowScope::Project => "localSettings",
-    };
-    for suggestion in &mut suggestions {
-        suggestion["destination"] = destination.into();
-    }
-    suggestions
-}
-
-/// The proposals that can be told to the user in words, each with its words. The others are
-/// left out: a change of the permission mode, above all, is made in the thread's settings.
-fn lasting(suggestions: &Value) -> Vec<(String, Value)> {
-    let suggestions = suggestions.as_array().into_iter().flatten();
-    suggestions
-        .filter_map(|suggestion| Some((covers(suggestion)?, suggestion.clone())))
-        .collect()
-}
-
-fn covers(suggestion: &Value) -> Option<String> {
-    let list = |key: &str| suggestion[key].as_array().filter(|list| !list.is_empty());
-    let words: Vec<String> = match suggestion["type"].as_str()? {
-        "addRules" if suggestion["behavior"] == "allow" => list("rules")?
-            .iter()
-            .map(|rule| {
-                let tool = rule["toolName"].as_str()?;
-                Some(match rule["ruleContent"].as_str() {
-                    Some(content) => format!("{tool}({content})"),
-                    None => format!("{tool}, whatever it does"),
-                })
-            })
-            .collect::<Option<_>>()?,
-        "addDirectories" => list("directories")?
-            .iter()
-            .map(|folder| Some(format!("the folder {}", folder.as_str()?)))
-            .collect::<Option<_>>()?,
-        _ => return None,
-    };
-    Some(plain(&words.join(", ")))
-}
-
-fn with_answers(
-    mut input: Value,
-    answers: &std::collections::BTreeMap<String, Vec<String>>,
-) -> Value {
-    let mut by_text = serde_json::Map::new();
-    for question in tools::questions(&input) {
-        if let Some(chosen) = answers
-            .get(&question.id)
-            .filter(|chosen| !chosen.is_empty())
-        {
-            by_text.insert(question.text, chosen.join(", ").into());
-        }
-    }
-    if input.is_object() {
-        input["answers"] = by_text.into();
-    }
-    input
-}
-
-fn refusal(what: &str, feedback: Option<String>) -> String {
-    match feedback.filter(|text| !text.trim().is_empty()) {
-        Some(feedback) => format!("{what} and said: {feedback}"),
-        None => format!("{what}. Stop and wait for their next message."),
-    }
-}
-
-fn reason(request: &Value) -> Option<String> {
-    let given = request["decision_reason"]
-        .as_str()
-        .or(request["input"]["description"].as_str())?;
-    let reason = plain(given).trim().to_owned();
-    (!reason.is_empty()).then_some(reason)
 }
 
 fn api_error(kind: &str, text: &str, model: Option<&str>) -> Failure {

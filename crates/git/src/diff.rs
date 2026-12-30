@@ -1,6 +1,6 @@
 //! Diffs of the working tree, commits and checkpoints.
 
-use crate::checkpoint::{HUGE, copy_index};
+use crate::checkpoint::copy_index;
 use crate::exec::{Run, blocking};
 use crate::files::{RawPath, Tree, lossy, nul_list, records};
 use crate::patch::{self, Limits};
@@ -16,6 +16,9 @@ pub(crate) mod lines;
 
 /// Beyond this git is stopped; the list of files comes before the patches, so it is complete.
 const READ_LIMIT: usize = 32 * 1024 * 1024;
+
+/// Files above this are not read.
+pub(crate) const HUGE: u64 = 50 * 1000 * 1000;
 
 /// Untracked content one diff reads, smallest files first. To find renames git holds all of it
 /// in memory at once, so a folder of renders or photos would cost gigabytes.

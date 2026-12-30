@@ -3,9 +3,9 @@
 use super::*;
 use crate::acp::{
     permission::{self, Offer},
-    text::plain,
     tools,
 };
+use crate::text::plain;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 /// The agent's code for "this request was cancelled".

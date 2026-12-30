@@ -11,10 +11,10 @@ use crate::{
     acp::{
         agent::{AUTH_REQUIRED, Agent},
         settings::{Change, Initial, Kind, Settings, Source, Wanted},
-        text::cut,
         workspace::Root,
     },
     rpc::{CallError, Incoming, Peer, RpcError},
+    text::cut,
     *,
 };
 use serde_json::{Value, json};
@@ -627,15 +627,6 @@ fn poll_now<T>(answer: &mut Pin<Box<dyn Future<Output = T> + Send>>) -> Option<T
         Poll::Ready(value) => Some(value),
         Poll::Pending => None,
     }
-}
-
-/// Milliseconds since the Unix epoch.
-fn now() -> Millis {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|time| Millis::try_from(time.as_millis()).ok())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

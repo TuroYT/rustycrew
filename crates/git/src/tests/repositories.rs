@@ -22,6 +22,38 @@ async fn discover_knows_what_is_a_working_tree() {
 }
 
 #[tokio::test]
+async fn a_folder_of_files_that_looks_like_a_repository_is_none() {
+    let sandbox = Sandbox::new();
+    for (name, content) in [
+        ("docs/HEAD", "ref: refs/heads/main\n"),
+        ("docs/objects/keep", ""),
+        ("docs/refs/keep", ""),
+        (
+            "docs/config",
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ..\n",
+        ),
+    ] {
+        sandbox.write(name, content);
+    }
+    let docs = sandbox.path.join("docs");
+    // Git itself takes it for one.
+    assert_eq!(git(&docs, ["rev-parse", "--is-inside-work-tree"]), "true");
+    assert!(Repo::discover(&docs).await.unwrap().is_none());
+    assert_eq!(sandbox.repo().await.root(), sandbox.path);
+}
+
+#[tokio::test]
+async fn a_worktree_of_a_bare_repository_is_a_working_tree() {
+    let sandbox = Sandbox::new();
+    let bare = sandbox.outside("bare.git");
+    let bare_name = bare.to_str().unwrap();
+    sandbox.git(["clone", "-q", "--bare", ".", bare_name]);
+    let tree = sandbox.outside("tree");
+    git(&bare, ["worktree", "add", "-q", tree.to_str().unwrap()]);
+    assert_eq!(open(&tree).await.root(), tree);
+}
+
+#[tokio::test]
 async fn odd_folder_names_work() {
     let sandbox = Sandbox::new();
     let odd = sandbox.outside(if cfg!(windows) {

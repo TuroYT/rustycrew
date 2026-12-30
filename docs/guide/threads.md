@@ -110,8 +110,14 @@ With the keyboard, the arrows move, `Enter` opens and `Esc` goes back.
 
 An agent can end its answer while subagents, workflows or commands still run. The thread then
 keeps reading **Working**, you can write to it as usual, and you are told that it finished only
-when they have. A command still running 10 minutes after it started is taken for a server: the
-thread reads as done, and the line above the message field still lists the command.
+when they have.
+
+A server never ends, so it does not count. A command still running after 10 minutes is taken for one
+if it answers on a port: the thread then reads as done, and the line above the message field still
+lists the command. On Windows, where RustyCrew cannot tell, every command is taken for a server after
+10 minutes, except those that the agent watches with its Monitor tool. A command that never ends and
+answers on no port, such as `tail -f`, keeps the thread **Working** until you press **Stop**, or for
+4 hours without news from the agent.
 
 **Stop** on that line ends everything left running, together with the agent's process. Your next
 message starts it again.
@@ -133,8 +139,9 @@ message. Your text and its files return to the message field. You choose what ha
   you changed yourself since then.
 
 The second choice exists only where RustyCrew could take a snapshot, which needs a git
-repository. Files that git ignores are not in the snapshots, and neither are new files over
-50 MB. Files are not restored while another thread works in the same folder.
+repository. Files that git ignores are not in the snapshots, and neither are files over 1 MB that
+git does not follow yet: going back leaves them as they are, and cannot bring one back that was
+deleted. Files are not restored while another thread works in the same folder.
 
 After going back, the agent starts a new session with the messages that remain.
 

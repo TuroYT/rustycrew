@@ -3,10 +3,8 @@
 //! Agents ask with a list of options. Each has a kind, and only the kind says what the
 //! option does: names are the agent's own words and may be in any language.
 
-use crate::acp::{
-    text::{cut, plain},
-    workspace::Root,
-};
+use crate::acp::workspace::Root;
+use crate::text::{cut, plain};
 use rustycrew_proto::*;
 use serde_json::{Value, json};
 

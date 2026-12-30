@@ -1,9 +1,11 @@
 //! Turns Codex's thread items into what a timeline row shows.
 
 use super::{
-    patch::{self, Root},
-    text::{cut_middle, inner_command, one_line, plain},
+    patch,
+    text::{cut_middle, inner_command},
 };
+use crate::changes::Root;
+use crate::text::{one_line, plain};
 use rustycrew_proto::*;
 use serde_json::{Value, json};
 

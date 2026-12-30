@@ -1,18 +1,14 @@
 //! Turns what an agent says about a tool call into what a timeline row shows.
 
-use crate::acp::{
+use crate::{
+    acp::workspace::Root,
+    changes::{MAX_PATCH, hunks},
     text::{one_line, plain},
-    workspace::Root,
 };
 use rustycrew_proto::*;
 use serde_json::Value;
-use similar::TextDiff;
-use std::time::Duration;
 
 const TITLE_CHARS: usize = 200;
-/// Patches past this size are left out: the change itself is still listed.
-const MAX_PATCH: usize = 512 * 1024;
-const DIFF_TIME: Duration = Duration::from_millis(200);
 
 pub(super) fn kind(name: &str) -> ToolKind {
     match name {
@@ -167,13 +163,7 @@ fn patch(path: &str, old: Option<&str>, new: &str) -> Option<String> {
         Some(_) => format!("--- a/{path}\n+++ b/{path}\n"),
     };
     let headers = text.len();
-    let hunks = TextDiff::configure()
-        .timeout(DIFF_TIME)
-        .diff_lines(old.unwrap_or_default(), new)
-        .unified_diff()
-        .context_radius(3)
-        .to_string();
-    text.push_str(&hunks);
+    text.push_str(&hunks(old.unwrap_or_default(), new));
     // Nothing changed: the file is listed, with nothing to show.
     let empty = old.is_some() && text.len() == headers;
     (!empty && text.len() <= MAX_PATCH).then_some(text)

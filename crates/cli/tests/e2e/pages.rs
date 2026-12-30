@@ -509,7 +509,10 @@ async fn an_agent_uses_the_page_that_the_person_sees() {
     let told = tool(&server, &token, "preview_type", list).await;
     assert_eq!(told["title"], "two", "{told}");
     tool(&server, &token, "preview_scroll", json!({ "deltaY": 900 })).await;
-    let script = json!({ "expression": "console.error('late é'); Promise.resolve(scrollY)" });
+    // The page may scroll a moment after the answer. Without a scroll, this gives what it read last.
+    let script = json!({ "expression": "console.error('late é'); (async () => { \
+        for (let i = 0; i < 100 && scrollY <= 100; i++) await new Promise(r => setTimeout(r, 50)); \
+        return scrollY; })()" });
     let down = tool(&server, &token, "preview_evaluate", script).await;
     assert!(down["value"].as_f64().unwrap() > 100.0, "{down}");
     // The way to this server is closed to the scripts of a page as well.

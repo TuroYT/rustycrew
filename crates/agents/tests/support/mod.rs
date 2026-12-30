@@ -318,3 +318,38 @@ pub fn efforts(model: &ModelInfo) -> Vec<&str> {
         .map(|effort| effort.id.as_str())
         .collect()
 }
+
+pub const ALLOW: RequestAnswer = RequestAnswer::Allow {
+    scope: AllowScope::Once,
+};
+
+/// A change of settings that leaves plan mode off.
+pub fn configure(model: Option<&str>, effort: Option<&str>, mode: PermissionMode) -> AgentCommand {
+    AgentCommand::Configure {
+        model: model.map(str::to_owned),
+        effort: effort.map(str::to_owned),
+        tuning: Default::default(),
+        mode,
+        plan: false,
+    }
+}
+
+pub fn native_id(client: &Client) -> String {
+    let id = client.events.iter().rev().find_map(|event| match event {
+        AgentEvent::SessionReady { native_id } => Some(native_id.clone()),
+        _ => None,
+    });
+    id.expect("a conversation id")
+}
+
+pub fn notices(client: &Client) -> Vec<(NoticeLevel, String)> {
+    let notices = client.rows.iter().filter_map(|row| match &row.body {
+        ItemBody::Notice { level, text } => Some((*level, text.clone())),
+        _ => None,
+    });
+    notices.collect()
+}
+
+pub fn count(client: &Client, matches: impl Fn(&AgentEvent) -> bool) -> usize {
+    client.events.iter().filter(|event| matches(event)).count()
+}

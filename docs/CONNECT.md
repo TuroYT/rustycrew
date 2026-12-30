@@ -370,10 +370,12 @@ password with it at `/reset`, once and within an hour.
 A stolen account shows names and times and allows denial of service. It does not open a machine.
 
 Sign-in attempts are slowed per account (10 at once, then one a minute) and per address (30, then
-one every 20 s; an IPv6 address counts by its /64). A browser that signed in before
-carries a random cookie with an allowance of its own, so someone who knows the name cannot
-lock the owner out. A new password forgets those browsers and ends the other sessions. At most two password hashes run at once, behind a short queue. The client address is
-read from the right end of `X-Forwarded-For`, at the first hop that is not a trusted proxy.
+one every 20 s; an IPv6 address counts by its /64), and per IPv6 /48 (120, then one every 5 s). A
+browser that signed in before carries a random cookie with an allowance of its own, so someone who
+knows the name cannot lock the owner out. A new password forgets those browsers and ends the other
+sessions. At most two password hashes run at once, behind a short queue that keeps places for the
+browsers that signed in before. The client address is read from the right end of `X-Forwarded-For`,
+at the first hop that is not a trusted proxy.
 
 **Machine.** An X25519 key and a Connect token, in files of mode 0600 in the data folder. When the
 token cannot be read, the machine works without Connect and says to link it again.

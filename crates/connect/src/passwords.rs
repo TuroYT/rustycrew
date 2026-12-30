@@ -11,12 +11,16 @@ const WAITING: usize = 8;
 /// Passwords of strangers who sign up, hashing and waiting. One hashes at a time, so that they
 /// never take every place from those who sign in.
 const STRANGERS: usize = 4;
+/// Passwords typed in browsers that never signed in here, checked and waiting. The other places
+/// stay free for those that did.
+const NEWCOMERS: usize = 6;
 
 pub struct Passwords {
     admitted: Arc<Semaphore>,
     running: Arc<Semaphore>,
     strangers: Arc<Semaphore>,
     stranger_running: Arc<Semaphore>,
+    newcomers: Arc<Semaphore>,
     /// The hash of a password that nobody knows.
     decoy: String,
 }
@@ -32,6 +36,7 @@ impl Passwords {
             running: Arc::new(Semaphore::new(AT_ONCE)),
             strangers: Arc::new(Semaphore::new(STRANGERS)),
             stranger_running: Arc::new(Semaphore::new(1)),
+            newcomers: Arc::new(Semaphore::new(NEWCOMERS)),
             decoy: hash(&crate::util::random_token())?,
         })
     }
@@ -55,9 +60,30 @@ impl Passwords {
 
     /// Without a hash, takes as long as with one: the time does not tell whether a name exists.
     pub async fn verify(&self, password: String, known: Option<String>) -> Result<bool, Busy> {
+        self.compare(password, known, None).await
+    }
+
+    /// As [`Self::verify`], for a browser that never signed in here.
+    pub async fn verify_of_newcomer(
+        &self,
+        password: String,
+        known: Option<String>,
+    ) -> Result<bool, Busy> {
+        let place = self.newcomers.clone().try_acquire_owned();
+        let place = place.map_err(|_| Busy)?;
+        self.compare(password, known, Some(place)).await
+    }
+
+    async fn compare(
+        &self,
+        password: String,
+        known: Option<String>,
+        place: Option<OwnedSemaphorePermit>,
+    ) -> Result<bool, Busy> {
         let exists = known.is_some();
         let known = known.unwrap_or_else(|| self.decoy.clone());
         let check = move || {
+            let _place = place;
             Argon2::default()
                 .verify_password(password.as_bytes(), known.as_str())
                 .is_ok()
@@ -130,6 +156,23 @@ mod tests {
             through += usize::from(stranger.await.unwrap());
         }
         assert_eq!(through, STRANGERS);
+    }
+
+    #[tokio::test]
+    async fn newcomers_leave_places_for_those_who_were_here_before() {
+        let passwords = Passwords::new().unwrap();
+        // As many newcomers as may come, none of them done.
+        let many = u32::try_from(NEWCOMERS).unwrap();
+        let theirs = passwords.newcomers.clone().acquire_many_owned(many).await;
+        let places = passwords.admitted.clone().acquire_many_owned(many).await;
+        let one_more = passwords.verify_of_newcomer("anything".into(), None).await;
+        assert!(one_more.is_err());
+        assert!(!passwords.verify("anything".into(), None).await.unwrap());
+        drop((theirs, places));
+        for _ in 0..=NEWCOMERS {
+            let later = passwords.verify_of_newcomer("anything".into(), None).await;
+            assert!(!later.unwrap());
+        }
     }
 
     #[tokio::test]

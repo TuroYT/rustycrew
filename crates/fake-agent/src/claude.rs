@@ -993,7 +993,8 @@ impl Stage for Claude {
         self.task_started("b1", "local_bash", &id);
         self.tool_result(
             &id,
-            "Command running in background with ID: b1",
+            "Command running in background with ID: b1. Output is being written to: \
+             /nowhere/tasks/b1.output. You will be notified when it completes.",
             false,
             result,
         );
@@ -1035,7 +1036,8 @@ impl Stage for Claude {
             json!({ "stdout": "", "stderr": "", "interrupted": false, "backgroundTaskId": "s1" });
         self.tool_result(
             &id,
-            "Command running in background with ID: s1",
+            "Command running in background with ID: s1. Output is being written to: \
+             /nowhere/tasks/s1.output. You will be notified when it completes.",
             false,
             result,
         );

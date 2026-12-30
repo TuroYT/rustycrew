@@ -40,8 +40,7 @@ pub enum StatusReason {
     /// Idle, but commands or agents the turn left behind still run.
     Background {
         count: u32,
-        /// Only commands that have run long enough to be taken for servers: the work is
-        /// done all the same.
+        /// Only commands that are taken for servers: the work is done all the same.
         #[serde(default)]
         quiet: bool,
     },

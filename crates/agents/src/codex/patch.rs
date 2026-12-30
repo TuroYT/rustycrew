@@ -1,43 +1,11 @@
 //! What Codex reports for file changes, as unified diffs a client can draw.
 
-use rustycrew_platform::path;
+use crate::changes::{MAX_PATCH, Root, hunks};
 use rustycrew_proto::*;
 use serde_json::Value;
-use similar::TextDiff;
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
 
-/// Patches past this size are left out: the change itself is still listed.
-const MAX_PATCH: usize = 512 * 1024;
-const DIFF_TIME: Duration = Duration::from_millis(200);
 /// Codex appends the destination of a move to its diff.
 const MOVED_TO: &str = "\n\nMoved to: ";
-
-/// The working folder, used to shorten paths.
-#[derive(Clone, Debug)]
-pub(super) struct Root {
-    path: PathBuf,
-    /// Agents report paths with symbolic links resolved.
-    real: Option<PathBuf>,
-}
-
-impl Root {
-    pub fn new(folder: &Path) -> Self {
-        Self {
-            path: folder.to_owned(),
-            real: path::canonicalize(folder)
-                .ok()
-                .filter(|real| real != folder),
-        }
-    }
-
-    /// Relative inside the working folder, untouched outside.
-    pub fn shorten(&self, path: &str) -> String {
-        path::shorten(path, std::iter::once(&self.path).chain(&self.real))
-    }
-}
 
 /// The changes of a `fileChange` item.
 pub(super) fn changes(list: &Value, root: &Root) -> Vec<FileChange> {
@@ -108,15 +76,6 @@ fn update(path: &str, target: &str, diff: &str, moved: Option<&str>) -> Option<S
     Some(text)
 }
 
-fn hunks(old: &str, new: &str) -> String {
-    TextDiff::configure()
-        .timeout(DIFF_TIME)
-        .diff_lines(old, new)
-        .unified_diff()
-        .context_radius(3)
-        .to_string()
-}
-
 /// One line for the row: the file, or the first one and how many more.
 pub(super) fn title(changes: &[FileChange]) -> String {
     match changes {
@@ -130,6 +89,7 @@ pub(super) fn title(changes: &[FileChange]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::path::Path;
 
     fn root() -> Root {
         Root::new(Path::new("/work"))

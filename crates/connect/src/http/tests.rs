@@ -283,6 +283,26 @@ async fn guessing_locks_the_stranger_out_and_not_the_owner() {
 }
 
 #[tokio::test]
+async fn a_network_with_many_addresses_and_names_is_slowed_as_a_whole() {
+    let site = Site::new().await;
+    let mut owner = site.owner().await;
+    owner.status("POST", "/api/sign-out").await;
+    // From homes and with names that were each tried once.
+    let network = [Key::SignInNetwork("2001:db8:1::".parse().unwrap())];
+    for _ in 0..120 {
+        site.app.limits.take(&network, now()).unwrap();
+    }
+    let mut stranger = site.browser("2001:db8:1:5::1");
+    let answer = stranger.sign_in("ada", PASSWORD).await;
+    assert_eq!(answer.status, StatusCode::TOO_MANY_REQUESTS);
+    // Another network, and a browser that signed in before, wherever it is now.
+    let mut elsewhere = site.browser("2001:db8:2:5::1");
+    assert!(elsewhere.sign_in("ada", PASSWORD).await.status.is_success());
+    owner.address = "2001:db8:1:5::1";
+    assert!(owner.sign_in("ada", PASSWORD).await.status.is_success());
+}
+
+#[tokio::test]
 async fn codes_are_not_guessed_for_long() {
     let site = Site::new().await;
     let mut stranger = site.browser("203.0.113.66");
