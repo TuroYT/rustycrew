@@ -16,6 +16,12 @@ const MAX_SETTLE_DAYS: u32 = 3650;
 pub fn Threads() -> impl IntoView {
     view! {
         <NewThreads/>
+        <Block title="Restarts">
+            <SwitchRow
+                entry=&index::RESUME_AFTER_RESTART
+                binding=Server::new(|s| s.resume_after_restart, |s, v| s.resume_after_restart = v)
+            />
+        </Block>
         <Block title="Usage limits">
             <SwitchRow
                 entry=&index::AUTO_RESUME

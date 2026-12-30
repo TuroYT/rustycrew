@@ -51,20 +51,24 @@ pub enum StatusReason {
     Unknown,
 }
 
-/// A thread stopped by the usage limit, which the server takes up again when the limit is
-/// over, if [`Settings::auto_resume`] is on. Any new turn removes it.
+/// A thread that was stopped from outside, which the server takes up again by itself: once
+/// the usage limit is over ([`Settings::auto_resume`]), or after RustyCrew closed while it
+/// was at work ([`Settings::resume_after_restart`]). Any new turn removes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoResume {
-    /// The turn that ran into the limit.
+    /// The turn that was stopped.
     pub turn_id: TurnId,
-    /// When to go on. `None` after too many tries: only by hand then.
+    /// When to go on. `None` when only the user may: after too many tries, or too late.
     pub at: Option<Millis>,
     /// Automatic tries that ran into the limit again.
     #[serde(default)]
     pub tries: u8,
-    /// Only the limit holds the queue back.
+    /// Only the stop holds the queue back.
     #[serde(default)]
     pub unpause: bool,
+    /// RustyCrew closed while the thread was at work.
+    #[serde(default)]
+    pub restart: bool,
 }
 
 /// How the latest finished turn ended.
@@ -155,6 +159,13 @@ pub struct Thread {
     pub waiting_since: Option<Millis>,
     #[serde(default)]
     pub auto_resume: Option<AutoResume>,
+    /// Taken up after a restart, with no message of the user since. A restart that cuts it
+    /// off again leaves it to the user, so that nothing goes round in circles.
+    #[serde(default)]
+    pub restart_resumed: bool,
+    /// The user pressed Stop on the latest turn.
+    #[serde(default)]
+    pub stop_asked: bool,
 
     /// Subagents at work right now.
     pub subagent_count: u32,
@@ -203,11 +214,27 @@ impl Thread {
             last_turn_outcome: None,
             waiting_since: None,
             auto_resume: None,
+            restart_resumed: false,
+            stop_asked: false,
             subagent_count: 0,
             queue_paused: false,
             pull_request: None,
             context: None,
         }
+    }
+
+    /// Plans to take the thread up after RustyCrew closed while it was at work: its turn
+    /// `turn_id` was cut off at `at`. `unpause` when only that holds the queue back.
+    /// A thread that was taken up this way already waits for the user.
+    pub fn cut_off(&mut self, turn_id: TurnId, at: Millis, unpause: bool) {
+        self.auto_resume = Some(AutoResume {
+            turn_id,
+            at: (!self.restart_resumed).then_some(at),
+            tries: 0,
+            unpause,
+            restart: true,
+        });
+        self.last_turn_outcome = Some(TurnOutcome::Interrupted);
     }
 
     /// The thread whose agent started this one. Such threads are not listed by themselves.

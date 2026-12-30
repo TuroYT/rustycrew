@@ -2,8 +2,8 @@
 
 use crate::db::begin;
 use crate::items::{NewItem, StoredItem, save};
-use crate::{Recovery, Result, crew, queue};
-use rusqlite::{Connection, params};
+use crate::{Recovery, Result, crew, queue, threads};
+use rusqlite::{Connection, OptionalExtension, params};
 use rustycrew_proto::{Millis, QueuedMessage, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +33,8 @@ pub(crate) const UNREAD_MESSAGES: &str = "SELECT i.thread_id, i.id, i.turn_id, i
 pub(crate) const THREAD_STOPPED: &str = "UPDATE threads SET data = json_set(data, \
     '$.extra.last_turn_ended_at', ?2, '$.extra.last_turn_outcome', 'interrupted') WHERE id = ?1";
 
+const LAST_TURN: &str = "SELECT id FROM turns WHERE thread_id = ?1 ORDER BY ordinal DESC LIMIT 1";
+
 const BACKGROUND_THREADS: &str =
     "SELECT id FROM threads WHERE json_extract(data, '$.extra.reason.type') = 'background'";
 
@@ -51,6 +53,17 @@ pub(crate) fn recover(conn: &mut Connection, now: Millis) -> Result<Recovery> {
         .prepare_cached(RUNNING_THREADS)?
         .query_map([], |row| row.get::<_, String>(0).map(ThreadId::from))?
         .collect::<rusqlite::Result<_>>()?;
+    // A subagent or a background command has a live row. A thread may still be waiting for
+    // the agent's turn about the last one, without any.
+    let waiting: Vec<String> = tx
+        .prepare_cached(BACKGROUND_THREADS)?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    // Before anything says that nobody is at work.
+    let ids = interrupted.iter().map(|thread| thread.as_str().to_owned());
+    for thread in ids.chain(waiting.iter().cloned()).collect::<BTreeSet<_>>() {
+        mark_cut_off(&tx, &thread.into())?;
+    }
     take_back(&tx)?;
     tx.prepare_cached(INTERRUPT_TURNS)?.execute([now])?;
     tx.prepare_cached(DROP_PENDING_CHECKPOINTS)?.execute([])?;
@@ -62,12 +75,6 @@ pub(crate) fn recover(conn: &mut Connection, now: Millis) -> Result<Recovery> {
     drop(stopped);
     let mut at_rest = tx.prepare_cached(THREAD_AT_REST)?;
     let interrupted_ids = interrupted.iter().map(|thread| thread.as_str().to_owned());
-    // A subagent or a background command has a live row. A thread may still be waiting for
-    // the agent's turn about the last one, without any.
-    let waiting: Vec<String> = tx
-        .prepare_cached(BACKGROUND_THREADS)?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
     let left_work: BTreeSet<String> = close_live_items(&tx, now)?
         .into_iter()
         .chain(waiting)
@@ -85,6 +92,32 @@ pub(crate) fn recover(conn: &mut Connection, now: Millis) -> Result<Recovery> {
 
     tx.commit()?;
     Ok(Recovery { interrupted })
+}
+
+/// Remembers that a thread was at work, unless the user had stopped it or put it away, or it
+/// waits for an answer. The server takes it up again. See [`Thread::cut_off`].
+fn mark_cut_off(conn: &Connection, id: &ThreadId) -> Result<()> {
+    let Some(mut thread) = threads::get(conn, id)?
+        .map(threads::ThreadRow::decode)
+        .transpose()?
+    else {
+        return Ok(());
+    };
+    let away = thread.archived_at.is_some() || thread.settled_at.is_some();
+    if away || thread.stop_asked || !thread.is_working() {
+        return Ok(());
+    }
+    let turn: Option<String> = conn
+        .prepare_cached(LAST_TURN)?
+        .query_row([id.as_str()], |row| row.get(0))
+        .optional()?;
+    let Some(turn) = turn else {
+        return Ok(());
+    };
+    // The last sign of it: when the process was lost is not known.
+    let (at, unpause) = (thread.last_activity_at, !thread.queue_paused);
+    thread.cut_off(turn.into(), at, unpause);
+    threads::save(conn, &threads::ThreadRow::encode(&thread)?)
 }
 
 /// Puts messages the agent never read back in front of the queue. Their rows stay, and say

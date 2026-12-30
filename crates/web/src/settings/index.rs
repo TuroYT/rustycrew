@@ -152,6 +152,8 @@ entries! {
         "Settle a thread when its pull request is merged or closed.";
     AUTO_RESUME = Threads, "auto-resume", "Resume when the usage limit resets",
         "A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit.";
+    RESUME_AFTER_RESTART = Threads, "resume-after-restart", "Resume after a restart",
+        "Threads that were still working when RustyCrew closed go on by themselves once it starts again, one after the other. Threads you stopped stay stopped.";
     NEW_CONFIG = Threads, "new-config", "Agent, model and permissions",
         "Used when you start a thread. You can change them for each thread.";
     NEW_WORKSPACE = Threads, "new-workspace", "Where threads work",

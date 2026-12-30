@@ -47,7 +47,7 @@ impl World {
         refused.message
     }
 
-    async fn thread(&self, id: &ThreadId) -> Thread {
+    pub(super) async fn thread(&self, id: &ThreadId) -> Thread {
         self.app.store.thread(id).await.unwrap().unwrap()
     }
 

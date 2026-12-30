@@ -6,6 +6,7 @@ mod history;
 mod list;
 mod moving;
 mod queue;
+mod restart;
 mod resume;
 mod stops;
 mod turns;

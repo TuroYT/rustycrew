@@ -129,6 +129,18 @@ then paused, so that nothing starts behind your back: press **Resume** to go on 
 agent that does not stop within 10 seconds is ended, and your next message continues the same
 conversation in a new process.
 
+## After a restart
+
+Threads that were still working when RustyCrew closed, or were waiting for their background
+agents and workflows, go on by themselves at the next start, one after the other. The line
+above the message field says when, with **Cancel** and **Resume now**. The message they get
+names the agents and workflows that were lost, and your queued messages follow it.
+
+Threads you stopped, that had finished or failed, or that wait for your approval or answer stay
+as they are. A thread that is cut off a second time before you wrote to it, or that was closed
+more than a day ago, only goes on when you press **Resume now**. To turn all of this off, use
+**Resume after a restart** in the settings.
+
 ## Go back
 
 **Edit from here**, next to each of your messages, takes the conversation back to before that

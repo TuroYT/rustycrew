@@ -52,6 +52,8 @@ pub(super) struct OpenTurn {
     pub tries: u8,
     /// The queue was paused by a usage limit alone, before this turn.
     pub held: bool,
+    /// The server is stopping while the agent works: whether the queue was not paused.
+    pub cut: Option<bool>,
 }
 
 impl Actor {
@@ -71,6 +73,8 @@ impl Actor {
         if first {
             self.thread.title = writer::heuristic_title(&message.text, &message.attachments);
         }
+        // Whoever sends a message has seen the thread.
+        self.thread.restart_resumed = false;
         let turn = self.new_turn();
         let item = self.timeline.new_item(
             Some(&turn.id),
@@ -104,6 +108,7 @@ impl Actor {
             setup: None,
             tries: 0,
             held: false,
+            cut: None,
         });
         self.prepare().await
     }
@@ -131,6 +136,7 @@ impl Actor {
             setup: None,
             tries,
             held,
+            cut: None,
         });
         self.get_ready();
         Ok(())
@@ -143,6 +149,7 @@ impl Actor {
         self.thread.turn_started_at = Some(started_at);
         self.thread.reason = None;
         self.thread.auto_resume = None;
+        self.thread.stop_asked = false;
         (self.hold, self.review_at) = (None, None);
         if self.thread.settled_at.take().is_some() {
             self.thread.unsettled_at = Some(started_at);
@@ -416,11 +423,16 @@ impl Actor {
                     at: resume::schedule(open.tries, resets_at, now, &self.id),
                     tries: open.tries,
                     unpause: open.held || !was_paused,
+                    restart: false,
                 })
             }
             _ => None,
         };
         self.follow_rows(false);
+        if status == TurnStatus::Completed && self.thread.reason.is_none() {
+            // It got through: another restart may take it up again.
+            self.thread.restart_resumed = false;
+        }
         self.thread.last_activity_at = now;
         self.thread.last_turn_ended_at = Some(now);
         self.thread.last_turn_outcome = outcome(status);
@@ -430,6 +442,10 @@ impl Actor {
         }
         if status == TurnStatus::Failed {
             self.wake_up();
+        }
+        if let Some(unpause) = open.cut {
+            let unpause = open.held || unpause;
+            self.thread.cut_off(turn.id.clone(), now, unpause);
         }
         self.save_turn(&turn, items).await?;
         if self.thread.auto_resume.is_some() {
