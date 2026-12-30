@@ -7,13 +7,14 @@ mod claude;
 #[cfg(test)]
 mod tests;
 
+use crate::util::lock;
 use crate::{Shared, engine::Reply, util::internal};
 use rustycrew_agents::{Launch, probe::codex_account};
 use rustycrew_proto::*;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -56,7 +57,7 @@ fn account_of(launch: &Launch) -> String {
 
 impl Accounts {
     fn of(&self, key: String) -> Shelf {
-        let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut accounts = lock(&self.0);
         accounts.entry(key).or_default().clone()
     }
 }

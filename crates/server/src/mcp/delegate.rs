@@ -4,12 +4,13 @@
 //! result when the parent waits for it, else as a queued message when the child ends.
 //! Whoever comes first claims the turn.
 
+use crate::util::lock;
 use crate::{App, Shared, engine::Reply, util::first_chars};
 use rustycrew_proto::{rpc::Delivery, *};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -42,7 +43,7 @@ struct Registry {
 static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
 
 fn registry<T>(use_it: impl FnOnce(&mut Registry) -> T) -> T {
-    let mut guard = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut guard = lock(&REGISTRY);
     use_it(guard.get_or_insert_with(Registry::default))
 }
 

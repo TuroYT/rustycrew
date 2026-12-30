@@ -26,6 +26,7 @@ mod writer;
 #[cfg(test)]
 mod tests;
 
+use crate::util::lock;
 use crate::{
     Shared,
     config::Running,
@@ -45,7 +46,7 @@ use std::{
     collections::HashMap,
     fmt::Display,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{
@@ -769,11 +770,6 @@ fn rank(mode: PermissionMode) -> usize {
 /// The more careful of two modes.
 fn lower(a: PermissionMode, b: PermissionMode) -> PermissionMode {
     if rank(a) <= rank(b) { a } else { b }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Nothing panics halfway through an update, so the state is sound even if poisoned.
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn invalid<T>(message: impl Into<String>) -> Reply<T> {

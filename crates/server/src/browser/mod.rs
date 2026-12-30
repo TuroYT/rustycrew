@@ -21,6 +21,7 @@ mod tests;
 
 pub use agent::{Place, Refusal, Use, Wanted};
 
+use crate::util::lock;
 use crate::{
     Shared,
     api::{conflict, not_found},
@@ -35,7 +36,7 @@ use rustycrew_proto::{rpc::BrowserOpen, *};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use tab::{Live, Tab};
@@ -111,7 +112,7 @@ impl Browser {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     pub fn list(&self) -> Vec<BrowserTab> {

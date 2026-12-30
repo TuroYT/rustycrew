@@ -2,6 +2,7 @@
 //! which hands out what came of it, so nothing waits unread inside.
 
 use super::{Place, Web, tally::Share};
+use crate::util::lock;
 use crate::{Shared, hub::ClientId};
 use rustycrew_peer::{
     Circuit, CloseCode, Event, FRAME_COST, Lane, Link, LinkEvent, OpenRequest, PING_EVERY, Side,
@@ -11,7 +12,7 @@ use std::{
     collections::HashMap,
     pin::pin,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -142,7 +143,7 @@ impl Port {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     /// Does something with the link, then hands out its events and has its frames sent.

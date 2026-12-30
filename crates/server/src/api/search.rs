@@ -2,6 +2,7 @@
 //! that a message names.
 
 use super::{Reply, files as disk, invalid, not_found, workspace};
+use crate::util::lock;
 use crate::{Shared, util::internal};
 use rustycrew_git::Repo;
 use rustycrew_platform::path::with_slashes;
@@ -10,7 +11,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
@@ -166,7 +167,7 @@ async fn listed(root: &Path, oldest: Option<Instant>) -> Reply<(Names, Instant)>
 
 /// One lock per folder, so that parallel searches share a single walk.
 fn slot(root: &Path) -> Arc<AsyncMutex<Cached>> {
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut cache = lock(&CACHE);
     if let Some((_, slot)) = cache.iter().find(|(path, _)| path == root) {
         return slot.clone();
     }

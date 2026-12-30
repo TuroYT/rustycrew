@@ -9,6 +9,7 @@
 //! N+1 before the snapshot at N.
 
 use super::{READ_ONLY, Web};
+use crate::util::lock;
 use crate::{
     Shared,
     auth::Session,
@@ -25,7 +26,7 @@ use std::{
     collections::{HashMap, VecDeque},
     convert::Infallible,
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -380,10 +381,6 @@ impl Calls {
         }
         frames
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Runs one call if the device may make it. A bug in one call never ends the others.

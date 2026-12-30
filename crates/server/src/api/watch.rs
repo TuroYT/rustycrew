@@ -4,13 +4,14 @@
 //! connected. Pull requests that are merged or closed are final and never asked again.
 
 use super::{gitwork, workspace};
+use crate::util::lock;
 use crate::{App, Shared, hub::ClientId};
 use rustycrew_git::Repo;
 use rustycrew_proto::*;
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -29,7 +30,7 @@ static SEEN: Mutex<Vec<ClientId>> = Mutex::new(Vec::new());
 
 /// Remembers a client that makes calls. The hub knows who is still connected.
 pub fn seen(client: ClientId) {
-    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut seen = lock(&SEEN);
     if !seen.contains(&client) {
         seen.push(client);
     }
@@ -37,7 +38,7 @@ pub fn seen(client: ClientId) {
 
 /// Whether some client that called us is still connected. Forgets those that left.
 pub(super) fn somebody_looks(app: &App) -> bool {
-    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut seen = lock(&SEEN);
     seen.retain(|client| app.hub.waiting(*client).is_some());
     !seen.is_empty()
 }
@@ -131,12 +132,7 @@ mod tests {
         let client = ClientId(9_000_001);
         seen(client);
         seen(client);
-        let count = SEEN
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|known| **known == client)
-            .count();
+        let count = lock(&SEEN).iter().filter(|known| **known == client).count();
         assert_eq!(count, 1);
     }
 }
