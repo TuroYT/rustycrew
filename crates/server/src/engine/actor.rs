@@ -581,6 +581,11 @@ impl Actor {
     /// Stops the agent and holds the queue.
     pub(super) async fn interrupt(&mut self) -> Reply<()> {
         self.disarm().await?;
+        if self.open.is_some() {
+            // Kept, should the server be lost before the agent has stopped.
+            self.thread.stop_asked = true;
+            self.save_alone().await?;
+        }
         if !self.queue.is_empty() {
             self.pause_queue();
             self.urgent.clear();
@@ -644,15 +649,28 @@ impl Actor {
 
     /// The server is stopping.
     pub(super) async fn shut_down(&mut self) {
+        let unpause = !self.thread.queue_paused;
         self.pause_queue();
         self.ended = true;
         self.await_worktree().await;
-        if self.open.is_some() {
+        // Not a thread that waits for the user, or that the user is stopping.
+        let cut = !self.thread.stop_asked && self.thread.is_working();
+        if let Some(open) = &mut self.open {
+            open.cut = cut.then_some(unpause);
             let _ = self.finish_turn(TurnStatus::Interrupted, None).await;
         } else {
+            if cut {
+                // The turn has ended, but what it left running has not.
+                let _ = self.cut_off_between_turns(unpause).await;
+            }
             let _ = self.save_alone().await;
         }
         let _ = self.retire().await;
+        if cut {
+            // Not done, although nothing runs any more.
+            self.thread.last_turn_outcome = Some(TurnOutcome::Interrupted);
+            let _ = self.save_alone().await;
+        }
         let job = self.job.take();
         let limit = self.app.engine.timing.last_job;
         let last = async {

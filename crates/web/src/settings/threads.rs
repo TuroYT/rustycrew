@@ -6,7 +6,7 @@ use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::{RunConfig, Settings, WorkspaceKind};
 
 /// Beyond ten years the number is a typo.
@@ -17,6 +17,12 @@ const MAX_SETTLE_DAYS: u32 = 3650;
 pub fn Threads() -> impl IntoView {
     view! {
         <NewThreads/>
+        <Block title={t!("Restarts", "Redémarrages")}>
+            <SwitchRow
+                entry=&index::RESUME_AFTER_RESTART
+                binding=Server::new(|s| s.resume_after_restart, |s, v| s.resume_after_restart = v)
+            />
+        </Block>
         <Block title={t!("Usage limits", "Limites d’utilisation")}>
             <SwitchRow
                 entry=&index::AUTO_RESUME
@@ -62,7 +68,7 @@ fn NewThreads() -> impl IntoView {
             <ChoiceRow
                 entry=&index::NEW_WORKSPACE
                 binding=Server::new(|s| s.default_workspace, |s, v| s.default_workspace = v)
-                options=vec![(WorkspaceKind::Local, t!("Project folder", "Dossier du projet")), (WorkspaceKind::Worktree, t!("Worktree", "Worktree"))]
+                options=vec![(WorkspaceKind::Local, t!("Project folder", "Dossier du projet")), (WorkspaceKind::Worktree, common::WORKTREE.get())]
             />
         </Block>
     }

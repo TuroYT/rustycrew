@@ -53,7 +53,7 @@ again from a terminal where the agent works.
 | What you see | What to do |
 |---|---|
 | The thread shows **Approval** and nothing moves | The agent waits for you. Open the thread and answer. |
-| Messages stay above the field and are not sent | The queue is paused, which happens after a stop or a restart of the server. Press **Resume**. |
+| Messages stay above the field and are not sent | The queue is paused, which happens after a stop, and after a restart for threads that do not resume by themselves. Press **Resume**. |
 | The turn was interrupted | The server was stopped while the agent worked. Send a message to go on. |
 | A new skill or MCP server is missing | **Restart the agent** in the menu of the thread's title. |
 

@@ -186,6 +186,7 @@ pub fn list(now: Millis) -> Vec<Thread> {
                     at: resets_at,
                     tries: 0,
                     unpause: true,
+                    restart: false,
                 });
             },
         ),

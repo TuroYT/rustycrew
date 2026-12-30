@@ -24,6 +24,8 @@ pub struct Settings {
     pub claude_resets: bool,
     /// Go on by itself with a thread that the usage limit stopped, once the limit is over.
     pub auto_resume: bool,
+    /// Go on by itself with the threads that were at work when RustyCrew closed.
+    pub resume_after_restart: bool,
     /// Name new threads and draft commit messages with this agent. `None` uses plain heuristics.
     pub writer: Option<WriterConfig>,
     /// Extra instructions for commit messages and pull requests.
@@ -69,6 +71,7 @@ impl Default for Settings {
             worktree_root: String::new(),
             claude_resets: false,
             auto_resume: true,
+            resume_after_restart: true,
             writer: None,
             commit_instructions: String::new(),
             settle_after_days: 7,
@@ -86,6 +89,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Whether the server follows this plan by itself.
+    pub fn resumes(&self, plan: &AutoResume) -> bool {
+        match plan.restart {
+            true => self.resume_after_restart,
+            false => self.auto_resume,
+        }
+    }
+
     /// The user's shortcuts in force: the old map first, then the rules, removals applied.
     pub fn shortcuts(&self) -> Vec<Keybinding> {
         let mut rules = keys::from_map(&self.keybindings);

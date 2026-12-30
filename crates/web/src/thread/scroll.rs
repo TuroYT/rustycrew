@@ -20,6 +20,12 @@ const NEAR_TOP: f64 = MARGIN + 1500.0;
 pub const UNDER_TOP: f64 = 24.0;
 /// The part of the way left that following covers in a frame.
 const GLIDE: f64 = 0.22;
+/// A conversation that was just opened, or come back to, lands where it belongs instead of
+/// gliding there, until nothing has changed size for `QUIET` milliseconds: at least for
+/// `LANDING_LEAST`, and no longer than `LANDING_MOST` while an answer streams.
+const QUIET: f64 = 600.0;
+const LANDING_LEAST: f64 = 1500.0;
+const LANDING_MOST: f64 = 5000.0;
 /// What gives way when something opens, and what opens.
 const MOVING: &str = "[data-part], .line, .line-details";
 const FOLDING: &str = "[data-part], .line-details, .work-group";
@@ -54,6 +60,14 @@ fn was_cut(before: f64, now: f64, most: f64) -> bool {
     now < before && now >= most - 1.0 && before > most + 0.5
 }
 
+/// Whether a landing that started at `start`, with a last change of size at `last`, still
+/// goes on at `now`.
+fn is_landing(start: f64, last: f64, now: f64) -> bool {
+    now < (last + QUIET)
+        .max(start + LANDING_LEAST)
+        .min(start + LANDING_MOST)
+}
+
 /// Free space needed under `content` for the view to start at `top`.
 fn room_for(top: f64, view: f64, content: f64) -> f64 {
     (top + view - content).max(0.0)
@@ -83,6 +97,8 @@ pub struct Scroller {
     /// Height of the free space, once it has been set.
     space: StoredValue<Option<f64>>,
     memory: StoredValue<Memory>,
+    /// Since when the view lands, and the last change of size meanwhile. The reader ends it.
+    landing: StoredValue<Option<(f64, f64)>>,
 }
 
 impl Scroller {
@@ -104,6 +120,7 @@ impl Scroller {
             drawing: StoredValue::new(false),
             space: StoredValue::new(None),
             memory: StoredValue::new(memory),
+            landing: StoredValue::new(None),
         }
     }
 
@@ -117,6 +134,8 @@ impl Scroller {
                 return;
             };
             self.space.set_value(None);
+            self.land();
+            self.hear_reader(&view);
             if let Some(Place::At { part, offset }) = self.memory.with_value(Memory::place)
                 && let Some(row) = self.part(&part)
             {
@@ -135,7 +154,15 @@ impl Scroller {
                 let now = (view.client_width(), view.client_height());
                 let same = size.get_value() == now && !drew;
                 size.set_value(now);
-                self.settle(same);
+                let landing = self.is_landing();
+                if landing {
+                    self.landing.update_value(|landing| {
+                        if let Some((_, last)) = landing {
+                            *last = js_sys::Date::now();
+                        }
+                    });
+                }
+                self.settle(same && !landing);
                 self.ask_for_more(on_top);
                 self.moved.notify();
             })
@@ -151,11 +178,43 @@ impl Scroller {
                 observer.set_value(Some(created));
             }
         });
+        // Back from another window or tab: what came meanwhile is not scrolled through.
+        let back = move || {
+            if !document().hidden() {
+                self.land();
+                self.settle(false);
+            }
+        };
+        let shown = window_event_listener(leptos::ev::visibilitychange, move |_| back());
+        let focused = window_event_listener(leptos::ev::focus, move |_| back());
         on_cleanup(move || {
+            shown.remove();
+            focused.remove();
             if let Some(Some(observer)) = observer.try_get_value() {
                 observer.disconnect();
             }
         });
+    }
+
+    fn land(self) {
+        let now = js_sys::Date::now();
+        self.landing.try_set_value(Some((now, now)));
+    }
+
+    fn is_landing(self) -> bool {
+        let landing = self.landing.try_get_value().flatten();
+        landing.is_some_and(|(start, last)| is_landing(start, last, js_sys::Date::now()))
+    }
+
+    /// Whatever the reader does with the conversation is theirs from then on.
+    fn hear_reader(self, view: &web_sys::HtmlDivElement) {
+        let heard = Closure::<dyn Fn()>::new(move || {
+            self.landing.try_set_value(None);
+        })
+        .into_js_value();
+        for kind in ["wheel", "touchstart", "pointerdown", "keydown"] {
+            let _ = view.add_event_listener_with_callback(kind, heard.unchecked_ref());
+        }
     }
 
     /// For the scroll event of the view.
@@ -166,8 +225,12 @@ impl Scroller {
         let top = f64::from(view.scroll_top());
         let before = self.last_top.get_value();
         let most = f64::from(view.scroll_height() - view.client_height());
-        // A row that got shorter under the view is not the reader reaching the end.
-        if self.hold.get_value() != Hold::End && was_cut(before, top, most) {
+        // A row that got shorter under the view is not the reader reaching the end. Nor is
+        // the reader the one who moved a view that is landing at its end.
+        let hold = self.hold.get_value();
+        if (hold != Hold::End && was_cut(before, top, most))
+            || (hold == Hold::End && top < before && self.is_landing())
+        {
             self.settle(false);
         } else if (top - before).abs() >= 1.0 {
             // Not our own doing.
@@ -322,6 +385,7 @@ impl Scroller {
 
     /// Moves by a part of the view, for the keys that do so from the message field.
     pub fn page(self, down: bool) {
+        self.landing.set_value(None);
         if let Some(view) = self.view.get_untracked() {
             let step = (view.client_height() - self.covered()) * 85 / 100;
             view.scroll_by_with_x_and_y(0.0, f64::from(if down { step } else { -step }));
@@ -431,7 +495,7 @@ impl Scroller {
         let end = (self.content() - f64::from(view.client_height())).max(0.0);
         let top = f64::from(view.scroll_top());
         let near = end > top && end - top < f64::from(view.client_height());
-        if !(smooth && near) || !moves() {
+        if !(smooth && near) || !moves() || self.is_landing() {
             self.move_to(view, end);
         } else if !self.gliding.get_value() {
             self.gliding.set_value(true);
@@ -453,7 +517,7 @@ impl Scroller {
         let end = (self.content() - f64::from(view.client_height())).max(0.0);
         let top = f64::from(view.scroll_top());
         let step = ((end - top) * GLIDE).max(1.0);
-        if end - top <= 1.0 {
+        if end - top <= 1.0 || self.is_landing() {
             self.move_to(&view, end);
             self.gliding.set_value(false);
         } else {
@@ -645,6 +709,17 @@ mod tests {
         // Down, or nowhere.
         assert!(!was_cut(201.0, 204.0, 204.0));
         assert!(!was_cut(204.0, 204.0, 204.0));
+    }
+
+    #[test]
+    fn a_landing_ends_once_all_is_still_or_after_a_while() {
+        assert!(is_landing(0.0, 0.0, LANDING_LEAST - 1.0));
+        assert!(!is_landing(0.0, 0.0, LANDING_LEAST));
+        // Still changing size.
+        assert!(is_landing(0.0, 2000.0, 2000.0 + QUIET - 1.0));
+        assert!(!is_landing(0.0, 2000.0, 2000.0 + QUIET));
+        // An answer that streams does not keep it for ever.
+        assert!(!is_landing(0.0, LANDING_MOST - 1.0, LANDING_MOST));
     }
 
     #[test]

@@ -60,6 +60,8 @@ struct Extra {
     last_turn_outcome: Option<TurnOutcome>,
     waiting_since: Option<Millis>,
     auto_resume: Option<AutoResume>,
+    restart_resumed: bool,
+    stop_asked: bool,
 }
 
 impl Extra {
@@ -82,6 +84,8 @@ impl Extra {
             last_turn_outcome: thread.last_turn_outcome,
             waiting_since: thread.waiting_since,
             auto_resume: thread.auto_resume.clone(),
+            restart_resumed: thread.restart_resumed,
+            stop_asked: thread.stop_asked,
         }
     }
 }
@@ -155,6 +159,8 @@ impl ThreadRow {
             last_turn_outcome: extra.last_turn_outcome,
             waiting_since: extra.waiting_since,
             auto_resume: extra.auto_resume,
+            restart_resumed: extra.restart_resumed,
+            stop_asked: extra.stop_asked,
             queue_paused: self.queue_paused,
             pull_request: data.pull_request,
             context: data.context,

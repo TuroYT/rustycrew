@@ -2,7 +2,7 @@
 
 use super::{Failure, Reply, SESSION, Shared, Visitor, cookie_digest, from_our_page, now};
 use crate::{
-    limits::Key,
+    limits::{Chatter, Key},
     relay::{Ending, Joined, Party},
     store::Seen,
     util::digest,
@@ -64,14 +64,11 @@ pub(super) async fn machine(
     upgrade: WebSocketUpgrade,
 ) -> Reply<Response> {
     let token = bearer(&headers)?;
-    let machine = match app.store.machine_seen(token.clone(), now()).await? {
+    let machine = match app.store.machine(token.clone()).await? {
         Seen::Machine(machine) => machine,
         gone => return Err(kept_out(&gone)),
     };
-    if let Some(version) = version(&headers) {
-        let note = app.store.machine_version(machine.id.clone(), version);
-        note.await?;
-    }
+    // Before anything is written.
     let keys = [Key::Sockets(machine.account.clone())];
     app.limits.take(&keys, now()).map_err(super::too_many)?;
     let party = Party::Machine {
@@ -85,6 +82,10 @@ pub(super) async fn machine(
     let seen = app.store.machine_seen(token.clone(), now()).await?;
     if !matches!(seen, Seen::Machine(_)) {
         return Err(kept_out(&seen));
+    }
+    if let Some(version) = version(&headers) {
+        let note = app.store.machine_version(machine.id.clone(), version);
+        note.await?;
     }
     tracing::info!(machine = machine.id, address = %visitor, "machine connected");
     let slowed = slowed(&app, machine.account).await?;
@@ -199,6 +200,8 @@ enum End {
     Stopping,
     Silent,
     Broken,
+    /// Too many pings.
+    Noisy,
     Ended(Ending),
 }
 
@@ -208,6 +211,7 @@ impl End {
             Self::Gone | Self::Unlinked => return None,
             Self::Stopping => (1001, "The server is stopping."),
             Self::Broken => (1002, "This is not the protocol of this server."),
+            Self::Noisy => (1008, "Too many pings."),
             Self::Silent => (4408, "No sign of life."),
             Self::Ended(Ending::NotAllowed) => (CLOSE_NOT_ALLOWED, "Not allowed any more."),
             Self::Ended(Ending::Disabled) => (CLOSE_DISABLED, "This account is disabled."),
@@ -260,13 +264,19 @@ async fn read(
     slowed: Option<&str>,
     mut stream: impl Stream<Item = Result<Message, axum::Error>> + Unpin,
 ) -> End {
+    let mut chatter = Chatter::new(Instant::now());
     loop {
         let Ok(message) = timeout(patience(joined), stream.next()).await else {
             return End::Silent;
         };
         let bytes = match message {
             Some(Ok(Message::Binary(bytes))) => bytes,
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
+                if chatter.allows(Instant::now()) {
+                    continue;
+                }
+                return End::Noisy;
+            }
             Some(Ok(Message::Text(_))) => return End::Broken,
             Some(Ok(Message::Close(Some(frame))))
                 if frame.code == CLOSE_UNLINKED && matches!(pass, Pass::Machine(_)) =>

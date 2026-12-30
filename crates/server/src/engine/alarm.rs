@@ -1,4 +1,4 @@
-//! Ends snoozes on time, and takes up threads whose usage limit is over. The dates are in
+//! Ends snoozes on time, and takes up threads that wait to go on. The dates are in
 //! the store, so a restart loses none.
 
 use super::Reply;
@@ -43,9 +43,10 @@ async fn ring(app: &Shared) -> Option<Millis> {
 
 pub(super) async fn wake_due(app: &Shared, now: Millis) -> Reply<Option<Millis>> {
     let mut next = None;
-    let resumes = app.store.settings().await.map_err(internal)?.auto_resume;
+    let settings = app.store.settings().await.map_err(internal)?;
     for thread in app.store.threads(false).await.map_err(internal)? {
-        let plan = thread.auto_resume.as_ref().filter(|_| resumes);
+        let plan = thread.auto_resume.as_ref();
+        let plan = plan.filter(|plan| settings.resumes(plan));
         let at = plan.and_then(|plan| plan.at);
         let Some(until) = thread.snoozed_until else {
             match at {

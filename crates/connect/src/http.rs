@@ -5,6 +5,7 @@ mod adding;
 mod entry;
 mod link;
 mod members;
+mod serving;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,7 @@ use crate::{
 use anyhow::Context;
 use axum::{
     Json, Router,
+    body::Body,
     extract::{
         ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State,
         rejection::JsonRejection,
@@ -29,8 +31,8 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, delete, get, post, put},
-    serve::ListenerExt,
 };
+use futures_util::{StreamExt, stream};
 use rustycrew_assets::Assets;
 use rustycrew_connect_api::{
     PAGE_MARK, Public, Role, Session, Settings,
@@ -53,6 +55,8 @@ use tokio::{
 
 /// The largest request is a name, two passwords and some words around them.
 const MAX_BODY: usize = 16 * 1024;
+/// How long it may take to arrive.
+const BODY_TIME: Duration = Duration::from_secs(30);
 /// How long open requests may take to finish when the server stops.
 const DRAIN: Duration = Duration::from_secs(5);
 /// How often what has had its time is deleted.
@@ -123,16 +127,15 @@ impl Server {
 
     /// Serves until `stop` resolves.
     pub async fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
-        let mut stopped = self.app.stopping.clone();
-        let listener = self.listener.tap_io(|stream| {
-            let _ = stream.set_nodelay(true);
-        });
+        let stopped = self.app.stopping.clone();
         let app = self.app.clone();
-        let service = router(self.app).into_make_service_with_connect_info::<SocketAddr>();
-        let serving = axum::serve(listener, service).with_graceful_shutdown(async move {
-            let _ = stopped.wait_for(|stopped| *stopped).await;
-        });
-        let mut serving = tokio::spawn(serving.into_future());
+        let serving = serving::serve(
+            self.listener,
+            router(self.app),
+            serving::Patience::default(),
+            stopped,
+        );
+        let mut serving = tokio::spawn(serving);
         let purging = tokio::spawn(purge(app));
         let served = tokio::select! {
             () = stop => {
@@ -142,7 +145,7 @@ impl Server {
                 }
                 Ok(())
             }
-            ended = &mut serving => ended.context("the web server stopped")?.context("the web server stopped"),
+            ended = &mut serving => ended.context("the web server stopped"),
         };
         purging.abort();
         served
@@ -224,12 +227,25 @@ fn from_our_page(app: &App, headers: &HeaderMap) -> bool {
     origin.is_some_and(|origin| origin.as_bytes() == app.config.origin.as_bytes())
 }
 
+/// A body that fails when it has not arrived in time.
+fn in_time(body: Body, time: Duration) -> Body {
+    let until = Instant::now() + time;
+    let parts = stream::unfold(body.into_data_stream(), move |mut parts| async move {
+        let part = match timeout_at(until, parts.next()).await {
+            Ok(part) => part?,
+            Err(late) => Err(axum::Error::new(late)),
+        };
+        Some((part, parts))
+    });
+    Body::from_stream(parts)
+}
+
 /// Refuses writes that do not come from our own page, and hardens every response.
 async fn guard(State(app): State<Shared>, request: Request, next: Next) -> Response {
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     let ours = from_our_page(&app, request.headers());
     let mut response = if reads || ours {
-        next.run(request).await
+        next.run(request.map(|body| in_time(body, BODY_TIME))).await
     } else {
         let message = format!(
             "This server is set up for {}. Open it at that address.",

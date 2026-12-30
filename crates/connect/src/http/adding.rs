@@ -5,6 +5,8 @@ use super::{
     too_many,
 };
 use crate::{
+    address::{household, network},
+    limits::{Chatter, Key},
     links::{Asker, LIFETIME, Machine, Request},
     store::{Added, NewMachine},
 };
@@ -36,11 +38,17 @@ pub(super) async fn upgrade(
     upgrade: WebSocketUpgrade,
 ) -> Reply<Response> {
     let token = bearer(&headers)?;
+    // Not given back: a stranger can add and leave as often as fail.
+    let keys = [
+        Key::Linking(household(visitor.0)),
+        Key::LinkingNetwork(network(visitor.0)),
+    ];
+    app.limits.take(&keys, now()).map_err(too_many)?;
     Ok(upgrade
         .max_message_size(MAX_LINK_MESSAGE)
         .max_frame_size(MAX_LINK_MESSAGE)
         .on_upgrade(async move |socket| {
-            let mut line = Line(socket);
+            let mut line = Line(socket, Chatter::new(Instant::now()));
             if let Err(message) = add(&app, &visitor, token, &mut line).await {
                 let _ = line.say(&ToMachine::Refused { message }).await;
             }
@@ -49,7 +57,7 @@ pub(super) async fn upgrade(
 }
 
 /// The socket of a machine that wants to be added.
-struct Line(WebSocket);
+struct Line(WebSocket, Chatter);
 
 const GONE: &str = "The connection was lost.";
 
@@ -63,6 +71,7 @@ impl Line {
     /// The next message. Only an error of the socket ends it, or `until`.
     async fn hear(&mut self, until: Instant) -> Result<FromMachine, String> {
         const LATE: &str = "The request has ended: nobody answered in time.";
+        const NOISY: &str = "The machine sent too many messages.";
         const STRANGE: &str = "Connect did not understand this machine. Update both.";
         let mut heard = Instant::now();
         loop {
@@ -79,11 +88,13 @@ impl Line {
             heard = Instant::now();
             match message {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
-                    Ok(FromMachine::Unknown) => {}
+                    Ok(FromMachine::Unknown) if self.1.allows(heard) => {}
+                    Ok(FromMachine::Unknown) => return Err(NOISY.into()),
                     Ok(message) => return Ok(message),
                     Err(_) => return Err(STRANGE.into()),
                 },
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) if self.1.allows(heard) => {}
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => return Err(NOISY.into()),
                 Some(Ok(Message::Binary(_))) => return Err(STRANGE.into()),
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(GONE.into()),
             }
@@ -100,7 +111,7 @@ async fn add(
     let soon = Instant::now() + HANDSHAKE_TIME;
     let first = line.hear(soon).await?;
     let (machine, key) = introduction(first).ok_or("The machine did not say who it is.")?;
-    prove(&app.config.origin, &key, line, soon).await?;
+    prove(app, visitor, &key, line, soon).await?;
     let added = app.links.add(machine.clone(), visitor.0, now());
     let (code, request, mut asked) =
         added.ok_or("Too many machines wait to be added. Try again in some minutes.")?;
@@ -135,12 +146,14 @@ async fn add(
 /// The key names the machine in the account, and one that is known already takes the place of the
 /// machine that had it. So nobody gets here with the key of another machine.
 async fn prove(
-    origin: &str,
+    app: &Shared,
+    visitor: &Visitor,
     key: &MachineKey,
     line: &mut Line,
     until: Instant,
 ) -> Result<(), String> {
     const REFUSED: &str = "The machine did not prove that its key is its own";
+    let origin = &app.config.origin;
     let (check, question) =
         KeyCheck::ask(key, &key_check_context(origin)).ok_or_else(|| format!("{REFUSED}."))?;
     let question = to_hex(&question);
@@ -152,7 +165,10 @@ async fn prove(
     if answer.is_some_and(|answer| check.passes(&answer)) {
         return Ok(());
     }
-    tracing::warn!("a machine did not prove its key");
+    // Strangers can come from many networks, so the log has a limit of its own.
+    if app.limits.take(&[Key::Unproven], now()).is_ok() {
+        tracing::warn!(address = %visitor, "a machine did not prove its key");
+    }
     // The usual reason: the proof is made for the address that the machine was given.
     Err(format!(
         "{REFUSED}. Link it with the address {origin}, and no other."

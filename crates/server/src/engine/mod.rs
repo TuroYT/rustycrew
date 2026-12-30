@@ -217,6 +217,7 @@ impl Engine {
                 recovery.interrupted.len()
             );
         }
+        resume::arm_restarts(app).await?;
         alarm::start(app).await;
         housekeeping::start(app);
         Ok(())

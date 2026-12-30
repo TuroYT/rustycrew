@@ -111,6 +111,7 @@ This list is made from the program.
 | Settle idle threads after | A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off. |
 | Settle when the pull request ends | Settle a thread when its pull request is merged or closed. |
 | Resume when the usage limit resets | A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit. |
+| Resume after a restart | Threads that were still working when RustyCrew closed go on by themselves once it starts again, one after the other. Threads you stopped stay stopped. |
 | Agent, model and permissions | Used when you start a thread. You can change them for each thread. |
 | Where threads work | A worktree gives the thread its own branch and folder, so threads do not step on each other. |
 

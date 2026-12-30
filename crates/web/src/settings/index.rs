@@ -227,6 +227,9 @@ entries! {
     AUTO_RESUME = Threads, "auto-resume",
         ("Resume when the usage limit resets", "Reprendre quand la limite d’utilisation est levée"),
         ("A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit.", "Un fil arrêté par la limite d’utilisation reprend seul une fois la limite passée. Il n’utilise jamais de réinitialisation ni de crédit en plus.");
+    RESUME_AFTER_RESTART = Threads, "resume-after-restart",
+        ("Resume after a restart", "Reprendre après un redémarrage"),
+        ("Threads that were still working when RustyCrew closed go on by themselves once it starts again, one after the other. Threads you stopped stay stopped.", "Les fils qui travaillaient encore à la fermeture de RustyCrew reprennent seuls à son redémarrage, l’un après l’autre. Les fils que vous avez arrêtés le restent.");
     NEW_CONFIG = Threads, "new-config",
         ("Agent, model and permissions", "Agent, modèle et autorisations"),
         ("Used when you start a thread. You can change them for each thread.", "Utilisés au démarrage d’un fil. Vous pouvez les changer pour chaque fil.");

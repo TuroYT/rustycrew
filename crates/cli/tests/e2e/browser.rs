@@ -1148,3 +1148,106 @@ async fn a_thread_at_its_usage_limit_says_when_it_resumes() {
     page.picture("limit-resumed").await;
     page.check();
 }
+
+/// How far the end of the conversation is under the view, in every frame as it is drawn, from
+/// the moment it shows: `[milliseconds, pixels]`. The client moves the view after the layout of
+/// a frame, when `requestAnimationFrame` has run already: an `IntersectionObserver` looks after
+/// that. After `GROW_AT` milliseconds, what is above the view gets `GROW` pixels taller, as a
+/// picture or a block that is only now laid out does.
+const WATCH_END: &str = "new Promise((done) => {
+  const seen = [];
+  let start, grown = false;
+  const look = () => {
+    const view = document.querySelector('.timeline');
+    const column = view?.querySelector('.timeline-column');
+    if (column?.querySelector('[data-part]')) {
+      start ??= performance.now();
+      const at = performance.now() - start;
+      if (!grown && at > GROW_AT) {
+        grown = true;
+        const above = column.querySelector('[data-part]');
+        above.style.paddingBottom = `${parseFloat(above.style.paddingBottom || 0) + GROW}px`;
+      }
+      const drawn = new IntersectionObserver((all) => {
+        drawn.disconnect();
+        seen.push([Math.round(at), Math.round(view.scrollHeight - view.clientHeight - view.scrollTop)]);
+      });
+      drawn.observe(view);
+    }
+    start === undefined || performance.now() - start < 1200
+      ? requestAnimationFrame(look) : setTimeout(done, 200, seen);
+  };
+  look();
+})";
+
+/// Watches the view while something above grows by less than a screen, which is what used to
+/// be scrolled through, and asks that no frame shows anything but the end.
+async fn stays_at_the_end(page: &mut Page, what: &str) {
+    let script = WATCH_END.replace("GROW_AT", "150").replace("GROW", "300");
+    let seen = page.eval(&script).await;
+    let seen: Vec<(i64, i64)> = serde_json::from_value(seen).unwrap();
+    assert!(seen.len() > 10, "{what}: {seen:?}");
+    assert!(
+        seen.iter().all(|(_, left)| left.abs() <= 1),
+        "{what}: {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_thread_opens_and_comes_back_at_its_very_end_and_a_reader_is_left_alone() {
+    let Some(chrome) = Chrome::start().await else {
+        return;
+    };
+    let world = World::new();
+    let (server, client) = world.start().await;
+    let project = world.add_project(&client).await;
+    let thread = client
+        .call(ThreadCreate {
+            message: Some(message("markdown")),
+            ..thread_in(&project, ACP, PermissionMode::FullAccess)
+        })
+        .await;
+    let id = &thread.id;
+    client.follow(id).await;
+    client.turn_end(id, 1).await;
+    for turn in 2..=4 {
+        client
+            .call(MessageSend {
+                thread_id: id.clone(),
+                client_key: turn.to_string(),
+                message: message("markdown"),
+                delivery: Delivery::Queue,
+            })
+            .await;
+        client.turn_end(id, turn).await;
+    }
+    let code = server.code(&world, false).await;
+    let address = format!("http://{}", server.address);
+    let mut page = chrome.open(&format!("{address}/#pair={code}")).await;
+    page.sees("shop").await;
+
+    page.go(&format!("{address}/t/{id}")).await;
+    page.until("the new page", "location.pathname.startsWith('/t/')")
+        .await;
+    stays_at_the_end(&mut page, "opened").await;
+
+    // Long after it opened, then back from another window.
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    page.eval("dispatchEvent(new Event('focus'))").await;
+    stays_at_the_end(&mut page, "come back").await;
+
+    // Someone who went up to read stays there, whatever grows and however often they leave.
+    for _ in 0..3 {
+        page.wheel(700.0, 450.0, -240.0).await;
+        rested(&mut page).await;
+    }
+    let (_, left) = rested(&mut page).await;
+    assert!(left > 200.0, "the wheel went up: {left}");
+    page.eval("dispatchEvent(new Event('focus'))").await;
+    let script = WATCH_END.replace("GROW_AT", "150").replace("GROW", "300");
+    page.eval(&script).await;
+    // Counted from the end, which what grows above does not move.
+    let (_, now_left) = rested(&mut page).await;
+    assert!((now_left - left).abs() <= 1.0, "{left} became {now_left}");
+    page.check();
+}

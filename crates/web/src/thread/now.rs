@@ -269,12 +269,12 @@ fn Background() -> impl IntoView {
                         attr:aria-expanded=move || if open.get() { "true" } else { "false" }
                         on:click=move |_| open.update(|open| *open = !*open)
                     >
-                        {move || if open.get() { t!("Hide", "Masquer") } else { t!("Show", "Afficher") }}
+                        {move || if open.get() { t!("Hide", "Masquer") } else { common::SHOW.get() }}
                     </InlineButton>
                 </Show>
                 <Show when=move || can_stop.get()>
                     <InlineButton disabled=stopping on:click=stop>
-                        {move || if stopping.get() { t!("Stopping...", "Arrêt...") } else { t!("Stop", "Arrêter") }}
+                        {move || if stopping.get() { t!("Stopping...", "Arrêt...") } else { common::STOP.get() }}
                     </InlineButton>
                 </Show>
             </Line>
@@ -346,19 +346,27 @@ fn Rest() -> impl IntoView {
     }
 }
 
-/// The plan of a thread that the usage limit stopped, and whether the agent told when the
-/// limit ends.
+/// The plan of a thread that waits to go on, stopped by the usage limit or cut off by a
+/// restart, and whether its time is certain.
 fn waiting(thread: &Thread) -> Option<(AutoResume, bool)> {
+    let plan = thread.auto_resume.clone()?;
+    if plan.restart {
+        return (thread.status == ThreadStatus::Idle).then_some((plan, true));
+    }
     let Some(StatusReason::UsageLimited { resets_at }) = thread.reason else {
         return None;
     };
-    let plan = thread.auto_resume.clone()?;
     (thread.status == ThreadStatus::Failed).then_some((plan, resets_at.is_some()))
 }
 
 /// What the line says, with the time already in words.
-fn limit_title(at: Option<String>, known: bool) -> String {
+fn limit_title(at: Option<String>, known: bool, restart: bool) -> String {
     match at {
+        Some(at) if restart => tf!(
+            "Cut off by a restart, resumes at {at}",
+            "Coupé par un redémarrage, reprise : {at}"
+        ),
+        None if restart => t!("Cut off by a restart", "Coupé par un redémarrage").to_owned(),
         Some(at) if known => tf!("Resumes at {at}", "Reprise : {at}"),
         Some(at) => tf!("Tries again at {at}", "Nouvel essai : {at}"),
         None => t!(
@@ -369,7 +377,7 @@ fn limit_title(at: Option<String>, known: bool) -> String {
     }
 }
 
-/// The usage limit stopped the thread: when it goes on by itself.
+/// The thread was stopped from outside: when it goes on by itself.
 #[component]
 fn Limited() -> impl IntoView {
     let chat = Chat::expect();
@@ -377,17 +385,17 @@ fn Limited() -> impl IntoView {
     let plan = Memo::new(move |_| chat.thread.with(|thread| waiting(thread.as_ref()?)));
     let format = app.prefs.memo(|p| p.time_format);
     let at = Memo::new(move |_| {
-        let automatic = app.shell.settings.with(|settings| settings.auto_resume);
         plan.get()
+            .filter(|(plan, _)| app.shell.settings.with(|settings| settings.resumes(plan)))
             .and_then(|(plan, _)| plan.at)
-            .filter(|_| automatic)
     });
     let title = Signal::derive(move || {
         let known = plan.with(|plan| plan.as_ref().is_some_and(|(_, known)| *known));
         let time = at
             .get()
             .map(|at| upcoming(app.clock.now.get(), at, format.get()));
-        limit_title(time, known)
+        let restart = plan.with(|plan| plan.as_ref().is_some_and(|(plan, _)| plan.restart));
+        limit_title(time, known, restart)
     });
     let shown = Memo::new(move |_| plan.with(Option::is_some));
     view! {
@@ -416,16 +424,14 @@ fn Paused() -> impl IntoView {
     let chat = Chat::expect();
     let queue = RwSignal::from(chat.state().queue);
     let paused = Memo::new(move |_| {
-        let automatic = chat
-            .app
-            .shell
-            .settings
-            .with(|settings| settings.auto_resume);
+        let settings = chat.app.shell.settings;
         let paused = chat.thread.with(|thread| {
             thread.as_ref().is_some_and(|thread| {
-                // The queue goes on by itself after the usage limit.
-                let follows = automatic
-                    && waiting(thread).is_some_and(|(plan, _)| plan.unpause && plan.at.is_some());
+                // The queue goes on by itself with the thread.
+                let follows = waiting(thread).is_some_and(|(plan, _)| {
+                    let automatic = settings.with(|settings| settings.resumes(&plan));
+                    automatic && plan.unpause && plan.at.is_some()
+                });
                 thread.queue_paused && !follows
             })
         });
@@ -465,9 +471,17 @@ mod tests {
     #[test]
     fn a_limited_thread_says_when_it_goes_on() {
         let time = || Some("21:30".to_owned());
-        assert_eq!(limit_title(time(), true), "Resumes at 21:30");
-        assert_eq!(limit_title(time(), false), "Tries again at 21:30");
-        assert_eq!(limit_title(None, true), "Waiting for the usage limit");
+        assert_eq!(limit_title(time(), true, false), "Resumes at 21:30");
+        assert_eq!(limit_title(time(), false, false), "Tries again at 21:30");
+        assert_eq!(
+            limit_title(None, true, false),
+            "Waiting for the usage limit"
+        );
+        assert_eq!(
+            limit_title(time(), true, true),
+            "Cut off by a restart, resumes at 21:30"
+        );
+        assert_eq!(limit_title(None, true, true), "Cut off by a restart");
     }
 
     #[test]
