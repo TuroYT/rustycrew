@@ -7,34 +7,12 @@ use rustycrew_proto::*;
 use std::time::Duration;
 use support::*;
 
-const ALLOW: RequestAnswer = RequestAnswer::Allow {
-    scope: AllowScope::Once,
-};
-
 fn spec(world: &World) -> SessionSpec {
     world.spec(Driver::Claude, &[])
 }
 
 async fn started(world: &World) -> Client {
     Client::start(spec(world)).await
-}
-
-fn configure(model: Option<&str>, effort: Option<&str>, mode: PermissionMode) -> AgentCommand {
-    AgentCommand::Configure {
-        model: model.map(str::to_owned),
-        effort: effort.map(str::to_owned),
-        tuning: Default::default(),
-        mode,
-        plan: false,
-    }
-}
-
-fn native_id(client: &Client) -> String {
-    let id = client.events.iter().rev().find_map(|event| match event {
-        AgentEvent::SessionReady { native_id } => Some(native_id.clone()),
-        _ => None,
-    });
-    id.expect("a conversation id")
 }
 
 #[tokio::test]

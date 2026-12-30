@@ -8,10 +8,6 @@ use rustycrew_proto::*;
 use std::time::Duration;
 use support::*;
 
-const ALLOW: RequestAnswer = RequestAnswer::Allow {
-    scope: AllowScope::Once,
-};
-
 fn spec(world: &World) -> SessionSpec {
     world.spec(Driver::Codex, &[])
 }
@@ -30,36 +26,6 @@ fn with_env(mut spec: SessionSpec, name: &str, value: &str) -> SessionSpec {
 
 async fn started(world: &World) -> Client {
     Client::start(spec(world)).await
-}
-
-fn configure(model: Option<&str>, effort: Option<&str>, mode: PermissionMode) -> AgentCommand {
-    AgentCommand::Configure {
-        model: model.map(str::to_owned),
-        effort: effort.map(str::to_owned),
-        tuning: Default::default(),
-        mode,
-        plan: false,
-    }
-}
-
-fn native_id(client: &Client) -> String {
-    let id = client.events.iter().rev().find_map(|event| match event {
-        AgentEvent::SessionReady { native_id } => Some(native_id.clone()),
-        _ => None,
-    });
-    id.expect("a conversation id")
-}
-
-fn notices(client: &Client) -> Vec<(NoticeLevel, String)> {
-    let notices = client.rows.iter().filter_map(|row| match &row.body {
-        ItemBody::Notice { level, text } => Some((*level, text.clone())),
-        _ => None,
-    });
-    notices.collect()
-}
-
-fn count(client: &Client, matches: impl Fn(&AgentEvent) -> bool) -> usize {
-    client.events.iter().filter(|event| matches(event)).count()
 }
 
 async fn first_text(client: &mut Client) {
