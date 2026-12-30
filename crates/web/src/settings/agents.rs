@@ -431,7 +431,8 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
         info.with(|info| info.as_ref().is_some_and(|i| i.driver == Driver::Claude))
     });
     let chrome = agent_switch(&id, |a| a.chrome, |a, on| a.chrome = on);
-    let code_mode = agent_switch(&id, |a| a.code_mode, |a, on| a.code_mode = on);
+    // Shown off and locked: see `extras` in the server.
+    let code_mode = Dynamic::new(false, |_| false, |_, _| Ok(()));
     let models_text = agent_text(&id, |a| a.extra_models.join("\n"), set_models);
     view! {
         <article class="provider-detail" aria-label=name>
@@ -484,9 +485,10 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     <SwitchRow
                         entry=words(
                             "Code Mode",
-                            "Claude writes a short script that calls many tools in one go, where it otherwise makes one call at a time. Experimental. Turned on, it applies to new threads. Turned off, every thread leaves it with its next message.",
+                            "Not available in RustyCrew: Claude Code only offers it in a terminal. To use it, run claude there.",
                         )
                         binding=code_mode
+                        disabled=Signal::stored(true)
                     />
                 </Block>
             </Show>
