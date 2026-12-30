@@ -1,0 +1,334 @@
+//! What Codex asks of the user, and how the answers read to it.
+
+use super::*;
+
+impl Machine {
+    pub(super) fn respond(&mut self, request_id: &str, answer: RequestAnswer) {
+        // Codex may have stopped waiting meanwhile.
+        let Some(ask) = self.asks.remove(request_id) else {
+            return;
+        };
+        let (response, feedback) = decide(&ask.kind, answer);
+        let text = feedback.filter(|text| !text.trim().is_empty());
+        let turn = self.turn.as_ref().and_then(|turn| turn.id.clone());
+        // What the user said goes first: the turn may end as soon as it has its answer.
+        if let (Some(text), Some(thread), Some(id)) = (text, self.thread.clone(), turn) {
+            let params = json!({
+                "threadId": thread,
+                "input": [{ "type": "text", "text": text }],
+                "expectedTurnId": id,
+            });
+            self.call(Tag::Feedback, "turn/steer", params);
+        }
+        self.reply(ask.id, Ok(response));
+    }
+
+    /// Codex stops waiting for what it asked.
+    pub(super) fn cancel_asks(&mut self) {
+        for (id, ask) in std::mem::take(&mut self.asks) {
+            self.reply(ask.id, Ok(cancelled(&ask.kind)));
+            self.emit(AgentEvent::RequestCancelled { id });
+        }
+    }
+
+    pub(super) fn server_request(&mut self, id: Value, method: &str, params: &Value) {
+        match method {
+            "item/commandExecution/requestApproval" => self.command_approval(id, params),
+            "item/fileChange/requestApproval" => self.file_approval(id, params),
+            "item/permissions/requestApproval" => self.permissions_approval(id, params),
+            "item/tool/requestUserInput" => self.questions(id, params),
+            "mcpServer/elicitation/request" => self.elicitation(id, params),
+            other => self.reply(id, Err(RpcError::method_not_found(other))),
+        }
+    }
+
+    /// Registers what the user must answer. A request outside any turn belongs to work
+    /// Codex started by itself.
+    pub(super) fn ask(
+        &mut self,
+        id: Value,
+        kind: AskKind,
+        item_key: Option<String>,
+        body: RequestBody,
+    ) {
+        if self.turn.is_none() {
+            self.start_turn(true);
+            self.emit(AgentEvent::TurnStarted);
+        }
+        let key = id.to_string();
+        self.asks.insert(key.clone(), Ask { id, kind });
+        self.emit(AgentEvent::Request {
+            id: key,
+            item_key,
+            body,
+        });
+    }
+
+    /// The row the request is about, when it was shown.
+    pub(super) fn row_of(&self, params: &Value) -> Option<String> {
+        Self::row_key(params).filter(|key| self.rows.contains_key(key) || self.has_child_row(key))
+    }
+
+    pub(super) fn command_approval(&mut self, id: Value, params: &Value) {
+        let command = params["command"].as_str().unwrap_or_default();
+        let network = &params["networkApprovalContext"];
+        let (tool, kind, title) = match (network["host"].as_str(), network["protocol"].as_str()) {
+            (Some(host), protocol) => (
+                "network",
+                ToolKind::Web,
+                format!("{} access to {host}", protocol.unwrap_or("Network")),
+            ),
+            (None, _) if params["kind"] == "writeStdin" => (
+                "shell",
+                ToolKind::Command,
+                "Send input to a running command".to_owned(),
+            ),
+            (None, _) if command.trim().is_empty() => {
+                ("shell", ToolKind::Command, "Run a command".to_owned())
+            }
+            (None, _) => ("shell", ToolKind::Command, items::command_title(command)),
+        };
+        let body = RequestBody::Approval {
+            tool: tool.to_owned(),
+            kind,
+            title,
+            reason: reason(params),
+            input: asked_command(params),
+            changes: Vec::new(),
+            can_allow_session: can_allow_session(params),
+            can_allow_project: false,
+        };
+        let kind = AskKind::Decision {
+            session: can_allow_session(params),
+        };
+        let item_key = self.row_of(params);
+        self.ask(id, kind, item_key, body);
+    }
+
+    pub(super) fn file_approval(&mut self, id: Value, params: &Value) {
+        let item_key = self.row_of(params);
+        let changes = match item_key.as_ref().and_then(|key| self.rows.get(key)) {
+            Some(Row::Tool(call)) => call.changes.clone(),
+            _ => Vec::new(),
+        };
+        let reason = reason(params).or_else(|| {
+            let root = params["grantRoot"].as_str()?;
+            Some(format!(
+                "Codex asks to write anywhere in {}.",
+                self.root.shorten(root)
+            ))
+        });
+        let body = RequestBody::Approval {
+            tool: "apply_patch".to_owned(),
+            kind: ToolKind::Edit,
+            title: patch::title(&changes),
+            reason,
+            input: Value::Null,
+            changes,
+            can_allow_session: can_allow_session(params),
+            can_allow_project: false,
+        };
+        let kind = AskKind::Decision {
+            session: can_allow_session(params),
+        };
+        self.ask(id, kind, item_key, body);
+    }
+
+    /// Codex asks before an MCP tool runs, in the words of an MCP server asking for
+    /// input. Only that plain question is answered; forms nobody can fill here are
+    /// declined.
+    pub(super) fn elicitation(&mut self, id: Value, params: &Value) {
+        let meta = &params["_meta"];
+        let plain = params["requestedSchema"]["properties"]
+            .as_object()
+            .is_none_or(Map::is_empty);
+        if params["mode"] != "form" || meta["codex_approval_kind"] != "mcp_tool_call" || !plain {
+            return self.reply(id, Ok(json!({ "action": "decline", "content": null })));
+        }
+        let server = params["serverName"].as_str().unwrap_or("mcp");
+        let tool = meta["tool_name"].as_str().unwrap_or("tool");
+        let name = meta["tool_title"]
+            .as_str()
+            .filter(|title| !title.trim().is_empty());
+        let persist = match &meta["persist"] {
+            Value::String(mode) => mode == "session",
+            Value::Array(modes) => modes.iter().any(|mode| mode == "session"),
+            _ => false,
+        };
+        let body = RequestBody::Approval {
+            tool: format!("mcp__{server}__{tool}"),
+            kind: ToolKind::Mcp,
+            title: one_line(&format!("{server}: {}", name.unwrap_or(tool)), NOTICE_CHARS),
+            reason: reason(&json!({ "reason": params["message"] })),
+            input: meta["tool_params"].clone(),
+            changes: Vec::new(),
+            can_allow_session: persist,
+            can_allow_project: false,
+        };
+        self.ask(id, AskKind::ToolCall { persist }, None, body);
+    }
+
+    pub(super) fn permissions_approval(&mut self, id: Value, params: &Value) {
+        let body = RequestBody::Approval {
+            tool: "permissions".to_owned(),
+            kind: ToolKind::Other,
+            title: "Extra permissions".to_owned(),
+            reason: reason(params),
+            input: params["permissions"].clone(),
+            changes: Vec::new(),
+            can_allow_session: true,
+            can_allow_project: false,
+        };
+        let kind = AskKind::Permissions(params["permissions"].clone());
+        let item_key = self.row_of(params);
+        self.ask(id, kind, item_key, body);
+    }
+
+    pub(super) fn questions(&mut self, id: Value, params: &Value) {
+        let questions: Vec<Question> = params["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(question)
+            .collect();
+        if questions.is_empty() {
+            return self.reply(id, Ok(json!({ "answers": {} })));
+        }
+        let ids = questions
+            .iter()
+            .map(|question| question.id.clone())
+            .collect();
+        let item_key = self.row_of(params);
+        self.ask(
+            id,
+            AskKind::Questions(ids),
+            item_key,
+            RequestBody::Questions { questions },
+        );
+    }
+
+    /// Somebody else answered, or Codex gave up.
+    pub(super) fn resolved(&mut self, params: &Value) {
+        let Some(id) = params.get("requestId").filter(|id| !id.is_null()) else {
+            return;
+        };
+        if self.asks.remove(&id.to_string()).is_some() {
+            self.emit(AgentEvent::RequestCancelled { id: id.to_string() });
+        }
+    }
+}
+
+/// How the user's answer reads to Codex, and the message to send after it.
+pub(super) fn decide(kind: &AskKind, answer: RequestAnswer) -> (Value, Option<String>) {
+    let (allowed, session, feedback) = match answer {
+        RequestAnswer::Allow { scope } => (true, scope != AllowScope::Once, None),
+        RequestAnswer::ApprovePlan { .. } => (true, false, None),
+        RequestAnswer::Deny { feedback } => (false, false, feedback),
+        RequestAnswer::RejectPlan { feedback } => (false, false, Some(feedback)),
+        RequestAnswer::Answers { answers } => {
+            let AskKind::Questions(ids) = kind else {
+                return (cancelled(kind), None);
+            };
+            return (answered(ids, &answers), None);
+        }
+    };
+    let response = match kind {
+        AskKind::Decision { session: wide } => {
+            let decision = match (allowed, session && *wide) {
+                (true, true) => "acceptForSession",
+                (true, false) => "accept",
+                (false, _) => "decline",
+            };
+            json!({ "decision": decision })
+        }
+        AskKind::Permissions(permissions) if allowed => {
+            json!({ "permissions": permissions, "scope": if session { "session" } else { "turn" } })
+        }
+        AskKind::ToolCall { persist } => {
+            let meta = (allowed && session && *persist).then(|| json!({ "persist": "session" }));
+            let action = if allowed { "accept" } else { "decline" };
+            json!({ "action": action, "content": null, "_meta": meta })
+        }
+        AskKind::Permissions(_) | AskKind::Questions(_) => cancelled(kind),
+    };
+    (response, feedback)
+}
+
+pub(super) fn cancelled(kind: &AskKind) -> Value {
+    match kind {
+        AskKind::Decision { .. } => json!({ "decision": "cancel" }),
+        AskKind::Permissions(_) => json!({ "permissions": {}, "scope": "turn" }),
+        AskKind::Questions(ids) => answered(ids, &BTreeMap::new()),
+        AskKind::ToolCall { .. } => json!({ "action": "cancel", "content": null }),
+    }
+}
+
+/// Every question gets an entry, answered or not.
+pub(super) fn answered(ids: &[String], answers: &BTreeMap<String, Vec<String>>) -> Value {
+    let all = ids.iter().map(|id| {
+        (
+            id.clone(),
+            json!({ "answers": answers.get(id).cloned().unwrap_or_default() }),
+        )
+    });
+    json!({ "answers": all.collect::<Map<String, Value>>() })
+}
+
+/// What the user agrees to: the whole command, wrapper included, its folder, and everything that
+/// this version does not know, such as rights outside the sandbox.
+pub(super) fn asked_command(params: &Value) -> Value {
+    let mut input = json!({ "command": params["command"].as_str().unwrap_or_default() });
+    for (key, value) in params.as_object().into_iter().flatten() {
+        let is_usual = match key.as_str() {
+            "command" => true,
+            "kind" => value == "command",
+            // This computer.
+            "environmentId" => value == "local",
+            key => TOLD.contains(&key),
+        };
+        if !is_usual && !value.is_null() {
+            input[key] = value.clone();
+        }
+    }
+    input
+}
+
+pub(super) fn reason(params: &Value) -> Option<String> {
+    let text = params["reason"].as_str()?.trim();
+    (!text.is_empty()).then(|| cut(text, NOTICE_CHARS).to_owned())
+}
+
+/// Codex lists what it accepts. A list without the choice means there is none.
+pub(super) fn can_allow_session(params: &Value) -> bool {
+    match params["availableDecisions"].as_array() {
+        Some(list) => list.iter().any(|decision| decision == "acceptForSession"),
+        None => true,
+    }
+}
+
+pub(super) fn question(question: &Value) -> Option<Question> {
+    let id = question["id"].as_str().filter(|id| !id.is_empty())?;
+    let options: Vec<QuestionOption> = question["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|option| {
+            Some(QuestionOption {
+                label: option["label"].as_str()?.to_owned(),
+                description: option["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            })
+        })
+        .collect();
+    Some(Question {
+        id: id.to_owned(),
+        header: question["header"].as_str().unwrap_or_default().to_owned(),
+        text: question["question"].as_str().unwrap_or_default().to_owned(),
+        // Without options, free text is the only way to answer.
+        allow_other: question["isOther"] == true || options.is_empty(),
+        options,
+        multiple: false,
+    })
+}
