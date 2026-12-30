@@ -905,40 +905,24 @@ impl Store {
             .await
     }
 
+    /// The machine that holds a token. Writes nothing.
+    pub async fn machine(&self, token_hash: String) -> anyhow::Result<Seen> {
+        self.db.run(move |tx| machine_of(tx, &token_hash)).await
+    }
+
     /// The machine that holds a token, seen now.
     pub async fn machine_seen(&self, token_hash: String, now: Millis) -> anyhow::Result<Seen> {
         self.db
             .run(move |tx| {
-                let machine = tx
-                    .query_row(
-                        "UPDATE machines SET last_seen_at = ?2
-                         WHERE token_hash = ?1 AND (SELECT disabled_at FROM accounts
-                                                    WHERE id = machines.account_id) IS NULL
-                         RETURNING id, account_id, name",
-                        params![token_hash, now],
-                        |row| {
-                            Ok(KnownMachine {
-                                id: row.get(0)?,
-                                account: row.get(1)?,
-                                name: row.get(2)?,
-                            })
-                        },
-                    )
-                    .optional()?;
-                if let Some(machine) = machine {
+                let seen = machine_of(tx, &token_hash)?;
+                if let Seen::Machine(machine) = &seen {
+                    tx.execute(
+                        "UPDATE machines SET last_seen_at = ?2 WHERE id = ?1",
+                        params![machine.id, now],
+                    )?;
                     note_use(tx, &machine.account, now)?;
-                    return Ok(Seen::Machine(machine));
                 }
-                let is_listed = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM machines WHERE token_hash = ?1)",
-                    [token_hash],
-                    |row| row.get(0),
-                )?;
-                Ok(if is_listed {
-                    Seen::Disabled
-                } else {
-                    Seen::Unknown
-                })
+                Ok(seen)
             })
             .await
     }
@@ -1003,6 +987,29 @@ pub(crate) fn mark_restored(conn: &mut Connection, now: Millis) -> rusqlite::Res
     }
     set(&tx, RESTORED, &now.to_string())?;
     tx.commit()
+}
+
+fn machine_of(tx: &Transaction<'_>, token_hash: &str) -> rusqlite::Result<Seen> {
+    let found = tx
+        .query_row(
+            "SELECT m.id, m.account_id, m.name, a.disabled_at IS NOT NULL
+             FROM machines m JOIN accounts a ON a.id = m.account_id WHERE m.token_hash = ?1",
+            [token_hash],
+            |row| {
+                let machine = KnownMachine {
+                    id: row.get(0)?,
+                    account: row.get(1)?,
+                    name: row.get(2)?,
+                };
+                Ok((machine, row.get(3)?))
+            },
+        )
+        .optional()?;
+    Ok(match found {
+        Some((_, true)) => Seen::Disabled,
+        Some((machine, false)) => Seen::Machine(machine),
+        None => Seen::Unknown,
+    })
 }
 
 fn note_use(tx: &Transaction<'_>, account: &str, now: Millis) -> rusqlite::Result<()> {

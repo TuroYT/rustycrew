@@ -85,6 +85,11 @@ cannot delete theirs.
 | Sessions and known browsers of an account | 20 each |
 | Machines of an account | 20, which the owner changes |
 | Sockets of one machine | 4 |
+| Sockets to add a machine, from one home | 20 at once, then one every 3 s |
+| The same from one IPv6 /48 | 80 at once, then one a second |
+| WebSocket pings on one socket | 60 at once, then one a second; more closes it |
+| Time to send the headers of a first request, or a body | 30 s |
+| Time between two requests on one connection, headers included | 150 s |
 | Sockets opened by the machines of an account | 60 at once, then one a second |
 | Sockets of the browsers of an account | 64 |
 | Pages of an account waiting for the machine list | 32 |
@@ -518,6 +523,8 @@ Each release also has a ready image, `ghcr.io/turoyt/rustycrew-connect`, tagged 
   on the `reverse_proxy`, or accept a reconnection of a few seconds.
 - nginx: the usual `Upgrade` and `Connection` headers, and `proxy_read_timeout 15m` on
   `/link/`. Its default of 60 s cuts phones that wait in the background.
+- A proxy that keeps unused connections to Connect for 150 s or more can meet one that Connect is
+  closing. Traefik (90 s) and Caddy (2 min) are below that by default.
 - Uploads travel inside the WebSocket, so limits on body size do not apply.
 - Backup: `docker exec CONTAINER /rustycrew-connect backup - > connect.sqlite`.
   Restore: `docker exec -i CONTAINER /rustycrew-connect restore - < connect.sqlite`, then restart. The

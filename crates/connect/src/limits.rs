@@ -8,7 +8,9 @@ use std::{
     collections::HashMap,
     net::IpAddr,
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
+use tokio::time::Instant;
 
 /// What a try is counted against.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -28,6 +30,11 @@ pub enum Key {
     SignUps,
     /// The id of an account, for the sockets of its machines.
     Sockets(String),
+    /// Machines that ask to be added: from one home, and from one network.
+    Linking(IpAddr),
+    LinkingNetwork(IpAddr),
+    /// Lines of the log about machines that did not prove their key.
+    Unproven,
 }
 
 impl Key {
@@ -40,6 +47,8 @@ impl Key {
             Self::SignUpNetwork(_) => (10, 6 * 60_000),
             Self::SignUps => (30, 2 * 60_000),
             Self::Sockets(_) => (60, 1_000),
+            Self::Linking(_) => (20, 3_000),
+            Self::LinkingNetwork(_) => (80, 1_000),
             _ => (10, 60_000),
         }
     }
@@ -47,6 +56,32 @@ impl Key {
     fn full_after(&self) -> Millis {
         let (tries, each) = self.allowance();
         tries * each
+    }
+}
+
+/// How much one socket may send that asks for nothing, such as pings.
+pub struct Chatter {
+    /// When its allowance will be full again.
+    full_at: Instant,
+}
+
+impl Chatter {
+    /// At once, for a line that was stuck. The quickest of our own pings come every 5 s.
+    const MOST: u32 = 60;
+    const EACH: Duration = Duration::from_secs(1);
+
+    pub fn new(now: Instant) -> Self {
+        Self { full_at: now }
+    }
+
+    /// Counts one. False when it is too much.
+    pub fn allows(&mut self, now: Instant) -> bool {
+        let after = self.full_at.max(now) + Self::EACH;
+        let allowed = after - now <= Self::EACH * Self::MOST;
+        if allowed {
+            self.full_at = after;
+        }
+        allowed
     }
 }
 
@@ -165,6 +200,44 @@ mod tests {
         }
         assert!(limits.take(&ada, 0).is_err());
         limits.give_back(&[name("nobody")]);
+    }
+
+    #[test]
+    fn one_home_cannot_take_the_places_of_its_network_to_add_machines() {
+        let limits = Limits::default();
+        let network: IpAddr = "2001:db8:1::".parse().unwrap();
+        let from = |home: u32| {
+            let home = format!("2001:db8:1:{home}::").parse().unwrap();
+            [Key::Linking(home), Key::LinkingNetwork(network)]
+        };
+        for home in 0..4 {
+            for _ in 0..20 {
+                assert_eq!(limits.take(&from(home), 0), Ok(()));
+            }
+            assert!(limits.take(&from(home), 0).is_err());
+        }
+        assert_eq!(limits.take(&from(4), 0), Err(Wait(1_000)));
+        assert_eq!(limits.take(&from(4), 999), Err(Wait(1)));
+        assert_eq!(limits.take(&from(4), 1_000), Ok(()));
+        assert_eq!(limits.take(&from(0), 2_999), Err(Wait(1)));
+        assert_eq!(limits.take(&from(0), 3_000), Ok(()));
+    }
+
+    #[test]
+    fn pings_pass_at_the_pace_of_real_ends_and_not_as_a_flood() {
+        let start = Instant::now();
+        let mut chatter = Chatter::new(start);
+        for _ in 0..60 {
+            assert!(chatter.allows(start));
+        }
+        let second = Duration::from_secs(1);
+        let just_before = second - Duration::from_nanos(1);
+        assert!(!chatter.allows(start) && !chatter.allows(start + just_before));
+        assert!(chatter.allows(start + second) && !chatter.allows(start + second));
+        // An hour of the quickest pings, after a flood.
+        for turn in 1..720 {
+            assert!(chatter.allows(start + second * 5 * turn));
+        }
     }
 
     #[test]

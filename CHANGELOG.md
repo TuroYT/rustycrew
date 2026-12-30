@@ -17,6 +17,11 @@ All notable changes to this project are written here. The format follows
   Only a command that answers on a port is taken for a server. On Windows, this holds for the commands
   that Claude Code watches with Monitor.
 
+### Security
+
+- Connect limits the sockets that one network opens to add machines, closes a socket that floods it
+  with pings, and drops connections that send their headers or body too slowly.
+
 ## [0.3.2] - 2026-12-29
 
 Not tried yet: video playback in the desktop window, the sounds by ear, and resuming after a real

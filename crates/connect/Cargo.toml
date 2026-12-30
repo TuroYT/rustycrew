@@ -23,6 +23,8 @@ base64.workspace = true
 clap.workspace = true
 futures-util.workspace = true
 getrandom = "0.4"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
 ipnet = "2.12"
 rusqlite.workspace = true
 serde.workspace = true

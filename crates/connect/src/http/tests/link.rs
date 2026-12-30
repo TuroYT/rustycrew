@@ -1,10 +1,17 @@
 //! `/link/*` over a real port.
 
-use super::*;
+use super::{
+    serving::{Patience, serve},
+    *,
+};
 use futures_util::{SinkExt, StreamExt};
 use rustycrew_connect_api::link::*;
 use rustycrew_peer::{CloseCode, Frame, Greeting, MachineSecret, OpenRequest, Purpose, Versions};
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::{sleep, timeout},
+};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Error as WsError, Message, client::IntoClientRequest},
@@ -17,10 +24,14 @@ pub(super) struct Socket(WebSocketStream<MaybeTlsStream<TcpStream>>);
 impl Site {
     /// Listens on a real port.
     pub(super) async fn listen(&self) -> SocketAddr {
+        self.listen_with(Patience::default()).await
+    }
+
+    async fn listen_with(&self, patience: Patience) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let service = router(self.app.clone()).into_make_service_with_connect_info::<SocketAddr>();
-        tokio::spawn(async move { axum::serve(listener, service).await });
+        let (router, stopping) = (router(self.app.clone()), self.app.stopping.clone());
+        tokio::spawn(serve(listener, router, patience, stopping));
         address
     }
 
@@ -499,4 +510,224 @@ async fn a_machine_reconnects_and_unlinks_itself() {
     };
     copy.0.send(Message::Close(Some(bye))).await.unwrap();
     timeout(SOON, gone).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn one_network_cannot_open_sockets_without_end_to_add_machines() {
+    let site = Site::new().await;
+    let at = site.listen().await;
+    let knock = async |from: &str| {
+        let headers = [("authorization", "Bearer x"), ("x-forwarded-for", from)];
+        dial(at, "/link/new", &headers).await.err()
+    };
+    for _ in 0..20 {
+        assert_eq!(knock("203.0.113.7").await, None);
+    }
+    assert_eq!(knock("203.0.113.7").await, Some(429));
+    assert_eq!(knock("203.0.113.8").await, None);
+    // Another address of the same home, then another home.
+    for _ in 0..20 {
+        assert_eq!(knock("2001:db8:1:1::1").await, None);
+    }
+    assert_eq!(knock("2001:db8:1:1::2").await, Some(429));
+    assert_eq!(knock("2001:db8:1:2::1").await, None);
+    // It is an allowance of its own: codes can still be typed there.
+    let mut browser = site.browser("203.0.113.7");
+    assert_eq!(browser.sign_in("ada", "x").await.status, 401);
+}
+
+#[tokio::test]
+async fn a_flood_of_pings_ends_the_socket_and_some_pings_do_not() {
+    let site = Site::new().await;
+    let at = site.listen().await;
+    let mut ada = site.owner().await;
+    let token = site.add(at, &mut ada, "desk").await;
+    let mut desk = machine(at, &token, 1).await;
+    let mut phone = client(at, &ada).await.ok().unwrap();
+    let ended = async |socket: &mut Socket| {
+        for _ in 0..200 {
+            if socket.0.send(Message::Ping("".into())).await.is_err() {
+                break;
+            }
+        }
+        socket.close_code().await
+    };
+    assert_eq!(ended(&mut phone).await, Some(1008));
+    // The quiet one stays, with a few pings.
+    for _ in 0..20 {
+        desk.0.send(Message::Ping("".into())).await.unwrap();
+    }
+    desk.send(Frame::Ping { every: None }.encode()).await;
+    loop {
+        match desk.next().await {
+            Some(Message::Pong(_)) => {}
+            Some(Message::Binary(frame)) => break assert_eq!(frame, Frame::Pong.encode()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    let (mut adding, _) = ask(at, "new", "attic", 9).await;
+    for _ in 0..61 {
+        let _ = adding.0.send(Message::Ping("".into())).await;
+    }
+    loop {
+        match adding.next().await {
+            Some(Message::Pong(_)) => {}
+            Some(Message::Text(text)) => break assert!(text.contains("too many messages")),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_machine_beyond_the_limit_writes_nothing() {
+    let site = Site::new().await;
+    let at = site.listen().await;
+    let mut ada = site.owner().await;
+    let token = site.add(at, &mut ada, "desk").await;
+    let account = site.app.store.account_by_name("ada".into()).await;
+    let keys = [Key::Sockets(account.unwrap().unwrap().id)];
+    // Until well after now, so that none comes back during the test.
+    while site.app.limits.take(&keys, now() + 60_000).is_ok() {}
+    let bearer = format!("Bearer {token}");
+    let headers = [
+        ("authorization", &*bearer),
+        ("user-agent", "rustycrew/9.9.9"),
+    ];
+    let before = list(&mut ada, "").await.machines;
+    let refused = dial(at, "/link/machine", &headers).await.err();
+    assert_eq!(refused, Some(429));
+    let after = list(&mut ada, "").await.machines;
+    assert_eq!((after[0].last_seen_at, &*after[0].version), (None, "0.1.0"));
+    assert_eq!(before, after);
+    // Once there is room again, both are written.
+    site.app.limits.give_back(&vec![keys[0].clone(); 90]);
+    machine(at, &token, 1).await;
+    let after = list(&mut ada, "").await.machines;
+    assert!(after[0].last_seen_at.is_some() && after[0].version == "9.9.9");
+}
+
+const QUICK: Patience = Patience {
+    first: Duration::from_millis(400),
+    next: Duration::from_millis(1_200),
+};
+const REQUEST: &[u8] = b"GET /healthz HTTP/1.1\r\nhost: x\r\n\r\n";
+
+/// Reads one answer of `/healthz`.
+async fn healthy(stream: &mut TcpStream) {
+    let mut text = String::new();
+    while !text.ends_with("\r\n\r\nok") {
+        let mut part = [0; 1024];
+        let read = timeout(SOON, stream.read(&mut part))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read > 0, "ended after {text}");
+        text += std::str::from_utf8(&part[..read]).unwrap();
+    }
+    assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+}
+
+/// Waits until the server closes, and says how long that took.
+async fn closed(stream: &mut TcpStream) -> Duration {
+    let start = Instant::now();
+    let mut rest = Vec::new();
+    let _ = timeout(SOON, stream.read_to_end(&mut rest)).await.unwrap();
+    start.elapsed()
+}
+
+#[tokio::test]
+async fn slow_headers_end_the_connection() {
+    let site = Site::new().await;
+    let at = site.listen_with(QUICK).await;
+    // Nothing at all, a part, and one byte after the other.
+    let mut silent = TcpStream::connect(at).await.unwrap();
+    let mut partial = TcpStream::connect(at).await.unwrap();
+    partial.write_all(&REQUEST[..20]).await.unwrap();
+    closed(&mut silent).await;
+    closed(&mut partial).await;
+    let mut dripping = TcpStream::connect(at).await.unwrap();
+    let start = Instant::now();
+    while dripping.write_all(b"G").await.is_ok() {
+        assert!(start.elapsed() < SOON);
+        sleep(Duration::from_millis(50)).await;
+    }
+
+    // A later request has its own, longer time.
+    let mut kept = TcpStream::connect(at).await.unwrap();
+    kept.write_all(REQUEST).await.unwrap();
+    healthy(&mut kept).await;
+    kept.write_all(&REQUEST[..20]).await.unwrap();
+    assert!(closed(&mut kept).await > QUICK.first);
+}
+
+#[tokio::test]
+async fn slow_headers_do_not_end_what_is_only_quiet() {
+    let site = Site::new().await;
+    let at = site.listen_with(QUICK).await;
+    let mut ada = site.owner().await;
+    // In two parts, then again after the time of the first request.
+    let mut kept = TcpStream::connect(at).await.unwrap();
+    kept.write_all(&REQUEST[..20]).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    kept.write_all(&REQUEST[20..]).await.unwrap();
+    healthy(&mut kept).await;
+    sleep(QUICK.first + Duration::from_millis(100)).await;
+    kept.write_all(REQUEST).await.unwrap();
+    healthy(&mut kept).await;
+
+    // An open socket, and a page that waits for the list, outlive both.
+    let mut phone = client(at, &ada).await.ok().unwrap();
+    let tag = list(&mut ada, "").await.tag;
+    let cookies = ada.cookies.iter().map(|(k, v)| format!("{k}={v}"));
+    let cookies = cookies.collect::<Vec<_>>().join("; ");
+    let request = format!(
+        "GET /api/machines?known={tag} HTTP/1.1\r\nhost: x\r\ncookie: {cookies}\r\nconnection: close\r\n\r\n"
+    );
+    let mut waiting = TcpStream::connect(at).await.unwrap();
+    waiting.write_all(request.as_bytes()).await.unwrap();
+    sleep(QUICK.next + Duration::from_millis(300)).await;
+    phone.send(open(1, "mac_0")).await;
+    assert_eq!(phone.frame().await, close(1, CloseCode::NotFound));
+    site.add(at, &mut ada, "desk").await;
+    let mut answer = String::new();
+    let read = waiting.read_to_string(&mut answer);
+    timeout(SOON, read).await.unwrap().unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 200") && answer.contains("desk"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn open_requests_end_before_the_server_and_nothing_new_is_taken() {
+    let site = Site::new().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let (router, stopping) = (router(site.app.clone()), site.app.stopping.clone());
+    let serving = tokio::spawn(serve(listener, router, Patience::default(), stopping));
+    let mut kept = TcpStream::connect(at).await.unwrap();
+    kept.write_all(REQUEST).await.unwrap();
+    healthy(&mut kept).await;
+    site.stop.send_replace(true);
+    timeout(SOON, serving).await.unwrap().unwrap();
+    closed(&mut kept).await;
+    assert!(TcpStream::connect(at).await.is_err());
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_arrive_fails() {
+    let time = Duration::from_millis(50);
+    let whole = in_time(Body::from("abc"), time);
+    assert_eq!(to_bytes(whole, 9).await.unwrap(), "abc");
+    assert!(
+        to_bytes(in_time(Body::empty(), time), 9)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let start = stream::iter([Ok::<_, std::io::Error>("abc")]);
+    let stuck = Body::from_stream(start.chain(stream::pending()));
+    let read = timeout(SOON, to_bytes(in_time(stuck, time), 9)).await;
+    assert!(read.unwrap().is_err());
 }
