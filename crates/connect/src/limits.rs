@@ -16,6 +16,8 @@ pub enum Key {
     /// In lower case.
     Name(String),
     Address(IpAddr),
+    /// Browsers that never signed in here, from one network.
+    SignInNetwork(IpAddr),
     /// The digest of the cookie of a browser that signed in before.
     Browser(String),
     /// The id of a session, for what needs the password again.
@@ -33,6 +35,7 @@ impl Key {
     fn allowance(&self) -> (i64, Millis) {
         match self {
             Self::Address(_) => (30, 20_000),
+            Self::SignInNetwork(_) => (120, 5_000),
             Self::SignUp(_) => (3, 20 * 60_000),
             Self::SignUpNetwork(_) => (10, 6 * 60_000),
             Self::SignUps => (30, 2 * 60_000),

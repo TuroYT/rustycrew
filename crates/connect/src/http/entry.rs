@@ -5,7 +5,7 @@ use super::{
     too_many,
 };
 use crate::{
-    codes,
+    address, codes,
     limits::Key,
     relay::Party,
     store::{Account, BROWSER_IDLE, NewSession, Opened, SESSION_IDLE, Visit},
@@ -188,7 +188,8 @@ async fn sign_in_keys(
             return Ok(vec![Key::Browser(browser)]);
         }
     }
-    let mut keys = vec![visitor.key()];
+    let network = Key::SignInNetwork(address::network(visitor.0));
+    let mut keys = vec![visitor.key(), network];
     if check_name(name).is_ok() {
         keys.push(Key::Name(name.to_ascii_lowercase()));
     }
@@ -199,7 +200,12 @@ async fn sign_in_keys(
 async fn check(app: &Shared, keys: &[Key], password: String, hash: Option<String>) -> Reply<bool> {
     let short = password.len() <= MAX_PASSWORD_BYTES;
     let password = if short { password } else { String::new() };
-    let result = app.passwords.verify(password, hash).await;
+    let is_known = matches!(keys, [Key::Browser(_) | Key::Session(_)]);
+    let result = if is_known {
+        app.passwords.verify(password, hash).await
+    } else {
+        app.passwords.verify_of_newcomer(password, hash).await
+    };
     if !matches!(result, Ok(false)) {
         app.limits.give_back(keys);
     }
