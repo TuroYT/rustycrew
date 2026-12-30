@@ -7,7 +7,7 @@ use crate::ui::write_clipboard;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{Text, t};
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{BrowserCopy, BrowserInput};
 use rustycrew_proto::{BrowserMove, ErrorCode, HeldKeys, MouseAction, PageInput};
 use std::cell::RefCell;

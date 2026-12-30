@@ -18,7 +18,7 @@ use crate::thread::editor;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Icon, IconButton, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::{Text, t};
+use rustycrew_i18n::t;
 use rustycrew_proto::{FileContent, FolderRef, media_kind};
 use std::sync::Arc;
 

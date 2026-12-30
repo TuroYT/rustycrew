@@ -55,14 +55,15 @@ impl Lang {
         }
         match set("LANGUAGE") {
             // The first of its languages there is a text in.
-            Some(list) => list
-                .split(':')
-                .find_map(|tag| match Self::from_tag(tag) {
-                    Self::Fr => Some(Self::Fr),
-                    Self::En => (tag.split(['-', '_', '.', '@']).next() == Some("en"))
-                        .then_some(Self::En),
-                })
-                .unwrap_or_default(),
+            Some(list) => {
+                list.split(':')
+                    .find_map(|tag| match Self::from_tag(tag) {
+                        Self::Fr => Some(Self::Fr),
+                        Self::En => (tag.split(['-', '_', '.', '@']).next() == Some("en"))
+                            .then_some(Self::En),
+                    })
+                    .unwrap_or_default()
+            }
             None => Self::from_tag(&locale),
         }
     }
