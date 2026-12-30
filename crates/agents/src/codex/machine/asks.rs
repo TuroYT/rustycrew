@@ -111,13 +111,14 @@ impl Machine {
             Some(Row::Tool(call)) => call.changes.clone(),
             _ => Vec::new(),
         };
-        let reason = reason(params).or_else(|| {
-            let root = params["grantRoot"].as_str()?;
-            Some(format!(
+        // The wider right is always named, first: the words of Codex must not hide it.
+        let grant = params["grantRoot"].as_str().map(|root| {
+            format!(
                 "Codex asks to write anywhere in {}.",
                 self.root.shorten(root)
-            ))
+            )
         });
+        let reason = with_grant(grant, reason(params));
         let body = RequestBody::Approval {
             tool: "apply_patch".to_owned(),
             kind: ToolKind::Edit,
@@ -298,6 +299,13 @@ pub(super) fn reason(params: &Value) -> Option<String> {
     (!text.is_empty()).then(|| cut(text, NOTICE_CHARS).to_owned())
 }
 
+fn with_grant(grant: Option<String>, reason: Option<String>) -> Option<String> {
+    match (grant, reason) {
+        (Some(grant), Some(reason)) => Some(format!("{grant} {reason}")),
+        (grant, reason) => grant.or(reason),
+    }
+}
+
 /// Codex lists what it accepts. A list without the choice means there is none.
 pub(super) fn can_allow_session(params: &Value) -> bool {
     match params["availableDecisions"].as_array() {
@@ -331,4 +339,19 @@ pub(super) fn question(question: &Value) -> Option<Question> {
         options,
         multiple: false,
     })
+}
+
+#[cfg(test)]
+mod grant_tests {
+    use super::with_grant;
+
+    #[test]
+    fn a_reason_does_not_hide_the_wider_right() {
+        let grant = || Some("G.".to_owned());
+        let reason = || Some("R.".to_owned());
+        assert_eq!(with_grant(grant(), reason()).as_deref(), Some("G. R."));
+        assert_eq!(with_grant(grant(), None).as_deref(), Some("G."));
+        assert_eq!(with_grant(None, reason()).as_deref(), Some("R."));
+        assert_eq!(with_grant(None, None), None);
+    }
 }
