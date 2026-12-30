@@ -8,10 +8,11 @@
 //! text in it. Its next stream then starts above every number used before, so a frame
 //! left over from the old stream can never look new.
 
+use crate::util::lock;
 use rustycrew_proto::*;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, mpsc};
 
@@ -84,7 +85,7 @@ impl Hub {
 
     fn state(&self) -> MutexGuard<'_, State> {
         // Nothing panics halfway through an update, so the state is sound even if poisoned.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     /// Registers a client. When its buffer is full, frames are dropped and it receives one `Lagged`.

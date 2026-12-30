@@ -11,6 +11,7 @@ mod upkeep;
 pub(crate) use adding::start;
 pub(crate) use upkeep::keep;
 
+use crate::util::lock;
 use crate::{
     Config, Shared,
     api::{Reply, conflict},
@@ -26,7 +27,7 @@ use rustycrew_store::{ConnectAccount, Store};
 use std::{
     fs, io,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::watch;
 
@@ -116,7 +117,7 @@ impl Connect {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     fn set_health(&self, state: ConnectState, problem: Option<String>) {

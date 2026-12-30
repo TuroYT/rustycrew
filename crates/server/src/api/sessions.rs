@@ -8,6 +8,8 @@
 mod places;
 
 use super::{Reply, conflict, drafts, invalid, not_found, paths, projects};
+use crate::api::NO_PROJECT;
+use crate::util::lock;
 use crate::{
     Shared,
     engine::import::{Past, is_behind},
@@ -24,7 +26,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Mutex as SyncMutex, PoisonError,
+        Mutex as SyncMutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
@@ -182,7 +184,7 @@ fn on_threads<T: Send>(threads: usize, all: &mut [T], work: impl Fn(&mut T) + Sy
         for _ in 0..threads.min(slots.len()) {
             scope.spawn(|| {
                 while let Some(slot) = slots.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let one = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+                    let one = lock(slot).take();
                     if let Some(one) = one {
                         work(one);
                     }
@@ -576,7 +578,7 @@ async fn destination(
     let project = match (id, &place) {
         (Some(id), _) => {
             let found = projects.into_iter().find(|project| project.id == id);
-            found.ok_or_else(|| not_found("This project no longer exists."))?
+            found.ok_or_else(|| not_found(NO_PROJECT))?
         }
         (None, Some(place)) if !place.missing => {
             let path = paths::text(&place.folder)?;

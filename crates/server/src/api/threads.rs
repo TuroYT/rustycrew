@@ -1,6 +1,7 @@
 //! Calls on threads that need more than a hand-over to the engine.
 
-use super::{Reply, not_found};
+use super::Reply;
+use crate::api::existing_thread;
 use crate::{
     Shared,
     engine::{NewThread, limits},
@@ -59,15 +60,7 @@ pub async fn search(app: &Shared, call: ThreadsSearch) -> Reply<Vec<SearchHit>> 
 }
 
 pub async fn items_before(app: &Shared, call: ItemsBefore) -> Reply<ItemPage> {
-    if app
-        .store
-        .thread(&call.thread_id)
-        .await
-        .map_err(internal)?
-        .is_none()
-    {
-        return Err(not_found("This thread no longer exists."));
-    }
+    existing_thread(app, &call.thread_id).await?;
     let (mut items, mut has_older) = app
         .store
         .items_before(

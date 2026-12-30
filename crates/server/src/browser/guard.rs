@@ -14,6 +14,7 @@ use super::{
     tab::{Live, Tab},
 };
 use crate::Shared;
+use crate::util::lock;
 use rustycrew_browser::{
     Cdp,
     address::{self, Reach},
@@ -24,7 +25,7 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     net::IpAddr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::OnceCell;
@@ -83,7 +84,7 @@ impl Hosts {
             return Vec::new();
         };
         let cell = {
-            let mut hosts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut hosts = lock(&self.0);
             if hosts.len() >= MAX_HOSTS {
                 hosts.clear();
             }

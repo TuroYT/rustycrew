@@ -2,13 +2,14 @@
 //! machine, started here or not. One file at a time, resting as long as it worked, and on
 //! again from where each file was left.
 
+use crate::util::lock;
 use crate::{Shared, util::now};
 use rustycrew_agents::history::{Cursor, Source, UsageFile};
 use rustycrew_proto::{AgentId, HistoryProgress, Millis, Settings};
 use rustycrew_store::{CountedFile, CountedRequest};
 use std::{
     sync::{
-        Mutex, PoisonError,
+        Mutex,
         atomic::{AtomicI64, Ordering},
     },
     time::{Duration, Instant},
@@ -35,11 +36,11 @@ pub struct Counting {
 impl Counting {
     /// How far the count is. `None` when nothing is being read.
     pub fn progress(&self) -> Option<HistoryProgress> {
-        *self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.progress)
     }
 
     fn set(&self, progress: Option<HistoryProgress>) {
-        *self.progress.lock().unwrap_or_else(PoisonError::into_inner) = progress;
+        *lock(&self.progress) = progress;
     }
 
     /// Somebody looks at the figures: what was said since the last look is wanted.

@@ -1,6 +1,7 @@
 //! The agents this server can run: built-in ones merged with the user's settings.
 
 use crate::Shared;
+use crate::util::lock;
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use rustycrew_agents::{
     Launch, capabilities,
@@ -11,7 +12,7 @@ use rustycrew_proto::*;
 use rustycrew_store::{KnownAgent, Store};
 use std::{
     collections::BTreeMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::Duration,
 };
 use tokio::{sync::Notify, time::timeout};
@@ -115,7 +116,7 @@ impl Catalog {
     }
 
     fn agents(&self) -> MutexGuard<'_, Vec<Agent>> {
-        self.agents.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.agents)
     }
 
     /// Last known state. Never waits for a probe.

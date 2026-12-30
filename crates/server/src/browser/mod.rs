@@ -21,6 +21,8 @@ mod tests;
 
 pub use agent::{Place, Refusal, Use, Wanted};
 
+use crate::api::existing_thread;
+use crate::util::lock;
 use crate::{
     Shared,
     api::{conflict, not_found},
@@ -35,7 +37,7 @@ use rustycrew_proto::{rpc::BrowserOpen, *};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use tab::{Live, Tab};
@@ -111,7 +113,7 @@ impl Browser {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     pub fn list(&self) -> Vec<BrowserTab> {
@@ -155,8 +157,7 @@ impl Browser {
 
     /// A new tab. Its page opens when somebody looks at it, or uses it.
     pub async fn open(&self, app: &Shared, call: BrowserOpen) -> Result<BrowserTab, RpcError> {
-        let thread = app.store.thread(&call.thread_id).await.map_err(internal)?;
-        let thread = thread.ok_or_else(|| not_found("This thread no longer exists."))?;
+        let thread = existing_thread(app, &call.thread_id).await?;
         let address = match &call.address {
             Some(address) => Some(self.typed(app, address).await?),
             None => None,

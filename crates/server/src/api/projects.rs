@@ -1,6 +1,7 @@
 //! Adding, editing and removing projects.
 
-use super::{Reply, conflict, git_error, invalid, not_found, paths};
+use super::{Reply, conflict, git_error, invalid, paths};
+use crate::api::{existing_project, existing_thread};
 use crate::{
     Shared,
     config::create_private_dir,
@@ -88,10 +89,7 @@ pub async fn scratch(app: &Shared) -> Reply<Project> {
 /// Makes a project of the folder that a thread without a project works in, named like it.
 pub async fn from_thread(app: &Shared, id: &ThreadId) -> Reply<Project> {
     let _alone = EDITING.lock().await;
-    let thread = app.store.thread(id).await.map_err(internal)?;
-    let Some(thread) = thread else {
-        return Err(not_found("This thread no longer exists."));
-    };
+    let thread = existing_thread(app, id).await?;
     let of = app.store.project(&thread.project_id).await;
     if !of.map_err(internal)?.is_some_and(|project| project.scratch) {
         return Err(conflict("This thread already has a project."));
@@ -230,10 +228,7 @@ async fn save(app: &Shared, project: Project) -> Reply<Project> {
 pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
     let sent = call.project;
     let _alone = EDITING.lock().await;
-    let stored = app.store.project(&sent.id).await.map_err(internal)?;
-    let Some(mut project) = stored else {
-        return Err(not_found("This project no longer exists."));
-    };
+    let mut project = existing_project(app, &sent.id).await?;
     project.name = clean_name(&sent.name)?;
     project.pinned = sent.pinned;
     match sent.agent_browser {
@@ -317,9 +312,7 @@ pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAct
 /// Forgets the project and its threads. The folder, its worktrees and branches stay.
 pub async fn remove(app: &Shared, call: ProjectRemove) -> Reply<()> {
     let _alone = EDITING.lock().await;
-    let Some(project) = app.store.project(&call.id).await.map_err(internal)? else {
-        return Err(not_found("This project no longer exists."));
-    };
+    let project = existing_project(app, &call.id).await?;
     let threads = app.store.threads(false).await.map_err(internal)?;
     let archived = app.store.threads(true).await.map_err(internal)?;
     let ids: Vec<ThreadId> = threads

@@ -4,6 +4,7 @@ use super::{
     Reply, conflict, git_error, invalid, not_found,
     workspace::{self, Located},
 };
+use crate::api::existing_project;
 use crate::{Shared, engine::Engine, util::internal};
 use rustycrew_git::{Compare, Repo};
 use rustycrew_proto::{rpc::*, *};
@@ -140,9 +141,7 @@ pub async fn branches(app: &Shared, call: GitBranches) -> Reply<BranchPage> {
 
 /// The repository of a project's folder, `None` when it is not one.
 async fn project_repository(app: &Shared, project: &ProjectId) -> Reply<Option<Repo>> {
-    let Some(project) = app.store.project(project).await.map_err(internal)? else {
-        return Err(not_found("This project no longer exists."));
-    };
+    let project = existing_project(app, project).await?;
     let root = workspace::canonical_folder(&project.path).await?;
     Repo::discover(&root).await.map_err(git_error)
 }

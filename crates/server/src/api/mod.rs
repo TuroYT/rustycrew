@@ -62,6 +62,21 @@ pub(crate) fn git_error(error: GitError) -> RpcError {
     }
 }
 
+pub(crate) const NO_THREAD: &str = "This thread no longer exists.";
+pub(crate) const NO_PROJECT: &str = "This project no longer exists.";
+
+/// The thread a call is about, or the answer that it is gone.
+pub(crate) async fn existing_thread(app: &Shared, id: &ThreadId) -> Reply<Thread> {
+    let found = app.store.thread(id).await.map_err(internal)?;
+    found.ok_or_else(|| not_found(NO_THREAD))
+}
+
+/// The project a call is about, or the answer that it is gone.
+pub(crate) async fn existing_project(app: &Shared, id: &ProjectId) -> Reply<Project> {
+    let found = app.store.project(id).await.map_err(internal)?;
+    found.ok_or_else(|| not_found(NO_PROJECT))
+}
+
 fn done<T: Serialize>(result: Reply<T>) -> Reply<Value> {
     result.and_then(|value| serde_json::to_value(value).map_err(internal))
 }

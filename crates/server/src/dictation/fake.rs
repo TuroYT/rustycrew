@@ -9,6 +9,7 @@
 //! - `busy-once`: the first piece is refused as one too many.
 //! - anything else: everything works.
 
+use crate::util::lock;
 use axum::{
     Router,
     extract::{
@@ -21,7 +22,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use tokio::{net::TcpListener, task::JoinHandle};
 
 /// What it was asked.
@@ -42,7 +43,7 @@ struct Shared(Arc<Mutex<Seen>>);
 
 impl Shared {
     fn seen<T>(&self, change: impl FnOnce(&mut Seen) -> T) -> T {
-        change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        change(&mut lock(&self.0))
     }
 }
 

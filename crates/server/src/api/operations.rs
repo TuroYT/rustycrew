@@ -1,11 +1,12 @@
 //! Pushes, pulls, pull requests and clones that are running: who follows them, who can stop them.
 
 use super::{Reply, conflict};
+use crate::util::lock;
 use crate::{hub::Hub, util::now};
 use rustycrew_git::{GitError, Update, Watch};
 use rustycrew_proto::{GitOperation, GitProgress, GitTarget, Millis, ProgressPhase, ServerFrame};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -20,7 +21,7 @@ pub struct Operations {
 
 impl Operations {
     fn running(&self) -> MutexGuard<'_, HashMap<GitTarget, watch::Sender<bool>>> {
-        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.running)
     }
 
     /// Asks the operation on `target` to stop. `false` when none is running.
@@ -56,7 +57,7 @@ impl Operations {
         let report = {
             let (hub, progress, target) = (hub.clone(), progress.clone(), target.clone());
             move |update: Update<'_>| {
-                let mut state = progress.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut state = lock(&progress);
                 match update {
                     Update::Step(step) => {
                         state.label = step.to_owned();
@@ -139,7 +140,7 @@ impl Running {
     }
 
     fn send(&self, phase: ProgressPhase) {
-        let state = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = lock(&self.progress);
         self.hub.broadcast(frame(
             &self.target,
             self.operation,

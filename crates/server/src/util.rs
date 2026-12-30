@@ -2,7 +2,10 @@
 
 use rustycrew_proto::{ErrorCode, Millis, RpcError};
 use sha2::{Digest, Sha256};
-use std::fmt::{Display, Write};
+use std::{
+    fmt::{Display, Write},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 pub fn now() -> Millis {
     std::time::SystemTime::now()
@@ -13,6 +16,12 @@ pub fn now() -> Millis {
 /// A sortable unique id with a readable prefix, e.g. `thr_0192…`.
 pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::now_v7().simple())
+}
+
+/// Locks a mutex that another thread may have left by panicking: nothing here panics halfway
+/// through an update, so what it guards is sound.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Logs the cause and gives the user a message without internals.

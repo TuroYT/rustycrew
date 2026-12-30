@@ -1,5 +1,6 @@
 //! Terminals of every project and thread, and which clients watch them.
 
+use crate::util::lock;
 use crate::{
     Shared,
     api::is_pending,
@@ -12,7 +13,7 @@ use rustycrew_term::{TermError, TermEvent, TermSpec, Terminal};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::Duration,
 };
 use tokio::{
@@ -61,7 +62,7 @@ impl Terminals {
     }
 
     fn entries(&self) -> MutexGuard<'_, BTreeMap<TerminalId, Entry>> {
-        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.entries)
     }
 
     pub fn list(&self) -> Vec<TerminalInfo> {
