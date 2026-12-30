@@ -14,6 +14,8 @@ pub(super) struct Timeline {
     /// background task ends.
     places: HashMap<String, Place>,
     open: HashMap<String, OpenRow>,
+    /// What is known of commands that have run for long.
+    verdicts: HashMap<ItemId, Verdict>,
     /// When text must be written to the store. Set while some is not.
     pub flush_at: Option<Instant>,
 }
@@ -27,6 +29,15 @@ struct Place {
     ordinal: i64,
     created_at: Millis,
     ended_at: Option<Millis>,
+}
+
+/// What a command left running turned out to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// It never ends. It stays one, or its thread would be told as finished twice.
+    Server,
+    /// It is work, at least until this time.
+    Works(Millis),
 }
 
 /// A row that still changes.
@@ -158,25 +169,44 @@ impl Timeline {
         u32::try_from(self.left_behind().count()).unwrap_or(u32::MAX)
     }
 
-    /// Those that count as work at `now`, and when the next of them stops to. Agents count
-    /// for as long as they run, commands only for `patience`: a server never ends.
-    pub fn working(&self, now: Millis, patience: Millis) -> (u32, Option<Millis>) {
+    /// Those that count as work, and when to look whether the next of them is a server. A
+    /// command gets `patience` before the first look.
+    pub fn working(&self, patience: Millis) -> (u32, Option<Millis>) {
         let (mut count, mut next) = (0_u32, None::<Millis>);
         for (item, call) in self.left_behind() {
-            let is_agent = call.kind == ToolKind::Subagent
-                || call.agent.is_some()
-                // It resumed a subagent.
-                || call.name == "SendMessage";
-            if !is_agent {
-                let until = item.created_at.saturating_add(patience);
-                if until <= now {
+            if !surely_ends(call) {
+                let Some(until) = self.look_at(item, patience) else {
                     continue;
-                }
+                };
                 next = Some(next.map_or(until, |next| next.min(until)));
             }
             count = count.saturating_add(1);
         }
         (count, next)
+    }
+
+    /// When to look at a command. `None` for a server.
+    fn look_at(&self, item: &Item, patience: Millis) -> Option<Millis> {
+        match self.verdicts.get(&item.id) {
+            Some(Verdict::Server) => None,
+            Some(Verdict::Works(until)) => Some(*until),
+            None => Some(item.created_at.saturating_add(patience)),
+        }
+    }
+
+    /// The commands to look at now.
+    pub fn suspects(&self, now: Millis, patience: Millis) -> Vec<(ItemId, ToolCall)> {
+        self.left_behind()
+            .filter(|(_, call)| !surely_ends(call))
+            .filter(|(item, _)| self.look_at(item, patience).is_some_and(|at| at <= now))
+            .map(|(item, call)| (item.id.clone(), call.clone()))
+            .collect()
+    }
+
+    pub fn judge(&mut self, id: ItemId, verdict: Verdict) {
+        let open: HashSet<&ItemId> = self.open.values().map(|row| &row.item.id).collect();
+        self.verdicts.retain(|id, _| open.contains(id));
+        self.verdicts.insert(id, verdict);
     }
 
     /// Subagents at work. A workflow is not one: see [`super::crew::Book::at_work`].
@@ -213,6 +243,14 @@ impl Timeline {
         closed.sort_by_key(|item| item.ordinal);
         closed
     }
+}
+
+/// Agents do, and what an agent watches to be told about it.
+fn surely_ends(call: &ToolCall) -> bool {
+    call.kind == ToolKind::Subagent
+        || call.agent.is_some()
+        // The first resumed a subagent.
+        || matches!(call.name.as_str(), "SendMessage" | "Monitor")
 }
 
 impl Actor {
@@ -525,10 +563,37 @@ mod tests {
         );
         assert_eq!(timeline.background_count(), 2);
         let began = timeline.open["nested"].item.created_at;
-        let (count, next) = timeline.working(began, 1000);
-        assert_eq!((count, next), (2, Some(began + 1000)));
-        assert_eq!(timeline.working(began + 999, 1000).0, 2);
-        // At the bound, only the subagent is left.
-        assert_eq!(timeline.working(began + 1000, 1000), (1, None));
+        let nested = timeline.open["nested"].item.id.clone();
+        let suspects = |timeline: &Timeline, at| {
+            let found = timeline.suspects(at, 1000).into_iter();
+            found.map(|(id, _)| id).collect::<Vec<_>>()
+        };
+        assert_eq!(timeline.working(1000), (2, Some(began + 1000)));
+        assert!(suspects(&timeline, began + 999).is_empty());
+        assert_eq!(
+            suspects(&timeline, began + 1000),
+            std::slice::from_ref(&nested)
+        );
+        // It still counts, and is looked at again later.
+        timeline.judge(nested.clone(), Verdict::Works(began + 5000));
+        assert_eq!(timeline.working(1000), (2, Some(began + 5000)));
+        assert!(suspects(&timeline, began + 4999).is_empty());
+        assert_eq!(
+            suspects(&timeline, began + 5000),
+            std::slice::from_ref(&nested)
+        );
+        // Of a server, only the subagent is left.
+        timeline.judge(nested, Verdict::Server);
+        assert_eq!(timeline.working(1000), (1, None));
+        assert!(suspects(&timeline, Millis::MAX).is_empty());
+        assert_eq!(timeline.background_count(), 2);
+        // What an agent watches is work for as long as it lasts.
+        let mut watched = background(ToolKind::Command);
+        if let ItemBody::Tool(call) = &mut watched {
+            call.name = "Monitor".into();
+        }
+        put(&mut timeline, "watched", None, watched);
+        assert_eq!(timeline.working(1000), (2, None));
+        assert!(suspects(&timeline, Millis::MAX).is_empty());
     }
 }

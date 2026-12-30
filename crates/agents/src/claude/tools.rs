@@ -454,6 +454,15 @@ pub(super) fn in_background(result: &Value) -> bool {
     ) || result["backgroundTaskId"].is_string()
 }
 
+/// The file that a command in the background prints to, which its answer names.
+pub fn output_file(call: &ToolCall) -> Option<std::path::PathBuf> {
+    const END: &str = ".output";
+    let (_, rest) = call.output.split_once("Output is being written to: ")?;
+    let line = rest.lines().next()?;
+    let end = line.rfind(END)? + END.len();
+    Some(line[..end].into())
+}
+
 pub(super) fn questions(input: &Value) -> Vec<Question> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -491,6 +500,26 @@ mod tests {
 
     fn patch_of(changes: &[FileChange]) -> &str {
         changes[0].patch.as_deref().unwrap()
+    }
+
+    #[test]
+    fn the_file_of_a_background_command_is_read_from_its_answer() {
+        let file = |output: &str| {
+            output_file(&ToolCall {
+                output: output.into(),
+                ..ToolCall::new("Bash", ToolKind::Command, "x")
+            })
+        };
+        let said = "Command running in background with ID: b1. Output is being written to: ";
+        let after = " You will be notified when it completes.\nSession cwd remains /a.output";
+        for path in ["/tmp/my.output dir/tasks/b1.output", r"C:\Temp\é\b1.output"] {
+            assert_eq!(file(&format!("{said}{path}.{after}")), Some(path.into()));
+            assert_eq!(file(&format!("{said}{path}")), Some(path.into()));
+        }
+        for text in ["", said, "b1.output", "Monitor started (task b1)"] {
+            assert_eq!(file(text), None, "{text}");
+        }
+        assert_eq!(file(&format!("{said}\n/tmp/b1.output")), None);
     }
 
     #[test]

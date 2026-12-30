@@ -98,8 +98,13 @@ struct Timing {
     idle: Duration,
     /// The same while something it started still runs in the background.
     background: Duration,
-    /// How long a command left running counts as work. After that it is a server.
+    /// How long a command left running counts as work before anybody looks whether it is a
+    /// server.
     command_working: Duration,
+    /// How long until the next look at one that is not.
+    look_again: Duration,
+    /// Whether what prints to a file waits for connections, if that can be told.
+    listens: fn(&std::path::Path) -> Option<bool>,
     /// How long a thread still counts as at work once the last background task ended: the
     /// agent starts a turn about it.
     handover: Duration,
@@ -116,6 +121,8 @@ impl Default for Timing {
             idle: Duration::from_secs(15 * 60),
             background: Duration::from_secs(4 * 60 * 60),
             command_working: Duration::from_secs(10 * 60),
+            look_again: Duration::from_secs(60),
+            listens: rustycrew_platform::ports::listens_behind,
             handover: Duration::from_secs(8),
             flush: Duration::from_millis(500),
             last_job: Duration::from_secs(5),

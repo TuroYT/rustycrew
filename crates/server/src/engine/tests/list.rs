@@ -3,6 +3,7 @@
 use super::*;
 use crate::engine::{alarm, housekeeping};
 use rustycrew_proto::PermissionMode::*;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const HOUR: Millis = 60 * 60 * 1000;
 const DAY: Millis = 24 * HOUR;
@@ -250,10 +251,18 @@ async fn a_thread_is_done_only_when_its_background_agent_is() {
 
 #[tokio::test]
 async fn a_server_left_running_does_not_keep_a_thread_working() {
-    let timing = Timing {
-        command_working: Duration::from_millis(1500),
-        ..quick()
-    };
+    // Where the system does not tell what a command is, time decides.
+    for listens in [|_: &Path| Some(true), |_: &Path| None] {
+        let timing = Timing {
+            command_working: Duration::from_millis(1500),
+            listens,
+            ..quick()
+        };
+        a_server_is_left_running(timing).await;
+    }
+}
+
+async fn a_server_is_left_running(timing: Timing) {
     let mut world = World::with(timing).await;
     let id = world.start("devserver").await;
     let view = world.until(&id, |view| view.thread.reason.is_some()).await;
@@ -277,6 +286,73 @@ async fn a_server_left_running_does_not_keep_a_thread_working() {
     );
     world.restart().await;
     assert_eq!(world.view(&id).await.thread.reason, None);
+}
+
+#[tokio::test]
+async fn a_long_command_keeps_a_thread_working_until_it_is_a_server() {
+    static LOOKS: AtomicU32 = AtomicU32::new(0);
+    static LISTENS: AtomicBool = AtomicBool::new(false);
+    let timing = Timing {
+        command_working: Duration::from_millis(100),
+        look_again: Duration::from_millis(50),
+        listens: |file| {
+            assert!(file.ends_with("tasks/s1.output"), "{file:?}");
+            LOOKS.fetch_add(1, Ordering::Relaxed);
+            Some(LISTENS.load(Ordering::Relaxed))
+        },
+        ..quick()
+    };
+    let world = World::with(timing).await;
+    let (_, mut frames) = world.app.hub.connect();
+    let id = world.start("devserver").await;
+    // Looked at several times past its time as a young command.
+    let end = Instant::now() + PATIENCE;
+    while LOOKS.load(Ordering::Relaxed) < 5 {
+        assert!(Instant::now() < end, "nobody looks");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let view = world.view(&id).await;
+    assert!(view.thread.is_working() && !view.thread.is_done());
+
+    LISTENS.store(true, Ordering::Relaxed);
+    world.until(&id, |view| view.thread.is_done()).await;
+    // It stays a server, and nobody looks any more.
+    let looks = LOOKS.load(Ordering::Relaxed);
+    LISTENS.store(false, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(LOOKS.load(Ordering::Relaxed), looks);
+    assert!(world.view(&id).await.thread.is_done());
+    let mut before = None;
+    let mut news = Vec::new();
+    while let Ok(frame) = frames.try_recv() {
+        if let ServerFrame::Shell {
+            change: ShellChange::Thread { thread },
+        } = frame
+        {
+            news.extend(News::of(before, &thread));
+            before = Some(thread.shown_status());
+        }
+    }
+    assert_eq!(news, [News::Finished]);
+}
+
+/// Looking at a command again and again does not keep its agent for ever.
+#[tokio::test]
+async fn an_agent_whose_command_never_ends_leaves_in_the_end() {
+    let timing = Timing {
+        command_working: Duration::from_millis(50),
+        look_again: Duration::from_millis(50),
+        background: Duration::from_millis(1500),
+        listens: |_| Some(false),
+        ..quick()
+    };
+    let world = World::with(timing).await;
+    let id = world.start("devserver").await;
+    let view = world.until(&id, |view| view.thread.reason.is_some()).await;
+    assert!(view.thread.is_working());
+    let view = world.until(&id, |view| view.thread.reason.is_none()).await;
+    assert_eq!(view.thread.status, ThreadStatus::Idle);
+    assert_eq!(tools(&view)[0].status, ToolStatus::Cancelled);
 }
 
 #[tokio::test]

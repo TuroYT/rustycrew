@@ -12,14 +12,23 @@ use super::{
     resume,
     session::Live,
     setup::{self, Progress},
+    timeline::Verdict,
     workspace::{self, Created},
     writer,
 };
 use crate::util::{internal, new_id, now};
-use rustycrew_agents::{AgentCommand, Failure, capabilities};
+use rustycrew_agents::{AgentCommand, Failure, capabilities, output_file};
 use rustycrew_platform::shell::Shell;
 use rustycrew_proto::*;
+use std::time::Duration;
 use tokio::time::Instant;
+
+/// How long a look at the commands left running may take.
+const LOOK_LIMIT: Duration = Duration::from_secs(5);
+
+fn millis(time: Duration) -> Millis {
+    Millis::try_from(time.as_millis()).unwrap_or(Millis::MAX)
+}
 
 /// The turn in progress.
 pub(super) struct OpenTurn {
@@ -511,10 +520,10 @@ impl Actor {
             return changed;
         }
         let timing = &self.app.engine.timing;
-        let patience = Millis::try_from(timing.command_working.as_millis()).unwrap_or(Millis::MAX);
+        let patience = millis(timing.command_working);
         let (at, clock) = (now(), Instant::now());
         let count = self.timeline.background_count();
-        let (working, next) = self.timeline.working(at, patience);
+        let (working, next) = self.timeline.working(patience);
         let was_working = self.thread.is_working();
         if working > 0 || !follow_up {
             self.hold = None;
@@ -539,13 +548,50 @@ impl Actor {
         }
         self.review_at = held.or_else(|| {
             let left = u64::try_from(next?.saturating_sub(at)).unwrap_or(0);
-            Some(clock + std::time::Duration::from_millis(left))
+            Some(clock + Duration::from_millis(left))
         });
         changed
     }
 
-    /// A deadline passed: a wait for the agent's next turn, or a command's time as work.
+    /// Finds out which commands that have run for long are servers.
+    async fn look_at_commands(&mut self) {
+        let timing = self.app.engine.timing;
+        let suspects = self
+            .timeline
+            .suspects(now(), millis(timing.command_working));
+        if suspects.is_empty() {
+            return;
+        }
+        let look = tokio::task::spawn_blocking(move || {
+            let listens = |call: &ToolCall| (timing.listens)(&output_file(call)?);
+            let seen = suspects.into_iter();
+            seen.map(|(id, call)| (id, listens(&call)))
+                .collect::<Vec<_>>()
+        });
+        let Ok(Ok(seen)) = tokio::time::timeout(LOOK_LIMIT, look).await else {
+            // As if they were servers: what cannot be seen must not keep a thread working.
+            let suspects = self
+                .timeline
+                .suspects(now(), millis(timing.command_working));
+            for (id, _) in suspects {
+                self.timeline.judge(id, Verdict::Server);
+            }
+            return;
+        };
+        let again = now().saturating_add(millis(timing.look_again));
+        for (id, listens) in seen {
+            let verdict = match listens {
+                Some(false) => Verdict::Works(again),
+                // Where nobody can tell, time decides.
+                Some(true) | None => Verdict::Server,
+            };
+            self.timeline.judge(id, verdict);
+        }
+    }
+
+    /// A deadline passed: a wait for the agent's next turn, or for a look at a command.
     pub(super) async fn review(&mut self) -> Reply<()> {
+        self.look_at_commands().await;
         if self.follow_rows(false) {
             self.save_alone().await?;
         }
