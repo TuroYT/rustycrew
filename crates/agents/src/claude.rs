@@ -16,6 +16,7 @@ mod tasks;
 mod tools;
 mod usage;
 mod workflow;
+pub use tools::output_file;
 
 pub(crate) use crate::text::one_line;
 use crate::{

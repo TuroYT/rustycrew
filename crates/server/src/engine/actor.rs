@@ -145,7 +145,10 @@ impl Actor {
                 continue;
             }
             let wake = actor.sleep(&mut mailbox, idle_at).await;
-            if !matches!(wake, Wake::Idle) {
+            if matches!(wake, Wake::Review) {
+                // Nothing happened: looking at a command does not make it live longer.
+                idle_at = idle_at.min(actor.idle_at());
+            } else if !matches!(wake, Wake::Idle) {
                 idle_at = actor.idle_at();
             } else if actor.leave(&mailbox).await {
                 return;

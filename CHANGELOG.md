@@ -11,6 +11,12 @@ All notable changes to this project are written here. The format follows
 - Snapshots leave out files over 1 MB that git does not follow, instead of 50 MB. They filled `.git`
   with a second copy of renders and photos. Going back leaves these files as they are.
 
+### Fixed
+
+- A thread stays "Working" while a command it left in the background runs for more than 10 minutes.
+  Only a command that answers on a port is taken for a server. On Windows, this holds for the commands
+  that Claude Code watches with Monitor.
+
 ## [0.3.2] - 2026-12-29
 
 Not tried yet: video playback in the desktop window, the sounds by ear, and resuming after a real
