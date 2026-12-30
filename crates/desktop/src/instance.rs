@@ -2,7 +2,7 @@
 
 use crate::folder::Folder;
 use anyhow::{Context, bail};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions, TryLockError},
@@ -100,12 +100,7 @@ fn claim_within(folder: &Folder, patience: Duration) -> anyhow::Result<Option<In
         .truncate(false)
         .write(true)
         .open(&path)
-        .with_context(|| {
-            t!(
-                format!("cannot open {}", path.display()),
-                format!("impossible d’ouvrir {}", path.display())
-            )
-        })?;
+        .with_context(|| tf!("cannot open {}", "impossible d’ouvrir {}", path.display()))?;
     let started = Instant::now();
     loop {
         match file.try_lock() {
@@ -119,9 +114,10 @@ fn claim_within(folder: &Folder, patience: Duration) -> anyhow::Result<Option<In
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(error)) => {
                 return Err(error).with_context(|| {
-                    t!(
-                        format!("cannot lock {}", path.display()),
-                        format!("impossible de verrouiller {}", path.display())
+                    tf!(
+                        "cannot lock {}",
+                        "impossible de verrouiller {}",
+                        path.display()
                     )
                 });
             }

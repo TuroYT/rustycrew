@@ -40,7 +40,7 @@ use crate::palette::{CommandPalette, Page};
 use crate::panel::git::{GitDialog, GitDialogHost};
 use float::Anchor;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{ProjectId, TerminalId, ThreadId};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
@@ -252,7 +252,7 @@ pub fn copy(app: crate::app::App, text: String, what: &'static str) {
         if write_clipboard(&text).await {
             app.ui
                 .toasts
-                .at_focus(t!(format!("{what} copied"), format!("Copié : {what}")));
+                .at_focus(tf!("{what} copied", "Copié : {what}"));
         } else {
             app.ui.toasts.error(
                 t!(

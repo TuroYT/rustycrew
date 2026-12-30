@@ -13,7 +13,7 @@ use super::dialog::AlertDialog;
 use crate::app::use_app;
 use crate::router::Route;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::common;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -123,7 +123,7 @@ fn question(
             .collect_view();
         view! {
             // First in line for the focus: Enter alone must not destroy anything.
-            <Button attr:autofocus=true on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
+            <Button attr:autofocus=true on:click=move |_| close()>{common::CANCEL.get()}</Button>
             {choices}
         }
         .into_any()

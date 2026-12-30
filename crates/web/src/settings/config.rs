@@ -4,7 +4,7 @@
 use crate::app::use_app;
 use crate::ui::{Segmented, Select, SelectOption, Switch};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::{
     AgentId, AgentInfo, AgentSettings, AgentStatus, EffortInfo, PermissionMode, RunConfig,
 };
@@ -189,7 +189,7 @@ pub fn ConfigPicker(
             </Show>
             <div class="config-row">
                 <div>
-                    <span class="setting-label">{t!("Permissions", "Autorisations")}</span>
+                    <span class="setting-label">{common::PERMISSIONS.get()}</span>
                     <p class="note">{move || value.with(|c| c.mode).hint()}</p>
                 </div>
                 // Rebuilt when the agent changes, since each agent offers its own modes.
@@ -197,7 +197,7 @@ pub fn ConfigPicker(
                     let modes = agent.with(|agent| modes_for(agent.as_ref()));
                     view! {
                         <Segmented
-                            label={t!("Permissions", "Autorisations")} options=mode_choices(&modes) disabled
+                            label={common::PERMISSIONS.get()} options=mode_choices(&modes) disabled
                             value=Signal::derive(move || value.with(|c| c.mode))
                             on_change=move |mode| {
                                 let mut next = value.get_untracked();

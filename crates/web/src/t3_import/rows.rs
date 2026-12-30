@@ -4,7 +4,7 @@ use super::Importer;
 use super::pick::{Parts, boxed, count_words, parts, state_words, ticked};
 use crate::ui::{Checkbox, Glyph, Icon};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{ImportChange, ImportGroup, ImportLine};
 
 /// More lines than this of what cannot be chosen, or is not worth it, wait behind a button.
@@ -39,7 +39,7 @@ pub(super) fn Group(importer: Importer, group: ImportGroup) -> impl IntoView {
         <section class="sessions-folder" aria-label=label>
             <header class="sessions-head">
                 <Checkbox
-                    label=t!(format!("All of {label}"), format!("Tout : {label}")) bare=true
+                    label=tf!("All of {label}", "Tout : {label}") bare=true
                     disabled=Signal::derive(move || locked || busy.get())
                     checked=Signal::derive(move || state.get().0)
                     partly=Signal::derive(move || state.get().1)

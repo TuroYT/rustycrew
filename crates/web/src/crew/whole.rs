@@ -9,7 +9,7 @@ use crate::thread::chat::Chat;
 use crate::thread::timeline::Excerpt;
 use crate::ui::{Button, Skeleton};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::CrewWorkGet;
 use rustycrew_proto::*;
 use std::collections::HashSet;
@@ -188,7 +188,7 @@ fn Attempt(id: CrewId) -> impl IntoView {
             <div class="empty" role="alert">
                 <h2>{t!("Could not load its work", "Impossible de charger son travail")}</h2>
                 <p>{error.message}</p>
-                <Button on:click=retry>{t!("Try again", "Réessayer")}</Button>
+                <Button on:click=retry>{common::TRY_AGAIN.get()}</Button>
             </div>
         }
         .into_any(),

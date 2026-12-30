@@ -18,7 +18,7 @@ use crate::app::{App, use_app};
 use crate::ui::{Button, Choice, Glyph, Icon, Question, Size, focused};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{TerminalClose, TerminalOpen};
 use rustycrew_proto::{ProjectAction, TerminalId, TerminalInfo};
 use std::cell::RefCell;
@@ -63,9 +63,10 @@ fn warning(terminals: &[TerminalInfo]) -> Option<Question> {
     terminals.iter().find(running)?;
     if let [only] = terminals {
         return Some(Question::new(
-            t!(
-                format!("Close terminal \"{}\"?", only.title),
-                format!("Fermer le terminal « {} » ?", only.title)
+            tf!(
+                "Close terminal \"{}\"?",
+                "Fermer le terminal « {} » ?",
+                only.title
             ),
             t!(
                 "This stops the running process and clears its history.",
@@ -78,19 +79,15 @@ fn warning(terminals: &[TerminalInfo]) -> Option<Question> {
         .map(|t| format!("\"{}\"", t.title))
         .collect();
     Some(Question::new(
-        t!(
-            format!("Close {} terminals?", terminals.len()),
-            format!("Fermer {} terminaux ?", terminals.len())
+        tf!(
+            "Close {} terminals?",
+            "Fermer {} terminaux ?",
+            terminals.len()
         ),
-        t!(
-            format!(
-                "This stops their running processes and clears their histories: {}.",
-                names.join(", ")
-            ),
-            format!(
-                "Leurs processus en cours s’arrêtent et leurs historiques sont effacés : {}.",
-                names.join(", ")
-            )
+        tf!(
+            "This stops their running processes and clears their histories: {}.",
+            "Leurs processus en cours s’arrêtent et leurs historiques sont effacés : {}.",
+            names.join(", ")
         ),
     ))
 }
@@ -103,10 +100,7 @@ pub fn close(app: App, terminals: Vec<TerminalInfo>, after: impl Fn() + Send + S
     let question = warning(&terminals).filter(|_| asks);
     let label = match terminals.len() {
         1 => t!("Close terminal", "Fermer le terminal").to_owned(),
-        many => t!(
-            format!("Close {many} terminals"),
-            format!("Fermer {many} terminaux")
-        ),
+        many => tf!("Close {many} terminals", "Fermer {many} terminaux"),
     };
     let act = move || {
         for terminal in &terminals {
@@ -506,15 +500,12 @@ fn Tools(deck: Deck) -> impl IntoView {
     let split = move |name: &'static str| {
         Signal::derive(move || {
             if full.get() {
-                t!(
-                    format!("Split Terminal {name} (max {MOST} per group)"),
-                    format!("Diviser le terminal {name} (max. {MOST} par groupe)")
+                tf!(
+                    "Split Terminal {name} (max {MOST} per group)",
+                    "Diviser le terminal {name} (max. {MOST} par groupe)"
                 )
             } else {
-                t!(
-                    format!("Split Terminal {name}"),
-                    format!("Diviser le terminal {name}")
-                )
+                tf!("Split Terminal {name}", "Diviser le terminal {name}")
             }
         })
     };
@@ -625,12 +616,7 @@ fn Row(deck: Deck, id: TerminalId) -> impl IntoView {
             .with(|layout| id.with_value(|id| layout.active.as_ref() == Some(id)))
     });
     let title = Memo::new(move |_| id.with_value(|id| deck.title(id)));
-    let close_label = move || {
-        t!(
-            format!("Close {}", title.get()),
-            format!("Fermer {}", title.get())
-        )
-    };
+    let close_label = move || tf!("Close {}", "Fermer {}", title.get());
     view! {
         <div class="panel-tab" class:chosen=active>
             <button

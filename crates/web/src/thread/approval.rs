@@ -16,7 +16,7 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::{RequestRespond, ThreadPatch, ThreadUpdate, TurnInterrupt};
 use rustycrew_proto::*;
 use serde_json::Value;
@@ -263,7 +263,7 @@ fn deed_of(kind: ToolKind, tool: &str) -> String {
         ToolKind::Read | ToolKind::Search => t!("read", "lire").to_owned(),
         ToolKind::Web => t!("look up", "consulter").to_owned(),
         ToolKind::Mcp | ToolKind::Subagent | ToolKind::Other => {
-            t!(format!("use {tool}"), format!("utiliser {tool}"))
+            tf!("use {tool}", "utiliser {tool}")
         }
     }
 }
@@ -350,17 +350,11 @@ fn Approval(
                     ),
                     move || reply.accept_edits(),
                 )
-                .tip(t!(
-                    format!(
-                        "Changes the permissions of this thread to “{}”. {}",
-                        PermissionMode::AcceptEdits.label(),
-                        PermissionMode::AcceptEdits.hint()
-                    ),
-                    format!(
-                        "Passe les autorisations de ce fil à « {} ». {}",
-                        PermissionMode::AcceptEdits.label(),
-                        PermissionMode::AcceptEdits.hint()
-                    )
+                .tip(tf!(
+                    "Changes the permissions of this thread to “{}”. {}",
+                    "Passe les autorisations de ce fil à « {} ». {}",
+                    PermissionMode::AcceptEdits.label(),
+                    PermissionMode::AcceptEdits.hint()
                 ))
                 .shortcut(digit("2").filter(|_| !can_allow_session).map(str::to_owned))
                 .into(),
@@ -386,7 +380,7 @@ fn Approval(
             });
         };
         entries.push(
-            MenuEntry::item(t!("Cancel", "Annuler"), stop)
+            MenuEntry::item(common::CANCEL.get(), stop)
                 .tip(t!("Stops the turn", "Arrête le tour"))
                 .into(),
         );
@@ -397,7 +391,7 @@ fn Approval(
     let head = match who {
         Some(who) => view! {
             <p class="crew-asks">
-                <strong dir="auto">{who}</strong>{t!(format!(" asks to {}", deed_of(kind, &tool)), format!(" demande à {}", deed_of(kind, &tool)))}
+                <strong dir="auto">{who}</strong>{tf!(" asks to {}", " demande à {}", deed_of(kind, &tool))}
             </p>
         }
         .into_any(),
@@ -528,19 +522,17 @@ fn Asked(text: String, code: bool) -> impl IntoView {
         )),
     };
     let end_view = end.map(|(hidden, tail)| {
-        let text = if one(hidden) {
-            t!(
-                format!("… {hidden} character in the middle is not shown. The text ends with:"),
-                format!("… {hidden} caractère au milieu n’est pas affiché. Le texte se termine par :")
-            )
-        } else {
-            t!(
-                format!("… {hidden} characters in the middle are not shown. The text ends with:"),
-                format!(
-                    "… {hidden} caractères au milieu ne sont pas affichés. Le texte se termine par :"
-                )
-            )
-        };
+        let text = plural!(
+            hidden,
+            [
+                "… {hidden} character in the middle is not shown. The text ends with:",
+                "… {hidden} characters in the middle are not shown. The text ends with:"
+            ],
+            [
+                "… {hidden} caractère au milieu n’est pas affiché. Le texte se termine par :",
+                "… {hidden} caractères au milieu ne sont pas affichés. Le texte se termine par :"
+            ]
+        );
         view! {
             <p class="approval-note">{text}</p>
             <Part text=tail code last=true on_clip=move |cut| clipped.update(|c| c.1 = cut)/>

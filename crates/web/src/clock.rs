@@ -2,7 +2,7 @@
 
 use crate::prefs::TimeFormat;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::Millis;
 use std::cell::RefCell;
 use std::time::Duration;
@@ -20,14 +20,11 @@ pub fn ago(now: Millis, at: Millis) -> String {
     if age < MINUTE {
         t!("now", "à l’instant").into()
     } else if age < HOUR {
-        t!(
-            format!("{}m", age / MINUTE),
-            format!("{} min", age / MINUTE)
-        )
+        tf!("{}m", "{} min", age / MINUTE)
     } else if age < DAY {
-        t!(format!("{}h", age / HOUR), format!("{} h", age / HOUR))
+        tf!("{}h", "{} h", age / HOUR)
     } else {
-        t!(format!("{}d", age / DAY), format!("{} j", age / DAY))
+        tf!("{}d", "{} j", age / DAY)
     }
 }
 
@@ -42,15 +39,9 @@ pub fn ago_long(now: Millis, at: Millis) -> String {
     if age < 5 * SECOND {
         t!("just now", "à l’instant").into()
     } else if age < MINUTE {
-        t!(
-            format!("{}s ago", age / SECOND),
-            format!("il y a {} s", age / SECOND)
-        )
+        tf!("{}s ago", "il y a {} s", age / SECOND)
     } else {
-        t!(
-            format!("{} ago", ago(now, at)),
-            format!("il y a {}", ago(now, at))
-        )
+        tf!("{} ago", "il y a {}", ago(now, at))
     }
 }
 
@@ -58,7 +49,7 @@ pub fn ago_long(now: Millis, at: Millis) -> String {
 pub fn until(now: Millis, at: Millis) -> String {
     match ago(at, now) {
         soon if is_now(&soon) => soon,
-        rest => t!(format!("in {rest}"), format!("dans {rest}")),
+        rest => tf!("in {rest}", "dans {rest}"),
     }
 }
 
@@ -67,15 +58,9 @@ pub fn short_duration(millis: i64) -> String {
     let millis = millis.max(0);
     let (minutes, hours) = (millis / MINUTE, millis / HOUR);
     match (hours, minutes) {
-        (0, 0) => t!(
-            format!("{}s", millis / SECOND),
-            format!("{} s", millis / SECOND)
-        ),
-        (0, _) => t!(format!("{minutes}m"), format!("{minutes} min")),
-        _ => t!(
-            format!("{hours}h {}m", minutes % 60),
-            format!("{hours} h {} min", minutes % 60)
-        ),
+        (0, 0) => tf!("{}s", "{} s", millis / SECOND),
+        (0, _) => tf!("{minutes}m", "{minutes} min"),
+        _ => tf!("{hours}h {}m", "{hours} h {} min", minutes % 60),
     }
 }
 
@@ -84,15 +69,12 @@ pub fn live_duration(millis: i64) -> String {
     let seconds = millis.max(0) / SECOND;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match (hours, minutes, seconds) {
-        (0, 0, _) => t!(format!("{seconds}s"), format!("{seconds} s")),
-        (0, _, _) => t!(
-            format!("{minutes}m {seconds}s"),
-            format!("{minutes} min {seconds} s")
-        ),
-        (_, 0, 0) => t!(format!("{hours}h"), format!("{hours} h")),
-        _ => t!(
-            format!("{hours}h {minutes}m {seconds}s"),
-            format!("{hours} h {minutes} min {seconds} s")
+        (0, 0, _) => tf!("{seconds}s", "{seconds} s"),
+        (0, _, _) => tf!("{minutes}m {seconds}s", "{minutes} min {seconds} s"),
+        (_, 0, 0) => tf!("{hours}h", "{hours} h"),
+        _ => tf!(
+            "{hours}h {minutes}m {seconds}s",
+            "{hours} h {minutes} min {seconds} s"
         ),
     }
 }
@@ -101,13 +83,10 @@ pub fn live_duration(millis: i64) -> String {
 pub fn duration(millis: i64) -> String {
     let millis = millis.max(0);
     if millis < SECOND {
-        t!(format!("{millis}ms"), format!("{millis} ms"))
+        tf!("{millis}ms", "{millis} ms")
     } else if millis < 10 * SECOND {
         let (seconds, tenths) = (millis / SECOND, millis % SECOND / 100);
-        t!(
-            format!("{seconds}.{tenths}s"),
-            format!("{seconds},{tenths} s")
-        )
+        tf!("{seconds}.{tenths}s", "{seconds},{tenths} s")
     } else {
         live_duration(millis)
     }
@@ -233,8 +212,8 @@ pub fn timestamp(now: Millis, at: Millis, format: TimeFormat) -> String {
     let time = time_of_day(at, format);
     match day_from(local_day(now), local_day(at)) {
         Day::Today => time,
-        Day::Yesterday => t!(format!("yesterday at {time}"), format!("hier à {time}")),
-        Day::Tomorrow => t!(format!("tomorrow at {time}"), format!("demain à {time}")),
+        Day::Yesterday => tf!("yesterday at {time}", "hier à {time}"),
+        Day::Tomorrow => tf!("tomorrow at {time}", "demain à {time}"),
         Day::Other { year } => {
             let mut parts: Options = vec![
                 ("day", Choice::Text("2-digit")),

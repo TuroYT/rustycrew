@@ -9,7 +9,7 @@ use crate::thread::editor;
 use crate::ui::{Align, Glyph, Icon, MenuButton, MenuEntry, PrMark};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::GitSwitch;
 use rustycrew_proto::{
     Branch as GitBranch, CheckState, Editor, FolderRef, Project, PullRequest, Thread, ThreadId,
@@ -101,7 +101,7 @@ pub fn OpenIn(folder: Signal<FolderRef>) -> impl IntoView {
     // Nothing on another computer: its editors would not see the folder.
     move || {
         chosen.get().map(|editor| {
-            let label = t!(format!("Open in {}", editor.name), format!("Ouvrir dans {}", editor.name));
+            let label = tf!("Open in {}", "Ouvrir dans {}", editor.name);
             view! {
                 <Split
                     icon=editor::mark(&editor.id) label command="thread.open_editor" menu=t!("Choose an editor", "Choisir un éditeur")
@@ -197,9 +197,10 @@ pub fn Branch(id: StoredValue<ThreadId>) -> impl IntoView {
         });
         spawn_local(async move {
             if let Err(error) = reply.await {
-                let text = t!(
-                    format!("Failed to switch branch: {}", error.message),
-                    format!("Impossible de changer de branche : {}", error.message)
+                let text = tf!(
+                    "Failed to switch branch: {}",
+                    "Impossible de changer de branche : {}",
+                    error.message
                 );
                 app.ui.toasts.error(text);
             }

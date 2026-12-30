@@ -10,7 +10,7 @@ use crate::prefs::DiffLayout;
 use crate::ui::{Glyph, Icon, scroll_to};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{DiffLine, LineKind, ReviewComment};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -148,10 +148,7 @@ pub fn Hunks(#[prop(into)] file: Signal<Arc<FileModel>>, look: Look) -> impl Int
             class:wrap=move || wrap.get() || layout.get() == DiffLayout::Split
             class:split=move || layout.get() == DiffLayout::Split
             aria-label=move || file.with(|file| {
-                t!(
-                    format!("Lines of {}", file.path),
-                    format!("Lignes de {}", file.path)
-                )
+                tf!("Lines of {}", "Lignes de {}", file.path)
             })
             aria-keyshortcuts=notes.is_some_and(|notes| notes.allowed()).then_some("C")
             on:keydown=on_key
@@ -203,10 +200,7 @@ impl Lines {
         let hidden = gap.as_ref().and_then(|gap| gap.hidden());
         let text = match hidden {
             Some(1) => t!("1 unchanged line", "1 ligne inchangée").to_owned(),
-            Some(count) => t!(
-                format!("{count} unchanged lines"),
-                format!("{count} lignes inchangées")
-            ),
+            Some(count) => tf!("{count} unchanged lines", "{count} lignes inchangées"),
             None if self.look.on_more.is_some() => {
                 t!("Show the lines below", "Voir les lignes suivantes").to_owned()
             }

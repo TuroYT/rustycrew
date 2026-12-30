@@ -15,7 +15,7 @@ use leptos::html;
 use leptos::prelude::*;
 use lineage::{Automations, Lineage};
 use meters::{Context, Tasks, Usage};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{FolderRef, ThreadId};
 pub use setup::SetupDetails;
 use wasm_bindgen::JsCast;
@@ -288,7 +288,7 @@ fn Block(
         >
             <button
                 type="button" class="details-grip"
-                aria-label=t!(format!("Move {}. Use the up and down arrows.", item.label()), format!("Déplacer {}. Utilisez les flèches haut et bas.", item.label()))
+                aria-label=tf!("Move {}. Use the up and down arrows.", "Déplacer {}. Utilisez les flèches haut et bas.", item.label())
                 on:pointerdown=on_down on:pointermove=on_move on:pointerup=on_up
                 on:pointercancel=move |_| drag.set(None) on:keydown=on_key
             >

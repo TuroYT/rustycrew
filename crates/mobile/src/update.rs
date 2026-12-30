@@ -1,7 +1,7 @@
 //! Which release of the app is newer than this one, read from what GitHub says.
 
 use crate::error::CoreError;
-use rustycrew_i18n::t;
+use rustycrew_i18n::tf;
 use semver::Version;
 use serde::Deserialize;
 
@@ -44,9 +44,9 @@ pub fn newer_release(answer: String, current: String) -> Result<Option<Update>, 
     let tag = release.tag_name.as_str();
     let version = |text: &str| {
         Version::parse(text).map_err(|error| {
-            bad(t!(
-                format!("\"{text}\" is no version ({error})"),
-                format!("« {text} » n’est pas une version ({error})")
+            bad(tf!(
+                "\"{text}\" is no version ({error})",
+                "« {text} » n’est pas une version ({error})"
             ))
         })
     };
@@ -63,9 +63,9 @@ pub fn newer_release(answer: String, current: String) -> Result<Option<Update>, 
         .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| {
             let name = &asset.name;
-            bad(t!(
-                format!("{name} has no SHA-256"),
-                format!("{name} n’a pas d’empreinte SHA-256")
+            bad(tf!(
+                "{name} has no SHA-256",
+                "{name} n’a pas d’empreinte SHA-256"
             ))
         })?;
     Ok(Some(Update {

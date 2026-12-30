@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::ui::{Brand, Glyph, Icon, Logo, MenuEntry};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{EditorOpen, EditorsList};
 use rustycrew_proto::{Editor, FolderRef, ThreadId};
 
@@ -88,7 +88,7 @@ pub fn reveal(app: App, thread_id: &ThreadId, path: &str) -> Option<MenuEntry> {
             "Montrer dans le gestionnaire de fichiers"
         )
         .to_owned(),
-        name => t!(format!("Reveal in {name}"), format!("Montrer dans {name}")),
+        name => tf!("Reveal in {name}", "Montrer dans {name}"),
     };
     let folder = FolderRef::Thread(thread_id.clone());
     let path = path.to_owned();

@@ -2,7 +2,7 @@
 
 use crate::prefs::PrefsData;
 use crate::sessions::{Thing, count_of};
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{one, t, tf};
 use rustycrew_proto::{ImportGroup, ImportLine, ImportPlan, ImportPref, ImportState, pref_words};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -101,14 +101,8 @@ pub fn count_words(group: &ImportGroup, picked: &Picked) -> String {
     match open {
         0 if group.lines.iter().all(same) => t!("Already the same", "Déjà identique").into(),
         0 => t!("Nothing to import", "Rien à importer").into(),
-        _ if one(on) => t!(
-            format!("{on} of {open} selected"),
-            format!("{on} sur {open} sélectionné")
-        ),
-        _ => t!(
-            format!("{on} of {open} selected"),
-            format!("{on} sur {open} sélectionnés")
-        ),
+        _ if one(on) => tf!("{on} of {open} selected", "{on} sur {open} sélectionné"),
+        _ => tf!("{on} of {open} selected", "{on} sur {open} sélectionnés"),
     }
 }
 
@@ -150,7 +144,7 @@ pub fn button_words(picked: usize) -> String {
         0 => t!("Import", "Importer").into(),
         n => {
             let items = count_of(n, Thing::Item);
-            t!(format!("Import {items}"), format!("Importer {items}"))
+            tf!("Import {items}", "Importer {items}")
         }
     }
 }
@@ -164,17 +158,14 @@ pub fn result_words(done: usize, failed: usize) -> String {
         .into(),
         (done, 0) => {
             let items = count_of(done, Thing::Item);
-            t!(
-                format!("Imported {items}."),
-                format!("Importation réussie : {items}.")
-            )
+            tf!("Imported {items}.", "Importation réussie : {items}.")
         }
         (0, _) => t!("Nothing was imported.", "Rien n’a été importé.").into(),
         (done, failed) => {
             let items = count_of(done, Thing::Item);
-            t!(
-                format!("Imported {items}, {failed} not."),
-                format!("Importation : {items}, {failed} en échec.")
+            tf!(
+                "Imported {items}, {failed} not.",
+                "Importation : {items}, {failed} en échec."
             )
         }
     }

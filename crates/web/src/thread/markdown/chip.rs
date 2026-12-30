@@ -8,7 +8,7 @@ use crate::paths::join;
 use crate::thread::editor;
 use crate::ui::{Icon, MenuEntry, copy};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{DiffScope, FolderRef, ThreadId};
 
 /// Names that say too little without their folder.
@@ -95,10 +95,7 @@ pub fn file_chip(
         let chosen = untrack(|| editor::chosen(app));
         // The file manager has its own words, below.
         if let Some(editor) = chosen.filter(|editor| editor.id != editor::FILE_MANAGER) {
-            let label = t!(
-                format!("Open in {}", editor.name),
-                format!("Ouvrir dans {}", editor.name)
-            );
+            let label = tf!("Open in {}", "Ouvrir dans {}", editor.name);
             entries.push(MenuEntry::item(label, edit).icon(Icon::ExternalLink).into());
         }
         entries
@@ -107,13 +104,13 @@ pub fn file_chip(
             MenuEntry::Separator,
             MenuEntry::item(
                 t!("Copy relative path", "Copier le chemin relatif"),
-                move || copy(app, relative.clone(), t!("Path", "Chemin")),
+                move || copy(app, relative.clone(), common::PATH.get()),
             )
             .icon(Icon::Copy)
             .into(),
             MenuEntry::item(
                 t!("Copy full path", "Copier le chemin complet"),
-                move || copy(app, full.clone(), t!("Path", "Chemin")),
+                move || copy(app, full.clone(), common::PATH.get()),
             )
             .into(),
         ]);

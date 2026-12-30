@@ -14,7 +14,7 @@ use crate::state::sidebar::{Label, Place, recedes};
 use crate::thread_actions as actions;
 use crate::ui::{AgentLogo, Align, Glyph, HoverCard, Icon, Kbd, MenuButton, Renaming, Side};
 use leptos::prelude::*;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t};
 use rustycrew_proto::rpc::ThreadPatch;
 use rustycrew_proto::{Thread, ThreadId, ThreadStatus};
 
@@ -264,22 +264,20 @@ fn Card(row: Row) -> impl IntoView {
 
 /// `1 subagent`, `3 subagents`.
 fn subagent_count(count: u32) -> String {
-    let noun = if one(count) {
-        t!("subagent", "sous-agent")
-    } else {
-        t!("subagents", "sous-agents")
-    };
-    format!("{count} {noun}")
+    plural!(
+        count,
+        ["{count} subagent", "{count} subagents"],
+        ["{count} sous-agent", "{count} sous-agents"]
+    )
 }
 
 /// `1 running terminal`, `3 running terminals`.
 fn terminal_count(count: usize) -> String {
-    let noun = if one(count) {
-        t!("running terminal", "terminal actif")
-    } else {
-        t!("running terminals", "terminaux actifs")
-    };
-    format!("{count} {noun}")
+    plural!(
+        count,
+        ["{count} running terminal", "{count} running terminals"],
+        ["{count} terminal actif", "{count} terminaux actifs"]
+    )
 }
 
 /// One line: 32 pixels.
@@ -488,8 +486,8 @@ fn Controls(row: Row, in_card: bool) -> impl IntoView {
                 <Show when=move || row.unsent.get()>
                     <button
                         type="button" class="corner-button"
-                        aria-label=t!("Discard draft", "Supprimer le brouillon")
-                        data-tip=t!("Discard draft", "Supprimer le brouillon")
+                        aria-label=common::DISCARD_DRAFT.get()
+                        data-tip=common::DISCARD_DRAFT.get()
                         on:click=move |_| discard(row)
                     >
                         <Glyph icon=Icon::X/>

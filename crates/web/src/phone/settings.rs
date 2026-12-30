@@ -7,7 +7,7 @@ use crate::settings::index;
 use crate::settings::save::Status;
 use crate::ui::{Button, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -41,15 +41,11 @@ impl AppState {
     fn action(&self) -> String {
         match (self.step, &self.update) {
             (Step::Checking, _) => t!("Checking…", "Vérification…").into(),
-            (Step::Loading(percent), _) => t!(
-                format!("Downloading, {percent}%"),
-                format!("Téléchargement, {percent} %")
-            ),
+            (Step::Loading(percent), _) => {
+                tf!("Downloading, {percent}%", "Téléchargement, {percent} %")
+            }
             (Step::Installing, _) => t!("Installing…", "Installation…").into(),
-            (Step::Idle, Some(version)) => t!(
-                format!("Update to {version}"),
-                format!("Passer à la {version}")
-            ),
+            (Step::Idle, Some(version)) => tf!("Update to {version}", "Passer à la {version}"),
             (Step::Idle, None) => t!("Check now", "Vérifier").into(),
         }
     }

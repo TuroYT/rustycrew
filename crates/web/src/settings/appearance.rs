@@ -10,7 +10,7 @@ use crate::prefs::{
 };
 use crate::ui::{Button, Glyph, Icon, Kind, Size, unique};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 
 fn set_terminal_size(prefs: &mut PrefsData, size: u16) {
     prefs.terminal_font_size = u8::try_from(size).unwrap_or(u8::MAX);
@@ -185,8 +185,8 @@ fn Themes() -> impl IntoView {
                     type="button" class="shade" class:chosen=chosen
                     style=look.style()
                     aria-pressed=move || chosen().to_string()
-                    aria-label={t!(format!("Use {} in {mode} mode", palette.label()), format!("Utiliser {} en mode {mode}", palette.label()))}
-                    data-tip={t!(format!("{} in {mode} mode", palette.label()), format!("{} en mode {mode}", palette.label()))}
+                    aria-label={tf!("Use {} in {mode} mode", "Utiliser {} en mode {mode}", palette.label())}
+                    data-tip={tf!("{} in {mode} mode", "{} en mode {mode}", palette.label())}
                     on:click=move |_| app.prefs.update(|p| {
                         if is_dark {
                             p.palette_dark = palette;

@@ -3,7 +3,7 @@
 use crate::app::use_app;
 use crate::ui::{Button, Dialog, Icon, IconButton, Kind, Switch, TextField, unique};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::ProjectUpdate;
 use rustycrew_proto::{ProjectAction, ProjectId};
 
@@ -43,9 +43,9 @@ fn tidy(actions: impl IntoIterator<Item = ProjectAction>) -> Result<Vec<ProjectA
         match (name.is_empty(), command.is_empty()) {
             (true, true) => {}
             (false, true) => {
-                return Err(t!(
-                    format!("Give {name} a command, or remove it."),
-                    format!("Donnez une commande à {name}, ou retirez-la.")
+                return Err(tf!(
+                    "Give {name} a command, or remove it.",
+                    "Donnez une commande à {name}, ou retirez-la."
                 ));
             }
             (unnamed, false) => tidied.push(ProjectAction {
@@ -109,19 +109,19 @@ pub fn ProjectActions(id: ProjectId) -> impl IntoView {
     };
     let footer = move || {
         view! {
-            <Button on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
+            <Button on:click=move |_| close()>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary on:click=move |_| save()>{t!("Save actions", "Enregistrer les actions")}</Button>
         }
         .into_any()
     };
     view! {
-        <Dialog title=t!(format!("Actions of {name}"), format!("Actions de {name}")) on_close=move |()| close() footer=Box::new(footer)>
+        <Dialog title=tf!("Actions of {name}", "Actions de {name}") on_close=move |()| close() footer=Box::new(footer)>
             <p>{t!("Commands you run often, such as a test suite or a development server. Each runs in a terminal of the project.", "Des commandes que vous lancez souvent, comme une suite de tests ou un serveur de développement. Chacune s’exécute dans un terminal du projet.")}</p>
             <For each=move || drafts.get() key=|draft| draft.key let:draft>
                 <div class="action-draft">
-                    <TextField label=t!("Name", "Nom") value=draft.name placeholder=t!("Test", "Tests")/>
+                    <TextField label=common::NAME.get() value=draft.name placeholder=t!("Test", "Tests")/>
                     <TextField
-                        label=t!("Command", "Commande") value=draft.command mono=true
+                        label=common::COMMAND.get() value=draft.command mono=true
                         // A command, not translated.
                         placeholder="cargo test"
                     />

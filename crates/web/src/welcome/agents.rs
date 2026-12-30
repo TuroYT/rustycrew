@@ -5,7 +5,7 @@ use crate::settings::save::change_settings;
 use crate::ui::{AgentLogo, Button, Glyph, Icon, Kind, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{AgentId, AgentInfo, AgentStatus};
 
@@ -54,7 +54,7 @@ fn need(status: &AgentStatus) -> Option<Need> {
         AgentStatus::Disabled => Some(Need::TurnOn),
         AgentStatus::Missing { .. } => Some(Need::Steps(t!("Set up", "Installer"))),
         AgentStatus::SignedOut { .. } => Some(Need::Steps(t!("Sign in", "Se connecter"))),
-        AgentStatus::Error { .. } => Some(Need::Steps(t!("Details", "Détails"))),
+        AgentStatus::Error { .. } => Some(Need::Steps(common::DETAILS.get())),
     }
 }
 
@@ -80,7 +80,7 @@ fn state(agent: &AgentInfo) -> String {
             t!("Installed, not signed in", "Installé, non connecté").into()
         }
         AgentStatus::Error { .. } => t!("Does not start", "Ne démarre pas").into(),
-        AgentStatus::Unknown => t!("Unknown state", "État inconnu").into(),
+        AgentStatus::Unknown => common::UNKNOWN_STATE.get().into(),
     }
 }
 
@@ -102,9 +102,10 @@ pub(super) fn Agents() -> impl IntoView {
         spawn_local(async move {
             if let Err(error) = reply.await {
                 let toasts = app.ui.toasts;
-                toasts.error(t!(
-                    format!("Could not check the agents: {}", error.message),
-                    format!("Impossible de vérifier les agents : {}", error.message)
+                toasts.error(tf!(
+                    "Could not check the agents: {}",
+                    "Impossible de vérifier les agents : {}",
+                    error.message
                 ));
             }
             let _ = checking.try_set(false);
@@ -149,9 +150,10 @@ fn AgentRow(id: AgentId, refresh: Callback<()>, checking: RwSignal<bool>) -> imp
         spawn_local(async move {
             match saved.await {
                 Ok(settings) => app.shell.settings.set(settings),
-                Err(error) => app.ui.toasts.error(t!(
-                    format!("Could not turn it on: {}", error.message),
-                    format!("Impossible de l’activer : {}", error.message)
+                Err(error) => app.ui.toasts.error(tf!(
+                    "Could not turn it on: {}",
+                    "Impossible de l’activer : {}",
+                    error.message
                 )),
             }
             let _ = saving.try_set(false);
@@ -223,9 +225,9 @@ fn Command(command: String) -> impl IntoView {
             <code dir="ltr">{command}</code>
             <Button
                 kind=Kind::Ghost size=Size::Xs icon=Icon::Copy
-                on:click=move |_| copy(app, text.clone(), t!("Command", "Commande"))
+                on:click=move |_| copy(app, text.clone(), common::COMMAND.get())
             >
-                {t!("Copy", "Copier")}
+                {common::COPY.get()}
             </Button>
         </span>
     }

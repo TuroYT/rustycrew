@@ -7,7 +7,7 @@ use crate::router::Route;
 use crate::ui::{Button, Choice, Glyph, Icon, IconButton, Kind, MenuEntry, Question};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{ThreadDelete, ThreadPatch, ThreadUpdate, ThreadsArchived};
 use rustycrew_proto::{ProjectId, Thread, ThreadId, WorkspaceKind};
 
@@ -109,7 +109,7 @@ pub fn Archive() -> impl IntoView {
             Load::Failed(message) => view! {
                 <p class="form-error" role="alert">{message}</p>
                 <p class="settings-empty">{t!("Could not load archived threads.", "Impossible de charger les fils archivés.")}</p>
-                <Button on:click=move |_| fetch()>{t!("Try again", "Réessayer")}</Button>
+                <Button on:click=move |_| fetch()>{common::TRY_AGAIN.get()}</Button>
             }.into_any(),
             Load::Ready if threads.with(Vec::is_empty) => view! { <Nothing/> }.into_any(),
             Load::Ready => view! {
@@ -298,7 +298,7 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
                     MenuEntry::item(t!("Unarchive", "Désarchiver"), unarchive)
                         .icon(Icon::ArchiveX)
                         .into(),
-                    MenuEntry::item(t!("Delete", "Supprimer"), ask)
+                    MenuEntry::item(common::DELETE.get(), ask)
                         .icon(Icon::Trash2)
                         .danger()
                         .into(),
@@ -311,11 +311,11 @@ fn ArchivedRow(thread: Thread, threads: RwSignal<Vec<Thread>>) -> impl IntoView 
             <Row words note=note>
                 <div class="archive-actions">
                     <IconButton
-                        icon=Icon::ArchiveX label={t!(format!("Unarchive {title}"), format!("Désarchiver {title}"))} kind=Kind::Outline
+                        icon=Icon::ArchiveX label={tf!("Unarchive {title}", "Désarchiver {title}")} kind=Kind::Outline
                         disabled=locked on:click=move |_| unarchive()
                     />
                     <IconButton
-                        icon=Icon::Trash2 label={t!(format!("Delete {title}"), format!("Supprimer {title}"))} kind=Kind::DestructiveOutline
+                        icon=Icon::Trash2 label={tf!("Delete {title}", "Supprimer {title}")} kind=Kind::DestructiveOutline
                         disabled=locked on:click=move |_| ask()
                     />
                 </div>

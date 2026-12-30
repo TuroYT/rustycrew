@@ -3,7 +3,7 @@
 use gloo_net::http::{Method, Request, RequestBuilder, Response};
 use rustycrew_connect_api::link::{LinkAsk, LinkOffer, MachineList};
 use rustycrew_connect_api::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::RpcError;
 use serde::{Serialize, de::DeserializeOwned};
 use web_sys::AbortSignal;
@@ -218,9 +218,9 @@ async fn sent(request: Result<Request, gloo_net::Error>) -> Reply<Response> {
     let status = response.status();
     let message = match response.json::<RpcError>().await {
         Ok(error) => error.message,
-        Err(_) => t!(
-            format!("The server answered with error {status}. Try again in a moment."),
-            format!("Le serveur a répondu avec l’erreur {status}. Réessayez dans un instant.")
+        Err(_) => tf!(
+            "The server answered with error {status}. Try again in a moment.",
+            "Le serveur a répondu avec l’erreur {status}. Réessayez dans un instant."
         ),
     };
     Err(Problem {

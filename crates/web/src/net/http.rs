@@ -1,6 +1,6 @@
 //! What the HTTP requests of every [`super::link::Link`] share: paths, and the reading of answers.
 
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 use serde::de::DeserializeOwned;
 
@@ -87,10 +87,7 @@ fn status_error(status: u16, purpose: Purpose) -> RpcError {
             ErrorCode::Invalid,
             {
                 let most = MAX_ATTACHMENT_BYTES / 1024 / 1024;
-                t!(
-                    format!("Files can be up to {most} MB."),
-                    format!("Les fichiers sont limités à {most} Mo.")
-                )
+                tf!("Files can be up to {most} MB.", "Les fichiers sont limités à {most} Mo.")
             },
         ),
         (429, _) => (
@@ -99,10 +96,7 @@ fn status_error(status: u16, purpose: Purpose) -> RpcError {
         ),
         (other, _) => (
             ErrorCode::Internal,
-            t!(
-                format!("The server answered with error {other}."),
-                format!("Le serveur a répondu avec l’erreur {other}.")
-            ),
+            tf!("The server answered with error {other}.", "Le serveur a répondu avec l’erreur {other}."),
         ),
     };
     RpcError::new(code, message)

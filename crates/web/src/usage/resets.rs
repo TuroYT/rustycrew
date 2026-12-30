@@ -7,7 +7,7 @@ use crate::settings::save::change_settings;
 use crate::ui::{Button, Choice, Kind, Question, Size, Spinner, Switch};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{UsageReset, UsageResets};
 use rustycrew_proto::{AgentId, AgentInfo, Driver, ResetOption, ResetOutcome, Resets};
 
@@ -83,25 +83,17 @@ impl Card {
                 "C’est la dernière de ce type"
             )
             .to_owned(),
-            count => t!(
-                format!("{count} of them are left"),
-                format!("Il en reste {count}")
-            ),
+            count => tf!("{count} of them are left", "Il en reste {count}"),
         };
         // Codex does not always say what a reset does.
         let what = match option.description.trim() {
             "" => String::new(),
             text => format!("{text} "),
         };
-        let body = t!(
-            format!(
-                "{}: {what}{left}. This spends it and cannot be undone.",
-                self.name.get_value(),
-            ),
-            format!(
-                "{} : {what}{left}. Elle sera consommée et l’action est définitive.",
-                self.name.get_value(),
-            )
+        let body = tf!(
+            "{}: {what}{left}. This spends it and cannot be undone.",
+            "{} : {what}{left}. Elle sera consommée et l’action est définitive.",
+            self.name.get_value()
         );
         let credit = option.credit;
         self.app.ui.ask(
@@ -242,7 +234,7 @@ fn Found(card: Card) -> impl IntoView {
         .into_any(),
         Look::Failed(message) => view! {
             <p class="note usage-reset-problem" role="alert">{message}</p>
-            {check(t!("Try again", "Réessayer"))}
+            {check(common::TRY_AGAIN.get())}
         }
         .into_any(),
         Look::Found(found) => {
@@ -262,17 +254,15 @@ fn Found(card: Card) -> impl IntoView {
 #[component]
 fn Offer(card: Card, option: ResetOption) -> impl IntoView {
     let format = card.app.prefs.with_untracked(|p| p.time_format);
-    let expires = option.expires_at.map(|at| {
-        t!(
-            format!("Runs out {}", full_date(at, format)),
-            format!("Expire {}", full_date(at, format))
-        )
-    });
+    let expires = option
+        .expires_at
+        .map(|at| tf!("Runs out {}", "Expire {}", full_date(at, format)));
     let title = match option.count {
         1 => option.label.clone(),
-        count => t!(
-            format!("{} \u{b7} {count} left", option.label),
-            format!("{} \u{b7} {count} restantes", option.label)
+        count => tf!(
+            "{} \u{b7} {count} left",
+            "{} \u{b7} {count} restantes",
+            option.label
         ),
     };
     let described = option.description.clone();

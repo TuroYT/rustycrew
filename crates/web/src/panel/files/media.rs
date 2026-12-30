@@ -16,7 +16,7 @@ use crate::thread::editor;
 use crate::ui::{Button, Dialog, Icon, IconButton, Size, Spinner};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::rpc::{EditorOpen, FileMedia};
 use rustycrew_proto::{FolderRef, MAX_ATTACHMENT_BYTES, MediaInfo, MediaKind, ThreadId};
 use wasm_bindgen::JsCast;
@@ -195,18 +195,7 @@ fn Player(
     if let Some(address) = link.address(&content) {
         source.set(Some(address));
     } else if info.size > MAX_ATTACHMENT_BYTES as u64 {
-        problem.set(Some(t!(
-            format!(
-                "This file ({}) is too large to show through this connection, which carries up to {} MB.",
-                size(info.size),
-                MAX_ATTACHMENT_BYTES / 1024 / 1024
-            ),
-            format!(
-                "Ce fichier ({}) est trop grand pour être affiché par cette connexion, limitée à {} Mo.",
-                size(info.size),
-                MAX_ATTACHMENT_BYTES / 1024 / 1024
-            )
-        )));
+        problem.set(Some(tf!("This file ({}) is too large to show through this connection, which carries up to {} MB.", "Ce fichier ({}) est trop grand pour être affiché par cette connexion, limitée à {} Mo.", size(info.size), MAX_ATTACHMENT_BYTES / 1024 / 1024)));
     } else {
         // Both live as long as the player: the request stops, and the address is freed.
         let object = StoredValue::new_local(None::<ObjectUrl>);

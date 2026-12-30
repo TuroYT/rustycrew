@@ -9,7 +9,7 @@ use crate::composer::strip::Setup;
 use crate::prefs::DetailsItem;
 use crate::ui::{Align, Glyph, Icon, MenuButton};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::{FolderRef, Project};
 
 /// The blocks that mean something before the first message.
@@ -87,7 +87,7 @@ fn Workspace(setup: Setup) -> impl IntoView {
     view! {
         <Show when=move || is_git.get() fallback=move || view! { <div class="details-row">{face()}</div> }>
             <MenuButton
-                label=t!("Workspace", "Espace de travail") class="details-row" align=Align::End
+                label=common::WORKSPACE.get() class="details-row" align=Align::End
                 entries=move || setup.workspaces() disabled=Signal::derive(move || !app.shell.full_access())
             >
                 {face()}<span class="details-open"><Glyph icon=Icon::ChevronDown/></span>

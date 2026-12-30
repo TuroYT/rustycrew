@@ -7,7 +7,7 @@ use crate::panel::{Path, Surface, copy_path};
 use crate::thread::editor;
 use crate::ui::{Choice, Glyph, Icon, IconButton, InlineButton, Kind, MenuEntry, Question, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::GitDiscard;
 use rustycrew_proto::{ChangeKind, GitStatus};
 use std::sync::Arc;
@@ -162,8 +162,8 @@ pub fn File(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
                 </button>
                 <span class="diff-file-copy">
                     <IconButton
-                        icon=Icon::Copy label={t!("Copy path", "Copier le chemin")} kind=Kind::GhostMuted size=Size::Micro
-                        on:click=move |_| crate::ui::copy(app, path.get_value(), t!("Path", "Chemin"))
+                        icon=Icon::Copy label={common::COPY_PATH.get()} kind=Kind::GhostMuted size=Size::Micro
+                        on:click=move |_| crate::ui::copy(app, path.get_value(), common::PATH.get())
                     />
                 </span>
                 {truncated.then(|| view! {
@@ -237,9 +237,9 @@ fn ask_discard(changes: Changes, file: &FileModel) {
     let app = changes.app;
     let path = file.path.clone();
     let question = Question::new(
-        t!(
-            format!("Discard the changes of {path}?"),
-            format!("Annuler les changements de {path} ?")
+        tf!(
+            "Discard the changes of {path}?",
+            "Annuler les changements de {path} ?"
         ),
         discard_warning(file.kind),
     );

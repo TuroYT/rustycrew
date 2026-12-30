@@ -6,7 +6,7 @@
 
 use crate::folder::Folder;
 use anyhow::{Context, bail};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{
     Access, Outcome, PRODUCT, PairRequest, PairResponse, Pairing,
     rpc::{Call, PairingCreate, Rpc},
@@ -140,9 +140,9 @@ fn post<T: DeserializeOwned>(
         .send_json(body)?;
     if answer.status() != 200 {
         let status = answer.status();
-        bail!(t!(
-            format!("the server answered with status {status}"),
-            format!("le serveur a répondu avec le code {status}")
+        bail!(tf!(
+            "the server answered with status {status}",
+            "le serveur a répondu avec le code {status}"
         ));
     }
     answer.body_mut().read_json().context(t!(

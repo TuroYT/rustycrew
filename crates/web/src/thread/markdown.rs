@@ -18,7 +18,7 @@ use chip::file_chip;
 use files::Found;
 use leptos::prelude::*;
 use links::{FileRef, Piece, file_ref, pieces, safe_url};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::ThreadId;
 use split::Splitter;
 use std::sync::Arc;
@@ -298,7 +298,7 @@ fn item_view(item: ListItem, place: Place) -> AnyView {
     match item.done {
         Some(done) => view! {
             <li class="task">
-                <input type="checkbox" checked=done disabled=true aria-label=if done { t!("Done", "Terminé") } else { t!("To do", "À faire") }/>
+                <input type="checkbox" checked=done disabled=true aria-label=if done { common::DONE.get() } else { t!("To do", "À faire") }/>
                 <div>{children}</div>
             </li>
         }

@@ -18,7 +18,7 @@ use crate::thread::editor;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Icon, IconButton, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{FileContent, FolderRef, media_kind};
 use std::sync::Arc;
 
@@ -124,10 +124,7 @@ pub fn TextView(folders: Folders, path: String, explorer: RwSignal<bool>) -> imp
                         });
                         view! {
                             <p class="panel-note">
-                                {t!(
-                                    format!("This file is not text, or is too large to show ({}).", size(bytes)),
-                                    format!("Ce fichier n’est pas du texte, ou est trop grand pour être affiché ({}).", size(bytes))
-                                )}
+                                {tf!("This file is not text, or is too large to show ({}).", "Ce fichier n’est pas du texte, ou est trop grand pour être affiché ({}).", size(bytes))}
                             </p>
                         }
                         .into_any()
@@ -241,7 +238,7 @@ fn Actions(
                 label=Signal::derive(move || {
                     let name = editor::chosen(app).map(|editor| editor.name);
                     let name = name.unwrap_or_default();
-                    t!(format!("Open in {name}"), format!("Ouvrir dans {name}"))
+                    tf!("Open in {name}", "Ouvrir dans {name}")
                 })
                 on:click=move |_| in_editor()
             />
@@ -332,8 +329,8 @@ fn Bars(file: File, shape: Memo<Shape>) -> impl IntoView {
         <Show when=move || has_conflict.get()>{conflict()}</Show>
         {move || file.problem.get().map(|message| view! {
             <div class="panel-strip-note" role="alert">
-                <span class="grow panel-failure">{t!(format!("Your changes are not saved. {message}"), format!("Vos modifications ne sont pas enregistrées. {message}"))}</span>
-                <Button size=Size::Xs busy=file.saving on:click=move |_| file.save()>{t!("Try again", "Réessayer")}</Button>
+                <span class="grow panel-failure">{tf!("Your changes are not saved. {message}", "Vos modifications ne sont pas enregistrées. {message}")}</span>
+                <Button size=Size::Xs busy=file.saving on:click=move |_| file.save()>{common::TRY_AGAIN.get()}</Button>
             </div>
         })}
         <Show when=move || shape.get() == Shape::Text { truncated: true }>
@@ -384,7 +381,7 @@ fn Failed(file: File) -> impl IntoView {
     view! {
         <div class="panel-note" role="alert">
             <p class="panel-failure">{t!("Unable to load file preview.\n", "Impossible de charger l’aperçu du fichier.\n")}{message}</p>
-            <Button size=Size::Xs on:click=move |_| file.refresh()>{t!("Try again", "Réessayer")}</Button>
+            <Button size=Size::Xs on:click=move |_| file.refresh()>{common::TRY_AGAIN.get()}</Button>
         </div>
     }
 }

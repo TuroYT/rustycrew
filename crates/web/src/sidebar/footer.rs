@@ -5,7 +5,7 @@ use crate::app::use_app;
 use crate::router::{Route, Section};
 use crate::ui::{Glyph, Icon};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::{AgentInfo, AgentStatus};
 
 /// Whether no agent can work, so that the settings ask to be opened. One that is ready is
@@ -47,7 +47,7 @@ pub fn Footer() -> impl IntoView {
                         }
                     >
                         <Glyph icon=Icon::ArrowLeft/>
-                        {t!("Back", "Retour")}
+                        {common::BACK.get()}
                     </button>
                 }.into_any()
             } else {
@@ -61,7 +61,7 @@ pub fn Footer() -> impl IntoView {
                 let usage = view! { <Glyph icon=Icon::ChartNoAxesColumn/> }.into_any();
                 view! {
                     <nav class="foot-links" aria-label=t!("Screens", "Écrans")>
-                        {link(Route::Settings(Section::General), t!("Settings", "Réglages"), "settings.open", settings)}
+                        {link(Route::Settings(Section::General), common::SETTINGS.get(), "settings.open", settings)}
                         {link(Route::PullRequests, t!("Pull requests", "Pull requests"), "pull_requests.open", pulls)}
                         {link(Route::Usage, t!("Usage", "Utilisation"), "usage.open", usage)}
                     </nav>

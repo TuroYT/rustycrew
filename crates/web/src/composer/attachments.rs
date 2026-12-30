@@ -6,7 +6,7 @@ use crate::net::content::save;
 use crate::panel::FileIcon;
 use crate::ui::{Dialog, Glyph, Icon, IconButton, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::ReviewComment;
 
 /// The files of the message: a tile for each image, then a line for each of the others,
@@ -86,7 +86,7 @@ fn Tile(
             FileState::Failed(why) => view! {
                 <span class="tile-retry">
                     <IconButton
-                        icon=Icon::RefreshCw label=t!(format!("Retry upload for {name}. {why}"), format!("Réessayer l’envoi de {name}. {why}"))
+                        icon=Icon::RefreshCw label=tf!("Retry upload for {name}. {why}", "Réessayer l’envoi de {name}. {why}")
                         size=Size::Micro on:click=move |_| on_retry.run(id)
                     />
                 </span>
@@ -97,14 +97,14 @@ fn Tile(
         Some(view! {
             <li class="tile" class:tile-failed=matches!(file.state, FileState::Failed(_))>
                 <button
-                    type="button" class="tile-open" aria-label=t!(format!("Preview {name}"), format!("Aperçu de {name}"))
+                    type="button" class="tile-open" aria-label=tf!("Preview {name}", "Aperçu de {name}")
                     data-tip=name.clone() on:click=move |_| zoomed.set(true)
                 >
                     <img src=source alt=""/>
                 </button>
                 {state}
                 <button
-                    type="button" class="tile-remove" aria-label=t!(format!("Remove {name}"), format!("Retirer {name}"))
+                    type="button" class="tile-remove" aria-label=tf!("Remove {name}", "Retirer {name}")
                     on:click=move |_| on_remove.run(id)
                 >
                     <Glyph icon=Icon::X/>
@@ -141,7 +141,7 @@ fn Row(
             FileState::Failed(why) => view! {
                 <span class="file-state file-failed" role="alert" data-tip=why.clone()>{t!("Not uploaded", "Non envoyé")}</span>
                 <IconButton
-                    icon=Icon::RefreshCw label=t!(format!("Retry upload for {name}"), format!("Réessayer l’envoi de {name}")) size=Size::Xs
+                    icon=Icon::RefreshCw label=tf!("Retry upload for {name}", "Réessayer l’envoi de {name}") size=Size::Xs
                     on:click=move |_| on_retry.run(id)
                 />
             }
@@ -156,7 +156,7 @@ fn Row(
         let name_view = match file.attachment().cloned() {
             Some(attachment) => view! {
                 <button
-                    type="button" class="file-save" aria-label=t!(format!("Download {name}"), format!("Télécharger {name}"))
+                    type="button" class="file-save" aria-label=tf!("Download {name}", "Télécharger {name}")
                     aria-busy=move || saving.get().to_string()
                     on:click=move |_| save(app, attachment.clone(), saving)
                 >
@@ -173,7 +173,7 @@ fn Row(
                 {name_view}
                 {state}
                 <IconButton
-                    icon=Icon::X label=t!(format!("Remove {name}"), format!("Retirer {name}")) size=Size::Xs
+                    icon=Icon::X label=tf!("Remove {name}", "Retirer {name}") size=Size::Xs
                     on:click=move |_| on_remove.run(id)
                 />
             </li>
@@ -206,7 +206,7 @@ pub fn ReviewChips(
             <For each=numbered key=|(at, comment)| (*at, comment.path.clone(), comment.start_line, comment.text.clone()) let:item>
                 {
                     let (at, comment) = item;
-                    let label = t!(format!("Remove the comment on {}", place(&comment)), format!("Retirer le commentaire sur {}", place(&comment)));
+                    let label = tf!("Remove the comment on {}", "Retirer le commentaire sur {}", place(&comment));
                     view! {
                         <li class="review-chip" data-tip=format!("{}\n\n{}", comment.text, comment.excerpt)>
                             <Glyph icon=Icon::MessageSquare/>

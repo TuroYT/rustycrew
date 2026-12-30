@@ -11,7 +11,7 @@ use futures_util::{FutureExt, SinkExt, StreamExt};
 use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::{location, window};
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_peer::{
     CloseCode, Goal, HANDSHAKE_TIME, MachineKey, PairingKey, Refusal as MachineSays,
 };
@@ -110,9 +110,9 @@ fn later(wait_ms: u32, problem: impl Into<String>) -> Refusal {
 }
 
 fn not_listed(name: &str) -> String {
-    t!(
-        format!("{name} is not in your list of machines any more."),
-        format!("{name} n’est plus dans la liste de vos machines.")
+    tf!(
+        "{name} is not in your list of machines any more.",
+        "{name} n’est plus dans la liste de vos machines."
     )
 }
 
@@ -130,30 +130,23 @@ fn refusal(lost: Lost, name: &str) -> Refusal {
         Lost::Machine(old) => Refusal::Incompatible(old),
         Lost::Closed(CloseCode::Offline) => later(
             OFFLINE_MS,
-            t!(
-                format!("{name} is offline."),
-                format!("{name} est hors ligne.")
-            ),
+            tf!("{name} is offline.", "{name} est hors ligne."),
         ),
         Lost::Closed(CloseCode::NotFound) => later(STUCK_MS, not_listed(name)),
         Lost::Closed(CloseCode::Busy) => later(
             BUSY_MS,
-            t!(
-                format!("Too many are connecting to {name}."),
-                format!("Trop de connexions vers {name}.")
+            tf!(
+                "Too many are connecting to {name}.",
+                "Trop de connexions vers {name}."
             ),
         ),
         // The machine closes this way when it knows no version of this page.
         Lost::Closed(CloseCode::Versions) => Refusal::Incompatible(Side::Client),
         Lost::WrongKey => later(
             STUCK_MS,
-            t!(
-                format!(
-                    "What answers as {name} does not hold the key that this browser was approved with. Nothing was sent to it. If RustyCrew was installed again on {name}, remove the machine from the list and add it again."
-                ),
-                format!(
-                    "Ce qui répond sous le nom {name} n’a pas la clé avec laquelle ce navigateur a été autorisé. Rien ne lui a été envoyé. Si RustyCrew a été réinstallé sur {name}, retirez la machine de la liste et ajoutez-la à nouveau."
-                )
+            tf!(
+                "What answers as {name} does not hold the key that this browser was approved with. Nothing was sent to it. If RustyCrew was installed again on {name}, remove the machine from the list and add it again.",
+                "Ce qui répond sous le nom {name} n’a pas la clé avec laquelle ce navigateur a été autorisé. Rien ne lui a été envoyé. Si RustyCrew a été réinstallé sur {name}, retirez la machine de la liste et ajoutez-la à nouveau."
             ),
         ),
         Lost::Here(problem) => later(STUCK_MS, problem),
@@ -170,17 +163,11 @@ fn code_error(lost: Lost, name: &str) -> RpcError {
         }
         Lost::Refused(_) => (
             ErrorCode::Forbidden,
-            t!(
-                format!("{name} takes no browsers through Connect."),
-                format!("{name} n’accepte aucun navigateur via Connect.")
-            ),
+            tf!("{name} takes no browsers through Connect.", "{name} n’accepte aucun navigateur via Connect."),
         ),
         Lost::Closed(CloseCode::Offline) => (
             ErrorCode::External,
-            t!(
-                format!("{name} is offline. Start it, then try again."),
-                format!("{name} est hors ligne. Démarrez-la, puis réessayez.")
-            ),
+            tf!("{name} is offline. Start it, then try again.", "{name} est hors ligne. Démarrez-la, puis réessayez."),
         ),
         Lost::Closed(CloseCode::NotFound) => (ErrorCode::NotFound, not_listed(name)),
         Lost::Closed(CloseCode::Busy) => return http::failure(429, "", Purpose::Pair),
@@ -195,17 +182,11 @@ fn code_error(lost: Lost, name: &str) -> RpcError {
         ),
         Lost::Machine(Side::Server) => (
             ErrorCode::Invalid,
-            t!(
-                format!("RustyCrew is too old on {name}. Update it there."),
-                format!("RustyCrew est trop ancien sur {name}. Mettez-le à jour sur cette machine.")
-            ),
+            tf!("RustyCrew is too old on {name}. Update it there.", "RustyCrew est trop ancien sur {name}. Mettez-le à jour sur cette machine."),
         ),
         Lost::Dropped | Lost::Closed(_) => (
             ErrorCode::External,
-            t!(
-                format!("{name} did not answer. Try again in a moment."),
-                format!("{name} n’a pas répondu. Réessayez dans un instant.")
-            ),
+            tf!("{name} did not answer. Try again in a moment.", "{name} n’a pas répondu. Réessayez dans un instant."),
         ),
     };
     RpcError::new(code, message)
@@ -227,13 +208,9 @@ pub async fn approve(code: &str, id: &str, name: &str, key: MachineKey) -> Resul
     let approval = Approval::new(key, id).await.map_err(here)?;
     let prove = async |challenge, machine: MachineKey| {
         if machine != key {
-            return Err(t!(
-                format!(
-                    "The machine that made this code is not the one that the Connect server calls {name}. Nothing was approved. Do not use this Connect server until you know why."
-                ),
-                format!(
-                    "La machine qui a créé ce code n’est pas celle que le serveur Connect appelle {name}. Rien n’a été autorisé. N’utilisez pas ce serveur Connect tant que vous n’en connaissez pas la raison."
-                )
+            return Err(tf!(
+                "The machine that made this code is not the one that the Connect server calls {name}. Nothing was approved. Do not use this Connect server until you know why.",
+                "La machine qui a créé ce code n’est pas celle que le serveur Connect appelle {name}. Rien n’a été autorisé. N’utilisez pas ce serveur Connect tant que vous n’en connaissez pas la raison."
             ));
         }
         vault::save(&approval).await?;

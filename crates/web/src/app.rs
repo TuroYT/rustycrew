@@ -19,7 +19,7 @@ use crate::ui::Ui;
 use futures_channel::mpsc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::{Rpc, TerminalOpen, ThreadPatch, ThreadUpdate, ThreadVisit};
 use rustycrew_proto::*;
 
@@ -388,7 +388,7 @@ fn follow_title(app: App) {
         });
         let screen = match app.router.route.get() {
             Route::Thread(_) => app.current_thread().map(|thread| thread.title),
-            Route::New { .. } => Some(t!("New thread", "Nouveau fil").to_owned()),
+            Route::New { .. } => Some(common::NEW_THREAD.get().to_owned()),
             Route::Settings(section) => Some(section.label().to_owned()),
             Route::Usage => Some(t!("Usage", "Utilisation").to_owned()),
             Route::PullRequests => Some(t!("Pull requests", "Pull requests").to_owned()),

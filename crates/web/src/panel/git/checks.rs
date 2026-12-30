@@ -4,7 +4,7 @@ use crate::clock::{Elapsed, duration};
 use crate::panel::count;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{CheckStatus, PrCheck};
 
 /// How many show before "Show all".
@@ -131,7 +131,7 @@ pub fn Checks(checks: Vec<PrCheck>) -> impl IntoView {
                         t!("Show less", "Voir moins").to_owned()
                     } else {
                         let checks = count(total, t!("check", "vérification"), t!("checks", "vérifications"));
-                        t!(format!("Show all {checks}"), format!("Voir les {checks}"))
+                        tf!("Show all {checks}", "Voir les {checks}")
                     }}</Button>
             </Show>
         </div>
@@ -155,11 +155,7 @@ fn line(check: PrCheck) -> impl IntoView {
         CheckStatus::Failed => (Icon::CircleX, "check-failed", t!("Failed", "Échouée")),
         CheckStatus::Skipped => (Icon::CircleSlash, "check-quiet", t!("Skipped", "Ignorée")),
         CheckStatus::Cancelled => (Icon::OctagonX, "check-quiet", t!("Cancelled", "Annulée")),
-        CheckStatus::Unknown => (
-            Icon::CircleHelp,
-            "check-quiet",
-            t!("Unknown state", "État inconnu"),
-        ),
+        CheckStatus::Unknown => (Icon::CircleHelp, "check-quiet", common::UNKNOWN_STATE.get()),
     };
     let mark = if check.status == CheckStatus::Running {
         view! { <Spinner label=words/> }.into_any()
@@ -186,8 +182,8 @@ fn line(check: PrCheck) -> impl IntoView {
             {check.url.map(|url| view! {
                 <a
                     href=url target="_blank" rel="noopener noreferrer"
-                    aria-label=t!(format!("Details of {name}"), format!("Détails de {name}"))
-                >{t!("Details", "Détails")}</a>
+                    aria-label=tf!("Details of {name}", "Détails de {name}")
+                >{common::DETAILS.get()}</a>
             })}
         </li>
     }

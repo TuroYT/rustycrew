@@ -17,7 +17,7 @@ use crate::ui::motion::Rolling;
 use crate::ui::{Axis, Button, InlineButton, InlineTone, Kind, Size, Splitter};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{plural, t, tf};
 use rustycrew_proto::*;
 use serde_json::Value;
 
@@ -37,13 +37,11 @@ pub fn Counts(
     #[prop(into)] removed: Signal<u32>,
 ) -> impl IntoView {
     let label = move || {
-        t!(
-            format!("{} lines added, {} removed", added.get(), removed.get()),
-            format!(
-                "Lignes ajoutées : {}, supprimées : {}",
-                added.get(),
-                removed.get()
-            )
+        tf!(
+            "{} lines added, {} removed",
+            "Lignes ajoutées : {}, supprimées : {}",
+            added.get(),
+            removed.get()
         )
     };
     view! {
@@ -124,7 +122,7 @@ impl Details {
                 <Command command/>
                 <div class="command-output">
                     <Output text=self.output end=true done/>
-                    {code.map(|code| view! { <p class="exit-code">{t!(format!("Exit code {code}"), format!("Code de sortie {code}"))}</p> })}
+                    {code.map(|code| view! { <p class="exit-code">{tf!("Exit code {code}", "Code de sortie {code}")}</p> })}
                     {self.cut()}
                 </div>
             </div>
@@ -291,8 +289,11 @@ impl Details {
 fn section_view(section: &Section, needles: &[String]) -> impl IntoView + use<> {
     let matches = match section.hits.len() {
         0 => None,
-        n if one(n) => Some(t!(format!("{n} match"), format!("{n} résultat"))),
-        n => Some(t!(format!("{n} matches"), format!("{n} résultats"))),
+        n => Some(plural!(
+            n,
+            ["{n} match", "{n} matches"],
+            ["{n} résultat", "{n} résultats"]
+        )),
     };
     let path = section.path.clone();
     let hits = section

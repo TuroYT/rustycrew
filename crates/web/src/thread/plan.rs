@@ -12,7 +12,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::FileWrite;
 use rustycrew_proto::*;
 
@@ -256,9 +256,10 @@ fn Save(name: String, text: String, #[prop(into)] on_close: Callback<()>) -> imp
                     on_close.try_run(());
                 }
                 Err(refused) => {
-                    error.try_set(Some(t!(
-                        format!("Could not save plan. {}", refused.message),
-                        format!("Impossible d’enregistrer le plan. {}", refused.message)
+                    error.try_set(Some(tf!(
+                        "Could not save plan. {}",
+                        "Impossible d’enregistrer le plan. {}",
+                        refused.message
                     )));
                 }
             }
@@ -267,7 +268,7 @@ fn Save(name: String, text: String, #[prop(into)] on_close: Callback<()>) -> imp
     };
     let footer = move || {
         view! {
-            <Button kind=Kind::Outline on:click=move |_| on_close.run(())>{t!("Cancel", "Annuler")}</Button>
+            <Button kind=Kind::Outline on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary busy disabled=blank on:click=move |_| save()>
                 {move || if busy.get() { t!("Saving...", "Enregistrement...") } else { t!("Save", "Enregistrer") }}
             </Button>
@@ -277,7 +278,7 @@ fn Save(name: String, text: String, #[prop(into)] on_close: Callback<()>) -> imp
     view! {
         <Dialog
             title=t!("Save plan to workspace", "Enregistrer le plan dans le projet") on_close footer=Box::new(footer)
-            description=t!(format!("Enter a path relative to {root}."), format!("Saisissez un chemin relatif à {root}."))
+            description=tf!("Enter a path relative to {root}.", "Saisissez un chemin relatif à {root}.")
         >
             <form on:submit=move |event| {
                 event.prevent_default();

@@ -9,7 +9,7 @@ use crate::panel::{self, Path, Surface};
 use crate::ui::{Button, Checkbox, Dialog, Kind, Size, Spinner};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::GitDiffGet;
 use rustycrew_proto::{DiffScope, FileStatus};
 use std::collections::{BTreeSet, HashMap};
@@ -108,7 +108,7 @@ pub fn CommitDialog(repo: Repo) -> impl IntoView {
             description={t!("Review and confirm your commit. Leave the message blank to auto-generate one.", "Vérifiez et confirmez votre commit. Laissez le message vide pour qu’il soit généré.")}
             on_close=move |()| app.ui.close_overlay()
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>{t!("Cancel", "Annuler")}</Button>
+                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>{common::CANCEL.get()}</Button>
                 <Button size=Size::Sm disabled=nothing on:click=move |_| commit(true)>
                     {t!("Commit on new branch", "Sur une nouvelle branche")}
                 </Button>
@@ -209,19 +209,16 @@ fn Files(
                         on_change=pick_all
                     />
                 </Show>
-                <span>{t!("Files", "Fichiers")}</span>
+                <span>{common::FILES.get()}</span>
                 <Show when=move || !all.get() && !editing.get()>
-                    <span class="tabular">{move || t!(
-                        format!("({} of {})", picked.get(), total.get()),
-                        format!("({} sur {})", picked.get(), total.get())
-                    )}</span>
+                    <span class="tabular">{move || tf!("({} of {})", "({} sur {})", picked.get(), total.get())}</span>
                 </Show>
                 <Show when=move || { total.get() > 0 }>
                     <Button
                         kind=Kind::Ghost size=Size::Xs
                         on:click=move |_| editing.update(|editing| *editing = !*editing)
                     >{move || if editing.get() {
-                        t!("Done", "Terminé")
+                        common::DONE.get()
                     } else {
                         t!("Edit", "Modifier")
                     }}</Button>
@@ -231,7 +228,7 @@ fn Files(
                 (Some(error), ..) => view! {
                     <div class="commit-error" role="alert">
                         <span>{error}</span>
-                        <Button size=Size::Xs on:click=move |_| repo.refresh()>{t!("Retry", "Réessayer")}</Button>
+                        <Button size=Size::Xs on:click=move |_| repo.refresh()>{common::RETRY.get()}</Button>
                     </div>
                 }.into_any(),
                 (None, false, _) => view! { <Spinner label={t!("Reading the changes", "Lecture des changements")}/> }.into_any(),
@@ -288,10 +285,7 @@ fn File(
         });
         lines.map(|(additions, deletions)| view! { <Counts additions deletions/> })
     };
-    let label = t!(
-        format!("Include {}", file.path),
-        format!("Inclure {}", file.path)
-    );
+    let label = tf!("Include {}", "Inclure {}", file.path);
     view! {
         <li class:commit-excluded=move || !included.get()>
             <Show when=move || editing.get()>

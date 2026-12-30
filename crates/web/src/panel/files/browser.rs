@@ -10,7 +10,7 @@ use crate::thread::editor;
 use crate::ui::{Glyph, Icon, IconButton, MenuEntry, Size};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use std::collections::BTreeSet;
 use wasm_bindgen::JsCast;
 
@@ -139,7 +139,7 @@ pub fn Browser(
         </div>
         <Notes search searching/>
         <div class="tree-scroll" node_ref=list>
-            <TreeView rows label={t!("Files", "Fichiers")} selected actions/>
+            <TreeView rows label={common::FILES.get()} selected actions/>
         </div>
     }
 }

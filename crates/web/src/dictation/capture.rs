@@ -2,7 +2,7 @@
 //! dictates.
 
 use js_sys::{ArrayBuffer, Object, Reflect, Uint8Array};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -48,9 +48,9 @@ impl Failure {
                 "Le micro est inutilisable. Un autre programme l’occupe peut-être."
             )
             .into(),
-            Self::Other(why) => t!(
-                format!("The microphone cannot be used: {why}"),
-                format!("Le micro est inutilisable : {why}")
+            Self::Other(why) => tf!(
+                "The microphone cannot be used: {why}",
+                "Le micro est inutilisable : {why}"
             ),
         }
     }

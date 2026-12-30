@@ -11,7 +11,7 @@ use crate::state::thread::Row;
 use crate::thread_actions::{unsettle, wake};
 use crate::ui::{Glyph, Icon, InlineButton, InlineTone};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{QueueResume, ResumeCancel, ResumeNow, SessionRestart, TurnInterrupt};
 use rustycrew_proto::*;
 use std::sync::Arc;
@@ -92,7 +92,7 @@ fn Attention() -> impl IntoView {
             };
             let open = move |_| app.router.go(Route::Thread(id.clone()));
             view! {
-                <Line icon title=t!(format!("{title} needs you"), format!("Action requise : {title}")) class="now-turn" alert=true>
+                <Line icon title=tf!("{title} needs you", "Action requise : {title}") class="now-turn" alert=true>
                     <InlineButton on:click=open>{action}</InlineButton>
                 </Line>
             }
@@ -213,13 +213,11 @@ fn label(call: &ToolCall) -> String {
 
 fn heading(jobs: &[Job]) -> String {
     match jobs {
-        [only] => t!(
-            format!("Running · {}", only.label),
-            format!("En cours · {}", only.label)
-        ),
-        many => t!(
-            format!("{} running in the background", many.len()),
-            format!("{} en cours en arrière-plan", many.len())
+        [only] => tf!("Running · {}", "En cours · {}", only.label),
+        many => tf!(
+            "{} running in the background",
+            "{} en cours en arrière-plan",
+            many.len()
         ),
     }
 }
@@ -298,10 +296,7 @@ fn snoozed(now: Millis, until_at: Millis) -> String {
     if is_now(&left) {
         t!("Snoozed, waking now", "En pause, réveil imminent").to_owned()
     } else {
-        t!(
-            format!("Snoozed, {left} left"),
-            format!("En pause, encore {left}")
-        )
+        tf!("Snoozed, {left} left", "En pause, encore {left}")
     }
 }
 
@@ -324,10 +319,7 @@ fn Rest() -> impl IntoView {
             let at = thread.settled_at?;
             Some((
                 Icon::CircleCheck,
-                t!(
-                    format!("Settled {}", ago_long(now, at)),
-                    format!("Classé {}", ago_long(now, at))
-                ),
+                tf!("Settled {}", "Classé {}", ago_long(now, at)),
                 t!("Unsettle", "Rouvrir"),
             ))
         })
@@ -367,11 +359,8 @@ fn waiting(thread: &Thread) -> Option<(AutoResume, bool)> {
 /// What the line says, with the time already in words.
 fn limit_title(at: Option<String>, known: bool) -> String {
     match at {
-        Some(at) if known => t!(format!("Resumes at {at}"), format!("Reprise : {at}")),
-        Some(at) => t!(
-            format!("Tries again at {at}"),
-            format!("Nouvel essai : {at}")
-        ),
+        Some(at) if known => tf!("Resumes at {at}", "Reprise : {at}"),
+        Some(at) => tf!("Tries again at {at}", "Nouvel essai : {at}"),
         None => t!(
             "Waiting for the usage limit",
             "En attente de la limite d’utilisation"
@@ -409,7 +398,7 @@ fn Limited() -> impl IntoView {
                         <span aria-hidden="true">"·"</span>
                         <InlineButton on:click=move |_| {
                             app.run(ResumeCancel { thread_id: chat.id() })
-                        }>{t!("Cancel", "Annuler")}</InlineButton>
+                        }>{common::CANCEL.get()}</InlineButton>
                     </Show>
                     <span aria-hidden="true">"·"</span>
                     <InlineButton on:click=move |_| {

@@ -9,7 +9,7 @@ use crate::sound::{self, Cue};
 use crate::ui::{Button, Select, SelectOption, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::BrowserHostGet;
 use rustycrew_proto::{BrowserHost, BrowserSettings};
 
@@ -94,7 +94,7 @@ pub fn General() -> impl IntoView {
             <SwitchRow entry=&index::NOTIFY_IN_APP binding=Pref::new(|p| p.notify_in_app, |p, v| p.notify_in_app = v)/>
             <SwitchRow entry=&index::NOTIFY_SOUND binding=Pref::new(|p| p.notify_sound, |p, v| p.notify_sound = v)/>
             <Row words=&index::NOTIFY_SOUND_TRY>
-                <Button size=Size::Sm on:click=|_| sound::play(Cue::Done)>{t!("Finished", "Terminé")}</Button>
+                <Button size=Size::Sm on:click=|_| sound::play(Cue::Done)>{common::FINISHED.get()}</Button>
                 <Button size=Size::Sm on:click=|_| sound::play(Cue::NeedsYou)>{t!("Needs you", "Action requise")}</Button>
             </Row>
         </Block>
@@ -126,7 +126,7 @@ pub fn General() -> impl IntoView {
             />
         </Block>
         <super::dictation::Dictation/>
-        <Block title={t!("Browser", "Navigateur")}>
+        <Block title={common::BROWSER.get()}>
             <SwitchRow entry=&index::BROWSER_AGENTS binding=Server::new(|s| s.browser.agents, |s, v| s.browser.agents = v)/>
             <ChoiceRow
                 entry=&index::BROWSER_LINKS
@@ -191,9 +191,11 @@ fn BrowserProgram() -> impl IntoView {
     let state = move || {
         let host = host.get()?;
         host.problem.or_else(|| {
-            Some(t!(
-                format!("Uses {} at {}", host.name?, host.path?),
-                format!("Utilise {} à {}", host.name?, host.path?)
+            Some(tf!(
+                "Uses {} at {}",
+                "Utilise {} à {}",
+                host.name?,
+                host.path?
             ))
         })
     };

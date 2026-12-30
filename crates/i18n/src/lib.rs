@@ -21,6 +21,8 @@
 //! The language is one value for the whole program, set before anything is shown.
 //! Changing it means starting the screen again.
 
+pub mod common;
+
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -128,6 +130,41 @@ macro_rules! t {
             $crate::Lang::Fr => $fr,
         }
     };
+}
+
+/// [`t!`] for a text with values in it: `tf!("Open {name}", "Ouvrir {name}")`.
+#[macro_export]
+macro_rules! tf {
+    ($en:literal, $fr:literal $(, $($arg:tt)*)?) => {
+        match $crate::lang() {
+            $crate::Lang::En => ::std::format!($en $(, $($arg)*)?),
+            $crate::Lang::Fr => ::std::format!($fr $(, $($arg)*)?),
+        }
+    };
+}
+
+/// A text that depends on a count: the singular then the plural, in each language.
+///
+/// ```
+/// let n = 2;
+/// let files = rustycrew_i18n::plural!(n, ["{n} file", "{n} files"], ["{n} fichier", "{n} fichiers"]);
+/// assert_eq!(files, "2 files");
+/// ```
+#[macro_export]
+macro_rules! plural {
+    ($count:expr, [$en:literal, $ens:literal], [$fr:literal, $frs:literal] $(,)?) => {
+        if $crate::one($count) {
+            $crate::tf!($en, $fr)
+        } else {
+            $crate::tf!($ens, $frs)
+        }
+    };
+}
+
+/// The count followed by its noun, when the noun is only known at run time.
+pub fn counted(count: usize, singular: &str, plural: &str) -> String {
+    let noun = if one(count) { singular } else { plural };
+    format!("{count} {noun}")
 }
 
 /// A [`Text`] constant.

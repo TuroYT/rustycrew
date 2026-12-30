@@ -7,7 +7,7 @@ use super::timeline::Window;
 use crate::ui::{Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::ItemBody;
 
 /// From one mark to the next, when there is room.
@@ -271,7 +271,7 @@ fn Rail(stops: Memo<Vec<Stop>>, look: RwSignal<Look>, rail: NodeRef<html::Div>) 
                 <button
                     type="button" class="minimap-strip"
                     data-takes-escape=move || at.get().is_some().then_some("")
-                    aria-label=move || t!(format!("Jump to message: {}", text().unwrap_or_default()), format!("Aller au message : {}", text().unwrap_or_default()))
+                    aria-label=move || tf!("Jump to message: {}", "Aller au message : {}", text().unwrap_or_default())
                     on:pointerdown=move |event| event.prevent_default()
                     on:mousemove=move |event| shown.set(pointed(&event))
                     on:mouseleave=move |_| shown.set(None)

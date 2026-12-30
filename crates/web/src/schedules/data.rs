@@ -1,7 +1,7 @@
 //! Schedules as plain data: how to read a recurrence aloud, and how a form becomes a
 //! `ScheduleSpec`. Nothing here touches the browser, so all of it is tested on the host.
 
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text, tf};
 use rustycrew_proto::{
     Millis, ProjectId, Recurrence, RunConfig, RunStatus, Schedule, ScheduleSpec, ScheduleTarget,
     Thread, ThreadId, WorkspaceKind,
@@ -64,12 +64,9 @@ pub fn every_text(minutes: u32) -> String {
         (1, Unit::Days) => t!("Every day", "Tous les jours").to_owned(),
         (1, Unit::Hours) => t!("Every hour", "Toutes les heures").to_owned(),
         (1, Unit::Minutes) => t!("Every 1 minute", "Toutes les minutes").to_owned(),
-        (n, Unit::Days) => t!(format!("Every {n} days"), format!("Tous les {n} jours")),
-        (n, Unit::Hours) => t!(format!("Every {n} hours"), format!("Toutes les {n} heures")),
-        (n, Unit::Minutes) => t!(
-            format!("Every {n} minutes"),
-            format!("Toutes les {n} minutes")
-        ),
+        (n, Unit::Days) => tf!("Every {n} days", "Tous les {n} jours"),
+        (n, Unit::Hours) => tf!("Every {n} hours", "Toutes les {n} heures"),
+        (n, Unit::Minutes) => tf!("Every {n} minutes", "Toutes les {n} minutes"),
     }
 }
 
@@ -137,10 +134,7 @@ pub fn recurrence_text(
     date: impl Fn(Millis) -> String,
 ) -> String {
     match recurrence {
-        Recurrence::Once { at } => t!(
-            format!("Once, {}", date(*at)),
-            format!("Une fois, {}", date(*at))
-        ),
+        Recurrence::Once { at } => tf!("Once, {}", "Une fois, {}", date(*at)),
         Recurrence::Every { minutes } => every_text(*minutes),
         Recurrence::Daily {
             hour,
@@ -148,10 +142,7 @@ pub fn recurrence_text(
             weekdays,
         } => {
             let (days, time) = (weekdays_text(weekdays), clock_text(*hour, *minute));
-            t!(
-                format!("{days} at {time}{zone}"),
-                format!("{days} à {time}{zone}")
-            )
+            tf!("{days} at {time}{zone}", "{days} à {time}{zone}")
         }
         Recurrence::Unknown => t!(
             "Update to see when it runs",
@@ -171,10 +162,7 @@ pub fn state_text(
 ) -> String {
     match (enabled, next_run_at) {
         (false, _) => t!("Paused", "En pause").to_owned(),
-        (true, Some(at)) => t!(
-            format!("Next run {}", relative(at)),
-            format!("Prochaine exécution {}", relative(at))
-        ),
+        (true, Some(at)) => tf!("Next run {}", "Prochaine exécution {}", relative(at)),
         (true, None) => t!("Not scheduled", "Non planifiée").to_owned(),
     }
 }
@@ -186,8 +174,8 @@ pub fn run_label(status: RunStatus) -> Option<&'static str> {
         RunStatus::Queued => Some(t!("Queued", "En attente")),
         RunStatus::Running => Some(t!("Running", "En cours")),
         RunStatus::Succeeded => Some(t!("Succeeded", "Réussie")),
-        RunStatus::Failed => Some(t!("Failed", "Échec")),
-        RunStatus::Unknown => Some(t!("Unknown state", "État inconnu")),
+        RunStatus::Failed => Some(common::FAILED.get()),
+        RunStatus::Unknown => Some(common::UNKNOWN_STATE.get()),
     }
 }
 
@@ -307,9 +295,9 @@ pub fn build(
         return Err(t!("Give the task a name.", "Donnez un nom à la tâche.").into());
     }
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err(t!(
-            format!("Use at most {MAX_NAME_CHARS} characters for the name."),
-            format!("Le nom fait au maximum {MAX_NAME_CHARS} caractères.")
+        return Err(tf!(
+            "Use at most {MAX_NAME_CHARS} characters for the name.",
+            "Le nom fait au maximum {MAX_NAME_CHARS} caractères."
         ));
     }
     if form.prompt.trim().is_empty() {
@@ -348,9 +336,9 @@ pub fn build(
                 .and_then(|n| n.checked_mul(form.every_unit.minutes()))
                 .ok_or_else(wrong)?;
             if minutes < MIN_EVERY_MINUTES {
-                return Err(t!(
-                    format!("Runs must be at least {MIN_EVERY_MINUTES} minutes apart."),
-                    format!("Il faut au moins {MIN_EVERY_MINUTES} minutes entre deux exécutions.")
+                return Err(tf!(
+                    "Runs must be at least {MIN_EVERY_MINUTES} minutes apart.",
+                    "Il faut au moins {MIN_EVERY_MINUTES} minutes entre deux exécutions."
                 ));
             }
             if minutes > MAX_EVERY_MINUTES {
@@ -514,10 +502,7 @@ pub fn zone_options(browser: Option<&str>, current: &str) -> Vec<(String, String
     if let Some(browser) = browser {
         options.push((
             browser.to_owned(),
-            t!(
-                format!("This browser ({browser})"),
-                format!("Ce navigateur ({browser})")
-            ),
+            tf!("This browser ({browser})", "Ce navigateur ({browser})"),
         ));
     }
     if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
@@ -557,9 +542,10 @@ pub fn thread_choices(
         let label = threads.iter().find(|t| t.id == *current).map_or_else(
             || t!("A thread that no longer exists", "Un fil qui n’existe plus").to_owned(),
             |t| {
-                t!(
-                    format!("{} (archived, refuses messages)", t.title),
-                    format!("{} (archivé, refuse les messages)", t.title)
+                tf!(
+                    "{} (archived, refuses messages)",
+                    "{} (archivé, refuse les messages)",
+                    t.title
                 )
             },
         );

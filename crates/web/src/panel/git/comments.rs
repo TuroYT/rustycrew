@@ -5,7 +5,7 @@ use crate::prefs::storage;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Glyph, Icon, Kind, MenuButton, MenuEntry, Size, button_classes};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{PrComment, ReviewDecision};
 use serde::{Deserialize, Serialize};
 
@@ -46,9 +46,9 @@ fn all_hidden(total: usize) -> String {
             "Le seul commentaire est masqué par le filtre."
         )
         .into(),
-        total => t!(
-            format!("All {total} comments are hidden by the filter."),
-            format!("Les {total} commentaires sont tous masqués par le filtre.")
+        total => tf!(
+            "All {total} comments are hidden by the filter.",
+            "Les {total} commentaires sont tous masqués par le filtre."
         ),
     }
 }
@@ -75,7 +75,7 @@ pub fn Comments(
     view! {
         <section>
             <header class="request-comments">
-                <h3>{t!(format!("Comments ({total})"), format!("Commentaires ({total})"))}</h3>
+                <h3>{tf!("Comments ({total})", "Commentaires ({total})")}</h3>
                 <Show when=move || { total > 0 }>
                     <FilterMenu filter hidden/>
                 </Show>
@@ -97,7 +97,7 @@ pub fn Comments(
                     <Button
                         kind=Kind::Outline size=Size::Xs busy=asking
                         on:click=move |event| on_retry.run(event)
-                    >{t!("Try again", "Réessayer")}</Button>
+                    >{common::TRY_AGAIN.get()}</Button>
                 </div>
             })}
             {(total == 0 && is_whole).then(|| view! { <p class="note">{t!("No comments yet.", "Aucun commentaire pour le moment.")}</p> })}
@@ -145,7 +145,7 @@ fn FilterMenu(filter: RwSignal<Filter>, hidden: Memo<usize>) -> impl IntoView {
             {move || match hidden.get() {
                 0 => t!("Filter", "Filtrer").to_owned(),
                 1 => t!("1 hidden".to_owned(), "1 masqué".to_owned()),
-                hidden => t!(format!("{hidden} hidden"), format!("{hidden} masqués")),
+                hidden => tf!("{hidden} hidden", "{hidden} masqués"),
             }}
         </MenuButton>
     }

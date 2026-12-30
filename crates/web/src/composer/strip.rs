@@ -7,7 +7,7 @@ use crate::app::use_app;
 use crate::paths::file_name;
 use crate::ui::{Align, Glyph, Icon, MenuButton, MenuEntry, Side};
 use leptos::prelude::*;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text, tf};
 use rustycrew_proto::rpc::{GitBranches, GitSwitch};
 use rustycrew_proto::{
     AgentInfo, Branch, Project, ProjectId, RunConfig, Thread, ThreadId, Workspace, WorkspaceKind,
@@ -165,7 +165,7 @@ impl Setup {
                 .into()
         };
         let mut entries = vec![
-            MenuEntry::heading(t!("Workspace", "Espace de travail")),
+            MenuEntry::heading(common::WORKSPACE.get()),
             entry(WorkspaceKind::Local),
             entry(WorkspaceKind::Worktree),
         ];
@@ -274,7 +274,7 @@ pub fn SetupStrip(
                 })
             >
                 <MenuButton
-                    label={t!("Workspace", "Espace de travail")} class="control control-xs" side=Side::Above align=Align::Start
+                    label={common::WORKSPACE.get()} class="control control-xs" side=Side::Above align=Align::Start
                     command="composer.workspace" entries=move || setup.workspaces() opener disabled
                 >
                     <Glyph icon=Signal::derive(move || setup.workspace_icon())/>
@@ -338,10 +338,9 @@ pub fn ThreadStrip(
         });
         leptos::task::spawn_local(async move {
             if let Err(error) = reply.await {
-                app.ui.toasts.error(t!(
-                    format!("{words}: {}", error.message),
-                    format!("{words} : {}", error.message)
-                ));
+                app.ui
+                    .toasts
+                    .error(tf!("{words}: {}", "{words} : {}", error.message));
             }
         });
     };

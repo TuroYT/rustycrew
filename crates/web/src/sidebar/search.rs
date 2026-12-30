@@ -12,7 +12,7 @@ use crate::thread_actions::shorten;
 use crate::ui::{Glyph, Icon, InlineButton, InlineTone, Spinner};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::{SearchHit, ThreadsSearch};
 use rustycrew_proto::*;
 use std::collections::HashMap;
@@ -379,7 +379,7 @@ pub fn Results(search: Search) -> impl IntoView {
                         tone=InlineTone::Muted
                         // The same words again ask again.
                         on:click=move |_| search.app.sidebar.query.update(|query| query.push(' '))
-                    >{t!("Retry", "Réessayer")}</InlineButton>
+                    >{common::RETRY.get()}</InlineButton>
                 </p>
             }
             .into_any(),

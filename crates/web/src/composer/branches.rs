@@ -8,7 +8,7 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::GitBranches;
 use rustycrew_proto::{Branch, ProjectId};
 
@@ -172,7 +172,7 @@ pub fn BranchButton(
     view! {
         <Popover
             label=Signal::derive(move || match current.get() {
-                Some(name) => t!(format!("Branch: {name}"), format!("Branche : {name}")),
+                Some(name) => tf!("Branch: {name}", "Branche : {name}"),
                 None => t!("Select ref", "Choisir une branche").to_owned(),
             })
             class side align=Align::End
@@ -277,7 +277,7 @@ fn Panel(
                 <div
                     class=class id=id role="option" class:current=is_at
                     aria-selected=if is_current { "true" } else { "false" }
-                    data-tip=branch.checked_out_at.clone().map(|path| t!(format!("Checked out in {path}"), format!("Extraite dans {path}")))
+                    data-tip=branch.checked_out_at.clone().map(|path| tf!("Checked out in {path}", "Extraite dans {path}"))
                     on:mousedown=|event| event.prevent_default()
                     on:pointermove=move |_| if at.get_untracked() != line { at.set(line) }
                     on:click=move |_| choose(line)
@@ -299,9 +299,9 @@ fn Panel(
     };
     let nothing = move || {
         if let Some(why) = search.failed.get() {
-            return Some(t!(
-                format!("The branches could not be read: {why}"),
-                format!("Impossible de lire les branches : {why}")
+            return Some(tf!(
+                "The branches could not be read: {why}",
+                "Impossible de lire les branches : {why}"
             ));
         }
         let empty = search.found.with(Vec::is_empty) && new_name.with(Option::is_none);

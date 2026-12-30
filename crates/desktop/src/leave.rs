@@ -1,6 +1,6 @@
 //! What quitting would lose, and the question about it.
 
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, t, text, tf};
 use tao::window::Window;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,9 +23,9 @@ impl Losses {
                 )
                 .to_owned(),
             ),
-            many => Some(t!(
-                format!("{many} agents are still working. Quitting stops them."),
-                format!("{many} agents travaillent encore. Quitter les arrête.")
+            many => Some(tf!(
+                "{many} agents are still working. Quitting stops them.",
+                "{many} agents travaillent encore. Quitter les arrête."
             )),
         };
         let files = self.unsaved.then(|| {

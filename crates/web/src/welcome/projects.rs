@@ -4,7 +4,7 @@ use crate::app::{App, use_app};
 use crate::ui::{Button, Checkbox, Glyph, Icon, Kind, ScrollFade, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::{ProjectAdd, ProjectsScan};
 use rustycrew_proto::{Millis, ProjectId, RepoCandidate};
 use std::collections::BTreeSet;
@@ -28,8 +28,11 @@ fn proposed(found: &[RepoCandidate], now: Millis) -> BTreeSet<String> {
 fn about(repo: &RepoCandidate, now: Millis) -> String {
     let sessions = match repo.sessions {
         0 => None,
-        n if one(n) => Some(t!(format!("{n} session"), format!("{n} session"))),
-        n => Some(t!(format!("{n} sessions"), format!("{n} sessions"))),
+        n => Some(plural!(
+            n,
+            ["{n} session", "{n} sessions"],
+            ["{n} session", "{n} sessions"]
+        )),
     };
     let when = repo.last_active.map(|at| crate::clock::ago_long(now, at));
     let parts = [sessions, when, repo.git_remote.clone()];
@@ -120,9 +123,10 @@ impl Import {
                         this.selected.try_update(|selected| selected.remove(&path));
                     }
                     Err(error) => {
-                        let words = t!(
-                            format!("Could not add {path}: {}", error.message),
-                            format!("Impossible d’ajouter {path} : {}", error.message)
+                        let words = tf!(
+                            "Could not add {path}: {}",
+                            "Impossible d’ajouter {path} : {}",
+                            error.message
                         );
                         let _ = this.failed.try_set(Some(words));
                         let _ = this.busy.try_set(false);
@@ -144,7 +148,7 @@ impl Import {
 pub(super) fn Projects(import: Import) -> impl IntoView {
     let retry = move || {
         view! {
-            <Button kind=Kind::Ghost size=Size::Sm on:click=move |_| import.find()>{t!("Retry", "Réessayer")}</Button>
+            <Button kind=Kind::Ghost size=Size::Sm on:click=move |_| import.find()>{common::RETRY.get()}</Button>
         }
     };
     view! {
@@ -169,7 +173,7 @@ pub(super) fn Projects(import: Import) -> impl IntoView {
             }.into_any(),
             Scan::Failed(why) => view! {
                 <div class="welcome-find" role="alert">
-                    <span class="welcome-words">{t!(format!("Could not check projects. {why}"), format!("Impossible de vérifier les projets. {why}"))}</span>
+                    <span class="welcome-words">{tf!("Could not check projects. {why}", "Impossible de vérifier les projets. {why}")}</span>
                     {retry()}
                 </div>
             }.into_any(),
@@ -232,11 +236,7 @@ fn Found(import: Import) -> impl IntoView {
         <div class="welcome-select">
             <span role="status">{move || {
                 let (on, all) = (import.count(), total());
-                if one(on) {
-                    t!(format!("{on} of {all} selected"), format!("{on} sur {all} sélectionné"))
-                } else {
-                    t!(format!("{on} of {all} selected"), format!("{on} sur {all} sélectionnés"))
-                }
+                plural!(on, ["{on} of {all} selected", "{on} of {all} selected"], ["{on} sur {all} sélectionné", "{on} sur {all} sélectionnés"])
             }}</span>
             <Button
                 kind=Kind::Ghost size=Size::Xs on:click=all

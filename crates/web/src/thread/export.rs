@@ -5,7 +5,7 @@ use super::message::lines_of;
 use crate::ui::copy;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::ItemsBefore;
 use rustycrew_proto::*;
 use std::collections::BTreeMap;
@@ -112,10 +112,7 @@ fn markdown(title: &str, agent: &str, items: &[ItemBody]) -> String {
             ItemBody::Assistant { text, .. } => (agent, text.trim().to_owned(), false),
             ItemBody::Plan { markdown } => (
                 agent,
-                t!(
-                    format!("Plan:\n\n{}", markdown.trim()),
-                    format!("Plan :\n\n{}", markdown.trim())
-                ),
+                tf!("Plan:\n\n{}", "Plan :\n\n{}", markdown.trim()),
                 false,
             ),
             ItemBody::Todo { steps } => (agent, checklist(steps), false),
@@ -161,29 +158,17 @@ fn said(text: &str, attachments: &[Attachment], comments: &[ReviewComment]) -> S
     if !attachments.is_empty() {
         let names: Vec<String> = attachments
             .iter()
-            .map(|file| {
-                t!(
-                    format!("- Attached: {}", file.name),
-                    format!("- Pièce jointe : {}", file.name)
-                )
-            })
+            .map(|file| tf!("- Attached: {}", "- Pièce jointe : {}", file.name))
             .collect();
         parts.push(names.join("\n"));
     }
     parts.extend(comments.iter().map(|comment| {
-        t!(
-            format!(
-                "On {}:\n\n{}\n\n{}",
-                code(&lines_of(comment)),
-                fence(comment.excerpt.trim_end()),
-                comment.text.trim()
-            ),
-            format!(
-                "Sur {} :\n\n{}\n\n{}",
-                code(&lines_of(comment)),
-                fence(comment.excerpt.trim_end()),
-                comment.text.trim()
-            )
+        tf!(
+            "On {}:\n\n{}\n\n{}",
+            "Sur {} :\n\n{}\n\n{}",
+            code(&lines_of(comment)),
+            fence(comment.excerpt.trim_end()),
+            comment.text.trim()
         )
     }));
     parts.join("\n\n")

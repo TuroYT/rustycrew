@@ -6,7 +6,7 @@ use crate::sidebar::toggle_project_pinned;
 use crate::ui::float::{Align, Side};
 use crate::ui::{Glyph, Icon, Overlay, Popover, unique};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{Project, ProjectId};
 
 /// The projects in the order the list shows them: the one in use, the pinned ones, then the
@@ -86,7 +86,7 @@ pub fn ProjectPicker(
     };
     view! {
         <Popover
-            label=Signal::derive(move || t!(format!("Project: {}", name()), format!("Projet : {}", name())))
+            label=Signal::derive(move || tf!("Project: {}", "Projet : {}", name()))
             class="hero-project" panel="project-picker" side=Side::Below align=Align::Start
             tip=Signal::derive(path)
             content=move |close| view! { <ProjectList project on_pick on_none close/> }.into_any()
@@ -196,7 +196,7 @@ fn ProjectList(
             }
             on:keydown=on_key
         />
-        <div class="project-rows" id=list role="listbox" aria-label={t!("Projects", "Projets")}>
+        <div class="project-rows" id=list role="listbox" aria-label={common::PROJECTS.get()}>
             <For
                 each=numbered
                 key=|(row, project)| (*row, project.id.clone(), project.pinned)
@@ -216,7 +216,7 @@ fn ProjectList(
                     let is_on = is_scratch && extra == Extra::NoProject;
                     let (icon, words) = match extra {
                         Extra::NoProject => (Icon::MessageSquareDashed, t!("No project", "Aucun projet")),
-                        Extra::Add => (Icon::FolderPlus, t!("Add project", "Ajouter un projet")),
+                        Extra::Add => (Icon::FolderPlus, common::ADD_PROJECT.get()),
                     };
                     view! {
                         <div

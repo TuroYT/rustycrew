@@ -7,7 +7,7 @@ use crate::router::{Route, Section};
 use crate::state::sidebar::Label;
 use crate::ui::{AgentLogo, Glyph, Icon};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::*;
 
 /// Shown before "Show more".
@@ -78,9 +78,9 @@ fn sort(relatives: &mut [Relative]) {
 fn heading(running: usize) -> String {
     match running {
         0 => t!("Lineage", "Filiation").to_owned(),
-        _ => t!(
-            format!("Lineage · {running} running"),
-            format!("Filiation · {running} en cours")
+        _ => tf!(
+            "Lineage · {running} running",
+            "Filiation · {running} en cours"
         ),
     }
 }
@@ -147,7 +147,7 @@ pub fn Lineage(id: StoredValue<ThreadId>) -> impl IntoView {
             </ul>
             <Show when=move || { hidden.get() > 0 }>
                 <button type="button" class="details-row details-fold" on:click=move |_| all.set(true)>
-                    {move || t!(format!("Show {} more", hidden.get()), format!("Afficher {} de plus", hidden.get()))}
+                    {move || tf!("Show {} more", "Afficher {} de plus", hidden.get())}
                 </button>
             </Show>
             <Show when=move || !past.with(Vec::is_empty)>
@@ -225,7 +225,7 @@ fn next_run(schedule: &Schedule, now: Millis) -> String {
     match (schedule.spec.enabled, schedule.next_run_at) {
         (false, _) => t!("Paused", "En pause").to_owned(),
         (true, Some(at)) => until(now, at),
-        (true, None) => t!("Done", "Terminé").to_owned(),
+        (true, None) => common::DONE.get().to_owned(),
     }
 }
 

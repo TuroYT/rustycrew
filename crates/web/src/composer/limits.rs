@@ -7,7 +7,7 @@ use crate::ui::Icon;
 use crate::usage::data::{LimitState, limit_state, percent};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::UsageGet;
 use rustycrew_proto::{AgentId, AgentInfo, LimitWindow, Millis, UsageBucket};
 
@@ -31,15 +31,9 @@ fn resets_in(millis: i64) -> String {
     let minutes = (millis / 60_000).max(1);
     let (hours, days) = (minutes / 60, minutes / 1440);
     match (days, hours) {
-        (0, 0) => t!(format!("{minutes}m"), format!("{minutes} min")),
-        (0, _) => t!(
-            format!("{hours}h {}m", minutes % 60),
-            format!("{hours} h {} min", minutes % 60)
-        ),
-        _ => t!(
-            format!("{days}d {}h", hours % 24),
-            format!("{days} j {} h", hours % 24)
-        ),
+        (0, 0) => tf!("{minutes}m", "{minutes} min"),
+        (0, _) => tf!("{hours}h {}m", "{hours} h {} min", minutes % 60),
+        _ => tf!("{days}d {}h", "{days} j {} h", hours % 24),
     }
 }
 
@@ -53,9 +47,9 @@ fn line(window: &LimitWindow, now: Millis, show_used: bool) -> Line {
     Line {
         label: window.label.clone(),
         figure: if show_used {
-            t!(format!("{used}% used"), format!("{used} % utilisés"))
+            tf!("{used}% used", "{used} % utilisés")
         } else {
-            t!(format!("{left}% left"), format!("{left} % restants"))
+            tf!("{left}% left", "{left} % restants")
         },
         fill: if show_used { used } else { left },
         tone: match used {
@@ -64,9 +58,10 @@ fn line(window: &LimitWindow, now: Millis, show_used: bool) -> Line {
             _ => "",
         },
         resets: window.resets_at.filter(|at| *at > now).map(|at| {
-            t!(
-                format!("resets in {}", resets_in(at - now)),
-                format!("réinitialisation dans {}", resets_in(at - now))
+            tf!(
+                "resets in {}",
+                "réinitialisation dans {}",
+                resets_in(at - now)
             )
         }),
     }
@@ -107,7 +102,7 @@ pub fn LimitsBanner(agent: Memo<Option<AgentInfo>>, on_dismiss: Callback<()>) ->
         match report.get() {
         Report::Loading => None,
         Report::Failed(why) => Some(
-            view! { <p class="limits-note">{t!(format!("They could not be read: {why}"), format!("Impossible de les lire : {why}"))}</p> }
+            view! { <p class="limits-note">{tf!("They could not be read: {why}", "Impossible de les lire : {why}")}</p> }
                 .into_any(),
         ),
         Report::Ready(limits) => {

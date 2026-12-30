@@ -7,7 +7,7 @@ use crate::router::{Route, Section};
 use crate::ui::{Button, Icon, IconButton, Kind};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use std::cell::Cell;
 
 /// While an input method composes, a word is not finished: nothing is inserted.
@@ -199,7 +199,7 @@ pub fn Listening(desk: Desk) -> impl IntoView {
                         Phase::Asking | Phase::Off => "",
                     }}
                 </span>
-                <Button kind=Kind::Ghost on:click=move |_| dictation.cancel()>{t!("Cancel", "Annuler")}</Button>
+                <Button kind=Kind::Ghost on:click=move |_| dictation.cancel()>{common::CANCEL.get()}</Button>
                 <Button
                     kind=Kind::Secondary
                     disabled=Signal::derive(move || dictation.phase.get() != Phase::Listening)

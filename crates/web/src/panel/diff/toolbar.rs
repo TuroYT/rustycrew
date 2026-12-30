@@ -11,7 +11,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{GitBranches, GitCommits};
 use rustycrew_proto::{Branch, Commit, DiffScope, Millis};
 
@@ -86,15 +86,9 @@ fn ScopePicker(changes: Changes) -> impl IntoView {
                     turn_id: turn.id.clone(),
                 });
                 let at = turn.ended_at.unwrap_or(turn.started_at);
-                entry(
-                    t!(
-                        format!("Turn {}", turn.ordinal),
-                        format!("Tour {}", turn.ordinal)
-                    ),
-                    choice,
-                )
-                .detail(time_of_day(at, format))
-                .into()
+                entry(tf!("Turn {}", "Tour {}", turn.ordinal), choice)
+                    .detail(time_of_day(at, format))
+                    .into()
             };
             turns.iter().rev().map(row).collect()
         })
@@ -164,10 +158,7 @@ fn ScopePicker(changes: Changes) -> impl IntoView {
     };
     view! {
         <MenuButton
-            label=Signal::derive(move || t!(
-                format!("Diff scope: {}", label.get()),
-                format!("Portée du diff : {}", label.get())
-            ))
+            label=Signal::derive(move || tf!("Diff scope: {}", "Portée du diff : {}", label.get()))
             entries class=format!("{} diff-scope", button_classes(Kind::Secondary, Size::Xs))
         >
             <span class="truncate">{move || label.get()}</span>
@@ -187,9 +178,11 @@ fn commit_entry(
     });
     entry(commit.subject.clone(), choice)
         .detail(ago(now, commit.committed_at))
-        .tip(t!(
-            format!("{} by {}", short_sha(&commit.sha), commit.author),
-            format!("{} par {}", short_sha(&commit.sha), commit.author)
+        .tip(tf!(
+            "{} by {}",
+            "{} par {}",
+            short_sha(&commit.sha),
+            commit.author
         ))
         .into()
 }
@@ -276,10 +269,7 @@ fn Comparison(changes: Changes) -> impl IntoView {
                     changes.base.set(Some(name).filter(|name| name != AUTOMATIC));
                 }
                 label=Signal::derive(move || {
-                    t!(
-                        format!("Change comparison target. Currently {}", base()),
-                        format!("Changer la cible de comparaison. Actuellement : {}", base())
-                    )
+                    tf!("Change comparison target. Currently {}", "Changer la cible de comparaison. Actuellement : {}", base())
                 })
                 class=button_classes(Kind::GhostMuted, Size::Xs)
                 search={t!("Search refs…", "Rechercher une branche…")} empty={t!("No matching refs.", "Aucune branche trouvée.")} status
@@ -372,10 +362,7 @@ fn Tools(changes: Changes) -> impl IntoView {
                         (false, _) => t!("Hide test files", "Masquer les tests").to_owned(),
                         (true, 1) => t!("Show 1 hidden test file", "Afficher 1 fichier de test masqué")
                             .to_owned(),
-                        (true, count) => t!(
-                            format!("Show {count} hidden test files"),
-                            format!("Afficher {count} fichiers de test masqués")
-                        ),
+                        (true, count) => tf!("Show {count} hidden test files", "Afficher {count} fichiers de test masqués"),
                     })
                     on:click=move |_| changes.toggle_tests()
                 />

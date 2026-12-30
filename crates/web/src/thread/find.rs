@@ -10,7 +10,7 @@ use crate::state::thread::Row;
 use crate::ui::highlights::paint;
 use crate::ui::{InlineButton, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -261,7 +261,7 @@ fn Bar(
                 Older::Failed(again) => view! {
                     <p class="thread-find-older" role="alert">
                         {t!("Could not load the earlier turns.", "Impossible de charger les tours précédents.")}
-                        <InlineButton on:click=move |_| again.run(())>{t!("Retry", "Réessayer")}</InlineButton>
+                        <InlineButton on:click=move |_| again.run(())>{common::RETRY.get()}</InlineButton>
                     </p>
                 }.into_any(),
             }}

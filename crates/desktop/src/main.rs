@@ -30,7 +30,7 @@ mod windows;
 use anyhow::Context;
 use clap::Parser;
 use folder::Folder;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_server::Config;
 use std::{path::PathBuf, process::ExitCode};
 use tracing_appender::{
@@ -82,12 +82,10 @@ impl Args {
             ))?,
         };
         std::path::absolute(&home).with_context(|| {
-            t!(
-                format!("cannot use the data folder {}", home.display()),
-                format!(
-                    "impossible d’utiliser le dossier de données {}",
-                    home.display()
-                )
+            tf!(
+                "cannot use the data folder {}",
+                "impossible d’utiliser le dossier de données {}",
+                home.display()
             )
         })
     }
@@ -103,10 +101,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(code) => code,
         Err(error) => {
-            report(&t!(
-                format!("error: {error:#}"),
-                format!("erreur : {error:#}")
-            ));
+            report(&tf!("error: {error:#}", "erreur : {error:#}"));
             ExitCode::FAILURE
         }
     }
@@ -160,12 +155,8 @@ fn run(args: &Args) -> anyhow::Result<ExitCode> {
 /// To `logs/` in the data folder, where the server on its own writes too.
 fn start_logging(folder: &Folder) -> anyhow::Result<WorkerGuard> {
     let logs = folder.logs();
-    rustycrew_server::config::create_private_dir(&logs).with_context(|| {
-        t!(
-            format!("cannot create {}", logs.display()),
-            format!("impossible de créer {}", logs.display())
-        )
-    })?;
+    rustycrew_server::config::create_private_dir(&logs)
+        .with_context(|| tf!("cannot create {}", "impossible de créer {}", logs.display()))?;
     let file = Builder::new()
         .rotation(Rotation::DAILY)
         .filename_prefix("desktop")
@@ -173,9 +164,10 @@ fn start_logging(folder: &Folder) -> anyhow::Result<WorkerGuard> {
         .max_log_files(LOG_DAYS)
         .build(&logs)
         .with_context(|| {
-            t!(
-                format!("cannot write logs in {}", logs.display()),
-                format!("impossible d’écrire les journaux dans {}", logs.display())
+            tf!(
+                "cannot write logs in {}",
+                "impossible d’écrire les journaux dans {}",
+                logs.display()
             )
         })?;
     let (file, guard) = tracing_appender::non_blocking(file);

@@ -30,7 +30,7 @@ use crate::ui::{Button, InlineButton, Size, Skeleton};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, one, t};
 use rustycrew_proto::rpc::{GitDiffGet, GitFileLines};
 use rustycrew_proto::{Diff, DiffScope, ThreadId};
 use std::cell::RefCell;
@@ -564,7 +564,7 @@ fn Loaded(changes: Changes) -> impl IntoView {
         (false, Some(message)) => view! {
             <div class="panel-note" role="alert">
                 <p class="panel-failure">{message}</p>
-                <Button size=Size::Xs on:click=move |_| changes.refresh()>{t!("Try again", "Réessayer")}</Button>
+                <Button size=Size::Xs on:click=move |_| changes.refresh()>{common::TRY_AGAIN.get()}</Button>
             </div>
         }
         .into_any(),

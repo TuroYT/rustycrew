@@ -10,7 +10,7 @@ use crate::ui::{Badge, BadgeKind, Button, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{self as wire, MOST_MACHINES, Me, Role, Session};
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text, tf};
 
 #[component]
 pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
@@ -18,7 +18,7 @@ pub fn Settings(me: Signal<Option<Me>>) -> impl IntoView {
     let version = Memo::new(move |_| me.get().map(|me| me.version).unwrap_or_default());
     let renewed = RwSignal::new(0u32);
     view! {
-        <h1 class="cut-lg">{t!("Settings", "Réglages")}</h1>
+        <h1 class="cut-lg">{common::SETTINGS.get()}</h1>
         <Account me on_password=move |()| renewed.update(|count| *count += 1)/>
         {move || {
             // A new password ended the other sessions.
@@ -73,7 +73,7 @@ fn Sessions() -> impl IntoView {
                 Some(Err(message)) => view! {
                     <div class="srow-plain">
                         <p class="form-error" role="alert">{message}</p>
-                        <Button on:click=move |_| load()>{t!("Try again", "Réessayer")}</Button>
+                        <Button on:click=move |_| load()>{common::TRY_AGAIN.get()}</Button>
                     </div>
                 }.into_any(),
                 Some(Ok(list)) => list
@@ -98,7 +98,7 @@ fn SessionRow(session: Session, on_end: impl Fn() + Copy + Send + Sync + 'static
         created_at,
         current,
     } = session;
-    let label = t!(format!("Sign out {name}"), format!("Déconnecter {name}"));
+    let label = tf!("Sign out {name}", "Déconnecter {name}");
     let end = move |_| {
         busy.set(true);
         spawn_local(async move {

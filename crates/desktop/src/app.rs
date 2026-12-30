@@ -17,7 +17,7 @@ use crate::{
     window::{MIN_SIZE, Remembered, Screen},
 };
 use anyhow::Context;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::PRODUCT;
 use std::{process::ExitCode, time::Duration};
 use tao::{
@@ -327,10 +327,7 @@ impl Desktop {
         } else {
             self.view.notify(
                 t!("Download failed", "Échec du téléchargement"),
-                &t!(
-                    format!("{name} was not saved."),
-                    format!("{name} n’a pas été enregistré.")
-                ),
+                &tf!("{name} was not saved.", "{name} n’a pas été enregistré."),
             );
         }
     }

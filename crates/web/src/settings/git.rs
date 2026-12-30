@@ -10,7 +10,7 @@ use crate::paths::is_absolute;
 use crate::ui::{Badge, BadgeKind, Button, Icon, Kind, Select, SelectOption, Size, Skeleton};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::SourceToolsGet;
 use rustycrew_proto::{AgentId, GhTool, SourceTools, WriterConfig};
 
@@ -23,17 +23,15 @@ fn check_prefix(text: &str) -> Result<String, String> {
         .chars()
         .find(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(*c));
     let problem = if prefix.chars().count() > MAX_PREFIX_CHARS {
-        Some(t!(
-            format!("Use at most {MAX_PREFIX_CHARS} characters."),
-            format!("Utilisez au plus {MAX_PREFIX_CHARS} caractères.")
+        Some(tf!(
+            "Use at most {MAX_PREFIX_CHARS} characters.",
+            "Utilisez au plus {MAX_PREFIX_CHARS} caractères."
         ))
     } else if let Some(c) = bad_char {
-        Some(t!(
-            format!("Git branch names cannot contain {}.", describe(c)),
-            format!(
-                "Les noms de branche Git ne peuvent pas contenir {}.",
-                describe(c)
-            )
+        Some(tf!(
+            "Git branch names cannot contain {}.",
+            "Les noms de branche Git ne peuvent pas contenir {}.",
+            describe(c)
         ))
     } else if prefix.starts_with(['-', '/', '.']) {
         Some(
@@ -145,9 +143,9 @@ fn gh_row(gh: Option<&GhTool>) -> ToolRow {
         ),
         Some(false) => (
             NAME,
-            t!(
-                format!("{version}. Run gh auth login on the server, then scan again."),
-                format!("{version}. Lancez gh auth login sur le serveur, puis relancez l’analyse.")
+            tf!(
+                "{version}. Run gh auth login on the server, then scan again.",
+                "{version}. Lancez gh auth login sur le serveur, puis relancez l’analyse."
             ),
             BadgeKind::Warning,
             t!("Not authenticated", "Non authentifié"),
@@ -218,7 +216,7 @@ fn Tools() -> impl IntoView {
                 .into_any(),
                 Some(Err(why)) => view! {
                     <p class="settings-empty" role="alert">
-                        {t!(format!("Could not scan the server environment. {why}"), format!("Impossible d’analyser l’environnement du serveur. {why}"))}
+                        {tf!("Could not scan the server environment. {why}", "Impossible d’analyser l’environnement du serveur. {why}")}
                     </p>
                 }
                 .into_any(),
@@ -259,7 +257,7 @@ fn Writer() -> impl IntoView {
     let changed = Signal::derive(move || writer.with(Option::is_some));
     let agents = Signal::derive(move || {
         let current = writer.with(|w| w.as_ref().map(|w| w.agent.clone()));
-        let mut options = vec![SelectOption::new("", t!("Default", "Par défaut"))];
+        let mut options = vec![SelectOption::new("", common::DEFAULT.get())];
         app.shell
             .agents
             .with(|agents| options.extend(agent_options(agents, current.as_ref())));

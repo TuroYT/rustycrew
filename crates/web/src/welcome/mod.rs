@@ -11,7 +11,7 @@ use crate::ui::{Button, InlineButton, InlineTone};
 use agents::{Agents, is_ready};
 use leptos::prelude::*;
 use projects::{Import, Projects};
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t};
 
 /// Set once the welcome was gone through, on this device.
 pub(crate) const DONE: &str = "rustycrew.welcome";
@@ -41,13 +41,16 @@ fn start_words(selected: usize, busy: bool) -> String {
         (true, 0) => t!("Starting…", "Démarrage…").into(),
         (true, _) => t!("Importing…", "Importation…").into(),
         (false, 0) => t!("Start", "Commencer").into(),
-        (false, n) if one(n) => t!(
-            format!("Import {n} project and start"),
-            format!("Importer {n} projet et commencer")
-        ),
-        (false, n) => t!(
-            format!("Import {n} projects and start"),
-            format!("Importer {n} projets et commencer")
+        (false, n) => plural!(
+            n,
+            [
+                "Import {n} project and start",
+                "Import {n} projects and start"
+            ],
+            [
+                "Importer {n} projet et commencer",
+                "Importer {n} projets et commencer"
+            ],
         ),
     }
 }
@@ -64,11 +67,11 @@ fn headline(ready: usize) -> (&'static str, String) {
         ),
         n => (
             t!("You're set.", "C’est prêt."),
-            if one(n) {
-                t!(format!("{n} agent ready."), format!("{n} agent prêt."))
-            } else {
-                t!(format!("{n} agents ready."), format!("{n} agents prêts."))
-            },
+            plural!(
+                n,
+                ["{n} agent ready.", "{n} agents ready."],
+                ["{n} agent prêt.", "{n} agents prêts."]
+            ),
         ),
     }
 }
@@ -119,7 +122,7 @@ pub fn Welcome(on_done: Callback<()>) -> impl IntoView {
                     <crate::t3_import::WelcomeOffer/>
                     <Part title=t!("Agents", "Agents")><Agents/></Part>
                     <Show when=move || has_agent.get()>
-                        <Part title=t!("Projects", "Projets")><Projects import/></Part>
+                        <Part title=common::PROJECTS.get()><Projects import/></Part>
                     </Show>
                 </div>
                 <div class="welcome-foot">

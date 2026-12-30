@@ -5,7 +5,7 @@ use super::plan::{self, Action};
 use super::work::{self, Task};
 use crate::ui::{AlertDialog, Button, Kind, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 
 #[component]
 pub fn DefaultBranchDialog(repo: Repo, action: Action) -> impl IntoView {
@@ -29,13 +29,9 @@ pub fn DefaultBranchDialog(repo: Repo, action: Action) -> impl IntoView {
     let nameless = move || {
         let branch = repo.read(|status| status.branch.clone()).flatten();
         let reason = |branch| {
-            t!(
-                format!(
-                    "There are no changes to commit, so a feature branch can't be named. Create a branch yourself or continue on {branch}."
-                ),
-                format!(
-                    "Il n’y a rien à commiter, donc impossible de nommer une branche de travail. Créez une branche vous-même ou continuez sur {branch}."
-                )
+            tf!(
+                "There are no changes to commit, so a feature branch can't be named. Create a branch yourself or continue on {branch}.",
+                "Il n’y a rien à commiter, donc impossible de nommer une branche de travail. Créez une branche vous-même ou continuez sur {branch}."
             )
         };
         branch.filter(|_| !action.commits()).map(reason)

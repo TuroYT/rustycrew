@@ -12,7 +12,7 @@ use crate::thread_actions;
 use crate::ui::{Choice, Glyph, Icon, MenuButton, MenuEntry, Question};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{SessionRestart, ThreadPatch};
 use rustycrew_proto::*;
 
@@ -57,10 +57,7 @@ fn Project() -> impl IntoView {
             let tip = if app.shell.is_scratch_untracked(&id) {
                 t!("New thread without a project", "Nouveau fil sans projet").to_owned()
             } else {
-                t!(
-                    format!("New thread in {name}"),
-                    format!("Nouveau fil dans {name}")
-                )
+                tf!("New thread in {name}", "Nouveau fil dans {name}")
             };
             let tone = (!app.shell.is_scratch_untracked(&id)).then(|| crate::tone::of_project(&id));
             let href = app.router.href(Route::New { project: Some(id) });
@@ -91,15 +88,9 @@ fn Source() -> impl IntoView {
     move || {
         source.get().map(|(kind, id, title)| {
             let tip = match kind {
-                OriginKind::Fork => t!(format!("Forked from {title}"), format!("Fork de {title}")),
-                OriginKind::Delegate => t!(
-                    format!("Subagent of {title}"),
-                    format!("Sous-agent de {title}")
-                ),
-                _ => t!(
-                    format!("Started from {title}"),
-                    format!("Lancé depuis {title}")
-                ),
+                OriginKind::Fork => tf!("Forked from {title}", "Fork de {title}"),
+                OriginKind::Delegate => tf!("Subagent of {title}", "Sous-agent de {title}"),
+                _ => tf!("Started from {title}", "Lancé depuis {title}"),
             };
             view! {
                 <li class="crumb-source">
@@ -161,7 +152,7 @@ fn Title(renaming: RwSignal<bool>) -> impl IntoView {
                 when=move || renaming.get()
                 fallback=move || view! {
                     <MenuButton
-                        label=Signal::derive(move || t!(format!("{}, thread actions", title.get()), format!("{}, actions du fil", title.get())))
+                        label=Signal::derive(move || tf!("{}, thread actions", "{}, actions du fil", title.get()))
                         class="thread-title" entries=move || entries(chat)
                     >
                         <span class="truncate">{title}</span><Glyph icon=Icon::ChevronDown/>

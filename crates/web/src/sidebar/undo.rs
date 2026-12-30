@@ -4,7 +4,7 @@
 use crate::app::use_app;
 use crate::ui::{Glyph, Icon, InlineButton};
 use leptos::prelude::*;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{one, t, tf};
 use std::time::Duration;
 
 const OFFERED_FOR: Duration = Duration::from_secs(5);
@@ -123,7 +123,7 @@ pub fn UndoNotice() -> impl IntoView {
         }
     });
     let label = move || match app.commands.shortcut("thread.undo") {
-        Some(keys) => t!(format!("Undo ({keys})"), format!("Annuler ({keys})")),
+        Some(keys) => tf!("Undo ({keys})", "Annuler ({keys})"),
         None => t!("Undo", "Annuler").to_owned(),
     };
     view! {

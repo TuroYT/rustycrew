@@ -15,7 +15,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{
     Attachment, ItemBody, MessageState, OriginKind, ReviewComment, TurnId, TurnStatus,
 };
@@ -418,7 +418,7 @@ fn Files(files: Vec<Attachment>) -> impl IntoView {
         <ul class="file-cards">{shown}</ul>
         <Show when=move || !all.get()>
             <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| all.set(true)>
-                {t!(format!("Show {hidden} more"), format!("Afficher {hidden} de plus"))}
+                {tf!("Show {hidden} more", "Afficher {hidden} de plus")}
             </Button>
         </Show>
     }
@@ -433,7 +433,7 @@ fn FileCard(file: Attachment) -> impl IntoView {
     let about = format!("{} · {}", extension(&name), format_size(file.size));
     view! {
         <button
-            type="button" class="file-card" aria-label=t!(format!("Download {name}, {about}"), format!("Télécharger {name}, {about}"))
+            type="button" class="file-card" aria-label=tf!("Download {name}, {about}", "Télécharger {name}, {about}")
             aria-busy=move || busy.get().to_string()
             on:click=move |_| save(app, file.clone(), busy)
         >

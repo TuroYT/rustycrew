@@ -11,7 +11,7 @@ use crate::ui::{
 };
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::TerminalOpen;
 use rustycrew_proto::{BrowserTabId, PrState, TerminalId, ThreadId};
 use wasm_bindgen::JsCast;
@@ -40,8 +40,8 @@ impl Offer {
     fn label(self) -> &'static str {
         match self {
             Self::Terminal => "Terminal", // not translated
-            Self::Browser => t!("Browser", "Navigateur"),
-            Self::Files => t!("Files", "Fichiers"),
+            Self::Browser => common::BROWSER.get(),
+            Self::Files => common::FILES.get(),
             Self::Diff => "Diff",                // not translated
             Self::Crew => "Crew",                // not translated
             Self::PullRequest => "Pull request", // not translated
@@ -207,8 +207,8 @@ fn tab_menu(app: App, tab: &Tab, selected: Vec<String>) -> Vec<MenuEntry> {
     if let Surface::File { path, .. } = &tab.surface {
         let path = path.clone();
         entries.push(
-            MenuEntry::item(t!("Copy path", "Copier le chemin"), move || {
-                copy(app, path.clone(), t!("Path", "Chemin"))
+            MenuEntry::item(common::COPY_PATH.get(), move || {
+                copy(app, path.clone(), common::PATH.get())
             })
             .into(),
         );
@@ -218,7 +218,7 @@ fn tab_menu(app: App, tab: &Tab, selected: Vec<String>) -> Vec<MenuEntry> {
     {
         entries.push(
             MenuEntry::item(t!("Copy address", "Copier l’adresse"), move || {
-                copy(app, url.clone(), t!("Address", "Adresse"))
+                copy(app, url.clone(), common::ADDRESS.get())
             })
             .into(),
         );
@@ -241,7 +241,7 @@ fn tab_menu(app: App, tab: &Tab, selected: Vec<String>) -> Vec<MenuEntry> {
                 selected,
             )
         } else {
-            closing(t!("Close", "Fermer"), vec![id])
+            closing(common::CLOSE.get(), vec![id])
         },
         closing(t!("Close others", "Fermer les autres"), others),
         closing(t!("Close to the right", "Fermer ceux de droite"), right),
@@ -691,10 +691,7 @@ fn TabButton(tab: Tab, strip: Strip) -> impl IntoView {
         >
             <button
                 type="button" class="panel-tab-close" tabindex="-1"
-                aria-label=move || t!(
-                    format!("Close {}", title.get()),
-                    format!("Fermer {}", title.get())
-                )
+                aria-label=move || tf!("Close {}", "Fermer {}", title.get())
                 on:click=move |_| shut()
             >
                 <TabIcon surface/>

@@ -5,7 +5,7 @@ use super::entry::Gear;
 use crate::thread::approval::Asking;
 use crate::ui::{Button, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{one, t, tf};
 use rustycrew_proto::*;
 
 /// Shown at once. The next ones come as these are answered.
@@ -57,12 +57,7 @@ fn Ask(waiting: Waiting) -> impl IntoView {
         let title = title.unwrap_or_default();
         run.map_or_else(
             || title.clone(),
-            |run| {
-                t!(
-                    format!("{title} of {}", run.name),
-                    format!("{title} de {}", run.name)
-                )
-            },
+            |run| tf!("{title} of {}", "{title} de {}", run.name),
         )
     });
     let requests = RwSignal::from(board.chat.state().requests);

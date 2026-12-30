@@ -1,6 +1,6 @@
 //! What git can do next for a thread, and why it cannot do the rest.
 
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::{GitHost, GitStatus, PrState};
 
 /// How the host calls a change request.
@@ -112,15 +112,10 @@ fn has_unpushed(status: &GitStatus) -> bool {
 pub fn quick(status: &GitStatus) -> Quick {
     let term = Term::of(status.host);
     if status.branch.is_none() {
-        let reason = t!(
-            format!(
-                "Create and checkout a ref before pushing or opening a {}.",
-                term.long
-            ),
-            format!(
-                "Créez une branche et placez-vous dessus avant de faire un push ou d’ouvrir une {}.",
-                term.long
-            )
+        let reason = tf!(
+            "Create and checkout a ref before pushing or opening a {}.",
+            "Créez une branche et placez-vous dessus avant de faire un push ou d’ouvrir une {}.",
+            term.long
         );
         return Quick::blocked("Commit", reason); // not translated
     }
@@ -130,10 +125,7 @@ pub fn quick(status: &GitStatus) -> Quick {
         return if status.behind > 0 || !status.has_remote {
             Quick::new("Commit", Action::Commit) // not translated
         } else if wants_request {
-            let label = t!(
-                format!("Commit, push & {}", term.short),
-                format!("Commit, push et {}", term.short)
-            );
+            let label = tf!("Commit, push & {}", "Commit, push et {}", term.short);
             Quick::new(label, Action::CommitPushRequest)
         } else {
             Quick::new(t!("Commit & push", "Commit et push"), Action::CommitPush)
@@ -156,20 +148,14 @@ pub fn quick(status: &GitStatus) -> Quick {
         return if !status.has_remote {
             Quick::blocked("Push", NO_REMOTE.get()) // not translated
         } else if wants_request {
-            let label = t!(
-                format!("Push & create {}", term.short),
-                format!("Push et créer la {}", term.short)
-            );
+            let label = tf!("Push & create {}", "Push et créer la {}", term.short);
             Quick::new(label, Action::Request)
         } else {
             Quick::new("Push", Action::Push) // not translated
         };
     }
     if wants_request && status.ahead_of_default > 0 && status.has_remote {
-        let label = t!(
-            format!("Create {}", term.short),
-            format!("Créer la {}", term.short)
-        );
+        let label = tf!("Create {}", "Créer la {}", term.short);
         return Quick::new(label, Action::Request);
     }
     if status.upstream.is_none() && status.has_remote && !has_open_request(status) {
@@ -217,15 +203,10 @@ pub fn push_obstacle(status: &GitStatus) -> Option<&'static str> {
 pub fn request_obstacle(status: &GitStatus) -> Option<String> {
     let term = Term::of(status.host);
     let reason = if status.branch.is_none() {
-        t!(
-            format!(
-                "Detached HEAD: check out a branch before creating a {}.",
-                term.long
-            ),
-            format!(
-                "HEAD détachée : placez-vous sur une branche avant de créer une {}.",
-                term.long
-            )
+        tf!(
+            "Detached HEAD: check out a branch before creating a {}.",
+            "HEAD détachée : placez-vous sur une branche avant de créer une {}.",
+            term.long
         )
     } else if !status.can_open_pr {
         t!(
@@ -234,20 +215,16 @@ pub fn request_obstacle(status: &GitStatus) -> Option<String> {
         )
         .into()
     } else if is_default(status) || status.ahead_of_default == 0 {
-        t!(
-            format!("No local commits to include in a {}.", term.long),
-            format!("Aucun commit local à mettre dans une {}.", term.long)
+        tf!(
+            "No local commits to include in a {}.",
+            "Aucun commit local à mettre dans une {}.",
+            term.long
         )
     } else if status.behind > 0 {
-        t!(
-            format!(
-                "Branch is behind upstream. Pull/rebase before creating a {}.",
-                term.long
-            ),
-            format!(
-                "La branche est en retard sur la branche distante. Faites un pull ou un rebase avant de créer une {}.",
-                term.long
-            )
+        tf!(
+            "Branch is behind upstream. Pull/rebase before creating a {}.",
+            "La branche est en retard sur la branche distante. Faites un pull ou un rebase avant de créer une {}.",
+            term.long
         )
     } else {
         return None;
@@ -270,33 +247,22 @@ pub fn guard(action: Action, status: &GitStatus) -> Option<Guard> {
         Action::Commit | Action::Pull => return None,
         Action::Push | Action::Request => (
             t!("Push to default ref?", "Push sur la branche par défaut ?"),
-            t!(
-                format!(
-                    "This action will push local commits on \"{branch}\". You can continue on this ref or create a feature ref and run the same action there."
-                ),
-                format!(
-                    "Cette action va envoyer les commits locaux sur « {branch} ». Vous pouvez continuer sur cette branche, ou créer une branche de travail et y lancer la même action."
-                )
+            tf!(
+                "This action will push local commits on \"{branch}\". You can continue on this ref or create a feature ref and run the same action there.",
+                "Cette action va envoyer les commits locaux sur « {branch} ». Vous pouvez continuer sur cette branche, ou créer une branche de travail et y lancer la même action."
             ),
-            t!(format!("Push to {branch}"), format!("Push sur {branch}")),
+            tf!("Push to {branch}", "Push sur {branch}"),
         ),
         Action::CommitPush | Action::CommitPushRequest => (
             t!(
                 "Commit & push to default ref?",
                 "Commit et push sur la branche par défaut ?"
             ),
-            t!(
-                format!(
-                    "This action will commit and push changes on \"{branch}\". You can continue on this ref or create a feature ref and run the same action there."
-                ),
-                format!(
-                    "Cette action va faire un commit et un push des changements sur « {branch} ». Vous pouvez continuer sur cette branche, ou créer une branche de travail et y lancer la même action."
-                )
+            tf!(
+                "This action will commit and push changes on \"{branch}\". You can continue on this ref or create a feature ref and run the same action there.",
+                "Cette action va faire un commit et un push des changements sur « {branch} ». Vous pouvez continuer sur cette branche, ou créer une branche de travail et y lancer la même action."
             ),
-            t!(
-                format!("Commit & push to {branch}"),
-                format!("Commit et push sur {branch}")
-            ),
+            tf!("Commit & push to {branch}", "Commit et push sur {branch}"),
         ),
     };
     Some(Guard { title, text, go_on })

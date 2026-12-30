@@ -8,7 +8,7 @@ use super::order::{self, Column, Fold, Place, ROOM};
 use super::words;
 use crate::ui::{Button, Glyph, Icon, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::CrewStop;
 use rustycrew_proto::*;
 
@@ -303,10 +303,7 @@ fn Phase(
                     <For each=move || part(|fold| &fold.shown) key=Clone::clone children=plate/>
                     <Show when=move || { waiting.get() > 0 }>
                         <Folded
-                            text=Signal::derive(move || t!(
-                                format!("{} more waiting", waiting.get()),
-                                format!("{} autres en attente", waiting.get())
-                            ))
+                            text=Signal::derive(move || tf!("{} more waiting", "{} autres en attente", waiting.get()))
                             open=next.open on_toggle=move |()| next.toggle()
                         />
                         <Show when=move || next.open.get()>

@@ -1,6 +1,6 @@
 //! Which sessions are listed and ticked, and the words about them.
 
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{one, t, tf};
 use rustycrew_proto::{AgentId, PastSession, ProjectId, SessionFolder, SessionHolder};
 use std::collections::BTreeSet;
 
@@ -131,14 +131,11 @@ pub fn import_words(new: usize, behind: usize) -> String {
         (0, 0) => t!("Import", "Importer").into(),
         (0, n) => {
             let sessions = count_of(n, Thing::Session);
-            t!(
-                format!("Update {sessions}"),
-                format!("Mettre à jour {sessions}")
-            )
+            tf!("Update {sessions}", "Mettre à jour {sessions}")
         }
         (n, m) => {
             let sessions = count_of(n + m, Thing::Session);
-            t!(format!("Import {sessions}"), format!("Importer {sessions}"))
+            tf!("Import {sessions}", "Importer {sessions}")
         }
     }
 }

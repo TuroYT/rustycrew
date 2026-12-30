@@ -13,7 +13,7 @@ use crate::state::sidebar::{Dot, FOLDER_FIRST, Folder, Place};
 use crate::thread_actions::open_project_settings;
 use crate::ui::{Glyph, Icon, Mark, MarkState, MenuEntry, Overlay, Renaming, copy};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{ProjectReorder, ProjectUpdate};
 use rustycrew_proto::{Project, ProjectId};
 
@@ -27,7 +27,7 @@ pub fn Folders(dragging: Memo<bool>) -> impl IntoView {
         })
     });
     view! {
-        <section data-zone=zone_name(Place::Active) aria-label=t!("Projects", "Projets")>
+        <section data-zone=zone_name(Place::Active) aria-label=common::PROJECTS.get()>
             <Show when=move || dragging.get()>
                 <Boundary name=t!("Active", "Actifs") place=Place::Active empty=false/>
             </Show>
@@ -104,10 +104,7 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                 t!("Show less", "Afficher moins").to_owned()
             } else {
                 let hidden = count.get() - FOLDER_FIRST;
-                t!(
-                    format!("Show {hidden} more"),
-                    format!("Afficher {hidden} de plus")
-                )
+                tf!("Show {hidden} more", "Afficher {hidden} de plus")
             }
         })
     };
@@ -152,8 +149,8 @@ fn FolderOf(id: ProjectId) -> impl IntoView {
                 <a
                     class="folder-new" draggable="false"
                     href=move || app.router.href(Route::New { project: Some(id.get_value()) })
-                    aria-label=move || t!(format!("New thread in {}", name.get()), format!("Nouveau fil dans {}", name.get()))
-                    data-tip=move || t!(format!("New thread in {}", name.get()), format!("Nouveau fil dans {}", name.get()))
+                    aria-label=move || tf!("New thread in {}", "Nouveau fil dans {}", name.get())
+                    data-tip=move || tf!("New thread in {}", "Nouveau fil dans {}", name.get())
                 >
                     <Glyph icon=Icon::Plus/>
                 </a>
@@ -227,8 +224,8 @@ pub fn toggle_pinned(app: App, project: &Project) {
 fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
     let id = project.id.clone();
     let path = project.path.clone();
-    let copy_path = MenuEntry::item(t!("Copy path", "Copier le chemin"), move || {
-        copy(app, path.clone(), t!("Path", "Chemin"))
+    let copy_path = MenuEntry::item(common::COPY_PATH.get(), move || {
+        copy(app, path.clone(), common::PATH.get())
     });
     if !untrack(|| app.shell.full_access()) {
         return vec![copy_path.into()];
@@ -238,7 +235,7 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
         MenuEntry::from(MenuEntry::item(label, move || run(app, id.clone())))
     };
     let mut entries = vec![
-        on_id(t!("New thread", "Nouveau fil"), |app, id| {
+        on_id(common::NEW_THREAD.get(), |app, id| {
             app.router.go(Route::New { project: Some(id) });
         }),
         on_id(t!("Open a terminal", "Ouvrir un terminal"), |app, id| {
@@ -252,16 +249,7 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
     for action in &project.actions {
         let (id, command) = (id.clone(), action.command.clone());
         let run = move || app.open_terminal(&id, Some(command.clone()));
-        entries.push(
-            MenuEntry::item(
-                t!(
-                    format!("Run {}", action.name),
-                    format!("Lancer {}", action.name)
-                ),
-                run,
-            )
-            .into(),
-        );
+        entries.push(MenuEntry::item(tf!("Run {}", "Lancer {}", action.name), run).into());
     }
     entries.push(MenuEntry::Separator);
     entries.push(copy_path.into());
@@ -308,7 +296,7 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
         },
     ));
     entries.push(
-        MenuEntry::item(t!("Project settings", "Réglages du projet"), move || {
+        MenuEntry::item(common::PROJECT_SETTINGS.get(), move || {
             open_project_settings(app)
         })
         .into(),

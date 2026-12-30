@@ -7,7 +7,7 @@ use crate::panel::drafts::{self, Field};
 use crate::ui::{Button, Dialog, Icon, Kind, Size, Switch};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, one, t, tf};
 use rustycrew_proto::ThreadId;
 use rustycrew_proto::rpc::{PrDraft, PrText};
 
@@ -88,9 +88,9 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
         repo.read(|status| {
             let from = status.branch.as_deref()?;
             let base = status.default_branch.as_deref()?;
-            Some(t!(
-                format!("From {from} into {base}. Commits are pushed first if needed."),
-                format!("De {from} vers {base}. Les commits sont d’abord envoyés si besoin.")
+            Some(tf!(
+                "From {from} into {base}. Commits are pushed first if needed.",
+                "De {from} vers {base}. Les commits sont d’abord envoyés si besoin."
             ))
         })
         .flatten()
@@ -114,16 +114,13 @@ pub fn RequestDialog(repo: Repo) -> impl IntoView {
     };
     view! {
         <Dialog
-            title=Signal::derive(move || t!(
-                format!("Create {}", term().long),
-                format!("Créer une {}", term().long)
-            ))
+            title=Signal::derive(move || tf!("Create {}", "Créer une {}", term().long))
             description=Signal::derive(into)
             on_close=move |()| app.ui.close_overlay()
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>{t!("Cancel", "Annuler")}</Button>
+                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>{common::CANCEL.get()}</Button>
                 <Button kind=Kind::Primary size=Size::Sm disabled=unready on:click=move |_| open()>
-                    {move || t!(format!("Create {}", term().short), format!("Créer la {}", term().short))}
+                    {move || tf!("Create {}", "Créer la {}", term().short)}
                 </Button>
             }.into_any())
         >

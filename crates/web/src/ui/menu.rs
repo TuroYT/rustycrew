@@ -9,7 +9,7 @@ use crate::fuzzy;
 use leptos::children::ViewFn;
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use std::sync::Arc;
 use std::time::Duration;
 use wasm_bindgen::JsCast;
@@ -370,7 +370,7 @@ pub fn MenuHost() -> impl IntoView {
         menu.get().map(|MenuRequest { anchor, entries }| {
             view! {
                 <Menu
-                    anchor place=(Side::Below, Align::Start) entries opener=None label={t!("Actions", "Actions")}
+                    anchor place=(Side::Below, Align::Start) entries opener=None label={common::ACTIONS.get()}
                     search=None on_close=close on_leave=close
                 />
             }

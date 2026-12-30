@@ -1,7 +1,7 @@
 //! Who comes first, who is folded away and what a phase shows. Pure: a crew in, lists out.
 
 use super::words;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::*;
 use std::collections::{HashMap, HashSet};
 
@@ -243,11 +243,11 @@ pub fn run_words(run: &CrewRun, members: &[&CrewMember]) -> String {
             return run
                 .result
                 .clone()
-                .unwrap_or_else(|| t!("Failed", "Échec").to_owned());
+                .unwrap_or_else(|| common::FAILED.get().to_owned());
         }
-        CrewState::Stopped if ended.is_empty() => return t!("Stopped", "Arrêté").to_owned(),
-        CrewState::Stopped => return t!(format!("Stopped, {ended}"), format!("Arrêté, {ended}")),
-        CrewState::Done if ended.is_empty() => return t!("Finished", "Terminé").to_owned(),
+        CrewState::Stopped if ended.is_empty() => return common::STOPPED.get().to_owned(),
+        CrewState::Stopped => return tf!("Stopped, {ended}", "Arrêté, {ended}"),
+        CrewState::Done if ended.is_empty() => return common::FINISHED.get().to_owned(),
         CrewState::Done => return ended,
         _ => {}
     }
@@ -260,14 +260,8 @@ pub fn run_words(run: &CrewRun, members: &[&CrewMember]) -> String {
     let count = |wanted| members.iter().filter(|m| m.state == wanted).count();
     let counted = match (count(CrewState::Running), count(CrewState::Queued)) {
         (0, 0) => None,
-        (0, waiting) => Some(t!(
-            format!("{waiting} waiting"),
-            format!("{waiting} en attente")
-        )),
-        (working, _) => Some(t!(
-            format!("{working} at work"),
-            format!("{working} en cours")
-        )),
+        (0, waiting) => Some(tf!("{waiting} waiting", "{waiting} en attente")),
+        (working, _) => Some(tf!("{working} at work", "{working} en cours")),
     };
     let parts: Vec<String> = [phase, counted].into_iter().flatten().collect();
     if parts.is_empty() {
@@ -293,10 +287,7 @@ pub fn after(member: &CrewMember, run: &CrewRun, members: &[&CrewMember]) -> Opt
     let last = earlier.iter().map(|(at, _)| *at).max()?;
     let names: Vec<&str> = earlier.iter().map(|(_, name)| *name).collect();
     let what = words::names(&names).unwrap_or_else(|| run.phases[last].title.clone());
-    Some(t!(
-        format!("Starts after {what}"),
-        format!("Commence après {what}")
-    ))
+    Some(tf!("Starts after {what}", "Commence après {what}"))
 }
 
 /// A long list of members with what can wait behind a line.

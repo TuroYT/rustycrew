@@ -10,7 +10,7 @@ use crate::ui::{Button, Dialog, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{ChangePassword, Me, Role, check_password};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 
 #[component]
 pub fn Account(me: Signal<Option<Me>>, #[prop(into)] on_password: Callback<()>) -> impl IntoView {
@@ -22,10 +22,10 @@ pub fn Account(me: Signal<Option<Me>>, #[prop(into)] on_password: Callback<()>) 
     };
     view! {
         <Block title={t!("Account", "Compte")}>
-            <Row words=words(t!("Name", "Nom"), "")>
+            <Row words=words(common::NAME.get(), "")>
                 <span class="connect-value">{name}<span class="muted">{role}</span></span>
             </Row>
-            <Row words=words(t!("Password", "Mot de passe"), t!("It gives the list of your machines. Each machine approves its devices itself.", "Il donne accès à la liste de vos machines. Chaque machine autorise elle-même ses appareils."))>
+            <Row words=words(common::PASSWORD.get(), t!("It gives the list of your machines. Each machine approves its devices itself.", "Il donne accès à la liste de vos machines. Chaque machine autorise elle-même ses appareils."))>
                 <Button size=Size::Sm on:click=move |_| changing.set(true)>{t!("Change password", "Changer le mot de passe")}</Button>
             </Row>
         </Block>
@@ -95,7 +95,7 @@ fn PasswordDialog(
             size="small"
             on_close
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| on_close.run(())>{t!("Cancel", "Annuler")}</Button>
+                <Button size=Size::Sm on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
                 <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit" attr:form=FORM>
                     {t!("Change password", "Changer le mot de passe")}
                 </Button>

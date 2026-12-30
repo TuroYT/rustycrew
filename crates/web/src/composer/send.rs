@@ -6,7 +6,7 @@ use super::question::Quiz;
 use crate::app::use_app;
 use crate::ui::{Glyph, Icon, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::Delivery;
 use std::time::Duration;
 
@@ -113,12 +113,10 @@ fn both_ways(usual: Delivery, mac: bool, shortcut: Option<&str>) -> String {
     };
     // not translated
     let key = if mac { "Cmd" } else { "Ctrl" };
-    let or = shortcut.map_or_else(String::new, |keys| {
-        t!(format!(" or {keys}"), format!(" ou {keys}"))
-    });
-    t!(
-        format!("Click to {first}, {key}-click{or} to {second}"),
-        format!("Cliquez pour {first}, {key}-clic{or} pour {second}")
+    let or = shortcut.map_or_else(String::new, |keys| tf!(" or {keys}", " ou {keys}"));
+    tf!(
+        "Click to {first}, {key}-click{or} to {second}",
+        "Cliquez pour {first}, {key}-clic{or} pour {second}"
     )
 }
 
@@ -279,21 +277,17 @@ pub fn SendButton(
         act => act.label(),
     };
     let tip = move || match shown.get() {
-        act if read_only.get() => t!(
-            format!("{}: this device can only read", act.label()),
-            format!("{} : cet appareil peut seulement lire", act.label())
+        act if read_only.get() => tf!(
+            "{}: this device can only read",
+            "{} : cet appareil peut seulement lire",
+            act.label()
         ),
         Act::Stop if stopper.is_some_and(|stopper| stopper.is_pending()) => {
             t!("Stopping…", "Arrêt en cours…").to_owned()
         }
         Act::Stop => commands.shortcut("thread.stop").map_or_else(
             || t!("Interrupt", "Interrompre").to_owned(),
-            |keys| {
-                t!(
-                    format!("Interrupt ({keys})"),
-                    format!("Interrompre ({keys})")
-                )
-            },
+            |keys| tf!("Interrupt ({keys})", "Interrompre ({keys})"),
         ),
         _ if held.get() => t!("Sending when ready", "Envoi dès que possible").to_owned(),
         Act::Update if sending.get() => t!(

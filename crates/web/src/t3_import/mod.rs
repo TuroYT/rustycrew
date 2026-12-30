@@ -21,7 +21,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use pick::{Picked, button_words, compare, proposed, result_words, with_pref};
 use rows::{Group, Lines};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{ImportApply, ImportPreview};
 use rustycrew_proto::{ImportLine, ImportPlan, ImportResult, ImportState};
 use serde_json::Value;
@@ -185,11 +185,11 @@ pub fn ImportT3(folder: Option<String>) -> impl IntoView {
         view! {
             {move || if done.get() {
                 view! {
-                    <Button kind=Kind::Primary on:click=move |_| close()>{t!("Done", "Terminé")}</Button>
+                    <Button kind=Kind::Primary on:click=move |_| close()>{common::DONE.get()}</Button>
                 }.into_any()
             } else {
                 view! {
-                    <Button disabled=importer.busy on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
+                    <Button disabled=importer.busy on:click=move |_| close()>{common::CANCEL.get()}</Button>
                     <Button
                         kind=Kind::Primary disabled=idle busy=importer.busy
                         on:click=move |_| importer.import()
@@ -217,10 +217,7 @@ pub fn ImportT3(folder: Option<String>) -> impl IntoView {
         >
             <div class="sessions import">
                 {move || importer.failed.get().map(|why| view! {
-                    <p class="form-error" role="alert">{t!(
-                        format!("Nothing was imported. {why}"),
-                        format!("Rien n’a été importé. {why}")
-                    )}</p>
+                    <p class="form-error" role="alert">{tf!("Nothing was imported. {why}", "Rien n’a été importé. {why}")}</p>
                 })}
                 {move || match importer.look.get() {
                     Look::Reading => view! {
@@ -233,7 +230,7 @@ pub fn ImportT3(folder: Option<String>) -> impl IntoView {
                         <div class="sessions-none" role="alert">
                             <Glyph icon=Icon::TriangleAlert/>
                             <p>{why}</p>
-                            <Button size=Size::Sm on:click=move |_| importer.read()>{t!("Retry", "Réessayer")}</Button>
+                            <Button size=Size::Sm on:click=move |_| importer.read()>{common::RETRY.get()}</Button>
                         </div>
                     }.into_any(),
                     Look::Ready => view! { <Preview importer/> }.into_any(),

@@ -7,7 +7,7 @@
 pub mod address;
 pub mod link;
 
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 
 /// Name of the `<meta>` tag by which the page knows that Connect serves it.
@@ -142,9 +142,9 @@ impl Settings {
         if (1..=MOST_MACHINES).contains(&self.machines_per_account) {
             Ok(())
         } else {
-            Err(t!(
-                format!("Choose a number from 1 to {MOST_MACHINES}."),
-                format!("Choisissez un nombre de 1 à {MOST_MACHINES}.")
+            Err(tf!(
+                "Choose a number from 1 to {MOST_MACHINES}.",
+                "Choisissez un nombre de 1 à {MOST_MACHINES}."
             ))
         }
     }
@@ -173,9 +173,9 @@ impl Registration {
         if (1..=MOST_ACCOUNTS).contains(&self.max_accounts) {
             Ok(())
         } else {
-            Err(t!(
-                format!("Choose a number from 1 to {MOST_ACCOUNTS}."),
-                format!("Choisissez un nombre de 1 à {MOST_ACCOUNTS}.")
+            Err(tf!(
+                "Choose a number from 1 to {MOST_ACCOUNTS}.",
+                "Choisissez un nombre de 1 à {MOST_ACCOUNTS}."
             ))
         }
     }
@@ -216,16 +216,16 @@ impl Legal {
         ];
         for (name, text, most) in fields {
             if text.chars().count() > most {
-                return Err(t!(
-                    format!("{name} takes {most} characters at most."),
-                    format!("{name} : {most} caractères au maximum.")
+                return Err(tf!(
+                    "{name} takes {most} characters at most.",
+                    "{name} : {most} caractères au maximum."
                 ));
             }
         }
         match self.log_days {
-            Some(days) if !(1..=MOST_LOG_DAYS).contains(&days) => Err(t!(
-                format!("Keep the logs from 1 to {MOST_LOG_DAYS} days."),
-                format!("Conservez les journaux de 1 à {MOST_LOG_DAYS} jours.")
+            Some(days) if !(1..=MOST_LOG_DAYS).contains(&days) => Err(tf!(
+                "Keep the logs from 1 to {MOST_LOG_DAYS} days.",
+                "Conservez les journaux de 1 à {MOST_LOG_DAYS} jours."
             )),
             _ => Ok(()),
         }
@@ -367,9 +367,9 @@ pub fn check_name(name: &str) -> Result<(), String> {
         )
         .into())
     } else if name.len() > MAX_NAME_CHARS {
-        Err(t!(
-            format!("Use {MAX_NAME_CHARS} characters at most."),
-            format!("Utilisez au maximum {MAX_NAME_CHARS} caractères.")
+        Err(tf!(
+            "Use {MAX_NAME_CHARS} characters at most.",
+            "Utilisez au maximum {MAX_NAME_CHARS} caractères."
         ))
     } else {
         Ok(())
@@ -379,9 +379,9 @@ pub fn check_name(name: &str) -> Result<(), String> {
 /// For a new password. An existing one is only compared.
 pub fn check_password(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
-        Err(t!(
-            format!("Use {MIN_PASSWORD_CHARS} characters or more."),
-            format!("Utilisez au moins {MIN_PASSWORD_CHARS} caractères.")
+        Err(tf!(
+            "Use {MIN_PASSWORD_CHARS} characters or more.",
+            "Utilisez au moins {MIN_PASSWORD_CHARS} caractères."
         ))
     } else if password.len() > MAX_PASSWORD_BYTES {
         Err(t!(

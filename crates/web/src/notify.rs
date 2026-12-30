@@ -5,7 +5,7 @@ use crate::router::Route;
 use crate::sound::{self, Cue};
 use crate::ui::Toast;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::common;
 use rustycrew_proto::{News, Thread, ThreadId, ThreadStatus};
 use std::collections::HashMap;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -85,7 +85,7 @@ fn tell(app: App, thread: &Thread, news: News) {
         let open = move || app.router.go(Route::Thread(id.clone()));
         app.ui
             .toasts
-            .show(toast(news, &thread.title).action(t!("Open", "Ouvrir"), open));
+            .show(toast(news, &thread.title).action(common::OPEN.get(), open));
     }
 }
 

@@ -6,7 +6,7 @@ use crate::panel::{FileIcon, Load};
 use crate::ui::{Glyph, Icon, Popover, step_focus};
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::custom::custom_attribute;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::DirEntry;
 
 /// The folder this one is in. Nothing for the workspace itself.
@@ -59,10 +59,7 @@ pub fn Breadcrumbs(folders: Folders, path: String) -> impl IntoView {
         let tip = (!crumb.is_empty()).then(|| crumb.clone());
         let browse = {
             let crumb = crumb.clone();
-            Signal::derive(move || t!(
-                    format!("Browse {}", label(&crumb)),
-                    format!("Parcourir {}", label(&crumb))
-                ))
+            Signal::derive(move || tf!("Browse {}", "Parcourir {}", label(&crumb)))
         };
         let current = path.clone();
         view! {
@@ -159,7 +156,7 @@ fn Contents(
                 view! {
                     <button type="button" class="tree-row crumb-back" on:click=move |_| at.set(up.clone())>
                         <Glyph icon=Icon::ArrowLeft/>
-                        <span class="truncate">{t!(format!("Back to {to}"), format!("Retour à {to}"))}</span>
+                        <span class="truncate">{tf!("Back to {to}", "Retour à {to}")}</span>
                     </button>
                 }
             })}

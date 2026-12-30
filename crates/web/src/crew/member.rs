@@ -9,7 +9,7 @@ use crate::clock::time_of_day;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Glyph, Icon, Kind, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::CrewStop;
 use rustycrew_proto::*;
 
@@ -71,10 +71,7 @@ pub fn MemberCard(id: CrewId) -> impl IntoView {
         let crew = board.roster.crew;
         crew.with(|crew| {
             let caller = crew.members.iter().find(|member| member.id.row == parent)?;
-            Some(t!(
-                format!("Called by {}", caller.title),
-                format!("Appelé par {}", caller.title)
-            ))
+            Some(tf!("Called by {}", "Appelé par {}", caller.title))
         })
     });
     let before = Memo::new(move |_| {

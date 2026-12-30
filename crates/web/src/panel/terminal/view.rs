@@ -21,7 +21,7 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::custom::custom_attribute;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::TerminalInput;
 use rustycrew_proto::{RpcError, TerminalId, TerminalInfo};
 use std::cell::RefCell;
@@ -390,10 +390,7 @@ fn Screen(view: View, name: Signal<String>) -> impl IntoView {
             <textarea
                 class="terminal-keyboard"
                 node_ref=view.keyboard
-                aria-label=move || t!(
-                    format!("Terminal: {}", name.get()),
-                    format!("Terminal : {}", name.get())
-                )
+                aria-label=move || tf!("Terminal: {}", "Terminal : {}", name.get())
                 autocomplete="off" autocapitalize="none" spellcheck="false" rows="1"
                 {..custom_attribute("autocorrect", "off")}
                 on:keydown=move |event| view.key_down(&event)
@@ -455,7 +452,7 @@ fn ScrollMark(view: View) -> impl IntoView {
                 {move || {
                     let lines = away.get();
                     let count = count(lines, t!("line", "ligne"), t!("lines", "lignes"));
-                    t!(format!("{count} below"), format!("{count} plus bas"))
+                    tf!("{count} below", "{count} plus bas")
                 }}
             </button>
         </Show>
@@ -480,7 +477,7 @@ fn Problem(
     view! {
         <div class="terminal-problem">
             <p class="panel-failure">{error.message}</p>
-            <Button on:click=retry>{t!("Try again", "Réessayer")}</Button>
+            <Button on:click=retry>{common::TRY_AGAIN.get()}</Button>
         </div>
     }
 }
@@ -490,15 +487,15 @@ fn Exit(code: i32, on_restart: Callback<()>, on_close: Callback<()>) -> impl Int
     let text = if code == 0 {
         t!("The shell ended.", "Le shell s’est terminé.").to_owned()
     } else {
-        t!(
-            format!("The shell ended with code {code}."),
-            format!("Le shell s’est terminé avec le code {code}.")
+        tf!(
+            "The shell ended with code {code}.",
+            "Le shell s’est terminé avec le code {code}."
         )
     };
     view! {
         <div class="terminal-exit" role="status">
             <p>{text}</p>
-            <Button kind=Kind::Ghost on:click=move |_| on_close.run(())>{t!("Close", "Fermer")}</Button>
+            <Button kind=Kind::Ghost on:click=move |_| on_close.run(())>{common::CLOSE.get()}</Button>
             <Button on:click=move |_| on_restart.run(())>{t!("Start again", "Relancer")}</Button>
         </div>
     }

@@ -9,7 +9,7 @@ use super::workshop::{Folded, Item};
 use crate::clock::{full_date, local_offset, time_of_day};
 use crate::net::Connection;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 
 /// Members of a workflow in sight before the finished ones are folded.
@@ -183,10 +183,7 @@ fn Hours(axis: Memo<Axis>) -> impl IntoView {
             view! {
                 <span
                     class="crew-gap" style:left=format!("{from}%") style:width=format!("{}%", to - from)
-                    data-tip=t!(
-                        format!("Nobody worked for {}", words::duration(lasted)),
-                        format!("Personne n’a travaillé pendant {}", words::duration(lasted))
-                    )
+                    data-tip=tf!("Nobody worked for {}", "Personne n’a travaillé pendant {}", words::duration(lasted))
                 ></span>
             }
         };
@@ -306,12 +303,7 @@ fn Run(row: ItemId, axis: Memo<Axis>) -> impl IntoView {
             let states = columns.iter().flat_map(|column| &column.members);
             let over = states.clone().filter(|(_, state)| state.is_over()).count();
             let all = states.count();
-            (all > 0).then(|| {
-                t!(
-                    format!("{over} of {all} finished"),
-                    format!("{over} sur {all} terminés")
-                )
-            })
+            (all > 0).then(|| tf!("{over} of {all} finished", "{over} sur {all} terminés"))
         })
     });
     view! {

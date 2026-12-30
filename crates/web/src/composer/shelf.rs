@@ -12,7 +12,7 @@ use super::question::QuestionDrawer;
 use super::stash::StashTab;
 use crate::ui::{Button, Icon, Kind, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{AgentId, ThreadId};
 
 /// What a message that waits for its files says.
@@ -23,9 +23,9 @@ fn waiting_for(files: usize) -> String {
             "Envoi dès que le fichier est prêt"
         )
         .to_owned(),
-        n => t!(
-            format!("Sending once {n} files are ready"),
-            format!("Envoi dès que {n} fichiers sont prêts")
+        n => tf!(
+            "Sending once {n} files are ready",
+            "Envoi dès que {n} fichiers sont prêts"
         ),
     }
 }
@@ -35,7 +35,7 @@ fn failure(message: &str, unsure: bool, duplicates: bool) -> (&'static str, Stri
     match (unsure, duplicates) {
         (false, _) => (
             t!("The message was not sent", "Le message n’a pas été envoyé"),
-            t!(format!("{message} It is still here."), format!("{message} Il est toujours là.")),
+            tf!("{message} It is still here.", "{message} Il est toujours là."),
         ),
         (true, false) => (
             t!("The connection dropped before the server answered", "La connexion a coupé avant la réponse du serveur"),
@@ -138,7 +138,7 @@ pub fn Shelf(
                         icon=None title=Signal::derive(move || waiting_for(desk.progress.get().uploading))
                         about={t!("Edit or press Esc to cancel", "Modifiez ou appuyez sur Échap pour annuler")}
                         actions=move || view! {
-                            <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| { desk.let_go(); }>{t!("Cancel", "Annuler")}</Button>
+                            <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| { desk.let_go(); }>{common::CANCEL.get()}</Button>
                         }
                     />
                 </Show>

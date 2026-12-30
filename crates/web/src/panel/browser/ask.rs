@@ -6,7 +6,7 @@ use super::place::{Extent, over};
 use crate::ui::{Button, Glyph, Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{
     BrowserDialogAnswer, BrowserHold, BrowserMenuPick, BrowserNoticeDismiss,
 };
@@ -37,7 +37,7 @@ pub fn Notes(page: Page) -> impl IntoView {
             <Show when=move || page.picking.get()>
                 <div class="browser-note" role="status">
                     <p>{t!("Press the element to add to the message.", "Touchez l’élément à ajouter au message.")}</p>
-                    <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| page.picking.set(false)>{t!("Cancel", "Annuler")}</Button>
+                    <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| page.picking.set(false)>{common::CANCEL.get()}</Button>
                 </div>
             </Show>
             {move || match control.get() {
@@ -73,7 +73,7 @@ fn answers(kind: DialogKind) -> (Option<&'static str>, &'static str) {
         DialogKind::Alert => (None, "OK"), // not translated
         DialogKind::Leave => (Some(t!("Stay", "Rester")), t!("Leave", "Quitter")),
         DialogKind::Confirm | DialogKind::Prompt | DialogKind::Unknown => {
-            (Some(t!("Cancel", "Annuler")), "OK") // not translated
+            (Some(common::CANCEL.get()), "OK") // not translated
         }
     }
 }
@@ -100,7 +100,7 @@ fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
     } else {
         page.now(|tab| {
             let from = super::short_in(&tab.url, ROOM);
-            t!(format!("{from} says"), format!("{from} indique"))
+            tf!("{from} says", "{from} indique")
         })
     };
     let label = title.clone();

@@ -33,7 +33,7 @@ use crate::ui::{Button, Choice, Glyph, Icon, Kind, Question, Size};
 use index::Entry;
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text};
 use std::time::Duration;
 
 /// Opens the settings at a section, over the screen.
@@ -198,14 +198,14 @@ pub fn Settings() -> impl IntoView {
     });
     let read_only = move || !app.shell.full_access() && changes_server(section.get());
     view! {
-        <RouteModal label={t!("Settings", "Réglages")}>
+        <RouteModal label={common::SETTINGS.get()}>
             <div class="settings">
                 <Navigation section target/>
                 <div class="settings-main">
                     <div class="modal-bar">
                         <nav class="crumbs" aria-label={t!("Breadcrumb", "Fil d’Ariane")}>
                             <ol>
-                                <Crumb href=app.router.href(Route::Settings(Section::General))>{t!("Settings", "Réglages")}</Crumb>
+                                <Crumb href=app.router.href(Route::Settings(Section::General))>{common::SETTINGS.get()}</Crumb>
                                 <Crumb>{move || section.get().label()}</Crumb>
                             </ol>
                         </nav>
@@ -355,7 +355,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
         }
     });
     view! {
-        <nav class="settings-nav" data-settings-nav="" aria-label={t!("Settings", "Réglages")} on:keydown=on_nav_key>
+        <nav class="settings-nav" data-settings-nav="" aria-label={common::SETTINGS.get()} on:keydown=on_nav_key>
             <div class="settings-search">
                 <Glyph icon=Icon::Search/>
                 <input

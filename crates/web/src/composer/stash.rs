@@ -7,7 +7,7 @@ use crate::clock::Ago;
 use crate::prefs::storage;
 use crate::ui::{Glyph, Icon, IconButton, Kind, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{Attachment, Millis, ReviewComment};
 use serde::{Deserialize, Serialize};
 
@@ -140,11 +140,9 @@ impl Stash {
         let mut fits = true;
         let saved = change(|list| fits = push(list, stashed));
         if !fits {
-            return Err(t!(
-                format!("The stash holds {MOST} prompts. Restore or delete one to make room."),
-                format!(
-                    "La réserve contient {MOST} prompts. Restaurez-en ou supprimez-en un pour faire de la place."
-                )
+            return Err(tf!(
+                "The stash holds {MOST} prompts. Restore or delete one to make room.",
+                "La réserve contient {MOST} prompts. Restaurez-en ou supprimez-en un pour faire de la place."
             ));
         }
         if !saved {
@@ -189,7 +187,7 @@ pub fn StashTab(stash: Stash) -> impl IntoView {
         <Show when=move || count.with(|count| *count > 0)>
             <button
                 type="button" class=class
-                aria-label=move || t!(format!("Stashed prompts: {}. Open stash.", count.get()), format!("Prompts en réserve : {}. Ouvrir la réserve.", count.get()))
+                aria-label=move || tf!("Stashed prompts: {}. Open stash.", "Prompts en réserve : {}. Ouvrir la réserve.", count.get())
                 aria-expanded=move || if stash.open.get() { "true" } else { "false" }
                 on:pointerdown=|event| event.prevent_default()
                 on:click=move |_| stash.open.update(|open| *open = !*open)
@@ -262,7 +260,7 @@ pub fn StashMenu(
                         view! {
                             <li class="stash-row">
                                 <button
-                                    type="button" aria-label=t!(format!("Restore stashed prompt: {snippet}"), format!("Restaurer le prompt : {snippet}"))
+                                    type="button" aria-label=tf!("Restore stashed prompt: {snippet}", "Restaurer le prompt : {snippet}")
                                     on:click=move |_| on_take.run(taken.clone())
                                 >
                                     <span class="stash-text" dir="auto">{snippet.clone()}</span>

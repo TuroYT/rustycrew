@@ -11,7 +11,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{Glyph, Icon, ScrollFade};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 use std::sync::Arc;
 
@@ -459,16 +459,10 @@ pub fn Thinking(
 
 fn waiting(agents: usize, starting: Option<String>) -> String {
     match (starting, agents) {
-        (Some(agent), _) => t!(
-            format!("Starting {}", flat(&agent)),
-            format!("Démarrage de {}", flat(&agent))
-        ),
+        (Some(agent), _) => tf!("Starting {}", "Démarrage de {}", flat(&agent)),
         (None, 0) => t!("Thinking", "Réflexion en cours").to_owned(),
         (None, 1) => t!("Waiting on a subagent", "En attente d’un sous-agent").to_owned(),
-        (None, n) => t!(
-            format!("Waiting on {n} subagents"),
-            format!("En attente de {n} sous-agents")
-        ),
+        (None, n) => tf!("Waiting on {n} subagents", "En attente de {n} sous-agents"),
     }
 }
 

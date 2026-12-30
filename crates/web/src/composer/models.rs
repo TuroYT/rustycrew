@@ -17,7 +17,7 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{
     AgentId, AgentInfo, AgentStatus, Driver, EffortInfo, FavoriteModel, ModelOption, RunConfig,
@@ -78,7 +78,7 @@ fn rows_of(agent: &AgentInfo, favorites: &[FavoriteModel]) -> Vec<Row> {
     let unnamed_default = effective_model(agent, None).is_none().then(|| Row {
         agent: agent.id.clone(),
         model: None,
-        name: t!("Default", "Par défaut").into(),
+        name: common::DEFAULT.get().into(),
         group: String::new(),
         favorite: false,
         legacy: false,
@@ -390,7 +390,7 @@ impl Picker {
         if let Some(next) = effort::shift(&efforts, chosen.as_deref(), by) {
             let label = efforts.iter().find(|effort| effort.id == next);
             let label = label.map_or(next.clone(), |effort| effort.label.clone());
-            toasts.info(t!(format!("Effort: {label}"), format!("Effort : {label}")));
+            toasts.info(tf!("Effort: {label}", "Effort : {label}"));
             self.choose_effort(next);
         }
     }
@@ -492,7 +492,7 @@ pub fn ModelButton(
         <Popover
             label=Signal::derive(move || {
                 let more = if is_ultra.get() { ", Ultracode" } else { "" };
-                t!(format!("Model: {}{more}", model.get()), format!("Modèle : {}{more}", model.get()))
+                tf!("Model: {}{more}", "Modèle : {}{more}", model.get())
             })
             class="control control-model" side=Side::Above align=Align::Start
             panel="model-panel" opener tip
@@ -876,7 +876,7 @@ fn Models(
                     >
                         {match line {
                             Line::Group { name, count, open } => {
-                                let models = if count == 1 { t!("1 model", "1 modèle").to_owned() } else { t!(format!("{count} models"), format!("{count} modèles")) };
+                                let models = if count == 1 { t!("1 model", "1 modèle").to_owned() } else { tf!("{count} models", "{count} modèles") };
                                 view! {
                                     <span class="model-name">{name}</span>
                                     <small>{models}</small>
@@ -891,7 +891,7 @@ fn Models(
                                 let agent = app.shell.agent_untracked(&agent);
                                 view! {
                                     <AgentLogo agent=Signal::derive(move || agent.clone())/>
-                                    <span class="model-name" dir="auto">{t!(format!("Use {model}"), format!("Utiliser {model}"))}</span>
+                                    <span class="model-name" dir="auto">{tf!("Use {model}", "Utiliser {model}")}</span>
                                     <small>{t!("Not in the list", "Absent de la liste")}</small>
                                 }.into_any()
                             }
@@ -927,7 +927,7 @@ fn Models(
                 };
                 view! {
                     <div class="model-setup">
-                        <strong>{t!(format!("{}: {}", agent.name, status_note(&agent.status).to_lowercase()), format!("{} : {}", agent.name, status_note(&agent.status).to_lowercase()))}</strong>
+                        <strong>{tf!("{}: {}", "{} : {}", agent.name, status_note(&agent.status).to_lowercase())}</strong>
                         {(!hint.trim().is_empty()).then_some(view! { <p>{hint}</p> })}
                         <Button
                             size=Size::Xs kind=Kind::Outline
@@ -1168,7 +1168,7 @@ fn Efforts(
                             on:click=move |_| picker.choose_effort(id.clone())
                         >
                             <span class="model-name">{level.label.clone()}</span>
-                            {(level.default && !level.id.is_empty()).then(|| view! { <small>{t!("Default", "Par défaut")}</small> })}
+                            {(level.default && !level.id.is_empty()).then(|| view! { <small>{common::DEFAULT.get()}</small> })}
                             <Show when=move || is_on.get()>
                                 <span class="model-check"><Glyph icon=Icon::Check/></span>
                             </Show>

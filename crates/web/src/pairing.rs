@@ -8,7 +8,7 @@ use crate::router::{encode, take_pairing_code};
 use crate::ui::{Button, Kind, Size, TextField, button_classes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 
 /// Where the app is published.
@@ -49,10 +49,7 @@ pub fn Pairing() -> impl IntoView {
 #[component]
 fn Revoked(phone: Phone) -> impl IntoView {
     view! {
-        <Standalone title=Signal::derive(move || t!(
-            format!("This phone is no longer approved on {}", phone.machine()),
-            format!("Ce téléphone n’est plus autorisé sur {}", phone.machine())
-        ))>
+        <Standalone title=Signal::derive(move || tf!("This phone is no longer approved on {}", "Ce téléphone n’est plus autorisé sur {}", phone.machine()))>
             <p class="muted">
                 {t!("Someone removed it from the devices there. To use this machine again, run this on it and scan the new code from the list of machines.", "Quelqu’un l’a retiré des appareils de cette machine. Pour l’utiliser à nouveau, lancez ceci dessus, puis scannez le nouveau code depuis la liste des machines.")}
             </p>
@@ -133,7 +130,7 @@ fn CodeForm(attempt: Attempt, children: Children) -> impl IntoView {
                 hint={t!("It works once and expires after 15 minutes.", "Il ne sert qu’une fois et expire après 15 minutes.")}/>
             <div class="standalone-actions">
                 <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">
-                    {move || if busy.get() { t!("Pairing...", "Association…") } else { t!("Continue", "Continuer") }}
+                    {move || if busy.get() { t!("Pairing...", "Association…") } else { common::CONTINUE.get() }}
                 </Button>
                 {children()}
             </div>
@@ -151,14 +148,16 @@ fn PairRemote(remote: Remote) -> impl IntoView {
     }
     let title = move || {
         if remote.revoked() {
-            t!(
-                format!("This browser is no longer approved on {}", remote.name()),
-                format!("Ce navigateur n’est plus autorisé sur {}", remote.name())
+            tf!(
+                "This browser is no longer approved on {}",
+                "Ce navigateur n’est plus autorisé sur {}",
+                remote.name()
             )
         } else {
-            t!(
-                format!("This browser is not approved on {}", remote.name()),
-                format!("Ce navigateur n’est pas autorisé sur {}", remote.name())
+            tf!(
+                "This browser is not approved on {}",
+                "Ce navigateur n’est pas autorisé sur {}",
+                remote.name()
             )
         }
     };
@@ -175,10 +174,7 @@ fn PairRemote(remote: Remote) -> impl IntoView {
             </p>
             <CodeForm attempt><MachinesButton/></CodeForm>
             <div class="standalone-note">
-                {move || t!(
-                    format!("Run this on {}, or get a code in Settings, Sharing & access on a device that has access:", remote.name()),
-                    format!("Lancez ceci sur {}, ou obtenez un code dans Réglages, Partage et accès, sur un appareil qui a accès :", remote.name())
-                )}
+                {move || tf!("Run this on {}, or get a code in Settings, Sharing & access on a device that has access:", "Lancez ceci sur {}, ou obtenez un code dans Réglages, Partage et accès, sur un appareil qui a accès :", remote.name())}
                 // not translated
                 <pre class="command">"rustycrew pair"</pre>
             </div>
@@ -204,10 +200,7 @@ fn PairBrowser() -> impl IntoView {
     };
 
     view! {
-        <Standalone title=t!(
-            format!("Pair this browser with {PRODUCT}"),
-            format!("Associer ce navigateur à {PRODUCT}")
-        )>
+        <Standalone title=tf!("Pair this browser with {PRODUCT}", "Associer ce navigateur à {PRODUCT}")>
             <p class="muted">
                 {t!("Pairing gives this browser full control of your agents, and through them of the computer they run on.", "L’association donne à ce navigateur le contrôle total de vos agents, et à travers eux de l’ordinateur qui les exécute.")}
             </p>

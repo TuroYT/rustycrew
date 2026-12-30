@@ -1,7 +1,7 @@
 //! Whether the message can go, and why not.
 
 use super::blocker::Link;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{one, t, tf};
 use rustycrew_proto::MAX_MESSAGE_CHARS;
 
 /// Everything that decides whether Send works.
@@ -46,20 +46,12 @@ pub fn gate(state: State, link_note: Option<&str>) -> Gate {
     if state.over > 0 {
         let over = match state.over {
             1 => t!("1 character", "1 caractère").to_owned(),
-            n => t!(
-                format!("{} characters", group_digits(n)),
-                format!("{} caractères", group_digits(n))
-            ),
+            n => tf!("{} characters", "{} caractères", group_digits(n)),
         };
-        return no(Some(t!(
-            format!(
-                "The message is {over} over the limit of {}. Shorten it, or attach the long part as a file.",
-                group_digits(MAX_MESSAGE_CHARS),
-            ),
-            format!(
-                "Le message dépasse de {over} la limite de {}. Raccourcissez-le, ou joignez la partie longue en fichier.",
-                group_digits(MAX_MESSAGE_CHARS),
-            )
+        return no(Some(tf!(
+            "The message is {over} over the limit of {}. Shorten it, or attach the long part as a file.",
+            "Le message dépasse de {over} la limite de {}. Raccourcissez-le, ou joignez la partie longue en fichier.",
+            group_digits(MAX_MESSAGE_CHARS)
         )));
     }
     if state.failed > 0 {

@@ -6,7 +6,7 @@ use crate::net::Connection;
 use crate::ui::{Button, Glyph, Icon, PrMark, Size, Skeleton};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::PrSearch;
 use rustycrew_proto::{PrSummary, ProjectId, RpcError};
 use std::time::Duration;
@@ -125,7 +125,7 @@ fn OfProject(id: ProjectId, name: String, query: RwSignal<String>) -> impl IntoV
         .into_any(),
         Some(Err(error)) => view! {
             <p class="note-error" role="alert">{error.message}</p>
-            <div><Button size=Size::Sm on:click=retry>{t!("Try again", "Réessayer")}</Button></div>
+            <div><Button size=Size::Sm on:click=retry>{common::TRY_AGAIN.get()}</Button></div>
         }
         .into_any(),
         Some(Ok(list)) if list.is_empty() => {
@@ -141,10 +141,7 @@ fn OfProject(id: ProjectId, name: String, query: RwSignal<String>) -> impl IntoV
             view! {
                 <ul class="pr-list">{list.into_iter().map(line).collect_view()}</ul>
                 {is_cut.then(|| view! {
-                    <p class="note">{t!(
-                        format!("Only the {MOST} newest are shown. Search to find others."),
-                        format!("Seules les {MOST} plus récentes sont affichées. Faites une recherche pour trouver les autres.")
-                    )}</p>
+                    <p class="note">{tf!("Only the {MOST} newest are shown. Search to find others.", "Seules les {MOST} plus récentes sont affichées. Faites une recherche pour trouver les autres.")}</p>
                 })}
             }
             .into_any()

@@ -35,6 +35,8 @@ const SKIPPED: &[&str] = &[
 const SILENT: &[&str] = &[
     "t",
     "text",
+    "tf",
+    "plural",
     // The rows of the settings: the macro asks for both languages.
     "entries",
     // The settings of this device, named in both languages where they are listed.

@@ -3,7 +3,7 @@
 
 use crate::prefs::EffortDisplay;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::EffortInfo;
 
 /// Levels that are no step of a scale keep their name.
@@ -30,7 +30,7 @@ pub fn current<'a>(efforts: &'a [EffortInfo], chosen: Option<&str>) -> Option<&'
 pub fn choices(mut efforts: Vec<EffortInfo>) -> Vec<EffortInfo> {
     if !efforts.is_empty() && !efforts.iter().any(|effort| effort.default) {
         let own = EffortInfo {
-            label: t!("Default", "Par défaut").to_owned(),
+            label: common::DEFAULT.get().to_owned(),
             description: Some(t!("The agent decides", "L’agent décide").to_owned()),
             default: true,
             ..EffortInfo::new("")

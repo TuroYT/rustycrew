@@ -16,7 +16,7 @@ use data::{Chart, LimitState, Metric, Range, Slot};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use resets::Resets;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::UsageGet;
 use rustycrew_proto::{AgentId, HistoryProgress, LimitWindow, UsageReport, UsageRow};
 use std::time::Duration;
@@ -166,7 +166,7 @@ pub fn Usage() -> impl IntoView {
                     {move || page.problem.get().map(|message| view! {
                         <div class="usage-problem" role="alert">
                             <p class="form-error">{message}</p>
-                            <Button on:click=move |_| fetch(true)>{t!("Try again", "Réessayer")}</Button>
+                            <Button on:click=move |_| fetch(true)>{common::TRY_AGAIN.get()}</Button>
                         </div>
                     })}
                     {move || reading.get().map(|progress| view! { <Reading progress/> })}
@@ -192,7 +192,7 @@ fn Reading(progress: HistoryProgress) -> impl IntoView {
     let percent = data::percent(progress.done_bytes as f64 / progress.total_bytes.max(1) as f64);
     let size = |bytes: u64| {
         let number = data::compact(bytes as f64).replace('B', "G");
-        t!(format!("{number}B"), format!("{number}o"))
+        tf!("{number}B", "{number}o")
     };
     view! {
         <div class="usage-reading" role="status">
@@ -200,10 +200,7 @@ fn Reading(progress: HistoryProgress) -> impl IntoView {
                 <Spinner label={t!("Reading past conversations", "Lecture des anciennes conversations")}/>
                 <span>{t!("Reading past conversations. The figures grow as it goes.", "Lecture des anciennes conversations. Les chiffres montent au fur et à mesure.")}</span>
                 <span class="tabular">
-                    {t!(
-                        format!("{percent}% of {}", size(progress.total_bytes)),
-                        format!("{percent} % de {}", size(progress.total_bytes))
-                    )}
+                    {tf!("{percent}% of {}", "{percent} % de {}", size(progress.total_bytes))}
                 </span>
             </p>
             <div
@@ -463,27 +460,20 @@ fn Figure(totals: Memo<data::Totals>, shown: Signal<Metric>) -> impl IntoView {
     };
     let line = move || {
         totals.with(|t| {
-            let turns = if t.turns == 1 {
-                t!("1 turn", "1 tour").to_owned()
-            } else {
-                let plural = if one(t.turns) { "" } else { "s" };
-                t!(
-                    format!("{} turns", t.turns),
-                    format!("{} tour{plural}", t.turns)
-                )
-            };
+            let n = t.turns;
+            let turns = plural!(n, ["{n} turn", "{n} turns"], ["{n} tour", "{n} tours"]);
             match (shown.get(), t.cost_partial) {
-                (Metric::Cost, true) => t!(
-                    format!("{turns} \u{b7} API estimate, a minimum"),
-                    format!("{turns} \u{b7} estimation API, un minimum")
+                (Metric::Cost, true) => tf!(
+                    "{turns} \u{b7} API estimate, a minimum",
+                    "{turns} \u{b7} estimation API, un minimum"
                 ),
-                (Metric::Cost, false) => t!(
-                    format!("{turns} \u{b7} API estimate"),
-                    format!("{turns} \u{b7} estimation API")
+                (Metric::Cost, false) => tf!(
+                    "{turns} \u{b7} API estimate",
+                    "{turns} \u{b7} estimation API"
                 ),
-                (Metric::Tokens, _) => t!(
-                    format!("{turns} \u{b7} tokens processed"),
-                    format!("{turns} \u{b7} tokens traités")
+                (Metric::Tokens, _) => tf!(
+                    "{turns} \u{b7} tokens processed",
+                    "{turns} \u{b7} tokens traités"
                 ),
             }
         })
@@ -511,25 +501,13 @@ fn Shares(app: App, shares: Memo<Vec<data::Share>>, shown: Signal<Metric>) -> im
                         let class = series_class(at);
                         let percent = (share.fraction * 100.0).round() as u32;
                         let text = match metric {
-                            Metric::Cost => t!(
-                                format!(
-                                    "{percent}% of cost \u{b7} {} tokens",
-                                    data::compact(share.tokens as f64)
-                                ),
-                                format!(
-                                    "{percent} % du coût \u{b7} {} tokens",
-                                    data::compact(share.tokens as f64)
-                                )
-                            ),
+                            Metric::Cost => tf!("{percent}% of cost \u{b7} {} tokens", "{percent} % du coût \u{b7} {} tokens", data::compact(share.tokens as f64)),
                             Metric::Tokens => {
                                 let cost = share.cost.map_or_else(
                                     || t!("no cost", "sans coût").to_owned(),
                                     data::money,
                                 );
-                                t!(
-                                    format!("{percent}% of tokens \u{b7} {cost}"),
-                                    format!("{percent} % des tokens \u{b7} {cost}")
-                                )
+                                tf!("{percent}% of tokens \u{b7} {cost}", "{percent} % des tokens \u{b7} {cost}")
                             }
                         };
                         let name = agent_name(app)(&share.agent);
@@ -573,12 +551,9 @@ fn ChartView(chart: Memo<Chart>, slots: Memo<Vec<Slot>>, metric: Signal<Metric>)
     let title = move || {
         let every = slots.with(|slots| data::bar_words(slots).0);
         if metric.get() == Metric::Cost {
-            t!(format!("{every} cost"), format!("Coût {every}"))
+            tf!("{every} cost", "Coût {every}")
         } else {
-            t!(
-                format!("{every} processed tokens"),
-                format!("Tokens traités {every}")
-            )
+            tf!("{every} processed tokens", "Tokens traités {every}")
         }
     };
     let readout = move || {
@@ -598,15 +573,15 @@ fn ChartView(chart: Memo<Chart>, slots: Memo<Vec<Slot>>, metric: Signal<Metric>)
                         .join(", ");
                     let (when, total) = (bar.slot.long(), data::amount(bar.total, metric));
                     let stop = if parts.is_empty() { "" } else { ". " };
-                    t!(
-                        format!("{when}: {total}{stop}{parts}"),
-                        format!("{when} : {total}{stop}{parts}")
+                    tf!(
+                        "{when}: {total}{stop}{parts}",
+                        "{when} : {total}{stop}{parts}"
                     )
                 }
                 None => {
                     let total: f64 = chart.bars.iter().map(|b| b.total).sum();
                     let total = data::amount(total, metric);
-                    t!(format!("{total} in total"), format!("{total} au total"))
+                    tf!("{total} in total", "{total} au total")
                 }
             }
         })
@@ -615,10 +590,7 @@ fn ChartView(chart: Memo<Chart>, slots: Memo<Vec<Slot>>, metric: Signal<Metric>)
         chart.with(|chart| {
             let total: f64 = chart.bars.iter().map(|b| b.total).sum();
             let (title, total) = (title(), data::amount(total, metric.get()));
-            t!(
-                format!("{title}, {total} in total"),
-                format!("{title}, {total} au total")
-            )
+            tf!("{title}, {total} in total", "{title}, {total} au total")
         })
     };
     view! {
@@ -695,10 +667,7 @@ fn chart_body(
             view! {
                 <g
                     class="chart-bar" tabindex="0" role="img"
-                    aria-label=t!(
-                        format!("{slot}: {}", data::amount(bar.total, metric)),
-                        format!("{slot} : {}", data::amount(bar.total, metric))
-                    )
+                    aria-label=tf!("{slot}: {}", "{slot} : {}", data::amount(bar.total, metric))
                     on:mouseenter=move |_| hovered.set(Some(index))
                     on:mouseleave=move |_| hovered.set(None)
                     on:focus=move |_| hovered.set(Some(index))
@@ -736,7 +705,7 @@ fn Totals(totals: Memo<data::Totals>) -> impl IntoView {
                 {cell(t!("Cache savings", "Économies du cache"), Box::new(move || totals.with(|t| {
                     t.cache_share().map_or_else(
                         || t!("n/a", "n/d").to_owned(),
-                        |share| t!(format!("{share}% of input"), format!("{share} % de l’entrée")),
+                        |share| tf!("{share}% of input", "{share} % de l’entrée"),
                     )
                 })))}
             </dl>
@@ -905,21 +874,16 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
     let percent = move || data::bar_percent(used, show_used.get());
     let reading = move || {
         if show_used.get() {
-            t!(
-                format!("{}% used", data::percent(used)),
-                format!("{} % utilisés", data::percent(used))
-            )
+            tf!("{}% used", "{} % utilisés", data::percent(used))
         } else {
-            t!(
-                format!("{}% left", 100 - data::percent(used)),
-                format!("{} % restants", 100 - data::percent(used))
-            )
+            tf!("{}% left", "{} % restants", 100 - data::percent(used))
         }
     };
     let left = move || data::window_left(resets_at, window_ms, app.clock.now.get());
-    let status = move || {
-        let now = app.clock.now.get();
-        match (state(), resets_at) {
+    let status =
+        move || {
+            let now = app.clock.now.get();
+            match (state(), resets_at) {
             (LimitState::Reset, _) => t!(
                 "This window has reset since the last report, so the figure is out of date",
                 "Cette période a été réinitialisée depuis le dernier relevé : le chiffre est périmé"
@@ -928,10 +892,7 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
             (_, Some(at)) => {
                 let date = full_date(at, app.prefs.with(|p| p.time_format));
                 let left = until(now, at);
-                t!(
-                    format!("Resets {date} \u{b7} {left}"),
-                    format!("Réinitialisation {date} \u{b7} {left}")
-                )
+                tf!("Resets {date} \u{b7} {left}", "Réinitialisation {date} \u{b7} {left}")
             }
             (_, None) => t!(
                 "No reset time reported",
@@ -939,7 +900,7 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
             )
             .to_owned(),
         }
-    };
+        };
     let nearly_full = move || data::percent(used) >= 90;
     view! {
         <li class="usage-limit" class:usage-limit-stale=move || state() == LimitState::Reset>
@@ -950,10 +911,7 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
                     {reading}
                     {move || left().map(|left| {
                         let percent = (left * 100.0).round() as u32;
-                        t!(
-                            format!(" \u{b7} {percent}% of the window left"),
-                            format!(" \u{b7} {percent} % de la période restante")
-                        )
+                        tf!(" \u{b7} {percent}% of the window left", " \u{b7} {percent} % de la période restante")
                     })}
                 </span>
             </div>
@@ -978,10 +936,7 @@ fn LimitRow(limit: LimitWindow, app: App) -> impl IntoView {
                         t!(" \u{b7} Reported just now", " \u{b7} Relevé à l’instant").to_owned()
                     } else {
                         let age = crate::clock::ago(now, updated_at);
-                        t!(
-                            format!(" \u{b7} Reported {age} ago"),
-                            format!(" \u{b7} Relevé il y a {age}")
-                        )
+                        tf!(" \u{b7} Reported {age} ago", " \u{b7} Relevé il y a {age}")
                     }
                 }}
             </p>

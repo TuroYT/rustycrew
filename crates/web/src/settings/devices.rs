@@ -10,7 +10,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::{
     ConnectStatusGet, DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses,
 };
@@ -208,15 +208,10 @@ pub fn Devices() -> impl IntoView {
         )];
         if !approved.is_empty() {
             let names: Vec<_> = approved.iter().map(|d| d.name.as_str()).collect();
-            text.push_str(&t!(
-                format!(
-                    " Devices that were approved from it can still connect: {}.",
-                    names.join(", ")
-                ),
-                format!(
-                    " Les appareils approuvés depuis celui-ci peuvent toujours se connecter : {}.",
-                    names.join(", ")
-                )
+            text.push_str(&tf!(
+                " Devices that were approved from it can still connect: {}.",
+                " Les appareils approuvés depuis celui-ci peuvent toujours se connecter : {}.",
+                names.join(", ")
             ));
             let mut all = approved;
             all.push(device.clone());
@@ -245,17 +240,7 @@ pub fn Devices() -> impl IntoView {
         let count = others.len();
         app.ui.ask(
             Question::new(
-                if one(count) {
-                    t!(
-                        format!("Revoke {count} other device?"),
-                        format!("Révoquer {count} autre appareil ?")
-                    )
-                } else {
-                    t!(
-                        format!("Revoke {count} other devices?"),
-                        format!("Révoquer {count} autres appareils ?")
-                    )
-                },
+                plural!(count, ["Revoke {count} other device?", "Revoke {count} other devices?"], ["Révoquer {count} autre appareil ?", "Révoquer {count} autres appareils ?"]),
                 t!(
                     "They are signed out at once and need a new pairing link to come back. This device stays signed in.",
                     "Ils sont déconnectés immédiatement et auront besoin d’un nouveau lien d’association. Cet appareil reste connecté."
@@ -291,7 +276,7 @@ pub fn Devices() -> impl IntoView {
                 Load::Failed(message) => view! {
                     <div class="srow-plain">
                         <p class="form-error" role="alert">{message}</p>
-                        <Button on:click=move |_| load()>{t!("Try again", "Réessayer")}</Button>
+                        <Button on:click=move |_| load()>{common::TRY_AGAIN.get()}</Button>
                     </div>
                 }.into_any(),
                 Load::Ready(list) if list.is_empty() => {
@@ -335,7 +320,7 @@ fn ThisServer() -> impl IntoView {
                         {move || server.get().map(|server| server.name).unwrap_or_default()}
                     </p>
                     <p class="note">
-                        {move || server.get().map(|server| t!(format!("Version {}", server.version), format!("Version {}", server.version)))}
+                        {move || server.get().map(|server| tf!("Version {}", "Version {}", server.version))}
                         " · "
                         <span class="mono">{move || app.address()}</span>
                     </p>
@@ -389,7 +374,7 @@ fn DeviceRow(
             <div class="device-control">
                 <Button
                     kind=Kind::DestructiveOutline size=Size::Xs
-                    attr:aria-label={t!(format!("Revoke {name}"), format!("Révoquer {name}"))}
+                    attr:aria-label={tf!("Revoke {name}", "Révoquer {name}")}
                     on:click=move |_| revoke(revoke_device.clone())
                 >
                     {t!("Revoke", "Révoquer")}
@@ -462,7 +447,7 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
         });
     };
     let read_only_row = Words::Text {
-        title: Signal::stored(t!("Permissions", "Autorisations").to_owned()),
+        title: Signal::stored(common::PERMISSIONS.get().to_owned()),
         hint: Signal::stored(t!("Limit what the paired device can do. Read-only can follow every thread but cannot change anything or open a terminal.", "Limitez ce que peut faire l’appareil appairé. En lecture seule, il suit tous les fils mais ne peut rien changer ni ouvrir de terminal.").to_owned()),
     };
     let address_row = Words::Text {
@@ -496,7 +481,7 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                 let read_only_row = read_only_row.clone();
                 view! {
                     <Row words=address_row>
-                        <Select options=options value=address on_change=move |a: String| address.set(a) label={t!("Address", "Adresse")} size=Size::Sm/>
+                        <Select options=options value=address on_change=move |a: String| address.set(a) label={common::ADDRESS.get()} size=Size::Sm/>
                     </Row>
                     {move || if address.with(|a| is_local_only(a)) {
                         view! {
@@ -510,7 +495,7 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                         view! {
                     <Row words=read_only_row>
                         <Segmented
-                            label={t!("Permissions", "Autorisations")} options=vec![(false, t!("Full access", "Accès complet")), (true, t!("Read only", "Lecture seule"))]
+                            label={common::PERMISSIONS.get()} options=vec![(false, t!("Full access", "Accès complet")), (true, t!("Read only", "Lecture seule"))]
                             value=read_only on_change=move |on| read_only.set(on)
                         />
                     </Row>
@@ -576,7 +561,7 @@ fn PairingCard(made: Pairing) -> impl IntoView {
             <div class="pairing-text">
                 <p role="status" aria-live="off">
                     {move || match left.get() {
-                        Some(text) => t!(format!("Works once, for {text} more."), format!("Utilisable une fois, encore {text}.")),
+                        Some(text) => tf!("Works once, for {text} more.", "Utilisable une fois, encore {text}."),
                         None => t!("This link expired. Create a new one.", "Ce lien a expiré. Créez-en un nouveau.").to_owned(),
                     }}
                 </p>
@@ -585,9 +570,9 @@ fn PairingCard(made: Pairing) -> impl IntoView {
                 <Button
                     icon=Icon::Copy
                     disabled=Signal::derive(move || left.get().is_none())
-                    on:click=move |_| copy(app, to_copy.clone(), t!("Link", "Lien"))
+                    on:click=move |_| copy(app, to_copy.clone(), common::LINK.get())
                 >
-                    {t!("Copy link", "Copier le lien")}
+                    {common::COPY_LINK.get()}
                 </Button>
             </div>
         </div>

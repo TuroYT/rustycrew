@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::ui::{Button, Glyph, Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{ReviewComment, ThreadId};
 use std::ops::RangeInclusive;
 use wasm_bindgen::JsCast;
@@ -348,8 +348,8 @@ pub fn CommentBox(
                 bind:value=notes.text
             ></textarea>
             <div class="comment-actions">
-                <span class="comment-keys">{t!(format!("{key} + Enter to add"), format!("{key} + Entrée pour ajouter"))}</span>
-                <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| notes.cancel()>{t!("Cancel", "Annuler")}</Button>
+                <span class="comment-keys">{tf!("{key} + Enter to add", "{key} + Entrée pour ajouter")}</span>
+                <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| notes.cancel()>{common::CANCEL.get()}</Button>
                 <Button kind=Kind::Primary size=Size::Xs disabled=empty on:click=move |_| add()>{t!("Comment", "Commenter")}</Button>
             </div>
         </div>

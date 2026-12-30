@@ -8,7 +8,7 @@ use crate::clock::Timestamp;
 use crate::composer::{cancel_queued_edit, edit_queued, queued_edit};
 use crate::ui::{Button, Glyph, Icon, IconButton, InlineButton, Kind, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, one, t, tf};
 use rustycrew_proto::rpc::{QueueMove, QueueRemove, QueueSendNow};
 use rustycrew_proto::{Attachment, QueuedId, QueuedMessage};
 
@@ -101,7 +101,7 @@ pub fn Queue() -> impl IntoView {
                         {move || if all.get() {
                             t!("Show fewer", "Afficher moins").to_owned()
                         } else {
-                            t!(format!("Show all {} queued", count.get()), format!("Afficher les {} en file", count.get()))
+                            tf!("Show all {} queued", "Afficher les {} en file", count.get())
                         }}
                     </Button>
                 </Show>
@@ -225,7 +225,7 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
             >
                 <div class="queued-actions">
                     <span>{t!("Editing in the composer", "Modification dans la zone de saisie")}</span>
-                    <InlineButton on:click=move |_| cancel_queued_edit(&chat.id())>{t!("Cancel", "Annuler")}</InlineButton>
+                    <InlineButton on:click=move |_| cancel_queued_edit(&chat.id())>{common::CANCEL.get()}</InlineButton>
                 </div>
             </Show>
         </li>

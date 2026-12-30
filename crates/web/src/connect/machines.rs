@@ -12,7 +12,7 @@ use crate::ui::{
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{Me, Millis};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 
 #[component]
 pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
@@ -26,7 +26,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
     let remove = move |id: String, title: String| {
         app.ui.ask(
             Question::new(
-                t!(format!("Remove {title}?"), format!("Retirer {title} ?")),
+                tf!("Remove {title}?", "Retirer {title} ?"),
                 t!("It cannot be reached through Connect any more, until you add it again from the machine. Its projects and threads stay on it, and your network still reaches it.", "Elle ne sera plus accessible par Connect tant que vous ne l’ajoutez pas à nouveau depuis la machine. Ses projets et ses fils y restent, et votre réseau y accède toujours."),
             ),
             vec![Choice::danger(t!("Remove machine", "Retirer la machine"), move || {
@@ -46,7 +46,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
         {move || problem.get().map(|text| view! {
             <p class="connect-problem" role="alert">
                 <span>{text}</span>
-                <Button size=Size::Xs on:click=move |_| follow.ask()>{t!("Try again", "Réessayer")}</Button>
+                <Button size=Size::Xs on:click=move |_| follow.ask()>{common::TRY_AGAIN.get()}</Button>
             </p>
         })}
         {move || match is_empty.get() {
@@ -54,7 +54,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
             None => view! { <Waiting/> }.into_any(),
             Some(true) => view! { <NoMachine/> }.into_any(),
             Some(false) => view! {
-                <h1 class="cut-lg">{t!("Machines", "Machines")}</h1>
+                <h1 class="cut-lg">{common::MACHINES.get()}</h1>
                 <Block>
                     <For
                         each=move || machines.get().unwrap_or_default()
@@ -77,7 +77,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
 #[component]
 fn Waiting() -> impl IntoView {
     view! {
-        <h1 class="cut-lg">{t!("Machines", "Machines")}</h1>
+        <h1 class="cut-lg">{common::MACHINES.get()}</h1>
         <Block>
             <div class="connect-machine" role="status" aria-label={t!("Loading machines", "Chargement des machines")}>
                 <Skeleton width="1rem"/>
@@ -115,10 +115,7 @@ fn MachineRow(
         } = named.get();
         view! {
             <Presence online=machine.online last_seen_at=machine.last_seen_at/>
-            {t!(
-                format!(" · Version {}", machine.version),
-                format!(" · Version {}", machine.version)
-            )}
+            {tf!(" · Version {}", " · Version {}", machine.version)}
             {shared.then(|| view! { {t!(" · Added ", " · Ajoutée ")} <AgoLong at=machine.added_at/> })}
         }
     };
@@ -132,19 +129,13 @@ fn MachineRow(
             <div class="connect-machine-actions">
             <a
                 class=button_classes(Kind::Outline, Size::Xs) href=crate::remote::path_of(&id)
-                aria-label=move || t!(
-                    format!("Open {}", title.get()),
-                    format!("Ouvrir {}", title.get())
-                )
+                aria-label=move || tf!("Open {}", "Ouvrir {}", title.get())
             >
-                {t!("Open", "Ouvrir")}
+                {common::OPEN.get()}
             </a>
             <Button
                 kind=Kind::DestructiveOutline size=Size::Xs
-                attr:aria-label=move || t!(
-                    format!("Remove {}", title.get()),
-                    format!("Retirer {}", title.get())
-                )
+                attr:aria-label=move || tf!("Remove {}", "Retirer {}", title.get())
                 on:click=move |_| remove(id.clone(), title.get_untracked())
             >
                 {t!("Remove", "Retirer")}
@@ -200,7 +191,7 @@ fn LinkCommand() -> impl IntoView {
     view! {
         <div class="connect-command">
             <pre class="command" tabindex="0">{command}</pre>
-            <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), t!("Command", "Commande"))>{t!("Copy", "Copier")}</Button>
+            <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), common::COMMAND.get())>{common::COPY.get()}</Button>
         </div>
     }
 }

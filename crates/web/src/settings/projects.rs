@@ -9,7 +9,7 @@ use crate::ui::{
     Button, Choice, Icon, Kind, Overlay, Question, Select, SelectOption, Size, button_classes,
 };
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{ProjectRemove, ProjectUpdate};
 use rustycrew_proto::{AgentBrowser, Project, ProjectId, RunConfig, WorkspaceKind};
 
@@ -137,7 +137,7 @@ pub fn Projects() -> impl IntoView {
         <Block
             description={t!("Choose a project to manage its name, defaults and actions.", "Choisissez un projet pour gérer son nom, ses valeurs par défaut et ses actions.")}
             actions=move || view! {
-                <Button size=Size::Sm icon=Icon::Plus on:click=add disabled=locked>{t!("Add project", "Ajouter un projet")}</Button>
+                <Button size=Size::Sm icon=Icon::Plus on:click=add disabled=locked>{common::ADD_PROJECT.get()}</Button>
             }
         >
             <Show
@@ -220,7 +220,7 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
             let id = id.clone();
             app.ui.ask(
                 Question::new(
-                    t!(format!("Remove {} from RustyCrew?", name()), format!("Retirer {} de RustyCrew ?", name())),
+                    tf!("Remove {} from RustyCrew?", "Retirer {} de RustyCrew ?", name()),
                     t!("The project and its threads disappear from RustyCrew. The folder on disk is never deleted.", "Le projet et ses fils disparaissent de RustyCrew. Le dossier sur le disque n’est jamais supprimé."),
                 ),
                 vec![Choice::danger(t!("Remove project", "Retirer le projet"), move || app.run(ProjectRemove { id: id.clone() }))],
@@ -266,8 +266,8 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
         hint: Signal::stored(hint.to_owned()),
     };
     view! {
-        <Block title={t!("Project", "Projet")}>
-            <Row words=name_words(t!("Name", "Nom"), t!("How the project is called in the sidebar and in menus.", "Le nom du projet dans la barre latérale et les menus.")) status>
+        <Block title={common::PROJECT.get()}>
+            <Row words=name_words(common::NAME.get(), t!("How the project is called in the sidebar and in menus.", "Le nom du projet dans la barre latérale et les menus.")) status>
                 <input
                     type="text" class="input input-sm" aria-label={t!("Project name", "Nom du projet")} autocomplete="off"
                     disabled=locked prop:value=move || draft.get()
@@ -330,7 +330,7 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
                 />
             </Row>
         </Block>
-        <Block title={t!("Browser", "Navigateur")}>
+        <Block title={common::BROWSER.get()}>
             <Row words=name_words(t!("Agents may use the browser", "Les agents peuvent utiliser le navigateur"), t!("Agents of this project can open pages in the panel of their thread and act on them.", "Les agents de ce projet peuvent ouvrir des pages dans le panneau de leur fil et agir dessus."))>
                 <Select
                     label={t!("Agents may use the browser", "Les agents peuvent utiliser le navigateur")} disabled=busy size=Size::Sm
@@ -346,14 +346,14 @@ fn ProjectSettings(id: ProjectId) -> impl IntoView {
                 />
             </Row>
         </Block>
-        <Block title={t!("Actions", "Actions")}>
+        <Block title={common::ACTIONS.get()}>
             <Row words=name_words(t!("Project actions", "Actions du projet"), t!("Commands that run in the project folder, with an icon and a shortcut.", "Des commandes lancées dans le dossier du projet, avec une icône et un raccourci."))>
                 <Button size=Size::Sm on:click=edit_actions disabled=locked>
-                    {move || t!(format!("Edit actions ({})", count(project.with(|p| p.as_ref().map_or(0, |p| p.actions.len())))), format!("Modifier les actions ({})", count(project.with(|p| p.as_ref().map_or(0, |p| p.actions.len())))))}
+                    {move || tf!("Edit actions ({})", "Modifier les actions ({})", count(project.with(|p| p.as_ref().map_or(0, |p| p.actions.len()))))}
                 </Button>
             </Row>
-            <Row words=name_words(t!("New thread", "Nouveau fil"), t!("Start a thread in this project.", "Démarrer un fil dans ce projet."))>
-                <a class=button_classes(Kind::Outline, Size::Sm) href=new_thread>{t!("New thread", "Nouveau fil")}</a>
+            <Row words=name_words(common::NEW_THREAD.get(), t!("Start a thread in this project.", "Démarrer un fil dans ce projet."))>
+                <a class=button_classes(Kind::Outline, Size::Sm) href=new_thread>{common::NEW_THREAD.get()}</a>
             </Row>
             <Row words=name_words(t!("Remove project", "Retirer le projet"), t!("It disappears from RustyCrew. The folder on disk is never deleted.", "Il disparaît de RustyCrew. Le dossier sur le disque n’est jamais supprimé."))>
                 <Button kind=Kind::DestructiveOutline size=Size::Sm on:click=remove disabled=locked>{t!("Remove project", "Retirer le projet")}</Button>

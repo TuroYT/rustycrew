@@ -8,7 +8,7 @@ use crate::router::Route;
 use crate::ui::Toast;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::{SessionImport, SessionsList};
 use rustycrew_proto::{Millis, PastSession, ProjectId, RpcError, SessionFolder, Thread, ThreadId};
 use std::collections::BTreeSet;
@@ -112,9 +112,9 @@ fn progress(done: usize, total: usize) -> String {
         t!("Importing 1 session…", "Importation d’une session…").into()
     } else {
         let at = done + 1;
-        t!(
-            format!("Importing session {at} of {total}…"),
-            format!("Importation de la session {at} sur {total}…")
+        tf!(
+            "Importing session {at} of {total}…",
+            "Importation de la session {at} sur {total}…"
         )
     }
 }
@@ -174,7 +174,7 @@ fn outcome(app: App, threads: &[Thread], failed: &[(String, String)]) -> Toast {
         [] => toast,
         [one] => {
             let to = Route::Thread(one.id.clone());
-            toast.action(t!("Open", "Ouvrir"), move || app.router.go(to.clone()))
+            toast.action(common::OPEN.get(), move || app.router.go(to.clone()))
         }
         [newest, ..] => {
             let newest = newest.id.clone();
@@ -201,9 +201,9 @@ fn place_words(all: usize, settled: usize) -> Option<String> {
             )
             .into(),
         ),
-        n => Some(t!(
-            format!("In the sidebar, the {n} older ones under Settled."),
-            format!("Dans la barre latérale, les {n} plus anciennes sont sous Classés.")
+        n => Some(tf!(
+            "In the sidebar, the {n} older ones under Settled.",
+            "Dans la barre latérale, les {n} plus anciennes sont sous Classés."
         )),
     }
 }
@@ -212,10 +212,7 @@ fn outcome_words(done: usize, failed: &[(String, String)]) -> (String, Option<St
     let title = match (done, failed.len()) {
         (done, 0) => {
             let sessions = count_of(done, Thing::Session);
-            t!(
-                format!("Imported {sessions}"),
-                format!("Importation réussie : {sessions}")
-            )
+            tf!("Imported {sessions}", "Importation réussie : {sessions}")
         }
         (0, _) => t!(
             "Could not import the sessions",
@@ -224,9 +221,9 @@ fn outcome_words(done: usize, failed: &[(String, String)]) -> (String, Option<St
         .into(),
         (done, missed) => {
             let total = done + missed;
-            t!(
-                format!("Imported {done} of {total} sessions"),
-                format!("Sessions importées : {done} sur {total}")
+            tf!(
+                "Imported {done} of {total} sessions",
+                "Sessions importées : {done} sur {total}"
             )
         }
     };
@@ -237,11 +234,11 @@ fn outcome_words(done: usize, failed: &[(String, String)]) -> (String, Option<St
         .collect();
     if failed.len() > TOLD {
         let more = failed.len() - TOLD;
-        lines.push(if one(more) {
-            t!(format!("And {more} more."), format!("Et {more} autre."))
-        } else {
-            t!(format!("And {more} more."), format!("Et {more} autres."))
-        });
+        lines.push(plural!(
+            more,
+            ["And {more} more.", "And {more} more."],
+            ["Et {more} autre.", "Et {more} autres."]
+        ));
     }
     (title, (!lines.is_empty()).then(|| lines.join("\n")))
 }

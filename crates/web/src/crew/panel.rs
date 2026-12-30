@@ -16,7 +16,7 @@ use crate::ui::confirm::{Choice, Question};
 use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon, Segmented, Size, Skeleton};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::CrewStop;
 use rustycrew_proto::*;
 
@@ -51,7 +51,7 @@ pub fn CrewPanel(thread_id: ThreadId) -> impl IntoView {
                     <div class="empty" role="alert">
                         <h2>{t!("Could not load the crew", "Impossible de charger la Crew")}</h2>
                         <p>{error.message}</p>
-                        <Button on:click=move |_| app.open.retry(&board.chat.state())>{t!("Try again", "Réessayer")}</Button>
+                        <Button on:click=move |_| app.open.retry(&board.chat.state())>{common::TRY_AGAIN.get()}</Button>
                     </div>
                 }
                 .into_any(),

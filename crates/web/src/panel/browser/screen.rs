@@ -11,7 +11,7 @@ use crate::ui::{Button, Kind, Size, Spinner};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::custom::custom_attribute;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{BrowserFrame, RpcError, Viewport};
 use std::time::Duration;
 use wasm_bindgen::JsCast;
@@ -221,10 +221,7 @@ fn Picture(screen: Screen, size: Memo<Extent>) -> impl IntoView {
             on:contextmenu=|event| event.prevent_default()
         >
             <img
-                node_ref=screen.image alt=move || t!(
-                    format!("Page: {}", name.get()),
-                    format!("Page : {}", name.get())
-                )
+                node_ref=screen.image alt=move || tf!("Page: {}", "Page : {}", name.get())
                 decoding="sync" draggable="false"
                 on:load=move |_| screen.seen()
                 on:error=move |_| screen.seen()
@@ -232,10 +229,7 @@ fn Picture(screen: Screen, size: Memo<Extent>) -> impl IntoView {
             <textarea
                 class="browser-keyboard"
                 node_ref=page.keyboard
-                aria-label=move || t!(
-                    format!("Page: {}", name.get()),
-                    format!("Page : {}", name.get())
-                )
+                aria-label=move || tf!("Page: {}", "Page : {}", name.get())
                 autocomplete="off" autocapitalize="none" spellcheck="false" rows="1"
                 {..custom_attribute("autocorrect", "off")}
                 on:keydown=move |event| hands.key_down(&event)
@@ -270,7 +264,7 @@ fn Failure(screen: Screen, error: RpcError) -> impl IntoView {
             <h2>{t!("The browser does not show this page", "Le navigateur n’affiche pas cette page")}</h2>
             <p>{error.message}</p>
             <div class="browser-actions">
-                <Button size=Size::Sm on:click=again>{t!("Try again", "Réessayer")}</Button>
+                <Button size=Size::Sm on:click=again>{common::TRY_AGAIN.get()}</Button>
                 <Button
                     size=Size::Sm kind=Kind::Ghost
                     on:click=move |_| crate::settings::open_row(app, "browser-path")

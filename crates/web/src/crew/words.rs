@@ -1,7 +1,7 @@
 //! What the crew does, in words. Pure.
 
 use crate::composer::meter::compact;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, one, t, tf};
 use rustycrew_proto::*;
 
 const SECOND: i64 = 1000;
@@ -15,10 +15,10 @@ pub fn state(state: CrewState) -> &'static str {
         CrewState::Queued => t!("Waiting", "En attente"),
         CrewState::Running => t!("At work", "En cours"),
         CrewState::Waiting => t!("Needs you", "Action requise"),
-        CrewState::Done => t!("Finished", "Terminé"),
-        CrewState::Failed => t!("Failed", "Échec"),
-        CrewState::Stopped => t!("Stopped", "Arrêté"),
-        CrewState::Unknown => t!("Unknown state", "État inconnu"),
+        CrewState::Done => common::FINISHED.get(),
+        CrewState::Failed => common::FAILED.get(),
+        CrewState::Stopped => common::STOPPED.get(),
+        CrewState::Unknown => common::UNKNOWN_STATE.get(),
     }
 }
 
@@ -49,7 +49,7 @@ pub fn attempt(number: u32) -> Option<String> {
         (3, _) => "rd",
         _ => "th",
     };
-    (number > 1).then(|| t!(format!("{number}{ending} try"), format!("{number}e essai")))
+    (number > 1).then(|| tf!("{number}{ending} try", "{number}e essai"))
 }
 
 /// `Opus 5.6` for `claude-opus-5-6-20261101[1m]`. What does not read that way stays as it is.
@@ -88,22 +88,14 @@ fn capital(word: &str) -> String {
 pub fn facts(member: &CrewMember, model: Option<String>) -> String {
     let calls = |count: u32| match count {
         1 => t!("1 tool call", "1 appel d’outil").to_owned(),
-        count => t!(
-            format!("{count} tool calls"),
-            format!("{count} appels d’outils")
-        ),
+        count => tf!("{count} tool calls", "{count} appels d’outils"),
     };
     let tokens = member.tokens.filter(|tokens| *tokens > 0);
     [
         attempt(member.attempt),
         member.role.clone(),
         model,
-        tokens.map(|tokens| {
-            t!(
-                format!("{} tokens", compact(tokens)),
-                format!("{} tokens", compact(tokens))
-            )
-        }),
+        tokens.map(|tokens| tf!("{} tokens", "{} tokens", compact(tokens))),
         member.tool_calls.filter(|count| *count > 0).map(calls),
     ]
     .into_iter()
@@ -139,11 +131,11 @@ pub fn doing(member: &CrewMember, after: Option<String>) -> String {
             "Repris d’une exécution précédente"
         )
         .to_owned(),
-        CrewState::Done => result().unwrap_or_else(|| t!("Finished", "Terminé").to_owned()),
+        CrewState::Done => result().unwrap_or_else(|| common::FINISHED.get().to_owned()),
         CrewState::Failed => result().unwrap_or_else(|| {
             t!("Failed without saying why", "Échec sans explication").to_owned()
         }),
-        CrewState::Stopped => t!("Stopped", "Arrêté").to_owned(),
+        CrewState::Stopped => common::STOPPED.get().to_owned(),
         CrewState::Unknown => t!(
             "This version cannot tell what it does",
             "Cette version ne sait pas dire ce qu’il fait"
@@ -304,7 +296,7 @@ pub fn list(counts: &[(usize, &str)]) -> String {
 pub fn names(names: &[&str]) -> Option<String> {
     match names {
         [one] => Some((*one).to_owned()),
-        [one, two] => Some(t!(format!("{one} and {two}"), format!("{one} et {two}"))),
+        [one, two] => Some(tf!("{one} and {two}", "{one} et {two}")),
         _ => None,
     }
 }

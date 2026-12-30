@@ -10,7 +10,7 @@ use crate::ui::dialog::Modal;
 use crate::ui::{Glyph, Icon, Kbd, Spinner};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::FilesGrep;
 use rustycrew_proto::{ErrorCode, GrepMatch, GrepResult, ProjectId, ThreadId};
 use std::collections::BTreeSet;
@@ -97,7 +97,7 @@ fn Finder(
                 <span class="kbd-group"><Kbd keys="↑"/><Kbd keys="↓"/><span>{t!("Navigate", "Naviguer")}</span></span>
                 <span class="kbd-group"><Kbd keys="Enter"/><span>{t!("Open file", "Ouvrir le fichier")}</span></span>
                 // not translated
-                <span class="kbd-group"><Kbd keys="Esc"/><span>{t!("Close", "Fermer")}</span></span>
+                <span class="kbd-group"><Kbd keys="Esc"/><span>{common::CLOSE.get()}</span></span>
             </footer>
         </Modal>
     }
@@ -186,7 +186,7 @@ pub fn FilePicker() -> impl IntoView {
     };
     view! {
         <Finder label={t!("Go to file", "Aller au fichier")} placeholder={t!("Search files…", "Rechercher un fichier…")} typed=search.typed cursor on_pick=pick>
-            <div class="palette-list" role="listbox" id=cursor.list_id() aria-label={t!("Files", "Fichiers")}>
+            <div class="palette-list" role="listbox" id=cursor.list_id() aria-label={common::FILES.get()}>
                 {move || paths.get().into_iter().enumerate().map(row).collect_view()}
             </div>
             {note}
@@ -213,9 +213,9 @@ fn summary(found: &GrepResult) -> String {
     let files = count(files.len(), t!("file", "fichier"), t!("files", "fichiers"));
     let results = found.matches.len();
     if found.truncated {
-        t!(
-            format!("{results}+ results in {files}"),
-            format!("{results}+ résultats dans {files}")
+        tf!(
+            "{results}+ results in {files}",
+            "{results}+ résultats dans {files}"
         )
     } else {
         let results = count(
@@ -223,10 +223,7 @@ fn summary(found: &GrepResult) -> String {
             t!("result", "résultat"),
             t!("results", "résultats"),
         );
-        t!(
-            format!("{results} in {files}"),
-            format!("{results} dans {files}")
-        )
+        tf!("{results} in {files}", "{results} dans {files}")
     }
 }
 
@@ -334,10 +331,7 @@ pub fn ProjectSearch() -> impl IntoView {
     .into_any();
     let project = place(app).and_then(|(id, _)| untrack(|| app.shell.project(&id)));
     let placeholder = match project {
-        Some(project) => t!(
-            format!("Search in {}", project.name),
-            format!("Rechercher dans {}", project.name)
-        ),
+        Some(project) => tf!("Search in {}", "Rechercher dans {}", project.name),
         None => t!(
             "Search project contents…",
             "Rechercher dans le contenu du projet…"

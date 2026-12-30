@@ -8,7 +8,7 @@ use crate::panel::tree::{Look, TreeActions, TreeView};
 use crate::ui::{Icon, IconButton, Size};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::ChangeKind;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -84,7 +84,7 @@ pub fn FileTree(changes: Changes, row: NodeRef<html::Div>) -> impl IntoView {
             on_done=move |()| prefs.update(|_| {})
         >
             <div class="panel-head explorer-head">
-                <span class="explorer-title">{t!("Files", "Fichiers")}</span>
+                <span class="explorer-title">{common::FILES.get()}</span>
                 <span class="tabular">{move || files.with(Vec::len)}</span>
                 <Show when=move || has_folders.get()>
                     <IconButton

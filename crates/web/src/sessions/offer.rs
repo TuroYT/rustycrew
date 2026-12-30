@@ -7,7 +7,7 @@ use crate::app::{App, use_app};
 use crate::ui::{Glyph, Icon, Overlay};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{common, plural, t};
 use rustycrew_proto::rpc::SessionsList;
 use rustycrew_proto::{AgentId, Millis, ProjectId, SessionFolder};
 use std::collections::BTreeSet;
@@ -54,17 +54,17 @@ fn words(count: usize, agent: Option<&str>, places: &[String]) -> String {
     };
     let of = agent.map(|agent| format!("{agent} ")).unwrap_or_default();
     let with = agent.map(|agent| format!(" {agent}")).unwrap_or_default();
-    if one(count) {
-        t!(
-            format!("{count} past {of}session in {place}"),
-            format!("{count} session{with} passée dans {place}")
-        )
-    } else {
-        t!(
-            format!("{count} past {of}sessions in {place}"),
-            format!("{count} sessions{with} passées dans {place}")
-        )
-    }
+    plural!(
+        count,
+        [
+            "{count} past {of}session in {place}",
+            "{count} past {of}sessions in {place}"
+        ],
+        [
+            "{count} session{with} passée dans {place}",
+            "{count} sessions{with} passées dans {place}"
+        ]
+    )
 }
 
 /// Looks for the past sessions of each project that nobody was asked about yet.
@@ -195,7 +195,7 @@ pub fn Offers(offers: Memo<Vec<Offer>>) -> impl IntoView {
                 <Glyph icon=Icon::History/>
                 <p dir="auto">{text}</p>
                 <button
-                    type="button" class="corner-button" aria-label=t!("Not now", "Plus tard") data-tip=t!("Not now", "Plus tard")
+                    type="button" class="corner-button" aria-label=common::NOT_NOW.get() data-tip=common::NOT_NOW.get()
                     on:click=move |_| answered()
                 >
                     <Glyph icon=Icon::X/>

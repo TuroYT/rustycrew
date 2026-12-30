@@ -6,7 +6,7 @@ use crate::clock::{ago_long, full_date};
 use crate::router::Route;
 use crate::ui::{AgentLogo, Button, Checkbox, Glyph, Icon, Kind, Select, SelectOption, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{PastSession, ProjectId, SessionFolder};
 use std::collections::HashMap;
 
@@ -75,11 +75,8 @@ pub(super) fn Folder(
                     on:click=move |_| more.update(|more| *more += MANY)
                 >
                     {move || match hidden.get() {
-                        left if left > MANY => t!(
-                            format!("Show {MANY} more of {left}"),
-                            format!("Afficher {MANY} de plus sur {left}")
-                        ),
-                        left => t!(format!("Show {left} more"), format!("Afficher {left} de plus")),
+                        left if left > MANY => tf!("Show {MANY} more of {left}", "Afficher {MANY} de plus sur {left}"),
+                        left => tf!("Show {left} more", "Afficher {left} de plus"),
                     }}
                 </Button>
             </Show>
@@ -134,7 +131,7 @@ fn Head(
             <Checkbox
                 label=Signal::derive(move || {
                     let name = of(|f| f.name.clone())();
-                    t!(format!("All sessions of {name}"), format!("Toutes les sessions de {name}"))
+                    tf!("All sessions of {name}", "Toutes les sessions de {name}")
                 })
                 bare=true disabled=locked checked=Signal::derive(move || state.get().0)
                 partly=Signal::derive(move || state.get().1) on_change=change
@@ -238,13 +235,13 @@ fn Row(
     let button = match session.thread_id.clone().filter(|_| !session.behind) {
         Some(thread) => view! {
             <Button
-                kind=Kind::Ghost size=Size::Xs attr:aria-label=t!(format!("Open {title}"), format!("Ouvrir {title}"))
+                kind=Kind::Ghost size=Size::Xs attr:aria-label=tf!("Open {title}", "Ouvrir {title}")
                 on:click=move |_| {
                     app.ui.close_overlay();
                     app.router.go(Route::Thread(thread.clone()));
                 }
             >
-                {t!("Open", "Ouvrir")}
+                {common::OPEN.get()}
             </Button>
         }
         .into_any(),
@@ -268,7 +265,7 @@ fn Row(
             view! {
                 <Button
                     kind=Kind::Outline size=Size::Xs busy disabled=locked
-                    attr:aria-label=t!(format!("{words} and open {title}"), format!("{words} et ouvrir {title}"))
+                    attr:aria-label=tf!("{words} and open {title}", "{words} et ouvrir {title}")
                     on:click=run
                 >
                     {words}

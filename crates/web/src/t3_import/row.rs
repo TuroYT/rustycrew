@@ -7,7 +7,7 @@ use crate::settings::index;
 use crate::ui::{Button, InlineButton, Overlay, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::ImportSource;
 use rustycrew_proto::rpc::ImportFind;
 
@@ -93,11 +93,8 @@ pub fn ImportRow() -> impl IntoView {
             .into_any()
         }
         Found::Failed(why) => view! {
-            {t!(
-                format!("Could not look for T3 Code. {why} "),
-                format!("Impossible de chercher T3 Code. {why} ")
-            )}
-            <InlineButton on:click=move |_| find()>{t!("Retry", "Réessayer")}</InlineButton>
+            {tf!("Could not look for T3 Code. {why} ", "Impossible de chercher T3 Code. {why} ")}
+            <InlineButton on:click=move |_| find()>{common::RETRY.get()}</InlineButton>
         }
         .into_any(),
     }

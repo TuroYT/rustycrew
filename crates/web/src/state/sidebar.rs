@@ -3,7 +3,7 @@
 use super::shell::Shell;
 use crate::prefs::{Prefs, ProjectOrder, Shelf};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::*;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -394,9 +394,9 @@ impl Label {
             // No turn is open, yet the thread works.
             Self::Waiting => t!("Working", "En cours"),
             Self::Limited => t!("Limited", "Limité"),
-            Self::Failed => t!("Failed", "Échec"),
+            Self::Failed => common::FAILED.get(),
             Self::Woke => t!("Woke", "Réveillé"),
-            Self::Done => t!("Done", "Terminé"),
+            Self::Done => common::DONE.get(),
         }
     }
 

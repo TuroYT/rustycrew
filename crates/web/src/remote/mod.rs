@@ -19,7 +19,7 @@ use crate::ui::{Button, Kind, Size, button_classes};
 use leptos::prelude::*;
 use link::Peer;
 use rustycrew_connect_api::Machine;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use std::cell::Cell;
 
 /// The machine that this page shows.
@@ -212,7 +212,7 @@ pub fn Open(id: String) -> impl IntoView {
             <Standalone title={t!("Connect does not answer", "Connect ne répond pas")}>
                 <p class="muted" role="status">{move || list.problem.get()}</p>
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| list.ask()>{t!("Retry now", "Réessayer")}</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| list.ask()>{common::RETRY_NOW.get()}</Button>
                 </div>
             </Standalone>
         }

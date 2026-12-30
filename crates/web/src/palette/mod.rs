@@ -20,7 +20,7 @@ use cursor::Cursor;
 use items::{Group, Item, Run, Sources, count_use};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::ProjectId;
 use rustycrew_proto::rpc::SearchHit;
 
@@ -469,16 +469,16 @@ pub fn CommandPalette(#[prop(optional)] page: Page) -> impl IntoView {
     let cursor = palette.cursor;
     let label = move || {
         if palette.is_deep() {
-            t!("Back", "Retour")
+            common::BACK.get()
         } else {
-            t!("Close", "Fermer")
+            common::CLOSE.get()
         }
     };
     view! {
         <Modal label={t!("Command palette", "Palette de commandes")} class="dialog floating palette" on_close=move |()| palette.close()>
             <div class="palette-field">
                 {move || if palette.is_deep() {
-                    view! { <IconButton icon=Icon::ArrowLeft label={t!("Back", "Retour")} on:click=move |_| palette.back()/> }.into_any()
+                    view! { <IconButton icon=Icon::ArrowLeft label={common::BACK.get()} on:click=move |_| palette.back()/> }.into_any()
                 } else {
                     view! { <span class="palette-lens"><Glyph icon=Icon::Search/></span> }.into_any()
                 }}
@@ -541,7 +541,7 @@ fn rows(palette: Palette, groups: Vec<Group>) -> impl IntoView {
 fn enter_label(palette: Palette) -> &'static str {
     palette.page.with(|page| match page {
         Page::Folder(goal) if palette.cursor.picked().is_none() => palette.browser.action(goal),
-        page if page.is_form() => t!("Continue", "Continuer"),
+        page if page.is_form() => common::CONTINUE.get(),
         _ => t!("Select", "Choisir"),
     })
 }
@@ -558,7 +558,7 @@ fn Submit(palette: Palette) -> impl IntoView {
     let label = move || {
         palette.page.with(|page| match page {
             Page::Folder(goal) => browser.action(goal),
-            _ => t!("Continue", "Continuer"),
+            _ => common::CONTINUE.get(),
         })
     };
     let disabled = Signal::derive(move || {
@@ -623,20 +623,17 @@ fn Note(palette: Palette) -> impl IntoView {
     let browser = palette.browser;
     let folder = move |goal: &Goal| {
         if browser.is_busy.get() {
-            let label = browser.progress(goal).unwrap_or_else(|| {
-                t!(
-                    format!("{}...", busy_label(goal)),
-                    format!("{}…", busy_label(goal))
-                )
-            });
+            let label = browser
+                .progress(goal)
+                .unwrap_or_else(|| tf!("{}...", "{}…", busy_label(goal)));
             return Some((label, Tone::Busy));
         }
         let more = browser.rows.with(|(_, more)| *more);
         if more > 0 {
             return Some((
-                t!(
-                    format!("{more} more. Type to narrow the list."),
-                    format!("{more} de plus. Tapez pour affiner la liste.")
+                tf!(
+                    "{more} more. Type to narrow the list.",
+                    "{more} de plus. Tapez pour affiner la liste."
                 ),
                 Tone::Quiet,
             ));

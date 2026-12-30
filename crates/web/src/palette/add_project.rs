@@ -8,7 +8,7 @@ use crate::router::Route;
 use crate::ui::{Icon, Toast};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::rpc::{FolderListing, FoldersBrowse, ProjectAdd, ProjectClone, ProjectCreate};
 use rustycrew_proto::{DirEntry, GitTarget};
 use std::collections::HashMap;
@@ -444,13 +444,7 @@ impl Browser {
         let (name, start) = match goal {
             Goal::Add => return None,
             Goal::Create { name } => (name, t!("Creates", "Crée").to_owned()),
-            Goal::Clone { url, name } => (
-                name,
-                t!(
-                    format!("{} into", shown_url(url)),
-                    format!("{} dans", shown_url(url))
-                ),
-            ),
+            Goal::Clone { url, name } => (name, tf!("{} into", "{} dans", shown_url(url))),
         };
         let folder = self.text.with(|text| slashed(text.trim()));
         Some((name.clone(), format!("{start} {folder}{name}")))
@@ -501,10 +495,9 @@ impl Browser {
                     app.router.go(Route::New { project });
                 }
                 Ok(project) => {
-                    app.ui.toasts.success(t!(
-                        format!("{} added", project.name),
-                        format!("{} ajouté", project.name)
-                    ));
+                    app.ui
+                        .toasts
+                        .success(tf!("{} added", "{} ajouté", project.name));
                 }
                 Err(error) => {
                     app.ui.toasts.show(Toast::error(failed).text(error.message));

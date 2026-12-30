@@ -6,7 +6,7 @@ use crate::net::Connection;
 use crate::remote::AllMachines;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{Millis, PRODUCT, Side};
 use std::time::Duration;
 
@@ -15,13 +15,13 @@ type Trouble = (String, Option<String>);
 
 fn mismatch(old: Side) -> String {
     match old {
-        Side::Client => t!(
-            format!("This page and {PRODUCT} do not match"),
-            format!("Cette page et {PRODUCT} ne sont pas compatibles")
+        Side::Client => tf!(
+            "This page and {PRODUCT} do not match",
+            "Cette page et {PRODUCT} ne sont pas compatibles"
         ),
-        Side::Server => t!(
-            format!("{PRODUCT} is too old on this server"),
-            format!("{PRODUCT} est trop ancien sur ce serveur")
+        Side::Server => tf!(
+            "{PRODUCT} is too old on this server",
+            "{PRODUCT} est trop ancien sur ce serveur"
         ),
     }
 }
@@ -43,9 +43,9 @@ fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
         Connection::Retrying => reconnecting(t!("Trying again", "Nouvel essai").into()),
         Connection::Waiting { retry_at } => match (retry_at - now).max(0) / 1000 {
             0 => reconnecting(t!("Trying again", "Nouvel essai").into()),
-            seconds => reconnecting(t!(
-                format!("Trying again in {seconds} s"),
-                format!("Nouvel essai dans {seconds} s")
+            seconds => reconnecting(tf!(
+                "Trying again in {seconds} s",
+                "Nouvel essai dans {seconds} s"
             )),
         },
         Connection::Offline => Some((
@@ -105,10 +105,7 @@ fn trouble() -> Memo<Option<Trouble>> {
             .with(|status| matches!(status, Connection::Waiting { .. } | Connection::Retrying));
         match machine {
             Some(name) if waits && is_away() => Some((
-                t!(
-                    format!("{} is offline", name.get()),
-                    format!("{} est hors ligne", name.get())
-                ),
+                tf!("{} is offline", "{} est hors ligne", name.get()),
                 Some(
                     t!(
                         "The conversation goes on once it is back.",
@@ -150,7 +147,7 @@ pub fn Banner() -> impl IntoView {
                 // Only the title is read out: the count changes every second.
                 <strong role="status">{title}</strong>
                 <span class="muted tabular truncate">{next}</span>
-                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| app.net.wake()>{t!("Retry now", "Réessayer")}</Button>
+                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| app.net.wake()>{common::RETRY_NOW.get()}</Button>
             </div>
         </Show>
     }
@@ -194,7 +191,7 @@ pub fn Late(children: ChildrenFn) -> impl IntoView {
 pub fn MachinesButton() -> impl IntoView {
     if let Some(phone) = crate::phone::get() {
         view! {
-            <Button kind=Kind::Outline size=Size::Sm on:click=move |_| phone.show_machines()>{t!("Machines", "Machines")}</Button>
+            <Button kind=Kind::Outline size=Size::Sm on:click=move |_| phone.show_machines()>{common::MACHINES.get()}</Button>
         }
         .into_any()
     } else if crate::remote::get().is_some() {
@@ -234,15 +231,9 @@ pub fn Splash() -> impl IntoView {
         Page::Down if let Some(name) = machine => view! {
             <Standalone title=Signal::derive(move || {
                 if is_away() {
-                    t!(
-                        format!("{} is offline", name.get()),
-                        format!("{} est hors ligne", name.get())
-                    )
+                    tf!("{} is offline", "{} est hors ligne", name.get())
                 } else {
-                    t!(
-                        format!("{} is not connected", name.get()),
-                        format!("{} n’est pas connecté", name.get())
-                    )
+                    tf!("{} is not connected", "{} n’est pas connecté", name.get())
                 }
             })>
                 {move || match crate::remote::get().and_then(|remote| remote.away()) {
@@ -252,7 +243,7 @@ pub fn Splash() -> impl IntoView {
                     }.into_any(),
                 }}
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{t!("Retry now", "Réessayer")}</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::RETRY_NOW.get()}</Button>
                     <MachinesButton/>
                     <span class="muted tabular">{move || (!is_away()).then(next)}</span>
                 </div>
@@ -269,15 +260,12 @@ pub fn Splash() -> impl IntoView {
         }
         .into_any(),
         Page::Down => view! {
-            <Standalone title=t!(
-                format!("{PRODUCT} does not answer"),
-                format!("{PRODUCT} ne répond pas")
-            )>
+            <Standalone title=tf!("{PRODUCT} does not answer", "{PRODUCT} ne répond pas")>
                 <p class="muted">{t!("Start it on the computer that runs your agents. This page goes on by itself.", "Lancez-le sur l’ordinateur qui exécute vos agents. Cette page reprendra toute seule.")}</p>
                 // not translated
                 <pre class="command">"rustycrew"</pre>
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{t!("Retry now", "Réessayer")}</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::RETRY_NOW.get()}</Button>
                     <span class="muted tabular">{next}</span>
                 </div>
             </Standalone>
@@ -287,7 +275,7 @@ pub fn Splash() -> impl IntoView {
             <Standalone title=mismatch(old)>
                 <p class="muted">{t!("This page is newer than the server. Update ", "Cette page est plus récente que le serveur. Mettez à jour ")}{PRODUCT}{t!(" on the server's machine, then try again.", " sur la machine du serveur, puis réessayez.")}</p>
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{t!("Try again", "Réessayer")}</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::TRY_AGAIN.get()}</Button>
                     <MachinesButton/>
                 </div>
             </Standalone>
@@ -340,17 +328,14 @@ fn Away(last_seen: Option<Millis>) -> impl IntoView {
 fn Barred(name: Signal<String>) -> impl IntoView {
     let app = use_app();
     view! {
-        <Standalone title=Signal::derive(move || t!(
-            format!("{} is closed to browsers through Connect", name.get()),
-            format!("{} refuse les navigateurs via Connect", name.get())
-        ))>
+        <Standalone title=Signal::derive(move || tf!("{} is closed to browsers through Connect", "{} refuse les navigateurs via Connect", name.get()))>
             <p class="muted">
                 {t!("Its settings say so. The Android app and your own network still reach it. To let browsers in, run this on it:", "Ses réglages le demandent. L’application Android et votre réseau y accèdent toujours. Pour laisser entrer les navigateurs, lancez ceci dessus :")}
             </p>
             // not translated
             <pre class="command">"rustycrew connect browsers full"</pre>
             <div class="standalone-actions">
-                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{t!("Try again", "Réessayer")}</Button>
+                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::TRY_AGAIN.get()}</Button>
                 <MachinesButton/>
             </div>
         </Standalone>

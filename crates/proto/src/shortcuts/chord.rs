@@ -1,6 +1,6 @@
 //! A shortcut as people write it: `mod+shift+k`.
 
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, t, text, tf};
 use std::fmt;
 
 /// Modifiers and one key. `primary` is Cmd on a Mac and Ctrl elsewhere.
@@ -35,14 +35,13 @@ impl fmt::Display for ChordError {
                 "Add a key after the modifiers",
                 "Ajoutez une touche après les modificateurs"
             )),
-            Self::TwoKeys(a, b) => f.write_str(&t!(
-                format!("Use one key only, not both {a} and {b}"),
-                format!("Utilisez une seule touche, pas {a} et {b} à la fois")
+            Self::TwoKeys(a, b) => f.write_str(&tf!(
+                "Use one key only, not both {a} and {b}",
+                "Utilisez une seule touche, pas {a} et {b} à la fois"
             )),
-            Self::Unknown(key) => f.write_str(&t!(
-                format!("{key} is not a key"),
-                format!("{key} n’est pas une touche")
-            )),
+            Self::Unknown(key) => {
+                f.write_str(&tf!("{key} is not a key", "{key} n’est pas une touche"))
+            }
         }
     }
 }

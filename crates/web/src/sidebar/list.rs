@@ -13,7 +13,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{CollapsibleSectionHeader, Glyph, Icon, Overlay, ScrollFade};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use std::collections::BTreeSet;
 
 #[component]
@@ -212,7 +212,7 @@ fn ShelfOf(place: Place, shelf: Shelf, dragging: Memo<bool>) -> impl IntoView {
                         }
                     >
                         <Glyph icon=Icon::ChevronDown/>
-                        {move || t!(format!("Show {} more", more.get()), format!("Afficher {} de plus", more.get()))}
+                        {move || tf!("Show {} more", "Afficher {} de plus", more.get())}
                     </button>
                 </Show>
             </section>
@@ -240,16 +240,16 @@ impl Nothing {
             Self::Filtered {
                 projects,
                 aside: true,
-            } => t!(
-                format!("No active threads in {projects}"),
-                format!("Aucun fil actif dans {projects}")
+            } => tf!(
+                "No active threads in {projects}",
+                "Aucun fil actif dans {projects}"
             ),
             Self::Filtered {
                 projects,
                 aside: false,
-            } => t!(
-                format!("No threads in {projects} yet"),
-                format!("Aucun fil dans {projects} pour l’instant")
+            } => tf!(
+                "No threads in {projects} yet",
+                "Aucun fil dans {projects} pour l’instant"
             ),
         }
     }
@@ -300,7 +300,7 @@ fn Empty(offers: Memo<Vec<Offer>>) -> impl IntoView {
         Nothing::NoProject if app.shell.full_access() => view! {
             <button type="button" class="empty-button" on:click=move |_| app.ui.show(Overlay::AddProject)>
                 <Glyph icon=Icon::Plus/>
-                {t!("Add project", "Ajouter un projet")}
+                {common::ADD_PROJECT.get()}
             </button>
         }
         .into_any(),

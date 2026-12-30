@@ -12,7 +12,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::ThreadId;
 
 /// The header, then the conversation, which scrolls under the message field.
@@ -50,7 +50,7 @@ pub fn ThreadView(
             <div class="empty-page lane" role="alert">
                 <h2>{t!("Could not load this thread", "Impossible de charger ce fil")}</h2>
                 <p>{error.message}</p>
-                <Button on:click=move |_| app.open.retry(&chat.state())>{t!("Try again", "Réessayer")}</Button>
+                <Button on:click=move |_| app.open.retry(&chat.state())>{common::TRY_AGAIN.get()}</Button>
             </div>
         }
         .into_any(),
@@ -58,7 +58,7 @@ pub fn ThreadView(
             <div class="empty-page lane">
                 <h2>{t!("This thread was deleted", "Ce fil a été supprimé")}</h2>
                 <p>{t!("Pick another one, or start a new one.", "Choisissez-en un autre, ou commencez-en un nouveau.")}</p>
-                <a class="button button-outline" href=start>{t!("New thread", "Nouveau fil")}</a>
+                <a class="button button-outline" href=start>{common::NEW_THREAD.get()}</a>
             </div>
         }
         .into_any(),

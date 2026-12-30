@@ -3,7 +3,7 @@
 
 use crate::{APP_ID, PROGRAM};
 use anyhow::{Context, bail};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -65,12 +65,8 @@ fn write(data: &Path, program: &Path) -> anyhow::Result<()> {
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::write(path, content));
-        written.with_context(|| {
-            t!(
-                format!("cannot write {}", path.display()),
-                format!("impossible d’écrire {}", path.display())
-            )
-        })?;
+        written
+            .with_context(|| tf!("cannot write {}", "impossible d’écrire {}", path.display()))?;
     }
     // A desktop trusts the icon cache of a theme for as long as the folder of the theme is not
     // newer than it, and a file written deeper does not change that date.
@@ -86,9 +82,10 @@ fn remove(data: &Path) -> anyhow::Result<()> {
         match fs::remove_file(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 return Err(error).with_context(|| {
-                    t!(
-                        format!("cannot remove {}", path.display()),
-                        format!("impossible de supprimer {}", path.display())
+                    tf!(
+                        "cannot remove {}",
+                        "impossible de supprimer {}",
+                        path.display()
                     )
                 });
             }

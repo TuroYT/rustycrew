@@ -5,7 +5,7 @@ use crate::app::use_app;
 use crate::ui::{Button, Glyph, Icon, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::PRODUCT;
 use wasm_bindgen::JsValue;
 
@@ -58,8 +58,8 @@ impl Page {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Machines => t!("Machines", "Machines"),
-            Self::Settings => t!("Settings", "Réglages"),
+            Self::Machines => common::MACHINES.get(),
+            Self::Settings => common::SETTINGS.get(),
             Self::Reset => t!("New password", "Nouveau mot de passe"),
             Self::Add => t!("Add a machine", "Ajouter une machine"),
             Self::Join => t!("Join", "Rejoindre"),
@@ -156,11 +156,11 @@ pub fn Frame(children: Children) -> impl IntoView {
                 <nav class="connect-nav" aria-label={t!("Pages", "Pages")}>
                     <PageLink to=Page::Machines>
                         <Glyph icon=Icon::Server/>
-                        <span>{t!("Machines", "Machines")}</span>
+                        <span>{common::MACHINES.get()}</span>
                     </PageLink>
                     <PageLink to=Page::Settings>
                         <Glyph icon=Icon::Settings2/>
-                        <span>{t!("Settings", "Réglages")}</span>
+                        <span>{common::SETTINGS.get()}</span>
                     </PageLink>
                 </nav>
                 <Button kind=Kind::Ghost size=Size::Sm busy on:click=sign_out>{t!("Sign out", "Se déconnecter")}</Button>

@@ -9,7 +9,7 @@ use crate::{
     wire::{Step, Wire},
 };
 use rustls::ClientConfig;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_peer::{
     Challenge, CloseCode, DeviceKey, Event, Fault, Goal, HANDSHAKE_TIME, Lane, LinkEvent,
     MachineKey, Proof, Refusal,
@@ -261,10 +261,7 @@ impl Opened {
                     Outcome::Ok(result) => serde_json::from_value(result).map_err(|error| {
                         RpcError::new(
                             ErrorCode::Internal,
-                            t!(
-                                format!("unreadable answer: {error}"),
-                                format!("réponse illisible : {error}")
-                            ),
+                            tf!("unreadable answer: {error}", "réponse illisible : {error}"),
                         )
                     }),
                     Outcome::Err(error) => Err(error),

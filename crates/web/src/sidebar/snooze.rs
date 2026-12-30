@@ -10,7 +10,7 @@ use crate::ui::{
     Button, Dialog, Icon, IconButton, Kind, MenuEntry, Segmented, Select, SelectOption, Size,
 };
 use leptos::prelude::*;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text, tf};
 use rustycrew_proto::{Millis, SNOOZE_FOREVER, ThreadId};
 
 const MINUTE: Millis = 60_000;
@@ -84,11 +84,11 @@ pub fn wake_label(now: Millis, until: Millis) -> String {
     let minutes = (until.div_euclid(MINUTE) - now.div_euclid(MINUTE)).max(1);
     let up = |unit: Millis| (left + unit - 1) / unit;
     if minutes < 60 {
-        t!(format!("{minutes}m"), format!("{minutes} min"))
+        tf!("{minutes}m", "{minutes} min")
     } else if up(HOUR) < 24 {
-        t!(format!("{}h", up(HOUR)), format!("{} h", up(HOUR)))
+        tf!("{}h", "{} h", up(HOUR))
     } else {
-        t!(format!("{}d", up(DAY)), format!("{} j", up(DAY)))
+        tf!("{}d", "{} j", up(DAY))
     }
 }
 
@@ -333,7 +333,7 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
                 <span class="dialog-foot-start">
                     <Button kind=Kind::GhostMuted icon=Icon::Settings2 on:click=settings>{t!("Edit snooze options", "Options de pause")}</Button>
                 </span>
-                <Button on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
+                <Button on:click=move |_| close()>{common::CANCEL.get()}</Button>
                 <Button kind=Kind::Primary on:click=move |_| submit()>{t!("Snooze", "Mettre en pause")}</Button>
             }.into_any())
         >

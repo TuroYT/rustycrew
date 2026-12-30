@@ -12,7 +12,7 @@ use crate::settings::index::{self, Entry};
 use crate::state::sidebar::folders;
 use crate::ui::{Brand, Icon};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{MessageHit, SearchHit};
 use rustycrew_proto::*;
 use std::cmp::Reverse;
@@ -411,7 +411,7 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
         page(
             "add-project",
             Icon::FolderPlus,
-            t!("Add project", "Ajouter un projet"),
+            common::ADD_PROJECT.get(),
             Page::AddProject,
             t!("add project, open, folder, directory, browse, clone, repository, git url, github", "ajouter un projet, ouvrir, dossier, répertoire, parcourir, cloner, dépôt, add project, open, folder, directory, browse, clone, repository, git url, github"),
             None,
@@ -449,7 +449,7 @@ fn actions(here: &Here<'_>) -> Vec<Item> {
         Item::new(
             "project-settings",
             Icon::Folder,
-            t!("Project settings", "Réglages du projet"),
+            common::PROJECT_SETTINGS.get(),
             Run::ProjectSettings,
         )
         .detail(project.name.clone())
@@ -584,10 +584,7 @@ fn scripts(projects: &[Project]) -> impl Iterator<Item = Item> {
         let item = Item::new(
             key,
             Icon::Play,
-            t!(
-                format!("Run {}", action.name),
-                format!("Lancer {}", action.name)
-            ),
+            tf!("Run {}", "Lancer {}", action.name),
             run,
         );
         let mut item = item.detail(project.name.clone()).words("script");
@@ -739,14 +736,14 @@ impl Sources {
             Page::NewThread => {
                 let mut items = self.new_in.clone();
                 items.push(no_project());
-                (t!("Projects", "Projets"), items)
+                (common::PROJECTS.get(), items)
             }
             Page::Themes => (t!("Change theme", "Changer de thème"), self.themes.clone()),
             Page::Appearance => (
                 t!("Change appearance", "Changer d’apparence"),
                 self.appearance.clone(),
             ),
-            Page::AddProject => (t!("Add project", "Ajouter un projet"), add_project()),
+            Page::AddProject => (common::ADD_PROJECT.get(), add_project()),
             // These have lists of their own, or none.
             Page::Name | Page::Url | Page::GitHub | Page::Folder(_) => return Vec::new(),
         };
@@ -801,7 +798,7 @@ impl Sources {
                     .filter(|items| !items.is_empty())
                     .unwrap_or_else(|| ranked(&query, &all, true).items)
             };
-            return group(t!("Actions", "Actions"), items).into_iter().collect();
+            return group(common::ACTIONS.get(), items).into_iter().collect();
         }
         let query = Query::new(text);
         if query.is_empty() {
@@ -811,7 +808,7 @@ impl Sources {
             });
             let recent = recent.take(RECENT).cloned().collect();
             let groups = [
-                group(t!("Actions", "Actions"), self.actions.clone()),
+                group(common::ACTIONS.get(), self.actions.clone()),
                 group(t!("Recent Threads", "Fils récents"), recent),
             ];
             return groups.into_iter().flatten().collect();
@@ -855,14 +852,14 @@ impl Sources {
             MOST_PROJECTS
         };
         let groups = [
-            (t!("Actions", "Actions"), ranked(query, &actions, typos)),
+            (common::ACTIONS.get(), ranked(query, &actions, typos)),
             (
                 t!("Suggestions", "Suggestions"),
                 ranked(query, &suggestions, typos).most(MOST_SUGGESTIONS),
             ),
             (t!("Threads", "Fils"), threads.most(MOST_THREADS)),
-            (t!("Projects", "Projets"), projects.most(most)),
-            (t!("Settings", "Réglages"), settings(query, text)),
+            (common::PROJECTS.get(), projects.most(most)),
+            (common::SETTINGS.get(), settings(query, text)),
         ];
         groups
             .into_iter()

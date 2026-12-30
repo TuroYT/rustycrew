@@ -14,7 +14,7 @@ use crate::ui::{Choice, Icon, MenuEntry, Overlay, Question, Renaming, Toast, cop
 use futures_util::future::join_all;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{
     EditorOpen, EditorsList, ProjectFromThread, SessionRestart, ThreadDelete, ThreadPatch,
     ThreadReorder, ThreadRetitle, ThreadSection, ThreadUpdate,
@@ -267,7 +267,7 @@ pub fn unpin(app: App, ids: &[ThreadId]) {
     if pinned.is_empty() {
         return;
     }
-    let title = question(t!("Unpin", "Désépingler"), &pinned);
+    let title = question(common::UNPIN.get(), &pinned);
     let run = move || {
         let order = app
             .sidebar
@@ -296,7 +296,7 @@ pub fn unpin(app: App, ids: &[ThreadId]) {
         );
         app.ui.ask(
             Question::new(title, body),
-            vec![Choice::primary(t!("Unpin", "Désépingler"), run)],
+            vec![Choice::primary(common::UNPIN.get(), run)],
         );
     } else {
         run();
@@ -425,15 +425,9 @@ fn question(verb: &str, threads: &[Thread]) -> String {
     match threads {
         [thread] => {
             let title = shorten(&thread.title, 60);
-            t!(
-                format!("{verb} thread “{title}”?"),
-                format!("{verb} le fil « {title} » ?")
-            )
+            tf!("{verb} thread “{title}”?", "{verb} le fil « {title} » ?")
         }
-        threads => t!(
-            format!("{verb} {} threads?", threads.len()),
-            format!("{verb} {} fils ?", threads.len())
-        ),
+        threads => tf!("{verb} {} threads?", "{verb} {} fils ?", threads.len()),
     }
 }
 
@@ -466,25 +460,16 @@ pub fn ask_delete(app: App, ids: &[ThreadId]) {
         )
     });
     let worktree = gone.iter().find(|thread| owns_worktree(thread));
-    let title = question(t!("Delete", "Supprimer"), &gone);
+    let title = question(common::DELETE.get(), &gone);
     let run = |with_worktree| {
         let gone = gone.clone();
         move || delete(app, gone.clone(), with_worktree)
     };
     let choices = match worktree {
-        None => vec![Choice::danger(t!("Delete", "Supprimer"), run(false))],
+        None => vec![Choice::danger(common::DELETE.get(), run(false))],
         Some(thread) => {
             body.push_str(&if one {
-                t!(
-                    format!(
-                        "\n\nIts worktree at {} can go too, along with any change that is not committed there. The branch stays.",
-                        thread.workspace.path
-                    ),
-                    format!(
-                        "\n\nSon worktree dans {} peut aussi être supprimé, avec toutes les modifications non commitées qu’il contient. La branche est conservée.",
-                        thread.workspace.path
-                    )
-                )
+                tf!("\n\nIts worktree at {} can go too, along with any change that is not committed there. The branch stays.", "\n\nSon worktree dans {} peut aussi être supprimé, avec toutes les modifications non commitées qu’il contient. La branche est conservée.", thread.workspace.path)
             } else {
                 t!(
                     "\n\nTheir worktrees can go too, along with any change that is not committed there. The branches stay.",
@@ -629,7 +614,7 @@ pub fn rename(app: App, id: &ThreadId) {
 
 pub fn copy_link(app: App, id: &ThreadId) {
     let link = app.link_to(Route::Thread(id.clone()));
-    copy(app, link, t!("Link", "Lien"));
+    copy(app, link, common::LINK.get());
 }
 
 /// Restarts the agent of a thread. Asks only when something would be interrupted.
@@ -712,7 +697,7 @@ fn copy_other(app: App, thread: &Thread) -> MenuItem {
                 .clone()
                 .map(|branch| entry(t!("Branch", "Branche"), branch)),
         );
-        entries.push(entry(t!("Path", "Chemin"), workspace.path.clone()));
+        entries.push(entry(common::PATH.get(), workspace.path.clone()));
         entries
     })
 }
@@ -725,16 +710,14 @@ pub fn open_project_settings(app: App) {
 pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     let ids = std::slice::from_ref(&thread.id);
     let on = |label: &str, run: Run| on_threads(app, ids, label, run);
-    let link = on(t!("Copy link", "Copier le lien"), |app, ids| {
-        copy_link(app, &ids[0])
-    });
+    let link = on(common::COPY_LINK.get(), |app, ids| copy_link(app, &ids[0]));
     let copies = [link.into(), copy_other(app, thread).into()];
     if !untrack(|| app.shell.full_access()) {
         return copies.to_vec();
     }
     let mut entries: Vec<MenuEntry> = vec![
         if thread.pinned {
-            on(t!("Unpin", "Désépingler"), unpin)
+            on(common::UNPIN.get(), unpin)
         } else {
             on(t!("Pin", "Épingler"), |app, ids| pin(app, &ids[0]))
         }
@@ -808,9 +791,10 @@ fn turn_into_project(app: App, ids: &[ThreadId]) {
         thread_id: ids[0].clone(),
     };
     app.net.call_then(call, move |reply| match reply {
-        Ok(project) => app.ui.toasts.info(t!(
-            format!("\"{}\" is a project now", project.name),
-            format!("« {} » est maintenant un projet", project.name)
+        Ok(project) => app.ui.toasts.info(tf!(
+            "\"{}\" is a project now",
+            "« {} » est maintenant un projet",
+            project.name
         )),
         Err(error) => refuse(
             app,
@@ -858,7 +842,7 @@ fn delete_item(app: App, ids: &[ThreadId]) -> MenuItem {
     let label = if asks {
         t!("Delete…", "Supprimer…")
     } else {
-        t!("Delete", "Supprimer")
+        common::DELETE.get()
     };
     on_threads(app, ids, label, ask_delete).danger()
 }
@@ -874,19 +858,12 @@ pub fn selection_menu(app: App, ids: &[ThreadId]) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
     let pinned = count(|thread| thread.pinned);
     if pinned > 0 {
-        entries.push(on(t!("Unpin", "Désépingler"), pinned, unpin).into());
+        entries.push(on(common::UNPIN.get(), pinned, unpin).into());
     }
     let targets = ids.to_vec();
     let snooze = move || crate::sidebar::snooze::entries(app, targets.clone());
     entries.extend([
-        MenuEntry::submenu(
-            t!(
-                format!("Snooze ({all})"),
-                format!("Mettre en pause ({all})")
-            ),
-            snooze,
-        )
-        .into(),
+        MenuEntry::submenu(tf!("Snooze ({all})", "Mettre en pause ({all})"), snooze).into(),
         on(
             t!("Settle", "Classer"),
             count(|t| t.settled_at.is_none()),
@@ -907,9 +884,7 @@ pub fn selection_menu(app: App, ids: &[ThreadId]) -> Vec<MenuEntry> {
         )
         .into(),
         MenuEntry::Separator,
-        on(t!("Delete", "Supprimer"), all, ask_delete)
-            .danger()
-            .into(),
+        on(common::DELETE.get(), all, ask_delete).danger().into(),
     ]);
     entries
 }
@@ -920,7 +895,7 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     let on = |label: &str, icon: Icon, run: Run| on_threads(app, ids, label, run).icon(icon);
     let keys = |id| untrack(|| app.commands.shortcut(id));
     let copies = [
-        on(t!("Copy link", "Copier le lien"), Icon::Link, |app, ids| {
+        on(common::COPY_LINK.get(), Icon::Link, |app, ids| {
             copy_link(app, &ids[0])
         })
         .shortcut(keys("thread.copy_link"))
@@ -1023,7 +998,7 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     entries.push(MenuEntry::Separator);
     entries.extend(copies);
     entries.extend([
-        MenuEntry::item(t!("Project settings", "Réglages du projet"), move || {
+        MenuEntry::item(common::PROJECT_SETTINGS.get(), move || {
             open_project_settings(app)
         })
         .icon(Icon::Folder)

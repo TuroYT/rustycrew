@@ -25,7 +25,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use page::Page;
 use rustycrew_connect_api::{Me, PAGE_MARK, Public, State};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::PRODUCT;
 use std::time::Duration;
 
@@ -203,7 +203,7 @@ fn Down(message: String) -> impl IntoView {
         <Standalone title={t!("Connect does not answer", "Connect ne répond pas")}>
             <p class="muted">{message}</p>
             <div class="standalone-actions">
-                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| connect.load()>{t!("Retry now", "Réessayer")}</Button>
+                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| connect.load()>{common::RETRY_NOW.get()}</Button>
             </div>
         </Standalone>
     }

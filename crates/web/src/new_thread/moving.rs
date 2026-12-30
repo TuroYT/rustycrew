@@ -6,7 +6,7 @@ use crate::sidebar::icon::ProjectIcon;
 use crate::ui::{Button, Dialog, Glyph, Icon, Kind};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::ThreadMove;
 use rustycrew_proto::{Project, ProjectId, Thread, ThreadId, WorkspaceKind};
 
@@ -98,7 +98,7 @@ pub fn MoveThread(id: ThreadId) -> impl IntoView {
             description={t!("The conversation stays with the thread. Files stay in their current folder.", "La conversation reste avec le fil. Les fichiers restent dans leur dossier actuel.")}
             on_close=close
             footer=Box::new(move || view! {
-                <Button kind=Kind::Outline disabled=moving on:click=move |_| close(())>{t!("Cancel", "Annuler")}</Button>
+                <Button kind=Kind::Outline disabled=moving on:click=move |_| close(())>{common::CANCEL.get()}</Button>
                 <Button
                     kind=Kind::Primary busy=moving
                     disabled=Signal::derive(move || target.with(Option::is_none))

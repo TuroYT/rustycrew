@@ -13,7 +13,7 @@ mod screen;
 mod start;
 
 pub use links::{follow as follow_links, is_local, open_link};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 
 use super::Surface;
 use crate::app::{App, use_app};
@@ -144,7 +144,7 @@ fn name(tab: &BrowserTab) -> String {
 
 /// The title of the tab in the panel. Tracked.
 pub fn title(app: App, id: &BrowserTabId) -> String {
-    tab(app, id).map_or_else(|| t!("Browser", "Navigateur").to_owned(), |tab| name(&tab))
+    tab(app, id).map_or_else(|| common::BROWSER.get().to_owned(), |tab| name(&tab))
 }
 
 /// Opens a page in the panel of the thread on screen. Without an address one can be typed.
@@ -280,7 +280,7 @@ pub fn BrowserPanel(id: BrowserTabId) -> impl IntoView {
                         Body::Start => view! { <start::Start page/> }.into_any(),
                         Body::Page => view! { <screen::Screen page/> }.into_any(),
                         Body::Failed(error) => view! {
-                            <Problem title={t!("This page did not open", "Cette page ne s’est pas ouverte")} text=error page action={t!("Try again", "Réessayer")}/>
+                            <Problem title={t!("This page did not open", "Cette page ne s’est pas ouverte")} text=error page action={common::TRY_AGAIN.get()}/>
                         }.into_any(),
                         Body::Crashed => view! {
                             <Problem

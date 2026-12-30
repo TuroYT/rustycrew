@@ -9,7 +9,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{AgentId, AgentSettings, AgentStatus, Driver, HIDDEN, Settings};
 use std::collections::BTreeMap;
@@ -69,34 +69,28 @@ fn parse_env(
         }
         let number = index + 1;
         let Some((name, value)) = line.split_once('=') else {
-            return Err(t!(
-                format!("Line {number}: write it as NAME=value."),
-                format!("Ligne {number} : écrivez-la sous la forme NOM=valeur.")
+            return Err(tf!(
+                "Line {number}: write it as NAME=value.",
+                "Ligne {number} : écrivez-la sous la forme NOM=valeur."
             ));
         };
         let name = name.trim();
         if !valid_variable(name) {
-            return Err(t!(
-                format!(
-                    "Line {number}: {name:?} is not a variable name. Use letters, digits and underscores, not starting with a digit."
-                ),
-                format!(
-                    "Ligne {number} : {name:?} n’est pas un nom de variable. Utilisez des lettres, des chiffres et des tirets bas, sans commencer par un chiffre."
-                )
+            return Err(tf!(
+                "Line {number}: {name:?} is not a variable name. Use letters, digits and underscores, not starting with a digit.",
+                "Ligne {number} : {name:?} n’est pas un nom de variable. Utilisez des lettres, des chiffres et des tirets bas, sans commencer par un chiffre."
             ));
         }
         if value == HIDDEN && !stored.contains_key(name) {
-            return Err(t!(
-                format!("Line {number}: {name} has no stored value to keep. Type its value."),
-                format!(
-                    "Ligne {number} : {name} n’a aucune valeur enregistrée à conserver. Saisissez sa valeur."
-                )
+            return Err(tf!(
+                "Line {number}: {name} has no stored value to keep. Type its value.",
+                "Ligne {number} : {name} n’a aucune valeur enregistrée à conserver. Saisissez sa valeur."
             ));
         }
         if env.insert(name.to_owned(), value.to_owned()).is_some() {
-            return Err(t!(
-                format!("Line {number}: {name} appears twice."),
-                format!("Ligne {number} : {name} apparaît deux fois.")
+            return Err(tf!(
+                "Line {number}: {name} appears twice.",
+                "Ligne {number} : {name} apparaît deux fois."
             ));
         }
     }
@@ -131,15 +125,15 @@ fn check_new_id(id: &str, taken: impl Fn(&str) -> bool) -> Result<AgentId, Strin
         );
     }
     if id.chars().count() > MAX_ID_CHARS {
-        return Err(t!(
-            format!("Use at most {MAX_ID_CHARS} characters."),
-            format!("Utilisez au plus {MAX_ID_CHARS} caractères.")
+        return Err(tf!(
+            "Use at most {MAX_ID_CHARS} characters.",
+            "Utilisez au plus {MAX_ID_CHARS} caractères."
         ));
     }
     if taken(id) {
-        return Err(t!(
-            format!("An agent called {id} already exists."),
-            format!("Un agent nommé {id} existe déjà.")
+        return Err(tf!(
+            "An agent called {id} already exists.",
+            "Un agent nommé {id} existe déjà."
         ));
     }
     Ok(AgentId::new(id))
@@ -166,7 +160,7 @@ fn state_label(status: &AgentStatus) -> &'static str {
         AgentStatus::SignedOut { .. } => t!("Signed out", "Déconnecté"),
         AgentStatus::Error { .. } => t!("Error", "Erreur"),
         AgentStatus::Disabled => t!("Turned off", "Désactivé"),
-        AgentStatus::Unknown => t!("Unknown state", "État inconnu"),
+        AgentStatus::Unknown => common::UNKNOWN_STATE.get(),
     }
 }
 
@@ -387,7 +381,7 @@ fn AgentListRow(
             </button>
             <input
                 type="checkbox" role="switch" class="toggle toggle-sm"
-                aria-label=move || {t!(format!("Enable {}", name()), format!("Activer {}", name()))}
+                aria-label=move || {tf!("Enable {}", "Activer {}", name())}
                 prop:checked=enabled disabled=locked()
                 on:change=move |event| {
                     let on = event_target_checked(&event);
@@ -485,7 +479,7 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     placeholder={t!("Built-in name", "Nom d’origine")}
                 />
                 <TextRow
-                    words=words(t!("Command", "Commande"), t!("The executable name or its full path. Empty uses the built-in one.", "Le nom de l’exécutable ou son chemin complet. Vide, celui d’origine est utilisé."))
+                    words=words(common::COMMAND.get(), t!("The executable name or its full path. Empty uses the built-in one.", "Le nom de l’exécutable ou son chemin complet. Vide, celui d’origine est utilisé."))
                     binding=command_text
                     placeholder={t!("Built-in command", "Commande d’origine")}
                     mono=true
@@ -558,7 +552,7 @@ fn AgentAdvice(text: String, command: Option<String>) -> impl IntoView {
                 view! {
                     <div class="agent-command">
                         <code>{command}</code>
-                        <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), t!("Command", "Commande"))>{t!("Copy", "Copier")}</Button>
+                        <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), common::COMMAND.get())>{common::COPY.get()}</Button>
                         {terminal.map(|(project, command)| view! {
                             <Button icon=Icon::Terminal on:click=move |_| open(app, &project, &command)>
                                 {t!("Open in a terminal", "Ouvrir dans un terminal")}
@@ -612,9 +606,9 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
             status,
             move |settings| {
                 if settings.agents.contains_key(&id) {
-                    return Err(t!(
-                        format!("An agent called {id} already exists."),
-                        format!("Un agent nommé {id} existe déjà.")
+                    return Err(tf!(
+                        "An agent called {id} already exists.",
+                        "Un agent nommé {id} existe déjà."
                     ));
                 }
                 settings.agents.insert(
@@ -635,7 +629,7 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let footer = move || {
         view! {
             <Note status/>
-            <Button on:click=move |_| on_close.run(())>{t!("Cancel", "Annuler")}</Button>
+            <Button on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary busy=Signal::derive(move || status.get() == Status::Saving) on:click=move |_| add()>
                 {t!("Add provider", "Ajouter un fournisseur")}
             </Button>
@@ -649,8 +643,8 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                 label={t!("Id", "Identifiant")} value=id mono=true placeholder={t!("my-agent", "mon-agent")} autofocus=true
                 hint={t!("Lowercase letters, digits, - and _. It cannot be changed later.", "Minuscules, chiffres, - et _. Il ne pourra plus être changé.")}
             />
-            <TextField label={t!("Name", "Nom")} value=name placeholder={t!("My agent", "Mon agent")} hint={t!("Shown in lists. Empty uses the id.", "Affiché dans les listes. Vide, l’identifiant est utilisé.")}/>
-            <TextField label={t!("Command", "Commande")} value=command mono=true placeholder={t!("my-agent", "mon-agent")}/>
+            <TextField label={common::NAME.get()} value=name placeholder={t!("My agent", "Mon agent")} hint={t!("Shown in lists. Empty uses the id.", "Affiché dans les listes. Vide, l’identifiant est utilisé.")}/>
+            <TextField label={common::COMMAND.get()} value=command mono=true placeholder={t!("my-agent", "mon-agent")}/>
             <div class="field">
                 <label for="add-agent-args">{t!("Arguments", "Arguments")}</label>
                 <textarea id="add-agent-args" class="input mono" rows="3" bind:value=args spellcheck="false"></textarea>

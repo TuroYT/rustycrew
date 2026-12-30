@@ -2,7 +2,7 @@
 
 use super::icon::{Glyph, Icon};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::PrState;
 
 /// In the colour of the state.
@@ -32,7 +32,7 @@ pub fn PrMark(#[prop(into)] state: Signal<PrState>) -> impl IntoView {
         PrState::Unknown => (
             Icon::CircleHelp,
             "pr-mark pr-draft",
-            t!("Unknown state", "État inconnu"),
+            common::UNKNOWN_STATE.get(),
         ),
     };
     view! {

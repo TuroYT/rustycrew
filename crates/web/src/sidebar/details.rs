@@ -4,22 +4,22 @@ use super::icon::ProjectIcon;
 use crate::app::use_app;
 use crate::ui::{AgentLogo, Glyph, Icon};
 use leptos::prelude::*;
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{plural, t, tf};
 use rustycrew_proto::{OriginKind, StatusReason, Thread, ThreadStatus, WorkspaceKind};
 
 /// `1 terminal process running`, `3 terminal processes running`.
 fn processes(count: usize) -> String {
-    if one(count) {
-        t!(
-            format!("{count} terminal process running"),
-            format!("{count} processus en cours dans le terminal")
-        )
-    } else {
-        t!(
-            format!("{count} terminal processes running"),
-            format!("{count} processus en cours dans les terminaux")
-        )
-    }
+    plural!(
+        count,
+        [
+            "{count} terminal process running",
+            "{count} terminal processes running"
+        ],
+        [
+            "{count} processus en cours dans le terminal",
+            "{count} processus en cours dans les terminaux"
+        ]
+    )
 }
 
 /// How many commands run in the terminals of a thread.
@@ -81,14 +81,8 @@ pub fn ThreadDetails(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
             .and_then(|id| app.shell.thread_untracked(id));
         let title = from.map(|thread| thread.title);
         Some(match origin.kind {
-            OriginKind::Fork => t!(
-                format!("Forked from {}", title?),
-                format!("Fork de {}", title?)
-            ),
-            OriginKind::Delegate => t!(
-                format!("Handed off from {}", title?),
-                format!("Confié par {}", title?)
-            ),
+            OriginKind::Fork => tf!("Forked from {}", "Fork de {}", title?),
+            OriginKind::Delegate => tf!("Handed off from {}", "Confié par {}", title?),
             OriginKind::Schedule => t!(
                 "Started by a scheduled task",
                 "Lancé par une tâche planifiée"

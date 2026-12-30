@@ -7,7 +7,7 @@ use crate::router::{Route, Section};
 use crate::ui::{Button, Icon, Kind, Overlay, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{AgentsRefresh, ThreadPatch};
 use rustycrew_proto::{AgentId, AgentInfo, AgentStatus, Project, ProjectId, ThreadId};
 
@@ -128,50 +128,37 @@ impl Blocker {
             .into(),
             Self::Archived => t!("This thread is archived", "Ce fil est archivé").into(),
             Self::NoProject => t!("No project yet", "Aucun projet pour l’instant").into(),
-            Self::ProjectMissing { name, .. } => t!(
-                format!("The folder of {name} is gone"),
-                format!("Le dossier de {name} a disparu")
+            Self::ProjectMissing { name, .. } => tf!(
+                "The folder of {name} is gone",
+                "Le dossier de {name} a disparu"
             ),
             Self::NoAgents => t!("No agent was found", "Aucun agent trouvé").into(),
-            Self::AgentUnknown { id } => t!(
-                format!("{id} is not set up any more"),
-                format!("{id} n’est plus configuré")
-            ),
-            Self::AgentChecking { name } => t!(
-                format!("Checking whether {name} is ready"),
-                format!("Vérification de {name}")
-            ),
-            Self::AgentMissing { name, .. } => t!(
-                format!("{name} is not set up"),
-                format!("{name} n’est pas configuré")
-            ),
-            Self::AgentSignedOut { name, .. } => t!(
-                format!("{name} is signed out"),
-                format!("{name} n’est pas connecté")
-            ),
-            Self::AgentFailing { name, .. } => t!(
-                format!("{name} does not start"),
-                format!("{name} ne démarre pas")
-            ),
-            Self::AgentDisabled { name } => t!(
-                format!("{name} is turned off"),
-                format!("{name} est désactivé")
-            ),
+            Self::AgentUnknown { id } => {
+                tf!("{id} is not set up any more", "{id} n’est plus configuré")
+            }
+            Self::AgentChecking { name } => {
+                tf!("Checking whether {name} is ready", "Vérification de {name}")
+            }
+            Self::AgentMissing { name, .. } => {
+                tf!("{name} is not set up", "{name} n’est pas configuré")
+            }
+            Self::AgentSignedOut { name, .. } => {
+                tf!("{name} is signed out", "{name} n’est pas connecté")
+            }
+            Self::AgentFailing { name, .. } => {
+                tf!("{name} does not start", "{name} ne démarre pas")
+            }
+            Self::AgentDisabled { name } => tf!("{name} is turned off", "{name} est désactivé"),
         }
     }
 
     /// More about it, or what to do.
     pub fn about(&self) -> Option<String> {
         Some(match self {
-            Self::ReadOnly => t!(
-                format!(
-                    "It can follow threads, not write in them. {}",
-                    crate::remote::more_access()
-                ),
-                format!(
-                    "Il peut suivre les fils, pas y écrire. {}",
-                    crate::remote::more_access()
-                )
+            Self::ReadOnly => tf!(
+                "It can follow threads, not write in them. {}",
+                "Il peut suivre les fils, pas y écrire. {}",
+                crate::remote::more_access()
             ),
             Self::Archived => {
                 t!("Restore it to write in it.", "Restaurez-le pour y écrire.").into()
@@ -182,9 +169,9 @@ impl Blocker {
             )
             .into(),
             Self::ProjectMissing { path, .. } => {
-                t!(
-                    format!("Put {path} back, or remove the project."),
-                    format!("Remettez {path} en place, ou retirez le projet.")
+                tf!(
+                    "Put {path} back, or remove the project.",
+                    "Remettez {path} en place, ou retirez le projet."
                 )
             }
             Self::NoAgents => t!(
@@ -358,7 +345,7 @@ pub fn Notice(
     let actions = move || {
         let first = match blocker.clone() {
             Blocker::NoProject => view! {
-                <Button size=Size::Xs on:click=move |_| app.ui.show(Overlay::AddProject)>{t!("Add project", "Ajouter un projet")}</Button>
+                <Button size=Size::Xs on:click=move |_| app.ui.show(Overlay::AddProject)>{common::ADD_PROJECT.get()}</Button>
             }
             .into_any(),
             Blocker::Archived => {
@@ -386,7 +373,7 @@ pub fn Notice(
         view! {
             {first}
             {command.map(|command| view! {
-                <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| copy(app, command.clone(), t!("Command", "Commande"))>
+                <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| copy(app, command.clone(), common::COMMAND.get())>
                     {t!("Copy command", "Copier la commande")}
                 </Button>
             })}
@@ -394,7 +381,7 @@ pub fn Notice(
                 <Button size=Size::Xs kind=Kind::Ghost busy=checking on:click=check>{t!("Check again", "Revérifier")}</Button>
             })}
             {move || other.get().filter(|_| is_agent).map(|(id, name)| view! {
-                <Button size=Size::Xs on:click=move |_| on_use.run(id.clone())>{t!(format!("Use {name}"), format!("Utiliser {name}"))}</Button>
+                <Button size=Size::Xs on:click=move |_| on_use.run(id.clone())>{tf!("Use {name}", "Utiliser {name}")}</Button>
             })}
             {is_agent.then(|| view! {
                 <Button size=Size::Xs on:click=move |_| app.router.go(Route::Settings(Section::Providers))>

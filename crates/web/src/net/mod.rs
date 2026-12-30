@@ -33,7 +33,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use link::{Channel, Link, Outbox, Refusal};
 use pictures::Pictures;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_peer::MAX_CLIENT_MESSAGE;
 use rustycrew_proto::rpc::{Ping, Rpc};
 use rustycrew_proto::version::Offer;
@@ -132,13 +132,9 @@ fn check_size(bytes: usize) -> Result<(), RpcError> {
     let size = |bytes: usize| bytes.div_ceil(1024 * 1024);
     Err(RpcError::new(ErrorCode::Invalid, {
         let (bytes, most) = (size(bytes), size(MAX_CLIENT_MESSAGE));
-        t!(
-            format!(
-                "This is too large to be sent at once ({bytes} MiB, and at most {most} MiB pass). Nothing was changed."
-            ),
-            format!(
-                "C’est trop gros pour être envoyé en une fois ({bytes} Mio, pour {most} Mio au plus). Rien n’a été modifié."
-            )
+        tf!(
+            "This is too large to be sent at once ({bytes} MiB, and at most {most} MiB pass). Nothing was changed.",
+            "C’est trop gros pour être envoyé en une fois ({bytes} Mio, pour {most} Mio au plus). Rien n’a été modifié."
         )
     }))
 }
@@ -235,9 +231,9 @@ impl Net {
     ) {
         if R::FULL_ACCESS && self.access.get_value() == Access::ReadOnly {
             let more = crate::remote::more_access();
-            let message = t!(
-                format!("This device is read-only. {more}"),
-                format!("Cet appareil est en lecture seule. {more}")
+            let message = tf!(
+                "This device is read-only. {more}",
+                "Cet appareil est en lecture seule. {more}"
             );
             return then(Err(RpcError::new(ErrorCode::Forbidden, message)));
         }

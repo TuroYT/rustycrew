@@ -5,7 +5,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{Icon, IconButton, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text};
 use rustycrew_proto::rpc::{BrowserHold, BrowserLookSet};
 use rustycrew_proto::{BrowserLook, BrowserMove, BrowserState, Viewport};
 use web_sys::KeyboardEvent;
@@ -43,7 +43,7 @@ pub fn Bar(page: Page) -> impl IntoView {
     view! {
         <div class="browser-bar" role="toolbar" aria-label={t!("Page", "Page")} node_ref=bar>
             <IconButton
-                icon=Icon::ArrowLeft label={t!("Back", "Retour")} size=Size::SmTouch
+                icon=Icon::ArrowLeft label={common::BACK.get()} size=Size::SmTouch
                 disabled=Signal::derive(move || !back.get())
                 on:click=move |_| page.go(BrowserMove::Back)
             />
@@ -183,11 +183,7 @@ fn entries(page: Page) -> Vec<MenuEntry> {
         .icon(Icon::UserCheck)
         .into(),
         MenuEntry::item(t!("Copy address", "Copier l’adresse"), move || {
-            copy(
-                app,
-                page.now(|tab| tab.url.clone()),
-                t!("Address", "Adresse"),
-            );
+            copy(app, page.now(|tab| tab.url.clone()), common::ADDRESS.get());
         })
         .icon(Icon::Copy)
         .disabled(blank)
@@ -293,7 +289,7 @@ fn Address(page: Page, bar: NodeRef<html::Div>) -> impl IntoView {
     view! {
         <input
             node_ref=field type="text" inputmode="url" enterkeyhint="go"
-            class="input input-sm browser-address" aria-label={t!("Address", "Adresse")}
+            class="input input-sm browser-address" aria-label={common::ADDRESS.get()}
             placeholder={t!("Address or search", "Adresse ou recherche")} maxlength="8192"
             autocomplete="off" autocapitalize="none" spellcheck="false"
             bind:value=text

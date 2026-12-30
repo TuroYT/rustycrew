@@ -6,7 +6,7 @@ use crate::links;
 use anyhow::Context;
 use muda::Menu;
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 use tao::{platform::windows::WindowExtWindows, window::Window};
 use webview2_com::{
@@ -35,23 +35,19 @@ pub fn has_web_view() -> bool {
     let answer = MessageDialog::new()
         .set_level(MessageLevel::Error)
         .set_title(PRODUCT)
-        .set_description(t!(
-            format!(
-                "{PRODUCT} needs Microsoft Edge WebView2 to show its window, and this computer \
+        .set_description(tf!(
+            "{PRODUCT} needs Microsoft Edge WebView2 to show its window, and this computer \
                  does not have it.\n\nInstall the Evergreen Runtime from Microsoft, then open \
                  {PRODUCT} again.\n\nWithout it, run \"rustycrew\" in a terminal to use \
-                 {PRODUCT} in your browser."
-            ),
-            format!(
-                "{PRODUCT} a besoin de Microsoft Edge WebView2 pour afficher sa fenêtre, et \
+                 {PRODUCT} in your browser.",
+            "{PRODUCT} a besoin de Microsoft Edge WebView2 pour afficher sa fenêtre, et \
                  cet ordinateur ne l’a pas.\n\nInstallez Evergreen Runtime de Microsoft, puis \
                  rouvrez {PRODUCT}.\n\nSans lui, lancez « rustycrew » dans un terminal pour \
                  utiliser {PRODUCT} dans votre navigateur."
-            )
         ))
         .set_buttons(MessageButtons::OkCancelCustom(
             get.clone(),
-            t!("Close", "Fermer").into(),
+            common::CLOSE.get().into(),
         ))
         .show();
     if matches!(answer, MessageDialogResult::Custom(button) if button == get) {

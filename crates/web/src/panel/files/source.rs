@@ -14,7 +14,7 @@ use crate::panel::notes::{CommentBox, Notes};
 use crate::panel::{once_there, to_center};
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{DiffLine, LineKind, ThreadId};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -426,12 +426,7 @@ fn Lines(source: Source) -> impl IntoView {
     };
     let editable = Memo::new(move |_| file.is_editable());
     let path = move || file.path.get_value();
-    let field_label = move || {
-        t!(
-            format!("Text of {}", path()),
-            format!("Texte de {}", path())
-        )
-    };
+    let field_label = move || tf!("Text of {}", "Texte de {}", path());
     view! {
         <div
             class="source-lines hunks-lines" class:wrap=wrap node_ref=source.lines

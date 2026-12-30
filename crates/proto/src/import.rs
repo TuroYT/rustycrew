@@ -4,7 +4,7 @@
 //! only its name. What a browser keeps for itself is not known to the server: those lines carry
 //! an [`ImportPref`], which the client compares and writes by itself.
 
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,9 +33,9 @@ pub enum ImportArea {
 impl ImportArea {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Projects => t!("Projects", "Projets"),
+            Self::Projects => common::PROJECTS.get(),
             Self::Agents => t!("Agents", "Agents"),
-            Self::Settings => t!("Settings", "Réglages"),
+            Self::Settings => common::SETTINGS.get(),
             Self::Shortcuts => t!("Keyboard shortcuts", "Raccourcis clavier"),
             Self::Unknown => t!("Other", "Autre"),
         }
@@ -182,7 +182,7 @@ pub fn pref_words(key: &str, value: &Value) -> String {
     match value {
         Value::Bool(true) => t!("On", "Activé").to_owned(),
         Value::Bool(false) => t!("Off", "Désactivé").to_owned(),
-        Value::String(text) if text.is_empty() => t!("Default", "Par défaut").to_owned(),
+        Value::String(text) if text.is_empty() => common::DEFAULT.get().to_owned(),
         Value::String(text) if key.ends_with("_font") => text.clone(),
         Value::String(text) => {
             if let Some(words) = known_words(key, text) {

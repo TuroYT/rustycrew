@@ -8,7 +8,7 @@ use crate::ui::{AgentLogo, Glyph, Icon};
 use crate::usage::data::{LimitState, limit_state, percent as share};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::UsageGet;
 use rustycrew_proto::*;
 
@@ -106,12 +106,10 @@ impl Limit {
             // Not on the first few percent, which say nothing.
             is_ahead: elapsed.is_some_and(|elapsed| used > elapsed && used >= 20),
             elapsed,
-            resets: window.resets_at.filter(|at| *at > now).map(|at| {
-                t!(
-                    format!("Resets {}", until(now, at)),
-                    format!("Réinitialisation {}", until(now, at))
-                )
-            }),
+            resets: window
+                .resets_at
+                .filter(|at| *at > now)
+                .map(|at| tf!("Resets {}", "Réinitialisation {}", until(now, at))),
         }
     }
 }
@@ -184,9 +182,11 @@ pub fn Usage(id: StoredValue<ThreadId>) -> impl IntoView {
 }
 
 fn chip(limit: Limit) -> impl IntoView {
-    let mut tip = t!(
-        format!("{}: {}% left", limit.label, limit.left),
-        format!("{} : {} % restants", limit.label, limit.left)
+    let mut tip = tf!(
+        "{}: {}% left",
+        "{} : {} % restants",
+        limit.label,
+        limit.left
     );
     if let Some(resets) = &limit.resets {
         tip.push_str(&format!("\n{resets}"));

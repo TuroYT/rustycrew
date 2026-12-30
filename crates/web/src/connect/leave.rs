@@ -11,7 +11,7 @@ use crate::settings::controls::{Block, Row};
 use crate::ui::{Button, Dialog, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 
 #[component]
 pub fn DeleteAccount() -> impl IntoView {
@@ -78,7 +78,7 @@ fn Confirm(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
             size="small"
             on_close
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| on_close.run(())>{t!("Cancel", "Annuler")}</Button>
+                <Button size=Size::Sm on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
                 <Button kind=Kind::Destructive size=Size::Sm busy attr:r#type="submit" attr:form=FORM>
                     {t!("Delete account", "Supprimer le compte")}
                 </Button>
@@ -89,7 +89,7 @@ fn Confirm(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                 submit();
             }>
                 <Field
-                    label={t!("Password", "Mot de passe")} purpose=Purpose::Password value=password autofocus=true
+                    label={common::PASSWORD.get()} purpose=Purpose::Password value=password autofocus=true
                     disabled=busy error=problem
                 />
             </form>

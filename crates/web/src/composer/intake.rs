@@ -8,7 +8,7 @@ use super::upload::{self, Rules};
 use crate::app::use_app;
 use crate::net::Net;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{AgentInfo, MAX_MESSAGE_CHARS};
 use wasm_bindgen::JsCast;
 
@@ -131,9 +131,9 @@ impl Intake {
             let long = text::paste_as_file(&text, written, false);
             match long.then(|| self.text_file(&text)).flatten() {
                 Some((file, name)) => {
-                    notes.push(t!(
-                        format!("The shared text is long, so it was attached as {name}."),
-                        format!("Le texte partagé est long : il a été joint sous le nom {name}.")
+                    notes.push(tf!(
+                        "The shared text is long, so it was attached as {name}.",
+                        "Le texte partagé est long : il a été joint sous le nom {name}."
                     ));
                     files.insert(0, file);
                 }
@@ -196,28 +196,17 @@ impl Intake {
             return false;
         };
         let reason = if pasted.len() >= text::LONG_PASTE_BYTES {
-            t!(
-                format!(
-                    "The pasted text is over {} KB, so it was attached as {name}. {} pastes it as text.",
-                    text::LONG_PASTE_BYTES / 1024,
-                    paste_keys(self.mac),
-                ),
-                format!(
-                    "Le texte collé dépasse {} Ko : il a été joint sous le nom {name}. {} le colle en texte.",
-                    text::LONG_PASTE_BYTES / 1024,
-                    paste_keys(self.mac),
-                )
+            tf!(
+                "The pasted text is over {} KB, so it was attached as {name}. {} pastes it as text.",
+                "Le texte collé dépasse {} Ko : il a été joint sous le nom {name}. {} le colle en texte.",
+                text::LONG_PASTE_BYTES / 1024,
+                paste_keys(self.mac)
             )
         } else {
-            t!(
-                format!(
-                    "The pasted text would pass the limit of {} characters, so it was attached as {name}.",
-                    group_digits(MAX_MESSAGE_CHARS),
-                ),
-                format!(
-                    "Avec le texte collé, le message dépasserait {} caractères : il a été joint sous le nom {name}.",
-                    group_digits(MAX_MESSAGE_CHARS),
-                )
+            tf!(
+                "The pasted text would pass the limit of {} characters, so it was attached as {name}.",
+                "Avec le texte collé, le message dépasserait {} caractères : il a été joint sous le nom {name}.",
+                group_digits(MAX_MESSAGE_CHARS)
             )
         };
         self.add(vec![file]);

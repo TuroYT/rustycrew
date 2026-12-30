@@ -8,7 +8,7 @@ use crate::prefs::PrefsData;
 use crate::ui::motion::{Edge, Slide};
 use crate::ui::{Axis, Splitter};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::ThreadId;
 
 const MIN: f64 = 360.0;
@@ -103,10 +103,7 @@ fn Panel(thread_id: ThreadId, slide: Slide) -> impl IntoView {
             || t!("Workspace panel", "Panneau de travail").to_owned(),
             |tab| {
                 let title = title(app, &tab.surface);
-                t!(
-                    format!("Workspace panel: {title}"),
-                    format!("Panneau de travail : {title}")
-                )
+                tf!("Workspace panel: {title}", "Panneau de travail : {title}")
             },
         )
     };

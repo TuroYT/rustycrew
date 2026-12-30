@@ -9,7 +9,7 @@ use crate::panel::FileIcon;
 use crate::ui::{Badge, BadgeKind, Glyph, Icon, PrMark};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::Rpc;
 use rustycrew_proto::{AgentInfo, Driver, PrState, PrSummary, Skill, SkillSource};
 
@@ -145,10 +145,7 @@ pub fn slash_entries(
         };
         let off = (command == AppCommand::Plan && !can_plan).then(|| {
             let who = agent.map_or(t!("This agent", "Cet agent"), |agent| agent.name.as_str());
-            t!(
-                format!("{who} has no plan mode"),
-                format!("{who} n’a pas de mode plan")
-            )
+            tf!("{who} has no plan mode", "{who} n’a pas de mode plan")
         });
         all.push(Entry {
             off,
@@ -202,7 +199,7 @@ pub fn skill_entries(
             let mut entry = skill_entry(skill, agent, first);
             entry.name.clone_from(&skill.name);
             if let Some((_, name)) = &mut entry.badge {
-                *name = t!(format!("{name} Skill"), format!("Skill · {name}"));
+                *name = tf!("{name} Skill", "Skill · {name}");
             }
             entry
         })
@@ -213,7 +210,7 @@ pub fn skill_entries(
 fn skill_entry(skill: &Skill, agent: Option<&AgentInfo>, first: bool) -> Entry {
     let (icon, source) = match skill.source {
         SkillSource::App => (Icon::Blocks, t!("App", "Application")),
-        SkillSource::Project => (Icon::Folder, t!("Project", "Projet")),
+        SkillSource::Project => (Icon::Folder, common::PROJECT.get()),
         SkillSource::Personal => (Icon::UserRound, t!("Personal", "Personnel")),
         SkillSource::System => (Icon::Settings, t!("System", "Système")),
         SkillSource::Provider => (Icon::Package, t!("Provider", "Fournisseur")),
@@ -379,17 +376,17 @@ pub fn nothing(trigger: Trigger, query: &str, loading: bool, failed: Option<&str
         (Trigger::Dollar, true, _) => {
             t!("Searching workspace skills...", "Recherche des skills…").into()
         }
-        (Trigger::At, _, Some(why)) => t!(
-            format!("The files could not be searched: {why}"),
-            format!("Impossible de chercher dans les fichiers : {why}")
+        (Trigger::At, _, Some(why)) => tf!(
+            "The files could not be searched: {why}",
+            "Impossible de chercher dans les fichiers : {why}"
         ),
-        (Trigger::Hash, _, Some(why)) => t!(
-            format!("The pull requests could not be read: {why}"),
-            format!("Impossible de lire les pull requests : {why}")
+        (Trigger::Hash, _, Some(why)) => tf!(
+            "The pull requests could not be read: {why}",
+            "Impossible de lire les pull requests : {why}"
         ),
-        (Trigger::Dollar, _, Some(why)) => t!(
-            format!("The skills could not be read: {why}"),
-            format!("Impossible de lire les skills : {why}")
+        (Trigger::Dollar, _, Some(why)) => tf!(
+            "The skills could not be read: {why}",
+            "Impossible de lire les skills : {why}"
         ),
         (Trigger::At, ..) => t!(
             "No matching files or folders.",
@@ -401,9 +398,9 @@ pub fn nothing(trigger: Trigger, query: &str, loading: bool, failed: Option<&str
             "Aucune pull request dans ce dépôt."
         )
         .into(),
-        (Trigger::Hash, ..) => t!(
-            format!("No pull request matches {query}."),
-            format!("Aucune pull request ne correspond à {query}.")
+        (Trigger::Hash, ..) => tf!(
+            "No pull request matches {query}.",
+            "Aucune pull request ne correspond à {query}."
         ),
         (Trigger::Dollar, ..) => t!(
             "No skills found. Try / to browse provider commands.",

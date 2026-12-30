@@ -1,0 +1,44 @@
+//! Words that many screens show: each is written here once.
+
+use crate::{Text, text};
+
+pub const ACTIONS: Text = text!("Actions", "Actions");
+pub const ADDRESS: Text = text!("Address", "Adresse");
+pub const ADD_PROJECT: Text = text!("Add project", "Ajouter un projet");
+pub const BACK: Text = text!("Back", "Retour");
+pub const BROWSER: Text = text!("Browser", "Navigateur");
+pub const CANCEL: Text = text!("Cancel", "Annuler");
+pub const CLOSE: Text = text!("Close", "Fermer");
+pub const COMMAND: Text = text!("Command", "Commande");
+pub const CONTINUE: Text = text!("Continue", "Continuer");
+pub const COPY: Text = text!("Copy", "Copier");
+pub const COPY_LINK: Text = text!("Copy link", "Copier le lien");
+pub const COPY_PATH: Text = text!("Copy path", "Copier le chemin");
+pub const DEFAULT: Text = text!("Default", "Par défaut");
+pub const DELETE: Text = text!("Delete", "Supprimer");
+pub const DETAILS: Text = text!("Details", "Détails");
+pub const DISCARD_DRAFT: Text = text!("Discard draft", "Supprimer le brouillon");
+pub const DONE: Text = text!("Done", "Terminé");
+pub const FAILED: Text = text!("Failed", "Échec");
+pub const FILES: Text = text!("Files", "Fichiers");
+pub const FINISHED: Text = text!("Finished", "Terminé");
+pub const LINK: Text = text!("Link", "Lien");
+pub const MACHINES: Text = text!("Machines", "Machines");
+pub const NAME: Text = text!("Name", "Nom");
+pub const NEW_THREAD: Text = text!("New thread", "Nouveau fil");
+pub const NOT_NOW: Text = text!("Not now", "Plus tard");
+pub const OPEN: Text = text!("Open", "Ouvrir");
+pub const PASSWORD: Text = text!("Password", "Mot de passe");
+pub const PATH: Text = text!("Path", "Chemin");
+pub const PERMISSIONS: Text = text!("Permissions", "Autorisations");
+pub const PROJECT: Text = text!("Project", "Projet");
+pub const PROJECTS: Text = text!("Projects", "Projets");
+pub const PROJECT_SETTINGS: Text = text!("Project settings", "Réglages du projet");
+pub const RETRY: Text = text!("Retry", "Réessayer");
+pub const RETRY_NOW: Text = text!("Retry now", "Réessayer");
+pub const SETTINGS: Text = text!("Settings", "Réglages");
+pub const STOPPED: Text = text!("Stopped", "Arrêté");
+pub const TRY_AGAIN: Text = text!("Try again", "Réessayer");
+pub const UNKNOWN_STATE: Text = text!("Unknown state", "État inconnu");
+pub const UNPIN: Text = text!("Unpin", "Désépingler");
+pub const WORKSPACE: Text = text!("Workspace", "Espace de travail");

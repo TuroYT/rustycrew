@@ -28,7 +28,7 @@ use crate::app::{App, use_app};
 use crate::router::Route;
 use crate::ui::{Glyph, Icon, Kind, Overlay, Size, button_classes};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, tf};
 use rustycrew_proto::{PRODUCT, ProjectId};
 use search::{RecentSearches, Results, Search, SearchField};
 
@@ -79,9 +79,9 @@ pub fn Sidebar() -> impl IntoView {
             keys.map(|keys| format!(" ({keys})")).unwrap_or_default()
         };
         let (new, here) = (keys("thread.new"), keys("thread.new_here"));
-        t!(
-            format!("New thread{new}\nIn the current project: Shift+click{here}"),
-            format!("Nouveau fil{new}\nDans le projet actuel : Maj+clic{here}")
+        tf!(
+            "New thread{new}\nIn the current project: Shift+click{here}",
+            "Nouveau fil{new}\nDans le projet actuel : Maj+clic{here}"
         )
     };
     view! {
@@ -104,7 +104,7 @@ pub fn Sidebar() -> impl IntoView {
                 <Show when=move || app.shell.full_access()>
                     <button
                         type="button" class=format!("{} button-icon", button_classes(Kind::Ghost, Size::Sm))
-                        aria-label=t!("New thread", "Nouveau fil") data-tip=tip disabled=no_project
+                        aria-label=common::NEW_THREAD.get() data-tip=tip disabled=no_project
                         on:click=move |event| {
                             if event.shift_key() {
                                 new_thread_here(app);

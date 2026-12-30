@@ -10,7 +10,7 @@ use crate::thread_actions::open_project_settings;
 use crate::ui::float::Align;
 use crate::ui::{Glyph, Icon, Kind, Overlay, Popover, Size, button_classes};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{Project, ProjectId};
 use std::collections::BTreeSet;
 
@@ -56,11 +56,8 @@ pub fn FilterButton() -> impl IntoView {
     let projects = Memo::new(move |_| chosen(app));
     let label = Signal::derive(move || {
         projects.with(|projects| match projects.as_slice() {
-            [] => t!("Projects", "Projets").to_owned(),
-            projects => t!(
-                format!("Projects: {}", names(projects)),
-                format!("Projets : {}", names(projects))
-            ),
+            [] => common::PROJECTS.get().to_owned(),
+            projects => tf!("Projects: {}", "Projets : {}", names(projects)),
         })
     });
     let icons = move || {
@@ -102,10 +99,7 @@ pub fn ScopeChip() -> impl IntoView {
                     data-tip=t!("Show all projects", "Afficher tous les projets")
                     aria-label=move || {
                         let chosen = projects.with(|p| names(p));
-                        t!(
-                            format!("Show all projects, not only {chosen}"),
-                            format!("Afficher tous les projets, pas seulement {chosen}")
-                        )
+                        tf!("Show all projects, not only {chosen}", "Afficher tous les projets, pas seulement {chosen}")
                     }
                     on:click=move |_| show_all(app)
                 >
@@ -208,7 +202,7 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
             };
             let content = match entry {
                 Entry::Add => {
-                    view! { <Glyph icon=Icon::FolderPlus/><span>{t!("Add project", "Ajouter un projet")}</span> }.into_any()
+                    view! { <Glyph icon=Icon::FolderPlus/><span>{common::ADD_PROJECT.get()}</span> }.into_any()
                 }
                 Entry::Import => view! {
                     <Glyph icon=Icon::History/><span>{t!("Import past sessions…", "Importer d’anciennes sessions…")}</span>
@@ -262,7 +256,7 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
             </div>
             <div
                 class="filter-list" role="listbox" id=cursor.list_id()
-                aria-label=t!("Projects", "Projets") aria-multiselectable="true"
+                aria-label=common::PROJECTS.get() aria-multiselectable="true"
             >
                 {rows}
             </div>
@@ -346,8 +340,8 @@ fn ProjectEntry(
             </Show>
             <button
                 type="button" class="corner-button" tabindex="-1"
-                aria-label=t!("Project settings", "Réglages du projet")
-                data-tip=t!("Project settings", "Réglages du projet")
+                aria-label=common::PROJECT_SETTINGS.get()
+                data-tip=common::PROJECT_SETTINGS.get()
                 on:click=move |event| {
                     event.stop_propagation();
                     settings();

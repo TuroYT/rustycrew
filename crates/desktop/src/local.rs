@@ -1,7 +1,7 @@
 //! The pages shown while there is no server to show: starting, and could not start.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 use std::{borrow::Cow, path::Path};
 use wry::http::{Response, header};
@@ -54,10 +54,7 @@ pub fn serve(path: &str, failure: &Failure, logs: &Path) -> Response<Cow<'static
 }
 
 fn starting() -> String {
-    let title = t!(
-        format!("Starting {PRODUCT}"),
-        format!("Démarrage de {PRODUCT}")
-    );
+    let title = tf!("Starting {PRODUCT}", "Démarrage de {PRODUCT}");
     page(
         &title,
         &format!(r#"<p class="late muted" role="status">{title}...</p>"#),
@@ -65,10 +62,7 @@ fn starting() -> String {
 }
 
 fn failed(reason: &str, logs: &Path) -> String {
-    let title = t!(
-        format!("{PRODUCT} could not start"),
-        format!("{PRODUCT} n’a pas pu démarrer")
-    );
+    let title = tf!("{PRODUCT} could not start", "{PRODUCT} n’a pas pu démarrer");
     let version = env!("CARGO_PKG_VERSION");
     let (reason, logs) = (escape(reason), escape(&logs.display().to_string()));
     let why = t!(
@@ -76,13 +70,13 @@ fn failed(reason: &str, logs: &Path) -> String {
         "Son serveur n’a pas démarré, ou s’est arrêté. En voici la raison :"
     );
     let label = t!("Reason", "Raison");
-    let retry = t!("Try again", "Réessayer");
+    let retry = common::TRY_AGAIN.get();
     let copy = t!("Copy details", "Copier les détails");
     let open_logs = t!("Open logs", "Ouvrir les journaux");
     let quit = t!("Quit", "Quitter");
-    let kept = t!(
-        format!("Version {version}. Logs: {logs}"),
-        format!("Version {version}. Journaux : {logs}")
+    let kept = tf!(
+        "Version {version}. Logs: {logs}",
+        "Version {version}. Journaux : {logs}"
     );
     // Words of the script, quoted as it writes them.
     let copied = serde_json::json!(t!("Copied", "Copié"));

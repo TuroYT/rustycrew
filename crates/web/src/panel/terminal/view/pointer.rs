@@ -6,7 +6,7 @@ use crate::panel::terminal::selection::Unit;
 use crate::ui::MenuEntry;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{MouseEvent, PointerEvent, WheelEvent};
@@ -269,8 +269,8 @@ impl View {
                     crate::panel::browser::open_link(self.app, &open);
                 })
                 .into(),
-                MenuEntry::item(t!("Copy link", "Copier le lien"), move || {
-                    crate::ui::copy(self.app, url.clone(), t!("Link", "Lien"));
+                MenuEntry::item(common::COPY_LINK.get(), move || {
+                    crate::ui::copy(self.app, url.clone(), common::LINK.get());
                 })
                 .into(),
                 MenuEntry::Separator,
@@ -282,7 +282,7 @@ impl View {
                     self.add_to_chat(&text)
                 })
                 .into(),
-                MenuEntry::item(t!("Copy", "Copier"), move || self.copy())
+                MenuEntry::item(common::COPY.get(), move || self.copy())
                     .shortcut(keys("C"))
                     .into(),
             ]);
@@ -319,13 +319,9 @@ impl View {
         let refused = move || {
             let mac = self.app.commands.is_mac();
             let keys = if mac { "⌘V" } else { "Ctrl+V" };
-            let message = t!(
-                format!(
-                    "The browser does not let the page read the clipboard. Use {keys} instead."
-                ),
-                format!(
-                    "Le navigateur ne laisse pas la page lire le presse-papiers. Utilisez plutôt {keys}."
-                )
+            let message = tf!(
+                "The browser does not let the page read the clipboard. Use {keys} instead.",
+                "Le navigateur ne laisse pas la page lire le presse-papiers. Utilisez plutôt {keys}."
             );
             self.app.ui.toasts.error(message);
         };

@@ -2,7 +2,7 @@
 
 use super::text::for_field;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 
 /// Rows shown at first, and added by each "Show more".
 const PAGE: usize = 500;
@@ -91,7 +91,7 @@ pub fn Table(#[prop(into)] text: Signal<String>, separator: char) -> impl IntoVi
                 <button
                     type="button" class="files-table-more"
                     on:click=move |_| shown.update(|shown| *shown += PAGE)
-                >{move || t!(format!("Show more ({} left)", left()), format!("Afficher plus (encore {})", left()))}</button>
+                >{move || tf!("Show more ({} left)", "Afficher plus (encore {})", left())}</button>
             </Show>
         </div>
     }

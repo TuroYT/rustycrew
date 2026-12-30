@@ -10,7 +10,7 @@ use crate::ui::{Button, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{self as wire, Joining, Me, check_name, check_password};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 
 /// Longer than any code, so that nothing hostile fills the field.
@@ -75,10 +75,7 @@ fn Ask(code: RwSignal<String>, joining: RwSignal<Option<Joining>>) -> impl IntoV
         look();
     }
     view! {
-        <Standalone title=t!(
-            format!("Join {PRODUCT} Connect"),
-            format!("Rejoindre {PRODUCT} Connect")
-        )>
+        <Standalone title=tf!("Join {PRODUCT} Connect", "Rejoindre {PRODUCT} Connect")>
             <p class="muted">
                 {t!("The owner of this server sent you a link. Open it, or type its code here.", "Le propriétaire de ce serveur vous a envoyé un lien. Ouvrez-le ou saisissez son code ici.")}
             </p>
@@ -92,7 +89,7 @@ fn Ask(code: RwSignal<String>, joining: RwSignal<Option<Joining>>) -> impl IntoV
                 />
                 <div class="standalone-actions">
                     <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">
-                        {move || if busy.get() { t!("Checking the link", "Vérification du lien") } else { t!("Continue", "Continuer") }}
+                        {move || if busy.get() { t!("Checking the link", "Vérification du lien") } else { common::CONTINUE.get() }}
                     </Button>
                 </div>
             </form>
@@ -112,10 +109,7 @@ fn Choose(code: String, joining: Joining) -> impl IntoView {
             t!("The owner of this server invited you. Choose a name and a password.", "Le propriétaire de ce serveur vous a invité. Choisissez un nom et un mot de passe.").to_owned(),
         ),
         Joining::Password { name } => (
-            t!(
-                format!("Choose a new password for {name}"),
-                format!("Choisissez un nouveau mot de passe pour {name}")
-            ),
+            tf!("Choose a new password for {name}", "Choisissez un nouveau mot de passe pour {name}"),
             t!("The owner of this server made this link for you. Every browser signed in to your account is signed out.", "Le propriétaire de ce serveur a créé ce lien pour vous. Tous les navigateurs connectés à votre compte sont déconnectés.")
                 .to_owned(),
         ),
@@ -143,13 +137,13 @@ fn Choose(code: String, joining: Joining) -> impl IntoView {
             }>
                 {new_account.then(|| view! {
                     <Field
-                        label={t!("Name", "Nom")} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                        label={common::NAME.get()} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
                         error=form.error(Place::Name)
                         hint={t!("Letters from A to Z, digits, dots, dashes and underscores.", "Lettres de A à Z, chiffres, points, tirets et tirets bas.")}
                     />
                 })}
                 <Field
-                    label={t!("Password", "Mot de passe")} purpose=Purpose::NewPassword value=password
+                    label={common::PASSWORD.get()} purpose=Purpose::NewPassword value=password
                     autofocus=!new_account disabled=form.busy
                     error=form.error(Place::Password) hint=password_rule()
                 />

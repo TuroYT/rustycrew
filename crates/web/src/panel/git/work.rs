@@ -9,7 +9,7 @@ use crate::router::Route;
 use crate::ui::{Overlay, Toast};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{
     GitBranches, GitCancel, GitCommit, GitDraftMessage, GitPull, GitPush, GitSwitch, PrCreate,
     PrText, Rpc,
@@ -177,10 +177,7 @@ pub fn open_request(
         let end = run.step(Step::Request, call).await.map(|request| {
             then();
             Success {
-                title: t!(
-                    format!("Created {} #{}", term.short, request.number),
-                    format!("{} #{} créée", term.short, request.number)
-                ),
+                title: tf!("Created {} #{}", "{} #{} créée", term.short, request.number),
                 text: Some(request.title),
             }
         });
@@ -286,9 +283,9 @@ impl Run {
             return Ok(Success {
                 title: t!("Pulled", "Pull effectué").into(),
                 text: names.map(|(branch, from)| {
-                    t!(
-                        format!("Updated {branch} from {from}"),
-                        format!("{branch} mise à jour depuis {from}")
+                    tf!(
+                        "Updated {branch} from {from}",
+                        "{branch} mise à jour depuis {from}"
                     )
                 }),
             });
@@ -308,9 +305,9 @@ impl Run {
             (Some(commit), pushed) => {
                 let short = sha(&commit.sha);
                 let title = if pushed.is_some() {
-                    t!(format!("Pushed {short}"), format!("Commit {short} envoyé"))
+                    tf!("Pushed {short}", "Commit {short} envoyé")
                 } else {
-                    t!(format!("Committed {short}"), format!("Commit {short} créé"))
+                    tf!("Committed {short}", "Commit {short} créé")
                 };
                 Success {
                     title,
@@ -321,7 +318,7 @@ impl Run {
                 title: t!("Pushed", "Push effectué").into(),
                 text: pushed.and_then(|status| {
                     let to = status.upstream?;
-                    Some(t!(format!("To {to}"), format!("Vers {to}")))
+                    Some(tf!("To {to}", "Vers {to}"))
                 }),
             },
         })
@@ -384,9 +381,9 @@ impl Run {
         let toasts = self.app.ui.toasts;
         let kept = commit.map(|commit| {
             let short = sha(&commit.sha);
-            t!(
-                format!("Commit {short} was kept."),
-                format!("Le commit {short} a été conservé.")
+            tf!(
+                "Commit {short} was kept.",
+                "Le commit {short} a été conservé."
             )
         });
         let mut state = State::Idle;

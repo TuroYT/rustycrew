@@ -6,7 +6,7 @@ use crate::ui::{Glyph, Icon, refocus, scroll_to};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::custom::custom_attribute;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use wasm_bindgen::JsCast;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -265,7 +265,7 @@ fn message(
         .into_any(),
         Kind::More(left) => view! {
             <button type="button" class="tree-row tree-more" style=("--depth", depth) on:click=more>
-                {t!(format!("Show more ({left} left)"), format!("Afficher plus (encore {left})"))}
+                {tf!("Show more ({left} left)", "Afficher plus (encore {left})")}
             </button>
         }
         .into_any(),

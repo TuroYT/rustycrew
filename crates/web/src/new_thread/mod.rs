@@ -19,7 +19,7 @@ use crate::ui::{Button, Icon, InlineButton, InlineTone, Kind, Overlay, Size, Toa
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use projects::ProjectPicker;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{ProjectScratch, ThreadCreate, ThreadCreateBeside};
 use rustycrew_proto::{Project, ProjectId, RpcError, RunConfig, ShellChange, WorkspaceKind};
 
@@ -122,7 +122,7 @@ pub fn NewThread(
                 <Show when=move || id.with(Option::is_some)>
                     <li class="crumb-project"><span class="truncate" dir="auto">{name}</span></li>
                 </Show>
-                <Crumb>{t!("New thread", "Nouveau fil")}</Crumb>
+                <Crumb>{common::NEW_THREAD.get()}</Crumb>
             }
             actions=move || view! {
                 <Show when=move || id.with(Option::is_some)><DetailsToggle/></Show>
@@ -148,7 +148,7 @@ fn NoProjects() -> impl IntoView {
                     kind=Kind::Primary size=Size::Sm icon=Icon::Plus disabled=locked
                     on:click=move |_| app.ui.show(Overlay::AddProject)
                 >
-                    {t!("Add project", "Ajouter un projet")}
+                    {common::ADD_PROJECT.get()}
                 </Button>
                 <Button
                     kind=Kind::Outline size=Size::Sm icon=Icon::MessageSquareDashed disabled=locked
@@ -449,11 +449,8 @@ fn start(
             app.router.go(to);
         } else {
             app.ui.toasts.with_action(
-                t!(
-                    format!("Started \"{}\"", thread.title),
-                    format!("Fil « {} » démarré", thread.title)
-                ),
-                t!("Open", "Ouvrir"),
+                tf!("Started \"{}\"", "Fil « {} » démarré", thread.title),
+                common::OPEN.get(),
                 move || {
                     app.router.go(to.clone());
                 },

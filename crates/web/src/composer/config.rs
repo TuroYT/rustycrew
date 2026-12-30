@@ -3,7 +3,7 @@
 //! What can be chosen comes from `Capabilities` and `ModelInfo`, never from an agent's name.
 
 use crate::fuzzy;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::{
     AgentInfo, AgentStatus, ModelInfo, ModelOption, PermissionMode, RunConfig, Settings,
 };
@@ -16,7 +16,7 @@ pub fn status_note(status: &AgentStatus) -> &'static str {
         AgentStatus::SignedOut { .. } => t!("Signed out", "Déconnecté"),
         AgentStatus::Error { .. } => t!("Does not start", "Ne démarre pas"),
         AgentStatus::Disabled => t!("Turned off", "Désactivé"),
-        AgentStatus::Unknown => t!("Unknown state", "État inconnu"),
+        AgentStatus::Unknown => common::UNKNOWN_STATE.get(),
     }
 }
 

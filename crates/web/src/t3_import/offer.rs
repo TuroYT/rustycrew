@@ -6,7 +6,7 @@ use crate::ui::{Button, Glyph, Icon, Kind, Overlay, Size};
 use crate::welcome::Part;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text};
 use rustycrew_proto::rpc::ImportFind;
 
 /// Set once somebody answered, on this device.
@@ -82,7 +82,7 @@ pub fn SidebarOffer() -> impl IntoView {
                 <Glyph icon=Icon::FolderSearch/>
                 <p>{WORDS.get()}</p>
                 <button
-                    type="button" class="corner-button" aria-label=t!("Not now", "Plus tard") data-tip=t!("Not now", "Plus tard")
+                    type="button" class="corner-button" aria-label=common::NOT_NOW.get() data-tip=common::NOT_NOW.get()
                     on:click=move |_| offer.dismiss()
                 >
                     <Glyph icon=Icon::X/>
@@ -116,7 +116,7 @@ pub fn WelcomeOffer() -> impl IntoView {
                         <small>{WORDS.get()}</small>
                     </span>
                     <Button kind=Kind::Ghost size=Size::Sm on:click=move |_| offer.dismiss()>
-                        {t!("Not now", "Plus tard")}
+                        {common::NOT_NOW.get()}
                     </Button>
                     <Button size=Size::Sm on:click=move |_| app.ui.show(Overlay::ImportT3(None))>
                         {t!("See what it brings…", "Voir ce que ça apporte…")}

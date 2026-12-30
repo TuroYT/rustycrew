@@ -11,7 +11,7 @@ use crate::ui::{Button, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{self as wire, MIN_PASSWORD_CHARS, check_name, check_password};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 
 /// What is wrong with a form: under one field, or under all of them.
@@ -106,9 +106,9 @@ pub(super) fn Submit(form: Form, label: &'static str, busy_label: &'static str) 
 }
 
 pub(super) fn password_rule() -> String {
-    t!(
-        format!("{MIN_PASSWORD_CHARS} characters or more."),
-        format!("{MIN_PASSWORD_CHARS} caractères au minimum.")
+    tf!(
+        "{MIN_PASSWORD_CHARS} characters or more.",
+        "{MIN_PASSWORD_CHARS} caractères au minimum."
     )
 }
 
@@ -138,10 +138,7 @@ pub fn SetUp() -> impl IntoView {
         form.send(checks, async move { api::set_up(&filled).await });
     };
     view! {
-        <Standalone title=t!(
-            format!("Set up {PRODUCT} Connect"),
-            format!("Configurer {PRODUCT} Connect")
-        )>
+        <Standalone title=tf!("Set up {PRODUCT} Connect", "Configurer {PRODUCT} Connect")>
             <p class="muted">
                 {t!("This server has no owner yet. Your account will manage it, and will list the machines you add.", "Ce serveur n’a pas encore de propriétaire. Votre compte le gérera et listera les machines que vous ajoutez.")}
             </p>
@@ -154,11 +151,11 @@ pub fn SetUp() -> impl IntoView {
                     error=form.error(Place::Code) hint={t!("It is in the log of the server, new at each start.", "Il est dans le journal du serveur et change à chaque démarrage.")}
                 />
                 <Field
-                    label={t!("Name", "Nom")} purpose=Purpose::Name value=name disabled=form.busy
+                    label={common::NAME.get()} purpose=Purpose::Name value=name disabled=form.busy
                     error=form.error(Place::Name) hint={t!("Letters from A to Z, digits, dots, dashes and underscores.", "Lettres de A à Z, chiffres, points, tirets et tirets bas.")}
                 />
                 <Field
-                    label={t!("Password", "Mot de passe")} purpose=Purpose::NewPassword value=password disabled=form.busy
+                    label={common::PASSWORD.get()} purpose=Purpose::NewPassword value=password disabled=form.busy
                     error=form.error(Place::Password) hint=password_rule()
                 />
                 <Submit form label={t!("Create account", "Créer le compte")} busy_label={t!("Creating account", "Création du compte")}/>
@@ -222,11 +219,11 @@ fn SignUp(adding: bool, sign_in: impl Fn() + Copy + Send + Sync + 'static) -> im
                 submit();
             }>
                 <Field
-                    label={t!("Name", "Nom")} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                    label={common::NAME.get()} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
                     error=form.error(Place::Name) hint={t!("Letters from A to Z, digits, dots, dashes and underscores.", "Lettres de A à Z, chiffres, points, tirets et tirets bas.")}
                 />
                 <Field
-                    label={t!("Password", "Mot de passe")} purpose=Purpose::NewPassword value=password disabled=form.busy
+                    label={common::PASSWORD.get()} purpose=Purpose::NewPassword value=password disabled=form.busy
                     error=form.error(Place::Password) hint=password_rule()
                 />
                 <Show when=move || legal.get()>
@@ -288,11 +285,11 @@ fn SignIn(
                 submit();
             }>
                 <Field
-                    label={t!("Name", "Nom")} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                    label={common::NAME.get()} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
                     error=form.error(Place::Name)
                 />
                 <Field
-                    label={t!("Password", "Mot de passe")} purpose=Purpose::Password value=password disabled=form.busy
+                    label={common::PASSWORD.get()} purpose=Purpose::Password value=password disabled=form.busy
                     error=form.error(Place::Password)
                 />
                 <Submit form label={t!("Sign in", "Se connecter")} busy_label={t!("Signing in", "Connexion")}/>

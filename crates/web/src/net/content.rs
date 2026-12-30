@@ -9,7 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{Attachment, ErrorCode, MEDIA_TYPES, RpcError};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -121,9 +121,9 @@ pub fn save(app: App, file: Attachment, busy: RwSignal<bool>) {
         let _ = busy.try_set(false);
         if let Err(error) = outcome {
             let name = &file.name;
-            let title = t!(
-                format!("Could not download {name}"),
-                format!("Impossible de télécharger {name}")
+            let title = tf!(
+                "Could not download {name}",
+                "Impossible de télécharger {name}"
             );
             app.ui.toasts.show(Toast::error(title).text(error.message));
         }

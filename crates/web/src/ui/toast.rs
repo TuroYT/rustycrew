@@ -13,7 +13,7 @@ use super::small::Spinner;
 use crate::app::use_app;
 use leptos::html;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::ThreadId;
 use std::sync::Arc;
 use std::time::Duration;
@@ -212,9 +212,9 @@ impl Toasts {
 
     /// The server came back as another version than this page.
     pub fn updated(&self, version: &str) {
-        let toast = Toast::info(t!(
-            format!("The server now runs version {version}."),
-            format!("Le serveur est passé à la version {version}.")
+        let toast = Toast::info(tf!(
+            "The server now runs version {version}.",
+            "Le serveur est passé à la version {version}."
         ))
         .action(t!("Reload the page", "Recharger la page"), || {
             let _ = location().reload();

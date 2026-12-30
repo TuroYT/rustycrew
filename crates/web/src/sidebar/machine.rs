@@ -5,7 +5,7 @@ use crate::app::use_app;
 use crate::net::Connection;
 use crate::ui::{Glyph, Icon, MenuButton, MenuEntry};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 
 #[component]
 pub fn MachineButton(
@@ -17,7 +17,7 @@ pub fn MachineButton(
     let lost = Memo::new(move |_| status.with(|status| *status != Connection::Live));
     view! {
         <MenuButton
-            label=Signal::derive(move || t!(format!("Machine: {}", name.get()), format!("Machine : {}", name.get())))
+            label=Signal::derive(move || tf!("Machine: {}", "Machine : {}", name.get()))
             entries class="brand machine-switcher"
         >
             <img src=crate::router::file("icon.svg") alt="" width="16" height="16"/>

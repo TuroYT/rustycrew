@@ -1,6 +1,6 @@
 //! Which changes to show, and whether they can be asked for yet.
 
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,12 +61,7 @@ pub fn title(choice: &Choice, turns: &[Turn], commits: &[Commit]) -> String {
         Choice::Fixed(DiffScope::Turn { turn_id }) => {
             turns.iter().find(|turn| turn.id == *turn_id).map_or_else(
                 || t!("Turn", "Tour").into(),
-                |turn| {
-                    t!(
-                        format!("Turn {}", turn.ordinal),
-                        format!("Tour {}", turn.ordinal)
-                    )
-                },
+                |turn| tf!("Turn {}", "Tour {}", turn.ordinal),
             )
         }
         Choice::Fixed(DiffScope::Commit { sha }) => commits

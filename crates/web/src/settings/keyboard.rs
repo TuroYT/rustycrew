@@ -15,7 +15,7 @@ use crate::ui::{
     SelectOption, Size, TextField, button_classes,
 };
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::Keybinding;
 use rustycrew_proto::shortcuts::check_chord;
 
@@ -238,15 +238,15 @@ fn KeyRow(
             );
         }
         if let Err(error) = &line.chord {
-            out.push(t!(
-                format!("The keys cannot be read: {error}."),
-                format!("Les touches sont illisibles : {error}.")
+            out.push(tf!(
+                "The keys cannot be read: {error}.",
+                "Les touches sont illisibles : {error}."
             ));
         }
         if let Err(error) = &line.when {
-            out.push(t!(
-                format!("The condition cannot be read: {error}."),
-                format!("La condition est illisible : {error}.")
+            out.push(tf!(
+                "The condition cannot be read: {error}.",
+                "La condition est illisible : {error}."
             ));
         }
         let (all, at) = lines.with(|all| (all.clone(), entry.line));
@@ -254,9 +254,10 @@ fn KeyRow(
             let others = shortcuts::conflicts(&all, at);
             if !others.is_empty() {
                 let names: Vec<String> = others.into_iter().map(title_of).collect();
-                out.push(t!(
-                    format!("Conflicts with {}.", names.join(", ")),
-                    format!("En conflit avec {}.", names.join(", "))
+                out.push(tf!(
+                    "Conflicts with {}.",
+                    "En conflit avec {}.",
+                    names.join(", ")
                 ));
             }
         }
@@ -334,7 +335,7 @@ fn KeyRow(
             <div class="key-controls">
                 <button
                     type="button" class="key-button" disabled=locked
-                    aria-label={t!(format!("Change the shortcut of {title}"), format!("Changer le raccourci de {title}"))}
+                    aria-label={tf!("Change the shortcut of {title}", "Changer le raccourci de {title}")}
                     data-tip=tip
                     on:click=open_edit.clone()
                 >
@@ -350,7 +351,7 @@ fn KeyRow(
                         <Glyph icon=Icon::ChevronDown/>
                     </button>
                     <MenuButton
-                        label={t!(format!("More for {title}"), format!("Plus d’options pour {title}"))} disabled=locked
+                        label={tf!("More for {title}", "Plus d’options pour {title}")} disabled=locked
                         entries=move || {
                             let remove = remove;
                             vec![MenuEntry::item(t!("Remove", "Retirer"), remove).icon(Icon::X).danger().into()]
@@ -482,7 +483,7 @@ fn RuleDialog(
         let save = save.clone();
         move || {
             view! {
-                <Button on:click=move |_| on_close.run(())>{t!("Cancel", "Annuler")}</Button>
+                <Button on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
                 <Button
                     kind=Kind::Primary disabled=Signal::derive(move || !ready.get())
                     busy=Signal::derive(move || status.get() == Status::Saving)
@@ -496,19 +497,20 @@ fn RuleDialog(
     };
     let title = match &what {
         Editing::New => t!("New keybinding", "Nouveau raccourci").to_owned(),
-        Editing::Rule(line) => t!(
-            format!("Shortcut for {}", title_of(&line.source.command)),
-            format!("Raccourci pour {}", title_of(&line.source.command))
+        Editing::Rule(line) => tf!(
+            "Shortcut for {}",
+            "Raccourci pour {}",
+            title_of(&line.source.command)
         ),
     };
     view! {
         <Dialog title on_close=move |()| on_close.run(()) footer=Box::new(footer)>
             {matches!(what, Editing::New).then(|| view! {
                 <div class="field">
-                    <span class="field-label">{t!("Command", "Commande")}</span>
+                    <span class="field-label">{common::COMMAND.get()}</span>
                     <Combobox
                         options=commands value=command on_change=move |id: String| command.set(id)
-                        label={t!("Command", "Commande")} search={t!("Search commands", "Rechercher une commande")} empty={t!("No results found.", "Aucun résultat.")}
+                        label={common::COMMAND.get()} search={t!("Search commands", "Rechercher une commande")} empty={t!("No results found.", "Aucun résultat.")}
                         class=format!("{} select", button_classes(Kind::Outline, Size::Normal))
                     >
                         <span class="select-value truncate">
@@ -534,12 +536,12 @@ fn RuleDialog(
             />
             <TextField
                 label={t!("When", "Quand")} value=when mono=true placeholder={t!("Always", "Toujours")}
-                hint={t!(format!("Leave empty to always apply. Names: {}.", NAMES.join(", ")), format!("Laissez vide pour toujours l’appliquer. Noms : {}.", NAMES.join(", ")))}
+                hint={tf!("Leave empty to always apply. Names: {}.", "Laissez vide pour toujours l’appliquer. Noms : {}.", NAMES.join(", "))}
                 error=Signal::derive(move || condition.get().err())
             />
             {move || preview.get().filter(|names| !names.is_empty()).map(|names| view! {
                 <p class="note-error" role="alert">
-                    {t!(format!("Conflicts with {}. Both would answer these keys.", names.join(", ")), format!("En conflit avec {}. Les deux répondraient à ces touches.", names.join(", ")))}
+                    {tf!("Conflicts with {}. Both would answer these keys.", "En conflit avec {}. Les deux répondraient à ces touches.", names.join(", "))}
                 </p>
             })}
         </Dialog>

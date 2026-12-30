@@ -11,7 +11,7 @@ use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::link::{LINK_CODE_CHARS, LinkAsk, LinkOffer, LinkStep};
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 
 /// How often the answer of the machine is asked for, in milliseconds.
@@ -199,19 +199,19 @@ pub fn Add() -> impl IntoView {
                             error=problem hint={t!("8 characters. They work for 15 minutes.", "8 caractères, valables 15 minutes.")}
                         />
                         <div class="standalone-actions">
-                            <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">{t!("Continue", "Continuer")}</Button>
+                            <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">{common::CONTINUE.get()}</Button>
                         </div>
                     </form>
                 }.into_any(),
                 View::Approving { name } => view! {
-                    <h1 class="cut-lg" dir="auto">{t!(format!("{name} was added"), format!("{name} a été ajoutée"))}</h1>
+                    <h1 class="cut-lg" dir="auto">{tf!("{name} was added", "{name} a été ajoutée")}</h1>
                     <p class="connect-wait" role="status">
                         <Spinner/>
                         <span>{t!("Approving this browser on ", "Autorisation de ce navigateur sur ")}<bdi>{name}</bdi></span>
                     </p>
                 }.into_any(),
                 View::Done { name, machine, approved } => view! {
-                    <h1 class="cut-lg" dir="auto">{t!(format!("{name} was added"), format!("{name} a été ajoutée"))}</h1>
+                    <h1 class="cut-lg" dir="auto">{tf!("{name} was added", "{name} a été ajoutée")}</h1>
                     <p role="status">
                         {if approved {
                             t!("It is linked to your account, and this browser is approved on it.", "Elle est liée à votre compte, et ce navigateur y est autorisé.")
@@ -256,13 +256,13 @@ fn Offer(
         step,
         ..
     } = offer;
-    let title = t!(format!("Add {name}?"), format!("Ajouter {name} ?"));
+    let title = tf!("Add {name}?", "Ajouter {name} ?");
     view! {
         <h1 class="cut-lg" dir="auto">{title}</h1>
         <dl class="connect-facts">
             <dt>{t!("System", "Système")}</dt><dd>{system}</dd>
-            <dt>{t!("Address", "Adresse")}</dt><dd class="mono">{address}</dd>
-            <dt>{PRODUCT}</dt><dd>{t!(format!("Version {version}"), format!("Version {version}"))}</dd>
+            <dt>{common::ADDRESS.get()}</dt><dd class="mono">{address}</dd>
+            <dt>{PRODUCT}</dt><dd>{tf!("Version {version}", "Version {version}")}</dd>
         </dl>
         {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
         {match step {
@@ -289,7 +289,7 @@ fn Offer(
                 </p>
                 <div class="standalone-actions">
                     <Button kind=Kind::Primary size=Size::Sm busy on:click=move |_| ask()>{t!("Add machine", "Ajouter la machine")}</Button>
-                    <PageLink to=Page::Machines class="connect-link">{t!("Cancel", "Annuler")}</PageLink>
+                    <PageLink to=Page::Machines class="connect-link">{common::CANCEL.get()}</PageLink>
                 </div>
             }.into_any(),
         }}

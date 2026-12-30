@@ -20,7 +20,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use pick::{Key, Scope, import_words, is_gone, is_wanted, key, shown};
 use rows::Folder;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::SessionsList;
 use rustycrew_proto::{PastSession, ProjectId, SessionFolder, SessionList};
 use std::collections::{BTreeSet, HashMap};
@@ -219,7 +219,7 @@ pub fn PastSessions(project: Option<ProjectId>) -> impl IntoView {
     };
     let footer = move || {
         view! {
-            <Button on:click=move |_| close()>{t!("Cancel", "Annuler")}</Button>
+            <Button on:click=move |_| close()>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary disabled=nothing on:click=import>
                 {move || {
                     let (new, behind) = count.get();
@@ -300,11 +300,8 @@ fn Body(finder: Finder) -> impl IntoView {
         Ok(Look::Failed(why)) => view! {
             <div class="sessions-none" role="alert">
                 <Glyph icon=Icon::TriangleAlert/>
-                <p>{t!(
-                    format!("Could not read the past sessions. {why}"),
-                    format!("Impossible de lire les sessions passées. {why}")
-                )}</p>
-                <Button size=Size::Sm on:click=move |_| finder.find()>{t!("Retry", "Réessayer")}</Button>
+                <p>{tf!("Could not read the past sessions. {why}", "Impossible de lire les sessions passées. {why}")}</p>
+                <Button size=Size::Sm on:click=move |_| finder.find()>{common::RETRY.get()}</Button>
             </div>
         }
         .into_any(),

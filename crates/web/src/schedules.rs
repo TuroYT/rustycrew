@@ -14,7 +14,7 @@ use crate::ui::{
 use data::{Defaults, Form, TEMPLATES, Template, Unit, When, Where};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{ScheduleDelete, ScheduleRunNow, ScheduleSave};
 use rustycrew_proto::{
     Millis, RunConfig, RunStatus, Schedule, ScheduleId, ScheduleTarget, WorkspaceKind,
@@ -122,10 +122,7 @@ fn Empty(editing: RwSignal<Option<Draft>>, locked: Signal<bool>) -> impl IntoVie
                     </div>
                     <Button
                         size=Size::Xs kind=Kind::Outline disabled=locked
-                        attr:aria-label=t!(
-                            format!("Use the template {}", template.name.get()),
-                            format!("Utiliser le modèle {}", template.name.get())
-                        )
+                        attr:aria-label=tf!("Use the template {}", "Utiliser le modèle {}", template.name.get())
                         on:click=move |_| editing.set(Some(Draft::Template(template)))
                     >
                         {t!("Use template", "Utiliser le modèle")}
@@ -174,17 +171,14 @@ fn target_text(app: App, target: &ScheduleTarget) -> String {
                 || t!("a removed project", "un projet supprimé").to_owned(),
                 |p| p.name,
             );
-            t!(
-                format!("New thread in {name}"),
-                format!("Nouveau fil dans {name}")
-            )
+            tf!("New thread in {name}", "Nouveau fil dans {name}")
         }
         ScheduleTarget::Thread { thread_id } => {
             let title = app.shell.thread(thread_id).map_or_else(
                 || t!("a thread that no longer exists", "un fil qui n’existe plus").to_owned(),
                 |t| t.title,
             );
-            t!(format!("Continues {title}"), format!("Continue {title}"))
+            tf!("Continues {title}", "Continue {title}")
         }
         ScheduleTarget::Unknown => t!(
             "Update to see what it starts",
@@ -279,10 +273,7 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) 
                 .unwrap_or_default();
             app.ui.ask(
                 Question::new(
-                    t!(
-                        format!("Delete \"{name}\"?"),
-                        format!("Supprimer « {name} » ?")
-                    ),
+                    tf!("Delete \"{name}\"?", "Supprimer « {name} » ?"),
                     t!(
                         "This cannot be undone. Threads it already started are kept.",
                         "Cette action est définitive. Les fils déjà lancés sont conservés."
@@ -347,10 +338,7 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) 
                         view! {
                             <input
                                 type="checkbox" role="switch" class="toggle"
-                                aria-label=t!(
-                                    format!("Enable {switch_name}"),
-                                    format!("Activer {switch_name}")
-                                )
+                                aria-label=tf!("Enable {switch_name}", "Activer {switch_name}")
                                 prop:checked=enabled
                                 disabled=move || locked.get() || saving.get()
                                 on:change=move |event| toggle(event_target_checked(&event))
@@ -358,15 +346,12 @@ fn Item(id: ScheduleId, editing: RwSignal<Option<Draft>>, locked: Signal<bool>) 
                         }
                     }}
                     <MenuButton
-                        label=t!(
-                            format!("More for {menu_name}"),
-                            format!("Plus pour {menu_name}")
-                        ) disabled=locked
+                        label=tf!("More for {menu_name}", "Plus pour {menu_name}") disabled=locked
                         entries=move || vec![
                             MenuEntry::item(t!("Edit", "Modifier"), move || edit.run(())).icon(Icon::Pencil).into(),
                             MenuEntry::item(t!("Run now", "Lancer maintenant"), move || run_now.run(())).icon(Icon::Play).into(),
                             MenuEntry::Separator,
-                            MenuEntry::item(t!("Delete", "Supprimer"), move || remove.run(()))
+                            MenuEntry::item(common::DELETE.get(), move || remove.run(()))
                                 .icon(Icon::Trash2)
                                 .danger()
                                 .into(),
@@ -506,7 +491,7 @@ fn Editor(draft: Draft, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let create = spec.is_none();
     let footer = move || {
         view! {
-            <Button on:click=move |_| on_close.run(())>{t!("Cancel", "Annuler")}</Button>
+            <Button on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary busy=saving on:click=move |_| save()>
                 {if create { t!("Create task", "Créer la tâche") } else { t!("Save task", "Enregistrer") }}
             </Button>
@@ -516,11 +501,11 @@ fn Editor(draft: Draft, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     view! {
         <Dialog title=title size="large" on_close=move |()| on_close.run(()) footer=Box::new(footer)>
             <TextField
-                label={t!("Name", "Nom")} value=fields.name placeholder={t!("e.g. Check the tests every morning", "ex. Vérifier les tests chaque matin")}
+                label={common::NAME.get()} value=fields.name placeholder={t!("e.g. Check the tests every morning", "ex. Vérifier les tests chaque matin")}
                 autofocus=true
             />
             <div class="field">
-                <span class="setting-label">{t!("Project", "Projet")}</span>
+                <span class="setting-label">{common::PROJECT.get()}</span>
                 <ProjectPick fields/>
             </div>
             <div class="field">
@@ -561,7 +546,7 @@ fn ProjectPick(fields: Fields) -> impl IntoView {
     });
     view! {
         <Select
-            options=projects label={t!("Project", "Projet")} placeholder={t!("Select a project", "Choisissez un projet")}
+            options=projects label={common::PROJECT.get()} placeholder={t!("Select a project", "Choisissez un projet")}
             disabled=Signal::derive(move || fields.target.get() == Where::Thread)
             value=Signal::derive(move || fields.project.get().map(|p| p.to_string()).unwrap_or_default())
             on_change=move |p: String| fields.project.set(Some(p.into()))
@@ -611,9 +596,9 @@ fn Destination(fields: Fields) -> impl IntoView {
             {move || match fields.target.get() {
                 Where::NewThread => view! {
                     <div class="field">
-                        <span class="setting-label">{t!("Workspace", "Espace de travail")}</span>
+                        <span class="setting-label">{common::WORKSPACE.get()}</span>
                         <Segmented
-                            label={t!("Workspace", "Espace de travail")}
+                            label={common::WORKSPACE.get()}
                             options=vec![
                                 (WorkspaceKind::Worktree, t!("Create a new worktree", "Nouveau worktree")),
                                 (WorkspaceKind::Local, t!("Use the project checkout", "Copie du projet")),

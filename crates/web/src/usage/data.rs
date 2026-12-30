@@ -3,7 +3,7 @@
 //! Nothing here touches the browser, so all of it is tested on the host.
 
 use crate::prefs::UsagePeriod;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::{Millis, TokenUsage, UsageBucket, UsageRow};
 use std::collections::BTreeMap;
 
@@ -208,10 +208,7 @@ impl Slot {
     pub fn long(self) -> String {
         match self {
             Self::Day(day) => day.long(),
-            Self::Week(monday) => t!(
-                format!("Week of {}", monday.long()),
-                format!("Semaine du {}", monday.long())
-            ),
+            Self::Week(monday) => tf!("Week of {}", "Semaine du {}", monday.long()),
             Self::Month(first) => {
                 let (year, month, _) = civil_from_days(first.0);
                 format!("{} {year}", MONTHS[month as usize - 1].get())

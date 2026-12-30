@@ -12,7 +12,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::{Text, t, text};
+use rustycrew_i18n::{Text, common, t, text, tf};
 use rustycrew_proto::rpc::{GitTotals, PrRefresh};
 use rustycrew_proto::{
     DiffScope, DiffTotals, GitOperation, GitProgress, GitStatus, GitTarget, Millis, ProjectId,
@@ -186,7 +186,7 @@ fn Running(repo: Repo, running: Memo<Option<Progress>>, stopping: RwSignal<bool>
                 <Button
                     kind=Kind::GhostDestructive size=Size::Xs disabled=stopping
                     on:click=move |_| work::cancel(repo.app, &repo.thread())
-                >{t!("Cancel", "Annuler")}</Button>
+                >{common::CANCEL.get()}</Button>
             </span>
         </Show>
     }
@@ -295,10 +295,7 @@ fn entries(repo: Repo, status: &GitStatus) -> Vec<MenuEntry> {
         entries.push(entry(repo, "Push".into(), Icon::CloudUpload, reason, push)); // not translated
         if !plan::has_open_request(status) {
             let reason = plan::request_obstacle(status);
-            let label = t!(
-                format!("Create {}", term.short),
-                format!("Créer la {}", term.short)
-            );
+            let label = tf!("Create {}", "Créer la {}", term.short);
             let icon = Icon::GitPullRequestArrow;
             entries.push(entry(repo, label, icon, reason, move || {
                 begin(repo, Action::Request);
@@ -306,15 +303,10 @@ fn entries(repo: Repo, status: &GitStatus) -> Vec<MenuEntry> {
         }
     }
     let note = if status.branch.is_none() {
-        Some(t!(
-            format!(
-                "Detached HEAD: create and check out a branch to enable push and {} actions.",
-                term.long
-            ),
-            format!(
-                "HEAD détachée : créez une branche et placez-vous dessus pour le push et la {}.",
-                term.long
-            )
+        Some(tf!(
+            "Detached HEAD: create and check out a branch to enable push and {} actions.",
+            "HEAD détachée : créez une branche et placez-vous dessus pour le push et la {}.",
+            term.long
         ))
     } else if status.behind > 0 && status.files.is_empty() {
         Some(
@@ -383,9 +375,7 @@ fn totals(branch: DiffTotals, uncommitted: Option<&DiffTotals>, current: Option<
             deletions: totals.deletions,
         },
         None => Totals {
-            label: branch
-                .base
-                .map(|base| t!(format!("vs {base}"), format!("vs {base}"))),
+            label: branch.base.map(|base| tf!("vs {base}", "vs {base}")),
             additions: branch.additions,
             deletions: branch.deletions,
         },

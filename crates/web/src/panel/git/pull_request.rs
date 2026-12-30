@@ -12,7 +12,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{PrDetailGet, PrRefresh};
 use rustycrew_proto::{Mergeable, PrDetail, PrState, ReviewDecision, ThreadId};
 use std::time::Duration;
@@ -27,7 +27,7 @@ fn state_name(state: PrState) -> &'static str {
         PrState::Open => t!("Open", "Ouverte"),
         PrState::Merged => t!("Merged", "Fusionnée"),
         PrState::Closed => t!("Closed", "Fermée"),
-        PrState::Unknown => t!("Unknown state", "État inconnu"),
+        PrState::Unknown => common::UNKNOWN_STATE.get(),
     }
 }
 
@@ -180,15 +180,15 @@ pub fn PullRequestPanel(thread_id: ThreadId, number: u64) -> impl IntoView {
                 <div class="empty">
                     <h2>{t!("The pull request could not be read", "Impossible de lire la pull request")}</h2>
                     <pre class="panel-failure">{error.message}</pre>
-                    <Button on:click=retry>{t!("Try again", "Réessayer")}</Button>
+                    <Button on:click=retry>{common::TRY_AGAIN.get()}</Button>
                 </div>
             }
             .into_any(),
             Load::Ready(None) => view! {
                 <div class="empty">
-                    <h2>{t!(format!("Pull request #{number} was not found"), format!("Pull request #{number} introuvable"))}</h2>
+                    <h2>{tf!("Pull request #{number} was not found", "Pull request #{number} introuvable")}</h2>
                     <p>{t!("It may have been deleted, or the gh tool of the server cannot see it.", "Elle a peut-être été supprimée, ou l’outil gh du serveur ne la voit pas.")}</p>
-                    <Button on:click=retry>{t!("Try again", "Réessayer")}</Button>
+                    <Button on:click=retry>{common::TRY_AGAIN.get()}</Button>
                 </div>
             }
             .into_any(),
@@ -234,7 +234,7 @@ fn Detail(
                     </p>
                     {conflicts.then(|| view! {
                         <p class="request-conflict">
-                            <Glyph icon=Icon::TriangleAlert/>{t!(format!("Conflicts with {}", pr.base), format!("En conflit avec {}", pr.base))}
+                            <Glyph icon=Icon::TriangleAlert/>{tf!("Conflicts with {}", "En conflit avec {}", pr.base)}
                         </p>
                     })}
                     <div class="request-links">

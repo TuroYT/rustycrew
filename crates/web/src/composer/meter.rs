@@ -1,7 +1,7 @@
 //! How full the context of the conversation is.
 
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::ContextUsage;
 
 /// From this share on, the meter warns that the agent will soon have to forget.
@@ -44,22 +44,17 @@ pub fn describe(used: u64, window: Option<u64>) -> String {
             } else {
                 ""
             };
-            t!(
-                format!(
-                    "Context {share}% used: {} / {} tokens.{tail}",
-                    compact(used),
-                    compact(window)
-                ),
-                format!(
-                    "Contexte utilisé à {share} % : {} / {} tokens.{tail}",
-                    compact(used),
-                    compact(window)
-                )
+            tf!(
+                "Context {share}% used: {} / {} tokens.{tail}",
+                "Contexte utilisé à {share} % : {} / {} tokens.{tail}",
+                compact(used),
+                compact(window)
             )
         }
-        _ => t!(
-            format!("Context: {} tokens used.", compact(used)),
-            format!("Contexte : {} tokens utilisés.", compact(used))
+        _ => tf!(
+            "Context: {} tokens used.",
+            "Contexte : {} tokens utilisés.",
+            compact(used)
         ),
     }
 }

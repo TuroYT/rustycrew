@@ -20,7 +20,7 @@ use crate::state::open::Place;
 use crate::state::thread::Row;
 use crate::ui::{Button, Glyph, Icon, Kind as Look, Size, Spinner};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 use std::collections::HashSet;
 
@@ -406,7 +406,7 @@ fn Older(show_older: Callback<()>) -> impl IntoView {
             {move || if loading.get() {
                 view! { <Spinner/>{t!("Loading earlier turns…", "Chargement des tours précédents…")} }.into_any()
             } else if let Some(problem) = problem.get() {
-                t!(format!("Earlier turns could not be loaded. {problem} Press to try again."), format!("Impossible de charger les tours précédents. {problem} Appuyez pour réessayer.")).into_any()
+                tf!("Earlier turns could not be loaded. {problem} Press to try again.", "Impossible de charger les tours précédents. {problem} Appuyez pour réessayer.").into_any()
             } else {
                 t!("Load earlier turns", "Charger les tours précédents").into_any()
             }}
@@ -432,7 +432,7 @@ fn Origin() -> impl IntoView {
             let (icon, text, tip) = match kind {
                 OriginKind::Fork => (
                     Icon::GitFork,
-                    t!(format!("Forked from {title}"), format!("Fork de {title}")),
+                    tf!("Forked from {title}", "Fork de {title}"),
                     t!(
                         "Open source conversation",
                         "Ouvrir la conversation d’origine"
@@ -440,10 +440,7 @@ fn Origin() -> impl IntoView {
                 ),
                 OriginKind::Delegate => (
                     Icon::Bot,
-                    t!(
-                        format!("Subagent of {title}"),
-                        format!("Sous-agent de {title}")
-                    ),
+                    tf!("Subagent of {title}", "Sous-agent de {title}"),
                     t!("Open parent thread", "Ouvrir le fil parent"),
                 ),
                 _ => return None,
@@ -496,7 +493,7 @@ fn Pill() -> impl IntoView {
 fn summary(requests: usize, queued: usize) -> Option<String> {
     let parts: Vec<String> = [
         (requests > 0).then(|| t!("Waiting for you", "En attente de vous").to_owned()),
-        (queued > 0).then(|| t!(format!("{queued} queued"), format!("{queued} en file"))),
+        (queued > 0).then(|| tf!("{queued} queued", "{queued} en file")),
     ]
     .into_iter()
     .flatten()

@@ -11,7 +11,7 @@ use rustycrew_connect_api::{
     Legal, MAX_CONTACT_CHARS, MAX_HOST_CHARS, MAX_PUBLISHER_CHARS, MOST_ACCOUNTS, MOST_LOG_DAYS,
     Overview, Registration,
 };
-use rustycrew_i18n::{one, t};
+use rustycrew_i18n::{one, t, tf};
 
 /// The counts of the server, never what anyone does with it.
 #[component]
@@ -52,10 +52,7 @@ fn Counts(overview: Overview) -> impl IntoView {
         (t!("Disabled", "Désactivés"), overview.disabled.to_string()),
         (
             t!("Machines online", "Machines en ligne"),
-            t!(
-                format!("{} of {}", overview.online, overview.machines),
-                format!("{} sur {}", overview.online, overview.machines)
-            ),
+            tf!("{} of {}", "{} sur {}", overview.online, overview.machines),
         ),
         (
             t!("Active today", "Actifs aujourd’hui"),
@@ -78,17 +75,11 @@ fn Counts(overview: Overview) -> impl IntoView {
             let ago = count - 1 - index;
             let actifs = if one(*active) { "actif" } else { "actifs" };
             let tip = match ago {
-                0 => t!(
-                    format!("Today: {active} active"),
-                    format!("Aujourd’hui : {active} {actifs}")
-                ),
-                1 => t!(
-                    format!("Yesterday: {active} active"),
-                    format!("Hier : {active} {actifs}")
-                ),
-                days => t!(
-                    format!("{days} days ago: {active} active"),
-                    format!("Il y a {days} jours : {active} {actifs}")
+                0 => tf!("Today: {active} active", "Aujourd’hui : {active} {actifs}"),
+                1 => tf!("Yesterday: {active} active", "Hier : {active} {actifs}"),
+                days => tf!(
+                    "{days} days ago: {active} active",
+                    "Il y a {days} jours : {active} {actifs}"
                 ),
             };
             view! {
@@ -105,17 +96,11 @@ fn Counts(overview: Overview) -> impl IntoView {
         <figure class="srow-plain curve">
             <svg
                 viewBox=format!("0 0 {} 40", count.max(1) * 10) preserveAspectRatio="none"
-                role="img" aria-label=t!(
-                    format!("Active accounts of each of the last {count} days, at most {most}"),
-                    format!("Comptes actifs sur chacun des {count} derniers jours, {most} au plus")
-                )
+                role="img" aria-label=tf!("Active accounts of each of the last {count} days, at most {most}", "Comptes actifs sur chacun des {count} derniers jours, {most} au plus")
             >
                 {bars}
             </svg>
-            <figcaption class="note">{t!(
-                format!("Active accounts per day, last {count} days"),
-                format!("Comptes actifs par jour, {count} derniers jours")
-            )}</figcaption>
+            <figcaption class="note">{tf!("Active accounts per day, last {count} days", "Comptes actifs par jour, {count} derniers jours")}</figcaption>
         </figure>
         <p class="srow-plain note">
             {t!("This server sees you as ", "Ce serveur vous voit comme ")}<span class="mono">{overview.your_address}</span>
@@ -185,9 +170,9 @@ pub fn OpenRegistration() -> impl IntoView {
                 max_accounts,
                 ..now
             }),
-            None => problem.set(Some(t!(
-                format!("Choose a number from 1 to {MOST_ACCOUNTS}."),
-                format!("Choisissez un nombre de 1 à {MOST_ACCOUNTS}.")
+            None => problem.set(Some(tf!(
+                "Choose a number from 1 to {MOST_ACCOUNTS}.",
+                "Choisissez un nombre de 1 à {MOST_ACCOUNTS}."
             ))),
         }
     };
@@ -285,9 +270,9 @@ fn LegalForm(now: Legal) -> impl IntoView {
             {
                 Some(days) => Some(days),
                 None => {
-                    problem.set(Some(t!(
-                        format!("Keep the logs from 1 to {MOST_LOG_DAYS} days."),
-                        format!("Conservez les journaux de 1 à {MOST_LOG_DAYS} jours.")
+                    problem.set(Some(tf!(
+                        "Keep the logs from 1 to {MOST_LOG_DAYS} days.",
+                        "Conservez les journaux de 1 à {MOST_LOG_DAYS} jours."
                     )));
                     return;
                 }

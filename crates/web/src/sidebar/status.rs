@@ -8,7 +8,7 @@ use crate::router::Route;
 use crate::state::sidebar::{Label, settled_time};
 use crate::ui::{Align, Glyph, HoverCard, Icon, Mark, MarkState, PrMark, Side};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::PrDetailGet;
 use rustycrew_proto::{CheckState, CheckStatus, Millis, PrState, PullRequest, Thread, ThreadId};
 
@@ -107,7 +107,7 @@ fn state_text(state: PrState) -> &'static str {
         PrState::Open => t!("Open", "Ouverte"),
         PrState::Merged => t!("Merged", "Fusionnée"),
         PrState::Closed => t!("Closed", "Fermée"),
-        PrState::Unknown => t!("Unknown state", "État inconnu"),
+        PrState::Unknown => common::UNKNOWN_STATE.get(),
     }
 }
 
@@ -138,10 +138,7 @@ pub fn PrBadge(thread: ThreadId, #[prop(into)] pr: Signal<PullRequest>) -> impl 
         <HoverCard content=card side=Side::Beside align=Align::Start>
             <button
                 type="button" class="pr-badge tabular"
-                aria-label=move || t!(
-                    format!("Pull request {}, {}", number.get(), state_text(state.get())),
-                    format!("Pull request {}, {}", number.get(), state_text(state.get()))
-                )
+                aria-label=move || tf!("Pull request {}, {}", "Pull request {}, {}", number.get(), state_text(state.get()))
                 on:click=open
             >
                 <PrMark state/>

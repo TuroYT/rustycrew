@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::state::sidebar::Place;
 use crate::thread_actions;
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::ThreadId;
 use rustycrew_proto::rpc::ThreadSection;
 use wasm_bindgen::JsCast;
@@ -44,7 +44,7 @@ impl Drag {
             | (Drop::Settled, Place::Settled) => None,
             (Drop::Pinned(_), _) => Some(t!("Pin", "Épingler")),
             (Drop::Settled, _) => Some(t!("Settle", "Classer")),
-            (Drop::Active(_), Place::Pinned) => Some(t!("Unpin", "Désépingler")),
+            (Drop::Active(_), Place::Pinned) => Some(common::UNPIN.get()),
             (Drop::Active(_), Place::Settled) => Some(t!("Un-settle", "Rouvrir")),
             (Drop::Active(_), Place::Snoozed) => Some(t!("Wake", "Réveiller")),
         }

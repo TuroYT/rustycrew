@@ -6,7 +6,7 @@ use crate::app::use_app;
 use crate::ui::float::{Align, Side};
 use crate::ui::{Glyph, Icon, Popover};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, tf};
 use rustycrew_proto::{AgentInfo, PermissionMode, RunConfig};
 
 pub fn icon_of(mode: PermissionMode) -> Icon {
@@ -87,8 +87,8 @@ pub fn PermissionsSection(
     };
     view! {
         <div class="permissions">
-            <h3>{t!("Permissions", "Autorisations")}</h3>
-            <div class="permission-modes" role="radiogroup" aria-label={t!("Permissions", "Autorisations")} on:keydown=on_key>
+            <h3>{common::PERMISSIONS.get()}</h3>
+            <div class="permission-modes" role="radiogroup" aria-label={common::PERMISSIONS.get()} on:keydown=on_key>
                 {PermissionMode::ALL.map(|option| {
                     let is_on = Memo::new(move |_| mode.get() == option);
                     // Tab must reach one of them, also when none is chosen.
@@ -141,18 +141,13 @@ pub fn PermissionsButton(
     let tip = Signal::derive(move || {
         let keys = app.commands.shortcut("composer.permissions");
         keys.map_or_else(
-            || t!("Permissions", "Autorisations").to_owned(),
-            |keys| {
-                t!(
-                    format!("Permissions · {keys}"),
-                    format!("Autorisations · {keys}")
-                )
-            },
+            || common::PERMISSIONS.get().to_owned(),
+            |keys| tf!("Permissions · {keys}", "Autorisations · {keys}"),
         )
     });
     view! {
         <Popover
-            label=Signal::derive(move || t!(format!("Permissions: {}", mode.get().label()), format!("Autorisations : {}", mode.get().label())))
+            label=Signal::derive(move || tf!("Permissions: {}", "Autorisations : {}", mode.get().label()))
             class side=Side::Above align=Align::End panel="permissions-panel" opener tip
             disabled=Signal::derive(move || !app.shell.full_access())
             content=move |_| view! { <PermissionsSection agent config on_change/> }.into_any()

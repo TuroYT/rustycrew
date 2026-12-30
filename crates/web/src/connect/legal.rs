@@ -7,7 +7,7 @@ use super::use_connect;
 use crate::connection::Standalone;
 use leptos::prelude::*;
 use rustycrew_connect_api::Legal;
-use rustycrew_i18n::{lang, t};
+use rustycrew_i18n::{common, lang, t, tf};
 
 /// Links to the three pages, when the server has them. They open beside the form that is
 /// being filled in.
@@ -43,7 +43,7 @@ pub fn LegalPage(page: Page) -> impl IntoView {
                         _ => view! { <Notice legal/> }.into_any(),
                     },
                 }}
-                <p><a class="connect-link" href="/">{t!("Back", "Retour")}</a></p>
+                <p><a class="connect-link" href="/">{common::BACK.get()}</a></p>
             </article>
         </Standalone>
     }
@@ -76,9 +76,9 @@ fn Notice(legal: Legal) -> impl IntoView {
 fn logs_kept(days: Option<u32>) -> String {
     match days {
         Some(1) => t!("They are kept for 1 day.", "Ils sont conservés 1 jour.").to_owned(),
-        Some(days) => t!(
-            format!("They are kept for {days} days."),
-            format!("Ils sont conservés {days} jours.")
+        Some(days) => tf!(
+            "They are kept for {days} days.",
+            "Ils sont conservés {days} jours."
         ),
         None => t!(
             "How long they are kept depends on where the server is hosted; the software does not \

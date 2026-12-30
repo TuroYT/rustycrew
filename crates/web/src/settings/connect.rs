@@ -11,7 +11,7 @@ use crate::ui::{
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{
     ConnectAnswer, ConnectBrowsers, ConnectStart, ConnectStatusGet, ConnectUnlink,
 };
@@ -169,13 +169,11 @@ impl Control {
         self.run(async move {
             let gone = app.net.call(ConnectUnlink {}).await?;
             if let Some(gone) = gone.filter(|gone| !gone.told) {
-                app.ui.toasts.info(t!(format!(
+                app.ui.toasts.info(tf!(
                     "Unlinked. {} could not be told: remove the machine from its list there.",
-                    gone.url
-                ), format!(
                     "Dissocié. {} n’a pas pu être prévenu : retirez la machine de sa liste là-bas.",
                     gone.url
-                )));
+                ));
             }
             app.net.call(ConnectStatusGet {}).await
         });
@@ -282,7 +280,7 @@ fn Linked(control: Control, link: ConnectLink) -> impl IntoView {
         control.app.ui.ask(
             Question::new(
                 t!("Unlink this machine?", "Dissocier cette machine ?"),
-                t!(format!("It leaves the list at {url}, and nobody can reach it there any more. Paired devices still work on your network."), format!("Elle quitte la liste de {url}, et plus personne ne peut l’y joindre. Les appareils appairés fonctionnent toujours sur votre réseau.")),
+                tf!("It leaves the list at {url}, and nobody can reach it there any more. Paired devices still work on your network.", "Elle quitte la liste de {url}, et plus personne ne peut l’y joindre. Les appareils appairés fonctionnent toujours sur votre réseau."),
             ),
             vec![Choice::danger(t!("Unlink", "Dissocier"), move || control.unlink())],
         );
@@ -418,7 +416,7 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
             let again = again.clone();
             let renew = ViewFn::from(move || again(t!("New code", "Nouveau code")));
             view! {
-                <div class="srow-plain"><Invitation request renew>{give_up(t!("Cancel", "Annuler"))}</Invitation></div>
+                <div class="srow-plain"><Invitation request renew>{give_up(common::CANCEL.get())}</Invitation></div>
             }
         }
         .into_any(),
@@ -454,7 +452,7 @@ fn Request(control: Control, request: ConnectRequest) -> impl IntoView {
         ConnectStep::Ended { message } => view! {
             <div class="srow-plain connect-question">
                 <p class="form-error" role="alert">{message}</p>
-                <div class="connect-actions">{again(t!("Try again", "Réessayer"))}{give_up(t!("Close", "Fermer"))}</div>
+                <div class="connect-actions">{again(common::TRY_AGAIN.get())}{give_up(common::CLOSE.get())}</div>
             </div>
         }
         .into_any(),
@@ -540,8 +538,8 @@ fn Invitation(
                     </p>
                     <p class="note">{move || left.get()}</p>
                     <div class="connect-actions">
-                        <Button size=Size::Sm icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), t!("Link", "Lien"))>
-                            {t!("Copy link", "Copier le lien")}
+                        <Button size=Size::Sm icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), common::LINK.get())>
+                            {common::COPY_LINK.get()}
                         </Button>
                         {children()}
                     </div>
@@ -554,9 +552,9 @@ fn Invitation(
 
 fn time_left(now: Millis, expires_at: Millis) -> String {
     match countdown(now, expires_at) {
-        Some(left) => t!(
-            format!("Works once, for {left} more."),
-            format!("Utilisable une fois, encore {left}.")
+        Some(left) => tf!(
+            "Works once, for {left} more.",
+            "Utilisable une fois, encore {left}."
         ),
         None => t!("This link expired.", "Ce lien a expiré.").into(),
     }

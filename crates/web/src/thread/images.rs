@@ -3,7 +3,7 @@
 
 use crate::ui::{Dialog, Icon, IconButton, Kind};
 use leptos::prelude::*;
-use rustycrew_i18n::t;
+use rustycrew_i18n::{t, tf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
@@ -24,10 +24,7 @@ pub fn Pictures(pictures: Vec<Picture>) -> impl IntoView {
         .iter()
         .enumerate()
         .map(|(at, picture)| {
-            let label = t!(
-                format!("Preview {}", picture.name),
-                format!("Aperçu de {}", picture.name)
-            );
+            let label = tf!("Preview {}", "Aperçu de {}", picture.name);
             view! {
                 <button type="button" aria-label=label on:click=move |_| open.set(Some(at))>
                     <img src=picture.url alt=picture.name.clone() loading="lazy"/>
@@ -60,9 +57,10 @@ fn Viewer(pictures: Vec<Picture>, open: RwSignal<Option<usize>>) -> impl IntoVie
     let title = Signal::derive(move || {
         let name = picture().map(|picture| picture.name).unwrap_or_default();
         if count > 1 {
-            t!(
-                format!("{name} ({} of {count})", at() + 1),
-                format!("{name} ({} sur {count})", at() + 1)
+            tf!(
+                "{name} ({} of {count})",
+                "{name} ({} sur {count})",
+                at() + 1
             )
         } else {
             name
