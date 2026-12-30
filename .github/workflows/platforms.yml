@@ -46,8 +46,12 @@ jobs:
       - run: cargo nextest run --no-fail-fast
 
   windows:
-    name: Tests on Windows
+    name: Tests on Windows (${{ matrix.half }}/2)
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,12 +60,15 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Both halves build the same: one cache is enough.
+          shared-key: windows
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.half == 1 }}
       - run: |
           git config --global user.name CI
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
-      - run: cargo clippy --all-targets -- -D warnings
+      - if: matrix.half == 1
+        run: cargo clippy --all-targets -- -D warnings
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-nextest@0.9.155
@@ -69,10 +76,12 @@ jobs:
       - run: cargo build -p rustycrew-fake-agent -p rustycrew-connect
       - run: cargo nextest run --no-run
       # A test that hangs must not take the log of the others with it.
-      - run: cargo nextest run --no-fail-fast
+      - run: cargo nextest run --no-fail-fast --partition count:${{ matrix.half }}/2
         timeout-minutes: 15
-      - run: cargo build -p rustycrew
-      - run: ./scripts/test-windows-service.ps1 -Program target/debug/rustycrew.exe
+      - if: matrix.half == 2
+        run: cargo build -p rustycrew
+      - if: matrix.half == 2
+        run: ./scripts/test-windows-service.ps1 -Program target/debug/rustycrew.exe
         shell: pwsh
         timeout-minutes: 8
 
@@ -205,10 +214,14 @@ jobs:
 
   # The program and the client that was just built, in the Edge of the runner.
   windows-browser:
-    name: In the browser on Windows
+    name: In the browser on Windows (${{ matrix.half }}/2)
     needs: web
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     env:
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
@@ -225,16 +238,22 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Both halves build the same: one cache is enough.
+          shared-key: windows-browser
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.half == 1 }}
       - run: |
           git config --global user.name CI
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
-      - run: cargo test --release -p rustycrew --test e2e --no-run
-      - run: cargo test --release -p rustycrew --test e2e browser -- --test-threads=1
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-nextest@0.9.155
+      - run: cargo nextest run --release -p rustycrew --test e2e --no-run
+      # One browser at a time.
+      - run: cargo nextest run --release -p rustycrew --test e2e --test-threads=1 --no-fail-fast --partition count:${{ matrix.half }}/2 browser
         timeout-minutes: 20
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: windows-browser-pictures
+          name: windows-browser-pictures-${{ matrix.half }}
           path: pictures
