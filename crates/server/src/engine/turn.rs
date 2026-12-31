@@ -21,6 +21,7 @@ use crate::util::{internal, new_id, now};
 use rustycrew_agents::{AgentCommand, Failure, capabilities, output_file};
 use rustycrew_platform::shell::Shell;
 use rustycrew_proto::*;
+use rustycrew_store::Together;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -111,15 +112,12 @@ impl Actor {
             },
         );
         self.thread.status = ThreadStatus::Starting;
-        if let Err(error) = self.save_start(&turn, vec![item]).await {
+        let mut waiting = self.queue.clone();
+        waiting.retain(|queued| queued.id != message.id);
+        let queue = (waiting.len() < self.queue.len()).then_some(waiting);
+        if let Err(error) = self.save_start(&turn, vec![item], queue).await {
             self.thread = before;
             return Err(error);
-        }
-        // Only now: a message in two places after a crash is better than in none.
-        if self.queue.iter().any(|queued| queued.id == message.id) {
-            self.queue.retain(|queued| queued.id != message.id);
-            // The turn has the message, so it goes on even if this has to be written later.
-            self.keep_queue().await;
         }
         if first {
             self.ask_for_title(&message);
@@ -142,7 +140,7 @@ impl Actor {
             turn.config = live.config.clone();
         }
         self.thread.status = ThreadStatus::Running;
-        if let Err(error) = self.save_start(&turn, Vec::new()).await {
+        if let Err(error) = self.save_start(&turn, Vec::new(), None).await {
             self.thread = before;
             return Err(error);
         }
@@ -183,38 +181,38 @@ impl Actor {
         }
     }
 
-    /// Saves and publishes a turn that begins, rows of it, and the thread. After a failure
-    /// there is no such turn, or one that has ended.
-    async fn save_start(&mut self, turn: &Turn, items: Vec<Item>) -> Reply<()> {
+    /// Saves and publishes a turn that begins, rows of it, the queue its message leaves, and the
+    /// thread. After a failure there is no such turn, and the queue is as it was.
+    async fn save_start(
+        &mut self,
+        turn: &Turn,
+        items: Vec<Item>,
+        queue: Option<Vec<QueuedMessage>>,
+    ) -> Reply<()> {
         let mut gate = self.app.hub.gate(&self.id).await;
-        // A refused turn keeps its number, in case that is what the store refuses.
-        self.app.store.turn_save(turn).await.map_err(internal)?;
-        if !items.is_empty()
-            && let Err(error) = self.app.store.items_save(&self.id, items.clone()).await
-        {
-            let error = internal(error);
-            let turn = Turn {
-                status: TurnStatus::Failed,
-                error: Some("The message could not be saved.".into()),
-                ended_at: Some(now()),
-                checkpoint: Checkpoint::Unavailable,
-                ..turn.clone()
-            };
-            let ended = Changes {
-                turns: vec![turn],
-                ..Changes::default()
-            };
-            self.keep_with(&mut gate, ended).await;
-            return Err(error);
-        }
-        for item in &items {
-            self.crew_saw(item);
-        }
-        let begun = Changes {
+        // Together, or a restart could find the message in both places, or in none. A refused
+        // turn keeps its number, in case that is what the store refuses.
+        let start = Together {
             turns: vec![turn.clone()],
             items,
+            queue,
+            ..Together::default()
+        };
+        let saved = self.app.store.save_together(&self.id, &start).await;
+        saved.map_err(internal)?;
+        for item in &start.items {
+            self.crew_saw(item);
+        }
+        let mut begun = Changes {
+            turns: start.turns,
+            items: start.items,
             ..Changes::default()
         };
+        if let Some(queue) = start.queue {
+            self.queue = queue;
+            self.thread.queue_paused &= !self.queue.is_empty();
+            begun.queue = true;
+        }
         self.tell(&mut gate, begun);
         self.keep_with(&mut gate, Changes::thread()).await;
         Ok(())
@@ -549,8 +547,13 @@ impl Actor {
         };
         let count = count.min(open.steers.len());
         let read: Vec<Steer> = open.steers.drain(..count).collect();
-        let read = mark(&read, MessageState::Read);
-        self.save_rows(read).await
+        let read = Changes {
+            items: mark(&read, MessageState::Read),
+            ..Changes::default()
+        };
+        // After an older version of these rows that may still have to be written.
+        self.keep(read).await;
+        Ok(())
     }
 
     /// When it makes sense to try again after a failure of this kind.

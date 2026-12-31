@@ -118,6 +118,13 @@ pub(crate) fn all(conn: &Connection) -> Result<Vec<ProjectRow>> {
     readable("projects", stmt.query_map([], ProjectRow::read)?)
 }
 
+pub(crate) fn all_strict(conn: &Connection) -> Result<Vec<ProjectRow>> {
+    let sql = format!("SELECT {COLUMNS} FROM projects ORDER BY position, created_at, id");
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map([], ProjectRow::read)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(crate) fn by_id(conn: &Connection, id: &ProjectId) -> Result<Option<ProjectRow>> {
     let sql = format!("SELECT {COLUMNS} FROM projects WHERE id = ?1");
     Ok(conn

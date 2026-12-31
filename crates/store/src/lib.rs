@@ -32,6 +32,7 @@ mod schema;
 mod search;
 mod settings;
 mod threads;
+mod together;
 mod turns;
 mod usage;
 
@@ -46,6 +47,7 @@ pub use connect::ConnectAccount;
 pub use counted::{CountedFile, CountedRequest};
 pub use past::{Import, KnownFile};
 pub use settings::{KnownAgent, ScheduleMaker};
+pub use together::Together;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -133,6 +135,12 @@ impl Store {
     /// still pending is marked `Unavailable`, as the snapshot will not come.
     pub async fn recover(&self, now: Millis) -> Result<Recovery> {
         self.db.run(move |c| recovery::recover(c, now)).await
+    }
+
+    /// Every project. Fails when one cannot be read, like [`Store::threads_strict`].
+    pub async fn projects_strict(&self) -> Result<Vec<Project>> {
+        let rows = self.db.run(|c| projects::all_strict(c)).await?;
+        rows.into_iter().map(projects::ProjectRow::decode).collect()
     }
 
     // Projects, ordered by position
@@ -372,6 +380,15 @@ impl Store {
         let mut items = decode_all("items", rows, |row| &row.id, items::StoredItem::decode);
         items.sort_by_key(|item| item.ordinal);
         Ok(items)
+    }
+
+    /// Writes changes that only make sense together: all of them, or none.
+    pub async fn save_together(&self, thread: &ThreadId, changes: &Together) -> Result<()> {
+        let thread = thread.clone();
+        let rows = together::Rows::encode(changes)?;
+        self.db
+            .run(move |c| together::save(c, &thread, &rows))
+            .await
     }
 
     // Pending requests

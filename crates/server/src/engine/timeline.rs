@@ -367,11 +367,7 @@ impl Actor {
         }
         self.crew.stop_all();
         if self.flush_crew().await.is_err() {
-            let stopped = Changes {
-                crew: true,
-                ..Changes::default()
-            };
-            self.keep(stopped).await;
+            self.keep(Changes::thread()).await;
         }
         self.crew.clear();
         if self.follow_rows(false) {

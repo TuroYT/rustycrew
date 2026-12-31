@@ -132,7 +132,7 @@ fn clear(conn: &Connection, thread: &ThreadId) -> Result<Vec<i64>> {
     Ok(kept)
 }
 
-fn replace(conn: &Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<()> {
+pub(crate) fn replace(conn: &Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<()> {
     let kept = clear(conn, thread)?;
     {
         let mut insert = conn.prepare_cached(

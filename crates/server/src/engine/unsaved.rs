@@ -6,7 +6,8 @@
 use super::{Reply, actor::Actor};
 use crate::{hub::Gate, util::internal};
 use rustycrew_proto::*;
-use std::time::Duration;
+use rustycrew_store::Together;
+use std::{mem::take, time::Duration};
 use tokio::time::Instant;
 
 const FIRST_WAIT: Duration = Duration::from_secs(1);
@@ -23,8 +24,10 @@ pub(super) struct Changes {
     pub requests: Vec<RequestId>,
     /// The queue, as the actor has it.
     pub queue: bool,
-    /// The agent is gone, and with it whoever worked for it.
-    pub crew: bool,
+    /// Subagents and workflows that changed.
+    pub crew: Crew,
+    /// Where the agent writes down what they do.
+    pub files: Vec<(CrewId, String)>,
     /// The thread, as the actor has it.
     pub thread: bool,
 }
@@ -44,10 +47,12 @@ impl Changes {
             requests,
             queue,
             crew,
+            // Nothing without its member.
+            files: _,
             thread,
         } = self;
         let rows = turns.is_empty() && items.is_empty() && requests.is_empty();
-        rows && !(*queue || *crew || *thread)
+        rows && crew.is_empty() && !(*queue || *thread)
     }
 
     /// Newer versions replace older ones.
@@ -60,7 +65,15 @@ impl Changes {
         self.items.extend(new.items);
         self.requests.extend(new.requests);
         self.queue |= new.queue;
-        self.crew |= new.crew;
+        let mut crew = take(&mut self.crew);
+        crew.runs
+            .retain(|old| new.crew.runs.iter().all(|run| run.row != old.row));
+        crew.members
+            .retain(|old| new.crew.members.iter().all(|member| member.id != old.id));
+        crew.runs.extend(new.crew.runs);
+        crew.members.extend(new.crew.members);
+        self.crew = Crew::new(crew.runs, crew.members);
+        self.files.extend(new.files);
         self.thread |= new.thread;
     }
 }
@@ -129,48 +142,38 @@ impl Actor {
         }
     }
 
-    /// Writes as much as the store takes, each part by itself. Returns what was written.
+    /// Writes what is missing. Returns what was written.
     async fn write(&mut self) -> Changes {
         let mut left = std::mem::take(&mut self.unsaved.changes);
         let mut written = Changes::default();
         let (store, id) = (&self.app.store, &self.id);
-        if left.queue {
-            let saved = store.queue_set(id, self.queue.clone()).await;
-            written.queue = saved.map_err(internal).is_ok();
-            left.queue = !written.queue;
-        }
-        for request in std::mem::take(&mut left.requests) {
-            match store.request_delete(&request).await.map_err(internal) {
-                Ok(()) => written.requests.push(request),
-                Err(_) => left.requests.push(request),
+        // All or nothing: a message must not leave the queue without its turn, nor the reverse.
+        let together = Together {
+            turns: left.turns.clone(),
+            items: left.items.clone(),
+            requests: left.requests.clone(),
+            queue: left.queue.then(|| self.queue.clone()),
+            thread: left.thread.then(|| self.thread.clone()),
+        };
+        let saved = store.save_together(id, &together).await;
+        if saved.map_err(internal).is_ok() {
+            let (crew, files) = (take(&mut left.crew), take(&mut left.files));
+            written = std::mem::replace(
+                &mut left,
+                Changes {
+                    crew,
+                    files,
+                    ..Changes::default()
+                },
+            );
+            // By itself: it must not hold up the end of a turn. Only now, as it needs its rows.
+            if !left.crew.is_empty() {
+                let saved = store.crew_save(id, &left.crew, &left.files).await;
+                if saved.map_err(internal).is_ok() {
+                    written.crew = take(&mut left.crew);
+                    left.files.clear();
+                }
             }
-        }
-        for turn in std::mem::take(&mut left.turns) {
-            match store.turn_save(&turn).await.map_err(internal) {
-                Ok(()) => written.turns.push(turn),
-                Err(_) => left.turns.push(turn),
-            }
-        }
-        // Rows may say that a message went back to the queue: it has to be there first.
-        if !left.items.is_empty() && !left.queue {
-            let saved = store.items_save(id, left.items.clone()).await;
-            if saved.map_err(internal).is_ok() {
-                written.items = std::mem::take(&mut left.items);
-            }
-        }
-        if left.crew {
-            // A new agent brings its own.
-            let over =
-                self.live.is_some() || super::crew::stop_left(&self.app, &self.id).await.is_ok();
-            left.crew = !over;
-        }
-        if left.thread {
-            written.thread = store
-                .thread_save(&self.thread)
-                .await
-                .map_err(internal)
-                .is_ok();
-            left.thread = !written.thread;
         }
         let unsaved = &mut self.unsaved;
         if left.is_empty() {
@@ -199,6 +202,9 @@ impl Actor {
         for item in changes.items {
             gate.live_clear(&item.id);
             gate.publish(ThreadChange::Item { item });
+        }
+        if !changes.crew.is_empty() {
+            gate.publish(ThreadChange::Crew { crew: changes.crew });
         }
         if changes.thread {
             self.app.hub.shell(ShellChange::Thread {

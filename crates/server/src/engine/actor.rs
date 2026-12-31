@@ -352,9 +352,11 @@ impl Actor {
             return false;
         }
         match self.next_message() {
-            // On failure the message is still queued. Trying again at once would not help.
+            // The message is still queued when its turn did not begin. Trying again at once would not help.
             Some(message) => match self.begin_turn(message).await {
                 Ok(()) => true,
+                // The turn has the message, but nobody works on it: the main loop ends it.
+                Err(_) if self.open.is_some() => true,
                 Err(_) => {
                     self.thread.queue_paused = true;
                     self.keep(Changes::thread()).await;
@@ -817,6 +819,7 @@ impl Actor {
         app.store.thread_delete(&self.id).await.map_err(internal)?;
         app.auth.mcp_revoke(&self.id);
         app.engine.forget_fork(&self.id);
+        app.engine.forget_refusals(&self.id);
         app.engine.remove(&self.id);
         app.hub.shell(ShellChange::ThreadRemoved {
             id: self.id.clone(),

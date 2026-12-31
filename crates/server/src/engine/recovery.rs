@@ -44,8 +44,15 @@ impl Actor {
             return Ok(());
         }
         self.queue.splice(0..0, messages);
-        self.save_queue().await?;
-        self.save_rows(rows).await
+        self.pause_queue();
+        // Together, or a restart could find a message in both places, or in none.
+        let taken = Changes {
+            items: rows,
+            queue: true,
+            ..Changes::thread()
+        };
+        self.keep(taken).await;
+        Ok(())
     }
 
     /// Puts a thread at rest that says it works although no turn is open, here or in the store.

@@ -87,6 +87,14 @@ impl World {
         }
     }
 
+    /// The server stops while the store still fails, and starts again when it works.
+    async fn reopen(&mut self) {
+        self.app.engine.shutdown(&self.app).await;
+        self.accept();
+        self.app = open_app(self.dir.path().join("data"), self.app.engine.timing);
+        Engine::start(&self.app).await.unwrap();
+    }
+
     async fn watch(&self, id: &ThreadId) -> Watcher {
         let (client, frames) = self.app.hub.connect();
         self.app.hub.gate(id).await.subscribe(client);
@@ -242,22 +250,126 @@ async fn a_message_that_cannot_be_saved_leaves_the_thread_usable() {
     }
 }
 
+/// Whatever the store refuses, a message is neither lost nor there twice after a restart.
 #[tokio::test]
-async fn a_queued_message_is_answered_once_although_the_queue_cannot_be_saved() {
+async fn a_message_sent_into_a_turn_is_kept_once_whatever_the_store_refuses() {
+    for table in TABLES {
+        let mut world = World::with(quick()).await;
+        let id = world.hanging().await;
+        world.send(&id, "later").await;
+        let steer = world.deliver(&id, "unread", Delivery::Steer).await;
+        steer.unwrap();
+        world.refuse(table, &EVERY);
+        let mut watcher = world.watch(&id).await;
+        world.interrupt(&id).await;
+        watcher.sees_the_end().await;
+        world.reopen().await;
+        let view = world.settled(&id).await;
+        assert_eq!(statuses(&view), [TurnStatus::Interrupted], "{table}");
+        assert_eq!(queued(&view), ["unread", "later"], "{table}");
+    }
+}
+
+/// The message leaves the queue with its turn, or not at all.
+#[tokio::test]
+async fn a_queued_message_is_answered_once_whatever_the_store_refuses() {
+    for table in ["queue", "turns", "items"] {
+        let mut world = World::new().await;
+        let id = world.start("endless").await;
+        world.until(&id, |view| !said(view).is_empty()).await;
+        world.send(&id, "status").await;
+        // The end of the running turn is written, the start of the next one is not.
+        let sql = match table {
+            "queue" => {
+                "CREATE TRIGGER refuse_queue BEFORE DELETE ON queue \
+                 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+            }
+            "turns" => {
+                "CREATE TRIGGER refuse_turns BEFORE INSERT ON turns WHEN NEW.ordinal = 2 \
+                 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+            }
+            _ => {
+                "CREATE TRIGGER refuse_items BEFORE INSERT ON items WHEN NEW.kind = 'user' \
+                 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+            }
+        };
+        world.database().execute_batch(sql).unwrap();
+        std::fs::write(world.dir.path().join("fake/enough"), "").unwrap();
+        let view = world.until(&id, |view| view.thread.queue_paused).await;
+        assert_eq!(statuses(&view), [TurnStatus::Completed], "{table}");
+        assert_eq!(queued(&view), ["status"], "{table}");
+        world.reopen().await;
+        let view = world.view(&id).await;
+        assert_eq!(queued(&view), ["status"], "{table}");
+        let engine = &world.app.engine;
+        engine.queue_resume(&world.app, &id).await.unwrap();
+        let view = world.until(&id, |view| view.turns.len() == 2).await;
+        assert!(view.queue.is_empty());
+        let view = world.settled(&id).await;
+        let wrote: Vec<_> = wrote(&view).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(wrote, ["endless", "status"], "{table}");
+    }
+}
+
+/// Its message has left the queue, and nothing else would wake the thread.
+#[tokio::test]
+async fn a_queued_turn_that_cannot_be_prepared_ends() {
     let world = World::new().await;
     let id = world.start("endless").await;
     world.until(&id, |view| !said(view).is_empty()).await;
     world.send(&id, "status").await;
-    world.refuse("queue", &["DELETE"]);
+    let project = "UPDATE projects SET data = ?1";
+    let read = "SELECT data FROM projects";
+    let data: String = world
+        .database()
+        .query_row(read, [], |row| row.get(0))
+        .unwrap();
+    world.database().execute(project, ["{"]).unwrap();
     std::fs::write(world.dir.path().join("fake/enough"), "").unwrap();
-    let answered =
-        |view: &ThreadView| view.turns.len() == 2 && view.turns[1].status == TurnStatus::Completed;
-    let view = world.until(&id, answered).await;
-    assert_eq!(queued(&view), ["status"], "not written yet");
+    let ended = |view: &ThreadView| view.turns.len() == 2 && !view.thread.status.is_busy();
+    let view = world.until(&id, ended).await;
+    assert_eq!(view.thread.status, ThreadStatus::Failed);
+    assert_eq!(view.turns[1].status, TurnStatus::Failed);
+    assert!(view.queue.is_empty());
+    world.database().execute(project, [&*data]).unwrap();
+    let view = world.turn(&id, "history").await;
+    assert_eq!(view.turns[2].status, TurnStatus::Completed);
+}
+
+/// The agent is still there when the store fails, and gone when it works again.
+#[tokio::test]
+async fn what_became_of_subagents_is_written_later() {
+    let world = World::with(quick()).await;
+    // Rows make a place in this table when they are inserted.
+    world.refuse("crew", &["UPDATE"]);
+    let done = world.start("subagent").await;
+    world.settled(&done).await;
+    // Its turn ends while the subagent goes on.
+    let cut = world.start("bgagent").await;
+    let at_work = |view: &ThreadView| !view.crew.members.is_empty();
+    world.until(&cut, at_work).await;
+    world.interrupt(&cut).await;
+    world.settled(&cut).await;
+    // Threads whose subagents are written down, and rows that say one is at work.
+    let saved = || -> (i64, i64) {
+        let sql = "SELECT COUNT(DISTINCT thread_id), TOTAL(open) FROM crew WHERE data IS NOT NULL";
+        let conn = world.database();
+        conn.query_row(sql, [], |row| {
+            Ok((row.get(0)?, row.get::<_, f64>(1)? as i64))
+        })
+        .unwrap()
+    };
+    assert_eq!(saved(), (0, 0));
     world.accept();
-    world.until(&id, |view| view.queue.is_empty()).await;
-    let view = world.settled(&id).await;
-    assert_eq!(statuses(&view), [TurnStatus::Completed; 2]);
+    let deadline = Instant::now() + PATIENCE;
+    while saved() != (2, 0) {
+        assert!(Instant::now() < deadline, "never written: {:?}", saved());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for id in [done, cut] {
+        let crew = world.view(&id).await.crew;
+        assert!(crew.members.iter().all(|member| member.state.is_over()));
+    }
 }
 
 #[tokio::test]
@@ -404,6 +516,55 @@ async fn a_conversation_that_does_not_open_this_time_is_kept() {
         assert!(said(&view).last().unwrap().contains("1. first"), "resumed");
         assert_eq!(world.session(&id).await, session);
     }
+}
+
+/// An agent whose words for a lost conversation nobody knows must not be stuck for ever.
+#[tokio::test]
+async fn a_conversation_refused_twice_in_a_row_is_given_up() {
+    let mut world = World::new().await;
+    let flags = async |world: &World, flags: &str| {
+        let flags = flags.to_owned();
+        let change = |settings: &mut Settings| {
+            let agent = settings.agents.get_mut(&"fake".into()).unwrap();
+            agent.driver = Some(Driver::Acp);
+            agent.args = vec!["acp".into()];
+            agent.env.insert("RUSTYCREW_FAKE_ACP".into(), flags);
+        };
+        world.set(change).await;
+    };
+    flags(&world, "").await;
+    let id = world.start("first").await;
+    world.settled(&id).await;
+    let session = world.session(&id).await;
+
+    // Refused once, then opened: the next refusal is a first one again.
+    for _ in 0..2 {
+        world.restart().await;
+        flags(&world, "refuse-load").await;
+        let view = world.turn(&id, "status").await;
+        assert_eq!(view.turns.last().unwrap().status, TurnStatus::Failed);
+        assert_eq!(world.session(&id).await, session);
+        flags(&world, "").await;
+        let view = world.turn(&id, "history").await;
+        assert_eq!(view.turns.last().unwrap().status, TurnStatus::Completed);
+        assert_eq!(world.session(&id).await, session);
+    }
+
+    flags(&world, "refuse-load").await;
+    let view = world.turn(&id, "status").await;
+    assert_eq!(view.turns.last().unwrap().status, TurnStatus::Failed);
+    assert_eq!(world.session(&id).await, session);
+    let view = world.turn(&id, "history").await;
+    assert_eq!(view.turns.last().unwrap().status, TurnStatus::Completed);
+    assert!(said(&view).last().unwrap().contains("You said: first"));
+    assert!(
+        notices(&view)
+            .last()
+            .unwrap()
+            .1
+            .contains("starts a new one")
+    );
+    assert_ne!(world.session(&id).await, session);
 }
 
 #[tokio::test]
