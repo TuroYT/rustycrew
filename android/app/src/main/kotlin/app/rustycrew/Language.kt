@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.LocaleList
 import androidx.annotation.StringRes
+import androidx.core.content.edit
 import java.io.IOException
 
 /** Where the choice of the page is kept, to apply it only when it changes. */
@@ -18,7 +19,7 @@ fun Context.speak(choice: String) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     // Else what the user chose for the app in the settings of Android would be undone.
     if (choice.isEmpty() || choice == preferences().getString(CHOICE, "system")) return
-    preferences().edit().putString(CHOICE, choice).apply()
+    preferences().edit { putString(CHOICE, choice) }
     getSystemService(LocaleManager::class.java).applicationLocales = when (choice) {
         "english" -> LocaleList.forLanguageTags("en")
         "french" -> LocaleList.forLanguageTags("fr")
