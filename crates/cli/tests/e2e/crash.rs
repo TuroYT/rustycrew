@@ -112,8 +112,12 @@ async fn a_server_asked_to_stop_ends_agents_and_terminals_first() {
         })
         .await;
     let command = world.process_in(&world.path("command-pid")).await;
-    let mut processes = world.agent_processes();
-    assert!(processes.iter().filter(|agent| agent.is_alive()).count() >= 2);
+    // An agent notes its number on its own time, not before the thread hears from it.
+    let mut processes = eventually("both agents to run", || {
+        let agents = world.agent_processes();
+        (agents.iter().filter(|agent| agent.is_alive()).count() >= 2).then_some(agents)
+    })
+    .await;
     processes.extend([sleeper, command]);
 
     server.ask_to_stop();
