@@ -6,6 +6,11 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- A thread that an agent started no longer runs the setup commands of its project while it plans,
+  even with full access.
+
 ## [0.4.4] - 2026-12-31
 
 ### Fixed

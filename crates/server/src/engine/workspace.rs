@@ -565,11 +565,13 @@ impl Actor {
     }
 
     /// Setup commands run code of the branch. An agent that starts a thread chooses the
-    /// branch, so without full access they would be a way around the user's approval.
+    /// branch, so without full access they would be a way around the user's approval, and
+    /// while the thread plans they would change files before the plan is approved.
     pub(super) fn may_set_up(&self) -> bool {
         // At once, or through a schedule it made.
         let by_agent = crate::mcp::rules::creator(&self.thread).is_some();
-        !by_agent || self.thread.config.mode == PermissionMode::FullAccess
+        let config = &self.thread.config;
+        !by_agent || (config.mode == PermissionMode::FullAccess && !config.plan)
     }
 }
 

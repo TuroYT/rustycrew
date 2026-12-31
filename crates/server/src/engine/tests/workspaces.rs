@@ -382,6 +382,24 @@ async fn a_delegated_thread_never_has_more_rights_than_its_parent() {
         assert_eq!(refused, !runs);
     }
 
+    // Nothing is set up for an agent's thread that still plans, even with full access.
+    world.update(&parent, patch(FullAccess)).await.unwrap();
+    for kind in [OriginKind::Delegate, OriginKind::Schedule] {
+        let mut new = world.options(FullAccess, Some("hello"));
+        new.config.plan = true;
+        new.workspace = WorkspaceKind::Worktree;
+        new.origin = Some(ThreadOrigin {
+            kind,
+            thread_id: Some(parent.clone()),
+        });
+        let planning = world.create(new).await.unwrap();
+        assert!(planning.config.plan);
+        let view = world.settled(&planning.id).await;
+        let folder = Path::new(&view.thread.workspace.path);
+        assert!(!folder.join("setup.txt").exists());
+        assert!(notices(&view)[0].1.contains("were not run"));
+    }
+
     // A parent that loses rights takes them from its children too.
     world.update(&parent, patch(Supervised)).await.unwrap();
     let view = world.turn(&child.id, "hello").await;
