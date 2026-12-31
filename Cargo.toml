@@ -104,7 +104,7 @@ strip = "symbols"
 # Used by Trunk for the browser bundle.
 [profile.web]
 inherits = "release"
-# Three quarters of the size of "s", and as quick in docs/PERFORMANCE.md.
+# Smaller than "s" for the browser bundle.
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
