@@ -56,6 +56,26 @@ pub(super) struct OpenTurn {
     pub cut: Option<bool>,
 }
 
+impl OpenTurn {
+    /// A turn that nothing has happened in yet.
+    fn new(turn: Turn) -> Self {
+        Self {
+            turn,
+            message: None,
+            prompted: false,
+            interrupted: false,
+            kill_at: None,
+            folder: None,
+            baseline: false,
+            steers: Vec::new(),
+            setup: None,
+            tries: 0,
+            held: false,
+            cut: None,
+        }
+    }
+}
+
 impl Actor {
     /// Records the message and its turn, then prepares the agent.
     pub(super) async fn begin_turn(&mut self, message: QueuedMessage) -> Reply<()> {
@@ -97,18 +117,8 @@ impl Actor {
             self.ask_for_title(&message);
         }
         self.open = Some(OpenTurn {
-            turn,
             message: Some(message),
-            prompted: false,
-            interrupted: false,
-            kill_at: None,
-            folder: None,
-            baseline: false,
-            steers: Vec::new(),
-            setup: None,
-            tries: 0,
-            held: false,
-            cut: None,
+            ..OpenTurn::new(turn)
         });
         self.prepare().await
     }
@@ -125,18 +135,10 @@ impl Actor {
         self.thread.status = ThreadStatus::Running;
         self.save_turn(&turn, Vec::new()).await?;
         self.open = Some(OpenTurn {
-            turn,
-            message: None,
             prompted: true,
-            interrupted: false,
-            kill_at: None,
-            folder: None,
-            baseline: false,
-            steers: Vec::new(),
-            setup: None,
             tries,
             held,
-            cut: None,
+            ..OpenTurn::new(turn)
         });
         self.get_ready();
         Ok(())
