@@ -59,11 +59,21 @@ function Get-UserPath {
     (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
 }
 
+# A fake GitHub CLI, first in the PATH: the real one of this machine must not be asked.
+function Set-FakeGh([string]$Help, [int]$Auth, [int]$Verify) {
+    $lines = '@echo off', "if `"%1`"==`"auth`" exit /b $Auth", "if `"%3`"==`"--help`" (echo $Help& exit /b 0)",
+        'echo HTTP 404: Not Found 1>&2', "exit /b $Verify"
+    [IO.File]::WriteAllText((Join-Path $root 'gh\gh.cmd'), ($lines -join "`r`n") + "`r`n")
+}
+
+$keptPath = $env:Path
 $kept = Get-UserPath
 $server = $null
 $running = $null
 try {
-    New-Item $root -ItemType Directory | Out-Null
+    New-Item $root, (Join-Path $root 'gh') -ItemType Directory | Out-Null
+    $env:Path = "$(Join-Path $root 'gh');$env:Path"
+    Set-FakeGh '--source-ref' 1 1
     New-Program (Join-Path $root 'new.exe') '1.2.3'
     New-Program (Join-Path $root 'old.exe') '1.0.0'
     New-Release
@@ -134,7 +144,20 @@ try {
     [IO.File]::WriteAllText((Join-Path $site "dl\$tag\SHA256SUMS"), '')
     Test-Install 'an archive missing from SHA256SUMS' 1 'does not list'
 
+    # Who built the archive, asked for through the GitHub CLI.
     New-Release
+    Set-FakeGh '--source-ref' 0 1
+    Test-Install 'an archive nobody attested' 1 'GitHub does not confirm'
+    Assert 'nothing installed without the attestation' (-not (Test-Path $program))
+    $env:RUSTYCREW_SKIP_ATTESTATION = '1'
+    Test-Install 'the check left out' 0 'Installed RustyCrew v1.2.3'
+    $env:RUSTYCREW_SKIP_ATTESTATION = $null
+    Set-FakeGh '--source-ref' 0 0
+    Test-Install 'an attested archive' 0 'GitHub confirms that it built' @('-Force')
+    Set-FakeGh '--repo' 0 1
+    Test-Install 'an old GitHub CLI' 0 'too old' @('-Force')
+    Set-FakeGh '--source-ref' 1 1
+    Test-Install 'a GitHub CLI that is not signed in' 0 'is not signed in' @('-Force')
     $env:RUSTYCREW_INSTALL_DIR = Join-Path $root 'my place'
     New-Item $env:RUSTYCREW_INSTALL_DIR -ItemType Directory | Out-Null
     $foreign = Join-Path $env:RUSTYCREW_INSTALL_DIR 'notes.old'
@@ -153,6 +176,7 @@ finally {
         if ($one -and -not $one.HasExited) { Stop-Process $one -Force; $one.WaitForExit() }
     }
     Set-ItemProperty 'HKCU:\Environment' Path $kept -Type ExpandString
+    $env:Path = $keptPath
     Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($failures) { Write-Host "$failures test(s) failed"; exit 1 }
