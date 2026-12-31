@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The language these texts are in, which the core is told to write in too. -->
+    <string name="language">en</string>
     <string name="app_name" translatable="false">RustyCrew</string>
-    <string name="phone_name">RustyCrew on %1$s</string>
+    <!-- Stored by the machines, which show it in their list of devices. -->
+    <string name="phone_name" translatable="false">RustyCrew on %1$s</string>
 
     <string name="machines">Machines</string>
     <string name="add_machine">Add a machine</string>
@@ -131,6 +134,15 @@
     <string name="update_failed">The update was not downloaded: %1$s</string>
     <string name="wrong_hash">the file is not the one that was released</string>
     <string name="install_failed">Android did not install the update: %1$s</string>
+    <string name="github_status">GitHub answered %1$d</string>
+    <string name="answer_too_long">the answer is too long</string>
+    <string name="file_too_large">the file is larger than announced</string>
+    <string name="file_cut_short">the file is cut short</string>
+    <string name="no_room_for_folder">no room for a folder</string>
+    <string name="no_place">Android gave no place for it</string>
+    <string name="no_access">no access</string>
+    <string name="vault_key_gone">the key of the file is gone</string>
+    <string name="machine_key_gone">the key of this machine is gone, pair again</string>
 
     <string name="channel_needs">An agent needs you</string>
     <string name="channel_ended">Finished and failed</string>

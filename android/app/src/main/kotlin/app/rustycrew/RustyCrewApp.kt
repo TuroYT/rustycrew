@@ -3,8 +3,10 @@ package app.rustycrew
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.os.Build
 import app.rustycrew.core.Core
+import app.rustycrew.core.setLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -27,8 +29,17 @@ class RustyCrewApp : Application() {
         scope.async(start = CoroutineStart.LAZY) {
             CoreLibrary.start(this@RustyCrewApp)
             val name = getString(R.string.phone_name, Build.MODEL)
-            Core(name, PhoneKeys(), PhoneVault(File(filesDir, "machines")))
+            setLanguage(getString(R.string.language))
+            val app = this@RustyCrewApp
+            Core(name, PhoneKeys(app), PhoneVault(File(filesDir, "machines"), app))
         }
+    }
+
+    /** The core writes sentences too, in the language of the app's own. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Before that, it learns the language as it starts.
+        if (core.isActive || core.isCompleted) setLanguage(getString(R.string.language))
     }
 
     val lock by lazy { AppLock(this) }

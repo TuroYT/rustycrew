@@ -1,5 +1,7 @@
 //! Text of an edited file, and what the user types to find one.
 
+use rustycrew_i18n::{t, tf};
+
 /// How the lines of a file end. A text field turns them all into `\n`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ends {
@@ -118,13 +120,15 @@ pub fn size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     let amount = bytes as f64;
     if bytes == 1 {
-        "1 byte".into()
+        t!("1 byte", "1 octet").into()
     } else if amount < KB {
-        format!("{bytes} bytes")
+        tf!("{bytes} bytes", "{bytes} octets")
     } else if amount < KB * KB {
-        format!("{:.0} KB", (amount / KB).min(1023.0))
+        let kilos = (amount / KB).min(1023.0);
+        tf!("{kilos:.0} KB", "{kilos:.0} Ko")
     } else {
-        format!("{:.1} MB", amount / KB / KB)
+        let megas = amount / KB / KB;
+        tf!("{megas:.1} MB", "{megas:.1} Mo")
     }
 }
 

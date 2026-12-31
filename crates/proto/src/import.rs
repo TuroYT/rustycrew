@@ -4,6 +4,7 @@
 //! only its name. What a browser keeps for itself is not known to the server: those lines carry
 //! an [`ImportPref`], which the client compares and writes by itself.
 
+use rustycrew_i18n::{Text, common, t, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -32,11 +33,11 @@ pub enum ImportArea {
 impl ImportArea {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Projects => "Projects",
-            Self::Agents => "Agents",
-            Self::Settings => "Settings",
-            Self::Shortcuts => "Keyboard shortcuts",
-            Self::Unknown => "Other",
+            Self::Projects => common::PROJECTS.get(),
+            Self::Agents => t!("Agents", "Agents"),
+            Self::Settings => common::SETTINGS.get(),
+            Self::Shortcuts => t!("Keyboard shortcuts", "Raccourcis clavier"),
+            Self::Unknown => t!("Other", "Autre"),
         }
     }
 }
@@ -179,18 +180,16 @@ pub const IMPORT_PREFS: &[(&str, &[&str])] = &[
 /// The value of a preference as the settings call it.
 pub fn pref_words(key: &str, value: &Value) -> String {
     match value {
-        Value::Bool(on) => if *on { "On" } else { "Off" }.to_owned(),
-        Value::String(text) if text.is_empty() => "Default".to_owned(),
+        Value::Bool(true) => t!("On", "Activé").to_owned(),
+        Value::Bool(false) => t!("Off", "Désactivé").to_owned(),
+        Value::String(text) if text.is_empty() => common::DEFAULT.get().to_owned(),
         Value::String(text) if key.ends_with("_font") => text.clone(),
         Value::String(text) => {
-            let words = match (key, text.as_str()) {
-                ("time_format", "twelve") => "12-hour",
-                ("time_format", "twenty_four") => "24-hour",
-                ("send_key", "enter") => "Enter",
-                ("send_key", "mod_enter") => "Ctrl or Cmd+Enter",
-                _ => text,
+            if let Some(words) = known_words(key, text) {
+                return words.get().to_owned();
             }
-            .replace('_', " ");
+            // A value of a newer server: show it as it is written.
+            let words = text.replace('_', " ");
             let mut letters = words.chars();
             letters.next().map_or_else(String::new, |first| {
                 first.to_uppercase().chain(letters).collect()
@@ -198,6 +197,38 @@ pub fn pref_words(key: &str, value: &Value) -> String {
         }
         other => other.to_string(),
     }
+}
+
+/// The words for the values of [`IMPORT_PREFS`] that are not numbers or names of fonts.
+fn known_words(key: &str, value: &str) -> Option<Text> {
+    Some(match (key, value) {
+        ("theme", "light") => text!("Light", "Clair"),
+        ("theme", "dark") => text!("Dark", "Sombre"),
+        ("theme", "system") => text!("System", "Système"),
+        ("chat_width", "comfortable") => text!("Comfortable", "Confortable"),
+        ("chat_width", "wide") => text!("Wide", "Large"),
+        ("chat_width", "full") => text!("Full", "Pleine largeur"),
+        ("effort_display", "word") => text!("Word", "Mot"),
+        ("effort_display", "bars") => text!("Bars", "Barres"),
+        ("send_key", "enter") => text!("Enter", "Entrée"),
+        ("send_key", "mod_enter") => text!("Ctrl or Cmd+Enter", "Ctrl ou Cmd+Entrée"),
+        ("follow_up", "queue") => text!("Queue", "Mettre en file"),
+        ("follow_up", "steer") => text!("Steer", "Réorienter"),
+        ("tool_calls", "all") => text!("All", "Tout afficher"),
+        ("tool_calls", "failures") => text!("Failures", "Masquer les réussis"),
+        ("tool_calls", "hidden") => text!("Hidden", "Zen"),
+        ("diff_layout", "unified") => text!("Unified", "Unifié"),
+        ("diff_layout", "split") => text!("Split", "Côte à côte"),
+        ("diff_colors", "red_green") => text!("Red green", "Rouge et vert"),
+        ("diff_colors", "blue_orange") => text!("Blue orange", "Bleu et orange"),
+        ("time_format", "system") => text!("System", "Celui du système"),
+        ("time_format", "twelve") => text!("12-hour", "12 heures"),
+        ("time_format", "twenty_four") => text!("24-hour", "24 heures"),
+        ("project_order", "activity") => text!("Activity", "Dernière activité"),
+        ("project_order", "created") => text!("Created", "Date d’ajout"),
+        ("project_order", "manual") => text!("Manual", "Manuel"),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -216,6 +247,20 @@ mod tests {
             ("time_format", json!("twenty_four"), "24-hour"),
         ] {
             assert_eq!(pref_words(key, &value), words);
+        }
+    }
+
+    #[test]
+    fn every_word_a_preference_takes_has_its_text() {
+        for (key, values) in IMPORT_PREFS
+            .iter()
+            .filter(|(key, _)| !key.ends_with("_font"))
+        {
+            for value in *values {
+                if let Ok(Value::String(value)) = serde_json::from_str(value) {
+                    assert!(known_words(key, &value).is_some(), "{key} {value}");
+                }
+            }
         }
     }
 

@@ -6,6 +6,7 @@ use super::place::{Extent, over};
 use crate::ui::{Button, Glyph, Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{
     BrowserDialogAnswer, BrowserHold, BrowserMenuPick, BrowserNoticeDismiss,
 };
@@ -30,27 +31,27 @@ pub fn Notes(page: Page) -> impl IntoView {
             {move || notice.get().map(|text| view! {
                 <div class="browser-note" role="status">
                     <p>{text}</p>
-                    <IconButton icon=Icon::X label="Dismiss" size=Size::Xs on:click=dismiss/>
+                    <IconButton icon=Icon::X label={t!("Dismiss", "Ignorer")} size=Size::Xs on:click=dismiss/>
                 </div>
             })}
             <Show when=move || page.picking.get()>
                 <div class="browser-note" role="status">
-                    <p>"Press the element to add to the message."</p>
-                    <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| page.picking.set(false)>"Cancel"</Button>
+                    <p>{t!("Press the element to add to the message.", "Touchez l’élément à ajouter au message.")}</p>
+                    <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| page.picking.set(false)>{common::CANCEL.get()}</Button>
                 </div>
             </Show>
             {move || match control.get() {
                 (_, true) => Some(view! {
                     <div class="browser-note" role="status">
-                        <p>"You are in control. The agent can look but not act."</p>
-                        <Button size=Size::Xs on:click=move |_| hold(false)>"Give back"</Button>
+                        <p>{t!("You are in control. The agent can look but not act.", "Vous avez la main. L’agent peut regarder, mais pas agir.")}</p>
+                        <Button size=Size::Xs on:click=move |_| hold(false)>{t!("Give back", "Rendre la main")}</Button>
                     </div>
                 }.into_any()),
                 (true, false) => Some(view! {
                     <div class="browser-note" role="status">
                         <Glyph icon=Icon::Bot/>
-                        <p>"The agent is using this page."</p>
-                        <Button size=Size::Xs on:click=move |_| hold(true)>"Take control"</Button>
+                        <p>{t!("The agent is using this page.", "L’agent utilise cette page.")}</p>
+                        <Button size=Size::Xs on:click=move |_| hold(true)>{t!("Take control", "Prendre la main")}</Button>
                     </div>
                 }.into_any()),
                 (false, false) => None,
@@ -69,9 +70,11 @@ pub fn Dialog(page: Page) -> impl IntoView {
 /// The labels of the answers no and yes. An alert has only one.
 fn answers(kind: DialogKind) -> (Option<&'static str>, &'static str) {
     match kind {
-        DialogKind::Alert => (None, "OK"),
-        DialogKind::Leave => (Some("Stay"), "Leave"),
-        DialogKind::Confirm | DialogKind::Prompt | DialogKind::Unknown => (Some("Cancel"), "OK"),
+        DialogKind::Alert => (None, "OK"), // not translated
+        DialogKind::Leave => (Some(t!("Stay", "Rester")), t!("Leave", "Quitter")),
+        DialogKind::Confirm | DialogKind::Prompt | DialogKind::Unknown => {
+            (Some(common::CANCEL.get()), "OK") // not translated
+        }
     }
 }
 
@@ -93,13 +96,20 @@ fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
     };
     let (no, yes) = answers(dialog.kind);
     let title = if dialog.kind == DialogKind::Leave {
-        "Leave this page?".to_owned()
+        t!("Leave this page?", "Quitter cette page ?").to_owned()
     } else {
-        page.now(|tab| format!("{} says", super::short_in(&tab.url, ROOM)))
+        page.now(|tab| {
+            let from = super::short_in(&tab.url, ROOM);
+            tf!("{from} says", "{from} indique")
+        })
     };
     let label = title.clone();
     let message = if dialog.kind == DialogKind::Leave && dialog.message.is_empty() {
-        "What you changed on it may be lost.".to_owned()
+        t!(
+            "What you changed on it may be lost.",
+            "Vos modifications sur la page pourraient être perdues."
+        )
+        .to_owned()
     } else {
         dialog.message
     };
@@ -144,7 +154,7 @@ fn Question(page: Page, dialog: PageDialog) -> impl IntoView {
                 <p>{message}</p>
                 {asks_text.then(|| view! {
                     <input
-                        node_ref=field type="text" class="input" aria-label="Answer"
+                        node_ref=field type="text" class="input" aria-label={t!("Answer", "Réponse")}
                         autocomplete="off" bind:value=text
                     />
                 })}
@@ -242,7 +252,7 @@ fn Choices(page: Page, menu: PageMenu, extent: RwSignal<Extent>) -> impl IntoVie
             pick(None);
         }></div>
         <div
-            class="browser-choices" role="listbox" aria-label="Choices" tabindex="-1" data-layer=""
+            class="browser-choices" role="listbox" aria-label={t!("Choices", "Choix")} tabindex="-1" data-layer=""
             node_ref=list
             style:left=format!("{}%", left.clamp(0.0, 90.0))
             style:min-width=format!("{width}%")

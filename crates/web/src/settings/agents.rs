@@ -9,6 +9,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::AgentsRefresh;
 use rustycrew_proto::{AgentId, AgentSettings, AgentStatus, Driver, HIDDEN, Settings};
 use std::collections::BTreeMap;
@@ -68,21 +69,29 @@ fn parse_env(
         }
         let number = index + 1;
         let Some((name, value)) = line.split_once('=') else {
-            return Err(format!("Line {number}: write it as NAME=value."));
+            return Err(tf!(
+                "Line {number}: write it as NAME=value.",
+                "Ligne {number} : écrivez-la sous la forme NOM=valeur."
+            ));
         };
         let name = name.trim();
         if !valid_variable(name) {
-            return Err(format!(
-                "Line {number}: {name:?} is not a variable name. Use letters, digits and underscores, not starting with a digit."
+            return Err(tf!(
+                "Line {number}: {name:?} is not a variable name. Use letters, digits and underscores, not starting with a digit.",
+                "Ligne {number} : {name:?} n’est pas un nom de variable. Utilisez des lettres, des chiffres et des tirets bas, sans commencer par un chiffre."
             ));
         }
         if value == HIDDEN && !stored.contains_key(name) {
-            return Err(format!(
-                "Line {number}: {name} has no stored value to keep. Type its value."
+            return Err(tf!(
+                "Line {number}: {name} has no stored value to keep. Type its value.",
+                "Ligne {number} : {name} n’a aucune valeur enregistrée à conserver. Saisissez sa valeur."
             ));
         }
         if env.insert(name.to_owned(), value.to_owned()).is_some() {
-            return Err(format!("Line {number}: {name} appears twice."));
+            return Err(tf!(
+                "Line {number}: {name} appears twice.",
+                "Ligne {number} : {name} apparaît deux fois."
+            ));
         }
     }
     Ok(env)
@@ -111,15 +120,21 @@ fn check_new_id(id: &str, taken: impl Fn(&str) -> bool) -> Result<AgentId, Strin
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
     if id.is_empty() || !shaped {
         return Err(
-            "Use lowercase letters, digits, - and _, starting with a letter. For example my-agent."
+            t!("Use lowercase letters, digits, - and _, starting with a letter. For example my-agent.", "Utilisez des minuscules, des chiffres, - et _, en commençant par une lettre. Par exemple mon-agent.")
                 .into(),
         );
     }
     if id.chars().count() > MAX_ID_CHARS {
-        return Err(format!("Use at most {MAX_ID_CHARS} characters."));
+        return Err(tf!(
+            "Use at most {MAX_ID_CHARS} characters.",
+            "Utilisez au plus {MAX_ID_CHARS} caractères."
+        ));
     }
     if taken(id) {
-        return Err(format!("An agent called {id} already exists."));
+        return Err(tf!(
+            "An agent called {id} already exists.",
+            "Un agent nommé {id} existe déjà."
+        ));
     }
     Ok(AgentId::new(id))
 }
@@ -133,19 +148,19 @@ fn driver_name(driver: Driver) -> &'static str {
         Driver::Claude => "Claude Code",
         Driver::Codex => "Codex",
         Driver::Acp => "Agent Client Protocol",
-        Driver::Unknown => "Unknown protocol",
+        Driver::Unknown => t!("Unknown protocol", "Protocole inconnu"),
     }
 }
 
 fn state_label(status: &AgentStatus) -> &'static str {
     match status {
-        AgentStatus::Checking => "Checking",
-        AgentStatus::Ready => "Ready",
-        AgentStatus::Missing { .. } => "Not installed",
-        AgentStatus::SignedOut { .. } => "Signed out",
-        AgentStatus::Error { .. } => "Error",
-        AgentStatus::Disabled => "Turned off",
-        AgentStatus::Unknown => "Unknown state",
+        AgentStatus::Checking => t!("Checking", "Vérification"),
+        AgentStatus::Ready => t!("Ready", "Prêt"),
+        AgentStatus::Missing { .. } => t!("Not installed", "Non installé"),
+        AgentStatus::SignedOut { .. } => t!("Signed out", "Déconnecté"),
+        AgentStatus::Error { .. } => t!("Error", "Erreur"),
+        AgentStatus::Disabled => t!("Turned off", "Désactivé"),
+        AgentStatus::Unknown => common::UNKNOWN_STATE.get(),
     }
 }
 
@@ -243,7 +258,10 @@ pub fn Agents() -> impl IntoView {
         let reply = app.net.call(AgentsRefresh {});
         spawn_local(async move {
             match reply.await {
-                Ok(_) => app.ui.toasts.info("Providers checked"),
+                Ok(_) => app
+                    .ui
+                    .toasts
+                    .info(t!("Providers checked", "Fournisseurs vérifiés")),
                 Err(error) => app.ui.toasts.error(error.message),
             }
             let _ = refreshing.try_set(false);
@@ -257,10 +275,10 @@ pub fn Agents() -> impl IntoView {
                     kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=refreshing disabled=locked
                     on:click=refresh
                 >
-                    "Check again"
+                    {t!("Check again", "Revérifier")}
                 </Button>
                 <IconButton
-                    icon=Icon::Plus label="Add provider" size=Size::Xs disabled=locked
+                    icon=Icon::Plus label={t!("Add provider", "Ajouter un fournisseur")} size=Size::Xs disabled=locked
                     on:click=move |_| adding.set(true)
                 />
             </div>
@@ -269,12 +287,12 @@ pub fn Agents() -> impl IntoView {
             when=move || !ids.with(Vec::is_empty)
             fallback=|| view! {
                 <div class="settings-empty">
-                    <p>"No provider was found. Install one, then check again, or add your own with a command that speaks the Agent Client Protocol."</p>
+                    <p>{t!("No provider was found. Install one, then check again, or add your own with a command that speaks the Agent Client Protocol.", "Aucun fournisseur trouvé. Installez-en un puis revérifiez, ou ajoutez le vôtre avec une commande qui parle l’Agent Client Protocol.")}</p>
                 </div>
             }
         >
             <div class="agents-layout">
-                <ul class="agents-list" aria-label="Providers">
+                <ul class="agents-list" aria-label={t!("Providers", "Fournisseurs")}>
                     <For each=move || ids.get() key=|id| id.clone() let:id>
                         <AgentListRow id shown picked/>
                     </For>
@@ -284,7 +302,7 @@ pub fn Agents() -> impl IntoView {
                             on:click=move |_| adding.set(true)
                         >
                             <Glyph icon=Icon::Plus/>
-                            "Add provider"
+                            {t!("Add provider", "Ajouter un fournisseur")}
                         </button>
                     </li>
                 </ul>
@@ -363,7 +381,7 @@ fn AgentListRow(
             </button>
             <input
                 type="checkbox" role="switch" class="toggle toggle-sm"
-                aria-label=move || format!("Enable {}", name())
+                aria-label=move || {tf!("Enable {}", "Activer {}", name())}
                 prop:checked=enabled disabled=locked()
                 on:change=move |event| {
                     let on = event_target_checked(&event);
@@ -395,9 +413,9 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
             app.ui.ask(
                 Question::new(
                     format!("Remove {}?", name()),
-                    "Its settings are deleted. Threads that used it keep their history but cannot send new messages until you pick another agent.",
+                    t!("Its settings are deleted. Threads that used it keep their history but cannot send new messages until you pick another agent.", "Ses réglages sont supprimés. Les fils qui l’utilisaient gardent leur historique, mais ne peuvent plus envoyer de message tant que vous n’avez pas choisi un autre agent."),
                 ),
-                vec![Choice::danger("Remove provider", move || {
+                vec![Choice::danger(t!("Remove provider", "Supprimer le fournisseur"), move || {
                     let id = id.clone();
                     saver.apply(RwSignal::new(Status::Idle), move |settings| {
                         settings.agents.remove(&id);
@@ -455,20 +473,20 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                 let command = command_in(&text);
                 view! { <AgentAdvice text command/> }
             })}
-            <Block title="Setup">
+            <Block title={t!("Setup", "Configuration")}>
                 <TextRow
-                    words=words("Display name", "Empty keeps the built-in name.")
+                    words=words(t!("Display name", "Nom affiché"), t!("Empty keeps the built-in name.", "Vide, le nom d’origine est conservé."))
                     binding=set_name_text
-                    placeholder="Built-in name"
+                    placeholder={t!("Built-in name", "Nom d’origine")}
                 />
                 <TextRow
-                    words=words("Command", "The executable name or its full path. Empty uses the built-in one.")
+                    words=words(common::COMMAND.get(), t!("The executable name or its full path. Empty uses the built-in one.", "Le nom de l’exécutable ou son chemin complet. Vide, celui d’origine est utilisé."))
                     binding=command_text
-                    placeholder="Built-in command"
+                    placeholder={t!("Built-in command", "Commande d’origine")}
                     mono=true
                 />
                 <TextRow
-                    words=words("Arguments", "One per line, added to the ones RustyCrew passes itself.")
+                    words=words(t!("Arguments", "Arguments"), t!("One per line, added to the ones RustyCrew passes itself.", "Un par ligne, ajoutés à ceux que RustyCrew passe lui-même."))
                     binding=args_text
                     mono=true lines=3
                 />
@@ -478,39 +496,42 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     <SwitchRow
                         entry=words(
                             "Claude in Chrome",
-                            "Claude works in your own browser, with the accounts you are signed in to. It needs Chrome open on the computer that runs RustyCrew, with the Claude extension in it. A change applies from the next message of each thread.",
+                            t!("Claude works in your own browser, with the accounts you are signed in to. It needs Chrome open on the computer that runs RustyCrew, with the Claude extension in it. A change applies from the next message of each thread.", "Claude travaille dans votre propre navigateur, avec les comptes auxquels vous êtes connecté. Il faut que Chrome soit ouvert sur l’ordinateur qui exécute RustyCrew, avec l’extension Claude. Un changement s’applique dès le prochain message de chaque fil."),
                         )
                         binding=chrome
                     />
                     <SwitchRow
                         entry=words(
                             "Code Mode",
-                            "Not available in RustyCrew: Claude Code only offers it in a terminal. To use it, run claude there.",
+                            t!(
+                                "Not available in RustyCrew: Claude Code only offers it in a terminal. To use it, run claude there.",
+                                "Indisponible dans RustyCrew : Claude Code ne le propose que dans un terminal. Pour l’utiliser, lancez claude là-bas."
+                            ),
                         )
                         binding=code_mode
                         disabled=Signal::stored(true)
                     />
                 </Block>
             </Show>
-            <Block title="Environment">
+            <Block title={t!("Environment", "Environnement")}>
                 <TextRow
                     words=words(
-                        "Variables",
-                        "NAME=value, one per line. Values are write-only: a line that shows \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} keeps its stored value. Retype the value to change it, delete the line to remove it.",
+                        t!("Variables", "Variables"),
+                        t!("NAME=value, one per line. Values are write-only: a line that shows \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} keeps its stored value. Retype the value to change it, delete the line to remove it.", "NOM=valeur, une par ligne. Les valeurs sont en écriture seule : une ligne affichant \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} garde sa valeur enregistrée. Retapez la valeur pour la changer, effacez la ligne pour la supprimer."),
                     )
                     binding=environment mono=true lines=4
                 />
             </Block>
-            <Block title="Models">
+            <Block title={t!("Models", "Modèles")}>
                 <TextRow
-                    words=words("More models", "Model ids to offer besides the ones the agent lists, one per line.")
+                    words=words(t!("More models", "Autres modèles"), t!("Model ids to offer besides the ones the agent lists, one per line.", "Identifiants de modèles à proposer en plus de ceux que l’agent liste, un par ligne."))
                     binding=models_text
                     mono=true lines=3
                 />
             </Block>
             <Show when=move || custom.get()>
                 <div class="agent-remove">
-                    <Button kind=Kind::DestructiveOutline on:click=remove.clone() disabled=locked()>"Remove provider"</Button>
+                    <Button kind=Kind::DestructiveOutline on:click=remove.clone() disabled=locked()>{t!("Remove provider", "Supprimer le fournisseur")}</Button>
                 </div>
             </Show>
         </article>
@@ -536,10 +557,10 @@ fn AgentAdvice(text: String, command: Option<String>) -> impl IntoView {
                 view! {
                     <div class="agent-command">
                         <code>{command}</code>
-                        <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), "Command")>"Copy"</Button>
+                        <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), common::COMMAND.get())>{common::COPY.get()}</Button>
                         {terminal.map(|(project, command)| view! {
                             <Button icon=Icon::Terminal on:click=move |_| open(app, &project, &command)>
-                                "Open in a terminal"
+                                {t!("Open in a terminal", "Ouvrir dans un terminal")}
                             </Button>
                         })}
                     </div>
@@ -576,7 +597,13 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
         };
         let command = command.get_untracked().trim().to_owned();
         if command.is_empty() {
-            return problem.set(Some("Enter the command that starts the agent.".into()));
+            return problem.set(Some(
+                t!(
+                    "Enter the command that starts the agent.",
+                    "Saisissez la commande qui lance l’agent."
+                )
+                .into(),
+            ));
         }
         let name = name.get_untracked().trim().to_owned();
         let args = lines(&args.get_untracked());
@@ -584,7 +611,10 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
             status,
             move |settings| {
                 if settings.agents.contains_key(&id) {
-                    return Err(format!("An agent called {id} already exists."));
+                    return Err(tf!(
+                        "An agent called {id} already exists.",
+                        "Un agent nommé {id} existe déjà."
+                    ));
                 }
                 settings.agents.insert(
                     id,
@@ -604,26 +634,26 @@ fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let footer = move || {
         view! {
             <Note status/>
-            <Button on:click=move |_| on_close.run(())>"Cancel"</Button>
+            <Button on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary busy=Signal::derive(move || status.get() == Status::Saving) on:click=move |_| add()>
-                "Add provider"
+                {t!("Add provider", "Ajouter un fournisseur")}
             </Button>
         }
         .into_any()
     };
     view! {
-        <Dialog title="Add provider" on_close=move |()| on_close.run(()) footer=Box::new(footer)>
-            <p>"Any program that speaks the Agent Client Protocol over standard input and output can be added."</p>
+        <Dialog title={t!("Add provider", "Ajouter un fournisseur")} on_close=move |()| on_close.run(()) footer=Box::new(footer)>
+            <p>{t!("Any program that speaks the Agent Client Protocol over standard input and output can be added.", "Tout programme qui parle l’Agent Client Protocol sur l’entrée et la sortie standard peut être ajouté.")}</p>
             <TextField
-                label="Id" value=id mono=true placeholder="my-agent" autofocus=true
-                hint="Lowercase letters, digits, - and _. It cannot be changed later."
+                label={t!("Id", "Identifiant")} value=id mono=true placeholder={t!("my-agent", "mon-agent")} autofocus=true
+                hint={t!("Lowercase letters, digits, - and _. It cannot be changed later.", "Minuscules, chiffres, - et _. Il ne pourra plus être changé.")}
             />
-            <TextField label="Name" value=name placeholder="My agent" hint="Shown in lists. Empty uses the id."/>
-            <TextField label="Command" value=command mono=true placeholder="my-agent"/>
+            <TextField label={common::NAME.get()} value=name placeholder={t!("My agent", "Mon agent")} hint={t!("Shown in lists. Empty uses the id.", "Affiché dans les listes. Vide, l’identifiant est utilisé.")}/>
+            <TextField label={common::COMMAND.get()} value=command mono=true placeholder={t!("my-agent", "mon-agent")}/>
             <div class="field">
-                <label for="add-agent-args">"Arguments"</label>
+                <label for="add-agent-args">{t!("Arguments", "Arguments")}</label>
                 <textarea id="add-agent-args" class="input mono" rows="3" bind:value=args spellcheck="false"></textarea>
-                <p class="note">"One per line, for example --acp."</p>
+                <p class="note">{t!("One per line, for example --acp.", "Un par ligne, par exemple --acp.")}</p>
             </div>
             {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
         </Dialog>

@@ -5,6 +5,7 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gtk::gio;
+use rustycrew_i18n::tf;
 use rustycrew_proto::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use serde::Serialize;
 use std::{
@@ -63,7 +64,10 @@ fn read_one(path: &Path) -> io::Result<Dropped> {
     let about = |error: io::Error| io::Error::new(error.kind(), format!("{name}: {error}"));
     let details = fs::metadata(path).map_err(about)?;
     if !details.is_file() {
-        return Err(io::Error::other(format!("{name} is not a file.")));
+        return Err(io::Error::other(tf!(
+            "{name} is not a file.",
+            "{name} n’est pas un fichier."
+        )));
     }
     let small = usize::try_from(details.len()).is_ok_and(|size| size <= MAX_ATTACHMENT_BYTES);
     let data = small

@@ -2,7 +2,7 @@
 
 use crate::{
     folder::Folder,
-    message::{Choice, Zoom, colour},
+    message::{Choice, LanguageChoice, Zoom, colour},
 };
 #[cfg(target_os = "linux")]
 use gtk::prelude::GtkWindowExt;
@@ -38,6 +38,8 @@ pub struct Remembered {
     pub maximized: bool,
     pub zoom: f64,
     pub theme: Choice,
+    /// The one of the page, for what is said before it is there.
+    pub language: LanguageChoice,
     pub background: Option<(u8, u8, u8)>,
 }
 
@@ -49,6 +51,7 @@ impl Default for Remembered {
             maximized: false,
             zoom: 1.0,
             theme: Choice::System,
+            language: LanguageChoice::System,
             background: None,
         }
     }

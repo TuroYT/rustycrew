@@ -5,6 +5,7 @@
 
 use crate::{folder::Folder, instance::Instance};
 use anyhow::Context;
+use rustycrew_i18n::t;
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -49,7 +50,10 @@ pub fn restart_with_shell_path(instance: Instance, folder: &Folder) -> anyhow::R
         .env("PATH", path)
         .exec();
     eprintln!("warning: could not start again with the PATH of a terminal: {error}");
-    crate::instance::claim(folder)?.context("RustyCrew was opened twice at the same time")
+    crate::instance::claim(folder)?.context(t!(
+        "RustyCrew was opened twice at the same time",
+        "RustyCrew a été ouvert deux fois en même temps"
+    ))
 }
 
 /// What the user's login shell has in `PATH`.

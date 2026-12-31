@@ -1,5 +1,6 @@
 //! A shortcut as people write it: `mod+shift+k`.
 
+use rustycrew_i18n::{Text, t, text, tf};
 use std::fmt;
 
 /// Modifiers and one key. `primary` is Cmd on a Mac and Ctrl elsewhere.
@@ -26,30 +27,41 @@ pub enum ChordError {
 impl fmt::Display for ChordError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Empty => f.write_str("Type a shortcut, for example mod+k"),
-            Self::NoKey => f.write_str("Add a key after the modifiers"),
-            Self::TwoKeys(a, b) => write!(f, "Use one key only, not both {a} and {b}"),
-            Self::Unknown(key) => write!(f, "{key} is not a key"),
+            Self::Empty => f.write_str(t!(
+                "Type a shortcut, for example mod+k",
+                "Saisissez un raccourci, par exemple mod+k"
+            )),
+            Self::NoKey => f.write_str(t!(
+                "Add a key after the modifiers",
+                "Ajoutez une touche après les modificateurs"
+            )),
+            Self::TwoKeys(a, b) => f.write_str(&tf!(
+                "Use one key only, not both {a} and {b}",
+                "Utilisez une seule touche, pas {a} et {b} à la fois"
+            )),
+            Self::Unknown(key) => {
+                f.write_str(&tf!("{key} is not a key", "{key} n’est pas une touche"))
+            }
         }
     }
 }
 
-const NAMED: &[(&str, &str)] = &[
-    ("escape", "Esc"),
-    ("enter", "Enter"),
-    ("tab", "Tab"),
-    ("space", "Space"),
-    ("backspace", "Backspace"),
-    ("delete", "Delete"),
-    ("insert", "Insert"),
-    ("home", "Home"),
-    ("end", "End"),
-    ("pageup", "PgUp"),
-    ("pagedown", "PgDn"),
-    ("arrowup", "↑"),
-    ("arrowdown", "↓"),
-    ("arrowleft", "←"),
-    ("arrowright", "→"),
+const NAMED: &[(&str, Text)] = &[
+    ("escape", text!("Esc", "Échap")),
+    ("enter", text!("Enter", "Entrée")),
+    ("tab", text!("Tab", "Tab")),
+    ("space", text!("Space", "Espace")),
+    ("backspace", text!("Backspace", "Retour")),
+    ("delete", text!("Delete", "Suppr")),
+    ("insert", text!("Insert", "Inser")),
+    ("home", text!("Home", "Origine")),
+    ("end", text!("End", "Fin")),
+    ("pageup", text!("PgUp", "PgPréc")),
+    ("pagedown", text!("PgDn", "PgSuiv")),
+    ("arrowup", text!("↑", "↑")),
+    ("arrowdown", text!("↓", "↓")),
+    ("arrowleft", text!("←", "←")),
+    ("arrowright", text!("→", "→")),
 ];
 
 /// The name a chord gives to a key, if it is one.
@@ -114,11 +126,14 @@ impl Chord {
         let key = NAMED
             .iter()
             .find(|(name, _)| *name == self.key)
-            .map_or_else(|| self.key.to_uppercase(), |(_, shown)| (*shown).to_owned());
+            .map_or_else(
+                || self.key.to_uppercase(),
+                |(_, shown)| shown.get().to_owned(),
+            );
         let modifiers = [
             (self.ctrl || (self.primary && !mac), "⌃", "Ctrl+"),
             (self.alt, "⌥", "Alt+"),
-            (self.shift, "⇧", "Shift+"),
+            (self.shift, "⇧", t!("Shift+", "Maj+")),
             (
                 self.meta || (self.primary && mac),
                 "⌘",

@@ -3,6 +3,7 @@
 use crate::ui::{Icon, IconButton, Size, focused, refocus};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// `3/12`, or `0/0`.
 fn place(at: Option<usize>, count: usize) -> String {
@@ -87,15 +88,15 @@ pub fn FindBar(
                 {move || searching().then(|| place(at.get(), count.get()))}
             </span>
             <IconButton
-                icon=Icon::ChevronUp label="Previous match" size=Size::Xs disabled=nothing
+                icon=Icon::ChevronUp label={t!("Previous match", "Résultat précédent")} size=Size::Xs disabled=nothing
                 on:click=move |_| on_step.run(false)
             />
             <IconButton
-                icon=Icon::ChevronDown label="Next match" size=Size::Xs disabled=nothing
+                icon=Icon::ChevronDown label={t!("Next match", "Résultat suivant")} size=Size::Xs disabled=nothing
                 on:click=move |_| on_step.run(true)
             />
             <IconButton
-                icon=Icon::X label="Close find" size=Size::Xs
+                icon=Icon::X label={t!("Close find", "Fermer la recherche")} size=Size::Xs
                 on:click=move |_| close()
             />
         </div>

@@ -1,5 +1,6 @@
 //! What the HTTP requests of every [`super::link::Link`] share: paths, and the reading of answers.
 
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 use serde::de::DeserializeOwned;
 
@@ -38,14 +39,20 @@ pub fn failure(status: u16, body: &str, purpose: Purpose) -> RpcError {
 pub fn unreadable() -> RpcError {
     RpcError::new(
         ErrorCode::Internal,
-        "The server sent an answer this page does not understand. Reload the page.",
+        t!(
+            "The server sent an answer this page does not understand. Reload the page.",
+            "Le serveur a envoyé une réponse que cette page ne comprend pas. Rechargez la page."
+        ),
     )
 }
 
 pub fn unreachable() -> RpcError {
     RpcError::new(
         ErrorCode::External,
-        "The server did not answer. Check that RustyCrew is running, then try again.",
+        t!(
+            "The server did not answer. Check that RustyCrew is running, then try again.",
+            "Le serveur n’a pas répondu. Vérifiez que RustyCrew est lancé, puis réessayez."
+        ),
     )
 }
 
@@ -53,40 +60,43 @@ fn status_error(status: u16, purpose: Purpose) -> RpcError {
     let (code, message) = match (status, purpose) {
         (0, Purpose::Upload) => (
             ErrorCode::External,
-            "The upload did not go through. Check that RustyCrew is running, and that this is a file, not a folder.".to_owned(),
+            t!("The upload did not go through. Check that RustyCrew is running, and that this is a file, not a folder.", "L’envoi a échoué. Vérifiez que RustyCrew est lancé, et qu’il s’agit d’un fichier et non d’un dossier.").to_owned(),
         ),
         (0, _) => return unreachable(),
         (401, Purpose::Pair) => (
             ErrorCode::Forbidden,
-            "The code is wrong, already used or expired. Create a new one.".to_owned(),
+            t!("The code is wrong, already used or expired. Create a new one.", "Le code est faux, déjà utilisé ou expiré. Créez-en un autre.").to_owned(),
         ),
         (401 | 403, Purpose::Upload) => (
             ErrorCode::Forbidden,
-            "This device may not attach files.".to_owned(),
+            t!("This device may not attach files.", "Cet appareil n’a pas le droit de joindre des fichiers.").to_owned(),
         ),
         (401 | 403, _) => (
             ErrorCode::Forbidden,
-            "This device may not do that.".to_owned(),
+            t!("This device may not do that.", "Cet appareil n’a pas le droit de faire ça.").to_owned(),
         ),
         (404, _) => (
             ErrorCode::NotFound,
-            "The server does not have this any more.".to_owned(),
+            t!("The server does not have this any more.", "Le serveur n’a plus cet élément.").to_owned(),
         ),
         (408, _) => (
             ErrorCode::Invalid,
-            "The upload was interrupted. Try again.".to_owned(),
+            t!("The upload was interrupted. Try again.", "L’envoi a été interrompu. Réessayez.").to_owned(),
         ),
         (413, _) => (
             ErrorCode::Invalid,
-            format!("Files can be up to {} MB.", MAX_ATTACHMENT_BYTES / 1024 / 1024),
+            {
+                let most = MAX_ATTACHMENT_BYTES / 1024 / 1024;
+                tf!("Files can be up to {most} MB.", "Les fichiers sont limités à {most} Mo.")
+            },
         ),
         (429, _) => (
             ErrorCode::Conflict,
-            "Too many attempts. Wait a minute, then try again.".to_owned(),
+            t!("Too many attempts. Wait a minute, then try again.", "Trop de tentatives. Attendez une minute, puis réessayez.").to_owned(),
         ),
         (other, _) => (
             ErrorCode::Internal,
-            format!("The server answered with error {other}."),
+            tf!("The server answered with error {other}.", "Le serveur a répondu avec l’erreur {other}."),
         ),
     };
     RpcError::new(code, message)
@@ -104,23 +114,23 @@ pub fn device_name() -> String {
 fn describe(agent: &str) -> String {
     // Order matters: Edge and Opera also say Chrome, and Chrome also says Safari.
     let browser = [
-        ("Firefox/", "Firefox"),
-        ("FxiOS/", "Firefox"),
-        ("Edg", "Edge"),
-        ("OPR/", "Opera"),
-        ("CriOS/", "Chrome"),
-        ("Chrome/", "Chrome"),
-        ("Safari/", "Safari"),
+        ("Firefox/", "Firefox"), // not translated
+        ("FxiOS/", "Firefox"),   // not translated
+        ("Edg", "Edge"),         // not translated
+        ("OPR/", "Opera"),       // not translated
+        ("CriOS/", "Chrome"),    // not translated
+        ("Chrome/", "Chrome"),   // not translated
+        ("Safari/", "Safari"),   // not translated
     ];
     // Android also says Linux, and iPhones also say Mac OS X.
     let system = [
-        ("Android", "Android"),
-        ("iPhone", "iPhone"),
-        ("iPad", "iPad"),
-        ("Windows", "Windows"),
-        ("Mac OS X", "Mac"),
-        ("CrOS", "ChromeOS"),
-        ("Linux", "Linux"),
+        ("Android", "Android"), // not translated
+        ("iPhone", "iPhone"),   // not translated
+        ("iPad", "iPad"),       // not translated
+        ("Windows", "Windows"), // not translated
+        ("Mac OS X", "Mac"),    // not translated
+        ("CrOS", "ChromeOS"),   // not translated
+        ("Linux", "Linux"),     // not translated
     ];
     let find = |names: &[(&str, &'static str)], other| {
         names
@@ -128,6 +138,7 @@ fn describe(agent: &str) -> String {
             .find(|(token, _)| agent.contains(token))
             .map_or(other, |(_, name)| *name)
     };
+    // not translated: the server stores the name of the device
     let browser = find(&browser, "Browser");
     match find(&system, "") {
         "" => browser.to_owned(),

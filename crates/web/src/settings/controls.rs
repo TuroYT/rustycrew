@@ -11,6 +11,7 @@ use crate::prefs::PrefsData;
 use crate::ui::{Glyph, Icon, Select, SelectOption, Size, unique};
 use leptos::children::ViewFn;
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::Settings;
 
 /// True on a device that may not change anything on the server.
@@ -210,13 +211,13 @@ pub enum Words {
 impl Words {
     pub fn title(&self) -> Signal<String> {
         match self {
-            Self::Entry(entry) => Signal::stored(entry.title.to_owned()),
+            Self::Entry(entry) => Signal::stored(entry.title.get().to_owned()),
             Self::Text { title, .. } => *title,
         }
     }
     fn hint(&self) -> Signal<String> {
         match self {
-            Self::Entry(entry) => Signal::stored(entry.hint.to_owned()),
+            Self::Entry(entry) => Signal::stored(entry.hint.get().to_owned()),
             Self::Text { hint, .. } => *hint,
         }
     }
@@ -269,8 +270,8 @@ pub fn Row(
                     <Show when=move || changed.get() && on_reset.is_some()>
                         <button
                             type="button" class="reset"
-                            aria-label=move || format!("Reset {} to default", title.get())
-                            data-tip="Reset to default"
+                            aria-label=move || {tf!("Reset {} to default", "Réinitialiser {}", title.get())}
+                            data-tip={t!("Reset to default", "Réinitialiser")}
                             on:click=move |_| {
                                 if let Some(reset) = on_reset {
                                     reset.run(());
@@ -377,7 +378,7 @@ where
         >
             <Select
                 options=choices value=Signal::derive(position) on_change=pick
-                label=entry.title size=Size::Sm disabled=locked
+                label=entry.title.get() size=Size::Sm disabled=locked
             />
         </Row>
     }
@@ -405,7 +406,7 @@ pub fn SliderRow<B: Binding<u16>>(
             <div class="slider">
                 <output class="slider-value">{move || format!("{}{unit}", value.get())}</output>
                 <input
-                    type="range" min=min max=max step=step aria-label=entry.title
+                    type="range" min=min max=max step=step aria-label=entry.title.get()
                     style=move || format!(
                         "--fill: {}%",
                         (f64::from(value.get().saturating_sub(min)) / f64::from((max - min).max(1)) * 100.0).round()
@@ -578,7 +579,7 @@ pub fn NumberRow<B: Binding<u32>>(
         >
             <div class="number">
                 <input
-                    type="text" inputmode="numeric" class="input input-sm mono" aria-label=entry.title
+                    type="text" inputmode="numeric" class="input input-sm mono" aria-label=entry.title.get()
                     autocomplete="off" disabled=locked prop:value=move || draft.get()
                     on:input=move |event| {
                         editing.set(true);
@@ -600,7 +601,12 @@ pub fn NumberRow<B: Binding<u32>>(
 
 /// A whole number from 0 to `max`, written with digits only.
 pub fn parse_whole(text: &str, max: u32) -> Result<u32, String> {
-    let wrong = || format!("Enter a whole number from 0 to {max}.");
+    let wrong = || {
+        tf!(
+            "Enter a whole number from 0 to {max}.",
+            "Saisissez un nombre entier de 0 à {max}."
+        )
+    };
     let text = text.trim();
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err(wrong());

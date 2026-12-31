@@ -33,6 +33,7 @@ use crate::ui::{Button, Choice, Glyph, Icon, Kind, Question, Size};
 use index::Entry;
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{Text, common, t, text};
 use std::time::Duration;
 
 /// Opens the settings at a section, over the screen.
@@ -56,9 +57,9 @@ struct Target(RwSignal<Option<&'static str>>);
 const MARK_FOR: Duration = Duration::from_millis(1400);
 
 /// The navigation: groups in order, with the title of those that show one.
-const GROUPS: [(&str, bool, &[Section]); 5] = [
+const GROUPS: [(Text, bool, &[Section]); 5] = [
     (
-        "Preferences",
+        text!("Preferences", "Préférences"),
         false,
         &[
             Section::General,
@@ -69,7 +70,7 @@ const GROUPS: [(&str, bool, &[Section]); 5] = [
         ],
     ),
     (
-        "Agents",
+        text!("Agents", "Agents"),
         true,
         &[
             Section::Providers,
@@ -78,7 +79,7 @@ const GROUPS: [(&str, bool, &[Section]); 5] = [
         ],
     ),
     (
-        "Code",
+        text!("Code", "Code"),
         true,
         &[
             Section::Projects,
@@ -86,8 +87,12 @@ const GROUPS: [(&str, bool, &[Section]); 5] = [
             Section::Worktrees,
         ],
     ),
-    ("Connections", true, &[Section::Access]),
-    ("More", false, &[Section::About, Section::Archive]),
+    (text!("Connections", "Connexions"), true, &[Section::Access]),
+    (
+        text!("More", "Plus"),
+        false,
+        &[Section::About, Section::Archive],
+    ),
 ];
 
 fn icon(section: Section) -> Icon {
@@ -193,14 +198,14 @@ pub fn Settings() -> impl IntoView {
     });
     let read_only = move || !app.shell.full_access() && changes_server(section.get());
     view! {
-        <RouteModal label="Settings">
+        <RouteModal label={common::SETTINGS.get()}>
             <div class="settings">
                 <Navigation section target/>
                 <div class="settings-main">
                     <div class="modal-bar">
-                        <nav class="crumbs" aria-label="Breadcrumb">
+                        <nav class="crumbs" aria-label={t!("Breadcrumb", "Fil d’Ariane")}>
                             <ol>
-                                <Crumb href=app.router.href(Route::Settings(Section::General))>"Settings"</Crumb>
+                                <Crumb href=app.router.href(Route::Settings(Section::General))>{common::SETTINGS.get()}</Crumb>
                                 <Crumb>{move || section.get().label()}</Crumb>
                             </ol>
                         </nav>
@@ -212,7 +217,7 @@ pub fn Settings() -> impl IntoView {
                         <div class="page settings-body">
                             <Show when=read_only>
                                 <p class="settings-lock">
-                                    "This device is read-only, so these settings can be read but not changed. "
+                                    {t!("This device is read-only, so these settings can be read but not changed. ", "Cet appareil est en lecture seule : ces réglages peuvent être lus mais pas modifiés. ")}
                                     {crate::remote::more_access()}
                                 </p>
                             </Show>
@@ -233,10 +238,10 @@ fn RestoreDefaults() -> impl IntoView {
     let ask = move |_| {
         app.ui.ask(
             Question::new(
-                "Restore device defaults?",
-                "Look, confirmations, composer and notification choices of this device go back to their defaults. Settings saved on the server and your shortcuts stay as they are.",
+                t!("Restore device defaults?", "Rétablir les valeurs de l’appareil ?"),
+                t!("Look, confirmations, composer and notification choices of this device go back to their defaults. Settings saved on the server and your shortcuts stay as they are.", "L’apparence, les confirmations, la saisie et les notifications de cet appareil reprennent leurs valeurs par défaut. Les réglages enregistrés sur le serveur et vos raccourcis ne changent pas."),
             ),
-            vec![Choice::danger("Restore defaults", move || {
+            vec![Choice::danger(t!("Restore defaults", "Rétablir"), move || {
                 app.prefs.update(|prefs| *prefs = device::restore(prefs));
             })],
         );
@@ -248,7 +253,7 @@ fn RestoreDefaults() -> impl IntoView {
                 on:click=ask
             >
                 <Glyph icon=Icon::RotateCcw/>
-                <span class="only-wide-label">"Restore device defaults"</span>
+                <span class="only-wide-label">{t!("Restore device defaults", "Rétablir les valeurs de l’appareil")}</span>
             </Button>
         </div>
     }
@@ -278,8 +283,8 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
             .iter()
             .map(|(title, shown, sections)| {
                 view! {
-                    <section aria-label=*title>
-                        <h2 class:unseen=!*shown>{*title}</h2>
+                    <section aria-label=title.get()>
+                        <h2 class:unseen=!*shown>{title.get()}</h2>
                         {sections.iter().map(|&other| link(other)).collect_view()}
                     </section>
                 }
@@ -294,7 +299,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
     let found = move || {
         let rows = results.get();
         if rows.is_empty() {
-            return view! { <p class="settings-nav-empty">"No settings match that search."</p> }
+            return view! { <p class="settings-nav-empty">{t!("No settings match that search.", "Aucun réglage ne correspond à cette recherche.")}</p> }
                 .into_any();
         }
         rows.into_iter()
@@ -307,7 +312,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
                             pick(entry);
                         }
                     >
-                        <span class="result-title">{entry.title}</span>
+                        <span class="result-title">{entry.title.get()}</span>
                         <span class="result-path">{entry.section.label()}</span>
                     </a>
                 }
@@ -350,12 +355,12 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
         }
     });
     view! {
-        <nav class="settings-nav" data-settings-nav="" aria-label="Settings" on:keydown=on_nav_key>
+        <nav class="settings-nav" data-settings-nav="" aria-label={common::SETTINGS.get()} on:keydown=on_nav_key>
             <div class="settings-search">
                 <Glyph icon=Icon::Search/>
                 <input
-                    node_ref=search type="text" class="settings-search-input" placeholder="Search"
-                    aria-label="Search settings" autocomplete="off" spellcheck="false"
+                    node_ref=search type="text" class="settings-search-input" placeholder={t!("Search", "Rechercher")}
+                    aria-label={t!("Search settings", "Rechercher dans les réglages")} autocomplete="off" spellcheck="false"
                     prop:value=move || query.get()
                     on:input=move |event| query.set(event_target_value(&event))
                     on:keydown=on_search_key
@@ -365,7 +370,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
                     fallback=|| view! { <kbd class="settings-search-key" aria-hidden="true">"/"</kbd> }
                 >
                     <button
-                        type="button" class="settings-search-clear" aria-label="Clear settings search"
+                        type="button" class="settings-search-clear" aria-label={t!("Clear settings search", "Effacer la recherche")}
                         on:click=move |_| {
                             query.set(String::new());
                             if let Some(input) = search.get_untracked() {
@@ -381,7 +386,7 @@ fn Navigation(section: Memo<Section>, target: Target) -> impl IntoView {
                 when=searching
                 fallback=move || view! { <div class="settings-groups">{groups()}</div> }
             >
-                <div class="settings-results" role="region" aria-label="Search results">{found}</div>
+                <div class="settings-results" role="region" aria-label={t!("Search results", "Résultats de recherche")}>{found}</div>
             </Show>
         </nav>
     }

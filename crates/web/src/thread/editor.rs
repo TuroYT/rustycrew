@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::ui::{Brand, Glyph, Icon, Logo, MenuEntry};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{EditorOpen, EditorsList};
 use rustycrew_proto::{Editor, FolderRef, ThreadId};
 
@@ -82,8 +83,12 @@ pub fn reveal(app: App, thread_id: &ThreadId, path: &str) -> Option<MenuEntry> {
     })?;
     // `File Explorer` and `Finder` are names, `File manager` is not.
     let label = match found.name.as_str() {
-        "File manager" => "Reveal in file manager".to_owned(),
-        name => format!("Reveal in {name}"),
+        "File manager" => t!(
+            "Reveal in file manager",
+            "Montrer dans le gestionnaire de fichiers"
+        )
+        .to_owned(),
+        name => tf!("Reveal in {name}", "Montrer dans {name}"),
     };
     let folder = FolderRef::Thread(thread_id.clone());
     let path = path.to_owned();

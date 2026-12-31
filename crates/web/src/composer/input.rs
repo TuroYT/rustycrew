@@ -1,6 +1,7 @@
 //! What a key does in the message field, and what a typed command means.
 
 use crate::prefs::SendKey;
+use rustycrew_i18n::{Text, text};
 use rustycrew_proto::rpc::Delivery;
 
 /// The part of a key press the field looks at.
@@ -42,6 +43,7 @@ impl Press {
 /// Whether fingers are the main way to use this device.
 pub fn touch() -> bool {
     leptos::prelude::window()
+        // not translated
         .match_media("(hover: none) and (pointer: coarse)")
         .ok()
         .flatten()
@@ -125,16 +127,46 @@ pub enum AppCommand {
 
 impl AppCommand {
     /// The commands in the order the `/` menu lists them: name, what it does.
-    pub const ALL: [(&'static str, &'static str); 6] = [
-        ("new", "Start a new thread in this project"),
-        ("fork", "Fork from the last response"),
+    pub const ALL: [(&'static str, Text); 6] = [
+        (
+            "new",
+            text!(
+                "Start a new thread in this project",
+                "Démarrer un fil dans ce projet"
+            ),
+        ),
+        (
+            "fork",
+            text!(
+                "Fork from the last response",
+                "Bifurquer depuis la dernière réponse"
+            ),
+        ),
         (
             "clear",
-            "Start a fresh session; earlier messages stay visible",
+            text!(
+                "Start a fresh session; earlier messages stay visible",
+                "Repartir d’une session neuve ; les messages restent visibles"
+            ),
         ),
-        ("plan", "Plan mode for this message"),
-        ("model", "Switch response model for this thread"),
-        ("usage-limits", "Show what is left of your usage limits"),
+        (
+            "plan",
+            text!("Plan mode for this message", "Mode plan pour ce message"),
+        ),
+        (
+            "model",
+            text!(
+                "Switch response model for this thread",
+                "Changer de modèle de réponse pour ce fil"
+            ),
+        ),
+        (
+            "usage-limits",
+            text!(
+                "Show what is left of your usage limits",
+                "Voir ce qui reste de vos limites d’utilisation"
+            ),
+        ),
     ];
 
     /// Reads a whole message. Anything else, `/new later` for instance, goes to the agent.

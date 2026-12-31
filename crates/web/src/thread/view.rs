@@ -12,6 +12,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::ThreadId;
 
 /// The header, then the conversation, which scrolls under the message field.
@@ -42,25 +43,27 @@ pub fn ThreadView(
         now
     });
     let start = move || app.router.href(Route::New { project: None });
-    let content = move || match phase.get() {
+    let content = move || {
+        match phase.get() {
         Phase::Loading => view! { <Loading/> }.into_any(),
         Phase::Failed(error) => view! {
             <div class="empty-page lane" role="alert">
-                <h2>"Could not load this thread"</h2>
+                <h2>{t!("Could not load this thread", "Impossible de charger ce fil")}</h2>
                 <p>{error.message}</p>
-                <Button on:click=move |_| app.open.retry(&chat.state())>"Try again"</Button>
+                <Button on:click=move |_| app.open.retry(&chat.state())>{common::TRY_AGAIN.get()}</Button>
             </div>
         }
         .into_any(),
         Phase::Ready if gone.get() => view! {
             <div class="empty-page lane">
-                <h2>"This thread was deleted"</h2>
-                <p>"Pick another one, or start a new one."</p>
-                <a class="button button-outline" href=start>"New thread"</a>
+                <h2>{t!("This thread was deleted", "Ce fil a été supprimé")}</h2>
+                <p>{t!("Pick another one, or start a new one.", "Choisissez-en un autre, ou commencez-en un nouveau.")}</p>
+                <a class="button button-outline" href=start>{common::NEW_THREAD.get()}</a>
             </div>
         }
         .into_any(),
         Phase::Ready => view! { <Timeline/> }.into_any(),
+    }
     };
     let tone = Memo::new(move |_| {
         let project = chat
@@ -78,7 +81,7 @@ pub fn ThreadView(
             </div>
             <Show when=move || dropping.get()>
                 <div class="conversation-drop" aria-hidden="true">
-                    <span><Glyph icon=Icon::Paperclip/>"Drop files to attach"</span>
+                    <span><Glyph icon=Icon::Paperclip/>{t!("Drop files to attach", "Déposez des fichiers pour les joindre")}</span>
                 </div>
             </Show>
         </div>
@@ -90,7 +93,7 @@ pub fn ThreadView(
 fn Loading() -> impl IntoView {
     view! {
         <p class="timeline-loading lane" role="status">
-            <Glyph icon=Icon::RefreshCw/>"Loading messages..."
+            <Glyph icon=Icon::RefreshCw/>{t!("Loading messages...", "Chargement des messages...")}
         </p>
     }
 }

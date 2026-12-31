@@ -12,6 +12,7 @@ use crate::ui::{
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{Me, Millis};
+use rustycrew_i18n::{common, t, tf};
 
 #[component]
 pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
@@ -25,14 +26,14 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
     let remove = move |id: String, title: String| {
         app.ui.ask(
             Question::new(
-                format!("Remove {title}?"),
-                "It cannot be reached through Connect any more, until you add it again from the machine. Its projects and threads stay on it, and your network still reaches it.",
+                tf!("Remove {title}?", "Retirer {title} ?"),
+                t!("It cannot be reached through Connect any more, until you add it again from the machine. Its projects and threads stay on it, and your network still reaches it.", "Elle ne sera plus accessible par Connect tant que vous ne l’ajoutez pas à nouveau depuis la machine. Ses projets et ses fils y restent, et votre réseau y accède toujours."),
             ),
-            vec![Choice::danger("Remove machine", move || {
+            vec![Choice::danger(t!("Remove machine", "Retirer la machine"), move || {
                 let id = id.clone();
                 spawn_local(async move {
                     match api::remove_machine(&id).await {
-                        Ok(()) => app.ui.toasts.info("Machine removed"),
+                        Ok(()) => app.ui.toasts.info(t!("Machine removed", "Machine retirée")),
                         Err(problem) => app.ui.toasts.error(connect.explain(problem)),
                     }
                 });
@@ -45,7 +46,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
         {move || problem.get().map(|text| view! {
             <p class="connect-problem" role="alert">
                 <span>{text}</span>
-                <Button size=Size::Xs on:click=move |_| follow.ask()>"Try again"</Button>
+                <Button size=Size::Xs on:click=move |_| follow.ask()>{common::TRY_AGAIN.get()}</Button>
             </p>
         })}
         {move || match is_empty.get() {
@@ -53,7 +54,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
             None => view! { <Waiting/> }.into_any(),
             Some(true) => view! { <NoMachine/> }.into_any(),
             Some(false) => view! {
-                <h1 class="cut-lg">"Machines"</h1>
+                <h1 class="cut-lg">{common::MACHINES.get()}</h1>
                 <Block>
                     <For
                         each=move || machines.get().unwrap_or_default()
@@ -61,7 +62,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
                         children=move |named| view! { <MachineRow first=named machines remove/> }
                     />
                 </Block>
-                <Block title="Add a machine" description="Run this command on the machine to add.">
+                <Block title={t!("Add a machine", "Ajouter une machine")} description={t!("Run this command on the machine to add.", "Lancez cette commande sur la machine à ajouter.")}>
                     <div class="srow-plain connect-form">
                         <LinkCommand/>
                         <TypeCode/>
@@ -76,9 +77,9 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
 #[component]
 fn Waiting() -> impl IntoView {
     view! {
-        <h1 class="cut-lg">"Machines"</h1>
+        <h1 class="cut-lg">{common::MACHINES.get()}</h1>
         <Block>
-            <div class="connect-machine" role="status" aria-label="Loading machines">
+            <div class="connect-machine" role="status" aria-label={t!("Loading machines", "Chargement des machines")}>
                 <Skeleton width="1rem"/>
                 <div class="connect-machine-text">
                     <Skeleton width="8rem"/>
@@ -114,8 +115,8 @@ fn MachineRow(
         } = named.get();
         view! {
             <Presence online=machine.online last_seen_at=machine.last_seen_at/>
-            {format!(" · Version {}", machine.version)}
-            {shared.then(|| view! { " · Added " <AgoLong at=machine.added_at/> })}
+            {tf!(" · Version {}", " · Version {}", machine.version)}
+            {shared.then(|| view! { {t!(" · Added ", " · Ajoutée ")} <AgoLong at=machine.added_at/> })}
         }
     };
     view! {
@@ -128,16 +129,16 @@ fn MachineRow(
             <div class="connect-machine-actions">
             <a
                 class=button_classes(Kind::Outline, Size::Xs) href=crate::remote::path_of(&id)
-                aria-label=move || format!("Open {}", title.get())
+                aria-label=move || tf!("Open {}", "Ouvrir {}", title.get())
             >
-                "Open"
+                {common::OPEN.get()}
             </a>
             <Button
                 kind=Kind::DestructiveOutline size=Size::Xs
-                attr:aria-label=move || format!("Remove {}", title.get())
+                attr:aria-label=move || tf!("Remove {}", "Retirer {}", title.get())
                 on:click=move |_| remove(id.clone(), title.get_untracked())
             >
-                "Remove"
+                {t!("Remove", "Retirer")}
             </Button>
             </div>
         </div>
@@ -147,9 +148,9 @@ fn MachineRow(
 #[component]
 fn Presence(online: bool, last_seen_at: Option<Millis>) -> impl IntoView {
     match last_seen_at {
-        _ if online => view! { <span class="connected">"Online"</span> }.into_any(),
-        Some(at) => view! { "Offline, last seen " <Timestamp at/> }.into_any(),
-        None => "Offline, not seen yet".into_any(),
+        _ if online => view! { <span class="connected">{t!("Online", "En ligne")}</span> }.into_any(),
+        Some(at) => view! { {t!("Offline, last seen ", "Hors ligne, dernière connexion : ")} <Timestamp at/> }.into_any(),
+        None => t!("Offline, not seen yet", "Hors ligne, jamais connectée").into_any(),
     }
 }
 
@@ -158,12 +159,12 @@ fn Presence(online: bool, last_seen_at: Option<Millis>) -> impl IntoView {
 fn NoMachine() -> impl IntoView {
     view! {
         <section class="connect-empty">
-            <h1 class="cut-lg">"No machine yet"</h1>
-            <p class="muted">"Your agents run on your own computers. Add one to reach it from here."</p>
-            <p>"Run on your computer:"</p>
+            <h1 class="cut-lg">{t!("No machine yet", "Aucune machine")}</h1>
+            <p class="muted">{t!("Your agents run on your own computers. Add one to reach it from here.", "Vos agents tournent sur vos propres ordinateurs. Ajoutez-en un pour y accéder d’ici.")}</p>
+            <p>{t!("Run on your computer:", "Lancez sur votre ordinateur :")}</p>
             <LinkCommand/>
             <TypeCode/>
-            <p class="note" role="status">"Waiting for your computer. It shows up here by itself."</p>
+            <p class="note" role="status">{t!("Waiting for your computer. It shows up here by itself.", "En attente de votre ordinateur. Il apparaîtra ici tout seul.")}</p>
         </section>
     }
 }
@@ -173,8 +174,8 @@ fn NoMachine() -> impl IntoView {
 fn TypeCode() -> impl IntoView {
     view! {
         <p class="note">
-            "Then open the link that it prints, or "
-            <PageLink to=Page::Add class="connect-link">"type its code"</PageLink>"."
+            {t!("Then open the link that it prints, or ", "Ouvrez ensuite le lien affiché, ou ")}
+            <PageLink to=Page::Add class="connect-link">{t!("type its code", "saisissez son code")}</PageLink>"."
         </p>
     }
 }
@@ -184,12 +185,13 @@ fn TypeCode() -> impl IntoView {
 fn LinkCommand() -> impl IntoView {
     let app = use_app();
     let origin = location().origin().unwrap_or_default();
+    // not translated
     let command = format!("rustycrew connect link {origin}");
     let to_copy = command.clone();
     view! {
         <div class="connect-command">
             <pre class="command" tabindex="0">{command}</pre>
-            <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), "Command")>"Copy"</Button>
+            <Button icon=Icon::Copy on:click=move |_| copy(app, to_copy.clone(), common::COMMAND.get())>{common::COPY.get()}</Button>
         </div>
     }
 }
@@ -214,15 +216,15 @@ fn Restored(me: Signal<Option<Me>>) -> impl IntoView {
     move || {
         restored_at.get().map(|at| {
             view! {
-                <section class="connect-notice" aria-label="A backup was put back">
+                <section class="connect-notice" aria-label={t!("A backup was put back", "Une sauvegarde a été restaurée")}>
                     <Glyph icon=Icon::History/>
                     <div>
-                        <p class="device-name">"A backup was put back "<AgoLong at/></p>
+                        <p class="device-name">{t!("A backup was put back ", "Une sauvegarde a été restaurée ")}<AgoLong at/></p>
                         <p class="note">
-                            "Members and machines removed after that backup are back too. Check the list, and remove those that should not be here."
+                            {t!("Members and machines removed after that backup are back too. Check the list, and remove those that should not be here.", "Les membres et les machines retirés après cette sauvegarde sont revenus aussi. Vérifiez la liste et retirez ce qui ne doit plus y être.")}
                         </p>
                     </div>
-                    <Button size=Size::Xs busy on:click=done>"I have checked"</Button>
+                    <Button size=Size::Xs busy on:click=done>{t!("I have checked", "J’ai vérifié")}</Button>
                 </section>
             }
         })

@@ -9,6 +9,7 @@ use crate::router::Route;
 use crate::ui::{Overlay, Toast};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{
     GitBranches, GitCancel, GitCommit, GitDraftMessage, GitPull, GitPush, GitSwitch, PrCreate,
     PrText, Rpc,
@@ -34,12 +35,15 @@ pub enum Step {
 impl Step {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Message => "Generating commit message...",
-            Self::Branch => "Preparing feature ref...",
-            Self::Commit => "Committing...",
-            Self::Push => "Pushing...",
-            Self::Pull => "Pulling latest changes...",
-            Self::Request => "Creating pull request...",
+            Self::Message => t!(
+                "Generating commit message...",
+                "Rédaction du message de commit…"
+            ),
+            Self::Branch => t!("Preparing feature ref...", "Préparation de la branche…"),
+            Self::Commit => t!("Committing...", "Commit en cours…"),
+            Self::Push => t!("Pushing...", "Push en cours…"),
+            Self::Pull => t!("Pulling latest changes...", "Récupération des changements…"),
+            Self::Request => t!("Creating pull request...", "Création de la pull request…"),
         }
     }
 
@@ -173,7 +177,7 @@ pub fn open_request(
         let end = run.step(Step::Request, call).await.map(|request| {
             then();
             Success {
-                title: format!("Created {} #{}", term.short, request.number),
+                title: tf!("Created {} #{}", "{} #{} créée", term.short, request.number),
                 text: Some(request.title),
             }
         });
@@ -189,12 +193,15 @@ fn offer_request(app: App, id: &ThreadId) {
         return;
     }
     let id = id.clone();
-    let toast = Toast::success("The branch is ready for a pull request")
-        .action("Write it", move || {
-            app.router.go(Route::Thread(id.clone()));
-            app.ui.show(dialog.clone());
-        })
-        .stay();
+    let toast = Toast::success(t!(
+        "The branch is ready for a pull request",
+        "La branche est prête pour une pull request"
+    ))
+    .action(t!("Write it", "La rédiger"), move || {
+        app.router.go(Route::Thread(id.clone()));
+        app.ui.show(dialog.clone());
+    })
+    .stay();
     app.ui.toasts.show(toast);
 }
 
@@ -274,8 +281,13 @@ impl Run {
             let status = self.step(Step::Pull, call).await?;
             let names = status.branch.zip(status.upstream);
             return Ok(Success {
-                title: "Pulled".into(),
-                text: names.map(|(branch, from)| format!("Updated {branch} from {from}")),
+                title: t!("Pulled", "Pull effectué").into(),
+                text: names.map(|(branch, from)| {
+                    tf!(
+                        "Updated {branch} from {from}",
+                        "{branch} mise à jour depuis {from}"
+                    )
+                }),
             });
         }
         if task.action.commits() {
@@ -291,19 +303,23 @@ impl Run {
         };
         Ok(match (commit.as_ref(), pushed) {
             (Some(commit), pushed) => {
-                let done = if pushed.is_some() {
-                    "Pushed"
+                let short = sha(&commit.sha);
+                let title = if pushed.is_some() {
+                    tf!("Pushed {short}", "Commit {short} envoyé")
                 } else {
-                    "Committed"
+                    tf!("Committed {short}", "Commit {short} créé")
                 };
                 Success {
-                    title: format!("{done} {}", sha(&commit.sha)),
+                    title,
                     text: Some(commit.subject.clone()),
                 }
             }
             (None, pushed) => Success {
-                title: "Pushed".into(),
-                text: pushed.and_then(|status| Some(format!("To {}", status.upstream?))),
+                title: t!("Pushed", "Push effectué").into(),
+                text: pushed.and_then(|status| {
+                    let to = status.upstream?;
+                    Some(tf!("To {to}", "Vers {to}"))
+                }),
             },
         })
     }
@@ -334,7 +350,7 @@ impl Run {
         let Some(thread) = self.app.shell.thread_untracked(&self.id) else {
             return Err(Stop::Failed(RpcError::new(
                 ErrorCode::NotFound,
-                "This thread no longer exists.",
+                t!("This thread no longer exists.", "Ce fil n’existe plus."),
             )));
         };
         let call = GitBranches {
@@ -363,7 +379,13 @@ impl Run {
             return;
         }
         let toasts = self.app.ui.toasts;
-        let kept = commit.map(|commit| format!("Commit {} was kept.", sha(&commit.sha)));
+        let kept = commit.map(|commit| {
+            let short = sha(&commit.sha);
+            tf!(
+                "Commit {short} was kept.",
+                "Le commit {short} a été conservé."
+            )
+        });
         let mut state = State::Idle;
         match end {
             Ok(success) if self.work.watched.get_value() > 0 => {
@@ -378,7 +400,7 @@ impl Run {
                 });
             }
             Err(Stop::Cancelled) => {
-                let toast = Toast::info("Action cancelled");
+                let toast = Toast::info(t!("Action cancelled", "Action annulée"));
                 toasts.show(match kept {
                     Some(kept) => toast.text(kept),
                     None => toast,
@@ -395,9 +417,9 @@ impl Run {
                     )
                 });
                 let title = if pulls {
-                    "Pull failed"
+                    t!("Pull failed", "Échec du pull")
                 } else {
-                    "Action failed"
+                    t!("Action failed", "L’action a échoué")
                 };
                 let text = match kept {
                     Some(kept) => format!("{}\n\n{kept}", error.message),

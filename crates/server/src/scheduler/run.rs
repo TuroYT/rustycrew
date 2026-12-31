@@ -454,8 +454,8 @@ async fn check_rights<H: Host>(host: &H, id: &ScheduleId, target: &ThreadId) -> 
             ErrorCode::Conflict,
             format!(
                 "An agent made this task while it worked in the mode “{}”, and this thread now works in “{}”. Read the prompt, then save the task to send it anyway.",
-                maker.mode.label(),
-                mode.label()
+                maker.mode.name().en,
+                mode.name().en
             ),
         )),
         _ => Ok(()),

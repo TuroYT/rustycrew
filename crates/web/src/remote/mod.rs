@@ -19,6 +19,7 @@ use crate::ui::{Button, Kind, Size, button_classes};
 use leptos::prelude::*;
 use link::Peer;
 use rustycrew_connect_api::Machine;
+use rustycrew_i18n::{common, t};
 use std::cell::Cell;
 
 /// The machine that this page shows.
@@ -47,9 +48,15 @@ pub fn get() -> Option<Remote> {
 /// How a device that may only watch gets to do more.
 pub fn more_access() -> &'static str {
     match get() {
-        None => "Pair it again with full access.",
+        None => t!(
+            "Pair it again with full access.",
+            "Associez-le à nouveau avec un accès complet."
+        ),
         // The page is not told which of the two holds it back.
-        Some(_) => "Look at its pairing and the machine's rule for browsers.",
+        Some(_) => t!(
+            "Look at its pairing and the machine's rule for browsers.",
+            "Vérifiez son association et la règle de la machine pour les navigateurs."
+        ),
     }
 }
 
@@ -99,7 +106,7 @@ impl Remote {
     pub fn name(&self) -> String {
         self.last.with(|named| {
             let title = named.as_ref().map(|named| named.title.clone());
-            title.unwrap_or_else(|| "The machine".to_owned())
+            title.unwrap_or_else(|| t!("The machine", "La machine").to_owned())
         })
     }
 
@@ -200,12 +207,12 @@ pub fn Open(id: String) -> impl IntoView {
     });
     move || {
         match stage.get() {
-        Stage::Loading => view! { <Late>"Connecting to the server"</Late> }.into_any(),
+        Stage::Loading => view! { <Late>{t!("Connecting to the server", "Connexion au serveur")}</Late> }.into_any(),
         Stage::Down => view! {
-            <Standalone title="Connect does not answer">
+            <Standalone title={t!("Connect does not answer", "Connect ne répond pas")}>
                 <p class="muted" role="status">{move || list.problem.get()}</p>
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| list.ask()>"Retry now"</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| list.ask()>{common::RETRY_NOW.get()}</Button>
                 </div>
             </Standalone>
         }
@@ -215,8 +222,8 @@ pub fn Open(id: String) -> impl IntoView {
             view! { <Hosted/> }.into_any()
         }
         Stage::Missing => view! {
-            <Standalone title="That machine is not in your list">
-                <p class="muted">"It was removed, or it belongs to another account."</p>
+            <Standalone title={t!("That machine is not in your list", "Cette machine n’est pas dans votre liste")}>
+                <p class="muted">{t!("It was removed, or it belongs to another account.", "Elle a été retirée, ou elle appartient à un autre compte.")}</p>
                 <div class="standalone-actions"><AllMachines/></div>
             </Standalone>
         }
@@ -243,7 +250,7 @@ fn enter(remote: Remote) {
 /// Leaves the machine for the list, which is another page.
 #[component]
 pub fn AllMachines() -> impl IntoView {
-    view! { <a class=button_classes(Kind::Outline, Size::Sm) href="/">"All machines"</a> }
+    view! { <a class=button_classes(Kind::Outline, Size::Sm) href="/">{t!("All machines", "Toutes les machines")}</a> }
 }
 
 #[cfg(test)]

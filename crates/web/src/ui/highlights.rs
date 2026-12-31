@@ -10,6 +10,7 @@ pub fn paint(name: &str, ranges: &[web_sys::Range]) {
     let registry = get(&page, "CSS")
         .and_then(|css| get(&css, "highlights"))
         .filter(JsValue::is_object);
+    // not translated: the name of a class of the browser
     let make = get(&page, "Highlight").and_then(|make| make.dyn_into::<js_sys::Function>().ok());
     let (Some(registry), Some(make)) = (registry, make) else {
         return;

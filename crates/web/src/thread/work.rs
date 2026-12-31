@@ -11,6 +11,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{Glyph, Icon, ScrollFade};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 use std::sync::Arc;
 
@@ -94,7 +95,7 @@ fn current(steps: &[Step]) -> Now {
         .find(lasts)
         .or_else(|| calls.find(is_running))
         .or(last);
-    let thinking = || (Icon::Brain, "Thinking".to_owned());
+    let thinking = || (Icon::Brain, t!("Thinking", "Réflexion en cours").to_owned());
     let (icon, label) = match shown {
         Some(Step::Call {
             status: ToolStatus::Running | ToolStatus::Completed,
@@ -232,7 +233,7 @@ fn LineIcon(#[prop(into)] icon: Signal<Icon>, #[prop(into)] failed: Signal<bool>
     view! {
         <span class="line-icon">
             <Glyph icon/>
-            <Show when=move || failed.get()><span class="unseen">"Failed: "</span></Show>
+            <Show when=move || failed.get()><span class="unseen">{t!("Failed: ", "Échec : ")}</span></Show>
         </span>
     }
 }
@@ -271,7 +272,7 @@ fn Group(id: String, rows: Rows) -> impl IntoView {
     };
     let never = Signal::stored(false);
     view! {
-        <div role="region" aria-label="Tool calls" on:scroll:capture=scrolled>
+        <div role="region" aria-label=t!("Tool calls", "Appels d’outils") on:scroll:capture=scrolled>
             <ScrollFade class="work-group" node>
                 <div node_ref=inner>
                     <For each=move || rows.get() key=|row| row.id.clone() let:row>
@@ -405,8 +406,8 @@ fn Thought(row: Arc<Row>, live: Signal<bool>) -> impl IntoView {
         let about = text.with(|text| thought(text));
         match (about.is_empty(), streaming.get()) {
             (false, _) => about,
-            (true, true) => "Thinking".to_owned(),
-            (true, false) => "Thought".to_owned(),
+            (true, true) => t!("Thinking", "Réflexion en cours").to_owned(),
+            (true, false) => t!("Thought", "Réflexion").to_owned(),
         }
     });
     let fold = chat.fold(&format!("call {}", row.id), false);
@@ -418,7 +419,7 @@ fn Thought(row: Arc<Row>, live: Signal<bool>) -> impl IntoView {
         >
             <LineIcon icon=Icon::Brain failed=false/>
             <span class="line-label" dir="auto">
-                <span class="unseen">"Thought: "</span>
+                <span class="unseen">{t!("Thought: ", "Réflexion : ")}</span>
                 <span class:shine=shining data-text=label>{label}</span>
             </span>
             <LineEnd at=row.created_at fold/>
@@ -458,10 +459,10 @@ pub fn Thinking(
 
 fn waiting(agents: usize, starting: Option<String>) -> String {
     match (starting, agents) {
-        (Some(agent), _) => format!("Starting {}", flat(&agent)),
-        (None, 0) => "Thinking".to_owned(),
-        (None, 1) => "Waiting on a subagent".to_owned(),
-        (None, n) => format!("Waiting on {n} subagents"),
+        (Some(agent), _) => tf!("Starting {}", "Démarrage de {}", flat(&agent)),
+        (None, 0) => t!("Thinking", "Réflexion en cours").to_owned(),
+        (None, 1) => t!("Waiting on a subagent", "En attente d’un sous-agent").to_owned(),
+        (None, n) => tf!("Waiting on {n} subagents", "En attente de {n} sous-agents"),
     }
 }
 

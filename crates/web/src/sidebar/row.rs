@@ -14,6 +14,7 @@ use crate::state::sidebar::{Label, Place, recedes};
 use crate::thread_actions as actions;
 use crate::ui::{AgentLogo, Align, Glyph, HoverCard, Icon, Kbd, MenuButton, Renaming, Side};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, plural, t};
 use rustycrew_proto::rpc::ThreadPatch;
 use rustycrew_proto::{Thread, ThreadId, ThreadStatus};
 
@@ -154,7 +155,7 @@ pub fn ThreadRow(id: ThreadId, place: Place, #[prop(optional)] in_folder: bool) 
             .map(|label| format!(", {}", label.text()))
             .unwrap_or_default();
         let draft = if row.unsent.get() {
-            ", unsent draft"
+            t!(", unsent draft", ", brouillon non envoyé")
         } else {
             ""
         };
@@ -247,8 +248,8 @@ fn Card(row: Row) -> impl IntoView {
                 <Show when=move || subagents.get() != 0>
                     <span
                         class="count tabular" role="img"
-                        aria-label=move || plural(subagents.get(), "subagent")
-                        data-tip=move || plural(subagents.get(), "subagent")
+                        aria-label=move || subagent_count(subagents.get())
+                        data-tip=move || subagent_count(subagents.get())
                     >
                         <Glyph icon=Icon::Bot/>{subagents}
                     </span>
@@ -262,11 +263,21 @@ fn Card(row: Row) -> impl IntoView {
 }
 
 /// `1 subagent`, `3 subagents`.
-fn plural(count: u32, what: &str) -> String {
-    match count {
-        1 => format!("1 {what}"),
-        count => format!("{count} {what}s"),
-    }
+fn subagent_count(count: u32) -> String {
+    plural!(
+        count,
+        ["{count} subagent", "{count} subagents"],
+        ["{count} sous-agent", "{count} sous-agents"]
+    )
+}
+
+/// `1 running terminal`, `3 running terminals`.
+fn terminal_count(count: usize) -> String {
+    plural!(
+        count,
+        ["{count} running terminal", "{count} running terminals"],
+        ["{count} terminal actif", "{count} terminaux actifs"]
+    )
 }
 
 /// One line: 32 pixels.
@@ -314,8 +325,8 @@ fn Title(row: Row) -> impl IntoView {
             };
             view! {
                 <RenameField
-                    name=title.get_untracked() label="Thread title"
-                    empty="Thread title cannot be empty" row=selector on_rename=save
+                    name=title.get_untracked() label=t!("Thread title", "Titre du fil")
+                    empty=t!("Thread title cannot be empty", "Le titre du fil ne peut pas être vide") row=selector on_rename=save
                 />
             }
             .into_any()
@@ -332,7 +343,7 @@ fn Title(row: Row) -> impl IntoView {
 fn UnsentMark(row: Row) -> impl IntoView {
     view! {
         <Show when=move || row.unsent.get()>
-            <span class="unsent-mark" data-tip="Unsent draft"><Glyph icon=Icon::SquarePen/></span>
+            <span class="unsent-mark" data-tip=t!("Unsent draft", "Brouillon non envoyé")><Glyph icon=Icon::SquarePen/></span>
         </Show>
     }
 }
@@ -344,7 +355,9 @@ fn PinMark(row: Row) -> impl IntoView {
     view! {
         <Show when=move || pinned.get()>
             <button
-                type="button" class="pin-mark" aria-label="Unpin thread" data-tip="Unpin thread"
+                type="button" class="pin-mark"
+                aria-label=t!("Unpin thread", "Désépingler le fil")
+                data-tip=t!("Unpin thread", "Désépingler le fil")
                 disabled=move || !row.app.shell.full_access()
                 on:click=move |_| row.run(actions::unpin)
             >
@@ -367,12 +380,7 @@ fn AgentMark(row: Row) -> impl IntoView {
 
 #[component]
 fn TerminalCount(count: Memo<usize>) -> impl IntoView {
-    let text = move || {
-        plural(
-            u32::try_from(count.get()).unwrap_or(u32::MAX),
-            "running terminal",
-        )
-    };
+    let text = move || terminal_count(count.get());
     view! {
         <Show when=move || count.get() != 0>
             <span class="count tabular" role="img" aria-label=text data-tip=text>
@@ -459,31 +467,45 @@ fn Controls(row: Row, in_card: bool) -> impl IntoView {
         }
     };
     match row.place {
-        Place::Settled => button("Un-settle thread", Icon::Undo2, actions::unsettle).into_any(),
-        Place::Snoozed => button("Wake thread now", Icon::AlarmClockOff, actions::wake).into_any(),
+        Place::Settled => button(
+            t!("Un-settle thread", "Rouvrir le fil"),
+            Icon::Undo2,
+            actions::unsettle,
+        )
+        .into_any(),
+        Place::Snoozed => button(
+            t!("Wake thread now", "Réveiller le fil"),
+            Icon::AlarmClockOff,
+            actions::wake,
+        )
+        .into_any(),
         _ => {
             let can_snooze = row.read(|t| t.status != ThreadStatus::NeedsApproval);
             let entries = move || snooze::entries(app, vec![row.id.get_value()]);
             view! {
                 <Show when=move || row.unsent.get()>
                     <button
-                        type="button" class="corner-button" aria-label="Discard draft"
-                        data-tip="Discard draft" on:click=move |_| discard(row)
+                        type="button" class="corner-button"
+                        aria-label=common::DISCARD_DRAFT.get()
+                        data-tip=common::DISCARD_DRAFT.get()
+                        on:click=move |_| discard(row)
                     >
                         <Glyph icon=Icon::X/>
                     </button>
                 </Show>
                 <Show when=move || can_snooze.get()>
-                    <MenuButton label="Snooze thread" class="corner-button" entries align=Align::End>
+                    <MenuButton label=t!("Snooze thread", "Mettre le fil en pause") class="corner-button" entries align=Align::End>
                         <Glyph icon=Icon::Clock/>
                     </MenuButton>
                 </Show>
                 <button
-                    type="button" class="corner-button" aria-label="Settle thread"
-                    data-tip="Settle thread" on:click=move |_| row.run(actions::settle)
+                    type="button" class="corner-button"
+                    aria-label=t!("Settle thread", "Classer le fil")
+                    data-tip=t!("Settle thread", "Classer le fil")
+                    on:click=move |_| row.run(actions::settle)
                 >
                     <Glyph icon=Icon::Check/>
-                    {in_card.then_some("Settle")}
+                    {in_card.then_some(t!("Settle", "Classer"))}
                 </button>
             }
             .into_any()
@@ -524,7 +546,9 @@ mod tests {
 
     #[test]
     fn one_and_several() {
-        assert_eq!(plural(1, "subagent"), "1 subagent");
-        assert_eq!(plural(2, "subagent"), "2 subagents");
+        assert_eq!(subagent_count(1), "1 subagent");
+        assert_eq!(subagent_count(2), "2 subagents");
+        assert_eq!(terminal_count(1), "1 running terminal");
+        assert_eq!(terminal_count(2), "2 running terminals");
     }
 }

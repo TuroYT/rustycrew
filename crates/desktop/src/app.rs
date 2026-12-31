@@ -8,6 +8,7 @@ use crate::{
     backend::{Backend, News},
     folder::Folder,
     instance::Instance,
+    language,
     leave::{self, Losses},
     links,
     menu::{Command, MenuBar},
@@ -16,6 +17,7 @@ use crate::{
     window::{MIN_SIZE, Remembered, Screen},
 };
 use anyhow::Context;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::PRODUCT;
 use std::{process::ExitCode, time::Duration};
 use tao::{
@@ -73,10 +75,6 @@ struct Desktop {
     instance: Instance,
     remembered: Remembered,
     view: View,
-    #[cfg_attr(
-        target_os = "macos",
-        expect(dead_code, reason = "it goes away when dropped")
-    )]
     menu: MenuBar,
     window: Window,
     backend: Backend,
@@ -103,7 +101,10 @@ pub fn run(folder: Folder, instance: Instance) -> anyhow::Result<ExitCode> {
         gtk::glib::set_prgname(Some(crate::APP_ID));
         gtk::glib::set_application_name(PRODUCT);
         // Else the next line panics.
-        gtk::init().context("cannot open a window, is there a screen?")?;
+        gtk::init().context(t!(
+            "cannot open a window, is there a screen?",
+            "impossible d’ouvrir une fenêtre, y a-t-il un écran ?"
+        ))?;
     }
     #[cfg(windows)]
     {
@@ -150,9 +151,14 @@ fn exit(_control: &mut ControlFlow) {
 
 impl Desktop {
     fn new(folder: Folder, instance: Instance, events: &EventLoop<Event>) -> anyhow::Result<Self> {
-        let runtime = Runtime::new().context("cannot start threads")?;
+        let runtime = Runtime::new().context(t!(
+            "cannot start threads",
+            "impossible de démarrer les processus légers"
+        ))?;
         let proxy = events.create_proxy();
         let remembered = Remembered::read(&folder);
+        // Before the menus and the first page: the choice made in the page last time.
+        rustycrew_i18n::set(remembered.language.lang(language::system()));
         let window = open_window(events, &remembered)?;
         let menu = MenuBar::new(&window, sender(&proxy, Event::Menu));
         let view = View::new(&window, &folder, &remembered, &proxy)?;
@@ -242,8 +248,18 @@ impl Desktop {
 
     fn on_message(&mut self, message: Message) {
         match message {
-            Message::Look { choice, background } => {
+            Message::Look {
+                choice,
+                background,
+                language,
+            } => {
                 self.remembered.look(choice, &background);
+                self.remembered.language = language;
+                let lang = language.lang(language::system());
+                if lang != rustycrew_i18n::lang() {
+                    rustycrew_i18n::set(lang);
+                    self.menu.rebuild(&self.window);
+                }
                 self.window.set_theme(self.remembered.theme());
                 #[cfg(windows)]
                 self.view.set_theme(choice);
@@ -304,12 +320,15 @@ impl Desktop {
     }
 
     fn on_download(&self, name: Option<String>, done: bool) {
-        let name = name.unwrap_or_else(|| "The file".into());
+        let name = name.unwrap_or_else(|| t!("The file", "Le fichier").into());
         if done {
-            self.view.notify("Download finished", &name);
-        } else {
             self.view
-                .notify("Download failed", &format!("{name} was not saved."));
+                .notify(t!("Download finished", "Téléchargement terminé"), &name);
+        } else {
+            self.view.notify(
+                t!("Download failed", "Échec du téléchargement"),
+                &tf!("{name} was not saved.", "{name} n’a pas été enregistré."),
+            );
         }
     }
 
@@ -333,7 +352,9 @@ impl Desktop {
         for file in files {
             match file {
                 Ok(file) => self.view.drag("drop", Some(file)),
-                Err(error) => self.view.notify("Not attached", &error.to_string()),
+                Err(error) => self
+                    .view
+                    .notify(t!("Not attached", "Non joint"), &error.to_string()),
             }
         }
     }
@@ -481,7 +502,10 @@ fn open_window(events: &EventLoop<Event>, remembered: &Remembered) -> anyhow::Re
     if let Some((red, green, blue)) = remembered.background {
         builder = builder.with_background_color((red, green, blue, u8::MAX));
     }
-    builder.build(events).context("cannot open a window")
+    builder.build(events).context(t!(
+        "cannot open a window",
+        "impossible d’ouvrir une fenêtre"
+    ))
 }
 
 #[cfg(windows)]

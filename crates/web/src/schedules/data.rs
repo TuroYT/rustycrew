@@ -1,12 +1,21 @@
 //! Schedules as plain data: how to read a recurrence aloud, and how a form becomes a
 //! `ScheduleSpec`. Nothing here touches the browser, so all of it is tested on the host.
 
+use rustycrew_i18n::{Text, common, t, text, tf};
 use rustycrew_proto::{
     Millis, ProjectId, Recurrence, RunConfig, RunStatus, Schedule, ScheduleSpec, ScheduleTarget,
     Thread, ThreadId, WorkspaceKind,
 };
 
-pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub const WEEKDAYS: [Text; 7] = [
+    text!("Mon", "lun."),
+    text!("Tue", "mar."),
+    text!("Wed", "mer."),
+    text!("Thu", "jeu."),
+    text!("Fri", "ven."),
+    text!("Sat", "sam."),
+    text!("Sun", "dim."),
+];
 /// Shorter runs would pile up behind each other.
 pub const MIN_EVERY_MINUTES: u32 = 5;
 /// A year. Beyond that a one-time run is what is meant.
@@ -25,9 +34,9 @@ impl Unit {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Minutes => "minutes",
-            Self::Hours => "hours",
-            Self::Days => "days",
+            Self::Minutes => t!("minutes", "minutes"),
+            Self::Hours => t!("hours", "heures"),
+            Self::Days => t!("days", "jours"),
         }
     }
 
@@ -50,22 +59,14 @@ pub fn split_minutes(minutes: u32) -> (u32, Unit) {
     (minutes, Unit::Minutes)
 }
 
-fn plural(count: u32, one: &str, many: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {many}")
-    }
-}
-
 pub fn every_text(minutes: u32) -> String {
     match split_minutes(minutes) {
-        (1, Unit::Days) => "Every day".to_owned(),
-        (1, Unit::Hours) => "Every hour".to_owned(),
-        (n, unit) => format!(
-            "Every {}",
-            plural(n, &unit.label()[..unit.label().len() - 1], unit.label())
-        ),
+        (1, Unit::Days) => t!("Every day", "Tous les jours").to_owned(),
+        (1, Unit::Hours) => t!("Every hour", "Toutes les heures").to_owned(),
+        (1, Unit::Minutes) => t!("Every 1 minute", "Toutes les minutes").to_owned(),
+        (n, Unit::Days) => tf!("Every {n} days", "Tous les {n} jours"),
+        (n, Unit::Hours) => tf!("Every {n} hours", "Toutes les {n} heures"),
+        (n, Unit::Minutes) => tf!("Every {n} minutes", "Toutes les {n} minutes"),
     }
 }
 
@@ -89,12 +90,12 @@ pub fn toggle_weekday(days: &[u8], day: u8) -> Vec<u8> {
 
 fn weekdays_text(days: &[u8]) -> String {
     match normalize_weekdays(days).as_slice() {
-        [] => "Daily".to_owned(),
-        [0, 1, 2, 3, 4] => "Weekdays".to_owned(),
-        [5, 6] => "Weekends".to_owned(),
+        [] => t!("Daily", "Tous les jours").to_owned(),
+        [0, 1, 2, 3, 4] => t!("Weekdays", "En semaine").to_owned(),
+        [5, 6] => t!("Weekends", "Le week-end").to_owned(),
         list => list
             .iter()
-            .map(|d| WEEKDAYS[usize::from(*d)])
+            .map(|d| WEEKDAYS[usize::from(*d)].get())
             .collect::<Vec<_>>()
             .join(", "),
     }
@@ -106,7 +107,7 @@ pub fn zone_suffix(zone: Option<&str>, browser: Option<&str>) -> String {
     match zone.map(str::trim).filter(|zone| !zone.is_empty()) {
         Some(zone) if Some(zone) == browser => String::new(),
         Some(zone) => format!(" ({zone})"),
-        None => " (server time)".to_owned(),
+        None => t!(" (server time)", " (heure du serveur)").to_owned(),
     }
 }
 
@@ -133,18 +134,21 @@ pub fn recurrence_text(
     date: impl Fn(Millis) -> String,
 ) -> String {
     match recurrence {
-        Recurrence::Once { at } => format!("Once, {}", date(*at)),
+        Recurrence::Once { at } => tf!("Once, {}", "Une fois, {}", date(*at)),
         Recurrence::Every { minutes } => every_text(*minutes),
         Recurrence::Daily {
             hour,
             minute,
             weekdays,
-        } => format!(
-            "{} at {}{zone}",
-            weekdays_text(weekdays),
-            clock_text(*hour, *minute)
-        ),
-        Recurrence::Unknown => "Update to see when it runs".to_owned(),
+        } => {
+            let (days, time) = (weekdays_text(weekdays), clock_text(*hour, *minute));
+            tf!("{days} at {time}{zone}", "{days} à {time}{zone}")
+        }
+        Recurrence::Unknown => t!(
+            "Update to see when it runs",
+            "Mettez à jour pour voir quand elle s’exécute"
+        )
+        .to_owned(),
     }
 }
 
@@ -157,9 +161,9 @@ pub fn state_text(
     relative: impl Fn(Millis) -> String,
 ) -> String {
     match (enabled, next_run_at) {
-        (false, _) => "Paused".to_owned(),
-        (true, Some(at)) => format!("Next run {}", relative(at)),
-        (true, None) => "Not scheduled".to_owned(),
+        (false, _) => t!("Paused", "En pause").to_owned(),
+        (true, Some(at)) => tf!("Next run {}", "Prochaine exécution {}", relative(at)),
+        (true, None) => t!("Not scheduled", "Non planifiée").to_owned(),
     }
 }
 
@@ -167,18 +171,18 @@ pub fn state_text(
 pub fn run_label(status: RunStatus) -> Option<&'static str> {
     match status {
         RunStatus::Never => None,
-        RunStatus::Queued => Some("Queued"),
-        RunStatus::Running => Some("Running"),
-        RunStatus::Succeeded => Some("Succeeded"),
-        RunStatus::Failed => Some("Failed"),
-        RunStatus::Unknown => Some("Unknown state"),
+        RunStatus::Queued => Some(t!("Queued", "En attente")),
+        RunStatus::Running => Some(t!("Running", "En cours")),
+        RunStatus::Succeeded => Some(t!("Succeeded", "Réussie")),
+        RunStatus::Failed => Some(common::FAILED.get()),
+        RunStatus::Unknown => Some(common::UNKNOWN_STATE.get()),
     }
 }
 
 /// A prompt people often schedule, to start the form from.
 pub struct Template {
-    pub name: &'static str,
-    pub detail: &'static str,
+    pub name: Text,
+    pub detail: Text,
     pub prompt: &'static str,
     pub when: When,
     pub time: &'static str,
@@ -188,8 +192,12 @@ pub struct Template {
 
 pub const TEMPLATES: [Template; 3] = [
     Template {
-        name: "Morning check",
-        detail: "Run the tests every weekday morning.",
+        name: text!("Morning check", "Vérification du matin"),
+        detail: text!(
+            "Run the tests every weekday morning.",
+            "Lancer les tests chaque matin en semaine."
+        ),
+        // not translated
         prompt: "Run the test suite and tell me what fails and why. Do not change any file.",
         when: When::Daily,
         time: "09:00",
@@ -197,8 +205,12 @@ pub const TEMPLATES: [Template; 3] = [
         every_minutes: 0,
     },
     Template {
-        name: "Outdated dependencies",
-        detail: "A weekly look at what needs an update.",
+        name: text!("Outdated dependencies", "Dépendances à jour"),
+        detail: text!(
+            "A weekly look at what needs an update.",
+            "Chaque semaine, ce qui doit être mis à jour."
+        ),
+        // not translated
         prompt: "List the dependencies that have a newer version, say which updates are risky, and propose the order to do them in. Do not change any file.",
         when: When::Daily,
         time: "08:30",
@@ -206,8 +218,12 @@ pub const TEMPLATES: [Template; 3] = [
         every_minutes: 0,
     },
     Template {
-        name: "Open to-dos",
-        detail: "Every day, the notes left in the code.",
+        name: text!("Open to-dos", "Tâches à faire"),
+        detail: text!(
+            "Every day, the notes left in the code.",
+            "Chaque jour, les notes laissées dans le code."
+        ),
+        // not translated
         prompt: "Find the TODO and FIXME comments added since yesterday and list them with their file and line.",
         when: When::Every,
         time: "09:00",
@@ -276,28 +292,40 @@ pub fn build(
 ) -> Result<ScheduleSpec, String> {
     let name = form.name.trim();
     if name.is_empty() {
-        return Err("Give the task a name.".into());
+        return Err(t!("Give the task a name.", "Donnez un nom à la tâche.").into());
     }
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err(format!(
-            "Use at most {MAX_NAME_CHARS} characters for the name."
+        return Err(tf!(
+            "Use at most {MAX_NAME_CHARS} characters for the name.",
+            "Le nom fait au maximum {MAX_NAME_CHARS} caractères."
         ));
     }
     if form.prompt.trim().is_empty() {
-        return Err("Write the prompt to send.".into());
+        return Err(t!("Write the prompt to send.", "Écrivez le prompt à envoyer.").into());
     }
     let recurrence = match form.when {
         When::Once => {
-            let at = parse_local(&form.once).ok_or("Pick the date and time of the run.")?;
+            let at = parse_local(&form.once).ok_or(t!(
+                "Pick the date and time of the run.",
+                "Choisissez la date et l’heure de l’exécution."
+            ))?;
             if at <= now {
-                return Err("Pick a time in the future.".into());
+                return Err(t!(
+                    "Pick a time in the future.",
+                    "Choisissez un moment à venir."
+                )
+                .into());
             }
             Recurrence::Once { at }
         }
         When::Every => {
             let value = form.every_value.trim();
             let wrong = || {
-                "Enter how many minutes, hours or days between runs, as a whole number.".to_owned()
+                t!(
+                    "Enter how many minutes, hours or days between runs, as a whole number.",
+                    "Indiquez en nombre entier les minutes, heures ou jours entre deux exécutions."
+                )
+                .to_owned()
             };
             if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(wrong());
@@ -308,20 +336,27 @@ pub fn build(
                 .and_then(|n| n.checked_mul(form.every_unit.minutes()))
                 .ok_or_else(wrong)?;
             if minutes < MIN_EVERY_MINUTES {
-                return Err(format!(
-                    "Runs must be at least {MIN_EVERY_MINUTES} minutes apart."
+                return Err(tf!(
+                    "Runs must be at least {MIN_EVERY_MINUTES} minutes apart.",
+                    "Il faut au moins {MIN_EVERY_MINUTES} minutes entre deux exécutions."
                 ));
             }
             if minutes > MAX_EVERY_MINUTES {
                 return Err(
-                    "Runs can be at most a year apart. For a single run, choose Once.".into(),
+                    t!(
+                        "Runs can be at most a year apart. For a single run, choose Once.",
+                        "L’écart ne peut pas dépasser un an. Pour une seule exécution, choisissez « Une fois »."
+                    )
+                    .into(),
                 );
             }
             Recurrence::Every { minutes }
         }
         When::Daily => {
-            let (hour, minute) =
-                parse_clock(&form.time).ok_or("Pick the time of day, such as 09:00.")?;
+            let (hour, minute) = parse_clock(&form.time).ok_or(t!(
+                "Pick the time of day, such as 09:00.",
+                "Choisissez une heure, par exemple 09:00."
+            ))?;
             Recurrence::Daily {
                 hour,
                 minute,
@@ -331,18 +366,18 @@ pub fn build(
     };
     let target = match form.target {
         Where::NewThread => ScheduleTarget::NewThread {
-            project_id: form
-                .project
-                .clone()
-                .ok_or("Pick the project the thread starts in.")?,
+            project_id: form.project.clone().ok_or(t!(
+                "Pick the project the thread starts in.",
+                "Choisissez le projet où le fil démarre."
+            ))?,
             config: form.config.clone(),
             workspace: form.workspace,
         },
         Where::Thread => ScheduleTarget::Thread {
-            thread_id: form
-                .thread
-                .clone()
-                .ok_or("Pick the thread that receives the prompt.")?,
+            thread_id: form.thread.clone().ok_or(t!(
+                "Pick the thread that receives the prompt.",
+                "Choisissez le fil qui reçoit le prompt."
+            ))?,
         },
     };
     Ok(ScheduleSpec {
@@ -432,7 +467,7 @@ pub fn initial(
     Form {
         name: existing
             .map(|s| s.name.clone())
-            .or_else(|| template.map(|t| t.name.to_owned()))
+            .or_else(|| template.map(|t| t.name.get().to_owned()))
             .unwrap_or_default(),
         prompt: existing
             .map(|s| s.prompt.clone())
@@ -460,9 +495,15 @@ pub fn initial(
 /// The zones a schedule can read its daily time in: the server's (empty value), the
 /// browser's, and the one it already has, so that editing never changes it silently.
 pub fn zone_options(browser: Option<&str>, current: &str) -> Vec<(String, String)> {
-    let mut options = vec![(String::new(), "Server time".to_owned())];
+    let mut options = vec![(
+        String::new(),
+        t!("Server time", "Heure du serveur").to_owned(),
+    )];
     if let Some(browser) = browser {
-        options.push((browser.to_owned(), format!("This browser ({browser})")));
+        options.push((
+            browser.to_owned(),
+            tf!("This browser ({browser})", "Ce navigateur ({browser})"),
+        ));
     }
     if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
         options.push((current.to_owned(), current.to_owned()));
@@ -499,8 +540,14 @@ pub fn thread_choices(
         .collect();
     if let Some(current) = current.filter(|c| !choices.iter().any(|(id, _)| id == *c)) {
         let label = threads.iter().find(|t| t.id == *current).map_or_else(
-            || "A thread that no longer exists".to_owned(),
-            |t| format!("{} (archived, refuses messages)", t.title),
+            || t!("A thread that no longer exists", "Un fil qui n’existe plus").to_owned(),
+            |t| {
+                tf!(
+                    "{} (archived, refuses messages)",
+                    "{} (archivé, refuse les messages)",
+                    t.title
+                )
+            },
         );
         choices.push((current.clone(), label));
     }
@@ -761,7 +808,7 @@ mod tests {
     fn every_template_makes_a_valid_schedule() {
         for template in &TEMPLATES {
             let mut f = form();
-            f.name = template.name.into();
+            f.name = template.name.en.into();
             f.prompt = template.prompt.into();
             f.when = template.when;
             f.time = template.time.into();
@@ -769,9 +816,10 @@ mod tests {
             let (value, unit) = split_minutes(template.every_minutes.max(MIN_EVERY_MINUTES));
             f.every_value = value.to_string();
             f.every_unit = unit;
-            assert!(build(&f, 0, never).is_ok(), "{}", template.name);
-            assert!(template.name.chars().count() <= MAX_NAME_CHARS);
-            assert!(!template.detail.is_empty());
+            assert!(build(&f, 0, never).is_ok(), "{}", template.name.en);
+            assert!(template.name.en.chars().count() <= MAX_NAME_CHARS);
+            assert!(template.name.fr.chars().count() <= MAX_NAME_CHARS);
+            assert!(!template.detail.en.is_empty() && !template.detail.fr.is_empty());
         }
     }
 

@@ -33,6 +33,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use link::{Channel, Link, Outbox, Refusal};
 use pictures::Pictures;
+use rustycrew_i18n::{t, tf};
 use rustycrew_peer::MAX_CLIENT_MESSAGE;
 use rustycrew_proto::rpc::{Ping, Rpc};
 use rustycrew_proto::version::Offer;
@@ -106,14 +107,20 @@ pub struct Net {
 fn not_connected() -> RpcError {
     RpcError::new(
         ErrorCode::External,
-        "Not connected to the server. Try again once the connection is back.",
+        t!(
+            "Not connected to the server. Try again once the connection is back.",
+            "Pas de connexion au serveur. Réessayez quand elle sera revenue."
+        ),
     )
 }
 
 fn dropped() -> RpcError {
     RpcError::new(
         ErrorCode::External,
-        "The connection dropped before the server answered. Check whether it was done before trying again.",
+        t!(
+            "The connection dropped before the server answered. Check whether it was done before trying again.",
+            "La connexion a été coupée avant la réponse du serveur. Vérifiez si c’est fait avant de réessayer."
+        ),
     )
 }
 
@@ -123,21 +130,23 @@ fn check_size(bytes: usize) -> Result<(), RpcError> {
         return Ok(());
     }
     let size = |bytes: usize| bytes.div_ceil(1024 * 1024);
-    Err(RpcError::new(
-        ErrorCode::Invalid,
-        format!(
-            "This is too large to be sent at once ({} MiB, and at most {} MiB pass). Nothing was changed.",
-            size(bytes),
-            size(MAX_CLIENT_MESSAGE)
-        ),
-    ))
+    Err(RpcError::new(ErrorCode::Invalid, {
+        let (bytes, most) = (size(bytes), size(MAX_CLIENT_MESSAGE));
+        tf!(
+            "This is too large to be sent at once ({bytes} MiB, and at most {most} MiB pass). Nothing was changed.",
+            "C’est trop gros pour être envoyé en une fois ({bytes} Mio, pour {most} Mio au plus). Rien n’a été modifié."
+        )
+    }))
 }
 
 /// The call repeats something this page read but did not understand.
 fn too_old() -> RpcError {
     RpcError::new(
         ErrorCode::Invalid,
-        "This page is older than the server and does not know a value this needs. Reload the page to update it, then try again.",
+        t!(
+            "This page is older than the server and does not know a value this needs. Reload the page to update it, then try again.",
+            "Cette page est plus ancienne que le serveur et ignore une valeur nécessaire ici. Rechargez la page pour la mettre à jour, puis réessayez."
+        ),
     )
 }
 
@@ -222,7 +231,10 @@ impl Net {
     ) {
         if R::FULL_ACCESS && self.access.get_value() == Access::ReadOnly {
             let more = crate::remote::more_access();
-            let message = format!("This device is read-only. {more}");
+            let message = tf!(
+                "This device is read-only. {more}",
+                "Cet appareil est en lecture seule. {more}"
+            );
             return then(Err(RpcError::new(ErrorCode::Forbidden, message)));
         }
         self.send(

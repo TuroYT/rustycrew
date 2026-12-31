@@ -9,6 +9,7 @@ use crate::clock::time_of_day;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Glyph, Icon, Kind, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::CrewStop;
 use rustycrew_proto::*;
 
@@ -70,7 +71,7 @@ pub fn MemberCard(id: CrewId) -> impl IntoView {
         let crew = board.roster.crew;
         crew.with(|crew| {
             let caller = crew.members.iter().find(|member| member.id.row == parent)?;
-            Some(format!("Called by {}", caller.title))
+            Some(tf!("Called by {}", "Appelé par {}", caller.title))
         })
     });
     let before = Memo::new(move |_| {
@@ -105,12 +106,12 @@ pub fn MemberCard(id: CrewId) -> impl IntoView {
         view! {
             <li class:crew-now=at.is_none() class:crew-went-wrong=line.failed>
                 <span class="crew-at tabular">
-                    {move || at.map_or_else(|| "now".to_owned(), |at| time_of_day(at, format.get()))}
+                    {move || at.map_or_else(|| t!("now", "maintenant").to_owned(), |at| time_of_day(at, format.get()))}
                 </span>
                 <span dir="auto">
                     {line.text}
                     {(!line.code.is_empty()).then(|| view! { " "<code>{line.code}</code> })}
-                    {line.failed.then_some(", which failed")}
+                    {line.failed.then_some(t!(", which failed", ", en échec"))}
                 </span>
             </li>
         }
@@ -123,7 +124,7 @@ pub fn MemberCard(id: CrewId) -> impl IntoView {
                 <h3 dir="auto">{title}</h3>
                 <p class="muted">{facts}</p>
                 <Show when=move || can_stop.get() && board.chat.can_act()>
-                    <Button size=Size::Sm on:click=stop>"Stop"</Button>
+                    <Button size=Size::Sm on:click=stop>{t!("Stop", "Arrêter")}</Button>
                 </Show>
             </header>
             {move || caller.get().map(|caller| view! { <p class="muted" dir="auto">{caller}</p> })}
@@ -133,10 +134,10 @@ pub fn MemberCard(id: CrewId) -> impl IntoView {
                 <ol class="crew-log">{move || log.get().into_iter().map(line).collect_view()}</ol>
             </Show>
             {move || result.get().map(|text| {
-                view! { <Told title="What it answered" text key=key("result")/> }
+                view! { <Told title={t!("What it answered", "Sa réponse")} text key=key("result")/> }
             })}
             {move || prompt.get().map(|text| {
-                view! { <Told title="What it was asked" text key=key("prompt")/> }
+                view! { <Told title={t!("What it was asked", "Sa consigne")} text key=key("prompt")/> }
             })}
             <Show when=move || can_open.get()>
                 <footer>
@@ -144,7 +145,7 @@ pub fn MemberCard(id: CrewId) -> impl IntoView {
                         kind=Kind::Ghost size=Size::Sm
                         on:click=move |_| board.go(Place::Work(own.get_value()))
                     >
-                        "Show all its work"
+                        {t!("Show all its work", "Voir tout son travail")}
                     </Button>
                 </footer>
             </Show>

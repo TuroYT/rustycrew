@@ -132,6 +132,7 @@ pub fn play(cue: Cue) {
             return;
         }
         if let Err(error) = schedule(&context, cue) {
+            // not translated: for developers
             web_sys::console::warn_2(&"could not play a sound".into(), &error);
         }
         rest(context, played);

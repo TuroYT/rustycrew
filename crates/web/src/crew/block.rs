@@ -9,6 +9,7 @@ use crate::thread::chat::Chat;
 use crate::thread::work::{Rows, call_of};
 use crate::ui::{Glyph, Icon};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 use std::sync::Arc;
 
@@ -159,9 +160,9 @@ fn Called(id: ItemId, face: Memo<Face>) -> impl IntoView {
             .iter()
             .filter(|state| **state == CrewState::Queued)
             .count();
-        let more = words::list(&[(more, "more at work")]);
+        let more = words::list(&[(more, t!("more at work", "autres en cours"))]);
         let ended = words::ended(states.iter().copied());
-        let waiting = words::list(&[(waiting, "waiting")]);
+        let waiting = words::list(&[(waiting, t!("waiting", "en attente"))]);
         let parts = [more, ended, waiting];
         parts
             .into_iter()

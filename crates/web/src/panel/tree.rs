@@ -6,6 +6,7 @@ use crate::ui::{Glyph, Icon, refocus, scroll_to};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::custom::custom_attribute;
+use rustycrew_i18n::{t, tf};
 use wasm_bindgen::JsCast;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -66,7 +67,9 @@ fn on_arrow(rows: &[TreeRow], current: &str, key: &str) -> Option<Move> {
     match (key, &row.kind) {
         ("ArrowDown", _) => go(after().next()),
         ("ArrowUp", _) => go(before().next()),
+        // not translated
         ("Home", _) => go(rows.iter().find(|row| row.is_entry())),
+        // not translated
         ("End", _) => go(rows.iter().rfind(|row| row.is_entry())),
         ("ArrowRight", Kind::Folder { open: false }) => Some(toggle),
         ("ArrowRight", Kind::Folder { open: true }) => {
@@ -256,18 +259,18 @@ fn message(
     match kind {
         Kind::Failed(text) => view! {
             <button type="button" class="tree-note tree-failure" style=("--depth", depth) on:click=more>
-                {text}" Click to retry."
+                {text}{t!(" Click to retry.", " Cliquez pour réessayer.")}
             </button>
         }
         .into_any(),
         Kind::More(left) => view! {
             <button type="button" class="tree-row tree-more" style=("--depth", depth) on:click=more>
-                {format!("Show more ({left} left)")}
+                {tf!("Show more ({left} left)", "Afficher plus (encore {left})")}
             </button>
         }
         .into_any(),
-        Kind::Nothing => note("Empty folder", depth).into_any(),
-        Kind::Waiting | Kind::Folder { .. } | Kind::File => note("Loading…", depth).into_any(),
+        Kind::Nothing => note(t!("Empty folder", "Dossier vide"), depth).into_any(),
+        Kind::Waiting | Kind::Folder { .. } | Kind::File => note(t!("Loading…", "Chargement…"), depth).into_any(),
     }
 }
 

@@ -8,6 +8,7 @@ use crate::paths::join;
 use crate::thread::editor;
 use crate::ui::{Icon, MenuEntry, copy};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{DiffScope, FolderRef, ThreadId};
 
 /// Names that say too little without their folder.
@@ -84,27 +85,34 @@ pub fn file_chip(
         let relative = file.with_value(|(file, ..)| file.path.clone());
         let full = file.with_value(|(file, _, root)| join(root, &file.path));
         let mut entries: Vec<MenuEntry> = vec![
-            MenuEntry::item("Open file", show).icon(Icon::File).into(),
-            MenuEntry::item("Open diff", diff)
+            MenuEntry::item(t!("Open file", "Ouvrir le fichier"), show)
+                .icon(Icon::File)
+                .into(),
+            MenuEntry::item(t!("Open diff", "Ouvrir le diff"), diff)
                 .icon(Icon::FileDiff)
                 .into(),
         ];
         let chosen = untrack(|| editor::chosen(app));
         // The file manager has its own words, below.
         if let Some(editor) = chosen.filter(|editor| editor.id != editor::FILE_MANAGER) {
-            let label = format!("Open in {}", editor.name);
+            let label = tf!("Open in {}", "Ouvrir dans {}", editor.name);
             entries.push(MenuEntry::item(label, edit).icon(Icon::ExternalLink).into());
         }
         entries
             .extend(file.with_value(|(file, thread, _)| editor::reveal(app, thread, &file.path)));
         entries.extend([
             MenuEntry::Separator,
-            MenuEntry::item("Copy relative path", move || {
-                copy(app, relative.clone(), "Path")
-            })
+            MenuEntry::item(
+                t!("Copy relative path", "Copier le chemin relatif"),
+                move || copy(app, relative.clone(), common::PATH.get()),
+            )
             .icon(Icon::Copy)
             .into(),
-            MenuEntry::item("Copy full path", move || copy(app, full.clone(), "Path")).into(),
+            MenuEntry::item(
+                t!("Copy full path", "Copier le chemin complet"),
+                move || copy(app, full.clone(), common::PATH.get()),
+            )
+            .into(),
         ]);
         app.ui.context_menu(&event, entries);
     };

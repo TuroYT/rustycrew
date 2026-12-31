@@ -7,13 +7,14 @@ use crate::router::Route;
 use crate::thread_actions::open_project_settings;
 use crate::ui::{Glyph, Icon, MenuEntry, copy};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 
 /// What names a draft: how it starts, else what is attached.
 fn title(draft: &UnsentDraft) -> String {
     match (draft.first_line.as_str(), draft.attachments) {
-        ("", 0) => "Unsent draft".into(),
-        ("", 1) => "1 attachment".into(),
-        ("", n) => format!("{n} attachments"),
+        ("", 0) => t!("Unsent draft", "Brouillon non envoyé").into(),
+        ("", 1) => t!("1 attachment", "1 pièce jointe").into(),
+        ("", n) => tf!("{n} attachments", "{n} pièces jointes"),
         (line, _) => line.to_owned(),
     }
 }
@@ -31,7 +32,7 @@ pub fn Drafts() -> impl IntoView {
     });
     view! {
         <Show when=move || shown.with(|drafts| !drafts.is_empty())>
-            <ul class="thread-list" aria-label="Unsent drafts">
+            <ul class="thread-list" aria-label=t!("Unsent drafts", "Brouillons non envoyés")>
                 <For
                     each=move || shown.get()
                     key=|draft| (draft.project.clone(), draft.first_line.clone(), draft.attachments)
@@ -63,13 +64,21 @@ fn DraftRow(draft: UnsentDraft) -> impl IntoView {
         let path = project.with_untracked(|p| p.as_ref().map(|p| p.path.clone()));
         let path = path.unwrap_or_default();
         vec![
-            MenuEntry::item("Copy path", move || copy(app, path.clone(), "Path")).into(),
-            MenuEntry::item("Project settings", move || open_project_settings(app)).into(),
+            MenuEntry::item(common::COPY_PATH.get(), move || {
+                copy(app, path.clone(), common::PATH.get())
+            })
+            .into(),
+            MenuEntry::item(common::PROJECT_SETTINGS.get(), move || {
+                open_project_settings(app)
+            })
+            .into(),
             MenuEntry::Separator,
-            MenuEntry::item("Discard draft", discard).danger().into(),
+            MenuEntry::item(common::DISCARD_DRAFT.get(), discard)
+                .danger()
+                .into(),
         ]
     };
-    let label = format!("Unsent draft: {title}");
+    let label = tf!("Unsent draft: {title}", "Brouillon non envoyé : {title}");
     view! {
         <li
             class="thread card" class:tooth-list=current class:current=current
@@ -88,8 +97,10 @@ fn DraftRow(draft: UnsentDraft) -> impl IntoView {
                     <span class="corner">
                         <span class="corner-controls">
                             <button
-                                type="button" class="corner-button" aria-label="Discard draft"
-                                data-tip="Discard draft" on:click=move |_| discard()
+                                type="button" class="corner-button"
+                                aria-label=common::DISCARD_DRAFT.get()
+                                data-tip=common::DISCARD_DRAFT.get()
+                                on:click=move |_| discard()
                             >
                                 <Glyph icon=Icon::X/>
                             </button>

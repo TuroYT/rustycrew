@@ -1,6 +1,7 @@
 //! What the window itself remembers, in `desktop/` of the data folder.
 
 use anyhow::Context;
+use rustycrew_i18n::tf;
 use rustycrew_platform::{files, private};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -19,7 +20,8 @@ impl Folder {
     /// Readable by its owner only: it holds the session of the window.
     pub fn create(home: &Path) -> anyhow::Result<Self> {
         let own = home.join("desktop");
-        private::create_dir(&own).with_context(|| format!("cannot create {}", own.display()))?;
+        private::create_dir(&own)
+            .with_context(|| tf!("cannot create {}", "impossible de créer {}", own.display()))?;
         Ok(Self {
             home: home.to_owned(),
             own,

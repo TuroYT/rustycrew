@@ -9,6 +9,7 @@ use crate::composer::strip::Setup;
 use crate::prefs::DetailsItem;
 use crate::ui::{Align, Glyph, Icon, MenuButton};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::{FolderRef, Project};
 
 /// The blocks that mean something before the first message.
@@ -33,13 +34,13 @@ pub fn SetupDetails(setup: Setup) -> impl IntoView {
     view! {
         <Show when=move || !units.with(Vec::is_empty)>
             <section
-                class="details-card" aria-label="Thread details"
+                class="details-card" aria-label=t!("Thread details", "Détails du fil")
                 on:contextmenu=move |event| app.ui.context_menu(&event, choices(app))
             >
                 <For each=move || units.get() key=Clone::clone let:unit>
                     <div class="details-unit">{unit.into_iter().map(block).collect_view()}</div>
                 </For>
-                <p class="details-none">"Nothing to choose for this thread."</p>
+                <p class="details-none">{t!("Nothing to choose for this thread.", "Rien à choisir pour ce fil.")}</p>
             </section>
         </Show>
     }
@@ -86,7 +87,7 @@ fn Workspace(setup: Setup) -> impl IntoView {
     view! {
         <Show when=move || is_git.get() fallback=move || view! { <div class="details-row">{face()}</div> }>
             <MenuButton
-                label="Workspace" class="details-row" align=Align::End
+                label=common::WORKSPACE.get() class="details-row" align=Align::End
                 entries=move || setup.workspaces() disabled=Signal::derive(move || !app.shell.full_access())
             >
                 {face()}<span class="details-open"><Glyph icon=Icon::ChevronDown/></span>

@@ -16,6 +16,7 @@ use crate::ui::confirm::{Choice, Question};
 use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon, Segmented, Size, Skeleton};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::CrewStop;
 use rustycrew_proto::*;
 
@@ -41,30 +42,30 @@ pub fn CrewPanel(thread_id: ThreadId) -> impl IntoView {
             {move || match phase.get() {
                 Phase::Loading => view! {
                     <div class="crew-waits" role="status">
-                        <span class="unseen">"Loading the crew"</span>
+                        <span class="unseen">{t!("Loading the crew", "Chargement de la Crew")}</span>
                         <Skeleton width="40%" height="1.5rem"/><Skeleton height="3rem"/><Skeleton height="3rem"/>
                     </div>
                 }
                 .into_any(),
                 Phase::Failed(error) => view! {
                     <div class="empty" role="alert">
-                        <h2>"Could not load the crew"</h2>
+                        <h2>{t!("Could not load the crew", "Impossible de charger la Crew")}</h2>
                         <p>{error.message}</p>
-                        <Button on:click=move |_| app.open.retry(&board.chat.state())>"Try again"</Button>
+                        <Button on:click=move |_| app.open.retry(&board.chat.state())>{common::TRY_AGAIN.get()}</Button>
                     </div>
                 }
                 .into_any(),
                 Phase::Ready if is_empty.get() => view! {
                     <div class="empty">
-                        <h2>"No crew yet"</h2>
-                        <p>"When the agent calls subagents or starts a workflow, you see here who works and on what."</p>
+                        <h2>{t!("No crew yet", "Pas encore de Crew")}</h2>
+                        <p>{t!("When the agent calls subagents or starts a workflow, you see here who works and on what.", "Quand l’agent appelle des sous-agents ou lance un workflow, vous voyez ici qui travaille et sur quoi.")}</p>
                     </div>
                 }
                 .into_any(),
                 Phase::Ready => view! {
                     <Top/>
                     <Show when=is_away>
-                        <p class="crew-note" role="status">"Connection lost. This is how it was."</p>
+                        <p class="crew-note" role="status">{t!("Connection lost. This is how it was.", "Connexion perdue. Voici le dernier état connu.")}</p>
                     </Show>
                     <Asks/>
                     <Body/>
@@ -84,13 +85,13 @@ fn Top() -> impl IntoView {
     let sentence = move || {
         let now = counted.get();
         let all = [
-            (now.work, "at work"),
-            (now.wait, "waiting"),
+            (now.work, t!("at work", "en cours")),
+            (now.wait, t!("waiting", "en attente")),
             (now.need, words::needs(now.need)),
         ];
         let some: Vec<_> = all.into_iter().filter(|(count, _)| *count > 0).collect();
         if some.is_empty() {
-            return "Nobody at work".into_any();
+            return t!("Nobody at work", "Personne au travail").into_any();
         }
         let part = |(at, (count, word)): (usize, (usize, &'static str))| {
             let comma = (at > 0).then_some(", ");
@@ -112,24 +113,24 @@ fn Top() -> impl IntoView {
         };
         app.ui.ask(
             Question::new(
-                "Stop everybody?",
-                "All subagents and workflows of this thread stop where they are. What they changed in files stays. The agent of the thread goes on.",
+                t!("Stop everybody?", "Tout arrêter ?"),
+                t!("All subagents and workflows of this thread stop where they are. What they changed in files stays. The agent of the thread goes on.", "Tous les sous-agents et workflows de ce fil s’arrêtent là où ils en sont. Leurs modifications de fichiers restent. L’agent du fil continue."),
             ),
-            vec![Choice::danger("Stop all", stop)],
+            vec![Choice::danger(t!("Stop all", "Tout arrêter"), stop)],
         );
     };
     let options = CrewView::ALL.iter().map(|view| (*view, view.label()));
     view! {
         <header class="crew-top">
-            <h2 class="cut">"Crew"</h2>
+            <h2 class="cut">{t!("Crew", "Crew")}</h2>
             <p class="crew-counts" role="status">{sentence}</p>
             <div class="crew-tools">
                 <Segmented
-                    label="View" options=options.collect() value=board.view
+                    label={t!("View", "Affichage")} options=options.collect() value=board.view
                     on_change=move |view| app.prefs.update(|prefs| prefs.crew_view = Some(view))
                 />
                 <Show when=move || can_stop.get() && board.chat.can_act()>
-                    <Button size=Size::Sm on:click=stop>"Stop all"</Button>
+                    <Button size=Size::Sm on:click=stop>{t!("Stop all", "Tout arrêter")}</Button>
                 </Show>
             </div>
         </header>
@@ -222,7 +223,7 @@ fn Back() -> impl IntoView {
     let to = Memo::new(move |_| {
         let up = board.up()?;
         let Some(id) = up.id() else {
-            return Some("Crew".to_owned());
+            return Some(t!("Crew", "Crew").to_owned());
         };
         crew.with(|crew| {
             let member = crew.member(id).map(|member| member.title.clone());
@@ -235,7 +236,7 @@ fn Back() -> impl IntoView {
     view! {
         <button type="button" class="crew-back" on:click=press>
             <Glyph icon=Icon::ChevronLeft/>
-            <span class="unseen">"Back to "</span>
+            <span class="unseen">{t!("Back to ", "Retour à ")}</span>
             <span class="truncate" dir="auto">{to}</span>
         </button>
     }
@@ -266,6 +267,7 @@ fn on_key(board: Board, event: &web_sys::KeyboardEvent) {
 
 /// The member an arrow leads to from the one that has the focus.
 fn neighbour(board: Board, key: &str) -> Option<web_sys::HtmlElement> {
+    // not translated
     if !key.starts_with("Arrow") {
         return None;
     }
@@ -309,7 +311,7 @@ pub fn AtWork(thread: ThreadId) -> impl IntoView {
         (count > 0).then(|| {
             view! {
                 <span class="panel-tab-count tabular" class:asks=asks>
-                    {count}<span class="unseen">" at work"</span>
+                    {count}<span class="unseen">{t!(" at work", " en cours")}</span>
                 </span>
             }
         })

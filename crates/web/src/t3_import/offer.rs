@@ -6,6 +6,7 @@ use crate::ui::{Button, Glyph, Icon, Kind, Overlay, Size};
 use crate::welcome::Part;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{Text, common, t, text};
 use rustycrew_proto::rpc::ImportFind;
 
 /// Set once somebody answered, on this device.
@@ -15,7 +16,10 @@ pub(super) fn remember() {
     storage::set(SEEN, &true);
 }
 
-const WORDS: &str = "T3 Code is on this computer. RustyCrew can take over its projects, agents, settings and shortcuts.";
+const WORDS: Text = text!(
+    "T3 Code is on this computer. RustyCrew can take over its projects, agents, settings and shortcuts.",
+    "T3 Code est sur cet ordinateur. RustyCrew peut reprendre ses projets, agents, réglages et raccourcis."
+);
 
 #[derive(Clone, Copy)]
 struct Offer {
@@ -76,9 +80,9 @@ pub fn SidebarOffer() -> impl IntoView {
         <Show when=move || offer.shown.get()>
             <div class="sidebar-offer" role="status">
                 <Glyph icon=Icon::FolderSearch/>
-                <p>{WORDS}</p>
+                <p>{WORDS.get()}</p>
                 <button
-                    type="button" class="corner-button" aria-label="Not now" data-tip="Not now"
+                    type="button" class="corner-button" aria-label=common::NOT_NOW.get() data-tip=common::NOT_NOW.get()
                     on:click=move |_| offer.dismiss()
                 >
                     <Glyph icon=Icon::X/>
@@ -88,7 +92,7 @@ pub fn SidebarOffer() -> impl IntoView {
                         type="button" class="empty-button"
                         on:click=move |_| app.ui.show(Overlay::ImportT3(None))
                     >
-                        "Import from T3 Code…"
+                        {t!("Import from T3 Code…", "Importer depuis T3 Code…")}
                     </button>
                 </div>
             </div>
@@ -103,18 +107,19 @@ pub fn WelcomeOffer() -> impl IntoView {
     let offer = offer(app);
     view! {
         <Show when=move || offer.shown.get()>
+            // not translated
             <Part title="T3 Code">
                 <div class="welcome-find">
                     <Glyph icon=Icon::FolderSearch/>
                     <span class="welcome-words">
-                        <strong>"Bring in your setup"</strong>
-                        <small>{WORDS}</small>
+                        <strong>{t!("Bring in your setup", "Reprenez votre configuration")}</strong>
+                        <small>{WORDS.get()}</small>
                     </span>
                     <Button kind=Kind::Ghost size=Size::Sm on:click=move |_| offer.dismiss()>
-                        "Not now"
+                        {common::NOT_NOW.get()}
                     </Button>
                     <Button size=Size::Sm on:click=move |_| app.ui.show(Overlay::ImportT3(None))>
-                        "See what it brings…"
+                        {t!("See what it brings…", "Voir ce que ça apporte…")}
                     </Button>
                 </div>
             </Part>

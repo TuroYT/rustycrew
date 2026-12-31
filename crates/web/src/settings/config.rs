@@ -4,6 +4,7 @@
 use crate::app::use_app;
 use crate::ui::{Segmented, Select, SelectOption, Switch};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::{
     AgentId, AgentInfo, AgentSettings, AgentStatus, EffortInfo, PermissionMode, RunConfig,
 };
@@ -38,7 +39,10 @@ pub fn model_options(
     settings: &BTreeMap<AgentId, AgentSettings>,
     current: Option<&str>,
 ) -> Vec<SelectOption> {
-    let mut options = vec![SelectOption::new(AGENT_CHOICE, "Agent's default")];
+    let mut options = vec![SelectOption::new(
+        AGENT_CHOICE,
+        t!("Agent's default", "Choix de l’agent"),
+    )];
     if let Some(agent) = agent {
         for model in &agent.models {
             let mut option = SelectOption::new(model.id.clone(), model.name.clone());
@@ -153,28 +157,28 @@ pub fn ConfigPicker(
     view! {
         <div class="config-picker">
             <div class="config-row">
-                <span class="setting-label">"Agent"</span>
+                <span class="setting-label">{t!("Agent", "Agent")}</span>
                 <Select
-                    options=agents label="Agent" disabled
+                    options=agents label={t!("Agent", "Agent")} disabled
                     value=Signal::derive(move || value.with(|c| c.agent.to_string()))
                     on_change=pick_agent
                 />
             </div>
             <div class="config-row">
-                <span class="setting-label">"Model"</span>
+                <span class="setting-label">{t!("Model", "Modèle")}</span>
                 <Select
-                    options=models label="Model" disabled
+                    options=models label={t!("Model", "Modèle")} disabled
                     value=Signal::derive(move || value.with(|c| c.model.clone().unwrap_or_default()))
                     on_change=pick_model
                 />
             </div>
             <Show when=move || !efforts.with(Vec::is_empty)>
                 <div class="config-row">
-                    <span class="setting-label">"Reasoning effort"</span>
+                    <span class="setting-label">{t!("Reasoning effort", "Effort de raisonnement")}</span>
                     <Select
-                        label="Reasoning effort" disabled
+                        label={t!("Reasoning effort", "Effort de raisonnement")} disabled
                         options=Signal::derive(move || {
-                            let mut options = vec![SelectOption::new("", "Model's default")];
+                            let mut options = vec![SelectOption::new("", t!("Model's default", "Choix du modèle"))];
                             options.extend(efforts.get().into_iter().map(|e| SelectOption::new(e.id, e.label)));
                             options
                         })
@@ -185,7 +189,7 @@ pub fn ConfigPicker(
             </Show>
             <div class="config-row">
                 <div>
-                    <span class="setting-label">"Permissions"</span>
+                    <span class="setting-label">{common::PERMISSIONS.get()}</span>
                     <p class="note">{move || value.with(|c| c.mode).hint()}</p>
                 </div>
                 // Rebuilt when the agent changes, since each agent offers its own modes.
@@ -193,7 +197,7 @@ pub fn ConfigPicker(
                     let modes = agent.with(|agent| modes_for(agent.as_ref()));
                     view! {
                         <Segmented
-                            label="Permissions" options=mode_choices(&modes) disabled
+                            label={common::PERMISSIONS.get()} options=mode_choices(&modes) disabled
                             value=Signal::derive(move || value.with(|c| c.mode))
                             on_change=move |mode| {
                                 let mut next = value.get_untracked();
@@ -206,7 +210,7 @@ pub fn ConfigPicker(
             </div>
             <Show when=move || agent.with(|a| a.as_ref().is_some_and(|a| a.capabilities.plan))>
                 <Switch
-                    label="Plan first" hint="The agent proposes a plan and changes nothing until you approve it."
+                    label={t!("Plan first", "Planifier d’abord")} hint={t!("The agent proposes a plan and changes nothing until you approve it.", "L’agent propose un plan et ne change rien tant que vous ne l’avez pas approuvé.")}
                     checked=Signal::derive(move || value.with(|c| c.plan)) disabled
                     on_change=move |plan| {
                         let mut next = value.get_untracked();

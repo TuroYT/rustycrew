@@ -8,6 +8,7 @@ use super::layout::{Block, ChipKind, Piece};
 use crate::composer::markup::{LineKind, Look};
 use crate::ui::Icon;
 use leptos::prelude::document;
+use rustycrew_i18n::t;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, HtmlElement, Node};
@@ -349,7 +350,7 @@ fn languages(current: &str) -> Result<Element, JsValue> {
     holder.set_class_name("field-language");
     holder.set_attribute("contenteditable", "false")?;
     let list = document.create_element("select")?;
-    list.set_attribute("aria-label", "Language of the code")?;
+    list.set_attribute("aria-label", t!("Language of the code", "Langage du code"))?;
     let unknown = (!current.is_empty() && !LANGUAGES.contains(&current)).then_some(current);
     for language in std::iter::once("").chain(unknown).chain(LANGUAGES) {
         let option = document.create_element("option")?;
@@ -358,7 +359,7 @@ fn languages(current: &str) -> Result<Element, JsValue> {
             option.set_attribute("selected", "")?;
         }
         option.set_text_content(Some(if language.is_empty() {
-            "Plain text"
+            t!("Plain text", "Texte brut")
         } else {
             language
         }));

@@ -15,6 +15,7 @@ use crate::ui::float::on_resize;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{
     Attachment, ItemBody, MessageState, OriginKind, ReviewComment, TurnId, TurnStatus,
 };
@@ -78,11 +79,11 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
             source(chat, turn)
         };
         Some(view! {
-            <article class="said" class:touched=touched aria-label="You">
+            <article class="said" class:touched=touched aria-label=t!("You", "Vous")>
                 {steer(state)}
-                {source.is_some().then(|| view! { <p class="said-by">"Sent by RustyCrew"</p> })}
+                {source.is_some().then(|| view! { <p class="said-by">{t!("Sent by RustyCrew", "Envoyé par RustyCrew")}</p> })}
                 {fresh.then(|| view! {
-                    <p class="said-by" data-tip="The agent does not see the messages above">"Fresh session"</p>
+                    <p class="said-by" data-tip=t!("The agent does not see the messages above", "L’agent ne voit pas les messages ci-dessus")>{t!("Fresh session", "Nouvelle session")}</p>
                 })}
                 {(!pictures.is_empty()).then(|| view! { <Pictures pictures/> })}
                 {(!files.is_empty()).then(|| view! { <Files files/> })}
@@ -102,7 +103,7 @@ pub fn Said(row: Arc<Row>) -> impl IntoView {
                         <EditFromHere turn/>
                     })}
                     {has_text.then(|| view! {
-                        <CopyButton label="Copy message" text=move || copied.get_value()/>
+                        <CopyButton label=t!("Copy message", "Copier le message") text=move || copied.get_value()/>
                     })}
                 </footer>
             </article>
@@ -152,14 +153,26 @@ fn source(chat: Chat, turn: StoredValue<Option<TurnId>>) -> Option<Source> {
 fn steer(state: MessageState) -> Option<impl IntoView> {
     let (text, tip) = match state {
         MessageState::Sent => return None,
-        MessageState::Read => ("Steer", "Steered the active turn"),
+        MessageState::Read => (
+            t!("Steer", "Réorientation"),
+            t!("Steered the active turn", "A réorienté le tour en cours"),
+        ),
         MessageState::Pending => (
-            "Steer · waiting to be read",
-            "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+            t!(
+                "Steer · waiting to be read",
+                "Réorientation · en attente de lecture"
+            ),
+            t!(
+                "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+                "En attente de lecture par l’agent. Il lit les réorientations entre deux étapes, après la fin d’une commande en cours."
+            ),
         ),
         MessageState::Cancelled => (
-            "Steer · Cancelled",
-            "The turn ended before the agent read this",
+            t!("Steer · Cancelled", "Réorientation · annulée"),
+            t!(
+                "The turn ended before the agent read this",
+                "Le tour s’est terminé avant que l’agent le lise"
+            ),
         ),
     };
     Some(view! {
@@ -183,7 +196,7 @@ fn EditFromHere(turn: TurnId) -> impl IntoView {
                 kind=Kind::GhostMuted size=Size::Xs icon=Icon::Pencil disabled=busy
                 on:click=move |_| ask_revert(chat, turn.get_value())
             >
-                "Edit from here"
+                {t!("Edit from here", "Modifier à partir d’ici")}
             </Button>
         </Show>
     }
@@ -218,8 +231,8 @@ fn Folded(key: String, source: Option<Source>, children: Children) -> impl IntoV
     let cut = Memo::new(move |_| tall.get() && !opened.open.get());
     let head = source.map(|source| {
         let (icon, label) = match source {
-            Source::Agent => (Icon::MessagesSquare, "Another thread"),
-            Source::Automation => (Icon::CalendarClock, "Automation"),
+            Source::Agent => (Icon::MessagesSquare, t!("Another thread", "Autre fil")),
+            Source::Automation => (Icon::CalendarClock, t!("Automation", "Automatisation")),
         };
         view! {
             <button
@@ -242,7 +255,7 @@ fn Folded(key: String, source: Option<Source>, children: Children) -> impl IntoV
                 attr:aria-expanded=move || opened.expanded()
                 on:click=move |_| opened.toggle()
             >
-                {move || if opened.open.get() { "Show less" } else { "Show full message" }}
+                {move || if opened.open.get() { t!("Show less", "Afficher moins") } else { t!("Show full message", "Afficher tout le message") }}
             </Button>
         </Show>
     }
@@ -377,7 +390,7 @@ fn extension(name: &str) -> String {
         Some((before, end)) if !before.is_empty() && (1..=5).contains(&end.chars().count()) => {
             end.to_uppercase()
         }
-        _ => "FILE".to_owned(),
+        _ => t!("FILE", "FICHIER").to_owned(),
     }
 }
 
@@ -405,7 +418,7 @@ fn Files(files: Vec<Attachment>) -> impl IntoView {
         <ul class="file-cards">{shown}</ul>
         <Show when=move || !all.get()>
             <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| all.set(true)>
-                {format!("Show {hidden} more")}
+                {tf!("Show {hidden} more", "Afficher {hidden} de plus")}
             </Button>
         </Show>
     }
@@ -420,7 +433,7 @@ fn FileCard(file: Attachment) -> impl IntoView {
     let about = format!("{} · {}", extension(&name), format_size(file.size));
     view! {
         <button
-            type="button" class="file-card" aria-label=format!("Download {name}, {about}")
+            type="button" class="file-card" aria-label=tf!("Download {name}, {about}", "Télécharger {name}, {about}")
             aria-busy=move || busy.get().to_string()
             on:click=move |_| save(app, file.clone(), busy)
         >
@@ -430,7 +443,7 @@ fn FileCard(file: Attachment) -> impl IntoView {
                 <small>{about.clone()}</small>
             </span>
             {move || if busy.get() {
-                view! { <Spinner label="Downloading"/> }.into_any()
+                view! { <Spinner label=t!("Downloading", "Téléchargement")/> }.into_any()
             } else {
                 view! { <Glyph icon=Icon::Download/> }.into_any()
             }}

@@ -5,6 +5,7 @@ use crate::{
     site::{self, Site},
 };
 use anyhow::Context;
+use rustycrew_i18n::t;
 use rustycrew_proto::StatusReason;
 use rustycrew_server::{
     Config, Shared,
@@ -96,16 +97,19 @@ impl Backend {
             match bind(&self.0.folder).await {
                 Ok(server) => {
                     self.run(server);
-                    return self
-                        .attach()
-                        .await?
-                        .context("the server started but does not answer");
+                    return self.attach().await?.context(t!(
+                        "the server started but does not answer",
+                        "le serveur a démarré mais ne répond pas"
+                    ));
                 }
                 Err(error) if is_running(&error) && started.elapsed() < PATIENCE => {
                     sleep(PAUSE).await;
                 }
                 Err(error) if is_running(&error) => {
-                    return Err(error.context("the server does not answer, stop it and try again"));
+                    return Err(error.context(t!(
+                        "the server does not answer, stop it and try again",
+                        "le serveur ne répond pas, arrêtez-le puis réessayez"
+                    )));
                 }
                 Err(error) => return Err(error),
             }
@@ -130,9 +134,10 @@ impl Backend {
                 .await;
             // Still there means that nobody asked for the end.
             if backend.own().take().is_some() {
-                let reason = result
-                    .err()
-                    .map_or_else(|| "the server stopped".into(), |error| format!("{error:#}"));
+                let reason = result.err().map_or_else(
+                    || t!("the server stopped", "le serveur s’est arrêté").into(),
+                    |error| format!("{error:#}"),
+                );
                 tracing::error!("the server stopped by itself: {reason}");
                 (backend.0.tell)(News::Failed(reason));
             }

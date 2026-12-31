@@ -2,6 +2,7 @@
 //! on screen at a time.
 
 use crate::ui::Icon;
+use rustycrew_i18n::t;
 use rustycrew_proto::TerminalId;
 use serde::{Deserialize, Serialize};
 
@@ -33,9 +34,9 @@ impl Group {
 
     pub fn label(&self) -> &'static str {
         match (self.ids.len(), self.split) {
-            (0 | 1, _) => "Single",
-            (_, Split::SideBySide) => "Side by side",
-            (_, Split::Stacked) => "Stacked",
+            (0 | 1, _) => t!("Single", "Seul"),
+            (_, Split::SideBySide) => t!("Side by side", "Côte à côte"),
+            (_, Split::Stacked) => t!("Stacked", "Empilés"),
         }
     }
 

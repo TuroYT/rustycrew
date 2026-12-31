@@ -15,6 +15,7 @@ use leptos::html;
 use leptos::prelude::*;
 use lineage::{Automations, Lineage};
 use meters::{Context, Tasks, Usage};
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{FolderRef, ThreadId};
 pub use setup::SetupDetails;
 use wasm_bindgen::JsCast;
@@ -61,7 +62,10 @@ fn closest(blocks: &[(DetailsItem, f64, f64)], y: f64) -> Option<DetailsItem> {
 
 /// What the card shows, to choose from.
 fn choices(app: App) -> Vec<MenuEntry> {
-    let mut entries = vec![MenuEntry::heading("Show in thread details")];
+    let mut entries = vec![MenuEntry::heading(t!(
+        "Show in thread details",
+        "Afficher dans les détails du fil"
+    ))];
     entries.extend(DetailsItem::ALL.iter().map(|item| {
         let item = *item;
         let shown = Signal::derive(move || app.prefs.with(|prefs| prefs.shows_detail(item)));
@@ -91,7 +95,7 @@ fn choices(app: App) -> Vec<MenuEntry> {
     };
     entries.extend([
         MenuEntry::Separator,
-        MenuEntry::item("Reset to default", reset)
+        MenuEntry::item(t!("Reset to default", "Rétablir par défaut"), reset)
             .disabled(is_first)
             .into(),
     ]);
@@ -117,7 +121,7 @@ pub fn ThreadDetails(
     let block = move |item: DetailsItem| view! { <Block item id drag card/> };
     view! {
         <section
-            class="details-card" aria-label="Thread details" node_ref=card
+            class="details-card" aria-label=t!("Thread details", "Détails du fil") node_ref=card
             on:contextmenu=move |event| app.ui.context_menu(&event, choices(app))
         >
             <ScrollFade>
@@ -127,14 +131,14 @@ pub fn ThreadDetails(
                 <Show when=move || items.with(Vec::is_empty)>
                     <div class="details-unit">
                         <MenuButton
-                            label="Choose what to show" class="details-row"
+                            label=t!("Choose what to show", "Choisir quoi afficher") class="details-row"
                             entries=move || choices(app)
                         >
-                            <Glyph icon=Icon::SlidersHorizontal/><span>"Choose what to show"</span>
+                            <Glyph icon=Icon::SlidersHorizontal/><span>{t!("Choose what to show", "Choisir quoi afficher")}</span>
                         </MenuButton>
                     </div>
                 </Show>
-                <p class="details-none">"Nothing to show for this thread yet."</p>
+                <p class="details-none">{t!("Nothing to show for this thread yet.", "Rien à afficher pour ce fil pour l’instant.")}</p>
             </ScrollFade>
         </section>
     }
@@ -284,7 +288,7 @@ fn Block(
         >
             <button
                 type="button" class="details-grip"
-                aria-label=format!("Move {}. Use the up and down arrows.", item.label())
+                aria-label=tf!("Move {}. Use the up and down arrows.", "Déplacer {}. Utilisez les flèches haut et bas.", item.label())
                 on:pointerdown=on_down on:pointermove=on_move on:pointerup=on_up
                 on:pointercancel=move |_| drag.set(None) on:keydown=on_key
             >

@@ -30,6 +30,7 @@ use crate::ui::{Button, InlineButton, Size, Skeleton};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, one, t};
 use rustycrew_proto::rpc::{GitDiffGet, GitFileLines};
 use rustycrew_proto::{Diff, DiffScope, ThreadId};
 use std::cell::RefCell;
@@ -357,7 +358,7 @@ pub fn DiffPanel(
         } else {
             view! {
                 <p class="panel-note">
-                    "Turn diffs are unavailable because this project is not a git repository."
+                    {t!("Turn diffs are unavailable because this project is not a git repository.", "Les diffs par tour sont indisponibles, car ce projet n’est pas un dépôt Git.")}
                 </p>
             }
             .into_any()
@@ -391,7 +392,7 @@ fn GitChanges(thread_id: ThreadId) -> impl IntoView {
     let uncommitted = move || {
         other(
             Choice::Fixed(DiffScope::Uncommitted),
-            "Show uncommitted changes",
+            t!("Show uncommitted changes", "Voir le non commité"),
         )
     };
     view! {
@@ -401,24 +402,24 @@ fn GitChanges(thread_id: ThreadId) -> impl IntoView {
                 Wanted::Diff(_) => view! { <Loaded changes/> }.into_any(),
                 Wanted::Measuring => view! { <Waiting changes/> }.into_any(),
                 Wanted::NoTurn => view! {
-                    <div class="panel-note"><p>"No completed turns yet."</p></div>
+                    <div class="panel-note"><p>{t!("No completed turns yet.", "Aucun tour terminé pour le moment.")}</p></div>
                 }.into_any(),
                 Wanted::Running => view! {
                     <div class="panel-note">
-                        <p>"This turn is still running. Its changes show here when it ends."</p>
+                        <p>{t!("This turn is still running. Its changes show here when it ends.", "Ce tour est encore en cours. Ses changements apparaîtront ici à la fin.")}</p>
                         {uncommitted()}
                     </div>
                 }.into_any(),
                 Wanted::Unmeasured => view! {
                     <div class="panel-note">
-                        <p>"The files were not recorded around this turn, so its own changes are unknown."</p>
+                        <p>{t!("The files were not recorded around this turn, so its own changes are unknown.", "Les fichiers n’ont pas été enregistrés autour de ce tour, ses changements sont donc inconnus.")}</p>
                         {uncommitted()}
                     </div>
                 }.into_any(),
                 Wanted::Gone => view! {
                     <div class="panel-note">
-                        <p>"This turn is no longer part of the conversation."</p>
-                        {other(Choice::LastTurn, "Show the latest turn")}
+                        <p>{t!("This turn is no longer part of the conversation.", "Ce tour ne fait plus partie de la conversation.")}</p>
+                        {other(Choice::LastTurn, t!("Show the latest turn", "Voir le dernier tour"))}
                     </div>
                 }.into_any(),
             }}
@@ -557,16 +558,18 @@ fn Loaded(changes: Changes) -> impl IntoView {
             _ => None,
         })
     });
-    move || match (ready.get(), problem.get()) {
+    move || {
+        match (ready.get(), problem.get()) {
         (true, _) => view! { <Ready changes/> }.into_any(),
         (false, Some(message)) => view! {
             <div class="panel-note" role="alert">
                 <p class="panel-failure">{message}</p>
-                <Button size=Size::Xs on:click=move |_| changes.refresh()>"Try again"</Button>
+                <Button size=Size::Xs on:click=move |_| changes.refresh()>{common::TRY_AGAIN.get()}</Button>
             </div>
         }
         .into_any(),
         (false, None) => view! { <Waiting changes/> }.into_any(),
+    }
     }
 }
 
@@ -580,11 +583,21 @@ fn Ready(changes: Changes) -> impl IntoView {
     let truncated = Memo::new(move |_| listed.with(|files| files.iter().any(|f| f.truncated)));
     let nothing = move || {
         match changes.tests.get() {
-        0 => view! { <p class="panel-note">"No net changes in this selection."</p> }.into_any(),
+        0 => view! { <p class="panel-note">{t!("No net changes in this selection.", "Aucun changement net dans cette sélection.")}</p> }.into_any(),
         hidden => view! {
             <p class="panel-note">
-                {format!("{} hidden", count(hidden, "test file"))}
-                <InlineButton on:click=move |_| changes.toggle_tests()>"Show test files"</InlineButton>
+                {
+                    let files = count(hidden, t!("test file", "fichier de test"), t!("test files", "fichiers de test"));
+                    t!(
+                        format!("{files} hidden"),
+                        if one(hidden) {
+                            format!("{files} masqué")
+                        } else {
+                            format!("{files} masqués")
+                        }
+                    )
+                }
+                <InlineButton on:click=move |_| changes.toggle_tests()>{t!("Show test files", "Voir les tests")}</InlineButton>
             </p>
         }
         .into_any(),
@@ -593,7 +606,7 @@ fn Ready(changes: Changes) -> impl IntoView {
     view! {
         <Show when=move || truncated.get()>
             <p class="panel-strip-note">
-                "This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes."
+                {t!("This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.", "Cet aperçu dépasse la taille limite. Les changements affichés sont incomplets. Les totaux les comptent tous.")}
             </p>
         </Show>
         <Show when=move || !none.get() fallback=nothing>
@@ -648,7 +661,7 @@ fn FindInFiles(changes: Changes) -> impl IntoView {
     });
     view! {
         <FindBar
-            label="Find in changes" query=find.query asked=find.asked at=find.at
+            label={t!("Find in changes", "Rechercher dans les changements")} query=find.query asked=find.asked at=find.at
             count=Signal::derive(move || found.with(Vec::len))
             on_step=move |forward| found.with_untracked(|found| changes.step(found, forward))
             on_close=move |()| find.close()
@@ -664,7 +677,15 @@ pub fn Counts(
 ) -> impl IntoView {
     let label = move || {
         let (additions, deletions) = (additions.get(), deletions.get());
-        format!("{additions} additions, {deletions} deletions")
+        t!(format!("{additions} additions, {deletions} deletions"), {
+            let added = if one(additions) { "ajout" } else { "ajouts" };
+            let removed = if one(deletions) {
+                "suppression"
+            } else {
+                "suppressions"
+            };
+            format!("{additions} {added}, {deletions} {removed}")
+        })
     };
     let short = |count: u32| compact(count.into());
     view! {

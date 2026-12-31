@@ -14,6 +14,7 @@ use crate::{
     window::Remembered,
 };
 use anyhow::Context;
+use rustycrew_i18n::t;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tao::{
     event_loop::EventLoopProxy,
@@ -157,7 +158,10 @@ impl View {
             _ => (0xff, 0xff, 0xff),
         });
         builder = builder.with_background_color((red, green, blue, u8::MAX));
-        let web = build(builder, window).context("cannot show web pages")?;
+        let web = build(builder, window).context(t!(
+            "cannot show web pages",
+            "impossible d’afficher des pages web"
+        ))?;
         #[cfg(target_os = "linux")]
         linux::prepare(&web, &shown, proxy);
         #[cfg(windows)]
@@ -273,6 +277,7 @@ impl View {
     pub fn notify(&self, title: &str, body: &str) {
         let (title, body) = (serde_json::json!(title), serde_json::json!(body));
         self.run(&format!(
+            // not translated: a script
             "window.Notification?.requestPermission().then(\
              () => new Notification({title}, {{ body: {body} }}));"
         ));
@@ -369,7 +374,9 @@ fn permission(kind: PermissionKind) -> PermissionResponse {
 fn build(builder: wry::WebViewBuilder, window: &Window) -> anyhow::Result<WebView> {
     use tao::platform::unix::WindowExtUnix;
     use wry::WebViewBuilderExtUnix;
-    let container = window.default_vbox().context("the window is empty")?;
+    let container = window
+        .default_vbox()
+        .context(t!("the window is empty", "la fenêtre est vide"))?;
     Ok(builder.build_gtk(container)?)
 }
 

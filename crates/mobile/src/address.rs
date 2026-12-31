@@ -138,6 +138,7 @@ pub struct PairingLink {
 
 impl fmt::Debug for PairingLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // not translated: for the logs
         write!(f, "PairingLink({}, code hidden)", self.address)
     }
 }

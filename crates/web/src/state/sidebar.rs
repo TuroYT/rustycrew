@@ -3,6 +3,7 @@
 use super::shell::Shell;
 use crate::prefs::{Prefs, ProjectOrder, Shelf};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::*;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -386,16 +387,16 @@ impl Label {
 
     pub fn text(self) -> &'static str {
         match self {
-            Self::Approval => "Approval",
-            Self::Input => "Input",
-            Self::SettingUp => "Setting up",
-            Self::Working => "Working",
+            Self::Approval => t!("Approval", "Autorisation"),
+            Self::Input => t!("Input", "Réponse"),
+            Self::SettingUp => t!("Setting up", "Préparation"),
+            Self::Working => t!("Working", "En cours"),
             // No turn is open, yet the thread works.
-            Self::Waiting => "Working",
-            Self::Limited => "Limited",
-            Self::Failed => "Failed",
-            Self::Woke => "Woke",
-            Self::Done => "Done",
+            Self::Waiting => t!("Working", "En cours"),
+            Self::Limited => t!("Limited", "Limité"),
+            Self::Failed => common::FAILED.get(),
+            Self::Woke => t!("Woke", "Réveillé"),
+            Self::Done => common::DONE.get(),
         }
     }
 
@@ -444,11 +445,11 @@ impl Dot {
 
     pub fn text(self) -> &'static str {
         match self {
-            Self::NeedsYou => "needs you",
-            Self::Failed => "failed",
-            Self::Limited => "limited",
-            Self::Done => "done",
-            Self::Working => "working",
+            Self::NeedsYou => t!("needs you", "action requise"),
+            Self::Failed => t!("failed", "échec"),
+            Self::Limited => t!("limited", "limité"),
+            Self::Done => t!("done", "terminé"),
+            Self::Working => t!("working", "en cours"),
         }
     }
 }
@@ -457,7 +458,7 @@ impl Dot {
 pub fn filter_name(names: &[String]) -> String {
     match names {
         [one] => one.clone(),
-        _ => "these projects".into(),
+        _ => t!("these projects", "ces projets").into(),
     }
 }
 

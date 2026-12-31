@@ -66,7 +66,7 @@ class Updates(private val app: RustyCrewApp, private val scope: CoroutineScope) 
                 now.update { it.copy(update = found) }
                 app.getString(R.string.newest).takeIf { found == null }
             } catch (error: IOException) {
-                app.getString(R.string.check_failed, error.message)
+                app.getString(R.string.check_failed, app.why(error))
             } catch (error: CoreException) {
                 error.message
             }
@@ -87,7 +87,7 @@ class Updates(private val app: RustyCrewApp, private val scope: CoroutineScope) 
             when (val status = connection.responseCode) {
                 HttpURLConnection.HTTP_OK -> connection.inputStream.use { it.readAtMost(MOST_ANSWER) }
                 HttpURLConnection.HTTP_NOT_FOUND -> null
-                else -> throw IOException("GitHub answered $status")
+                else -> throw Trouble(R.string.github_status, status)
             }
         } finally {
             connection.disconnect()
@@ -105,7 +105,7 @@ class Updates(private val app: RustyCrewApp, private val scope: CoroutineScope) 
             now.update { it.copy(step = Step.Installing) }
             note = commit(screen, session)
         } catch (error: IOException) {
-            note = app.getString(R.string.update_failed, error.message)
+            note = app.getString(R.string.update_failed, app.why(error))
         } finally {
             now.update { it.copy(step = Step.Idle, note = note) }
         }
@@ -137,7 +137,7 @@ class Updates(private val app: RustyCrewApp, private val scope: CoroutineScope) 
         val connection = open(update.url)
         try {
             val status = connection.responseCode
-            if (status != HttpURLConnection.HTTP_OK) throw IOException("GitHub answered $status")
+            if (status != HttpURLConnection.HTTP_OK) throw Trouble(R.string.github_status, status)
             val size = update.bytes.toLong()
             val hash = connection.inputStream.use { from ->
                 from.copyWithHash(file, size) { done ->
@@ -200,7 +200,7 @@ internal fun InputStream.readAtMost(most: Int): String {
         val length = read(part)
         if (length < 0) return text.toString()
         text.write(part, 0, length)
-        if (text.size() > most) throw IOException("the answer is too long")
+        if (text.size() > most) throw Trouble(R.string.answer_too_long)
     }
 }
 
@@ -214,12 +214,12 @@ internal suspend fun InputStream.copyWithHash(to: OutputStream, size: Long, prog
         val length = read(part)
         if (length < 0) break
         done += length
-        if (done > size) throw IOException("the file is larger than announced")
+        if (done > size) throw Trouble(R.string.file_too_large)
         to.write(part, 0, length)
         digest.update(part, 0, length)
         progress(done)
     }
-    if (done < size) throw IOException("the file is cut short")
+    if (done < size) throw Trouble(R.string.file_cut_short)
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 

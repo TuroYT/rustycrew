@@ -19,6 +19,7 @@ use crate::ui::Ui;
 use futures_channel::mpsc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::{Rpc, TerminalOpen, ThreadPatch, ThreadUpdate, ThreadVisit};
 use rustycrew_proto::*;
 
@@ -345,9 +346,9 @@ fn global_commands(app: App) {
             };
         });
         let name = app.prefs.with_untracked(|prefs| match prefs.theme {
-            Theme::System => "Theme follows the system",
-            Theme::Light => "Light theme",
-            Theme::Dark => "Dark theme",
+            Theme::System => t!("Theme follows the system", "Le thème suit le système"),
+            Theme::Light => t!("Light theme", "Thème clair"),
+            Theme::Dark => t!("Dark theme", "Thème sombre"),
         });
         app.ui.toasts.info(name);
     });
@@ -387,10 +388,10 @@ fn follow_title(app: App) {
         });
         let screen = match app.router.route.get() {
             Route::Thread(_) => app.current_thread().map(|thread| thread.title),
-            Route::New { .. } => Some("New thread".to_owned()),
+            Route::New { .. } => Some(common::NEW_THREAD.get().to_owned()),
             Route::Settings(section) => Some(section.label().to_owned()),
-            Route::Usage => Some("Usage".to_owned()),
-            Route::PullRequests => Some("Pull requests".to_owned()),
+            Route::Usage => Some(t!("Usage", "Utilisation").to_owned()),
+            Route::PullRequests => Some(t!("Pull requests", "Pull requests").to_owned()),
             Route::NotFound => None,
         };
         document().set_title(&page_title(waiting, screen.as_deref()));

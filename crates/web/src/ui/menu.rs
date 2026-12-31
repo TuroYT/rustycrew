@@ -9,6 +9,7 @@ use crate::fuzzy;
 use leptos::children::ViewFn;
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use std::sync::Arc;
 use std::time::Duration;
 use wasm_bindgen::JsCast;
@@ -369,7 +370,7 @@ pub fn MenuHost() -> impl IntoView {
         menu.get().map(|MenuRequest { anchor, entries }| {
             view! {
                 <Menu
-                    anchor place=(Side::Below, Align::Start) entries opener=None label="Actions"
+                    anchor place=(Side::Below, Align::Start) entries opener=None label={common::ACTIONS.get()}
                     search=None on_close=close on_leave=close
                 />
             }
@@ -552,8 +553,8 @@ fn Menu(
         let next = match key.as_str() {
             "ArrowDown" => step_from(&enabled(), at, 1),
             "ArrowUp" => step_from(&enabled(), at, -1),
-            "Home" if search.is_none() => step_from(&enabled(), None, 1),
-            "End" if search.is_none() => step_from(&enabled(), None, -1),
+            "Home" if search.is_none() => step_from(&enabled(), None, 1), // not translated
+            "End" if search.is_none() => step_from(&enabled(), None, -1), // not translated
             "Escape" | "Tab" => {
                 event.prevent_default();
                 on_leave.run(());
@@ -685,7 +686,7 @@ fn Menu(
                 <div class="menu-rows" role="menu" id=format!("menu-{id}") aria-label=label>
                     {rows}
                     <Show when=move || shown.with(Vec::is_empty)>
-                        <p class="picker-empty">"Nothing matches"</p>
+                        <p class="picker-empty">{t!("Nothing matches", "Aucun résultat")}</p>
                     </Show>
                 </div>
             </super::small::ScrollFade>

@@ -176,6 +176,7 @@ fn takes_escape() -> bool {
 fn is_mac() -> bool {
     web_sys::window()
         .and_then(|window| window.navigator().platform().ok())
+        // not translated
         .is_some_and(|platform| platform.starts_with("Mac") || platform.starts_with("iP"))
 }
 

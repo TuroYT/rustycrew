@@ -1,6 +1,7 @@
 //! Which release of the app is newer than this one, read from what GitHub says.
 
 use crate::error::CoreError;
+use rustycrew_i18n::tf;
 use semver::Version;
 use serde::Deserialize;
 
@@ -42,7 +43,12 @@ pub fn newer_release(answer: String, current: String) -> Result<Option<Update>, 
     let release: Release = serde_json::from_str(&answer).map_err(|error| bad(error.to_string()))?;
     let tag = release.tag_name.as_str();
     let version = |text: &str| {
-        Version::parse(text).map_err(|error| bad(format!("\"{text}\" is no version ({error})")))
+        Version::parse(text).map_err(|error| {
+            bad(tf!(
+                "\"{text}\" is no version ({error})",
+                "« {text} » n’est pas une version ({error})"
+            ))
+        })
     };
     let found = version(tag.strip_prefix('v').unwrap_or(tag))?;
     if found.cmp_precedence(&version(&current)?).is_le() {
@@ -55,7 +61,13 @@ pub fn newer_release(answer: String, current: String) -> Result<Option<Update>, 
     let hash = digest
         .strip_prefix(HASH)
         .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| bad(format!("{} has no SHA-256", asset.name)))?;
+        .ok_or_else(|| {
+            let name = &asset.name;
+            bad(tf!(
+                "{name} has no SHA-256",
+                "{name} n’a pas d’empreinte SHA-256"
+            ))
+        })?;
     Ok(Some(Update {
         version: found.to_string(),
         url: asset.browser_download_url,

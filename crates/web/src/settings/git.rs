@@ -10,6 +10,7 @@ use crate::paths::is_absolute;
 use crate::ui::{Badge, BadgeKind, Button, Icon, Kind, Select, SelectOption, Size, Skeleton};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::SourceToolsGet;
 use rustycrew_proto::{AgentId, GhTool, SourceTools, WriterConfig};
 
@@ -22,21 +23,40 @@ fn check_prefix(text: &str) -> Result<String, String> {
         .chars()
         .find(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(*c));
     let problem = if prefix.chars().count() > MAX_PREFIX_CHARS {
-        Some(format!("Use at most {MAX_PREFIX_CHARS} characters."))
+        Some(tf!(
+            "Use at most {MAX_PREFIX_CHARS} characters.",
+            "Utilisez au plus {MAX_PREFIX_CHARS} caractères."
+        ))
     } else if let Some(c) = bad_char {
-        Some(format!("Git branch names cannot contain {}.", describe(c)))
+        Some(tf!(
+            "Git branch names cannot contain {}.",
+            "Les noms de branche Git ne peuvent pas contenir {}.",
+            describe(c)
+        ))
     } else if prefix.starts_with(['-', '/', '.']) {
-        Some("A branch name cannot start with -, / or a dot.".to_owned())
+        Some(
+            t!(
+                "A branch name cannot start with -, / or a dot.",
+                "Un nom de branche ne peut pas commencer par -, / ou un point."
+            )
+            .to_owned(),
+        )
     } else if ["..", "@{", "//", "/."]
         .iter()
         .any(|bad| prefix.contains(bad))
     {
         Some(
-            "A branch name cannot contain .., @{, // or a component that starts with a dot."
+            t!("A branch name cannot contain .., @{, // or a component that starts with a dot.", "Un nom de branche ne peut contenir ni .., ni @{, ni //, ni une partie commençant par un point.")
                 .to_owned(),
         )
     } else if prefix.ends_with('.') || prefix.ends_with(".lock") {
-        Some("A branch name cannot end with a dot or .lock.".to_owned())
+        Some(
+            t!(
+                "A branch name cannot end with a dot or .lock.",
+                "Un nom de branche ne peut pas finir par un point ou .lock."
+            )
+            .to_owned(),
+        )
     } else {
         None
     };
@@ -47,7 +67,7 @@ fn describe(c: char) -> String {
     if c.is_whitespace() {
         "spaces".to_owned()
     } else if c.is_control() {
-        "control characters".to_owned()
+        t!("control characters", "de caractères de contrôle").to_owned()
     } else {
         format!("\"{c}\"")
     }
@@ -61,7 +81,7 @@ fn check_folder(text: &str) -> Result<String, String> {
         Ok(folder.to_owned())
     } else {
         Err(
-            "Use an absolute path such as /home/you/worktrees or D:\\worktrees, or leave it empty."
+            t!("Use an absolute path such as /home/you/worktrees or D:\\worktrees, or leave it empty.", "Utilisez un chemin absolu comme /home/vous/worktrees ou D:\\worktrees, ou laissez vide.")
                 .to_owned(),
         )
     }
@@ -73,7 +93,7 @@ pub fn SourceControl() -> impl IntoView {
     let app = use_app();
     view! {
         <Show when=move || app.shell.full_access()><Tools/></Show>
-        <Block title="Titles and commit messages">
+        <Block title={t!("Titles and commit messages", "Titres et messages de commit")}>
             <Writer/>
             <TextRow
                 words=&index::GIT_INSTRUCTIONS lines=5
@@ -88,13 +108,13 @@ type ToolRow = (&'static str, String, BadgeKind, &'static str);
 
 fn git_row(version: Option<&str>) -> ToolRow {
     match version {
-        Some(version) => ("Git", version.to_owned(), BadgeKind::Success, "Available"),
+        Some(version) => ("Git", version.to_owned(), BadgeKind::Success, t!("Available", "Disponible")),
         None => (
             "Git",
-            "Install Git on the server, then scan again: threads need it for branches and changes."
+            t!("Install Git on the server, then scan again: threads need it for branches and changes.", "Installez Git sur le serveur, puis relancez l’analyse : les fils en ont besoin pour les branches et les changements.")
                 .to_owned(),
             BadgeKind::Error,
-            "Not found",
+            t!("Not found", "Introuvable"),
         ),
     }
 }
@@ -102,19 +122,40 @@ fn git_row(version: Option<&str>) -> ToolRow {
 fn gh_row(gh: Option<&GhTool>) -> ToolRow {
     const NAME: &str = "GitHub";
     let Some(gh) = gh else {
-        let hint = "Install the GitHub CLI, gh, on the server to open and follow pull requests.";
-        return (NAME, hint.to_owned(), BadgeKind::Secondary, "Not found");
+        let hint = t!(
+            "Install the GitHub CLI, gh, on the server to open and follow pull requests.",
+            "Installez la GitHub CLI, gh, sur le serveur pour ouvrir et suivre des pull requests."
+        );
+        return (
+            NAME,
+            hint.to_owned(),
+            BadgeKind::Secondary,
+            t!("Not found", "Introuvable"),
+        );
     };
     let version = format!("gh {}", gh.version);
     match gh.signed_in {
-        Some(true) => (NAME, version, BadgeKind::Success, "Authenticated"),
+        Some(true) => (
+            NAME,
+            version,
+            BadgeKind::Success,
+            t!("Authenticated", "Authentifié"),
+        ),
         Some(false) => (
             NAME,
-            format!("{version}. Run gh auth login on the server, then scan again."),
+            tf!(
+                "{version}. Run gh auth login on the server, then scan again.",
+                "{version}. Lancez gh auth login sur le serveur, puis relancez l’analyse."
+            ),
             BadgeKind::Warning,
-            "Not authenticated",
+            t!("Not authenticated", "Non authentifié"),
         ),
-        None => (NAME, version, BadgeKind::Secondary, "Status unknown"),
+        None => (
+            NAME,
+            version,
+            BadgeKind::Secondary,
+            t!("Status unknown", "État inconnu"),
+        ),
     }
 }
 
@@ -151,19 +192,19 @@ fn Tools() -> impl IntoView {
     let waiting = |title: &str| {
         let words = Words::Text {
             title: Signal::stored(title.to_owned()),
-            hint: Signal::stored("Scanning the server".to_owned()),
+            hint: Signal::stored(t!("Scanning the server", "Analyse du serveur").to_owned()),
         };
         view! { <Row words><Skeleton width="4.5rem" height="1.125rem"/></Row> }
     };
     view! {
         <Block
-            title="Server environment"
+            title={t!("Server environment", "Environnement du serveur")}
             actions=move || view! {
                 <Button
                     kind=Kind::Ghost size=Size::Xs icon=Icon::RefreshCw busy=scanning
                     on:click=move |_| scan()
                 >
-                    "Scan again"
+                    {t!("Scan again", "Relancer l’analyse")}
                 </Button>
             }
         >
@@ -175,7 +216,7 @@ fn Tools() -> impl IntoView {
                 .into_any(),
                 Some(Err(why)) => view! {
                     <p class="settings-empty" role="alert">
-                        {format!("Could not scan the server environment. {why}")}
+                        {tf!("Could not scan the server environment. {why}", "Impossible d’analyser l’environnement du serveur. {why}")}
                     </p>
                 }
                 .into_any(),
@@ -192,7 +233,7 @@ pub fn Worktrees() -> impl IntoView {
         false => "/home/you/worktrees",
     };
     view! {
-        <Block title="Branches and worktrees">
+        <Block title={t!("Branches and worktrees", "Branches et worktrees")}>
             <TextRow
                 words=&index::GIT_BRANCH_PREFIX placeholder="crew/" mono=true check=check_prefix
                 binding=Server::new(|s| s.branch_prefix.clone(), |s, v| s.branch_prefix = v)
@@ -216,7 +257,7 @@ fn Writer() -> impl IntoView {
     let changed = Signal::derive(move || writer.with(Option::is_some));
     let agents = Signal::derive(move || {
         let current = writer.with(|w| w.as_ref().map(|w| w.agent.clone()));
-        let mut options = vec![SelectOption::new("", "Default")];
+        let mut options = vec![SelectOption::new("", common::DEFAULT.get())];
         app.shell
             .agents
             .with(|agents| options.extend(agent_options(agents, current.as_ref())));
@@ -255,13 +296,13 @@ fn Writer() -> impl IntoView {
         >
             <div class="config-picker">
                 <Select
-                    label="Writer" disabled=locked options=agents size=Size::Sm
+                    label={t!("Writer", "Rédacteur")} disabled=locked options=agents size=Size::Sm
                     value=Signal::derive(move || writer.with(|w| w.as_ref().map(|w| w.agent.to_string()).unwrap_or_default()))
                     on_change=pick_agent
                 />
                 <Show when=move || writer.with(Option::is_some)>
                     <Select
-                        label="Writer model" disabled=locked options=models size=Size::Sm
+                        label={t!("Writer model", "Modèle du rédacteur")} disabled=locked options=models size=Size::Sm
                         value=Signal::derive(move || writer.with(|w| w.as_ref().and_then(|w| w.model.clone()).unwrap_or_default()))
                         on_change=pick_model
                     />

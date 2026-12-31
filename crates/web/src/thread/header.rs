@@ -12,6 +12,7 @@ use crate::thread_actions;
 use crate::ui::{Choice, Glyph, Icon, MenuButton, MenuEntry, Question};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{SessionRestart, ThreadPatch};
 use rustycrew_proto::*;
 
@@ -54,9 +55,9 @@ fn Project() -> impl IntoView {
     move || {
         project.get().map(|(id, name)| {
             let tip = if app.shell.is_scratch_untracked(&id) {
-                "New thread without a project".to_owned()
+                t!("New thread without a project", "Nouveau fil sans projet").to_owned()
             } else {
-                format!("New thread in {name}")
+                tf!("New thread in {name}", "Nouveau fil dans {name}")
             };
             let tone = (!app.shell.is_scratch_untracked(&id)).then(|| crate::tone::of_project(&id));
             let href = app.router.href(Route::New { project: Some(id) });
@@ -87,9 +88,9 @@ fn Source() -> impl IntoView {
     move || {
         source.get().map(|(kind, id, title)| {
             let tip = match kind {
-                OriginKind::Fork => format!("Forked from {title}"),
-                OriginKind::Delegate => format!("Subagent of {title}"),
-                _ => format!("Started from {title}"),
+                OriginKind::Fork => tf!("Forked from {title}", "Fork de {title}"),
+                OriginKind::Delegate => tf!("Subagent of {title}", "Sous-agent de {title}"),
+                _ => tf!("Started from {title}", "Lancé depuis {title}"),
             };
             view! {
                 <li class="crumb-source">
@@ -128,7 +129,10 @@ fn Title(renaming: RwSignal<bool>) -> impl IntoView {
         close(by_key);
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
-            chat.app.ui.toasts.error("Thread title cannot be empty");
+            chat.app.ui.toasts.error(t!(
+                "Thread title cannot be empty",
+                "Le titre du fil ne peut pas être vide"
+            ));
         } else if title.with_untracked(|title| *title != text) {
             let patch = ThreadPatch {
                 title: Some(text),
@@ -148,7 +152,7 @@ fn Title(renaming: RwSignal<bool>) -> impl IntoView {
                 when=move || renaming.get()
                 fallback=move || view! {
                     <MenuButton
-                        label=Signal::derive(move || format!("{}, thread actions", title.get()))
+                        label=Signal::derive(move || tf!("{}, thread actions", "{}, actions du fil", title.get()))
                         class="thread-title" entries=move || entries(chat)
                     >
                         <span class="truncate">{title}</span><Glyph icon=Icon::ChevronDown/>
@@ -196,7 +200,7 @@ fn TitleField(
     };
     view! {
         <input
-            type="text" class="thread-title-field" aria-label="Title" autocomplete="off" dir="auto"
+            type="text" class="thread-title-field" aria-label=t!("Title", "Titre") autocomplete="off" dir="auto"
             maxlength=LONGEST_TITLE value=start node_ref=field on:keydown=on_key
             on:blur=move |event| {
                 // The field may be going away with the whole screen.
@@ -215,7 +219,7 @@ fn entries(chat: Chat) -> Vec<MenuEntry> {
     let keys = |id| untrack(|| app.commands.shortcut(id));
     let can_act = untrack(|| chat.can_act());
     let mut entries = Vec::new();
-    let find = MenuEntry::item("Find in thread", move || {
+    let find = MenuEntry::item(t!("Find in thread", "Rechercher dans le fil"), move || {
         app.commands.run("thread.find");
     });
     entries.push(find.icon(Icon::Search).shortcut(keys("thread.find")).into());
@@ -229,29 +233,40 @@ fn entries(chat: Chat) -> Vec<MenuEntry> {
         });
         let none = last.is_none();
         entries.push(
-            MenuEntry::item("Fork", move || {
+            MenuEntry::item(t!("Fork", "Créer un fork"), move || {
                 if let Some(turn) = last.clone() {
                     fork(chat, turn, RwSignal::new(false));
                 }
             })
             .icon(Icon::GitFork)
-            .tip("A new thread with this conversation")
+            .tip(t!(
+                "A new thread with this conversation",
+                "Un nouveau fil avec cette conversation"
+            ))
             .disabled(none)
             .into(),
         );
     }
     entries.push(
-        MenuEntry::item("Copy as Markdown", move || copy_conversation(chat))
-            .icon(Icon::MessageSquareText)
-            .into(),
+        MenuEntry::item(t!("Copy as Markdown", "Copier en Markdown"), move || {
+            copy_conversation(chat)
+        })
+        .icon(Icon::MessageSquareText)
+        .into(),
     );
     entries.push(tool_calls(chat));
     if can_act {
         entries.push(
-            MenuEntry::item("Restart the agent", move || ask_restart(chat))
-                .icon(Icon::RotateCw)
-                .tip("Same conversation, fresh process")
-                .into(),
+            MenuEntry::item(
+                t!("Restart the agent", "Redémarrer l’agent"),
+                move || ask_restart(chat),
+            )
+            .icon(Icon::RotateCw)
+            .tip(t!(
+                "Same conversation, fresh process",
+                "Même conversation, nouveau processus"
+            ))
+            .into(),
         );
     }
     entries.push(MenuEntry::Separator);
@@ -262,7 +277,7 @@ fn entries(chat: Chat) -> Vec<MenuEntry> {
 /// Which calls show in the conversation.
 fn tool_calls(chat: Chat) -> MenuEntry {
     let prefs = chat.app.prefs;
-    MenuEntry::submenu("Tool calls", move || {
+    MenuEntry::submenu(t!("Tool calls", "Appels d’outils"), move || {
         let shown = prefs.with_untracked(|prefs| prefs.tool_calls);
         ToolCalls::ALL
             .iter()
@@ -287,9 +302,10 @@ fn ask_restart(chat: Chat) {
                 thread_id: chat.id(),
             },
             move |()| {
-                app.ui
-                    .toasts
-                    .info("The agent starts afresh with your next message");
+                app.ui.toasts.info(t!(
+                    "The agent starts afresh with your next message",
+                    "L’agent repart à neuf à votre prochain message"
+                ));
             },
         );
     };
@@ -299,10 +315,10 @@ fn ask_restart(chat: Chat) {
     }) {
         app.ui.ask(
             Question::new(
-                "Restart the agent now?",
-                "It is working. The turn stops here, and the conversation goes on with your next message.",
+                t!("Restart the agent now?", "Redémarrer l’agent maintenant ?"),
+                t!("It is working. The turn stops here, and the conversation goes on with your next message.", "Il travaille. Le tour s’arrête ici, et la conversation reprend à votre prochain message."),
             ),
-            vec![Choice::danger("Stop and restart", restart)],
+            vec![Choice::danger(t!("Stop and restart", "Arrêter et redémarrer"), restart)],
         );
     } else {
         restart();

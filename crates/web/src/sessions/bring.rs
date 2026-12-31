@@ -1,13 +1,14 @@
 //! Making threads of sessions, one after the other, while the user does something else.
 
 use super::offer;
-use super::pick::{count_of, is_wanted};
+use super::pick::{Thing, count_of, is_wanted};
 use crate::app::App;
 use crate::prefs::Shelf;
 use crate::router::Route;
 use crate::ui::Toast;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::{SessionImport, SessionsList};
 use rustycrew_proto::{Millis, PastSession, ProjectId, RpcError, SessionFolder, Thread, ThreadId};
 use std::collections::BTreeSet;
@@ -108,9 +109,13 @@ pub fn bring_in(app: App, all: Vec<Wanted>) {
 
 fn progress(done: usize, total: usize) -> String {
     if total == 1 {
-        "Importing 1 session…".into()
+        t!("Importing 1 session…", "Importation d’une session…").into()
     } else {
-        format!("Importing session {} of {total}…", done + 1)
+        let at = done + 1;
+        tf!(
+            "Importing session {at} of {total}…",
+            "Importation de la session {at} sur {total}…"
+        )
     }
 }
 
@@ -169,11 +174,11 @@ fn outcome(app: App, threads: &[Thread], failed: &[(String, String)]) -> Toast {
         [] => toast,
         [one] => {
             let to = Route::Thread(one.id.clone());
-            toast.action("Open", move || app.router.go(to.clone()))
+            toast.action(common::OPEN.get(), move || app.router.go(to.clone()))
         }
         [newest, ..] => {
             let newest = newest.id.clone();
-            toast.action("Show", move || show(app, &newest))
+            toast.action(t!("Show", "Afficher"), move || show(app, &newest))
         }
     }
 }
@@ -182,17 +187,45 @@ fn outcome(app: App, threads: &[Thread], failed: &[(String, String)]) -> Toast {
 fn place_words(all: usize, settled: usize) -> Option<String> {
     match settled {
         0 => None,
-        n if n == all => Some("In the sidebar, under Settled.".into()),
-        1 => Some("In the sidebar, the older one under Settled.".into()),
-        n => Some(format!("In the sidebar, the {n} older ones under Settled.")),
+        n if n == all => Some(
+            t!(
+                "In the sidebar, under Settled.",
+                "Dans la barre latérale, sous Classés."
+            )
+            .into(),
+        ),
+        1 => Some(
+            t!(
+                "In the sidebar, the older one under Settled.",
+                "Dans la barre latérale, la plus ancienne est sous Classés."
+            )
+            .into(),
+        ),
+        n => Some(tf!(
+            "In the sidebar, the {n} older ones under Settled.",
+            "Dans la barre latérale, les {n} plus anciennes sont sous Classés."
+        )),
     }
 }
 
 fn outcome_words(done: usize, failed: &[(String, String)]) -> (String, Option<String>) {
     let title = match (done, failed.len()) {
-        (done, 0) => format!("Imported {}", count_of(done, "session")),
-        (0, _) => "Could not import the sessions".into(),
-        (done, missed) => format!("Imported {done} of {} sessions", done + missed),
+        (done, 0) => {
+            let sessions = count_of(done, Thing::Session);
+            tf!("Imported {sessions}", "Importation réussie : {sessions}")
+        }
+        (0, _) => t!(
+            "Could not import the sessions",
+            "Impossible d’importer les sessions"
+        )
+        .into(),
+        (done, missed) => {
+            let total = done + missed;
+            tf!(
+                "Imported {done} of {total} sessions",
+                "Sessions importées : {done} sur {total}"
+            )
+        }
     };
     let mut lines: Vec<String> = failed
         .iter()
@@ -200,7 +233,12 @@ fn outcome_words(done: usize, failed: &[(String, String)]) -> (String, Option<St
         .map(|(name, why)| format!("{name}: {why}"))
         .collect();
     if failed.len() > TOLD {
-        lines.push(format!("And {} more.", failed.len() - TOLD));
+        let more = failed.len() - TOLD;
+        lines.push(plural!(
+            more,
+            ["And {more} more.", "And {more} more."],
+            ["Et {more} autre.", "Et {more} autres."]
+        ));
     }
     (title, (!lines.is_empty()).then(|| lines.join("\n")))
 }
@@ -228,7 +266,11 @@ pub fn bring_in_recent(app: App, projects: BTreeSet<ProjectId>) {
                 bring_in(app, recent(&list.folders, &projects, now));
             }
             Err(error) => {
-                let toast = Toast::error("Could not read the past sessions").text(error.message);
+                let toast = Toast::error(t!(
+                    "Could not read the past sessions",
+                    "Impossible de lire les sessions passées"
+                ))
+                .text(error.message);
                 app.ui.toasts.show(toast);
             }
         }

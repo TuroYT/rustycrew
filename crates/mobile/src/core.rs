@@ -15,6 +15,7 @@ use crate::{
     watch::{Watch, Watcher},
 };
 use rustls::ClientConfig;
+use rustycrew_i18n::t;
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{runtime::Runtime, time::timeout};
 
@@ -237,7 +238,9 @@ impl Core {
         call: impl Future<Output = Result<T, CoreError>> + Send + 'static,
     ) -> Result<T, CoreError> {
         let Some(runtime) = &self.runtime else {
-            return Err(CoreError::Start("it has stopped".into()));
+            return Err(CoreError::Start(
+                t!("it has stopped", "elle s’est arrêtée").into(),
+            ));
         };
         runtime
             .spawn(call)

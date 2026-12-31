@@ -5,6 +5,7 @@ use super::chat::Chat;
 use super::turn::quote;
 use crate::ui::{Button, Icon, Kind, Size, on_selection_change};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use wasm_bindgen::JsCast;
 
 /// A piece of a page.
@@ -42,6 +43,8 @@ impl Piece {
                 "a" => "href",
                 "button" => "data-tip",
                 "ol" => "start",
+                // The mark of an alert, which its translated name does not give.
+                "p" => "data-mark",
                 _ => "",
             };
             piece.text = element.get_attribute(name).unwrap_or_default();
@@ -107,7 +110,11 @@ fn add(piece: &Piece, out: &mut Blocks) {
     match piece.tag.as_str() {
         "p" if piece.is("alert-label") => {
             // `Insight` and the others are written as they are named.
-            out.push(format!("[!{}]", piece.plain().trim().to_uppercase()));
+            let mark = match piece.text.as_str() {
+                "" => piece.plain(),
+                mark => mark.to_owned(),
+            };
+            out.push(format!("[!{}]", mark.trim().to_uppercase()));
         }
         // The second is what a message, a request or a plan is called.
         "p" | "h2" => out.push(line(inside)),
@@ -296,6 +303,7 @@ pub fn copy_source(event: &web_sys::ClipboardEvent) {
         return;
     };
     let is_said = holder(&range).is_some_and(|holder| {
+        // A CSS selector, not translated.
         let raw = holder.closest("pre, code, input, textarea, .line-details");
         !matches!(raw, Ok(Some(_)))
     });
@@ -366,6 +374,7 @@ pub fn ReplyToSelection() -> impl IntoView {
     move || {
         place.get().filter(|_| chat.can_act()).map(|(left, top)| {
             view! {
+                // A style, not translated.
                 <div class="selection-reply" style=format!("left: {left}px; top: {top}px")>
                     <Button
                         kind=Kind::Floating size=Size::Xs icon=Icon::Reply
@@ -376,7 +385,7 @@ pub fn ReplyToSelection() -> impl IntoView {
                         }
                         on:click=reply
                     >
-                        "Reply"
+                        {t!("Reply", "Répondre")}
                     </Button>
                 </div>
             }

@@ -6,6 +6,7 @@ use crate::sidebar::icon::ProjectIcon;
 use crate::ui::{Button, Dialog, Glyph, Icon, Kind};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::rpc::ThreadMove;
 use rustycrew_proto::{Project, ProjectId, Thread, ThreadId, WorkspaceKind};
 
@@ -73,7 +74,7 @@ pub fn MoveThread(id: ThreadId) -> impl IntoView {
             match reply {
                 Ok(thread) => {
                     app.shell.put_thread(thread);
-                    app.ui.toasts.info("Thread moved");
+                    app.ui.toasts.info(t!("Thread moved", "Fil déplacé"));
                     app.ui.overlay.set(None);
                 }
                 Err(error) => {
@@ -93,32 +94,32 @@ pub fn MoveThread(id: ThreadId) -> impl IntoView {
         move || thread.with(|thread| thread.as_ref().map(|thread| thread.workspace.path.clone()));
     view! {
         <Dialog
-            title="Move thread to project"
-            description="The conversation stays with the thread. Files stay in their current folder."
+            title={t!("Move thread to project", "Déplacer le fil vers un projet")}
+            description={t!("The conversation stays with the thread. Files stay in their current folder.", "La conversation reste avec le fil. Les fichiers restent dans leur dossier actuel.")}
             on_close=close
             footer=Box::new(move || view! {
-                <Button kind=Kind::Outline disabled=moving on:click=move |_| close(())>"Cancel"</Button>
+                <Button kind=Kind::Outline disabled=moving on:click=move |_| close(())>{common::CANCEL.get()}</Button>
                 <Button
                     kind=Kind::Primary busy=moving
                     disabled=Signal::derive(move || target.with(Option::is_none))
                     on:click=move |_| submit()
-                >"Move thread"</Button>
+                >{t!("Move thread", "Déplacer le fil")}</Button>
             }.into_any())
         >
             <form class="move-thread" on:submit=on_submit>
                 <div class="menu-search">
                     <Glyph icon=Icon::Search/>
                     <input
-                        type="text" aria-label="Search projects" placeholder="Search projects..."
+                        type="text" aria-label={t!("Search projects", "Rechercher un projet")} placeholder={t!("Search projects...", "Rechercher un projet…")}
                         autocomplete="off" spellcheck="false" autofocus=true bind:value=query
                         disabled=moving
                     />
                 </div>
                 <div class="move-from">
-                    <span>"Current folder"</span>
+                    <span>{t!("Current folder", "Dossier actuel")}</span>
                     <code>{folder}</code>
                 </div>
-                <div class="move-choices" role="radiogroup" aria-label="Destination project">
+                <div class="move-choices" role="radiogroup" aria-label={t!("Destination project", "Projet de destination")}>
                     <For each=move || shown.get() key=|project| project.id.clone() let:project>
                         {
                             let own = project.id.clone();
@@ -143,7 +144,7 @@ pub fn MoveThread(id: ThreadId) -> impl IntoView {
                         }
                     </For>
                     <Show when=move || shown.with(Vec::is_empty)>
-                        <p class="picker-empty" role="status">"No matching projects."</p>
+                        <p class="picker-empty" role="status">{t!("No matching projects.", "Aucun projet trouvé.")}</p>
                     </Show>
                 </div>
                 {move || problem.get().map(|problem| view! {

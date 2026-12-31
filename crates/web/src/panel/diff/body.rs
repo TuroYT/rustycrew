@@ -10,6 +10,7 @@ use crate::prefs::DiffLayout;
 use crate::ui::{Glyph, Icon, scroll_to};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{DiffLine, LineKind, ReviewComment};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -121,6 +122,7 @@ pub fn Hunks(#[prop(into)] file: Signal<Arc<FileModel>>, look: Look) -> impl Int
             .collect_view()
     };
     // Enough for every line, so that the width does not change while scrolling.
+    // not translated
     let width = move || file.with(|file| format!("calc({}ch + 6rem)", file.longest.min(2_100)));
     let digits = move || file.with(|file| file.last_number().max(100).to_string().len());
     let node = NodeRef::<html::Div>::new();
@@ -145,7 +147,9 @@ pub fn Hunks(#[prop(into)] file: Signal<Arc<FileModel>>, look: Look) -> impl Int
             class="hunks" node_ref=node tabindex="0" role="group"
             class:wrap=move || wrap.get() || layout.get() == DiffLayout::Split
             class:split=move || layout.get() == DiffLayout::Split
-            aria-label=move || file.with(|file| format!("Lines of {}", file.path))
+            aria-label=move || file.with(|file| {
+                tf!("Lines of {}", "Lignes de {}", file.path)
+            })
             aria-keyshortcuts=notes.is_some_and(|notes| notes.allowed()).then_some("C")
             on:keydown=on_key
             on:pointerdown=move |event| {
@@ -195,11 +199,13 @@ impl Lines {
         let gap = self.file.gaps[at].clone();
         let hidden = gap.as_ref().and_then(|gap| gap.hidden());
         let text = match hidden {
-            Some(1) => "1 unchanged line".to_owned(),
-            Some(count) => format!("{count} unchanged lines"),
-            None if self.look.on_more.is_some() => "Show the lines below".to_owned(),
+            Some(1) => t!("1 unchanged line", "1 ligne inchangée").to_owned(),
+            Some(count) => tf!("{count} unchanged lines", "{count} lignes inchangées"),
+            None if self.look.on_more.is_some() => {
+                t!("Show the lines below", "Voir les lignes suivantes").to_owned()
+            }
             // Only a device that may read files can ask for them.
-            None => "More of the file below".to_owned(),
+            None => t!("More of the file below", "La suite du fichier est plus bas").to_owned(),
         };
         let Some(on_more) = self.look.on_more else {
             return view! { <div class="gap-row"><span class="gap-text">{text}</span></div> }
@@ -217,12 +223,17 @@ impl Lines {
         let (first, last) = (at == 0, at == self.file.hunks.len());
         let arrows = if large {
             view! {
-                {(!first).then(|| arrow(Icon::ChevronDown, "Show the next lines", More::Down(STEP)))}
-                {(!last).then(|| arrow(Icon::ChevronUp, "Show the lines before", More::Up(STEP)))}
+                {(!first).then(|| arrow(Icon::ChevronDown, t!("Show the next lines", "Voir les lignes suivantes"), More::Down(STEP)))}
+                {(!last).then(|| arrow(Icon::ChevronUp, t!("Show the lines before", "Voir les lignes précédentes"), More::Up(STEP)))}
             }
             .into_any()
         } else {
-            arrow(Icon::ChevronsUpDown, "Show all these lines", More::All).into_any()
+            arrow(
+                Icon::ChevronsUpDown,
+                t!("Show all these lines", "Voir toutes ces lignes"),
+                More::All,
+            )
+            .into_any()
         };
         let whole = if last && hidden.is_none() {
             More::Down(STEP)
@@ -369,8 +380,8 @@ impl Lines {
 fn Number(kind: LineKind, number: Option<u32>) -> impl IntoView {
     let what = match kind {
         LineKind::Context => None,
-        LineKind::Added => Some("Added"),
-        LineKind::Removed => Some("Removed"),
+        LineKind::Added => Some(t!("Added", "Ajoutée")),
+        LineKind::Removed => Some(t!("Removed", "Supprimée")),
     };
     view! {
         <span class="ln">

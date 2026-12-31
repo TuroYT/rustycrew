@@ -18,6 +18,7 @@ use crate::prefs::storage;
 use frames::State;
 use futures_channel::oneshot;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 use serde::{Deserialize, Serialize};
 use settings::AppState;
@@ -39,9 +40,11 @@ enum ToShell<'a> {
     Back {
         closes: bool,
     },
-    /// For the icons of the system's bars.
+    /// For the icons of the system's bars, and the language of the app's own screens.
     Look {
         dark: bool,
+        /// As chosen in the preferences: `system`, `english` or `french`.
+        language: &'a str,
     },
     /// Show the list of machines.
     Machines,
@@ -302,7 +305,10 @@ impl Phone {
     pub fn machine(&self) -> String {
         self.machines.with(|machines| {
             let current = machines.list.iter().find(|m| m.id == machines.current);
-            current.map_or_else(|| "The machine".to_owned(), |machine| machine.name.clone())
+            current.map_or_else(
+                || t!("The machine", "La machine").to_owned(),
+                |machine| machine.name.clone(),
+            )
         })
     }
 
@@ -315,7 +321,12 @@ impl Phone {
     }
 
     pub fn look(&self, dark: bool) {
-        self.tell(&ToShell::Look { dark });
+        let kept = storage::get_json::<serde_json::Value>(crate::prefs::KEY);
+        let language = kept.as_ref().and_then(|kept| kept["language"].as_str());
+        self.tell(&ToShell::Look {
+            dark,
+            language: language.unwrap_or("system"),
+        });
     }
 
     /// The text of the phone's clipboard, empty when it holds none.

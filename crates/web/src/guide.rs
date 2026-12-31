@@ -14,7 +14,9 @@ const JUMP: &str = "thread.jump.";
 /// terminal or a web page.
 fn place(when: &str) -> Option<&'static str> {
     Some(match when {
+        // not translated
         "" => "also in a terminal and a web page",
+        // not translated
         "!browserFocus" => "also in a terminal",
         "!terminalFocus && !browserFocus"
         | "!terminalFocus && !browserFocus && !findFocus"
@@ -25,19 +27,29 @@ fn place(when: &str) -> Option<&'static str> {
         | "threadOpen && !terminalFocus && !browserFocus" => return None,
         "terminalFocus" => "in a terminal",
         "rightPanelOpen" | "rightPanelOpen && !terminalFocus" => {
+            // not translated
             "with the right panel open, also in a web page"
         }
+        // not translated
         "!editableFocus && !terminalFocus && !browserFocus" => "outside a text field",
+        // not translated
         "modalOpen && !editableFocus" => "with settings or usage open",
+        // not translated
         "usagePageOpen" | "usagePageOpen && !editableFocus" => "on the usage page",
-        "!modalOpen && !terminalFocus && !browserFocus && (!editableFocus || composerFocus && composerEmpty)" => {
+        "!modalOpen && !terminalFocus && !browserFocus && (!editableFocus || composerFocus && composerEmpty)" =>
+        {
+            // not translated
             "with an empty message field"
         }
+        // not translated
         "composerFocus && composerEmpty" => "in an empty message field",
+        // not translated
         "composerFocus && threadOpen && !turnRunning" => "in the message field, no turn running",
+        // not translated
         "composerFocus && threadOpen && turnRunning" => "in the message field, during a turn",
         "composerFocus && draftThreadRoute"
         | "composerFocus && draftThreadRoute && !threadOpen" => {
+            // not translated
             "in the message field of a new thread"
         }
         other => panic!("say in docs/guide what the condition `{other}` means"),
@@ -66,7 +78,7 @@ fn the_shortcuts_of_the_guide_are_the_ones_of_the_program() {
     let mut text = String::new();
     let mut group = "";
     for spec in CATALOG {
-        let (mut title, mut keys) = (spec.title.to_owned(), keys(spec.keys));
+        let (mut title, mut keys) = (spec.title.en.to_owned(), keys(spec.keys));
         match spec.id.strip_prefix(JUMP) {
             Some("1") => {
                 title = title.replace('1', "1 to 9");
@@ -77,8 +89,8 @@ fn the_shortcuts_of_the_guide_are_the_ones_of_the_program() {
             Some(_) => continue,
             None => {}
         }
-        if spec.group != group {
-            group = spec.group;
+        if spec.group.en != group {
+            group = spec.group.en;
             write!(text, "\n### {group}\n\n| Action | Shortcut |\n|---|---|\n").unwrap();
         }
         writeln!(text, "| {} | {} |", cell(&title), keys).unwrap();
@@ -96,12 +108,19 @@ fn the_settings_of_the_guide_are_the_ones_of_the_program() {
         }
         write!(
             text,
+            // not translated
             "\n### {}\n\n| Setting | What it does |\n|---|---|\n",
             section.label()
         )
         .unwrap();
         for entry in entries {
-            writeln!(text, "| {} | {} |", cell(entry.title), cell(entry.hint)).unwrap();
+            writeln!(
+                text,
+                "| {} | {} |",
+                cell(entry.title.en),
+                cell(entry.hint.en)
+            )
+            .unwrap();
         }
     }
     check("settings-and-data.md", "settings", &text);

@@ -28,6 +28,7 @@ impl Field {
             return;
         }
         let kind = event.input_type();
+        // not translated
         if event.is_composing() || kind.contains("Composition") {
             return;
         }
@@ -76,6 +77,7 @@ impl Field {
         let special = caret_only
             .then(|| {
                 self.with_layout(|text, blocks| {
+                    // not translated
                     if kind.ends_with("Backward") {
                         layout::backspace(text, blocks, caret)
                     } else {
@@ -91,6 +93,7 @@ impl Field {
         // The browser gave no range: one character.
         let range = if range.is_empty() {
             self.with_layout(|text, _| {
+                // not translated
                 if kind.ends_with("Backward") {
                     let back = text[..caret].chars().next_back().map_or(0, char::len_utf8);
                     caret - back..caret

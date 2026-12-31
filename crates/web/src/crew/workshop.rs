@@ -8,6 +8,7 @@ use super::order::{self, Column, Fold, Place, ROOM};
 use super::words;
 use crate::ui::{Button, Glyph, Icon, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::CrewStop;
 use rustycrew_proto::*;
 
@@ -67,7 +68,7 @@ pub fn Folded(
 pub fn List(#[prop(into)] shown: Signal<Option<CrewId>>) -> impl IntoView {
     let board = Board::expect();
     let (listed, held) = (board.listed, board.held);
-    let fold = board.chat.fold("crew finished", false);
+    let fold = board.chat.fold("crew finished", false); // not translated
     let row = move |id: CrewId| {
         let own = StoredValue::new(id.clone());
         let chosen = Memo::new(move |_| {
@@ -85,7 +86,7 @@ pub fn List(#[prop(into)] shown: Signal<Option<CrewId>>) -> impl IntoView {
     });
     view! {
         <div
-            class="crew-list" role="group" aria-label="Everybody" data-lane=""
+            class="crew-list" role="group" aria-label={t!("Everybody", "Tout le monde")} data-lane=""
             on:pointerenter=move |event| held.set(event.pointer_type() == "mouse")
             on:pointerleave=move |_| held.set(false)
             on:focusout=move |_| held.set(false)
@@ -173,17 +174,22 @@ fn Run(row: ItemId) -> impl IntoView {
                 <h3 class="crew-run-name" dir="auto">{title}</h3>
                 {move || about.get().map(|about| view! { <p class="muted" dir="auto">{about}</p> })}
                 <Show when=move || can_stop.get() && board.chat.can_act()>
-                    <Button size=Size::Sm on:click=stop>"Stop"</Button>
+                    <Button size=Size::Sm on:click=stop>{t!("Stop", "Arrêter")}</Button>
                 </Show>
             </header>
             {move || result.get().map(|(state, text)| {
+                // not translated
                 let key = format!("crew {} result", own.get_value());
-                let title = if state == CrewState::Failed { "Why it failed" } else { "What came of it" };
+                let title = if state == CrewState::Failed {
+                    t!("Why it failed", "Pourquoi l’échec")
+                } else {
+                    t!("What came of it", "Résultat")
+                };
                 view! { <Told title text key open=state == CrewState::Failed/> }
             })}
             <Show
                 when=move || { count.get() > 0 }
-                fallback=|| view! { <p class="muted">"Nobody was called yet."</p> }
+                fallback=|| view! { <p class="muted">{t!("Nobody was called yet.", "Personne n’a encore été appelé.")}</p> }
             >
                 <div class="crew-phases" style:--phases=move || count.get().to_string()>
                     <For each=move || 0..count.get() key=|at| *at let:at>
@@ -283,7 +289,11 @@ fn Phase(
                 <div class="crew-members" data-lane="">
                     <Show when=move || { ended.get() > 0 }>
                         <Folded
-                            text=Signal::derive(move || format!("{} finished", ended.get()))
+                            text=Signal::derive(move || {
+                                let ended = ended.get();
+                                let word = words::finished(ended);
+                                format!("{ended} {word}")
+                            })
                             open=past.open on_toggle=move |()| past.toggle()
                         />
                         <Show when=move || past.open.get()>
@@ -293,7 +303,7 @@ fn Phase(
                     <For each=move || part(|fold| &fold.shown) key=Clone::clone children=plate/>
                     <Show when=move || { waiting.get() > 0 }>
                         <Folded
-                            text=Signal::derive(move || format!("{} more waiting", waiting.get()))
+                            text=Signal::derive(move || tf!("{} more waiting", "{} autres en attente", waiting.get()))
                             open=next.open on_toggle=move |()| next.toggle()
                         />
                         <Show when=move || next.open.get()>
@@ -301,7 +311,7 @@ fn Phase(
                         </Show>
                     </Show>
                     <Show when=move || count.get() == 0>
-                        <p class="crew-nobody">"Nobody yet"</p>
+                        <p class="crew-nobody">{t!("Nobody yet", "Personne pour l’instant")}</p>
                     </Show>
                 </div>
             </Show>

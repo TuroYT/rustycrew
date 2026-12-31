@@ -6,6 +6,7 @@ use crate::panel::{FileIcon, Load};
 use crate::ui::{Glyph, Icon, Popover, step_focus};
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::custom::custom_attribute;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::DirEntry;
 
 /// The folder this one is in. Nothing for the workspace itself.
@@ -58,7 +59,7 @@ pub fn Breadcrumbs(folders: Folders, path: String) -> impl IntoView {
         let tip = (!crumb.is_empty()).then(|| crumb.clone());
         let browse = {
             let crumb = crumb.clone();
-            Signal::derive(move || format!("Browse {}", label(&crumb)))
+            Signal::derive(move || tf!("Browse {}", "Parcourir {}", label(&crumb)))
         };
         let current = path.clone();
         view! {
@@ -76,7 +77,7 @@ pub fn Breadcrumbs(folders: Folders, path: String) -> impl IntoView {
         .into_any()
     });
     view! {
-        <nav class="file-crumbs" aria-label="File path">
+        <nav class="file-crumbs" aria-label={t!("File path", "Chemin du fichier")}>
             <ol>{crumbs.collect_view()}</ol>
         </nav>
     }
@@ -155,21 +156,21 @@ fn Contents(
                 view! {
                     <button type="button" class="tree-row crumb-back" on:click=move |_| at.set(up.clone())>
                         <Glyph icon=Icon::ArrowLeft/>
-                        <span class="truncate">{format!("Back to {to}")}</span>
+                        <span class="truncate">{tf!("Back to {to}", "Retour à {to}")}</span>
                     </button>
                 }
             })}
             {move || match contents.get() {
-                Load::Waiting => view! { <p class="files-note" role="status">"Loading folder…"</p> }.into_any(),
+                Load::Waiting => view! { <p class="files-note" role="status">{t!("Loading folder…", "Chargement du dossier…")}</p> }.into_any(),
                 Load::Failed(error) => view! {
                     <button
                         type="button" class="files-note tree-failure"
                         on:click=move |_| at.with_untracked(|at| folders.need(at))
-                    >{error.message}" Retry loading folder."</button>
+                    >{error.message}{t!(" Retry loading folder.", " Recharger le dossier.")}</button>
                 }
                 .into_any(),
                 Load::Ready(entries) if entries.is_empty() => {
-                    view! { <p class="files-note">"This folder is empty."</p> }.into_any()
+                    view! { <p class="files-note">{t!("This folder is empty.", "Ce dossier est vide.")}</p> }.into_any()
                 }
                 Load::Ready(entries) => entries.into_iter().map(entry).collect_view().into_any(),
             }}

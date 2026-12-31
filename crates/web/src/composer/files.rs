@@ -1,5 +1,6 @@
 //! Files on their way to a message: what is known about them, and what is refused.
 
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{Attachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,25 +59,26 @@ pub enum Rejection {
 impl std::fmt::Display for Rejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let limit = format_size(MAX_ATTACHMENT_BYTES as u64);
-        match self {
-            Self::TooMany => write!(
-                f,
-                "A message holds up to {MAX_ATTACHMENTS} files. Send this one first, then attach the rest."
+        let words = match self {
+            Self::TooMany => tf!(
+                "A message holds up to {MAX_ATTACHMENTS} files. Send this one first, then attach the rest.",
+                "Un message contient au plus {MAX_ATTACHMENTS} fichiers. Envoyez celui-ci, puis joignez le reste."
             ),
-            Self::TooLarge { name, size } => write!(
-                f,
+            Self::TooLarge { name, size } => tf!(
                 "{name} is {}. Files can be up to {limit}.",
+                "{name} fait {}. Les fichiers sont limités à {limit}.",
                 format_size(*size)
             ),
-            Self::Empty { name } => write!(
-                f,
-                "{name} is empty, or it is a folder. Attach files, not folders."
+            Self::Empty { name } => tf!(
+                "{name} is empty, or it is a folder. Attach files, not folders.",
+                "{name} est vide, ou c’est un dossier. Joignez des fichiers, pas des dossiers."
             ),
-            Self::Images { name, agent } => write!(
-                f,
-                "{agent} does not read images, so {name} was not attached. Pick another agent to send it."
+            Self::Images { name, agent } => tf!(
+                "{agent} does not read images, so {name} was not attached. Pick another agent to send it.",
+                "{agent} ne lit pas les images : {name} n’a pas été joint. Choisissez un autre agent pour l’envoyer."
             ),
-        }
+        };
+        f.write_str(&words)
     }
 }
 
@@ -142,17 +144,22 @@ pub fn progress(files: &[FileEntry]) -> Progress {
 
 /// `812 B`, `12 KB`, `1.4 MB`. One decimal under 10, none above.
 pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let units: [&str; 4] = t!(["B", "KB", "MB", "GB"], ["o", "Ko", "Mo", "Go"]);
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
+    while value >= 1024.0 && unit < units.len() - 1 {
         value /= 1024.0;
         unit += 1;
     }
     if unit == 0 || value >= 9.95 {
-        format!("{value:.0} {}", UNITS[unit])
+        format!("{value:.0} {}", units[unit])
     } else {
-        format!("{value:.1} {}", UNITS[unit])
+        let figure = format!("{value:.1}");
+        format!(
+            "{} {}",
+            t!(figure.clone(), figure.replace('.', ",")),
+            units[unit]
+        )
     }
 }
 

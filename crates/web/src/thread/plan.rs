@@ -12,6 +12,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::FileWrite;
 use rustycrew_proto::*;
 
@@ -95,32 +96,42 @@ pub fn PlanCard(
     let saving = RwSignal::new(false);
     let actions = move || {
         let mut actions = vec![
-            MenuEntry::item("Copy to clipboard", move || {
-                copy(app, whole.get_value(), "Plan")
-            })
+            MenuEntry::item(
+                t!("Copy to clipboard", "Copier dans le presse-papiers"),
+                move || copy(app, whole.get_value(), t!("Plan", "Plan")),
+            )
             .icon(Icon::Copy)
             .into(),
-            MenuEntry::item("Download as markdown", move || {
-                if !whole.with_value(|text| name.with_value(|name| download(name, text))) {
-                    app.ui.toasts.error("The browser refused the download.");
-                }
-            })
+            MenuEntry::item(
+                t!("Download as markdown", "Télécharger en Markdown"),
+                move || {
+                    if !whole.with_value(|text| name.with_value(|name| download(name, text))) {
+                        app.ui.toasts.error(t!(
+                            "The browser refused the download.",
+                            "Le navigateur a refusé le téléchargement."
+                        ));
+                    }
+                },
+            )
             .icon(Icon::Download)
             .into(),
         ];
         if untrack(|| chat.can_act()) {
-            let save = MenuEntry::item("Save to workspace", move || saving.set(true));
+            let save = MenuEntry::item(
+                t!("Save to workspace", "Enregistrer dans le projet"),
+                move || saving.set(true),
+            );
             actions.push(save.icon(Icon::Save).into());
         }
         actions
     };
     view! {
-        <section class="plan" aria-label="Proposed plan">
+        <section class="plan" aria-label=t!("Proposed plan", "Plan proposé")>
             <header>
-                <span class="plan-word" class:cut=asked>"Plan"</span>
-                <h2 dir="auto">{title.unwrap_or_else(|| "Proposed plan".to_owned())}</h2>
+                <span class="plan-word" class:cut=asked>{t!("Plan", "Plan")}</span>
+                <h2 dir="auto">{title.unwrap_or_else(|| t!("Proposed plan", "Plan proposé").to_owned())}</h2>
                 <MenuButton
-                    label="Plan actions" entries=actions align=Align::End
+                    label=t!("Plan actions", "Actions du plan") entries=actions align=Align::End
                     class=format!("{} button-icon", button_classes(Kind::GhostMuted, Size::Sm))
                 >
                     <Glyph icon=Icon::Ellipsis/>
@@ -135,7 +146,7 @@ pub fn PlanCard(
                         kind=Kind::Outline size=Size::Sm attr:aria-expanded=move || fold.expanded()
                         on:click=move |_| fold.toggle()
                     >
-                        {move || if fold.open.get() { "Collapse plan" } else { "Expand plan" }}
+                        {move || if fold.open.get() { t!("Collapse plan", "Réduire le plan") } else { t!("Expand plan", "Développer le plan") }}
                     </Button>
                 </div>
             })}
@@ -192,17 +203,17 @@ fn Decide(reply: Reply) -> impl IntoView {
                 kind=Kind::Primary busy
                 on:click=move |_| reply.send(RequestAnswer::ApprovePlan { mode: mode.get_untracked() })
             >
-                "Start working"
+                {t!("Start working", "Commencer")}
             </Button>
             <Button
                 kind=Kind::Ghost disabled=busy
-                attr:data-tip="Write what should change in the message field"
+                attr:data-tip=t!("Write what should change in the message field", "Décrivez les changements dans le champ de message")
                 on:click=move |_| { app.commands.run("composer.focus"); }
             >
-                "Ask for changes"
+                {t!("Ask for changes", "Demander des changements")}
             </Button>
             <Select
-                label="Permissions while it works" options on_change=choose
+                label=t!("Permissions while it works", "Autorisations pendant le travail") options on_change=choose
                 value=Signal::derive(move || mode.get().label().to_owned())
                 icon=Icon::Shield quiet=true disabled=busy
             />
@@ -238,11 +249,18 @@ fn Save(name: String, text: String, #[prop(into)] on_close: Callback<()>) -> imp
         spawn_local(async move {
             match reply.await {
                 Ok(_) => {
-                    app.ui.toasts.success("Plan saved to workspace");
+                    app.ui.toasts.success(t!(
+                        "Plan saved to workspace",
+                        "Plan enregistré dans le projet"
+                    ));
                     on_close.try_run(());
                 }
                 Err(refused) => {
-                    error.try_set(Some(format!("Could not save plan. {}", refused.message)));
+                    error.try_set(Some(tf!(
+                        "Could not save plan. {}",
+                        "Impossible d’enregistrer le plan. {}",
+                        refused.message
+                    )));
                 }
             }
             busy.try_set(false);
@@ -250,23 +268,23 @@ fn Save(name: String, text: String, #[prop(into)] on_close: Callback<()>) -> imp
     };
     let footer = move || {
         view! {
-            <Button kind=Kind::Outline on:click=move |_| on_close.run(())>"Cancel"</Button>
+            <Button kind=Kind::Outline on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary busy disabled=blank on:click=move |_| save()>
-                {move || if busy.get() { "Saving..." } else { "Save" }}
+                {move || if busy.get() { t!("Saving...", "Enregistrement...") } else { t!("Save", "Enregistrer") }}
             </Button>
         }
         .into_any()
     };
     view! {
         <Dialog
-            title="Save plan to workspace" on_close footer=Box::new(footer)
-            description=format!("Enter a path relative to {root}.")
+            title=t!("Save plan to workspace", "Enregistrer le plan dans le projet") on_close footer=Box::new(footer)
+            description=tf!("Enter a path relative to {root}.", "Saisissez un chemin relatif à {root}.")
         >
             <form on:submit=move |event| {
                 event.prevent_default();
                 save();
             }>
-                <TextField label="Workspace path" value=path error mono=true autofocus=true/>
+                <TextField label=t!("Workspace path", "Chemin dans le projet") value=path error mono=true autofocus=true/>
             </form>
         </Dialog>
     }

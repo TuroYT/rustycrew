@@ -4,6 +4,7 @@
 use crate::net::http::device_name;
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use leptos::prelude::window;
+use rustycrew_i18n::t;
 use rustycrew_peer::{Challenge, DeviceKey, DeviceSigner, MAX_ABOUT, MachineKey, Proof, Signature};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -48,12 +49,19 @@ pub fn from_hex(text: &str) -> Option<MachineKey> {
 }
 
 fn no_store(_: JsValue) -> String {
-    "This browser does not let this page keep a key. Leave the private window, or allow site data for this address, then try again.".to_owned()
+    t!(
+        "This browser does not let this page keep a key. Leave the private window, or allow site data for this address, then try again.",
+        "Ce navigateur ne permet pas à cette page de conserver une clé. Quittez la navigation privée ou autorisez les données de site pour cette adresse, puis réessayez."
+    )
+    .to_owned()
 }
 
 fn no_key(_: JsValue) -> String {
-    "This browser cannot make a key for this page. Open it over HTTPS, in a current browser."
-        .to_owned()
+    t!(
+        "This browser cannot make a key for this page. Open it over HTTPS, in a current browser.",
+        "Ce navigateur ne peut pas créer de clé pour cette page. Ouvrez-la en HTTPS, dans un navigateur à jour."
+    )
+    .to_owned()
 }
 
 fn subtle() -> Reply<SubtleCrypto> {

@@ -10,6 +10,7 @@ use crate::thread::editor;
 use crate::ui::{Glyph, Icon, IconButton, MenuEntry, Size};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use std::collections::BTreeSet;
 use wasm_bindgen::JsCast;
 
@@ -39,9 +40,12 @@ fn menu(folders: Folders, path: &str, is_folder: bool) -> Vec<MenuEntry> {
     if !is_folder {
         let path = path.to_owned();
         entries.push(
-            MenuEntry::item("Open in new tab", move || {
-                open(folders, path.clone(), None, true);
-            })
+            MenuEntry::item(
+                t!("Open in new tab", "Ouvrir dans un nouvel onglet"),
+                move || {
+                    open(folders, path.clone(), None, true);
+                },
+            )
             .icon(Icon::File)
             .into(),
         );
@@ -55,16 +59,18 @@ fn menu(folders: Folders, path: &str, is_folder: bool) -> Vec<MenuEntry> {
     let text = mention(path);
     let copied = text.trim_end().to_owned();
     entries.push(
-        MenuEntry::item("Copy mention", move || {
-            crate::ui::copy(app, copied.clone(), "Mention");
+        MenuEntry::item(t!("Copy mention", "Copier la mention"), move || {
+            crate::ui::copy(app, copied.clone(), t!("Mention", "Mention"));
         })
         .icon(Icon::AtSign)
         .into(),
     );
     entries.push(
-        MenuEntry::item("Add to chat", move || crate::composer::insert(app, &text))
-            .icon(Icon::MessageSquarePlus)
-            .into(),
+        MenuEntry::item(t!("Add to chat", "Ajouter à la discussion"), move || {
+            crate::composer::insert(app, &text)
+        })
+        .icon(Icon::MessageSquarePlus)
+        .into(),
     );
     entries
 }
@@ -133,7 +139,7 @@ pub fn Browser(
         </div>
         <Notes search searching/>
         <div class="tree-scroll" node_ref=list>
-            <TreeView rows label="Files" selected actions/>
+            <TreeView rows label={common::FILES.get()} selected actions/>
         </div>
     }
 }
@@ -189,7 +195,7 @@ fn Bar(
             <IconButton
                 icon=Icon::RefreshCw
                 label=Signal::derive(move || {
-                    if asking.get() { "Refreshing…" } else { "Refresh files" }.to_owned()
+                    if asking.get() { t!("Refreshing…", "Actualisation…") } else { t!("Refresh files", "Actualiser les fichiers") }.to_owned()
                 })
                 on:click=refresh
             />
@@ -197,7 +203,7 @@ fn Bar(
         <label class="files-search">
             <Glyph icon=Icon::Search/>
             <input
-                type="search" aria-label="Search files" placeholder="Search files"
+                type="search" aria-label={t!("Search files", "Rechercher des fichiers")} placeholder={t!("Search files", "Rechercher des fichiers")}
                 autocomplete="off" spellcheck="false" autocapitalize="none"
                 bind:value=search.typed on:keydown=on_key
             />
@@ -208,7 +214,7 @@ fn Bar(
                     if any_open.get() { Icon::ChevronsDownUp } else { Icon::ChevronsUpDown }
                 })
                 label=Signal::derive(move || {
-                    if any_open.get() { "Collapse all folders" } else { "Expand all folders" }.to_owned()
+                    if any_open.get() { t!("Collapse all folders", "Replier tous les dossiers") } else { t!("Expand all folders", "Déplier tous les dossiers") }.to_owned()
                 })
                 size=Size::Xs
                 on:click=move |_| folders.toggle_all()
@@ -244,14 +250,14 @@ fn Notes(search: Search, searching: Memo<bool>) -> impl IntoView {
     move || {
         match note.get() {
         Note::Nothing => ().into_any(),
-        Note::Loading => view! { <p class="files-note" role="status">"Loading files…"</p> }.into_any(),
-        Note::None => view! { <p class="files-note" role="status">"No matching files."</p> }.into_any(),
+        Note::Loading => view! { <p class="files-note" role="status">{t!("Loading files…", "Chargement des fichiers…")}</p> }.into_any(),
+        Note::None => view! { <p class="files-note" role="status">{t!("No matching files.", "Aucun fichier trouvé.")}</p> }.into_any(),
         Note::More => {
-            view! { <p class="files-note">"More matches available. Refine your search."</p> }.into_any()
+            view! { <p class="files-note">{t!("More matches available. Refine your search.", "D’autres résultats existent. Précisez votre recherche.")}</p> }.into_any()
         }
         Note::Failed(message) => view! {
             <button type="button" class="files-note tree-failure" on:click=move |_| search.refresh()>
-                {message}" Click to retry."
+                {message}{t!(" Click to retry.", " Cliquez pour réessayer.")}
             </button>
         }
         .into_any(),

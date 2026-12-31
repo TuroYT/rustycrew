@@ -10,6 +10,7 @@ use crate::panel::{Latest, Load, Surface, workspace_changes};
 use leptos::leptos_dom::helpers::TimeoutHandle;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{FileRead, FileWrite};
 use rustycrew_proto::{ErrorCode, FileContent, ThreadId};
 use std::time::Duration;
@@ -280,10 +281,14 @@ impl File {
                 self.typed.set(true);
             }
         };
-        self.app
-            .ui
-            .toasts
-            .with_action("Your changes were dropped", "Undo", restore);
+        self.app.ui.toasts.with_action(
+            t!(
+                "Your changes were dropped",
+                "Vos modifications ont été abandonnées"
+            ),
+            t!("Undo", "Annuler"),
+            restore,
+        );
     }
 }
 
@@ -320,8 +325,9 @@ async fn write(
                 return;
             }
             Err(error) => {
-                let text = format!(
+                let text = tf!(
                     "{path} was not saved. {} Open it to try again.",
+                    "{path} n’a pas été enregistré. {} Ouvrez-le pour réessayer.",
                     error.message
                 );
                 return app.ui.toasts.error(text);

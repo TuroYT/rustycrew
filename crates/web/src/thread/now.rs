@@ -5,12 +5,13 @@ use super::chat::Chat;
 use super::words;
 use super::work::call_of;
 use crate::app::App;
-use crate::clock::{Elapsed, ago_long, now, until, upcoming};
+use crate::clock::{Elapsed, ago, ago_long, is_now, now, upcoming};
 use crate::router::Route;
 use crate::state::thread::Row;
 use crate::thread_actions::{unsettle, wake};
 use crate::ui::{Glyph, Icon, InlineButton, InlineTone};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{QueueResume, ResumeCancel, ResumeNow, SessionRestart, TurnInterrupt};
 use rustycrew_proto::*;
 use std::sync::Arc;
@@ -85,13 +86,13 @@ fn Attention() -> impl IntoView {
     move || {
         waiting.get().map(|(id, title, status)| {
             let (icon, action) = if status == ThreadStatus::NeedsApproval {
-                (Icon::ShieldQuestion, "Open approval")
+                (Icon::ShieldQuestion, t!("Open approval", "Voir l’autorisation"))
             } else {
-                (Icon::MessageCircle, "Open question")
+                (Icon::MessageCircle, t!("Open question", "Voir la question"))
             };
             let open = move |_| app.router.go(Route::Thread(id.clone()));
             view! {
-                <Line icon title=format!("{title} needs you") class="now-turn" alert=true>
+                <Line icon title=tf!("{title} needs you", "Action requise : {title}") class="now-turn" alert=true>
                     <InlineButton on:click=open>{action}</InlineButton>
                 </Line>
             }
@@ -149,13 +150,13 @@ fn Stopping() -> impl IntoView {
         Some(if late.get() {
             view! {
                 <Line
-                    icon=Icon::TriangleAlert title="Agent not responding to Stop".to_owned() class="now-warning"
-                    detail=Signal::stored("It may be short on memory. Force stop kills its processes.".to_owned())
+                    icon=Icon::TriangleAlert title=t!("Agent not responding to Stop", "L’agent ne répond pas à l’arrêt").to_owned() class="now-warning"
+                    detail=Signal::stored(t!("It may be short on memory. Force stop kills its processes.", "Il manque peut-être de mémoire. L’arrêt forcé tue ses processus.").to_owned())
                     alert=true
                 >
                     <Show when=move || chat.can_act()>
                         <InlineButton tone=InlineTone::Destructive disabled=killing on:click=force>
-                            {move || if killing.get() { "Force stopping..." } else { "Force stop" }}
+                            {move || if killing.get() { t!("Force stopping...", "Arrêt forcé...") } else { t!("Force stop", "Forcer l’arrêt") }}
                         </InlineButton>
                     </Show>
                 </Line>
@@ -163,7 +164,7 @@ fn Stopping() -> impl IntoView {
             .into_any()
         } else {
             view! {
-                <Line icon=Icon::CircleStop title="Stopping".to_owned()><Elapsed start=at/></Line>
+                <Line icon=Icon::CircleStop title=t!("Stopping", "Arrêt en cours").to_owned()><Elapsed start=at/></Line>
             }
             .into_any()
         })
@@ -212,8 +213,12 @@ fn label(call: &ToolCall) -> String {
 
 fn heading(jobs: &[Job]) -> String {
     match jobs {
-        [only] => format!("Running · {}", only.label),
-        many => format!("{} running in the background", many.len()),
+        [only] => tf!("Running · {}", "En cours · {}", only.label),
+        many => tf!(
+            "{} running in the background",
+            "{} en cours en arrière-plan",
+            many.len()
+        ),
     }
 }
 
@@ -264,12 +269,12 @@ fn Background() -> impl IntoView {
                         attr:aria-expanded=move || if open.get() { "true" } else { "false" }
                         on:click=move |_| open.update(|open| *open = !*open)
                     >
-                        {move || if open.get() { "Hide" } else { "Show" }}
+                        {move || if open.get() { t!("Hide", "Masquer") } else { t!("Show", "Afficher") }}
                     </InlineButton>
                 </Show>
                 <Show when=move || can_stop.get()>
                     <InlineButton disabled=stopping on:click=stop>
-                        {move || if stopping.get() { "Stopping..." } else { "Stop" }}
+                        {move || if stopping.get() { t!("Stopping...", "Arrêt...") } else { t!("Stop", "Arrêter") }}
                     </InlineButton>
                 </Show>
             </Line>
@@ -281,11 +286,17 @@ fn Background() -> impl IntoView {
 /// `Snoozed, 3h left`, `Snoozed until you wake it`
 fn snoozed(now: Millis, until_at: Millis) -> String {
     if until_at >= SNOOZE_FOREVER {
-        return "Snoozed until you wake it".to_owned();
+        return t!(
+            "Snoozed until you wake it",
+            "En pause jusqu’à votre réveil manuel"
+        )
+        .to_owned();
     }
-    match until(now, until_at).strip_prefix("in ") {
-        Some(left) => format!("Snoozed, {left} left"),
-        None => "Snoozed, waking now".to_owned(),
+    let left = ago(until_at, now);
+    if is_now(&left) {
+        t!("Snoozed, waking now", "En pause, réveil imminent").to_owned()
+    } else {
+        tf!("Snoozed, {left} left", "En pause, encore {left}")
     }
 }
 
@@ -299,13 +310,17 @@ fn Rest() -> impl IntoView {
         chat.thread.with(|thread| {
             let thread = thread.as_ref()?;
             if let Some(until) = thread.snoozed_until.filter(|until| *until > now) {
-                return Some((Icon::AlarmClock, snoozed(now, until), "Wake now"));
+                return Some((
+                    Icon::AlarmClock,
+                    snoozed(now, until),
+                    t!("Wake now", "Réveiller"),
+                ));
             }
             let at = thread.settled_at?;
             Some((
                 Icon::CircleCheck,
-                format!("Settled {}", ago_long(now, at)),
-                "Unsettle",
+                tf!("Settled {}", "Classé {}", ago_long(now, at)),
+                t!("Unsettle", "Rouvrir"),
             ))
         })
     });
@@ -347,11 +362,18 @@ fn waiting(thread: &Thread) -> Option<(AutoResume, bool)> {
 /// What the line says, with the time already in words.
 fn limit_title(at: Option<String>, known: bool, restart: bool) -> String {
     match at {
-        Some(at) if restart => format!("Cut off by a restart, resumes at {at}"),
-        None if restart => "Cut off by a restart".to_owned(),
-        Some(at) if known => format!("Resumes at {at}"),
-        Some(at) => format!("Tries again at {at}"),
-        None => "Waiting for the usage limit".to_owned(),
+        Some(at) if restart => tf!(
+            "Cut off by a restart, resumes at {at}",
+            "Coupé par un redémarrage, reprise : {at}"
+        ),
+        None if restart => t!("Cut off by a restart", "Coupé par un redémarrage").to_owned(),
+        Some(at) if known => tf!("Resumes at {at}", "Reprise : {at}"),
+        Some(at) => tf!("Tries again at {at}", "Nouvel essai : {at}"),
+        None => t!(
+            "Waiting for the usage limit",
+            "En attente de la limite d’utilisation"
+        )
+        .to_owned(),
     }
 }
 
@@ -384,12 +406,12 @@ fn Limited() -> impl IntoView {
                         <span aria-hidden="true">"·"</span>
                         <InlineButton on:click=move |_| {
                             app.run(ResumeCancel { thread_id: chat.id() })
-                        }>"Cancel"</InlineButton>
+                        }>{common::CANCEL.get()}</InlineButton>
                     </Show>
                     <span aria-hidden="true">"·"</span>
                     <InlineButton on:click=move |_| {
                         app.run(ResumeNow { thread_id: chat.id() })
-                    }>"Resume now"</InlineButton>
+                    }>{t!("Resume now", "Reprendre maintenant")}</InlineButton>
                 </Show>
             </Line>
         </Show>
@@ -422,10 +444,10 @@ fn Paused() -> impl IntoView {
     };
     view! {
         <Show when=move || paused.get()>
-            <Line icon=Icon::Pause title="Queue paused".to_owned()>
+            <Line icon=Icon::Pause title=t!("Queue paused", "File en pause").to_owned()>
                 <Show when=move || chat.can_act()>
                     <span aria-hidden="true">"·"</span>
-                    <InlineButton on:click=resume>"Resume"</InlineButton>
+                    <InlineButton on:click=resume>{t!("Resume", "Reprendre")}</InlineButton>
                 </Show>
             </Line>
         </Show>

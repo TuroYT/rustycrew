@@ -1,4 +1,5 @@
 use crate::AgentId;
+use rustycrew_i18n::{Text, t, text};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -43,25 +44,43 @@ impl PermissionMode {
         Self::FullAccess,
     ];
 
-    pub fn label(self) -> &'static str {
+    /// The name of the mode in every language: agents and logs read the English one.
+    pub const fn name(self) -> Text {
         match self {
-            Self::Supervised => "Supervised",
-            Self::AcceptEdits => "Auto-accept edits",
-            Self::Auto => "Auto",
-            Self::FullAccess => "Full access",
-            Self::Unknown => "Unknown mode",
+            Self::Supervised => text!("Supervised", "Supervisé"),
+            Self::AcceptEdits => text!("Auto-accept edits", "Modifications automatiques"),
+            Self::Auto => text!("Auto", "Auto"),
+            Self::FullAccess => text!("Full access", "Accès complet"),
+            Self::Unknown => text!("Unknown mode", "Mode inconnu"),
         }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.name().get()
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Supervised => "Ask before commands and file changes.",
-            Self::AcceptEdits => {
-                "Auto-approve edits, and with Claude also file commands such as rm and mv in the folder."
-            }
-            Self::Auto => "Supported providers approve routine actions; others still ask.",
-            Self::FullAccess => "Allow commands and edits without prompts.",
-            Self::Unknown => "Update RustyCrew to see what this mode does.",
+            Self::Supervised => t!(
+                "Ask before commands and file changes.",
+                "Demande avant les commandes et les changements de fichiers."
+            ),
+            Self::AcceptEdits => t!(
+                "Auto-approve edits, and with Claude also file commands such as rm and mv in the folder.",
+                "Accepte les modifications, et avec Claude aussi les commandes de fichiers comme rm et mv dans le dossier."
+            ),
+            Self::Auto => t!(
+                "Supported providers approve routine actions; others still ask.",
+                "Les fournisseurs compatibles autorisent les actions courantes ; les autres demandent toujours."
+            ),
+            Self::FullAccess => t!(
+                "Allow commands and edits without prompts.",
+                "Autorise les commandes et les modifications sans rien demander."
+            ),
+            Self::Unknown => t!(
+                "Update RustyCrew to see what this mode does.",
+                "Mettez RustyCrew à jour pour voir ce que fait ce mode."
+            ),
         }
     }
 }
@@ -106,7 +125,13 @@ impl Capabilities {
             return Some(mode.hint());
         }
         let known = self.disabled_modes.iter().find(|off| off.mode == mode);
-        Some(known.map_or("This agent does not have this mode.", |off| &off.reason))
+        Some(known.map_or(
+            t!(
+                "This agent does not have this mode.",
+                "Cet agent n’a pas ce mode."
+            ),
+            |off| &off.reason,
+        ))
     }
 }
 
@@ -269,6 +294,7 @@ impl EffortInfo {
 /// `xhigh` reads "Extra High", and `very_high` "Very High".
 pub fn effort_label(id: &str) -> String {
     if id == "xhigh" {
+        // not translated
         return "Extra High".to_owned();
     }
     let words = id.split(['_', '-', ' ']).filter(|word| !word.is_empty());

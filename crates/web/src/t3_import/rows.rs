@@ -4,6 +4,7 @@ use super::Importer;
 use super::pick::{Parts, boxed, count_words, parts, state_words, ticked};
 use crate::ui::{Checkbox, Glyph, Icon};
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{ImportChange, ImportGroup, ImportLine};
 
 /// More lines than this of what cannot be chosen, or is not worth it, wait behind a button.
@@ -38,7 +39,7 @@ pub(super) fn Group(importer: Importer, group: ImportGroup) -> impl IntoView {
         <section class="sessions-folder" aria-label=label>
             <header class="sessions-head">
                 <Checkbox
-                    label=format!("All of {label}") bare=true
+                    label=tf!("All of {label}", "Tout : {label}") bare=true
                     disabled=Signal::derive(move || locked || busy.get())
                     checked=Signal::derive(move || state.get().0)
                     partly=Signal::derive(move || state.get().1)
@@ -50,9 +51,9 @@ pub(super) fn Group(importer: Importer, group: ImportGroup) -> impl IntoView {
                 </small>
             </header>
             <Lines lines=proposed importer/>
-            <Folded title="Left as T3 Code came" lines=defaults importer/>
-            <Folded title="Cannot be imported" lines=blocked importer/>
-            <Folded title="Already the same" lines=same importer always=true/>
+            <Folded title=t!("Left as T3 Code came", "Jamais modifié dans T3 Code") lines=defaults importer/>
+            <Folded title=t!("Cannot be imported", "Impossible à importer") lines=blocked importer/>
+            <Folded title=t!("Already the same", "Déjà identique") lines=same importer always=true/>
         </section>
     }
 }
@@ -150,7 +151,7 @@ fn Change(change: ImportChange) -> impl IntoView {
             {(!label.is_empty()).then(|| view! { <span>{format!("{label}: ")}</span> })}
             {from.map(|from| view! {
                 <del dir="auto">{from}</del>
-                <span class="import-to">" to "</span>
+                <span class="import-to">{t!(" to ", " devient ")}</span>
             })}
             <ins dir="auto">{to}</ins>
         </p>

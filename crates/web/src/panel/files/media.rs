@@ -16,6 +16,7 @@ use crate::thread::editor;
 use crate::ui::{Button, Dialog, Icon, IconButton, Size, Spinner};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::rpc::{EditorOpen, FileMedia};
 use rustycrew_proto::{FolderRef, MAX_ATTACHMENT_BYTES, MediaInfo, MediaKind, ThreadId};
 use wasm_bindgen::JsCast;
@@ -23,8 +24,10 @@ use web_sys::{Blob, HtmlVideoElement};
 
 /// The server's name for the system's own program for a file.
 const SYSTEM: &str = "system";
-const UNSUPPORTED: &str =
-    "This file cannot be shown here: the format may not be supported on this device.";
+const UNSUPPORTED: Text = text!(
+    "This file cannot be shown here: the format may not be supported on this device.",
+    "Impossible d’afficher ce fichier ici : son format n’est peut-être pas pris en charge sur cet appareil."
+);
 
 #[component]
 pub fn MediaView(
@@ -77,7 +80,7 @@ pub fn MediaView(
                         <IconButton
                             icon=Icon::FolderTree pressed=explorer
                             label=Signal::derive(move || {
-                                if explorer.get() { "Hide file explorer" } else { "Show file explorer" }
+                                if explorer.get() { t!("Hide file explorer", "Masquer l’explorateur") } else { t!("Show file explorer", "Afficher l’explorateur") }
                                     .to_owned()
                             })
                             on:click=move |_| super::set_explorer(explorer, !explorer.get_untracked())
@@ -90,7 +93,7 @@ pub fn MediaView(
                                 <Player app thread path kind info held/>
                             }.into_any(),
                             _ => view! {
-                                <div class="panel-note"><Spinner label="Loading file"/></div>
+                                <div class="panel-note"><Spinner label={t!("Loading file", "Chargement du fichier")}/></div>
                             }.into_any(),
                         }}
                     </div>
@@ -151,20 +154,24 @@ fn Actions(
                 .is_some_and(|blob| content::save_blob(&blob, &name)),
         };
         if !done {
-            app.ui
-                .toasts
-                .error("The browser refused to save the file.".to_owned());
+            app.ui.toasts.error(
+                t!(
+                    "The browser refused to save the file.",
+                    "Le navigateur a refusé d’enregistrer le fichier."
+                )
+                .to_owned(),
+            );
         }
     };
     view! {
         <Show when=move || is_at_the_machine(app)>
             <IconButton
-                icon=Icon::ExternalLink label="Open in system app"
+                icon=Icon::ExternalLink label={t!("Open in system app", "Ouvrir avec l’application système")}
                 on:click=move |_| open_with_system(app, thread, path)
             />
         </Show>
         <Show when=can_save>
-            <IconButton icon=Icon::Download label="Save file" on:click=save/>
+            <IconButton icon=Icon::Download label={t!("Save file", "Enregistrer le fichier")} on:click=save/>
         </Show>
     }
 }
@@ -188,11 +195,7 @@ fn Player(
     if let Some(address) = link.address(&content) {
         source.set(Some(address));
     } else if info.size > MAX_ATTACHMENT_BYTES as u64 {
-        problem.set(Some(format!(
-            "This file ({}) is too large to show through this connection, which carries up to {} MB.",
-            size(info.size),
-            MAX_ATTACHMENT_BYTES / 1024 / 1024
-        )));
+        problem.set(Some(tf!("This file ({}) is too large to show through this connection, which carries up to {} MB.", "Ce fichier ({}) est trop grand pour être affiché par cette connexion, limitée à {} Mo.", size(info.size), MAX_ATTACHMENT_BYTES / 1024 / 1024)));
     } else {
         // Both live as long as the player: the request stops, and the address is freed.
         let object = StoredValue::new_local(None::<ObjectUrl>);
@@ -251,15 +254,15 @@ fn Player(
                 (None, Some(source)) => element(source),
                 (None, None) if unsupported.get() => ().into_any(),
                 (None, None) => view! {
-                    <div class="panel-note"><Spinner label="Loading file"/></div>
+                    <div class="panel-note"><Spinner label={t!("Loading file", "Chargement du fichier")}/></div>
                 }.into_any(),
             }}
             <Show when=move || unsupported.get()>
                 <div class="files-unsupported" role="alert">
-                    <p>{UNSUPPORTED}</p>
+                    <p>{UNSUPPORTED.get()}</p>
                     <Show when=move || is_at_the_machine(app)>
                         <Button size=Size::Sm on:click=move |_| open_with_system(app, thread, path)>
-                            "Open in system app"
+                            {t!("Open in system app", "Ouvrir avec l’application système")}
                         </Button>
                     </Show>
                 </div>
@@ -302,7 +305,7 @@ fn Picture(
     view! {
         <figure class="files-image" on:contextmenu=on_menu>
             <button
-                type="button" class="files-enlarge" aria-label="Enlarge image"
+                type="button" class="files-enlarge" aria-label={t!("Enlarge image", "Agrandir l’image")}
                 on:click=move |_| large.set(true)
             >
                 <img

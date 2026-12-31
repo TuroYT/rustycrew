@@ -15,6 +15,7 @@ use rustycrew_connect_api::{
     address::origin,
     link::{LIST_PATIENCE, MachineList, plain},
 };
+use rustycrew_i18n::t;
 use rustycrew_peer::Goal;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, collections::HashMap, fmt, time::Duration};
@@ -241,7 +242,7 @@ impl Net {
         let session = answer.cookie(SESSION);
         account.session = Some(session.ok_or_else(|| CoreError::NotConnect {
             address: account.origin.clone(),
-            reason: "it gave no session".into(),
+            reason: t!("it gave no session", "aucune session n’a été donnée").into(),
         })?);
         account.browser = answer.cookie(BROWSER).or(account.browser);
         self.machines.set_account(account.clone()).await?;
@@ -357,7 +358,7 @@ impl Net {
     pub async fn reach_through_connect(&self, machine: &Record) -> Result<Reached, CoreError> {
         let nowhere = || CoreError::Unreachable {
             address: machine.name.clone(),
-            reason: "no address is known".into(),
+            reason: t!("no address is known", "aucune adresse connue").into(),
         };
         let account = self.machines.account().await.ok_or_else(nowhere)?;
         if account.session.is_none() {
@@ -397,7 +398,7 @@ impl Net {
             .ok_or_else(|| CoreError::NeedsConnect(address.to_owned()))?;
         let list = self.list(&account, "").await?;
         let machine = list.machines.iter().find(|machine| machine.id == id);
-        let name = machine.map_or("This machine".into(), |machine| {
+        let name = machine.map_or(t!("This machine", "Cette machine").into(), |machine| {
             plain(&machine.name, MAX_NAME)
         });
         Ok(relay(&account, id, &name))

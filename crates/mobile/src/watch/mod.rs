@@ -9,6 +9,7 @@ use crate::{answer::one_line, machines::Record, remote::Net};
 use cuts::Cuts;
 use line::WeakLine;
 use runner::{Asked, Runner};
+use rustycrew_i18n::tf;
 use rustycrew_proto::{News, Notice, in_order};
 use std::{
     collections::HashMap,
@@ -260,7 +261,10 @@ impl Desk {
             kind,
             text: command.map_or_else(
                 || brief.clone(),
-                |command| format!("Wants to run {}", in_order(&one_line(&command.text))),
+                |command| {
+                    let command = in_order(&one_line(&command.text));
+                    tf!("Wants to run {command}", "Veut lancer {command}")
+                },
             ),
             brief,
             request: notice.request.as_ref().map(ToString::to_string),

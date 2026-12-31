@@ -2,6 +2,7 @@
 
 use crate::paths::file_name;
 use crate::ui::Icon;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 use std::collections::HashSet;
 
@@ -49,7 +50,7 @@ fn files(call: &ToolCall) -> String {
     match call.changes.as_slice() {
         [] => call.title.clone(),
         [only] => only.path.clone(),
-        [first, more @ ..] => format!("{} +{} more", first.path, more.len()),
+        [first, more @ ..] => tf!("{} +{} more", "{} +{} autres", first.path, more.len()),
     }
 }
 
@@ -222,31 +223,39 @@ pub fn done(call: &ToolCall) -> String {
     let stopped = call.status == ToolStatus::Cancelled;
     let text = match call.kind {
         _ if is_script(call) => input(call, "description")
-            .unwrap_or("Ran a script")
+            .unwrap_or(t!("Ran a script", "Script exécuté"))
             .to_owned(),
         ToolKind::Command => input(call, "description")
             .unwrap_or_else(|| bare_command(input(call, "command").unwrap_or(&call.title)))
             .to_owned(),
         ToolKind::Edit if call.status == ToolStatus::Failed => {
-            format!("Failed to edit {}", files(call))
+            tf!(
+                "Failed to edit {}",
+                "Échec de la modification de {}",
+                files(call)
+            )
         }
-        ToolKind::Edit if creates(call) => format!("Created {}", files(call)),
-        ToolKind::Edit => format!("Edited {}", files(call)),
-        ToolKind::Read => format!("Read {}", call.title),
-        ToolKind::Search if is_file_search(call) => format!("Searched files {}", call.title),
-        ToolKind::Search => format!("Searched {}", call.title),
+        ToolKind::Edit if creates(call) => tf!("Created {}", "Créé : {}", files(call)),
+        ToolKind::Edit => tf!("Edited {}", "Modifié : {}", files(call)),
+        ToolKind::Read => tf!("Read {}", "Lu : {}", call.title),
+        ToolKind::Search if is_file_search(call) => {
+            tf!("Searched files {}", "Fichiers cherchés : {}", call.title)
+        }
+        ToolKind::Search => tf!("Searched {}", "Recherché : {}", call.title),
         ToolKind::Web => match input(call, "query") {
-            Some(query) => format!("Web search {query}"),
+            Some(query) => tf!("Web search {query}", "Recherche web {query}"),
             None => call.title.clone(),
         },
+        // not translated
         ToolKind::Other if call.title.starts_with("Skill ") => {
-            call.title.replacen("Skill ", "Skill: ", 1)
+            // The title as the agent sends it, not translated.
+            call.title.replacen("Skill ", t!("Skill: ", "Skill : "), 1)
         }
         ToolKind::Mcp | ToolKind::Other | ToolKind::Subagent => call.title.clone(),
     };
     let text = flat(&text);
     if stopped {
-        format!("Stopped · {text}")
+        tf!("Stopped · {text}", "Arrêté · {text}")
     } else {
         text
     }
@@ -256,20 +265,20 @@ pub fn done(call: &ToolCall) -> String {
 pub fn live(call: &ToolCall) -> String {
     match call.kind {
         _ if is_script(call) => match input(call, "description") {
-            Some(description) => flat(&format!("Running · {description}")),
-            None => "Running a script".to_owned(),
+            Some(description) => flat(&tf!("Running · {description}", "En cours · {description}")),
+            None => t!("Running a script", "Exécution d’un script").to_owned(),
         },
         ToolKind::Command => {
             if let Some(description) = input(call, "description") {
-                return flat(&format!("Running · {description}"));
+                return flat(&tf!("Running · {description}", "En cours · {description}"));
             }
             match program(input(call, "command").unwrap_or(&call.title)) {
-                Some(program) => format!("Running {program}"),
-                None => "Running command".to_owned(),
+                Some(program) => tf!("Running {program}", "Exécution de {program}"),
+                None => t!("Running command", "Exécution d’une commande").to_owned(),
             }
         }
-        ToolKind::Edit if creates(call) => format!("Creating {}", files(call)),
-        ToolKind::Edit => format!("Editing {}", files(call)),
+        ToolKind::Edit if creates(call) => tf!("Creating {}", "Création de {}", files(call)),
+        ToolKind::Edit => tf!("Editing {}", "Modification de {}", files(call)),
         _ => done(call),
     }
 }
@@ -351,32 +360,49 @@ impl Deed {
     }
 }
 
-fn count(n: usize, one: &str) -> String {
-    match n {
-        1 => format!("1 {one}"),
-        n => format!("{n} {one}s"),
-    }
-}
+use rustycrew_i18n::counted as count;
 
 /// The deeds of one sort in a few words.
 fn clause(sort: &Sort, deeds: &[&Deed]) -> String {
     let times = deeds.len();
     let files = || {
         let files: HashSet<&String> = deeds.iter().flat_map(|deed| &deed.files).collect();
-        count(files.len(), "file")
+        files.len()
     };
     match sort {
-        Sort::Script => format!("Ran {}", count(times, "script")),
-        Sort::Command => format!("Ran {}", count(times, "command")),
-        Sort::Edit => format!("Changed {}", files()),
-        Sort::Read => format!("Read {}", files()),
-        Sort::Code if times == 1 => "Searched code".to_owned(),
-        Sort::Code => format!("Searched code {times} times"),
-        Sort::Files => "Searched files".to_owned(),
-        Sort::Web if times == 1 => "Searched the web".to_owned(),
-        Sort::Web => format!("Searched the web {times} times"),
-        Sort::Server(name) => format!("Used {name}"),
-        Sort::Other => format!("Used {}", count(times, "tool")),
+        // In French the noun comes first, and what was done to it agrees with it.
+        Sort::Script => t!(
+            format!("Ran {}", count(times, "script", "scripts")),
+            count(times, "script exécuté", "scripts exécutés")
+        ),
+        Sort::Command => t!(
+            format!("Ran {}", count(times, "command", "commands")),
+            count(times, "commande exécutée", "commandes exécutées")
+        ),
+        Sort::Edit => t!(
+            format!("Changed {}", count(files(), "file", "files")),
+            count(files(), "fichier modifié", "fichiers modifiés")
+        ),
+        Sort::Read => t!(
+            format!("Read {}", count(files(), "file", "files")),
+            count(files(), "fichier lu", "fichiers lus")
+        ),
+        Sort::Code if times == 1 => t!("Searched code", "Recherche dans le code").to_owned(),
+        Sort::Code => tf!(
+            "Searched code {times} times",
+            "{times} recherches dans le code"
+        ),
+        Sort::Files => t!("Searched files", "Recherche de fichiers").to_owned(),
+        Sort::Web if times == 1 => t!("Searched the web", "Recherche sur le web").to_owned(),
+        Sort::Web => tf!(
+            "Searched the web {times} times",
+            "{times} recherches sur le web"
+        ),
+        Sort::Server(name) => tf!("Used {name}", "Utilisation de {name}"),
+        Sort::Other => t!(
+            format!("Used {}", count(times, "tool", "tools")),
+            count(times, "outil utilisé", "outils utilisés")
+        ),
     }
 }
 
@@ -385,8 +411,8 @@ fn clause(sort: &Sort, deeds: &[&Deed]) -> String {
 pub fn summary(deeds: &[Deed], thoughts: usize) -> String {
     if deeds.is_empty() {
         return match thoughts {
-            0 | 1 => "Thought".to_owned(),
-            n => format!("Thought (×{n})"),
+            0 | 1 => t!("Thought", "Réflexion").to_owned(),
+            n => tf!("Thought (×{n})", "Réflexion (×{n})"),
         };
     }
     let mut sorts: Vec<(&Sort, Vec<&Deed>)> = Vec::new();
@@ -406,15 +432,21 @@ pub fn summary(deeds: &[Deed], thoughts: usize) -> String {
         .collect();
     let told: usize = named.iter().map(|at| sorts[*at].1.len()).sum();
     if deeds.len() > told {
-        let others = count(deeds.len() - told, "other action");
-        clauses.push(format!("Performed {others}"));
+        let n = deeds.len() - told;
+        clauses.push(t!(
+            format!("Performed {}", count(n, "other action", "other actions")),
+            count(n, "autre action", "autres actions")
+        ));
     }
     for clause in clauses.iter_mut().skip(1) {
         *clause = decapitalise(clause);
     }
     match clauses.as_slice() {
-        [first, second] => format!("{first} and {second}"),
-        [first, second, last] => format!("{first}, {second}, and {last}"),
+        [first, second] => tf!("{first} and {second}", "{first} et {second}"),
+        [first, second, last] => tf!(
+            "{first}, {second}, and {last}",
+            "{first}, {second} et {last}"
+        ),
         clauses => clauses.concat(),
     }
 }

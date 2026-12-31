@@ -6,6 +6,7 @@
 
 use crate::folder::Folder;
 use anyhow::{Context, bail};
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{
     Access, Outcome, PRODUCT, PairRequest, PairResponse, Pairing,
     rpc::{Call, PairingCreate, Rpc},
@@ -33,7 +34,10 @@ impl Site {
         let address = self.url.strip_prefix("http://");
         let (host, port) = address
             .and_then(|address| address.rsplit_once(':'))
-            .context("unexpected server address")?;
+            .context(t!(
+                "unexpected server address",
+                "adresse de serveur inattendue"
+            ))?;
         let cookie = wry::cookie::Cookie::build((format!("rustycrew_{port}"), self.token.clone()))
             .domain(host.to_owned())
             .path("/")
@@ -60,7 +64,10 @@ pub fn attach(folder: &Folder) -> anyhow::Result<Option<Site>> {
     {
         return Ok(Some(Site { url, token }));
     }
-    let token = pair(&agent, &running).context("the window could not sign in to its server")?;
+    let token = pair(&agent, &running).context(t!(
+        "the window could not sign in to its server",
+        "la fenêtre n’a pas pu se connecter à son serveur"
+    ))?;
     if let Err(error) = folder.write(SESSION, &token) {
         tracing::warn!("could not keep the session, the next start pairs again: {error}");
     }
@@ -91,6 +98,7 @@ fn is_ours(agent: &Agent, running: &Running) -> bool {
 fn signed_in(agent: &Agent, url: &str, token: &str) -> bool {
     agent
         .get(format!("{url}/api/session"))
+        // not translated
         .header("Authorization", format!("Bearer {token}"))
         .call()
         .is_ok_and(|answer| answer.status() == 200)
@@ -109,10 +117,14 @@ fn pair(agent: &Agent, running: &Running) -> anyhow::Result<String> {
     };
     let request = PairRequest {
         code: pairing.code,
+        // not translated: stored by the server, which shows it in its list of devices
         device_name: format!("{PRODUCT} window on this computer"),
     };
     let paired: PairResponse = post(agent, running, "/api/pair?token=1", &request)?;
-    paired.token.context("the server gave no session")
+    paired.token.context(t!(
+        "the server gave no session",
+        "le serveur n’a donné aucune session"
+    ))
 }
 
 fn post<T: DeserializeOwned>(
@@ -123,15 +135,20 @@ fn post<T: DeserializeOwned>(
 ) -> anyhow::Result<T> {
     let mut answer = agent
         .post(format!("{}{path}", running.url))
+        // not translated
         .header("Authorization", format!("Bearer {}", running.token))
         .send_json(body)?;
     if answer.status() != 200 {
-        bail!("the server answered with status {}", answer.status());
+        let status = answer.status();
+        bail!(tf!(
+            "the server answered with status {status}",
+            "le serveur a répondu avec le code {status}"
+        ));
     }
-    answer
-        .body_mut()
-        .read_json()
-        .context("the server speaks another version, restart it after an update")
+    answer.body_mut().read_json().context(t!(
+        "the server speaks another version, restart it after an update",
+        "le serveur a une autre version, redémarrez-le après une mise à jour"
+    ))
 }
 
 #[cfg(test)]

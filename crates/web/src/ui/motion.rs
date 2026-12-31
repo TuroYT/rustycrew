@@ -280,7 +280,7 @@ pub fn bring(
         .way(from.0, speed.0)
         .into_iter()
         .zip(spring.way(from.1, speed.1))
-        .map(|(x, y)| format!("{x:.2}px {y:.2}px"))
+        .map(|(x, y)| format!("{x:.2}px {y:.2}px")) // not translated
         .collect();
     // Purely for the eye: a browser without it shows everything at its place.
     let Ok(animation) = animate(element, "translate", &steps, TIME) else {
@@ -609,7 +609,7 @@ pub fn grow_from_press(element: &HtmlElement) {
 /// The point of a box that something at `at` pulls it from: no farther than its edges.
 fn grows_from(at: (f64, f64), size: (f64, f64)) -> String {
     let within = |at: f64, size: f64| at.clamp(0.0, size.max(0.0)).round();
-    format!("{}px {}px", within(at.0, size.0), within(at.1, size.1))
+    format!("{}px {}px", within(at.0, size.0), within(at.1, size.1)) // not translated
 }
 
 /// The edge of its area that something slides in from.

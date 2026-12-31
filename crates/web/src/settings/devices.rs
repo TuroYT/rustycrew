@@ -10,6 +10,7 @@ use crate::ui::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::{
     ConnectStatusGet, DeviceRevoke, DevicesList, DevicesStatus, PairingCreate, ServerAddresses,
 };
@@ -98,15 +99,15 @@ type Statuses = std::collections::BTreeMap<DeviceId, DeviceStatus>;
 
 fn kind_label(kind: DeviceKind) -> &'static str {
     match kind {
-        DeviceKind::Desktop => "Desktop",
-        DeviceKind::Tablet => "Tablet",
-        DeviceKind::Mobile => "Mobile",
+        DeviceKind::Desktop => t!("Desktop", "Ordinateur"),
+        DeviceKind::Tablet => t!("Tablet", "Tablette"),
+        DeviceKind::Mobile => t!("Mobile", "Mobile"),
     }
 }
 
 fn access_label(access: Access) -> &'static str {
     match access {
-        Access::Full => "Full access",
+        Access::Full => t!("Full access", "Accès complet"),
         Access::ReadOnly => "Read-only",
     }
 }
@@ -115,8 +116,8 @@ fn access_label(access: Access) -> &'static str {
 fn client_label(client: ClientKind) -> Option<&'static str> {
     match client {
         ClientKind::Browser | ClientKind::Unknown => None,
-        ClientKind::App => Some("App"),
-        ClientKind::ConnectBrowser => Some("Browser through Connect"),
+        ClientKind::App => Some(t!("App", "Application")),
+        ClientKind::ConnectBrowser => Some(t!("Browser through Connect", "Navigateur via Connect")),
     }
 }
 
@@ -138,7 +139,7 @@ pub fn Devices() -> impl IntoView {
         return view! {
             <ThisServer/>
             <p class="settings-empty">
-                "A read-only device cannot list or pair devices. Use a device with full access."
+                {t!("A read-only device cannot list or pair devices. Use a device with full access.", "Un appareil en lecture seule ne peut pas lister ni appairer des appareils. Utilisez un appareil avec accès complet.")}
             </p>
         }
         .into_any();
@@ -189,9 +190,9 @@ pub fn Devices() -> impl IntoView {
     };
     let revoke_one = move |device: Device| {
         let mut text = if device.current {
-            "This is the device you are using. It is signed out at once and needs a new pairing link to come back."
+            t!("This is the device you are using. It is signed out at once and needs a new pairing link to come back.", "C’est l’appareil que vous utilisez. Il est déconnecté immédiatement et aura besoin d’un nouveau lien d’appairage pour revenir.")
         } else {
-            "It is signed out at once and needs a new pairing link to come back."
+            t!("It is signed out at once and needs a new pairing link to come back.", "Il est déconnecté immédiatement et aura besoin d’un nouveau lien d’appairage pour revenir.")
         }
         .to_owned();
         let approved = devices.with_untracked(|devices| match devices {
@@ -199,13 +200,17 @@ pub fn Devices() -> impl IntoView {
             _ => Vec::new(),
         });
         let alone = vec![device.id.clone()];
-        let mut choices = vec![Choice::danger("Revoke device", move || {
-            revoke(alone.clone(), "Device revoked");
-        })];
+        let mut choices = vec![Choice::danger(
+            t!("Revoke device", "Révoquer l’appareil"),
+            move || {
+                revoke(alone.clone(), t!("Device revoked", "Appareil révoqué"));
+            },
+        )];
         if !approved.is_empty() {
             let names: Vec<_> = approved.iter().map(|d| d.name.as_str()).collect();
-            text.push_str(&format!(
+            text.push_str(&tf!(
                 " Devices that were approved from it can still connect: {}.",
+                " Les appareils approuvés depuis celui-ci peuvent toujours se connecter : {}.",
                 names.join(", ")
             ));
             let mut all = approved;
@@ -213,9 +218,12 @@ pub fn Devices() -> impl IntoView {
             // The device of this page last: it can do nothing more afterwards.
             all.sort_by_key(|device| device.current);
             let ids: Vec<DeviceId> = all.into_iter().map(|device| device.id).collect();
-            choices.push(Choice::quiet_danger("Revoke them too", move || {
-                revoke(ids.clone(), "Devices revoked");
-            }));
+            choices.push(Choice::quiet_danger(
+                t!("Revoke them too", "Les révoquer aussi"),
+                move || {
+                    revoke(ids.clone(), t!("Devices revoked", "Appareils révoqués"));
+                },
+            ));
         }
         let title = format!("Revoke {}?", device.name);
         app.ui.ask(Question::new(title, text), choices);
@@ -232,11 +240,14 @@ pub fn Devices() -> impl IntoView {
         let count = others.len();
         app.ui.ask(
             Question::new(
-                format!("Revoke {count} other device{}?", if count == 1 { "" } else { "s" }),
-                "They are signed out at once and need a new pairing link to come back. This device stays signed in.",
+                plural!(count, ["Revoke {count} other device?", "Revoke {count} other devices?"], ["Révoquer {count} autre appareil ?", "Révoquer {count} autres appareils ?"]),
+                t!(
+                    "They are signed out at once and need a new pairing link to come back. This device stays signed in.",
+                    "Ils sont déconnectés immédiatement et auront besoin d’un nouveau lien d’association. Cet appareil reste connecté."
+                ),
             ),
-            vec![Choice::danger("Revoke others", move || {
-                revoke(others.clone(), "Other devices revoked");
+            vec![Choice::danger(t!("Revoke others", "Révoquer les autres"), move || {
+                revoke(others.clone(), t!("Other devices revoked", "Autres appareils révoqués"));
             })],
         );
     };
@@ -246,37 +257,37 @@ pub fn Devices() -> impl IntoView {
     view! {
         <ThisServer/>
         <Block
-            title="Authorized devices"
-            description="Devices that were paired with this server, and what each may do."
+            title={t!("Authorized devices", "Appareils autorisés")}
+            description={t!("Devices that were paired with this server, and what each may do.", "Les appareils appairés avec ce serveur, et ce que chacun peut faire.")}
             actions=move || view! {
                 <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| load()>
                     <Glyph icon=Icon::RefreshCw/>
-                    "Refresh"
+                    {t!("Refresh", "Actualiser")}
                 </Button>
                 <Show when=move || has_others.get()>
                     <Button kind=Kind::DestructiveOutline size=Size::Xs on:click=revoke_others>
-                        "Revoke others"
+                        {t!("Revoke others", "Révoquer les autres")}
                     </Button>
                 </Show>
             }
         >
             {move || match devices.get() {
-                Load::Loading => view! { <p class="srow-plain" role="status">"Loading devices"</p> }.into_any(),
+                Load::Loading => view! { <p class="srow-plain" role="status">{t!("Loading devices", "Chargement des appareils")}</p> }.into_any(),
                 Load::Failed(message) => view! {
                     <div class="srow-plain">
                         <p class="form-error" role="alert">{message}</p>
-                        <Button on:click=move |_| load()>"Try again"</Button>
+                        <Button on:click=move |_| load()>{common::TRY_AGAIN.get()}</Button>
                     </div>
                 }.into_any(),
                 Load::Ready(list) if list.is_empty() => {
-                    view! { <p class="srow-plain">"No pairing links or client sessions."</p> }.into_any()
+                    view! { <p class="srow-plain">{t!("No pairing links or client sessions.", "Aucun lien d’appairage ni session cliente.")}</p> }.into_any()
                 }
                 Load::Ready(list) => {
                     let alone = only_one_can_approve(&list);
                     view! {
                         {move || (alone && linked.get()).then(|| view! {
                             <p class="srow-plain note">
-                                "Only one device has full access. Pair a second one, or losing it means going to this machine to let another in."
+                                {t!("Only one device has full access. Pair a second one, or losing it means going to this machine to let another in.", "Un seul appareil a l’accès complet. Appairez-en un second : sans cela, sa perte obligerait à passer par cette machine pour en autoriser un autre.")}
                             </p>
                         })}
                         {list
@@ -288,7 +299,7 @@ pub fn Devices() -> impl IntoView {
                 }
             }}
         </Block>
-        <Block title="Pair a phone or another computer">
+        <Block title={t!("Pair a phone or another computer", "Appairer un téléphone ou un autre ordinateur")}>
             <Pair on_paired=load/>
         </Block>
     }
@@ -301,7 +312,7 @@ fn ThisServer() -> impl IntoView {
     let app = use_app();
     let server = Memo::new(move |_| app.shell.server.get());
     view! {
-        <Block title="This server">
+        <Block title={t!("This server", "Ce serveur")}>
             <div class="srow-plain server-row">
                 <Glyph icon=Icon::Server/>
                 <div>
@@ -309,7 +320,7 @@ fn ThisServer() -> impl IntoView {
                         {move || server.get().map(|server| server.name).unwrap_or_default()}
                     </p>
                     <p class="note">
-                        {move || server.get().map(|server| format!("Version {}", server.version))}
+                        {move || server.get().map(|server| tf!("Version {}", "Version {}", server.version))}
                         " · "
                         <span class="mono">{move || app.address()}</span>
                     </p>
@@ -348,13 +359,13 @@ fn DeviceRow(
     let line = move || {
         view! {
             {kind} " · " {client.map(|client| format!("{client} · "))} {access}
-            {current.then(|| view! { " · " <Badge kind=BadgeKind::Outline small=true>"This device"</Badge> })}
+            {current.then(|| view! { " · " <Badge kind=BadgeKind::Outline small=true>{t!("This device", "Cet appareil")}</Badge> })}
             " · paired " {move || full_date(created, app.prefs.with(|p| p.time_format))}
             " · "
             {move || if connected() {
-                view! { <span class="connected">"Connected now"</span> }.into_any()
+                view! { <span class="connected">{t!("Connected now", "Connecté")}</span> }.into_any()
             } else {
-                view! { "last connected " <AgoLong at=seen/> }.into_any()
+                view! { {t!("last connected ", "dernière connexion ")} <AgoLong at=seen/> }.into_any()
             }}
         }
     };
@@ -363,10 +374,10 @@ fn DeviceRow(
             <div class="device-control">
                 <Button
                     kind=Kind::DestructiveOutline size=Size::Xs
-                    attr:aria-label=format!("Revoke {name}")
+                    attr:aria-label={tf!("Revoke {name}", "Révoquer {name}")}
                     on:click=move |_| revoke(revoke_device.clone())
                 >
-                    "Revoke"
+                    {t!("Revoke", "Révoquer")}
                 </Button>
             </div>
         </Row>
@@ -436,16 +447,22 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
         });
     };
     let read_only_row = Words::Text {
-        title: Signal::stored("Permissions".to_owned()),
-        hint: Signal::stored("Limit what the paired device can do. Read-only can follow every thread but cannot change anything or open a terminal.".to_owned()),
+        title: Signal::stored(common::PERMISSIONS.get().to_owned()),
+        hint: Signal::stored(t!("Limit what the paired device can do. Read-only can follow every thread but cannot change anything or open a terminal.", "Limitez ce que peut faire l’appareil appairé. En lecture seule, il suit tous les fils mais ne peut rien changer ni ouvrir de terminal.").to_owned()),
     };
     let address_row = Words::Text {
-        title: Signal::stored("Reach this machine via".to_owned()),
-        hint: Signal::stored("The address the new device will open.".to_owned()),
+        title: Signal::stored(t!("Reach this machine via", "Joindre cette machine via").to_owned()),
+        hint: Signal::stored(
+            t!(
+                "The address the new device will open.",
+                "L’adresse que le nouvel appareil ouvrira."
+            )
+            .to_owned(),
+        ),
     };
     view! {
         {move || match addresses.get() {
-            Load::Loading => view! { <p class="srow-plain" role="status">"Looking for addresses"</p> }.into_any(),
+            Load::Loading => view! { <p class="srow-plain" role="status">{t!("Looking for addresses", "Recherche d’adresses")}</p> }.into_any(),
             Load::Failed(message) => view! { <p class="srow-plain form-error" role="alert">{message}</p> }.into_any(),
             Load::Ready(list) => {
                 let options: Vec<SelectOption> = list
@@ -453,9 +470,9 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                     .map(|a| {
                         let mut option = SelectOption::new(a.clone(), a.clone());
                         if is_local_only(a) {
-                            option.hint = "Only this computer can use it".into();
+                            option.hint = t!("Only this computer can use it", "Seul cet ordinateur peut l’utiliser").into();
                         } else if through.get_untracked().as_ref() == Some(a) {
-                            option.hint = "Through Connect, from anywhere".into();
+                            option.hint = t!("Through Connect, from anywhere", "Via Connect, de n’importe où").into();
                         }
                         option
                     })
@@ -464,13 +481,13 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                 let read_only_row = read_only_row.clone();
                 view! {
                     <Row words=address_row>
-                        <Select options=options value=address on_change=move |a: String| address.set(a) label="Address" size=Size::Sm/>
+                        <Select options=options value=address on_change=move |a: String| address.set(a) label={common::ADDRESS.get()} size=Size::Sm/>
                     </Row>
                     {move || if address.with(|a| is_local_only(a)) {
                         view! {
                             <div class="srow-plain pairing-local">
-                                <p>"This address only works on this computer, so no phone can open it: use Connect, or start RustyCrew on a network address."</p>
-                                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| show_connect()>"Use Connect"</Button>
+                                <p>{t!("This address only works on this computer, so no phone can open it: use Connect, or start RustyCrew on a network address.", "Cette adresse ne fonctionne que sur cet ordinateur, aucun téléphone ne peut donc l’ouvrir : utilisez Connect, ou démarrez RustyCrew sur une adresse réseau.")}</p>
+                                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| show_connect()>{t!("Use Connect", "Utiliser Connect")}</Button>
                             </div>
                         }.into_any()
                     } else {
@@ -478,7 +495,7 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                         view! {
                     <Row words=read_only_row>
                         <Segmented
-                            label="Permissions" options=vec![(false, "Full access"), (true, "Read only")]
+                            label={common::PERMISSIONS.get()} options=vec![(false, t!("Full access", "Accès complet")), (true, t!("Read only", "Lecture seule"))]
                             value=read_only on_change=move |on| read_only.set(on)
                         />
                     </Row>
@@ -487,7 +504,7 @@ fn Pair(#[prop(into)] on_paired: Callback<()>) -> impl IntoView {
                             kind=Kind::Primary busy=creating on:click=create
                             disabled=Signal::derive(move || address.with(String::is_empty))
                         >
-                            "Create link"
+                            {t!("Create link", "Créer le lien")}
                         </Button>
                     </div>
                         }.into_any()
@@ -536,7 +553,7 @@ fn PairingCard(made: Pairing) -> impl IntoView {
         <div class="pairing" class:pairing-expired=move || left.get().is_none()>
             {(side > 0).then(|| view! {
                 <div class="qr">
-                    <svg viewBox=view_box role="img" aria-label="QR code of the pairing link" shape-rendering="crispEdges">
+                    <svg viewBox=view_box role="img" aria-label={t!("QR code of the pairing link", "QR code du lien d’appairage")} shape-rendering="crispEdges">
                         <path d=path/>
                     </svg>
                 </div>
@@ -544,18 +561,18 @@ fn PairingCard(made: Pairing) -> impl IntoView {
             <div class="pairing-text">
                 <p role="status" aria-live="off">
                     {move || match left.get() {
-                        Some(text) => format!("Works once, for {text} more."),
-                        None => "This link expired. Create a new one.".to_owned(),
+                        Some(text) => tf!("Works once, for {text} more.", "Utilisable une fois, encore {text}."),
+                        None => t!("This link expired. Create a new one.", "Ce lien a expiré. Créez-en un nouveau.").to_owned(),
                     }}
                 </p>
-                <p class="note">"Scan the code with the camera of the other device, or open the link there."</p>
+                <p class="note">{t!("Scan the code with the camera of the other device, or open the link there.", "Scannez le code avec l’appareil photo de l’autre appareil, ou ouvrez-y le lien.")}</p>
                 <p class="mono pairing-url">{url}</p>
                 <Button
                     icon=Icon::Copy
                     disabled=Signal::derive(move || left.get().is_none())
-                    on:click=move |_| copy(app, to_copy.clone(), "Link")
+                    on:click=move |_| copy(app, to_copy.clone(), common::LINK.get())
                 >
-                    "Copy link"
+                    {common::COPY_LINK.get()}
                 </Button>
             </div>
         </div>

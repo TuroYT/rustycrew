@@ -4,6 +4,7 @@ use super::{Page, short};
 use crate::app::App;
 use crate::composer::draft::{Draft, Given};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::BrowserPicture;
 use rustycrew_proto::{PageElement, ThreadId};
 use wasm_bindgen::JsCast;
@@ -22,7 +23,10 @@ pub fn screenshot(page: Page) {
     app.run_then(call, move |png| {
         if let Some(thread) = thread {
             give(app, &thread, String::new(), &png, &file_name(&url, "page"));
-            app.ui.toasts.success("Screenshot added to the message");
+            app.ui.toasts.success(t!(
+                "Screenshot added to the message",
+                "Capture d’écran ajoutée au message"
+            ));
         }
     });
 }
@@ -40,7 +44,10 @@ pub fn element(page: Page, element: PageElement) {
     };
     app.run_then(call, move |png| {
         give(app, &thread, text, &png, &name);
-        app.ui.toasts.success("Element added to the message");
+        app.ui.toasts.success(t!(
+            "Element added to the message",
+            "Élément ajouté au message"
+        ));
     });
 }
 
@@ -99,6 +106,7 @@ fn describe(url: &str, element: &PageElement) -> String {
         lines.push_str(&format!("\nhtml: {}", element.html));
     }
     let fence = crate::panel::fence(&lines);
+    // not translated
     format!("An element of {url}:\n{fence}\n{lines}\n{fence}\n")
 }
 

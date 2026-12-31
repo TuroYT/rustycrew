@@ -16,6 +16,7 @@ use crate::ui::{
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, plural, t, tf};
 use rustycrew_proto::rpc::{RequestRespond, ThreadPatch, ThreadUpdate, TurnInterrupt};
 use rustycrew_proto::*;
 use serde_json::Value;
@@ -75,7 +76,7 @@ pub fn Requests() -> impl IntoView {
             RequestBody::Questions { .. } => ().into_any(),
             RequestBody::Unknown => notice(
                 NoticeLevel::Warning,
-                "The agent asks something this version cannot show. Update to answer it."
+                t!("The agent asks something this version cannot show. Update to answer it.", "L’agent demande quelque chose que cette version ne peut pas afficher. Mettez à jour pour répondre.")
                     .to_owned(),
                 request.created_at,
             )
@@ -197,11 +198,16 @@ fn can_accept_edits(config: &RunConfig, agent: Option<&AgentInfo>) -> bool {
 
 fn title_of(kind: ToolKind) -> &'static str {
     match kind {
-        ToolKind::Command => "Command approval",
-        ToolKind::Edit => "File change approval",
-        ToolKind::Read | ToolKind::Search => "File read approval",
-        ToolKind::Mcp => "App access approval",
-        ToolKind::Web | ToolKind::Subagent | ToolKind::Other => "App permission approval",
+        ToolKind::Command => t!("Command approval", "Autorisation de commande"),
+        ToolKind::Edit => t!("File change approval", "Autorisation de modification"),
+        ToolKind::Read | ToolKind::Search => t!("File read approval", "Autorisation de lecture"),
+        ToolKind::Mcp => t!(
+            "App access approval",
+            "Autorisation d’accès à une application"
+        ),
+        ToolKind::Web | ToolKind::Subagent | ToolKind::Other => {
+            t!("App permission approval", "Autorisation d’une application")
+        }
     }
 }
 
@@ -252,11 +258,13 @@ fn others(kind: ToolKind, input: Value, reason: Option<&str>) -> Value {
 /// `run`, `change a file`: what somebody asks to do, before the thing itself.
 fn deed_of(kind: ToolKind, tool: &str) -> String {
     match kind {
-        ToolKind::Command => "run".to_owned(),
-        ToolKind::Edit => "change a file".to_owned(),
-        ToolKind::Read | ToolKind::Search => "read".to_owned(),
-        ToolKind::Web => "look up".to_owned(),
-        ToolKind::Mcp | ToolKind::Subagent | ToolKind::Other => format!("use {tool}"),
+        ToolKind::Command => t!("run", "exécuter").to_owned(),
+        ToolKind::Edit => t!("change a file", "modifier un fichier").to_owned(),
+        ToolKind::Read | ToolKind::Search => t!("read", "lire").to_owned(),
+        ToolKind::Web => t!("look up", "consulter").to_owned(),
+        ToolKind::Mcp | ToolKind::Subagent | ToolKind::Other => {
+            tf!("use {tool}", "utiliser {tool}")
+        }
     }
 }
 
@@ -320,30 +328,49 @@ fn Approval(
         let mut entries = Vec::new();
         if can_allow_session {
             entries.push(
-                MenuEntry::item("Always allow this session", move || {
-                    allow(AllowScope::Session);
-                })
+                MenuEntry::item(
+                    t!(
+                        "Always allow this session",
+                        "Toujours autoriser pour cette session"
+                    ),
+                    move || {
+                        allow(AllowScope::Session);
+                    },
+                )
                 .shortcut(digit("2").map(str::to_owned))
                 .into(),
             );
         }
         if accepts_edits.get_untracked() {
             entries.push(
-                MenuEntry::item("Accept edits for this thread", move || reply.accept_edits())
-                    .tip(format!(
-                        "Changes the permissions of this thread to “{}”. {}",
-                        PermissionMode::AcceptEdits.label(),
-                        PermissionMode::AcceptEdits.hint(),
-                    ))
-                    .shortcut(digit("2").filter(|_| !can_allow_session).map(str::to_owned))
-                    .into(),
+                MenuEntry::item(
+                    t!(
+                        "Accept edits for this thread",
+                        "Accepter les modifications de ce fil"
+                    ),
+                    move || reply.accept_edits(),
+                )
+                .tip(tf!(
+                    "Changes the permissions of this thread to “{}”. {}",
+                    "Passe les autorisations de ce fil à « {} ». {}",
+                    PermissionMode::AcceptEdits.label(),
+                    PermissionMode::AcceptEdits.hint()
+                ))
+                .shortcut(digit("2").filter(|_| !can_allow_session).map(str::to_owned))
+                .into(),
             );
         }
         if can_allow_project {
             entries.push(
-                MenuEntry::item("Always allow in this project", move || {
-                    allow(AllowScope::Project);
-                })
+                MenuEntry::item(
+                    t!(
+                        "Always allow in this project",
+                        "Toujours autoriser dans ce projet"
+                    ),
+                    move || {
+                        allow(AllowScope::Project);
+                    },
+                )
                 .into(),
             );
         }
@@ -352,7 +379,11 @@ fn Approval(
                 thread_id: chat.id(),
             });
         };
-        entries.push(MenuEntry::item("Cancel", stop).tip("Stops the turn").into());
+        entries.push(
+            MenuEntry::item(common::CANCEL.get(), stop)
+                .tip(t!("Stops the turn", "Arrête le tour"))
+                .into(),
+        );
         entries
     };
     let busy = reply.busy;
@@ -360,7 +391,7 @@ fn Approval(
     let head = match who {
         Some(who) => view! {
             <p class="crew-asks">
-                <strong dir="auto">{who}</strong>{format!(" asks to {}", deed_of(kind, &tool))}
+                <strong dir="auto">{who}</strong>{tf!(" asks to {}", " demande à {}", deed_of(kind, &tool))}
             </p>
         }
         .into_any(),
@@ -384,7 +415,7 @@ fn Approval(
             <Show
                 when=move || chat.can_act()
                 fallback=|| view! {
-                    <p class="approval-refused">"This device is read-only. Answer from a device with full access."</p>
+                    <p class="approval-refused">{t!("This device is read-only. Answer from a device with full access.", "Cet appareil est en lecture seule. Répondez depuis un appareil avec un accès complet.")}</p>
                 }
             >
                 <footer>
@@ -392,16 +423,16 @@ fn Approval(
                         kind=Kind::Primary busy class:tooth-answer=takes_digits attr:data-tip-keys=digit("1")
                         attr:aria-keyshortcuts=digit("1") on:click=move |_| allow(AllowScope::Once)
                     >
-                        "Approve"
+                        {t!("Approve", "Autoriser")}
                     </Button>
                     <Button
                         kind=Kind::Ghost disabled=busy attr:data-tip-keys=digit("3")
                         attr:aria-keyshortcuts=digit("3") on:click=move |_| decline()
                     >
-                        "Decline"
+                        {t!("Decline", "Refuser")}
                     </Button>
                     <MenuButton
-                        label="More approval options" entries=more disabled=busy
+                        label=t!("More approval options", "Autres options d’autorisation") entries=more disabled=busy
                         class=format!("{} button-icon", button_classes(Kind::Ghost, Size::Normal))
                         side=Side::Above align=Align::Start
                     >
@@ -464,7 +495,7 @@ fn Proposed(changes: Vec<FileChange>) -> impl IntoView {
             tone=InlineTone::Muted on:click=toggle
             attr:aria-expanded=move || if open.get() { "true" } else { "false" }
         >
-            {move || if open.get() { "Hide the change" } else { "Show the change" }}
+            {move || if open.get() { t!("Hide the change", "Masquer la modification") } else { t!("Show the change", "Afficher la modification") }}
         </InlineButton>
         <Show when=move || open.get()><Changes changes=changes.get_value()/></Show>
     }
@@ -481,17 +512,27 @@ fn Asked(text: String, code: bool) -> impl IntoView {
     let clipped = RwSignal::new((false, false));
     let note = move || match (clipped.get(), cut) {
         ((false, false), _) => None,
-        (_, false) => Some("Scroll to read all of it."),
-        (_, true) => Some("Scroll each part to read all of it."),
+        (_, false) => Some(t!(
+            "Scroll to read all of it.",
+            "Faites défiler pour tout lire."
+        )),
+        (_, true) => Some(t!(
+            "Scroll each part to read all of it.",
+            "Faites défiler chaque partie pour tout lire."
+        )),
     };
     let end_view = end.map(|(hidden, tail)| {
-        let what = if hidden == 1 {
-            "character"
-        } else {
-            "characters"
-        };
-        let verb = if hidden == 1 { "is" } else { "are" };
-        let text = format!("… {hidden} {what} in the middle {verb} not shown. The text ends with:");
+        let text = plural!(
+            hidden,
+            [
+                "… {hidden} character in the middle is not shown. The text ends with:",
+                "… {hidden} characters in the middle are not shown. The text ends with:"
+            ],
+            [
+                "… {hidden} caractère au milieu n’est pas affiché. Le texte se termine par :",
+                "… {hidden} caractères au milieu ne sont pas affichés. Le texte se termine par :"
+            ]
+        );
         view! {
             <p class="approval-note">{text}</p>
             <Part text=tail code last=true on_clip=move |cut| clipped.update(|c| c.1 = cut)/>
@@ -540,7 +581,7 @@ fn Part(
     view! {
         <div
             class="approval-text" class:mono=code tabindex="0" role="group"
-            aria-label="What is asked" dir="ltr" node_ref=node
+            aria-label=t!("What is asked", "Ce qui est demandé") dir="ltr" node_ref=node
         >
             {parts}
         </div>

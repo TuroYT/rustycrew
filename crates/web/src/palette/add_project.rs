@@ -8,6 +8,7 @@ use crate::router::Route;
 use crate::ui::{Icon, Toast};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::rpc::{FolderListing, FoldersBrowse, ProjectAdd, ProjectClone, ProjectCreate};
 use rustycrew_proto::{DirEntry, GitTarget};
 use std::collections::HashMap;
@@ -98,9 +99,12 @@ fn github_url(text: &str) -> Option<String> {
 /// Why a folder name cannot be used.
 fn name_error(name: &str) -> Option<&'static str> {
     if name.is_empty() {
-        Some("Give the project a name.")
+        Some(t!("Give the project a name.", "Donnez un nom au projet."))
     } else if name == "." || name == ".." || name.contains(['/', '\\']) {
-        Some("A project name has no slashes and is not only dots.")
+        Some(t!(
+            "A project name has no slashes and is not only dots.",
+            "Un nom de projet n’a pas de barre oblique et ne se compose pas que de points."
+        ))
     } else {
         None
     }
@@ -218,7 +222,7 @@ fn plan(
 ) -> Result<Plan, &'static str> {
     let (parent, leaf) = split(text);
     let leaf = leaf.trim_end();
-    let inside = absolute(parent, project).ok_or(NO_PROJECT)?;
+    let inside = absolute(parent, project).ok_or(NO_PROJECT.get())?;
     let exists = leaf.is_empty() || listing.folders.iter().any(|folder| folder.name == leaf);
     let whole = format!("{}{leaf}", slashed(&inside));
     match goal {
@@ -230,7 +234,10 @@ fn plan(
                 name: leaf.to_owned(),
             }),
         },
-        _ if !exists => Err("Choose a folder that exists."),
+        _ if !exists => Err(t!(
+            "Choose a folder that exists.",
+            "Choisissez un dossier existant."
+        )),
         Goal::Create { name } => Ok(Plan::Create {
             parent: whole,
             name: name.clone(),
@@ -242,7 +249,10 @@ fn plan(
     }
 }
 
-const NO_PROJECT: &str = "Relative paths require an active project.";
+const NO_PROJECT: Text = text!(
+    "Relative paths require an active project.",
+    "Les chemins relatifs demandent un projet actif."
+);
 
 /// The steps that only ask for a text.
 pub fn next_goal(page: &super::Page, text: &str) -> Result<Goal, &'static str> {
@@ -256,12 +266,14 @@ pub fn next_goal(page: &super::Page, text: &str) -> Result<Goal, &'static str> {
         })
     };
     match page {
-        Page::Url => clone(text).ok_or(
+        Page::Url => clone(text).ok_or(t!(
             "This is not the address of a repository, such as https://github.com/owner/name.",
-        ),
-        Page::GitHub => github_url(text)
-            .and_then(|url| clone(&url))
-            .ok_or("Enter the owner and the name of the repository, such as owner/name."),
+            "Ce n’est pas l’adresse d’un dépôt, comme https://github.com/propriétaire/nom."
+        )),
+        Page::GitHub => github_url(text).and_then(|url| clone(&url)).ok_or(t!(
+            "Enter the owner and the name of the repository, such as owner/name.",
+            "Saisissez le propriétaire et le nom du dépôt, comme propriétaire/nom."
+        )),
         _ => match name_error(text) {
             Some(why) => Err(why),
             None => Ok(Goal::Create {
@@ -318,7 +330,7 @@ impl Browser {
         let folder = Memo::new(move |_| is_on.get().then(|| browser.folder()));
         Effect::new(move || match folder.get() {
             Some(Some(folder)) => browser.browse(folder),
-            Some(None) => browser.show(Err(NO_PROJECT.to_owned())),
+            Some(None) => browser.show(Err(NO_PROJECT.get().to_owned())),
             None => {}
         });
         browser
@@ -383,27 +395,37 @@ impl Browser {
 
     pub fn action(self, goal: &Goal) -> &'static str {
         match (goal, self.plan(goal)) {
-            (Goal::Add, Some(Ok(Plan::Create { .. }))) => "Create & Add",
-            (Goal::Add, _) => "Add",
-            (Goal::Create { .. }, _) => "Create",
-            (Goal::Clone { .. }, _) => "Clone",
+            (Goal::Add, Some(Ok(Plan::Create { .. }))) => t!("Create & Add", "Créer et ajouter"),
+            (Goal::Add, _) => t!("Add", "Ajouter"),
+            (Goal::Create { .. }, _) => t!("Create", "Créer"),
+            (Goal::Clone { .. }, _) => t!("Clone", "Cloner"),
         }
     }
 
     /// What to say when no folder is listed, and whether it went wrong.
     pub fn note(self, goal: &Goal) -> (String, bool) {
         if self.is_loading.get() {
-            return ("Loading folders...".into(), false);
+            return (
+                t!("Loading folders...", "Chargement des dossiers…").into(),
+                false,
+            );
         }
         if let Some(error) = self.error.get() {
             return (error, true);
         }
         match self.plan(goal) {
             Some(Ok(Plan::Create { .. })) if *goal == Goal::Add => (
-                "Press Enter to create this folder and add it as a project.".into(),
+                t!(
+                    "Press Enter to create this folder and add it as a project.",
+                    "Appuyez sur Entrée pour créer ce dossier et l’ajouter comme projet."
+                )
+                .into(),
                 false,
             ),
-            Some(Ok(_)) => ("There are no folders here.".into(), false),
+            Some(Ok(_)) => (
+                t!("There are no folders here.", "Aucun dossier ici.").into(),
+                false,
+            ),
             Some(Err(why)) => (why.into(), true),
             None => (String::new(), false),
         }
@@ -421,8 +443,8 @@ impl Browser {
     pub fn summary(self, goal: &Goal) -> Option<(String, String)> {
         let (name, start) = match goal {
             Goal::Add => return None,
-            Goal::Create { name } => (name, "Creates".to_owned()),
-            Goal::Clone { url, name } => (name, format!("{} into", shown_url(url))),
+            Goal::Create { name } => (name, t!("Creates", "Crée").to_owned()),
+            Goal::Clone { url, name } => (name, tf!("{} into", "{} dans", shown_url(url))),
         };
         let folder = self.text.with(|text| slashed(text.trim()));
         Some((name.clone(), format!("{start} {folder}{name}")))
@@ -453,9 +475,9 @@ impl Browser {
         self.is_busy.set(true);
         let app = self.app;
         let failed = if matches!(plan, Plan::Clone { .. }) {
-            "Clone failed"
+            t!("Clone failed", "Échec du clonage")
         } else {
-            "Failed to add project"
+            t!("Failed to add project", "Impossible d’ajouter le projet")
         };
         spawn_local(async move {
             let added = match plan {
@@ -473,7 +495,9 @@ impl Browser {
                     app.router.go(Route::New { project });
                 }
                 Ok(project) => {
-                    app.ui.toasts.success(format!("{} added", project.name));
+                    app.ui
+                        .toasts
+                        .success(tf!("{} added", "{} ajouté", project.name));
                 }
                 Err(error) => {
                     app.ui.toasts.show(Toast::error(failed).text(error.message));
@@ -630,7 +654,7 @@ mod tests {
             name: "new".into(),
         };
         assert_eq!(plan(&Goal::Add, "~/new "), Ok(create));
-        assert_eq!(plan(&Goal::Add, "new"), Err(NO_PROJECT));
+        assert_eq!(plan(&Goal::Add, "new"), Err(NO_PROJECT.get()));
 
         let goal = Goal::Create {
             name: "shop".into(),

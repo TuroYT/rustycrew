@@ -47,5 +47,6 @@ mod welcome;
 /// Takes over the page.
 pub fn mount() {
     console_error_panic_hook::set_once();
+    prefs::apply_language();
     leptos::mount::mount_to_body(app::Root);
 }

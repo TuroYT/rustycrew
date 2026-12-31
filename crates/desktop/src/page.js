@@ -96,14 +96,18 @@
   // The title bar follows the page.
   let last = "";
   const look = () => {
-    let choice = "system";
+    let prefs = null;
     try {
-      choice = JSON.parse(localStorage.getItem("rustycrew.prefs"))?.theme ?? "system";
+      prefs = JSON.parse(localStorage.getItem("rustycrew.prefs"));
     } catch {}
+    let choice = prefs?.theme;
     if (choice !== "light" && choice !== "dark") choice = "system";
+    let language = prefs?.language;
+    if (language !== "english" && language !== "french") language = "system";
     const message = {
       type: "look",
       choice,
+      language,
       background: getComputedStyle(document.documentElement).backgroundColor,
     };
     const text = JSON.stringify(message);

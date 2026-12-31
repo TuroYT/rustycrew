@@ -1,5 +1,6 @@
 //! Conditions of shortcuts: `rightPanelOpen && !terminalFocus`.
 
+use rustycrew_i18n::{t, tf};
 use std::fmt;
 
 /// The situation a shortcut is pressed in.
@@ -122,14 +123,26 @@ pub enum WhenError {
 impl fmt::Display for WhenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unknown(name) => write!(f, "{name} is not a condition"),
-            Self::Expected(found) if found.is_empty() => {
-                f.write_str("The condition is not finished")
+            Self::Unknown(name) => f.write_str(&tf!(
+                "{name} is not a condition",
+                "{name} n’est pas une condition"
+            )),
+            Self::Expected(found) if found.is_empty() => f.write_str(t!(
+                "The condition is not finished",
+                "La condition n’est pas terminée"
+            )),
+            Self::Expected(found) => f.write_str(&tf!(
+                "Write a condition instead of {found}",
+                "Écrivez une condition à la place de {found}"
+            )),
+            Self::Trailing(found) => f.write_str(&tf!(
+                "Write && or || before {found}",
+                "Écrivez && ou || avant {found}"
+            )),
+            Self::Unclosed => f.write_str(t!("Close the parenthesis", "Fermez la parenthèse")),
+            Self::TooDeep => {
+                f.write_str(t!("Use fewer parentheses", "Mettez moins de parenthèses"))
             }
-            Self::Expected(found) => write!(f, "Write a condition instead of {found}"),
-            Self::Trailing(found) => write!(f, "Write && or || before {found}"),
-            Self::Unclosed => f.write_str("Close the parenthesis"),
-            Self::TooDeep => f.write_str("Use fewer parentheses"),
         }
     }
 }

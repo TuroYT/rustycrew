@@ -7,6 +7,7 @@ use crate::router::{Route, Section};
 use crate::ui::{Button, Icon, Kind, Overlay, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{AgentsRefresh, ThreadPatch};
 use rustycrew_proto::{AgentId, AgentInfo, AgentStatus, Project, ProjectId, ThreadId};
 
@@ -120,43 +121,88 @@ impl Blocker {
     /// What is wrong, in a few words.
     pub fn title(&self) -> String {
         match self {
-            Self::ReadOnly => "This device is read-only".into(),
-            Self::Archived => "This thread is archived".into(),
-            Self::NoProject => "No project yet".into(),
-            Self::ProjectMissing { name, .. } => format!("The folder of {name} is gone"),
-            Self::NoAgents => "No agent was found".into(),
-            Self::AgentUnknown { id } => format!("{id} is not set up any more"),
-            Self::AgentChecking { name } => format!("Checking whether {name} is ready"),
-            Self::AgentMissing { name, .. } => format!("{name} is not set up"),
-            Self::AgentSignedOut { name, .. } => format!("{name} is signed out"),
-            Self::AgentFailing { name, .. } => format!("{name} does not start"),
-            Self::AgentDisabled { name } => format!("{name} is turned off"),
+            Self::ReadOnly => t!(
+                "This device is read-only",
+                "Cet appareil est en lecture seule"
+            )
+            .into(),
+            Self::Archived => t!("This thread is archived", "Ce fil est archivé").into(),
+            Self::NoProject => t!("No project yet", "Aucun projet pour l’instant").into(),
+            Self::ProjectMissing { name, .. } => tf!(
+                "The folder of {name} is gone",
+                "Le dossier de {name} a disparu"
+            ),
+            Self::NoAgents => t!("No agent was found", "Aucun agent trouvé").into(),
+            Self::AgentUnknown { id } => {
+                tf!("{id} is not set up any more", "{id} n’est plus configuré")
+            }
+            Self::AgentChecking { name } => {
+                tf!("Checking whether {name} is ready", "Vérification de {name}")
+            }
+            Self::AgentMissing { name, .. } => {
+                tf!("{name} is not set up", "{name} n’est pas configuré")
+            }
+            Self::AgentSignedOut { name, .. } => {
+                tf!("{name} is signed out", "{name} n’est pas connecté")
+            }
+            Self::AgentFailing { name, .. } => {
+                tf!("{name} does not start", "{name} ne démarre pas")
+            }
+            Self::AgentDisabled { name } => tf!("{name} is turned off", "{name} est désactivé"),
         }
     }
 
     /// More about it, or what to do.
     pub fn about(&self) -> Option<String> {
         Some(match self {
-            Self::ReadOnly => format!(
+            Self::ReadOnly => tf!(
                 "It can follow threads, not write in them. {}",
+                "Il peut suivre les fils, pas y écrire. {}",
                 crate::remote::more_access()
             ),
-            Self::Archived => "Restore it to write in it.".into(),
-            Self::NoProject => "Add the folder where the agent will work.".into(),
+            Self::Archived => {
+                t!("Restore it to write in it.", "Restaurez-le pour y écrire.").into()
+            }
+            Self::NoProject => t!(
+                "Add the folder where the agent will work.",
+                "Ajoutez le dossier où l’agent travaillera."
+            )
+            .into(),
             Self::ProjectMissing { path, .. } => {
-                format!("Put {path} back, or remove the project.")
+                tf!(
+                    "Put {path} back, or remove the project.",
+                    "Remettez {path} en place, ou retirez le projet."
+                )
             }
-            Self::NoAgents => {
-                "Install a coding agent such as Claude Code or Codex, then check again.".into()
-            }
-            Self::AgentUnknown { .. } => "Pick another model to go on.".into(),
+            Self::NoAgents => t!(
+                "Install a coding agent such as Claude Code or Codex, then check again.",
+                "Installez un agent de code comme Claude Code ou Codex, puis revérifiez."
+            )
+            .into(),
+            Self::AgentUnknown { .. } => t!(
+                "Pick another model to go on.",
+                "Choisissez un autre modèle pour continuer."
+            )
+            .into(),
             Self::AgentChecking { .. } => return None,
             Self::AgentMissing { hint, .. } if !hint.trim().is_empty() => plain(hint),
-            Self::AgentMissing { .. } => "Install it, then check again.".into(),
+            Self::AgentMissing { .. } => t!(
+                "Install it, then check again.",
+                "Installez-le, puis revérifiez."
+            )
+            .into(),
             Self::AgentSignedOut { hint, .. } if !hint.trim().is_empty() => plain(hint),
-            Self::AgentSignedOut { .. } => "Sign in from a terminal, then check again.".into(),
+            Self::AgentSignedOut { .. } => t!(
+                "Sign in from a terminal, then check again.",
+                "Connectez-vous depuis un terminal, puis revérifiez."
+            )
+            .into(),
             Self::AgentFailing { message, .. } => message.clone(),
-            Self::AgentDisabled { .. } => "Turn it on in the settings.".into(),
+            Self::AgentDisabled { .. } => t!(
+                "Turn it on in the settings.",
+                "Activez-le dans les réglages."
+            )
+            .into(),
         })
     }
 
@@ -220,15 +266,18 @@ impl Link {
     pub fn explain(self, connection: &Connection) -> Option<&'static str> {
         match (self, connection) {
             (Self::Up, _) => None,
-            (_, Connection::Offline) => {
-                Some("This device is offline. Your message stays here until it is back.")
-            }
-            (Self::Trying, _) => {
-                Some("Connecting to the server. Your message stays here until it is back.")
-            }
-            (Self::Down, _) => Some(
+            (_, Connection::Offline) => Some(t!(
+                "This device is offline. Your message stays here until it is back.",
+                "Cet appareil est hors ligne. Votre message reste ici jusqu’au retour de la connexion."
+            )),
+            (Self::Trying, _) => Some(t!(
+                "Connecting to the server. Your message stays here until it is back.",
+                "Connexion au serveur. Votre message reste ici en attendant."
+            )),
+            (Self::Down, _) => Some(t!(
                 "The connection to the server was lost. Your message stays here, and sending works again once it is back.",
-            ),
+                "La connexion au serveur est perdue. Votre message reste ici, et l’envoi refonctionnera à son retour."
+            )),
         }
     }
 }
@@ -296,7 +345,7 @@ pub fn Notice(
     let actions = move || {
         let first = match blocker.clone() {
             Blocker::NoProject => view! {
-                <Button size=Size::Xs on:click=move |_| app.ui.show(Overlay::AddProject)>"Add project"</Button>
+                <Button size=Size::Xs on:click=move |_| app.ui.show(Overlay::AddProject)>{common::ADD_PROJECT.get()}</Button>
             }
             .into_any(),
             Blocker::Archived => {
@@ -310,11 +359,11 @@ pub fn Notice(
                         app.patch(id, patch);
                     }
                 };
-                view! { <Button size=Size::Xs on:click=restore>"Restore"</Button> }.into_any()
+                view! { <Button size=Size::Xs on:click=restore>{t!("Restore", "Restaurer")}</Button> }.into_any()
             }
             Blocker::ProjectMissing { id, .. } => view! {
                 <Button size=Size::Xs on:click=move |_| app.ui.show(Overlay::ProjectActions(id.clone()))>
-                    "Project options"
+                    {t!("Project options", "Options du projet")}
                 </Button>
             }
             .into_any(),
@@ -324,19 +373,19 @@ pub fn Notice(
         view! {
             {first}
             {command.map(|command| view! {
-                <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| copy(app, command.clone(), "Command")>
-                    "Copy command"
+                <Button size=Size::Xs kind=Kind::Ghost on:click=move |_| copy(app, command.clone(), common::COMMAND.get())>
+                    {t!("Copy command", "Copier la commande")}
                 </Button>
             })}
             {can_check.then(|| view! {
-                <Button size=Size::Xs kind=Kind::Ghost busy=checking on:click=check>"Check again"</Button>
+                <Button size=Size::Xs kind=Kind::Ghost busy=checking on:click=check>{t!("Check again", "Revérifier")}</Button>
             })}
             {move || other.get().filter(|_| is_agent).map(|(id, name)| view! {
-                <Button size=Size::Xs on:click=move |_| on_use.run(id.clone())>{format!("Use {name}")}</Button>
+                <Button size=Size::Xs on:click=move |_| on_use.run(id.clone())>{tf!("Use {name}", "Utiliser {name}")}</Button>
             })}
             {is_agent.then(|| view! {
                 <Button size=Size::Xs on:click=move |_| app.router.go(Route::Settings(Section::Providers))>
-                    "Set up"
+                    {t!("Set up", "Configurer")}
                 </Button>
             })}
         }

@@ -352,7 +352,7 @@ fn changes(before: Option<&Project>, after: &Project) -> Vec<ImportChange> {
         Some(format!(
             "{}, {}",
             rows::model_words(config),
-            config.mode.label()
+            config.mode.name().en
         ))
     };
     add("Default model", before.and_then(model), model(after));

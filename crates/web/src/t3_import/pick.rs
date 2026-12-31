@@ -1,7 +1,8 @@
 //! What of a plan is proposed, ticked and written on this device.
 
 use crate::prefs::PrefsData;
-use crate::sessions::count_of;
+use crate::sessions::{Thing, count_of};
+use rustycrew_i18n::{one, t, tf};
 use rustycrew_proto::{ImportGroup, ImportLine, ImportPlan, ImportPref, ImportState, pref_words};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -24,13 +25,23 @@ pub fn compare(mut plan: ImportPlan, prefs: &PrefsData) -> ImportPlan {
     let ours = as_json(prefs).unwrap_or_default();
     for line in plan.groups.iter_mut().flat_map(|group| &mut group.lines) {
         let Some(pref) = &line.pref else { continue };
+        // The server wrote these in English: they are said again in the language of this page.
+        for change in &mut line.changes {
+            change.to = pref_words(&pref.key, &pref.value);
+        }
         let Some(now) = ours
             .get(&pref.key)
             .filter(|_| with_pref(prefs, pref).is_some())
         else {
             line.state = ImportState::Blocked;
             line.wanted = false;
-            line.notes = vec!["This version of RustyCrew does not have it.".into()];
+            line.notes = vec![
+                t!(
+                    "This version of RustyCrew does not have it.",
+                    "Cette version de RustyCrew ne l’a pas."
+                )
+                .into(),
+            ];
             continue;
         };
         if *now == pref.value {
@@ -88,9 +99,10 @@ pub fn count_words(group: &ImportGroup, picked: &Picked) -> String {
         .count();
     let same = |line: &ImportLine| line.state == ImportState::Same;
     match open {
-        0 if group.lines.iter().all(same) => "Already the same".into(),
-        0 => "Nothing to import".into(),
-        _ => format!("{on} of {open} selected"),
+        0 if group.lines.iter().all(same) => t!("Already the same", "Déjà identique").into(),
+        0 => t!("Nothing to import", "Rien à importer").into(),
+        _ if one(on) => tf!("{on} of {open} selected", "{on} sur {open} sélectionné"),
+        _ => tf!("{on} of {open} selected", "{on} sur {open} sélectionnés"),
     }
 }
 
@@ -120,26 +132,42 @@ pub fn parts(group: &ImportGroup) -> Parts {
 
 pub fn state_words(state: ImportState) -> &'static str {
     match state {
-        ImportState::New => "New",
-        ImportState::Change => "Changes",
-        ImportState::Same => "Same",
-        ImportState::Blocked => "Not possible",
+        ImportState::New => t!("New", "Nouveau"),
+        ImportState::Change => t!("Changes", "Change"),
+        ImportState::Same => t!("Same", "Identique"),
+        ImportState::Blocked => t!("Not possible", "Impossible"),
     }
 }
 
 pub fn button_words(picked: usize) -> String {
     match picked {
-        0 => "Import".into(),
-        n => format!("Import {}", count_of(n, "item")),
+        0 => t!("Import", "Importer").into(),
+        n => {
+            let items = count_of(n, Thing::Item);
+            tf!("Import {items}", "Importer {items}")
+        }
     }
 }
 
 pub fn result_words(done: usize, failed: usize) -> String {
     match (done, failed) {
-        (0, 0) => "Nothing was left to import.".into(),
-        (done, 0) => format!("Imported {}.", count_of(done, "item")),
-        (0, _) => "Nothing was imported.".into(),
-        (done, failed) => format!("Imported {}, {failed} not.", count_of(done, "item")),
+        (0, 0) => t!(
+            "Nothing was left to import.",
+            "Il ne restait rien à importer."
+        )
+        .into(),
+        (done, 0) => {
+            let items = count_of(done, Thing::Item);
+            tf!("Imported {items}.", "Importation réussie : {items}.")
+        }
+        (0, _) => t!("Nothing was imported.", "Rien n’a été importé.").into(),
+        (done, failed) => {
+            let items = count_of(done, Thing::Item);
+            tf!(
+                "Imported {items}, {failed} not.",
+                "Importation : {items}, {failed} en échec."
+            )
+        }
     }
 }
 

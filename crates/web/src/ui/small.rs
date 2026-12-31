@@ -4,6 +4,7 @@ use super::icon::{Glyph, Icon};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::text_prop::TextProp;
+use rustycrew_i18n::t;
 
 /// The keys of a shortcut as `Commands::shortcut` writes it: `Ctrl+K`.
 #[component]
@@ -52,7 +53,9 @@ pub fn Skeleton(
 
 /// Something is running. It takes the size of icons around it.
 #[component]
-pub fn Spinner(#[prop(default = "Loading")] label: &'static str) -> impl IntoView {
+pub fn Spinner(
+    #[prop(default = t!("Loading", "Chargement"))] label: &'static str,
+) -> impl IntoView {
     view! {
         <span class="spinner" role="status" aria-label=label>
             <Glyph icon=Icon::LoaderCircle/>

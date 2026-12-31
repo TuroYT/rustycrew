@@ -1,6 +1,7 @@
 //! What the shell gives the core: keys, a file, and a place for what arrives.
 
 use crate::{error::CoreError, session::SessionState};
+use rustycrew_i18n::Lang;
 use rustycrew_peer::{Challenge, DeviceKey, Signature};
 use rustycrew_proto::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use std::sync::Arc;
@@ -62,6 +63,13 @@ pub fn share_limits() -> ShareLimits {
         files: MAX_ATTACHMENTS as u32,
         bytes: MAX_ATTACHMENT_BYTES as u64,
     }
+}
+
+/// The language of every sentence from now on: that of the app's own texts, as a tag such as
+/// `fr`. English until this is called.
+#[uniffi::export]
+pub fn set_language(tag: String) {
+    rustycrew_i18n::set(Lang::from_tag(&tag));
 }
 
 /// Runs a call of the shell that may block away from the network threads.

@@ -6,6 +6,7 @@ use crate::links;
 use anyhow::Context;
 use muda::Menu;
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 use tao::{platform::windows::WindowExtWindows, window::Window};
 use webview2_com::{
@@ -30,17 +31,24 @@ pub fn has_web_view() -> bool {
         return true;
     };
     tracing::error!("no WebView2: {error}");
-    let get = "Download WebView2".to_owned();
+    let get = t!("Download WebView2", "Télécharger WebView2").to_owned();
     let answer = MessageDialog::new()
         .set_level(MessageLevel::Error)
         .set_title(PRODUCT)
-        .set_description(format!(
+        .set_description(tf!(
             "{PRODUCT} needs Microsoft Edge WebView2 to show its window, and this computer \
-             does not have it.\n\nInstall the Evergreen Runtime from Microsoft, then open \
-             {PRODUCT} again.\n\nWithout it, run \"rustycrew\" in a terminal to use \
-             {PRODUCT} in your browser."
+                 does not have it.\n\nInstall the Evergreen Runtime from Microsoft, then open \
+                 {PRODUCT} again.\n\nWithout it, run \"rustycrew\" in a terminal to use \
+                 {PRODUCT} in your browser.",
+            "{PRODUCT} a besoin de Microsoft Edge WebView2 pour afficher sa fenêtre, et \
+                 cet ordinateur ne l’a pas.\n\nInstallez Evergreen Runtime de Microsoft, puis \
+                 rouvrez {PRODUCT}.\n\nSans lui, lancez « rustycrew » dans un terminal pour \
+                 utiliser {PRODUCT} dans votre navigateur."
         ))
-        .set_buttons(MessageButtons::OkCancelCustom(get.clone(), "Close".into()))
+        .set_buttons(MessageButtons::OkCancelCustom(
+            get.clone(),
+            common::CLOSE.get().into(),
+        ))
         .show();
     if matches!(answer, MessageDialogResult::Custom(button) if button == get) {
         links::open(GET_WEBVIEW2);
@@ -81,8 +89,10 @@ pub fn watch(web: &WebView, tell: impl Fn(Stopped) + 'static) -> anyhow::Result<
     }));
     let mut registration = 0;
     // SAFETY: called on the thread of the web view, which keeps the handler.
-    unsafe { web.webview().add_ProcessFailed(&handler, &mut registration) }
-        .context("cannot watch the web view")
+    unsafe { web.webview().add_ProcessFailed(&handler, &mut registration) }.context(t!(
+        "cannot watch the web view",
+        "impossible de surveiller la vue web"
+    ))
 }
 
 /// Gives the window a menu bar, hidden for now.
@@ -97,6 +107,12 @@ pub fn attach_menu(menu: &Menu, window: &Window) -> muda::Result<()> {
 pub fn is_menu_shown(menu: &Menu, window: &Window) -> bool {
     // SAFETY: the window exists, on this thread.
     unsafe { menu.is_visible_on_hwnd(window.hwnd()) }
+}
+
+/// Takes the menu bar away, to give the window another one.
+pub fn detach_menu(menu: &Menu, window: &Window) -> muda::Result<()> {
+    // SAFETY: the window exists, on this thread.
+    unsafe { menu.remove_for_hwnd(window.hwnd()) }
 }
 
 pub fn show_menu(menu: &Menu, window: &Window, show: bool) {

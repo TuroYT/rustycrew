@@ -6,6 +6,7 @@ use crate::net::Connection;
 use crate::remote::AllMachines;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{Millis, PRODUCT, Side};
 use std::time::Duration;
 
@@ -14,28 +15,58 @@ type Trouble = (String, Option<String>);
 
 fn mismatch(old: Side) -> String {
     match old {
-        Side::Client => format!("This page and {PRODUCT} do not match"),
-        Side::Server => format!("{PRODUCT} is too old on this server"),
+        Side::Client => tf!(
+            "This page and {PRODUCT} do not match",
+            "Cette page et {PRODUCT} ne sont pas compatibles"
+        ),
+        Side::Server => tf!(
+            "{PRODUCT} is too old on this server",
+            "{PRODUCT} est trop ancien sur ce serveur"
+        ),
     }
 }
 
 /// `None` when all is well.
 fn describe(connection: &Connection, now: Millis) -> Option<Trouble> {
-    let reconnecting = |next: String| Some(("Reconnecting to the server".to_owned(), Some(next)));
+    let reconnecting = |next: String| {
+        Some((
+            t!("Reconnecting to the server", "Reconnexion au serveur").to_owned(),
+            Some(next),
+        ))
+    };
     match connection {
         Connection::Live | Connection::Unpaired => None,
-        Connection::Connecting => Some(("Connecting to the server".into(), None)),
-        Connection::Retrying => reconnecting("Trying again".into()),
+        Connection::Connecting => Some((
+            t!("Connecting to the server", "Connexion au serveur").into(),
+            None,
+        )),
+        Connection::Retrying => reconnecting(t!("Trying again", "Nouvel essai").into()),
         Connection::Waiting { retry_at } => match (retry_at - now).max(0) / 1000 {
-            0 => reconnecting("Trying again".into()),
-            seconds => reconnecting(format!("Trying again in {seconds} s")),
+            0 => reconnecting(t!("Trying again", "Nouvel essai").into()),
+            seconds => reconnecting(tf!(
+                "Trying again in {seconds} s",
+                "Nouvel essai dans {seconds} s"
+            )),
         },
         Connection::Offline => Some((
-            "This device is offline".into(),
-            Some("The conversation goes on once the network is back.".into()),
+            t!("This device is offline", "Cet appareil est hors ligne").into(),
+            Some(
+                t!(
+                    "The conversation goes on once the network is back.",
+                    "La conversation reprendra au retour du réseau."
+                )
+                .into(),
+            ),
         )),
         Connection::Incompatible(old) => Some((mismatch(*old), None)),
-        Connection::Barred => Some(("No browsers through Connect".into(), None)),
+        Connection::Barred => Some((
+            t!(
+                "No browsers through Connect",
+                "Aucun navigateur via Connect"
+            )
+            .into(),
+            None,
+        )),
     }
 }
 
@@ -74,8 +105,14 @@ fn trouble() -> Memo<Option<Trouble>> {
             .with(|status| matches!(status, Connection::Waiting { .. } | Connection::Retrying));
         match machine {
             Some(name) if waits && is_away() => Some((
-                format!("{} is offline", name.get()),
-                Some("The conversation goes on once it is back.".into()),
+                tf!("{} is offline", "{} est hors ligne", name.get()),
+                Some(
+                    t!(
+                        "The conversation goes on once it is back.",
+                        "La conversation reprendra à son retour."
+                    )
+                    .into(),
+                ),
             )),
             _ => status.with(|status| describe(status, now.get())),
         }
@@ -110,7 +147,7 @@ pub fn Banner() -> impl IntoView {
                 // Only the title is read out: the count changes every second.
                 <strong role="status">{title}</strong>
                 <span class="muted tabular truncate">{next}</span>
-                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| app.net.wake()>"Retry now"</Button>
+                <Button kind=Kind::Ghost size=Size::Xs on:click=move |_| app.net.wake()>{common::RETRY_NOW.get()}</Button>
             </div>
         </Show>
     }
@@ -154,7 +191,7 @@ pub fn Late(children: ChildrenFn) -> impl IntoView {
 pub fn MachinesButton() -> impl IntoView {
     if let Some(phone) = crate::phone::get() {
         view! {
-            <Button kind=Kind::Outline size=Size::Sm on:click=move |_| phone.show_machines()>"Machines"</Button>
+            <Button kind=Kind::Outline size=Size::Sm on:click=move |_| phone.show_machines()>{common::MACHINES.get()}</Button>
         }
         .into_any()
     } else if crate::remote::get().is_some() {
@@ -189,12 +226,15 @@ pub fn Splash() -> impl IntoView {
 
     move || {
         match state.get() {
-        Page::Connecting => view! { <Late>"Connecting to the server"</Late> }.into_any(),
+        Page::Connecting => view! { <Late>{t!("Connecting to the server", "Connexion au serveur")}</Late> }.into_any(),
         Page::Barred => view! { <Barred name=machine.unwrap_or_else(|| Signal::stored(PRODUCT.to_owned()))/> }.into_any(),
         Page::Down if let Some(name) = machine => view! {
             <Standalone title=Signal::derive(move || {
-                let state = if is_away() { "offline" } else { "not connected" };
-                format!("{} is {state}", name.get())
+                if is_away() {
+                    tf!("{} is offline", "{} est hors ligne", name.get())
+                } else {
+                    tf!("{} is not connected", "{} n’est pas connecté", name.get())
+                }
             })>
                 {move || match crate::remote::get().and_then(|remote| remote.away()) {
                     Some(last_seen) => view! { <Away last_seen/> }.into_any(),
@@ -203,7 +243,7 @@ pub fn Splash() -> impl IntoView {
                     }.into_any(),
                 }}
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Retry now"</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::RETRY_NOW.get()}</Button>
                     <MachinesButton/>
                     <span class="muted tabular">{move || (!is_away()).then(next)}</span>
                 </div>
@@ -211,20 +251,21 @@ pub fn Splash() -> impl IntoView {
         }
         .into_any(),
         Page::Mismatch(Side::Client) if on_phone => view! {
-            <Standalone title="This app is too old">
+            <Standalone title={t!("This app is too old", "Cette application est trop ancienne")}>
                 <p class="muted">
-                    {PRODUCT}" on "{machine}" is newer than this app. Update the app, then open it again."
+                    {PRODUCT}{t!(" on ", " sur ")}{machine}{t!(" is newer than this app. Update the app, then open it again.", " est plus récent que cette application. Mettez-la à jour, puis rouvrez-la.")}
                 </p>
                 <div class="standalone-actions"><MachinesButton/></div>
             </Standalone>
         }
         .into_any(),
         Page::Down => view! {
-            <Standalone title=format!("{PRODUCT} does not answer")>
-                <p class="muted">"Start it on the computer that runs your agents. This page goes on by itself."</p>
+            <Standalone title=tf!("{PRODUCT} does not answer", "{PRODUCT} ne répond pas")>
+                <p class="muted">{t!("Start it on the computer that runs your agents. This page goes on by itself.", "Lancez-le sur l’ordinateur qui exécute vos agents. Cette page reprendra toute seule.")}</p>
+                // not translated
                 <pre class="command">"rustycrew"</pre>
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Retry now"</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::RETRY_NOW.get()}</Button>
                     <span class="muted tabular">{next}</span>
                 </div>
             </Standalone>
@@ -232,9 +273,9 @@ pub fn Splash() -> impl IntoView {
         .into_any(),
         Page::Mismatch(old @ Side::Server) => view! {
             <Standalone title=mismatch(old)>
-                <p class="muted">"This page is newer than the server. Update "{PRODUCT}" on the server's machine, then try again."</p>
+                <p class="muted">{t!("This page is newer than the server. Update ", "Cette page est plus récente que le serveur. Mettez à jour ")}{PRODUCT}{t!(" on the server's machine, then try again.", " sur la machine du serveur, puis réessayez.")}</p>
                 <div class="standalone-actions">
-                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Try again"</Button>
+                    <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::TRY_AGAIN.get()}</Button>
                     <MachinesButton/>
                 </div>
             </Standalone>
@@ -244,9 +285,13 @@ pub fn Splash() -> impl IntoView {
             <Standalone title=mismatch(old)>
                 <p class="muted">{match machine {
                     Some(name) => view! {
-                        {PRODUCT}" on "{name}" is newer than this page. Reload the page. If that changes nothing, the Connect server has to be updated."
+                        {PRODUCT}{t!(" on ", " sur ")}{name}{t!(" is newer than this page. Reload the page. If that changes nothing, the Connect server has to be updated.", " est plus récent que cette page. Rechargez la page. Si rien ne change, le serveur Connect doit être mis à jour.")}
                     }.into_any(),
-                    None => "The server was updated. Reload the page to get the version that matches.".into_any(),
+                    None => t!(
+                        "The server was updated. Reload the page to get the version that matches.",
+                        "Le serveur a été mis à jour. Rechargez la page pour avoir la version correspondante."
+                    )
+                    .into_any(),
                 }}</p>
                 <div class="standalone-actions">
                     <Button
@@ -254,7 +299,7 @@ pub fn Splash() -> impl IntoView {
                         on:click=|_| {
                             let _ = location().reload();
                         }
-                    >"Reload the page"</Button>
+                    >{t!("Reload the page", "Recharger la page")}</Button>
                     <MachinesButton/>
                 </div>
             </Standalone>
@@ -270,10 +315,10 @@ fn Away(last_seen: Option<Millis>) -> impl IntoView {
     view! {
         <p class="muted" role="status">
             {match last_seen {
-                Some(at) => view! { "Last seen "<Timestamp at/>". " }.into_any(),
+                Some(at) => view! { {t!("Last seen ", "Dernière connexion : ")}<Timestamp at/>". " }.into_any(),
                 None => ().into_any(),
             }}
-            "Check that the computer is on and that "{PRODUCT}" runs on it. This page goes on by itself."
+            {t!("Check that the computer is on and that ", "Vérifiez que l’ordinateur est allumé et que ")}{PRODUCT}{t!(" runs on it. This page goes on by itself.", " y tourne. Cette page reprendra toute seule.")}
         </p>
     }
 }
@@ -283,13 +328,14 @@ fn Away(last_seen: Option<Millis>) -> impl IntoView {
 fn Barred(name: Signal<String>) -> impl IntoView {
     let app = use_app();
     view! {
-        <Standalone title=Signal::derive(move || format!("{} is closed to browsers through Connect", name.get()))>
+        <Standalone title=Signal::derive(move || tf!("{} is closed to browsers through Connect", "{} refuse les navigateurs via Connect", name.get()))>
             <p class="muted">
-                "Its settings say so. The Android app and your own network still reach it. To let browsers in, run this on it:"
+                {t!("Its settings say so. The Android app and your own network still reach it. To let browsers in, run this on it:", "Ses réglages le demandent. L’application Android et votre réseau y accèdent toujours. Pour laisser entrer les navigateurs, lancez ceci dessus :")}
             </p>
+            // not translated
             <pre class="command">"rustycrew connect browsers full"</pre>
             <div class="standalone-actions">
-                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>"Try again"</Button>
+                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| app.net.wake()>{common::TRY_AGAIN.get()}</Button>
                 <MachinesButton/>
             </div>
         </Standalone>

@@ -41,7 +41,7 @@ pub use error::CoreError;
 pub use machines::Machine;
 pub use routes::{Route, RouteKind};
 pub use session::{Session, SessionState};
-pub use shell::{Keystore, Page, ShareLimits, ShellError, Vault, share_limits};
+pub use shell::{Keystore, Page, ShareLimits, ShellError, Vault, set_language, share_limits};
 pub use update::{Update, newer_release};
 pub use watch::{
     NoticeId, NoticeKind, PhoneCommand, PhoneNotice, Watch, WatchState, Watched, Watcher,

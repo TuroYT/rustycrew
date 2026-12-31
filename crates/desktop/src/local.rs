@@ -1,6 +1,7 @@
 //! The pages shown while there is no server to show: starting, and could not start.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 use std::{borrow::Cow, path::Path};
 use wry::http::{Response, header};
@@ -53,28 +54,46 @@ pub fn serve(path: &str, failure: &Failure, logs: &Path) -> Response<Cow<'static
 }
 
 fn starting() -> String {
+    let title = tf!("Starting {PRODUCT}", "Démarrage de {PRODUCT}");
     page(
-        &format!("Starting {PRODUCT}"),
-        &format!(r#"<p class="late muted" role="status">Starting {PRODUCT}...</p>"#),
+        &title,
+        &format!(r#"<p class="late muted" role="status">{title}...</p>"#),
     )
 }
 
 fn failed(reason: &str, logs: &Path) -> String {
-    let title = format!("{PRODUCT} could not start");
+    let title = tf!("{PRODUCT} could not start", "{PRODUCT} n’a pas pu démarrer");
     let version = env!("CARGO_PKG_VERSION");
     let (reason, logs) = (escape(reason), escape(&logs.display().to_string()));
+    let why = t!(
+        "Its server did not start, or stopped. This is the reason:",
+        "Son serveur n’a pas démarré, ou s’est arrêté. En voici la raison :"
+    );
+    let label = t!("Reason", "Raison");
+    let retry = common::TRY_AGAIN.get();
+    let copy = t!("Copy details", "Copier les détails");
+    let open_logs = t!("Open logs", "Ouvrir les journaux");
+    let quit = t!("Quit", "Quitter");
+    let kept = tf!(
+        "Version {version}. Logs: {logs}",
+        "Version {version}. Journaux : {logs}"
+    );
+    // Words of the script, quoted as it writes them.
+    let copied = serde_json::json!(t!("Copied", "Copié"));
+    let not_copied = serde_json::json!(t!("Could not copy", "Copie impossible"));
+    let again = serde_json::json!(copy);
     let body = format!(
         r#"<main>
 <h1>{title}</h1>
-<p>Its server did not start, or stopped. This is the reason:</p>
-<pre id="reason" tabindex="0" aria-label="Reason">{reason}</pre>
+<p>{why}</p>
+<pre id="reason" tabindex="0" aria-label="{label}">{reason}</pre>
 <div class="actions">
-<button class="primary" data-send="retry" autofocus>Try again</button>
-<button data-copy>Copy details</button>
-<button data-send="open_logs">Open logs</button>
-<button data-send="close">Quit</button>
+<button class="primary" data-send="retry" autofocus>{retry}</button>
+<button data-copy>{copy}</button>
+<button data-send="open_logs">{open_logs}</button>
+<button data-send="close">{quit}</button>
 </div>
-<p class="muted">Version {version}. Logs: {logs}</p>
+<p class="muted">{kept}</p>
 </main>
 <script>
 for (const button of document.querySelectorAll("[data-send]"))
@@ -84,12 +103,12 @@ copy.onclick = async () => {{
   const text = "{title} {version}\n" + document.getElementById("reason").textContent;
   try {{
     await navigator.clipboard.writeText(text);
-    copy.textContent = "Copied";
+    copy.textContent = {copied};
   }} catch {{
     getSelection().selectAllChildren(document.getElementById("reason"));
-    copy.textContent = document.execCommand("copy") ? "Copied" : "Could not copy";
+    copy.textContent = document.execCommand("copy") ? {copied} : {not_copied};
   }}
-  setTimeout(() => (copy.textContent = "Copy details"), 1500);
+  setTimeout(() => (copy.textContent = {again}), 1500);
 }};
 </script>"#
     );
@@ -98,9 +117,10 @@ copy.onclick = async () => {{
 
 fn page(title: &str, body: &str) -> String {
     let (cut, text) = (STANDARD.encode(CUT), STANDARD.encode(TEXT));
+    let lang = rustycrew_i18n::lang().tag();
     format!(
         r#"<!doctype html>
-<html lang="en">
+<html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <title>{title}</title>

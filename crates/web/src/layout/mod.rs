@@ -24,6 +24,7 @@ use crate::panel::Surface;
 use crate::router::Route;
 use crate::ui::{Kind, Size, button_classes};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use wasm_bindgen::{JsCast, closure::Closure};
 
 /// The sidebar is a sheet over the screen. Same width as in `styles/layout.css`.
@@ -52,6 +53,7 @@ struct Frame {
 }
 
 /// What gives way when something opens or closes beside it.
+// not translated: a selector
 const BESIDE: &str = ".main .lane, .main .topbar .crumbs";
 
 impl Frame {
@@ -214,6 +216,7 @@ pub fn Layout() -> impl IntoView {
                 <main
                     class="main" class:covered=move || maximized.get()
                     class:details-beside=move || frame.makes_room()
+                    // not translated: names the area in the page
                     data-area="Conversation" tabindex="-1"
                     inert=move || frame.panel_shown() && frame.panel_is_sheet()
                 >
@@ -349,11 +352,11 @@ fn screen(app: App, route: Route) -> AnyView {
         Route::Settings(_) | Route::Usage | Route::NotFound => {
             let home = app.router.href(Route::New { project: None });
             view! {
-                <WorkspaceHeader crumbs=|| view! { <Crumb>"Page not found"</Crumb> }/>
+                <WorkspaceHeader crumbs=|| view! { <Crumb>{t!("Page not found", "Page introuvable")}</Crumb> }/>
                 <div class="empty-page lane">
-                    <h2>"Nothing lives at this address."</h2>
-                    <p>"The thread may have been deleted, or the link is not complete."</p>
-                    <a class=button_classes(Kind::Primary, Size::Normal) href=home>"Start a new thread"</a>
+                    <h2>{t!("Nothing lives at this address.", "Il n’y a rien à cette adresse.")}</h2>
+                    <p>{t!("The thread may have been deleted, or the link is not complete.", "Le fil a peut-être été supprimé, ou le lien est incomplet.")}</p>
+                    <a class=button_classes(Kind::Primary, Size::Normal) href=home>{t!("Start a new thread", "Commencer un nouveau fil")}</a>
                 </div>
             }
             .into_any()

@@ -6,6 +6,7 @@ use super::mentions::{self, Entry, FOUND_SHOWN, Lookup, Pick, Suggest};
 use super::text::{self, Token, Trigger};
 use crate::app::use_app;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{FilesSearch, PrSearch, SkillsList};
 use rustycrew_proto::{AgentInfo, PrSummary, ProjectId, Skill, ThreadId};
 
@@ -133,6 +134,7 @@ impl Menu {
         match event.key().as_str() {
             "ArrowDown" if plain => self.current.set(mentions::step(at, &enabled, 1)),
             "ArrowUp" if plain => self.current.set(mentions::step(at, &enabled, -1)),
+            // not translated
             "Enter" | "Tab" if plain && !event.is_composing() && enabled.contains(&true) => {
                 self.pick(at);
             }
@@ -300,9 +302,9 @@ fn search(
 pub fn MenuList(menu: Menu) -> impl IntoView {
     let label = Signal::derive(move || {
         menu.active.with(|token| {
-            token
-                .as_ref()
-                .map_or("Commands", |token| mentions::title(token.trigger))
+            token.as_ref().map_or(t!("Commands", "Commandes"), |token| {
+                mentions::title(token.trigger)
+            })
         })
     });
     view! {

@@ -7,6 +7,7 @@ use crate::router::{Route, Section};
 use crate::ui::{Button, Icon, IconButton, Kind};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use std::cell::Cell;
 
 /// While an input method composes, a word is not finished: nothing is inserted.
@@ -133,9 +134,9 @@ pub fn MicButton(desk: Desk) -> impl IntoView {
         .on("composer.dictate", move || toggle(desk, sink));
     let label = Signal::derive(move || {
         if on.get() {
-            "Stop dictating".to_owned()
+            t!("Stop dictating", "Arrêter la dictée").to_owned()
         } else {
-            "Dictate".to_owned()
+            t!("Dictate", "Dicter").to_owned()
         }
     });
     view! {
@@ -163,9 +164,11 @@ pub fn Listening(desk: Desk) -> impl IntoView {
     let words = move || {
         let heard = dictation.heard.get();
         match dictation.phase.get() {
-            Phase::Asking => "Waiting for the microphone".to_owned(),
-            Phase::Finishing if heard.is_empty() => "Writing the last words".to_owned(),
-            _ if heard.is_empty() => "Listening".to_owned(),
+            Phase::Asking => t!("Waiting for the microphone", "En attente du micro").to_owned(),
+            Phase::Finishing if heard.is_empty() => {
+                t!("Writing the last words", "Écriture des derniers mots").to_owned()
+            }
+            _ if heard.is_empty() => t!("Listening", "À l’écoute").to_owned(),
             _ => heard,
         }
     };
@@ -185,24 +188,24 @@ pub fn Listening(desk: Desk) -> impl IntoView {
                     </p>
                     {move || dictation.reason.get().map(|reason| view! {
                         <p class="dictation-note" role="status">
-                            {reason} " The words come after each pause."
+                            {reason} {t!(" The words come after each pause.", " Les mots arrivent après chaque pause.")}
                         </p>
                     })}
                 </div>
                 <span class="unseen" role="status">
                     {move || match dictation.phase.get() {
-                        Phase::Listening => "Dictation is on. Escape cancels it.",
-                        Phase::Finishing => "Writing the last words.",
+                        Phase::Listening => t!("Dictation is on. Escape cancels it.", "La dictée est en cours. Échap l’annule."),
+                        Phase::Finishing => t!("Writing the last words.", "Écriture des derniers mots."),
                         Phase::Asking | Phase::Off => "",
                     }}
                 </span>
-                <Button kind=Kind::Ghost on:click=move |_| dictation.cancel()>"Cancel"</Button>
+                <Button kind=Kind::Ghost on:click=move |_| dictation.cancel()>{common::CANCEL.get()}</Button>
                 <Button
                     kind=Kind::Secondary
                     disabled=Signal::derive(move || dictation.phase.get() != Phase::Listening)
                     on:click=move |_| dictation.stop()
                 >
-                    "Done"
+                    {t!("Done", "Terminer")}
                 </Button>
             </div>
         </Show>
@@ -214,11 +217,11 @@ pub fn Listening(desk: Desk) -> impl IntoView {
                         kind=Kind::Secondary
                         on:click=move |_| app.router.go(Route::Settings(Section::General))
                     >
-                        "Add a key"
+                        {t!("Add a key", "Ajouter une clé")}
                     </Button>
                 })}
                 <IconButton
-                    icon=Icon::X label="Dismiss"
+                    icon=Icon::X label={t!("Dismiss", "Fermer")}
                     on:click=move |_| dictation.problem.set(None)
                 />
             </div>

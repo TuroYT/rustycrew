@@ -14,6 +14,7 @@ use crate::clock::{Elapsed, Timestamp, short_duration};
 use crate::state::thread::Row;
 use crate::ui::{Button, Glyph, Icon, Kind, Popover, Size, Spinner, button_classes};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::TurnInterrupt;
 use rustycrew_proto::*;
 use std::collections::BTreeMap;
@@ -52,9 +53,16 @@ pub fn row_view(row: Arc<Row>) -> AnyView {
             _ => None,
         })
         .into_any(),
-        ItemBody::Unknown => {
-            notice(NoticeLevel::Info, "Update to see this step".to_owned(), at).into_any()
-        }
+        ItemBody::Unknown => notice(
+            NoticeLevel::Info,
+            t!(
+                "Update to see this step",
+                "Mettez à jour pour voir cette étape"
+            )
+            .to_owned(),
+            at,
+        )
+        .into_any(),
     }
 }
 
@@ -68,7 +76,7 @@ fn Answer(row: Arc<Row>) -> impl IntoView {
         <article class="answer">
             <Markdown text streaming/>
             <Show when=move || blank.get() && !streaming.get()>
-                <p class="muted">"(empty response)"</p>
+                <p class="muted">{t!("(empty response)", "(réponse vide)")}</p>
             </Show>
         </article>
     }
@@ -80,7 +88,7 @@ fn progress(steps: &[PlanStep]) -> String {
         .iter()
         .filter(|s| s.status == StepStatus::Done)
         .count();
-    let count = format!("Tasks {done}/{}", steps.len());
+    let count = tf!("Tasks {done}/{}", "Tâches {done}/{}", steps.len());
     match current(steps) {
         Some(step) => format!("{count} · {}", flat(&step.text)),
         None => count,
@@ -96,9 +104,9 @@ pub fn current(steps: &[PlanStep]) -> Option<&PlanStep> {
 /// The mark of a step, and its state in words.
 pub fn mark(status: StepStatus) -> (Icon, &'static str) {
     match status {
-        StepStatus::Done => (Icon::Check, "Done"),
-        StepStatus::Active => (Icon::CircleDot, "In progress"),
-        StepStatus::Pending => (Icon::Circle, "To do"),
+        StepStatus::Done => (Icon::Check, common::DONE.get()),
+        StepStatus::Active => (Icon::CircleDot, t!("In progress", "En cours")),
+        StepStatus::Pending => (Icon::Circle, t!("To do", "À faire")),
     }
 }
 
@@ -131,7 +139,7 @@ pub fn Steps(#[prop(into)] steps: Signal<Vec<PlanStep>>) -> impl IntoView {
         view! {
             <li class=class class:drawn=seen>
                 <Glyph icon=Signal::derive(move || mark(status.get()).0)/>
-                <span class="unseen">{move || format!("{}: ", mark(status.get()).1)}</span>
+                <span class="unseen">{move || tf!("{}: ", "{} : ", mark(status.get()).1)}</span>
                 <span dir="auto">{text}</span>
             </li>
         }
@@ -265,7 +273,12 @@ fn short_answer(
     let question = match questions {
         [] => String::new(),
         [only] => flat(&only.text),
-        [first, rest @ ..] => format!("{} (+{} more)", flat(&first.text), rest.len()),
+        [first, rest @ ..] => tf!(
+            "{} (+{} more)",
+            "{} (+{} autres)",
+            flat(&first.text),
+            rest.len()
+        ),
     };
     let given: Vec<String> = questions
         .iter()
@@ -274,7 +287,7 @@ fn short_answer(
         .map(|answer| flat(answer))
         .collect();
     let answer = if given.is_empty() {
-        "No answer".to_owned()
+        t!("No answer", "Aucune réponse").to_owned()
     } else {
         given.join(", ")
     };
@@ -308,14 +321,26 @@ fn compacted(
     at: Millis,
 ) -> impl IntoView {
     let label = match state {
-        CompactState::Running => "Compacting context".to_owned(),
-        CompactState::Done => "Context compacted".to_owned(),
+        CompactState::Running => t!("Compacting context", "Compaction du contexte").to_owned(),
+        CompactState::Done => t!("Context compacted", "Contexte compacté").to_owned(),
         CompactState::Failed => match reason.filter(|reason| !reason.trim().is_empty()) {
-            Some(reason) => format!("Context compaction failed · {}", flat(&reason)),
-            None => "Context compaction failed".to_owned(),
+            Some(reason) => tf!(
+                "Context compaction failed · {}",
+                "Échec de la compaction du contexte · {}",
+                flat(&reason)
+            ),
+            None => t!(
+                "Context compaction failed",
+                "Échec de la compaction du contexte"
+            )
+            .to_owned(),
         },
-        CompactState::Stopped => "Context compaction stopped".to_owned(),
-        CompactState::Unknown => "Context compaction".to_owned(),
+        CompactState::Stopped => t!(
+            "Context compaction stopped",
+            "Compaction du contexte arrêtée"
+        )
+        .to_owned(),
+        CompactState::Unknown => t!("Context compaction", "Compaction du contexte").to_owned(),
     };
     let failed = state == CompactState::Failed;
     let icon = if failed {
@@ -331,8 +356,8 @@ fn compacted(
                 <span class:shine=running data-text=label.clone()>{label.clone()}</span>
                 {counts.filter(|_| state == CompactState::Done).map(|(before, after)| view! {
                     <span class="compacted tabular">
-                        {tokens(before)}<Glyph icon=Icon::ArrowRight/><span class="unseen">" to "</span>
-                        {tokens(after)}" tokens"
+                        {tokens(before)}<Glyph icon=Icon::ArrowRight/><span class="unseen">{t!(" to ", " à ")}</span>
+                        {tokens(after)}{t!(" tokens", " tokens")}
                     </span>
                 })}
             </span>
@@ -391,16 +416,18 @@ fn Setup(row: Arc<Row>) -> impl IntoView {
             thread_id: chat.id(),
         });
     };
-    let title = move || match (open.get(), failed.get()) {
+    let title = move || {
+        match (open.get(), failed.get()) {
         (true, _) => view! {
-            <span class="shine" data-text="Setting up worktree…">"Setting up worktree…"</span>
+            <span class="shine" data-text=t!("Setting up worktree…", "Préparation du worktree…")>{t!("Setting up worktree…", "Préparation du worktree…")}</span>
         }
         .into_any(),
-        (false, true) => "Worktree setup failed".into_any(),
-        (false, false) => "Worktree ready".into_any(),
+        (false, true) => t!("Worktree setup failed", "La préparation du worktree a échoué").into_any(),
+        (false, false) => t!("Worktree ready", "Worktree prêt").into_any(),
+    }
     };
     view! {
-        <section class="setup" aria-label="Worktree setup">
+        <section class="setup" aria-label=t!("Worktree setup", "Préparation du worktree")>
             <p class="setup-head">{title}<Elapsed start end=ended/></p>
             <ol class="steps">{steps}</ol>
             {move || tail.get().filter(|text| !text.is_empty()).map(|text| view! {
@@ -408,15 +435,15 @@ fn Setup(row: Arc<Row>) -> impl IntoView {
             })}
             <footer>
                 <Popover
-                    label="Worktree details" class=button_classes(Kind::GhostMuted, Size::Xs)
+                    label=t!("Worktree details", "Détails du worktree") class=button_classes(Kind::GhostMuted, Size::Xs)
                     content=move |_| view! { <Place/> }.into_any()
                 >
-                    "Details"
+                    {common::DETAILS.get()}
                 </Popover>
                 <Show when=move || chat.can_act()>
-                    <Button kind=Kind::GhostMuted size=Size::Xs on:click=terminal>"Open terminal"</Button>
+                    <Button kind=Kind::GhostMuted size=Size::Xs on:click=terminal>{t!("Open terminal", "Ouvrir le terminal")}</Button>
                     <Show when=move || open.get()>
-                        <Button kind=Kind::GhostMuted size=Size::Xs on:click=cancel>"Cancel"</Button>
+                        <Button kind=Kind::GhostMuted size=Size::Xs on:click=cancel>{common::CANCEL.get()}</Button>
                     </Show>
                 </Show>
             </footer>
@@ -426,12 +453,12 @@ fn Setup(row: Arc<Row>) -> impl IntoView {
 
 fn setup_step(step: SetupStep) -> impl IntoView {
     let (mark, class, state) = match step.state {
-        SetupState::Pending => (Some(Icon::Circle), "step", "To do"),
-        SetupState::Running => (None, "step step-active", "In progress"),
-        SetupState::Done => (Some(Icon::Check), "step step-done", "Done"),
-        SetupState::Failed => (Some(Icon::X), "step step-failed", "Failed"),
-        SetupState::Skipped => (Some(Icon::Minus), "step", "Skipped"),
-        SetupState::Unknown => (Some(Icon::CircleHelp), "step", "Unknown state"),
+        SetupState::Pending => (Some(Icon::Circle), "step", t!("To do", "À faire")),
+        SetupState::Running => (None, "step step-active", t!("In progress", "En cours")),
+        SetupState::Done => (Some(Icon::Check), "step step-done", common::DONE.get()),
+        SetupState::Failed => (Some(Icon::X), "step step-failed", common::FAILED.get()),
+        SetupState::Skipped => (Some(Icon::Minus), "step", t!("Skipped", "Ignoré")),
+        SetupState::Unknown => (Some(Icon::CircleHelp), "step", common::UNKNOWN_STATE.get()),
     };
     let took = step
         .started_at
@@ -443,9 +470,9 @@ fn setup_step(step: SetupStep) -> impl IntoView {
                 Some(icon) => view! { <Glyph icon/> }.into_any(),
                 None => view! { <Spinner/> }.into_any(),
             }}
-            <span class="unseen">{format!("{state}: ")}</span>
+            <span class="unseen">{tf!("{state}: ", "{state} : ")}</span>
             <span dir="auto">{step.label}</span>
-            {(step.state == SetupState::Skipped).then(|| view! { <span class="muted">"skipped"</span> })}
+            {(step.state == SetupState::Skipped).then(|| view! { <span class="muted">{t!("skipped", "ignoré")}</span> })}
             {took.map(|took| view! { <span class="step-time tabular">{took}</span> })}
         </li>
     }
@@ -458,9 +485,9 @@ fn Place() -> impl IntoView {
     let facts = chat.thread.get_untracked().map(|thread| {
         let project = chat.app.shell.project(&thread.project_id).map(|p| p.name);
         [
-            ("Project", project),
-            ("Branch", thread.workspace.branch),
-            ("Path", Some(thread.workspace.path)),
+            (common::PROJECT.get(), project),
+            (t!("Branch", "Branche"), thread.workspace.branch),
+            (common::PATH.get(), Some(thread.workspace.path)),
         ]
     });
     let line = |(name, value): (&'static str, Option<String>)| {

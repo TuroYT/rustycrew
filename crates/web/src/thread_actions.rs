@@ -14,6 +14,7 @@ use crate::ui::{Choice, Icon, MenuEntry, Overlay, Question, Renaming, Toast, cop
 use futures_util::future::join_all;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{
     EditorOpen, EditorsList, ProjectFromThread, SessionRestart, ThreadDelete, ThreadPatch,
     ThreadReorder, ThreadRetitle, ThreadSection, ThreadUpdate,
@@ -150,7 +151,7 @@ fn pin_back(app: App, before: &[Thread], order: &[ThreadId]) {
                 app,
                 threads(app, std::slice::from_ref(&thread.id)),
                 patch,
-                "Failed to pin thread",
+                t!("Failed to pin thread", "Impossible d’épingler le fil"),
                 |_| {},
             );
             continue;
@@ -179,7 +180,7 @@ pub fn settle(app: App, ids: &[ThreadId]) {
         app,
         open,
         settled(true),
-        "Failed to settle thread",
+        t!("Failed to settle thread", "Impossible de classer le fil"),
         move |done| {
             leave(app, &done, &cards);
             app.sidebar.undo.offer(Done::Settled, done.len(), move || {
@@ -200,7 +201,7 @@ pub fn unsettle(app: App, ids: &[ThreadId]) {
         app,
         threads(app, ids),
         patch,
-        "Failed to un-settle thread",
+        t!("Failed to un-settle thread", "Impossible de rouvrir le fil"),
         |_| {},
     );
 }
@@ -217,7 +218,10 @@ pub fn snooze(app: App, ids: &[ThreadId], until: Millis) {
         app,
         threads(app, ids),
         patch,
-        "Could not snooze thread",
+        t!(
+            "Could not snooze thread",
+            "Impossible de mettre le fil en pause"
+        ),
         move |done| {
             leave(app, &done, &cards);
             app.sidebar.undo.offer(Done::Snoozed, done.len(), move || {
@@ -237,7 +241,7 @@ pub fn wake(app: App, ids: &[ThreadId]) {
         app,
         threads(app, ids),
         patch,
-        "Failed to wake thread",
+        t!("Failed to wake thread", "Impossible de réveiller le fil"),
         |_| {},
     );
 }
@@ -251,7 +255,7 @@ fn pin(app: App, id: &ThreadId) {
         app,
         threads(app, std::slice::from_ref(id)),
         patch,
-        "Failed to pin thread",
+        t!("Failed to pin thread", "Impossible d’épingler le fil"),
         |_| {},
     );
 }
@@ -263,7 +267,7 @@ pub fn unpin(app: App, ids: &[ThreadId]) {
     if pinned.is_empty() {
         return;
     }
-    let title = question("Unpin", &pinned);
+    let title = question(common::UNPIN.get(), &pinned);
     let run = move || {
         let order = app
             .sidebar
@@ -277,7 +281,7 @@ pub fn unpin(app: App, ids: &[ThreadId]) {
             app,
             pinned.clone(),
             patch,
-            "Failed to unpin thread",
+            t!("Failed to unpin thread", "Impossible de désépingler le fil"),
             move |done| {
                 app.sidebar.undo.offer(Done::Unpinned, done.len(), move || {
                     pin_back(app, &done, &order);
@@ -286,10 +290,13 @@ pub fn unpin(app: App, ids: &[ThreadId]) {
         );
     };
     if app.prefs.with_untracked(|p| p.confirm_unpin) {
-        let body = "It goes back among the active threads.";
+        let body = t!(
+            "It goes back among the active threads.",
+            "Il revient parmi les fils actifs."
+        );
         app.ui.ask(
             Question::new(title, body),
-            vec![Choice::primary("Unpin", run)],
+            vec![Choice::primary(common::UNPIN.get(), run)],
         );
     } else {
         run();
@@ -327,7 +334,16 @@ pub fn mark_unread(app: App, ids: &[ThreadId]) {
     if ended.len() > 1 {
         ended.retain(|thread| thread.last_turn_ended_at.is_some());
     }
-    change(app, ended, patch, "Failed to mark thread unread", |_| {});
+    change(
+        app,
+        ended,
+        patch,
+        t!(
+            "Failed to mark thread unread",
+            "Impossible de marquer le fil comme non lu"
+        ),
+        |_| {},
+    );
 }
 
 pub fn archive(app: App, ids: &[ThreadId]) {
@@ -335,7 +351,7 @@ pub fn archive(app: App, ids: &[ThreadId]) {
     if found.is_empty() {
         return;
     }
-    let title = question("Archive", &found);
+    let title = question(t!("Archive", "Archiver"), &found);
     let archived = |on| ThreadPatch {
         archived: Some(on),
         ..ThreadPatch::default()
@@ -346,22 +362,25 @@ pub fn archive(app: App, ids: &[ThreadId]) {
             app,
             found.clone(),
             archived(true),
-            "Failed to archive thread",
+            t!("Failed to archive thread", "Impossible d’archiver le fil"),
             move |done| {
                 leave(app, &done, &cards);
                 app.sidebar.undo.offer(Done::Archived, done.len(), move || {
                     let ids: Vec<ThreadId> = done.iter().map(|thread| thread.id.clone()).collect();
-                    let failed = "Failed to restore thread";
+                    let failed = t!("Failed to restore thread", "Impossible de restaurer le fil");
                     change(app, threads(app, &ids), archived(false), failed, |_| {});
                 });
             },
         );
     };
     if app.prefs.with_untracked(|p| p.confirm_archive) {
-        let body = "It leaves the list. Archived threads are in the settings.";
+        let body = t!(
+            "It leaves the list. Archived threads are in the settings.",
+            "Il quitte la liste. Les fils archivés sont dans les réglages."
+        );
         app.ui.ask(
             Question::new(title, body),
-            vec![Choice::primary("Archive", run)],
+            vec![Choice::primary(t!("Archive", "Archiver"), run)],
         );
     } else {
         run();
@@ -390,7 +409,11 @@ fn delete(app: App, gone: Vec<Thread>, delete_worktree: bool) {
         for (thread, reply) in join_all(calls).await {
             match reply {
                 Ok(()) => gone.push(thread),
-                Err(error) => refuse(app, "Failed to delete thread", error.message),
+                Err(error) => refuse(
+                    app,
+                    t!("Failed to delete thread", "Impossible de supprimer le fil"),
+                    error.message,
+                ),
             }
         }
         leave(app, &gone, &cards);
@@ -400,8 +423,11 @@ fn delete(app: App, gone: Vec<Thread>, delete_worktree: bool) {
 /// `Delete thread “Fix login”?`, `Delete 3 threads?`
 fn question(verb: &str, threads: &[Thread]) -> String {
     match threads {
-        [thread] => format!("{verb} thread “{}”?", shorten(&thread.title, 60)),
-        threads => format!("{verb} {} threads?", threads.len()),
+        [thread] => {
+            let title = shorten(&thread.title, 60);
+            tf!("{verb} thread “{title}”?", "{verb} le fil « {title} » ?")
+        }
+        threads => tf!("{verb} {} threads?", "{verb} {} fils ?", threads.len()),
     }
 }
 
@@ -417,38 +443,51 @@ pub fn ask_delete(app: App, ids: &[ThreadId]) {
     let one = gone.len() == 1;
     let mut body = String::new();
     if gone.iter().any(|thread| thread.is_at_work()) {
-        body.push_str("Work in progress will be stopped. ");
+        body.push_str(t!(
+            "Work in progress will be stopped. ",
+            "Le travail en cours sera arrêté. "
+        ));
     }
     body.push_str(if one {
-        "This permanently clears conversation history for this thread."
+        t!(
+            "This permanently clears conversation history for this thread.",
+            "L’historique de la conversation de ce fil sera définitivement effacé."
+        )
     } else {
-        "This permanently clears the conversation history of these threads."
+        t!(
+            "This permanently clears the conversation history of these threads.",
+            "L’historique des conversations de ces fils sera définitivement effacé."
+        )
     });
     let worktree = gone.iter().find(|thread| owns_worktree(thread));
-    let title = question("Delete", &gone);
+    let title = question(common::DELETE.get(), &gone);
     let run = |with_worktree| {
         let gone = gone.clone();
         move || delete(app, gone.clone(), with_worktree)
     };
     let choices = match worktree {
-        None => vec![Choice::danger("Delete", run(false))],
+        None => vec![Choice::danger(common::DELETE.get(), run(false))],
         Some(thread) => {
             body.push_str(&if one {
-                format!(
-                    "\n\nIts worktree at {} can go too, along with any change that is not committed there. The branch stays.",
-                    thread.workspace.path
-                )
+                tf!("\n\nIts worktree at {} can go too, along with any change that is not committed there. The branch stays.", "\n\nSon worktree dans {} peut aussi être supprimé, avec toutes les modifications non commitées qu’il contient. La branche est conservée.", thread.workspace.path)
             } else {
-                "\n\nTheir worktrees can go too, along with any change that is not committed there. The branches stay.".to_owned()
+                t!(
+                    "\n\nTheir worktrees can go too, along with any change that is not committed there. The branches stay.",
+                    "\n\nLeurs worktrees peuvent aussi être supprimés, avec toutes les modifications non commitées qu’ils contiennent. Les branches sont conservées."
+                )
+                .to_owned()
             });
             let conversation_only = if one {
-                "Delete thread"
+                t!("Delete thread", "Supprimer le fil")
             } else {
-                "Delete threads"
+                t!("Delete threads", "Supprimer les fils")
             };
             vec![
                 Choice::secondary(conversation_only, run(false)),
-                Choice::danger("Delete with worktree", run(true)),
+                Choice::danger(
+                    t!("Delete with worktree", "Supprimer avec le worktree"),
+                    run(true),
+                ),
             ]
         }
     };
@@ -472,7 +511,14 @@ pub fn regenerate_titles(app: App, ids: &[ThreadId]) {
                     busy.remove(&id);
                 });
                 if let Err(error) = reply {
-                    refuse(app, "Failed to regenerate title", error.message);
+                    refuse(
+                        app,
+                        t!(
+                            "Failed to regenerate title",
+                            "Impossible de régénérer le titre"
+                        ),
+                        error.message,
+                    );
                 }
             });
     }
@@ -516,7 +562,11 @@ pub fn reorder(app: App, id: ThreadId, section: ThreadSection, before: Option<Th
     app.net.call_then(call, move |reply| {
         if let Err(error) = reply {
             touched.iter().for_each(|before| put_back(app, before));
-            refuse(app, "Failed to move thread", error.message);
+            refuse(
+                app,
+                t!("Failed to move thread", "Impossible de déplacer le fil"),
+                error.message,
+            );
         }
     });
 }
@@ -564,7 +614,7 @@ pub fn rename(app: App, id: &ThreadId) {
 
 pub fn copy_link(app: App, id: &ThreadId) {
     let link = app.link_to(Route::Thread(id.clone()));
-    copy(app, link, "Link");
+    copy(app, link, common::LINK.get());
 }
 
 /// Restarts the agent of a thread. Asks only when something would be interrupted.
@@ -580,8 +630,14 @@ pub fn restart_agent(app: App, id: ThreadId) {
             },
             move |()| {
                 app.ui.toasts.show(
-                    Toast::success("Agent session will restart")
-                        .text("Your next message restarts the agent. This conversation is kept."),
+                    Toast::success(t!(
+                        "Agent session will restart",
+                        "La session de l’agent va redémarrer"
+                    ))
+                    .text(t!(
+                        "Your next message restarts the agent. This conversation is kept.",
+                        "Votre prochain message relance l’agent. Cette conversation est conservée."
+                    )),
                 );
             },
         );
@@ -591,10 +647,10 @@ pub fn restart_agent(app: App, id: ThreadId) {
     }
     app.ui.ask(
         Question::new(
-            "Restart the agent now?",
-            "It is working. The turn stops here, and the conversation goes on with your next message.",
+            t!("Restart the agent now?", "Redémarrer l’agent maintenant ?"),
+            t!("It is working. The turn stops here, and the conversation goes on with your next message.", "Il travaille. Le tour s’arrête ici et la conversation reprendra avec votre prochain message."),
         ),
-        vec![Choice::danger("Stop and restart", restart)],
+        vec![Choice::danger(t!("Stop and restart", "Arrêter et redémarrer"), restart)],
     );
 }
 
@@ -607,8 +663,8 @@ fn open_editor(app: App, thread: &Thread) {
             .find(|editor| Some(&editor.id) == wanted.as_ref())
             .or_else(|| editors.first());
         let Some(editor) = chosen else {
-            let why = "No editor was found on the computer of the server, or this page is open from another one.";
-            return refuse(app, "Could not open the folder", why.into());
+            let why = t!("No editor was found on the computer of the server, or this page is open from another one.", "Aucun éditeur trouvé sur l’ordinateur du serveur, ou cette page est ouverte depuis un autre.");
+            return refuse(app, t!("Could not open the folder", "Impossible d’ouvrir le dossier"), why.into());
         };
         app.run(EditorOpen {
             folder: FolderRef::Thread(id),
@@ -630,18 +686,18 @@ fn on_threads(app: App, ids: &[ThreadId], label: impl Into<String>, run: Run) ->
 
 fn copy_other(app: App, thread: &Thread) -> MenuItem {
     let (id, workspace) = (thread.id.to_string(), thread.workspace.clone());
-    MenuEntry::submenu("Copy other", move || {
+    MenuEntry::submenu(t!("Copy other", "Copier autre chose"), move || {
         let entry = |label: &'static str, text: String| {
             MenuEntry::item(label, move || copy(app, text.clone(), label)).into()
         };
-        let mut entries = vec![entry("Thread ID", id.clone())];
+        let mut entries = vec![entry(t!("Thread ID", "ID du fil"), id.clone())];
         entries.extend(
             workspace
                 .branch
                 .clone()
-                .map(|branch| entry("Branch", branch)),
+                .map(|branch| entry(t!("Branch", "Branche"), branch)),
         );
-        entries.push(entry("Path", workspace.path.clone()));
+        entries.push(entry(common::PATH.get(), workspace.path.clone()));
         entries
     })
 }
@@ -654,30 +710,39 @@ pub fn open_project_settings(app: App) {
 pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     let ids = std::slice::from_ref(&thread.id);
     let on = |label: &str, run: Run| on_threads(app, ids, label, run);
-    let link = on("Copy link", |app, ids| copy_link(app, &ids[0]));
+    let link = on(common::COPY_LINK.get(), |app, ids| copy_link(app, &ids[0]));
     let copies = [link.into(), copy_other(app, thread).into()];
     if !untrack(|| app.shell.full_access()) {
         return copies.to_vec();
     }
     let mut entries: Vec<MenuEntry> = vec![
         if thread.pinned {
-            on("Unpin", unpin)
+            on(common::UNPIN.get(), unpin)
         } else {
-            on("Pin", |app, ids| pin(app, &ids[0]))
+            on(t!("Pin", "Épingler"), |app, ids| pin(app, &ids[0]))
         }
         .into(),
-        snooze_item(app, thread, "Snooze", "Wake").into(),
+        snooze_item(
+            app,
+            thread,
+            t!("Snooze", "Mettre en pause"),
+            t!("Wake", "Réveiller"),
+        )
+        .into(),
         if thread.settled_at.is_some() {
-            on("Un-settle", unsettle)
+            on(t!("Un-settle", "Rouvrir"), unsettle)
         } else {
-            on("Settle", settle)
+            on(t!("Settle", "Classer"), settle)
         }
         .into(),
-        on("Mark unread", mark_unread)
+        on(t!("Mark unread", "Marquer comme non lu"), mark_unread)
             .disabled(thread.last_turn_ended_at.is_none() || thread.is_unread())
             .into(),
         MenuEntry::Separator,
-        on("Rename…", |app, ids| rename(app, &ids[0])).into(),
+        on(t!("Rename…", "Renommer…"), |app, ids| {
+            rename(app, &ids[0])
+        })
+        .into(),
         retitle_item(app, thread).into(),
         MenuEntry::Separator,
     ];
@@ -686,7 +751,9 @@ pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     entries.extend(copies);
     entries.extend([
         MenuEntry::Separator,
-        on("Archive", archive).disabled(thread.is_at_work()).into(),
+        on(t!("Archive", "Archiver"), archive)
+            .disabled(thread.is_at_work())
+            .into(),
         delete_item(app, ids).into(),
     ]);
     entries
@@ -696,11 +763,23 @@ pub fn row_menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
 fn move_items(app: App, thread: &Thread) -> impl Iterator<Item = MenuItem> {
     let ids = std::slice::from_ref(&thread.id);
     let busy = thread.is_at_work();
-    let elsewhere = on_threads(app, ids, "Move to project…", |app, ids| {
-        app.ui.show(Overlay::MoveThread(ids[0].clone()));
-    });
+    let elsewhere = on_threads(
+        app,
+        ids,
+        t!("Move to project…", "Déplacer vers un projet…"),
+        |app, ids| {
+            app.ui.show(Overlay::MoveThread(ids[0].clone()));
+        },
+    );
     let has_none = app.shell.is_scratch_untracked(&thread.project_id);
-    let own = has_none.then(|| on_threads(app, ids, "Turn into project", turn_into_project));
+    let own = has_none.then(|| {
+        on_threads(
+            app,
+            ids,
+            t!("Turn into project", "Transformer en projet"),
+            turn_into_project,
+        )
+    });
     std::iter::once(elsewhere)
         .chain(own)
         .map(move |item| item.disabled(busy))
@@ -712,13 +791,17 @@ fn turn_into_project(app: App, ids: &[ThreadId]) {
         thread_id: ids[0].clone(),
     };
     app.net.call_then(call, move |reply| match reply {
-        Ok(project) => app
-            .ui
-            .toasts
-            .info(format!("\"{}\" is a project now", project.name)),
+        Ok(project) => app.ui.toasts.info(tf!(
+            "\"{}\" is a project now",
+            "« {} » est maintenant un projet",
+            project.name
+        )),
         Err(error) => refuse(
             app,
-            "Failed to turn the thread into a project",
+            t!(
+                "Failed to turn the thread into a project",
+                "Impossible de transformer le fil en projet"
+            ),
             error.message,
         ),
     });
@@ -741,9 +824,9 @@ fn retitle_item(app: App, thread: &Thread) -> MenuItem {
         .retitling
         .with_untracked(|busy| busy.contains(&thread.id));
     let label = if busy {
-        "Regenerating…"
+        t!("Regenerating…", "Régénération…")
     } else {
-        "Regenerate title"
+        t!("Regenerate title", "Régénérer le titre")
     };
     on_threads(
         app,
@@ -756,7 +839,11 @@ fn retitle_item(app: App, thread: &Thread) -> MenuItem {
 
 fn delete_item(app: App, ids: &[ThreadId]) -> MenuItem {
     let asks = app.prefs.with_untracked(|p| p.confirm_delete);
-    let label = if asks { "Delete…" } else { "Delete" };
+    let label = if asks {
+        t!("Delete…", "Supprimer…")
+    } else {
+        common::DELETE.get()
+    };
     on_threads(app, ids, label, ask_delete).danger()
 }
 
@@ -771,23 +858,33 @@ pub fn selection_menu(app: App, ids: &[ThreadId]) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
     let pinned = count(|thread| thread.pinned);
     if pinned > 0 {
-        entries.push(on("Unpin", pinned, unpin).into());
+        entries.push(on(common::UNPIN.get(), pinned, unpin).into());
     }
     let targets = ids.to_vec();
     let snooze = move || crate::sidebar::snooze::entries(app, targets.clone());
     entries.extend([
-        MenuEntry::submenu(format!("Snooze ({all})"), snooze).into(),
-        on("Settle", count(|t| t.settled_at.is_none()), settle).into(),
+        MenuEntry::submenu(tf!("Snooze ({all})", "Mettre en pause ({all})"), snooze).into(),
         on(
-            "Mark unread",
+            t!("Settle", "Classer"),
+            count(|t| t.settled_at.is_none()),
+            settle,
+        )
+        .into(),
+        on(
+            t!("Mark unread", "Marquer comme non lu"),
             count(|t| t.last_turn_ended_at.is_some()),
             mark_unread,
         )
         .into(),
         MenuEntry::Separator,
-        on("Regenerate titles", all, regenerate_titles).into(),
+        on(
+            t!("Regenerate titles", "Régénérer les titres"),
+            all,
+            regenerate_titles,
+        )
+        .into(),
         MenuEntry::Separator,
-        on("Delete", all, ask_delete).danger().into(),
+        on(common::DELETE.get(), all, ask_delete).danger().into(),
     ]);
     entries
 }
@@ -798,27 +895,50 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     let on = |label: &str, icon: Icon, run: Run| on_threads(app, ids, label, run).icon(icon);
     let keys = |id| untrack(|| app.commands.shortcut(id));
     let copies = [
-        on("Copy link", Icon::Link, |app, ids| copy_link(app, &ids[0]))
-            .shortcut(keys("thread.copy_link"))
-            .into(),
+        on(common::COPY_LINK.get(), Icon::Link, |app, ids| {
+            copy_link(app, &ids[0])
+        })
+        .shortcut(keys("thread.copy_link"))
+        .into(),
         copy_other(app, thread).icon(Icon::Copy).into(),
     ];
     if !untrack(|| app.shell.full_access()) {
         return copies.to_vec();
     }
     let pin_item = if thread.pinned {
-        on("Unpin thread", Icon::PinOff, unpin)
+        on(
+            t!("Unpin thread", "Désépingler le fil"),
+            Icon::PinOff,
+            unpin,
+        )
     } else {
-        on("Pin thread", Icon::Pin, |app, ids| pin(app, &ids[0]))
+        on(
+            t!("Pin thread", "Épingler le fil"),
+            Icon::Pin,
+            |app, ids| pin(app, &ids[0]),
+        )
     };
     let settle_item = if thread.settled_at.is_some() {
-        on("Un-settle thread", Icon::Undo2, unsettle)
+        on(
+            t!("Un-settle thread", "Rouvrir le fil"),
+            Icon::Undo2,
+            unsettle,
+        )
     } else {
-        on("Settle thread", Icon::CircleCheck, settle)
+        on(
+            t!("Settle thread", "Classer le fil"),
+            Icon::CircleCheck,
+            settle,
+        )
     };
     let (id, auto) = (thread.id.clone(), thread.auto_settle);
-    let auto_settle = MenuEntry::submenu("Auto-settle behavior", move || {
-        [("Follow settings", true), ("Never", false)]
+    let auto_settle = MenuEntry::submenu(
+        t!("Auto-settle behavior", "Classement automatique"),
+        move || {
+            [
+                (t!("Follow settings", "Suivre les réglages"), true),
+                (t!("Never", "Jamais"), false),
+            ]
             .map(|(label, value)| {
                 let id = id.clone();
                 let set = move || {
@@ -826,7 +946,10 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
                         auto_settle: Some(value),
                         ..ThreadPatch::default()
                     };
-                    let failed = "Failed to change auto-settle";
+                    let failed = t!(
+                        "Failed to change auto-settle",
+                        "Impossible de modifier le classement automatique"
+                    );
                     change(
                         app,
                         threads(app, std::slice::from_ref(&id)),
@@ -838,22 +961,34 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
                 MenuEntry::item(label, set).checked(auto == value).into()
             })
             .to_vec()
-    });
+        },
+    );
     let mut entries = vec![
         pin_item.shortcut(keys("thread.pin")).into(),
         settle_item.shortcut(keys("thread.settle")).into(),
-        snooze_item(app, thread, "Snooze", "Wake thread")
-            .icon(Icon::Clock)
-            .into(),
-        on("Rename thread", Icon::Pencil, |app, ids| {
-            rename(app, &ids[0])
-        })
+        snooze_item(
+            app,
+            thread,
+            t!("Snooze", "Mettre en pause"),
+            t!("Wake thread", "Réveiller le fil"),
+        )
+        .icon(Icon::Clock)
+        .into(),
+        on(
+            t!("Rename thread", "Renommer le fil"),
+            Icon::Pencil,
+            |app, ids| rename(app, &ids[0]),
+        )
         .shortcut(keys("thread.rename"))
         .into(),
         retitle_item(app, thread).icon(Icon::RefreshCw).into(),
-        on("Mark unread", Icon::MailOpen, mark_unread)
-            .disabled(thread.last_turn_ended_at.is_none())
-            .into(),
+        on(
+            t!("Mark unread", "Marquer comme non lu"),
+            Icon::MailOpen,
+            mark_unread,
+        )
+        .disabled(thread.last_turn_ended_at.is_none())
+        .into(),
         auto_settle.icon(Icon::Timer).into(),
         MenuEntry::Separator,
     ];
@@ -863,13 +998,19 @@ pub fn menu(app: App, thread: &Thread) -> Vec<MenuEntry> {
     entries.push(MenuEntry::Separator);
     entries.extend(copies);
     entries.extend([
-        MenuEntry::item("Project settings", move || open_project_settings(app))
-            .icon(Icon::Folder)
-            .into(),
+        MenuEntry::item(common::PROJECT_SETTINGS.get(), move || {
+            open_project_settings(app)
+        })
+        .icon(Icon::Folder)
+        .into(),
         MenuEntry::Separator,
-        on("Archive thread", Icon::Archive, archive)
-            .disabled(thread.is_at_work())
-            .into(),
+        on(
+            t!("Archive thread", "Archiver le fil"),
+            Icon::Archive,
+            archive,
+        )
+        .disabled(thread.is_at_work())
+        .into(),
         delete_item(app, ids).icon(Icon::Trash2).into(),
     ]);
     entries
@@ -935,11 +1076,16 @@ pub fn commands(app: App) {
         app.commands.on(id, move || {
             let targets = targets(app);
             if targets.is_empty() {
-                app.ui.toasts.info("Open a thread first");
+                app.ui
+                    .toasts
+                    .info(t!("Open a thread first", "Ouvrez d’abord un fil"));
             } else if untrack(|| app.shell.full_access()) {
                 run(app, &targets);
             } else {
-                app.ui.toasts.error("This device is read-only.");
+                app.ui.toasts.error(t!(
+                    "This device is read-only.",
+                    "Cet appareil est en lecture seule."
+                ));
             }
         });
     };
@@ -969,14 +1115,24 @@ pub fn commands(app: App) {
         app.commands.on(id, move || {
             match threads(app, &targets(app)).into_iter().next() {
                 Some(thread) => run(app, thread),
-                None => app.ui.toasts.info("Open a thread first"),
+                None => app
+                    .ui
+                    .toasts
+                    .info(t!("Open a thread first", "Ouvrez d’abord un fil")),
             }
         });
     };
     on_first("thread.copy_link", |app, thread| copy_link(app, &thread.id));
     on_first("thread.copy_pr", |app, thread| match thread.pull_request {
-        Some(pr) => copy(app, format!("#{}", pr.number), "Pull request number"),
-        None => app.ui.toasts.info("This thread has no pull request"),
+        Some(pr) => copy(
+            app,
+            format!("#{}", pr.number),
+            t!("Pull request number", "Numéro de pull request"),
+        ),
+        None => app.ui.toasts.info(t!(
+            "This thread has no pull request",
+            "Ce fil n’a pas de pull request"
+        )),
     });
 
     app.commands.on("thread.undo", move || {
@@ -996,7 +1152,10 @@ pub fn commands(app: App) {
     app.commands.on("thread.waiting", move || {
         let next = waiting(app);
         if next.is_none() {
-            app.ui.toasts.info("No thread is waiting for you");
+            app.ui.toasts.info(t!(
+                "No thread is waiting for you",
+                "Aucun fil n’attend votre action"
+            ));
         }
         go(next);
     });

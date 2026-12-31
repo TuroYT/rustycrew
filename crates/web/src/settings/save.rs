@@ -7,6 +7,7 @@
 
 use crate::app::App;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::SettingsSave;
 use rustycrew_proto::{RpcError, Settings, SettingsPatch};
 use std::collections::VecDeque;
@@ -179,8 +180,8 @@ pub fn Note(status: RwSignal<Status>) -> impl IntoView {
         <span class="save-status" role="status">
             {move || match status.get() {
                 Status::Idle => None,
-                Status::Saving => Some(view! { <span>"Saving"</span> }.into_any()),
-                Status::Saved => Some(view! { <span class="save-ok">"Saved"</span> }.into_any()),
+                Status::Saving => Some(view! { <span>{t!("Saving", "Enregistrement")}</span> }.into_any()),
+                Status::Saved => Some(view! { <span class="save-ok">{t!("Saved", "Enregistré")}</span> }.into_any()),
                 Status::Failed(message) => {
                     Some(view! { <span class="save-failed" role="alert">{message}</span> }.into_any())
                 }

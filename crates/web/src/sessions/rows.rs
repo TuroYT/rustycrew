@@ -1,11 +1,12 @@
 //! One folder of the list, and its sessions.
 
 use super::Finder;
-use super::pick::{Key, Scope, count_of, is_gone, is_wanted, key, open_words, ticked};
+use super::pick::{Key, Scope, Thing, count_of, is_gone, is_wanted, key, open_words, ticked};
 use crate::clock::{ago_long, full_date};
 use crate::router::Route;
 use crate::ui::{AgentLogo, Button, Checkbox, Glyph, Icon, Kind, Select, SelectOption, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{PastSession, ProjectId, SessionFolder};
 use std::collections::HashMap;
 
@@ -74,8 +75,8 @@ pub(super) fn Folder(
                     on:click=move |_| more.update(|more| *more += MANY)
                 >
                     {move || match hidden.get() {
-                        left if left > MANY => format!("Show {MANY} more of {left}"),
-                        left => format!("Show {left} more"),
+                        left if left > MANY => tf!("Show {MANY} more of {left}", "Afficher {MANY} de plus sur {left}"),
+                        left => tf!("Show {left} more", "Afficher {left} de plus"),
                     }}
                 </Button>
             </Show>
@@ -128,7 +129,10 @@ fn Head(
     view! {
         <header class="sessions-head">
             <Checkbox
-                label=Signal::derive(move || format!("All sessions of {}", of(|f| f.name.clone())()))
+                label=Signal::derive(move || {
+                    let name = of(|f| f.name.clone())();
+                    tf!("All sessions of {name}", "Toutes les sessions de {name}")
+                })
                 bare=true disabled=locked checked=Signal::derive(move || state.get().0)
                 partly=Signal::derive(move || state.get().1) on_change=change
             />
@@ -148,7 +152,7 @@ fn Head(
                 {move || folder.with(|f| f.as_ref().map(|f| finder.short(&f.path)))}
             </small>
             <small class="sessions-count">
-                {of(|folder| count_of(folder.sessions.len(), "session"))}
+                {of(|folder| count_of(folder.sessions.len(), Thing::Session))}
             </small>
         </header>
     }
@@ -161,7 +165,10 @@ const NO_PROJECT: &str = "";
 #[component]
 fn Gone(finder: Finder) -> impl IntoView {
     let places = Signal::derive(move || {
-        let mut options = vec![SelectOption::new(NO_PROJECT, "No project")];
+        let mut options = vec![SelectOption::new(
+            NO_PROJECT,
+            t!("No project", "Sans projet"),
+        )];
         finder.app.shell.projects.with(|projects| {
             options.extend(projects.iter().map(|project| SelectOption {
                 hint: finder.short(&project.path),
@@ -181,8 +188,8 @@ fn Gone(finder: Finder) -> impl IntoView {
     };
     view! {
         <div class="sessions-gone">
-            <span>"They can still be read, and go on in a folder of another project or in one of their own."</span>
-            <Select label="Bring them into" size=Size::Xs options=places value on_change=choose/>
+            <span>{t!("They can still be read, and go on in a folder of another project or in one of their own.", "Elles restent lisibles, et peuvent continuer dans le dossier d’un autre projet ou dans le leur.")}</span>
+            <Select label=t!("Bring them into", "Les placer dans") size=Size::Xs options=places value on_change=choose/>
         </div>
     }
 }
@@ -207,7 +214,7 @@ fn Row(
     let (ticked, changed, counted, opening) = (id.clone(), id.clone(), id.clone(), id);
     let count = move || {
         let count = messages.with(|messages| messages.get(&counted).copied());
-        count.map(|count| view! { <span>{count_of(count as usize, "message")}</span> })
+        count.map(|count| view! { <span>{count_of(count as usize, Thing::Message)}</span> })
     };
     let title = session.title.clone();
     let open = session.open_in.map(|holder| {
@@ -228,18 +235,22 @@ fn Row(
     let button = match session.thread_id.clone().filter(|_| !session.behind) {
         Some(thread) => view! {
             <Button
-                kind=Kind::Ghost size=Size::Xs attr:aria-label=format!("Open {title}")
+                kind=Kind::Ghost size=Size::Xs attr:aria-label=tf!("Open {title}", "Ouvrir {title}")
                 on:click=move |_| {
                     app.ui.close_overlay();
                     app.router.go(Route::Thread(thread.clone()));
                 }
             >
-                "Open"
+                {common::OPEN.get()}
             </Button>
         }
         .into_any(),
         None => {
-            let words = if session.behind { "Update" } else { "Import" };
+            let words = if session.behind {
+                t!("Update", "Mettre à jour")
+            } else {
+                t!("Import", "Importer")
+            };
             let session = session.clone();
             let run = move |_| {
                 let wanted = folder.with_untracked(|folder| {
@@ -254,7 +265,8 @@ fn Row(
             view! {
                 <Button
                     kind=Kind::Outline size=Size::Xs busy disabled=locked
-                    attr:aria-label=format!("{words} and open {title}") on:click=run
+                    attr:aria-label=tf!("{words} and open {title}", "{words} et ouvrir {title}")
+                    on:click=run
                 >
                     {words}
                 </Button>
@@ -284,8 +296,8 @@ fn Row(
                 <small>
                     {open}
                     {session.behind.then(|| view! {
-                        <span class="sessions-state" data-tip="It went on elsewhere since it was imported">
-                            "New messages"
+                        <span class="sessions-state" data-tip=t!("It went on elsewhere since it was imported", "Elle a continué ailleurs depuis son importation")>
+                            {t!("New messages", "Nouveaux messages")}
                         </span>
                     })}
                     <span data-tip=exact>{when}</span>

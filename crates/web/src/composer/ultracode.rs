@@ -129,6 +129,7 @@ pub fn UltracodeBurst(burst: Burst) -> impl IntoView {
                         {gear()}
                     </svg>
                 }).collect_view()}
+                // not translated
                 <span class="ultra-word cut-lg">"Ultracode"</span>
             </div>
         })}

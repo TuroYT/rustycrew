@@ -71,6 +71,24 @@ contract between server and client, the libraries (`store`, `agents`, `git`, `te
 depend on each other, `server` ties them together and `cli` is the `rustycrew` command.
 The web client is in `crates/web`.
 
+## Texts in English and French
+
+What people read is written in both languages, side by side, where it is shown
+(`use rustycrew_i18n::{t, tf, plural, common};`):
+
+```rust
+t!("Save key", "Enregistrer la clé")                 // a text
+tf!("Open {name}", "Ouvrir {name}")                  // with values in it
+plural!(n, ["{n} file", "{n} files"], ["{n} fichier", "{n} fichiers"])
+common::CANCEL.get()                                 // a word many screens show
+const SEND: Text = text!("Send", "Envoyer");         // a constant, read with SEND.get()
+```
+
+One language alone does not compile. `cargo test -p rustycrew-i18n` lists the texts that
+were never translated. For one that stays English (a name, a command), write
+`// not translated` above it. A word written the same in five places belongs in
+`crates/i18n/src/common.rs`. Dates and durations are in `crates/web/src/clock.rs`.
+
 ## Conventions
 
 - Commits, pull request titles and branch names follow
@@ -83,7 +101,8 @@ The web client is in `crates/web`.
   with that section as its notes and updates the packages of the AUR (`packaging/aur`). A tag such as
   `v0.3.0-rc.1` makes a pre-release, which takes its notes from "Unreleased" and stays out of the AUR.
 - If people who use RustyCrew will notice your change, add a line under "Unreleased" in `CHANGELOG.md`.
-- English everywhere: code, comments, messages and docs. Comments say why, not what.
+- English in code, comments, logs and docs; the interface is also in French. Comments say why,
+  not what.
 - Pure logic goes in plain functions with tests, including the edges: empty input, one
   item, the limit and one past it, multi-byte characters where text is cut.
 - No `unwrap` or `expect` outside tests. Errors tell the user what to do.

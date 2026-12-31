@@ -25,6 +25,7 @@ use crate::ui::{Icon, IconButton};
 use leptos::children::ViewFn;
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::{ContextUsage, PermissionMode, ProjectId, RunConfig, ThreadId};
 
 /// What the agent waits for, besides questions.
@@ -50,18 +51,42 @@ fn placeholder(
     wanted: Option<Wanted>,
 ) -> &'static str {
     match (blocker, question, wanted) {
-        (Some(Blocker::ReadOnly), ..) => "This device can only read",
-        (Some(Blocker::Archived), ..) => "Restore the thread to write in it",
-        (Some(Blocker::NoProject), ..) => "Choose a project above to start a thread",
-        (Some(Blocker::NoAgents), ..) => "Enable a provider in Settings to send a message",
+        (Some(Blocker::ReadOnly), ..) => t!(
+            "This device can only read",
+            "Cet appareil peut seulement lire"
+        ),
+        (Some(Blocker::Archived), ..) => t!(
+            "Restore the thread to write in it",
+            "Restaurez le fil pour y écrire"
+        ),
+        (Some(Blocker::NoProject), ..) => t!(
+            "Choose a project above to start a thread",
+            "Choisissez un projet ci-dessus pour démarrer un fil"
+        ),
+        (Some(Blocker::NoAgents), ..) => t!(
+            "Enable a provider in Settings to send a message",
+            "Activez un fournisseur dans les réglages pour envoyer"
+        ),
         (_, Some(question), _) => match (question.own_words, question.chosen) {
-            (false, _) => "Choose an option above",
-            (true, false) => "Type your answer",
-            (true, true) => "Type your own answer, or leave this blank to use the selected option",
+            (false, _) => t!("Choose an option above", "Choisissez une option ci-dessus"),
+            (true, false) => t!("Type your answer", "Saisissez votre réponse"),
+            (true, true) => t!(
+                "Type your own answer, or leave this blank to use the selected option",
+                "Saisissez votre réponse, ou laissez vide pour garder l’option choisie"
+            ),
         },
-        (.., Some(Wanted::Approval)) => "Send feedback to decline this request",
-        (.., Some(Wanted::Plan)) => "Send feedback to change this plan",
-        _ => "Ask anything. @ files, $ skills, / commands",
+        (.., Some(Wanted::Approval)) => t!(
+            "Send feedback to decline this request",
+            "Envoyez un retour pour refuser cette demande"
+        ),
+        (.., Some(Wanted::Plan)) => t!(
+            "Send feedback to change this plan",
+            "Envoyez un retour pour modifier ce plan"
+        ),
+        _ => t!(
+            "Ask anything. @ files, $ skills, / commands",
+            "Demandez. @ fichiers, $ skills, / commandes"
+        ),
     }
 }
 
@@ -418,7 +443,7 @@ fn Footer(desk: Desk, in_thread: Option<InThread>, burst: Burst) -> impl IntoVie
                 }
             />
             <IconButton
-                icon=Icon::Paperclip label="Attach files" command="composer.attach" disabled=read_only
+                icon=Icon::Paperclip label={t!("Attach files", "Joindre des fichiers")} command="composer.attach" disabled=read_only
                 on:click=move |_| { app.commands.run("composer.attach"); }
             />
             <div class="composer-controls">

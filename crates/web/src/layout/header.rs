@@ -1,6 +1,7 @@
 //! The bar at the top of a screen.
 
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 /// Where the screen is, and what it puts on the right. The fixed buttons of the window have
 /// their room kept at both ends.
@@ -15,7 +16,7 @@ pub fn WorkspaceHeader(
 ) -> impl IntoView {
     view! {
         <header class="topbar">
-            <nav class="crumbs" aria-label="Breadcrumb"><ol>{crumbs.run()}</ol></nav>
+            <nav class="crumbs" aria-label={t!("Breadcrumb", "Fil d’Ariane")}><ol>{crumbs.run()}</ol></nav>
             <div class="topbar-actions">{actions.run()}</div>
         </header>
     }

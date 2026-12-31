@@ -10,6 +10,7 @@ use crate::ui::{Button, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{self as wire, Joining, Me, check_name, check_password};
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 
 /// Longer than any code, so that nothing hostile fills the field.
@@ -47,7 +48,13 @@ fn Ask(code: RwSignal<String>, joining: RwSignal<Option<Joining>>) -> impl IntoV
         }
         let typed = code.get_untracked();
         if typed.trim().is_empty() {
-            problem.set(Some("Type the code of your link.".into()));
+            problem.set(Some(
+                t!(
+                    "Type the code of your link.",
+                    "Saisissez le code de votre lien."
+                )
+                .into(),
+            ));
             return;
         }
         problem.set(None);
@@ -68,21 +75,21 @@ fn Ask(code: RwSignal<String>, joining: RwSignal<Option<Joining>>) -> impl IntoV
         look();
     }
     view! {
-        <Standalone title=format!("Join {PRODUCT} Connect")>
+        <Standalone title=tf!("Join {PRODUCT} Connect", "Rejoindre {PRODUCT} Connect")>
             <p class="muted">
-                "The owner of this server sent you a link. Open it, or type its code here."
+                {t!("The owner of this server sent you a link. Open it, or type its code here.", "Le propriétaire de ce serveur vous a envoyé un lien. Ouvrez-le ou saisissez son code ici.")}
             </p>
             <form class="standalone-form" novalidate on:submit=move |event| {
                 event.prevent_default();
                 look();
             }>
                 <Field
-                    label="Code of the link" purpose=Purpose::Code value=code autofocus=true
+                    label={t!("Code of the link", "Code du lien")} purpose=Purpose::Code value=code autofocus=true
                     disabled=busy error=problem
                 />
                 <div class="standalone-actions">
                     <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit">
-                        {move || if busy.get() { "Checking the link" } else { "Continue" }}
+                        {move || if busy.get() { t!("Checking the link", "Vérification du lien") } else { common::CONTINUE.get() }}
                     </Button>
                 </div>
             </form>
@@ -98,12 +105,12 @@ fn Choose(code: String, joining: Joining) -> impl IntoView {
     let new_account = joining == Joining::Account;
     let (title, intro) = match &joining {
         Joining::Account => (
-            "Create your account".to_owned(),
-            "The owner of this server invited you. Choose a name and a password.".to_owned(),
+            t!("Create your account", "Créez votre compte").to_owned(),
+            t!("The owner of this server invited you. Choose a name and a password.", "Le propriétaire de ce serveur vous a invité. Choisissez un nom et un mot de passe.").to_owned(),
         ),
         Joining::Password { name } => (
-            format!("Choose a new password for {name}"),
-            "The owner of this server made this link for you. Every browser signed in to your account is signed out."
+            tf!("Choose a new password for {name}", "Choisissez un nouveau mot de passe pour {name}"),
+            t!("The owner of this server made this link for you. Every browser signed in to your account is signed out.", "Le propriétaire de ce serveur a créé ce lien pour vous. Tous les navigateurs connectés à votre compte sont déconnectés.")
                 .to_owned(),
         ),
     };
@@ -130,19 +137,19 @@ fn Choose(code: String, joining: Joining) -> impl IntoView {
             }>
                 {new_account.then(|| view! {
                     <Field
-                        label="Name" purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                        label={common::NAME.get()} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
                         error=form.error(Place::Name)
-                        hint="Letters from A to Z, digits, dots, dashes and underscores."
+                        hint={t!("Letters from A to Z, digits, dots, dashes and underscores.", "Lettres de A à Z, chiffres, points, tirets et tirets bas.")}
                     />
                 })}
                 <Field
-                    label="Password" purpose=Purpose::NewPassword value=password
+                    label={common::PASSWORD.get()} purpose=Purpose::NewPassword value=password
                     autofocus=!new_account disabled=form.busy
                     error=form.error(Place::Password) hint=password_rule()
                 />
                 <Submit
-                    form label=if new_account { "Create account" } else { "Save password" }
-                    busy_label=if new_account { "Creating account" } else { "Saving password" }
+                    form label=if new_account { t!("Create account", "Créer le compte") } else { t!("Save password", "Enregistrer le mot de passe") }
+                    busy_label=if new_account { t!("Creating account", "Création du compte") } else { t!("Saving password", "Enregistrement") }
                 />
             </form>
         </Standalone>
@@ -154,10 +161,10 @@ fn Choose(code: String, joining: Joining) -> impl IntoView {
 pub fn SignedInAlready(me: Signal<Option<Me>>) -> impl IntoView {
     let name = move || me.get().map(|me| me.name).unwrap_or_default();
     view! {
-        <Block title="This link is for someone who is signed out">
+        <Block title={t!("This link is for someone who is signed out", "Ce lien s’ouvre en étant déconnecté")}>
             <p class="srow-plain">
-                "You are signed in as " <strong>{name}</strong>
-                ". Use Sign out above, then open the link again."
+                {t!("You are signed in as ", "Vous êtes connecté en tant que ")} <strong>{name}</strong>
+                {t!(". Use Sign out above, then open the link again.", ". Utilisez « Se déconnecter » en haut, puis rouvrez le lien.")}
             </p>
         </Block>
     }

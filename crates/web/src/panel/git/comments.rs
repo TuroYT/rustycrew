@@ -5,6 +5,7 @@ use crate::prefs::storage;
 use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Glyph, Icon, Kind, MenuButton, MenuEntry, Size, button_classes};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{PrComment, ReviewDecision};
 use serde::{Deserialize, Serialize};
 
@@ -40,8 +41,15 @@ fn arranged(comments: &[PrComment], filter: Filter, newest_first: bool) -> Vec<P
 
 fn all_hidden(total: usize) -> String {
     match total {
-        1 => "The only comment is hidden by the filter.".into(),
-        total => format!("All {total} comments are hidden by the filter."),
+        1 => t!(
+            "The only comment is hidden by the filter.",
+            "Le seul commentaire est masqué par le filtre."
+        )
+        .into(),
+        total => tf!(
+            "All {total} comments are hidden by the filter.",
+            "Les {total} commentaires sont tous masqués par le filtre."
+        ),
     }
 }
 
@@ -67,28 +75,32 @@ pub fn Comments(
     view! {
         <section>
             <header class="request-comments">
-                <h3>{format!("Comments ({total})")}</h3>
+                <h3>{tf!("Comments ({total})", "Commentaires ({total})")}</h3>
                 <Show when=move || { total > 0 }>
                     <FilterMenu filter hidden/>
                 </Show>
                 <Show when=move || { total > 1 }>
                     <Button kind=Kind::GhostMuted size=Size::Xs icon=Icon::ArrowUpDown on:click=turn>
-                        {move || if newest_first.get() { "Newest first" } else { "Oldest first" }}
+                        {move || if newest_first.get() {
+                                t!("Newest first", "Plus récents d’abord")
+                            } else {
+                                t!("Oldest first", "Plus anciens d’abord")
+                            }}
                     </Button>
                 </Show>
             </header>
             {reviews_error.map(|error| view! {
                 <div class="request-unread" role="alert">
                     <p class="note note-error">
-                        "Reviews could not be loaded, so some may be missing here. "{error}
+                        {t!("Reviews could not be loaded, so some may be missing here. ", "Les relectures n’ont pas pu être chargées, il peut en manquer ici. ")}{error}
                     </p>
                     <Button
                         kind=Kind::Outline size=Size::Xs busy=asking
                         on:click=move |event| on_retry.run(event)
-                    >"Try again"</Button>
+                    >{common::TRY_AGAIN.get()}</Button>
                 </div>
             })}
-            {(total == 0 && is_whole).then(|| view! { <p class="note">"No comments yet."</p> })}
+            {(total == 0 && is_whole).then(|| view! { <p class="note">{t!("No comments yet.", "Aucun commentaire pour le moment.")}</p> })}
             <Show when=move || { total > 0 && hidden.get() == total }>
                 <p class="note">{all_hidden(total)}</p>
             </Show>
@@ -105,16 +117,19 @@ fn FilterMenu(filter: RwSignal<Filter>, hidden: Memo<usize>) -> impl IntoView {
     };
     let entries = move || {
         vec![
-            MenuEntry::heading("Show"),
-            MenuEntry::item("Bot comments", move || {
+            MenuEntry::heading(t!("Show", "Afficher")),
+            MenuEntry::item(t!("Bot comments", "Commentaires de bots"), move || {
                 toggle(|filter| filter.bots = !filter.bots);
             })
             .checked(Signal::derive(move || filter.get().bots))
             .stay()
             .into(),
-            MenuEntry::item("Resolved or dismissed", move || {
-                toggle(|filter| filter.settled = !filter.settled);
-            })
+            MenuEntry::item(
+                t!("Resolved or dismissed", "Résolus ou écartés"),
+                move || {
+                    toggle(|filter| filter.settled = !filter.settled);
+                },
+            )
             .checked(Signal::derive(move || filter.get().settled))
             .stay()
             .into(),
@@ -122,14 +137,15 @@ fn FilterMenu(filter: RwSignal<Filter>, hidden: Memo<usize>) -> impl IntoView {
     };
     view! {
         <MenuButton
-            label="Filter comments"
+            label={t!("Filter comments", "Filtrer les commentaires")}
             class=button_classes(Kind::GhostMuted, Size::Xs)
             entries
         >
             <Glyph icon=Icon::ListFilter/>
             {move || match hidden.get() {
-                0 => "Filter".to_owned(),
-                hidden => format!("{hidden} hidden"),
+                0 => t!("Filter", "Filtrer").to_owned(),
+                1 => t!("1 hidden".to_owned(), "1 masqué".to_owned()),
+                hidden => tf!("{hidden} hidden", "{hidden} masqués"),
             }}
         </MenuButton>
     }
@@ -137,8 +153,11 @@ fn FilterMenu(filter: RwSignal<Filter>, hidden: Memo<usize>) -> impl IntoView {
 
 fn verdict_badge(verdict: ReviewDecision) -> Option<(&'static str, &'static str)> {
     match verdict {
-        ReviewDecision::Approved => Some(("review-approved", "Approved")),
-        ReviewDecision::ChangesRequested => Some(("review-changes", "Changes requested")),
+        ReviewDecision::Approved => Some(("review-approved", t!("Approved", "Approuvée"))),
+        ReviewDecision::ChangesRequested => Some((
+            "review-changes",
+            t!("Changes requested", "Modifications demandées"),
+        )),
         ReviewDecision::ReviewRequired | ReviewDecision::None => None,
     }
 }
@@ -146,8 +165,8 @@ fn verdict_badge(verdict: ReviewDecision) -> Option<(&'static str, &'static str)
 #[component]
 fn Comment(comment: PrComment) -> impl IntoView {
     let settled = match comment.place {
-        Some(_) => "Resolved",
-        None => "Dismissed",
+        Some(_) => t!("Resolved", "Résolu"),
+        None => t!("Dismissed", "Écarté"),
     };
     let is_settled = comment.settled;
     let place = comment.place.clone().map(|place| match place.line {
@@ -179,14 +198,14 @@ fn Message(comment: PrComment, children: Children) -> impl IntoView {
     view! {
         <header>
             <strong dir="auto">{comment.author}</strong>
-            {comment.bot.then(|| view! { <span class="badge badge-outline">"Bot"</span> })}
+            {comment.bot.then(|| view! { <span class="badge badge-outline">"Bot"</span> /* not translated */ })}
             {children()}
             <Ago at=comment.created_at/>
             {comment.url.map(|url| view! {
                 <a
                     href=url target="_blank" rel="noopener noreferrer"
-                    aria-label="Open the comment in the browser"
-                    data-tip="Open the comment in the browser"
+                    aria-label={t!("Open the comment in the browser", "Ouvrir le commentaire dans le navigateur")}
+                    data-tip={t!("Open the comment in the browser", "Ouvrir le commentaire dans le navigateur")}
                 ><Glyph icon=Icon::ExternalLink/></a>
             })}
         </header>

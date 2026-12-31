@@ -1,0 +1,13 @@
+[package]
+name = "rustycrew-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "The languages of the RustyCrew interface: each text is written in all of them where it is used"
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -224,7 +224,10 @@ class MachineActivity : Screen(), PageHost {
                 if (session != null || app.machineInFront != null) connect()
             }
             "back" -> back.isEnabled = message.getBoolean("closes")
-            "look" -> look(message.getBoolean("dark"))
+            "look" -> {
+                look(message.getBoolean("dark"))
+                speak(message.optString("language"))
+            }
             "machines" -> finish()
             "lock" -> setLock(message.getBoolean("on"))
             "check" -> app.updates.check()
@@ -323,7 +326,7 @@ class MachineActivity : Screen(), PageHost {
             keep(file)
             getString(R.string.saved, file.name)
         } catch (error: IOException) {
-            getString(R.string.not_saved, file.name, error.message)
+            getString(R.string.not_saved, file.name, why(error))
         }
         Toast.makeText(this, outcome, Toast.LENGTH_LONG).show()
     }

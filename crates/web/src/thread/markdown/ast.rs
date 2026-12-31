@@ -4,6 +4,7 @@ use super::table::Table;
 use pulldown_cmark::{
     Alignment, BrokenLink, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag,
 };
+use rustycrew_i18n::common;
 use std::collections::BTreeMap;
 
 /// Where the reference links of a text point, by lowercase label.
@@ -200,7 +201,10 @@ fn summary<'a>(html: &'a str, references: &References) -> (Vec<Inline>, &'a str)
         Some((inside, end))
     });
     let Some((start, end)) = found else {
-        return (vec![Inline::Text("Details".into())], without_end(body));
+        return (
+            vec![Inline::Text(common::DETAILS.get().into())],
+            without_end(body),
+        );
     };
     let title = match parse(body[start..end].trim(), references)
         .into_iter()

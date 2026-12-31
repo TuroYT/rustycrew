@@ -11,6 +11,7 @@ use capture::{Capture, Failure, Part};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{DictationAudio, DictationCancel, DictationStart, DictationStop};
 use rustycrew_proto::{DictationEvent, DictationId};
 
@@ -138,7 +139,11 @@ impl Dictation {
         }
         this.problem.set(None);
         if !has_key {
-            let words = "Dictation needs a key of OpenRouter.".into();
+            let words = t!(
+                "Dictation needs a key of OpenRouter.",
+                "La dictée nécessite une clé OpenRouter."
+            )
+            .into();
             return this.say(owner, words, true);
         }
         let capture = match Capture::new() {
@@ -207,7 +212,7 @@ impl Dictation {
             }
             Part::Done => self.send_stop(number),
             Part::Lost => {
-                let words = "The microphone stopped.".to_owned();
+                let words = t!("The microphone stopped.", "Le micro s’est arrêté.").to_owned();
                 self.session
                     .update_value(|session| session.refused = Some(words));
                 self.stop();
@@ -325,8 +330,12 @@ impl Dictation {
 
     fn lost_the_server(&self) {
         if self.phase.get_untracked() != Phase::Off {
-            let words = "The connection to the server was lost, so dictation stopped. \
-                The words already written stay.";
+            let words = t!(
+                "The connection to the server was lost, so dictation stopped. \
+                The words already written stay.",
+                "La connexion au serveur est perdue, la dictée s’est arrêtée. \
+                Les mots déjà écrits restent."
+            );
             self.end(self.number(), Some(words.into()));
         }
     }

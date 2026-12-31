@@ -20,6 +20,7 @@ use crate::state::open::Place;
 use crate::state::thread::Row;
 use crate::ui::{Button, Glyph, Icon, Kind as Look, Size, Spinner};
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::*;
 use std::collections::HashSet;
 
@@ -403,11 +404,11 @@ fn Older(show_older: Callback<()>) -> impl IntoView {
     view! {
         <Rule busy=loading on_press=show_older>
             {move || if loading.get() {
-                view! { <Spinner/>"Loading earlier turns…" }.into_any()
+                view! { <Spinner/>{t!("Loading earlier turns…", "Chargement des tours précédents…")} }.into_any()
             } else if let Some(problem) = problem.get() {
-                format!("Earlier turns could not be loaded. {problem} Press to try again.").into_any()
+                tf!("Earlier turns could not be loaded. {problem} Press to try again.", "Impossible de charger les tours précédents. {problem} Appuyez pour réessayer.").into_any()
             } else {
-                "Load earlier turns".into_any()
+                t!("Load earlier turns", "Charger les tours précédents").into_any()
             }}
         </Rule>
     }
@@ -431,13 +432,16 @@ fn Origin() -> impl IntoView {
             let (icon, text, tip) = match kind {
                 OriginKind::Fork => (
                     Icon::GitFork,
-                    format!("Forked from {title}"),
-                    "Open source conversation",
+                    tf!("Forked from {title}", "Fork de {title}"),
+                    t!(
+                        "Open source conversation",
+                        "Ouvrir la conversation d’origine"
+                    ),
                 ),
                 OriginKind::Delegate => (
                     Icon::Bot,
-                    format!("Subagent of {title}"),
-                    "Open parent thread",
+                    tf!("Subagent of {title}", "Sous-agent de {title}"),
+                    t!("Open parent thread", "Ouvrir le fil parent"),
                 ),
                 _ => return None,
             };
@@ -456,8 +460,8 @@ fn Origin() -> impl IntoView {
 fn Empty() -> impl IntoView {
     view! {
         <div class="timeline-empty">
-            <h2 class="cut-lg">"No messages yet"</h2>
-            <p>"Send a message to start the conversation."</p>
+            <h2 class="cut-lg">{t!("No messages yet", "Aucun message pour l’instant")}</h2>
+            <p>{t!("Send a message to start the conversation.", "Envoyez un message pour commencer la conversation.")}</p>
         </div>
     }
 }
@@ -478,7 +482,7 @@ fn Pill() -> impl IntoView {
                     on:pointerdown=move |event| event.prevent_default()
                     on:click=move |_| chat.scroller.to_end()
                 >
-                    "Scroll to end"
+                    {t!("Scroll to end", "Aller à la fin")}
                     {move || waiting.get().map(|text| view! { <span class="muted">{format!("· {text}")}</span> })}
                 </Button>
             </div>
@@ -488,8 +492,8 @@ fn Pill() -> impl IntoView {
 
 fn summary(requests: usize, queued: usize) -> Option<String> {
     let parts: Vec<String> = [
-        (requests > 0).then(|| "Waiting for you".to_owned()),
-        (queued > 0).then(|| format!("{queued} queued")),
+        (requests > 0).then(|| t!("Waiting for you", "En attente de vous").to_owned()),
+        (queued > 0).then(|| tf!("{queued} queued", "{queued} en file")),
     ]
     .into_iter()
     .flatten()

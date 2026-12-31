@@ -9,6 +9,7 @@ pub use chord::{Chord, ChordError};
 pub use when::{Context, NAMES, When, WhenError};
 
 use crate::{Keybinding, Settings};
+use rustycrew_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn spec(id: &str) -> Option<&'static Spec> {
@@ -106,9 +107,11 @@ pub fn check_chord(chord: &Chord, when: &str) -> Result<(), String> {
     let printable = chord.key.chars().count() == 1 || chord.key == "space";
     let guarded = when.contains("!editableFocus") || when.contains("usagePageOpen");
     if printable && !modified && !guarded {
-        return Err(
-            "Add Ctrl, Alt or Cmd to this key, or typing it would trigger the command.".into(),
-        );
+        return Err(t!(
+            "Add Ctrl, Alt or Cmd to this key, or typing it would trigger the command.",
+            "Ajoutez Ctrl, Alt ou Cmd à cette touche, sinon la taper déclencherait la commande."
+        )
+        .into());
     }
     Ok(())
 }

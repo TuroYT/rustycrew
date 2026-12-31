@@ -11,6 +11,7 @@ use crate::ui::{Button, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{self as wire, MIN_PASSWORD_CHARS, check_name, check_password};
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::PRODUCT;
 
 /// What is wrong with a form: under one field, or under all of them.
@@ -105,7 +106,10 @@ pub(super) fn Submit(form: Form, label: &'static str, busy_label: &'static str) 
 }
 
 pub(super) fn password_rule() -> String {
-    format!("{MIN_PASSWORD_CHARS} characters or more.")
+    tf!(
+        "{MIN_PASSWORD_CHARS} characters or more.",
+        "{MIN_PASSWORD_CHARS} caractères au minimum."
+    )
 }
 
 /// The first start: whoever has the code of the log becomes the owner.
@@ -121,34 +125,40 @@ pub fn SetUp() -> impl IntoView {
             browser: device_name(),
         };
         let checks = vec![
-            (Place::Code, given(&filled.code, "Type the setup code.")),
+            (
+                Place::Code,
+                given(
+                    &filled.code,
+                    t!("Type the setup code.", "Saisissez le code d’installation."),
+                ),
+            ),
             (Place::Name, check_name(&filled.name)),
             (Place::Password, check_password(&filled.password)),
         ];
         form.send(checks, async move { api::set_up(&filled).await });
     };
     view! {
-        <Standalone title=format!("Set up {PRODUCT} Connect")>
+        <Standalone title=tf!("Set up {PRODUCT} Connect", "Configurer {PRODUCT} Connect")>
             <p class="muted">
-                "This server has no owner yet. Your account will manage it, and will list the machines you add."
+                {t!("This server has no owner yet. Your account will manage it, and will list the machines you add.", "Ce serveur n’a pas encore de propriétaire. Votre compte le gérera et listera les machines que vous ajoutez.")}
             </p>
             <form class="standalone-form" novalidate on:submit=move |event| {
                 event.prevent_default();
                 submit();
             }>
                 <Field
-                    label="Setup code" purpose=Purpose::Code value=code autofocus=true disabled=form.busy
-                    error=form.error(Place::Code) hint="It is in the log of the server, new at each start."
+                    label={t!("Setup code", "Code d’installation")} purpose=Purpose::Code value=code autofocus=true disabled=form.busy
+                    error=form.error(Place::Code) hint={t!("It is in the log of the server, new at each start.", "Il est dans le journal du serveur et change à chaque démarrage.")}
                 />
                 <Field
-                    label="Name" purpose=Purpose::Name value=name disabled=form.busy
-                    error=form.error(Place::Name) hint="Letters from A to Z, digits, dots, dashes and underscores."
+                    label={common::NAME.get()} purpose=Purpose::Name value=name disabled=form.busy
+                    error=form.error(Place::Name) hint={t!("Letters from A to Z, digits, dots, dashes and underscores.", "Lettres de A à Z, chiffres, points, tirets et tirets bas.")}
                 />
                 <Field
-                    label="Password" purpose=Purpose::NewPassword value=password disabled=form.busy
+                    label={common::PASSWORD.get()} purpose=Purpose::NewPassword value=password disabled=form.busy
                     error=form.error(Place::Password) hint=password_rule()
                 />
-                <Submit form label="Create account" busy_label="Creating account"/>
+                <Submit form label={t!("Create account", "Créer le compte")} busy_label={t!("Creating account", "Création du compte")}/>
             </form>
         </Standalone>
     }
@@ -196,12 +206,12 @@ fn SignUp(adding: bool, sign_in: impl Fn() + Copy + Send + Sync + 'static) -> im
         form.send(checks, async move { api::sign_up(&filled).await });
     };
     view! {
-        <Standalone title="Create an account">
+        <Standalone title={t!("Create an account", "Créer un compte")}>
             <p class="muted">
                 {if adding {
-                    "Create an account to add your computer. It takes a name and a password."
+                    t!("Create an account to add your computer. It takes a name and a password.", "Créez un compte pour ajouter votre ordinateur. Il suffit d’un nom et d’un mot de passe.")
                 } else {
-                    "A name and a password are all it takes."
+                    t!("A name and a password are all it takes.", "Il suffit d’un nom et d’un mot de passe.")
                 }}
             </p>
             <form class="standalone-form" novalidate on:submit=move |event| {
@@ -209,26 +219,26 @@ fn SignUp(adding: bool, sign_in: impl Fn() + Copy + Send + Sync + 'static) -> im
                 submit();
             }>
                 <Field
-                    label="Name" purpose=Purpose::Name value=name autofocus=true disabled=form.busy
-                    error=form.error(Place::Name) hint="Letters from A to Z, digits, dots, dashes and underscores."
+                    label={common::NAME.get()} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                    error=form.error(Place::Name) hint={t!("Letters from A to Z, digits, dots, dashes and underscores.", "Lettres de A à Z, chiffres, points, tirets et tirets bas.")}
                 />
                 <Field
-                    label="Password" purpose=Purpose::NewPassword value=password disabled=form.busy
+                    label={common::PASSWORD.get()} purpose=Purpose::NewPassword value=password disabled=form.busy
                     error=form.error(Place::Password) hint=password_rule()
                 />
                 <Show when=move || legal.get()>
                     <p class="note">
-                        "By creating an account you accept the "
-                        <a class="connect-link" href=Page::Terms.path() target="_blank" rel="noopener">"terms of use"</a>
-                        " (in French)."
+                        {t!("By creating an account you accept the ", "En créant un compte, vous acceptez les ")}
+                        <a class="connect-link" href=Page::Terms.path() target="_blank" rel="noopener">{t!("terms of use", "conditions d’utilisation")}</a>
+                        "."
                     </p>
                 </Show>
-                <Submit form label="Create account" busy_label="Creating account"/>
+                <Submit form label={t!("Create account", "Créer le compte")} busy_label={t!("Creating account", "Création du compte")}/>
             </form>
             <p class="standalone-note">
                 <span>
-                    "Already have an account? "
-                    <button type="button" class="connect-link" on:click=move |_| sign_in()>"Sign in"</button>
+                    {t!("Already have an account? ", "Vous avez déjà un compte ? ")}
+                    <button type="button" class="connect-link" on:click=move |_| sign_in()>{t!("Sign in", "Se connecter")}</button>
                 </span>
             </p>
             <LegalLinks/>
@@ -251,44 +261,50 @@ fn SignIn(
             browser: device_name(),
         };
         let checks = vec![
-            (Place::Name, given(&filled.name, "Type your name.")),
+            (
+                Place::Name,
+                given(&filled.name, t!("Type your name.", "Saisissez votre nom.")),
+            ),
             (
                 Place::Password,
-                given(&filled.password, "Type your password."),
+                given(
+                    &filled.password,
+                    t!("Type your password.", "Saisissez votre mot de passe."),
+                ),
             ),
         ];
         form.send(checks, async move { api::sign_in(&filled).await });
     };
     view! {
-        <Standalone title="Sign in">
+        <Standalone title={t!("Sign in", "Se connecter")}>
             <p class="muted">
-                {if adding { "Sign in to add your computer." } else { "Sign in to reach your machines." }}
+                {if adding { t!("Sign in to add your computer.", "Connectez-vous pour ajouter votre ordinateur.") } else { t!("Sign in to reach your machines.", "Connectez-vous pour accéder à vos machines.") }}
             </p>
             <form class="standalone-form" novalidate on:submit=move |event| {
                 event.prevent_default();
                 submit();
             }>
                 <Field
-                    label="Name" purpose=Purpose::Name value=name autofocus=true disabled=form.busy
+                    label={common::NAME.get()} purpose=Purpose::Name value=name autofocus=true disabled=form.busy
                     error=form.error(Place::Name)
                 />
                 <Field
-                    label="Password" purpose=Purpose::Password value=password disabled=form.busy
+                    label={common::PASSWORD.get()} purpose=Purpose::Password value=password disabled=form.busy
                     error=form.error(Place::Password)
                 />
-                <Submit form label="Sign in" busy_label="Signing in"/>
+                <Submit form label={t!("Sign in", "Se connecter")} busy_label={t!("Signing in", "Connexion")}/>
             </form>
             <p class="standalone-note">
                 <Show when=move || may_join.get()>
                     <span>
-                        "No account yet? "
-                        <button type="button" class="connect-link" on:click=move |_| join()>"Create one"</button>
+                        {t!("No account yet? ", "Pas encore de compte ? ")}
+                        <button type="button" class="connect-link" on:click=move |_| join()>{t!("Create one", "Créez-en un")}</button>
                     </span>
                 </Show>
                 <span>
-                    "Forgot the password of the owner? "
-                    <PageLink to=Page::Reset class="connect-link">"Choose a new one"</PageLink>
-                    ". A member asks the owner for a link."
+                    {t!("Forgot the password of the owner? ", "Mot de passe du propriétaire oublié ? ")}
+                    <PageLink to=Page::Reset class="connect-link">{t!("Choose a new one", "Choisissez-en un nouveau")}</PageLink>
+                    {t!(". A member asks the owner for a link.", ". Un membre demande un lien au propriétaire.")}
                 </span>
             </p>
             <LegalLinks/>
@@ -308,35 +324,45 @@ pub fn Reset() -> impl IntoView {
             browser: device_name(),
         };
         let checks = vec![
-            (Place::Code, given(&filled.code, "Type the reset code.")),
+            (
+                Place::Code,
+                given(
+                    &filled.code,
+                    t!(
+                        "Type the reset code.",
+                        "Saisissez le code de réinitialisation."
+                    ),
+                ),
+            ),
             (Place::Password, check_password(&filled.password)),
         ];
         form.send(checks, async move { api::reset(&filled).await });
     };
     view! {
-        <Standalone title="Choose a new password">
+        <Standalone title={t!("Choose a new password", "Choisir un nouveau mot de passe")}>
             <p class="muted">
-                "For the owner of this server. Run this on the computer that hosts it to get a code:"
+                {t!("For the owner of this server. Run this on the computer that hosts it to get a code:", "Réservé au propriétaire de ce serveur. Pour obtenir un code, lancez ceci sur l’ordinateur qui l’héberge :")}
             </p>
+            // not translated
             <pre class="command">"docker exec CONTAINER /rustycrew-connect reset-owner"</pre>
             <form class="standalone-form" novalidate on:submit=move |event| {
                 event.prevent_default();
                 submit();
             }>
                 <Field
-                    label="Reset code" purpose=Purpose::Code value=code autofocus=true disabled=form.busy
-                    error=form.error(Place::Code) hint="It works once, within an hour."
+                    label={t!("Reset code", "Code de réinitialisation")} purpose=Purpose::Code value=code autofocus=true disabled=form.busy
+                    error=form.error(Place::Code) hint={t!("It works once, within an hour.", "Il ne sert qu’une fois, dans l’heure.")}
                 />
                 <Field
-                    label="New password" purpose=Purpose::NewPassword value=password disabled=form.busy
+                    label={t!("New password", "Nouveau mot de passe")} purpose=Purpose::NewPassword value=password disabled=form.busy
                     error=form.error(Place::Password) hint=password_rule()
                 />
-                <Submit form label="Save password" busy_label="Saving password"/>
+                <Submit form label={t!("Save password", "Enregistrer le mot de passe")} busy_label={t!("Saving password", "Enregistrement")}/>
             </form>
             <p class="standalone-note">
                 <span>
-                    "Every browser signed in to this account is signed out. "
-                    <PageLink to=Page::Machines class="connect-link">"Back to sign in"</PageLink>
+                    {t!("Every browser signed in to this account is signed out. ", "Tous les navigateurs connectés à ce compte sont déconnectés. ")}
+                    <PageLink to=Page::Machines class="connect-link">{t!("Back to sign in", "Retour à la connexion")}</PageLink>
                 </span>
             </p>
         </Standalone>

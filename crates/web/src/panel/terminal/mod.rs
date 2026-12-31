@@ -18,6 +18,7 @@ use crate::app::{App, use_app};
 use crate::ui::{Button, Choice, Glyph, Icon, Question, Size, focused};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{TerminalClose, TerminalOpen};
 use rustycrew_proto::{ProjectAction, TerminalId, TerminalInfo};
 use std::cell::RefCell;
@@ -62,8 +63,15 @@ fn warning(terminals: &[TerminalInfo]) -> Option<Question> {
     terminals.iter().find(running)?;
     if let [only] = terminals {
         return Some(Question::new(
-            format!("Close terminal \"{}\"?", only.title),
-            "This stops the running process and clears its history.",
+            tf!(
+                "Close terminal \"{}\"?",
+                "Fermer le terminal « {} » ?",
+                only.title
+            ),
+            t!(
+                "This stops the running process and clears its history.",
+                "Le processus en cours s’arrête et son historique est effacé."
+            ),
         ));
     }
     let names: Vec<String> = terminals
@@ -71,9 +79,14 @@ fn warning(terminals: &[TerminalInfo]) -> Option<Question> {
         .map(|t| format!("\"{}\"", t.title))
         .collect();
     Some(Question::new(
-        format!("Close {} terminals?", terminals.len()),
-        format!(
+        tf!(
+            "Close {} terminals?",
+            "Fermer {} terminaux ?",
+            terminals.len()
+        ),
+        tf!(
             "This stops their running processes and clears their histories: {}.",
+            "Leurs processus en cours s’arrêtent et leurs historiques sont effacés : {}.",
             names.join(", ")
         ),
     ))
@@ -85,7 +98,10 @@ pub fn close(app: App, terminals: Vec<TerminalInfo>, after: impl Fn() + Send + S
         .prefs
         .with_untracked(|prefs| prefs.confirm_terminal_close);
     let question = warning(&terminals).filter(|_| asks);
-    let label = super::count(terminals.len(), "terminal").replacen("1 ", "", 1);
+    let label = match terminals.len() {
+        1 => t!("Close terminal", "Fermer le terminal").to_owned(),
+        many => tf!("Close {many} terminals", "Fermer {many} terminaux"),
+    };
     let act = move || {
         for terminal in &terminals {
             app.run(TerminalClose {
@@ -95,10 +111,7 @@ pub fn close(app: App, terminals: Vec<TerminalInfo>, after: impl Fn() + Send + S
         after();
     };
     match question {
-        Some(question) => app.ui.ask(
-            question,
-            vec![Choice::danger(format!("Close {label}"), act)],
-        ),
+        Some(question) => app.ui.ask(question, vec![Choice::danger(label, act)]),
         None => act(),
     }
 }
@@ -239,6 +252,7 @@ impl Deck {
     /// Tracked.
     fn title(self, id: &TerminalId) -> String {
         let info = self.info(id);
+        // not translated
         info.map_or_else(|| "Terminal".into(), |info| info.title)
     }
 
@@ -486,9 +500,12 @@ fn Tools(deck: Deck) -> impl IntoView {
     let split = move |name: &'static str| {
         Signal::derive(move || {
             if full.get() {
-                format!("Split Terminal {name} (max {MOST} per group)")
+                tf!(
+                    "Split Terminal {name} (max {MOST} per group)",
+                    "Diviser le terminal {name} (max. {MOST} par groupe)"
+                )
             } else {
-                format!("Split Terminal {name}")
+                tf!("Split Terminal {name}", "Diviser le terminal {name}")
             }
         })
     };
@@ -499,15 +516,15 @@ fn Tools(deck: Deck) -> impl IntoView {
         }
     };
     view! {
-        <Tool icon=Icon::SquareSplitHorizontal label=split("Horizontally") command="terminal.split" off
+        <Tool icon=Icon::SquareSplitHorizontal label=split(t!("Horizontally", "horizontalement")) command="terminal.split" off
             act=move |()| deck.split(Split::SideBySide)/>
-        <Tool icon=Icon::SquareSplitVertical label=split("Vertically") command="terminal.split_vertical" off
+        <Tool icon=Icon::SquareSplitVertical label=split(t!("Vertically", "verticalement")) command="terminal.split_vertical" off
             act=move |()| deck.split(Split::Stacked)/>
-        <Tool icon=Icon::Plus label="New Terminal" command="terminal.new" off=deck.opening
+        <Tool icon=Icon::Plus label={t!("New Terminal", "Nouveau terminal")} command="terminal.new" off=deck.opening
             act=move |()| deck.open(None, Place::New)/>
-        <Tool icon=Icon::Trash2 label="Close Terminal" command="terminal.close" act=move |()| close()/>
+        <Tool icon=Icon::Trash2 label={t!("Close Terminal", "Fermer le terminal")} command="terminal.close" act=move |()| close()/>
         {(deck.home.get_value() == Home::Drawer).then(|| view! {
-            <Tool icon=Icon::X label="Hide Terminal" command="drawer.toggle"
+            <Tool icon=Icon::X label={t!("Hide Terminal", "Masquer le terminal")} command="drawer.toggle"
                 act=move |()| app.panels.hide_drawer()/>
         })}
     }
@@ -545,7 +562,7 @@ fn Sidebar(deck: Deck) -> impl IntoView {
         })
     });
     view! {
-        <aside class="terminal-list" aria-label="Terminals">
+        <aside class="terminal-list" aria-label={t!("Terminals", "Terminaux")}>
             <div class="terminal-list-tools"><Tools deck/></div>
             <div class="terminal-groups">
                 <For each=groups key=Clone::clone let:group><Members deck group headed/></For>
@@ -599,7 +616,7 @@ fn Row(deck: Deck, id: TerminalId) -> impl IntoView {
             .with(|layout| id.with_value(|id| layout.active.as_ref() == Some(id)))
     });
     let title = Memo::new(move |_| id.with_value(|id| deck.title(id)));
-    let close_label = move || format!("Close {}", title.get());
+    let close_label = move || tf!("Close {}", "Fermer {}", title.get());
     view! {
         <div class="panel-tab" class:chosen=active>
             <button
@@ -630,14 +647,14 @@ fn Nothing(deck: Deck) -> impl IntoView {
     view! {
         {(deck.home.get_value() == Home::Drawer).then(|| view! {
             <div class="terminal-toolbar">
-                <Tool icon=Icon::X label="Hide Terminal" command="drawer.toggle"
+                <Tool icon=Icon::X label={t!("Hide Terminal", "Masquer le terminal")} command="drawer.toggle"
                     act=move |()| app.panels.hide_drawer()/>
             </div>
         })}
         <div class="terminal-none">
-            <p>"No terminal sessions for this thread yet."</p>
+            <p>{t!("No terminal sessions for this thread yet.", "Aucun terminal ouvert pour ce fil.")}</p>
             <Button size=Size::Xs busy=deck.opening on:click=move |_| deck.open(None, Place::New)>
-                "New Terminal"
+                {t!("New Terminal", "Nouveau terminal")}
             </Button>
         </div>
     }

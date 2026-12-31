@@ -9,6 +9,7 @@ default-members = [
     "crates/assets",
     "crates/connect",
     "crates/connect/api",
+    "crates/i18n",
     "crates/proto",
     "crates/store",
     "crates/agents",
@@ -30,6 +31,7 @@ authors = ["Romain Pinsolle"]
 [workspace.dependencies]
 rustycrew-assets = { path = "crates/assets" }
 rustycrew-connect-api = { path = "crates/connect/api" }
+rustycrew-i18n = { path = "crates/i18n" }
 rustycrew-peer = { path = "crates/peer" }
 rustycrew-platform = { path = "crates/platform" }
 rustycrew-proto = { path = "crates/proto" }

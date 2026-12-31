@@ -1,5 +1,6 @@
 package app.rustycrew
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -17,7 +18,7 @@ private const val NONCE_BYTES = 12
 private const val TAG_BITS = 128
 
 /** The list of machines: a nonce, then AES-256-GCM under a key that cannot be exported. */
-class PhoneVault(file: File) : Vault {
+class PhoneVault(file: File, private val context: Context) : Vault {
     private val file = AtomicFile(file)
 
     override fun load(): ByteArray? = guarded {
@@ -26,9 +27,11 @@ class PhoneVault(file: File) : Vault {
         } catch (_: FileNotFoundException) {
             return@guarded null
         }
-        if (sealed.size <= NONCE_BYTES) throw GeneralSecurityException("the file is cut short")
+        if (sealed.size <= NONCE_BYTES) {
+            throw GeneralSecurityException(context.getString(R.string.file_cut_short))
+        }
         val nonce = GCMParameterSpec(TAG_BITS, sealed, 0, NONCE_BYTES)
-        val key = key() ?: throw GeneralSecurityException("the key of the file is gone")
+        val key = key() ?: throw GeneralSecurityException(context.getString(R.string.vault_key_gone))
         cipher().run {
             init(Cipher.DECRYPT_MODE, key, nonce)
             doFinal(sealed, NONCE_BYTES, sealed.size - NONCE_BYTES)

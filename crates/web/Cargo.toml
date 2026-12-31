@@ -17,6 +17,7 @@ demo = []
 
 [dependencies]
 rustycrew-connect-api.workspace = true
+rustycrew-i18n.workspace = true
 rustycrew-peer.workspace = true
 rustycrew-proto.workspace = true
 base64.workspace = true

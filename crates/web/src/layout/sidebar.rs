@@ -6,6 +6,7 @@ use crate::prefs::PrefsData;
 use crate::ui::motion::{Along, Places, Spring, after_layout, all, bring};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use wasm_bindgen::JsCast;
 use web_sys::PointerEvent;
 
@@ -109,7 +110,10 @@ pub fn SidebarFrame() -> impl IntoView {
         </Show>
         <aside
             class="sidebar-frame" class:closed=closed
-            data-app-sidebar="" data-area="Sidebar" aria-label="Sidebar" tabindex="-1"
+            data-app-sidebar="" tabindex="-1"
+            // not translated: names the area in the page
+            data-area="Sidebar"
+            aria-label={t!("Sidebar", "Barre latérale")}
             inert=move || frame.has_modal() || closed.get()
             style:--sidebar-width=move || format!("{}px", width.get())
             style:--sidebar-drag=move || swipe.get().map(|by| format!("{by}px"))
@@ -204,7 +208,7 @@ fn Rail() -> impl IntoView {
     view! {
         <div
             class="sidebar-rail" class:dragging=move || drag.get().is_some()
-            data-tip="Drag to resize sidebar" aria-hidden="true"
+            data-tip={t!("Drag to resize sidebar", "Glisser pour redimensionner la barre latérale")} aria-hidden="true"
             on:pointerdown=move |event| {
                 if event.button() == 0 {
                     event.prevent_default();
@@ -249,7 +253,8 @@ fn Restore() -> impl IntoView {
     let open = move || app.prefs.update(|p| p.sidebar_open = true);
     view! {
         <button
-            type="button" class="sidebar-restore" aria-label="Show sidebar" data-tip="Show sidebar"
+            type="button" class="sidebar-restore" aria-label={t!("Show sidebar", "Afficher la barre latérale")}
+            data-tip={t!("Show sidebar", "Afficher la barre latérale")}
             on:pointerdown=move |event| {
                 if event.button() == 0 {
                     capture(&event);

@@ -4,6 +4,7 @@ use crate::clock::{Elapsed, duration};
 use crate::panel::count;
 use crate::ui::{Button, Glyph, Icon, Kind, Size, Spinner};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{CheckStatus, PrCheck};
 
 /// How many show before "Show all".
@@ -33,30 +34,68 @@ fn overall(checks: &[PrCheck]) -> (Icon, &'static str, &'static str) {
         Some(0) => (
             Icon::CircleX,
             "check-failed",
-            "Some checks were not successful",
+            t!(
+                "Some checks were not successful",
+                "Certaines vérifications n’ont pas réussi"
+            ),
         ),
         Some(1) => (
             Icon::CircleDot,
             "check-running",
-            "Some checks haven't completed yet",
+            t!(
+                "Some checks haven't completed yet",
+                "Des vérifications sont encore en cours"
+            ),
         ),
-        _ => (Icon::CircleCheck, "check-passed", "All checks have passed"),
+        _ => (
+            Icon::CircleCheck,
+            "check-passed",
+            t!(
+                "All checks have passed",
+                "Toutes les vérifications ont réussi"
+            ),
+        ),
     }
 }
 
 /// `1 failed, 2 running, 3 passed`, without those that are none.
 fn summary(checks: &[PrCheck]) -> String {
+    // The status, its word for one check and for several.
     let names = [
-        (CheckStatus::Failed, "failed"),
-        (CheckStatus::Cancelled, "cancelled"),
-        (CheckStatus::Running, "running"),
-        (CheckStatus::Queued, "queued"),
-        (CheckStatus::Passed, "passed"),
-        (CheckStatus::Skipped, "skipped"),
+        (
+            CheckStatus::Failed,
+            t!("failed", "échouée"),
+            t!("failed", "échouées"),
+        ),
+        (
+            CheckStatus::Cancelled,
+            t!("cancelled", "annulée"),
+            t!("cancelled", "annulées"),
+        ),
+        (
+            CheckStatus::Running,
+            t!("running", "en cours"),
+            t!("running", "en cours"),
+        ),
+        (
+            CheckStatus::Queued,
+            t!("queued", "en attente"),
+            t!("queued", "en attente"),
+        ),
+        (
+            CheckStatus::Passed,
+            t!("passed", "réussie"),
+            t!("passed", "réussies"),
+        ),
+        (
+            CheckStatus::Skipped,
+            t!("skipped", "ignorée"),
+            t!("skipped", "ignorées"),
+        ),
     ];
-    let parts = names.into_iter().filter_map(|(status, name)| {
-        let count = checks.iter().filter(|check| check.status == status).count();
-        (count > 0).then(|| format!("{count} {name}"))
+    let parts = names.into_iter().filter_map(|(status, single, plural)| {
+        let number = checks.iter().filter(|check| check.status == status).count();
+        (number > 0).then(|| count(number, single, plural))
     });
     parts.collect::<Vec<_>>().join(", ")
 }
@@ -64,7 +103,7 @@ fn summary(checks: &[PrCheck]) -> String {
 #[component]
 pub fn Checks(checks: Vec<PrCheck>) -> impl IntoView {
     if checks.is_empty() {
-        return view! { <p class="note">"No checks reported"</p> }.into_any();
+        return view! { <p class="note">{t!("No checks reported", "Aucune vérification signalée")}</p> }.into_any();
     }
     let (icon, class, words) = overall(&checks);
     let total = checks.len();
@@ -88,7 +127,12 @@ pub fn Checks(checks: Vec<PrCheck>) -> impl IntoView {
                     kind=Kind::GhostMuted size=Size::Xs
                     attr:aria-expanded=move || if all.get() { "true" } else { "false" }
                     on:click=move |_| all.update(|all| *all = !*all)
-                >{move || if all.get() { "Show less".to_owned() } else { format!("Show all {}", count(total, "check")) }}</Button>
+                >{move || if all.get() {
+                        t!("Show less", "Voir moins").to_owned()
+                    } else {
+                        let checks = count(total, t!("check", "vérification"), t!("checks", "vérifications"));
+                        tf!("Show all {checks}", "Voir les {checks}")
+                    }}</Button>
             </Show>
         </div>
     }
@@ -97,13 +141,21 @@ pub fn Checks(checks: Vec<PrCheck>) -> impl IntoView {
 
 fn line(check: PrCheck) -> impl IntoView {
     let (icon, class, words) = match check.status {
-        CheckStatus::Queued => (Icon::CircleDashed, "check-quiet", "Queued"),
-        CheckStatus::Running => (Icon::LoaderCircle, "check-running", "Running"),
-        CheckStatus::Passed => (Icon::CircleCheck, "check-passed", "Passed"),
-        CheckStatus::Failed => (Icon::CircleX, "check-failed", "Failed"),
-        CheckStatus::Skipped => (Icon::CircleSlash, "check-quiet", "Skipped"),
-        CheckStatus::Cancelled => (Icon::OctagonX, "check-quiet", "Cancelled"),
-        CheckStatus::Unknown => (Icon::CircleHelp, "check-quiet", "Unknown state"),
+        CheckStatus::Queued => (
+            Icon::CircleDashed,
+            "check-quiet",
+            t!("Queued", "En attente"),
+        ),
+        CheckStatus::Running => (
+            Icon::LoaderCircle,
+            "check-running",
+            t!("Running", "En cours"),
+        ),
+        CheckStatus::Passed => (Icon::CircleCheck, "check-passed", t!("Passed", "Réussie")),
+        CheckStatus::Failed => (Icon::CircleX, "check-failed", t!("Failed", "Échouée")),
+        CheckStatus::Skipped => (Icon::CircleSlash, "check-quiet", t!("Skipped", "Ignorée")),
+        CheckStatus::Cancelled => (Icon::OctagonX, "check-quiet", t!("Cancelled", "Annulée")),
+        CheckStatus::Unknown => (Icon::CircleHelp, "check-quiet", common::UNKNOWN_STATE.get()),
     };
     let mark = if check.status == CheckStatus::Running {
         view! { <Spinner label=words/> }.into_any()
@@ -130,8 +182,8 @@ fn line(check: PrCheck) -> impl IntoView {
             {check.url.map(|url| view! {
                 <a
                     href=url target="_blank" rel="noopener noreferrer"
-                    aria-label=format!("Details of {name}")
-                >"Details"</a>
+                    aria-label=tf!("Details of {name}", "Détails de {name}")
+                >{common::DETAILS.get()}</a>
             })}
         </li>
     }

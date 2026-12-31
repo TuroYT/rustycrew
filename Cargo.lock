@@ -4437,6 +4437,7 @@ dependencies = [
 name = "rustycrew-connect-api"
 version = "0.3.2"
 dependencies = [
+ "rustycrew-i18n",
  "serde",
  "serde_json",
  "url",
@@ -4455,11 +4456,13 @@ dependencies = [
  "muda",
  "open",
  "rfd",
+ "rustycrew-i18n",
  "rustycrew-platform",
  "rustycrew-proto",
  "rustycrew-server",
  "serde",
  "serde_json",
+ "sys-locale",
  "tao",
  "tempfile",
  "tokio",
@@ -4499,6 +4502,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustycrew-i18n"
+version = "0.3.2"
+
+[[package]]
 name = "rustycrew-mobile"
 version = "0.3.2"
 dependencies = [
@@ -4514,6 +4521,7 @@ dependencies = [
  "rustls-platform-verifier",
  "rustycrew-connect",
  "rustycrew-connect-api",
+ "rustycrew-i18n",
  "rustycrew-peer",
  "rustycrew-proto",
  "rustycrew-server",
@@ -4560,6 +4568,7 @@ dependencies = [
 name = "rustycrew-proto"
 version = "0.3.2"
 dependencies = [
+ "rustycrew-i18n",
  "serde",
  "serde_json",
 ]
@@ -4655,6 +4664,7 @@ dependencies = [
  "p256",
  "pulldown-cmark",
  "rustycrew-connect-api",
+ "rustycrew-i18n",
  "rustycrew-peer",
  "rustycrew-proto",
  "serde",
@@ -5308,6 +5318,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

@@ -8,6 +8,7 @@ use crate::ui::{Badge, BadgeKind, Button, Choice, Dialog, Icon, Kind, Question, 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_connect_api::{self as wire, Invitation, Member, Millis, Role};
+use rustycrew_i18n::{common, t, tf};
 
 use super::settings::words;
 
@@ -23,9 +24,9 @@ struct Made {
 /// `3 machines`, `1 machine`, `no machine`.
 fn machines(count: u32) -> String {
     match count {
-        0 => "No machine".into(),
-        1 => "1 machine".into(),
-        many => format!("{many} machines"),
+        0 => t!("No machine", "Aucune machine").into(),
+        1 => t!("1 machine", "1 machine").into(),
+        many => tf!("{many} machines", "{many} machines"),
     }
 }
 
@@ -76,8 +77,14 @@ pub fn Members() -> impl IntoView {
             let (id, name) = (member.id.clone(), member.name.clone());
             spawn_local(async move {
                 match api::set_disabled(&id, disabled).await {
-                    Ok(()) if disabled => app.ui.toasts.info(format!("{name} is disabled")),
-                    Ok(()) => app.ui.toasts.info(format!("{name} is enabled")),
+                    Ok(()) if disabled => app.ui.toasts.info(tf!(
+                        "{name} is disabled",
+                        "Le compte de {name} est désactivé"
+                    )),
+                    Ok(()) => app
+                        .ui
+                        .toasts
+                        .info(tf!("{name} is enabled", "Le compte de {name} est activé")),
                     Err(problem) => app.ui.toasts.error(connect.explain(problem)),
                 }
                 load();
@@ -86,10 +93,10 @@ pub fn Members() -> impl IntoView {
         if disabled {
             app.ui.ask(
                 Question::new(
-                    format!("Disable {name}?"),
-                    "Every browser of this member is signed out at once, and the machines of this member are cut off from Connect. The machines and their data stay as they are. You can enable the account again.",
+                    tf!("Disable {name}?", "Désactiver {name} ?"),
+                    t!("Every browser of this member is signed out at once, and the machines of this member are cut off from Connect. The machines and their data stay as they are. You can enable the account again.", "Tous les navigateurs de ce membre sont aussitôt déconnectés, et ses machines sont coupées de Connect. Les machines et leurs données restent telles quelles. Vous pourrez réactiver le compte."),
                 ),
-                vec![Choice::danger("Disable member", run)],
+                vec![Choice::danger(t!("Disable member", "Désactiver le membre"), run)],
             );
         } else {
             run();
@@ -98,7 +105,7 @@ pub fn Members() -> impl IntoView {
     let cancel = move |id: i64| {
         spawn_local(async move {
             match api::cancel_invitation(id).await {
-                Ok(()) => app.ui.toasts.info("Link cancelled"),
+                Ok(()) => app.ui.toasts.info(t!("Link cancelled", "Lien annulé")),
                 Err(problem) => app.ui.toasts.error(connect.explain(problem)),
             }
             load();
@@ -123,20 +130,20 @@ pub fn Members() -> impl IntoView {
     });
     view! {
         <Block
-            title="Members"
-            description="People who can sign in to this server. Each one sees only their own machines."
+            title={t!("Members", "Membres")}
+            description={t!("People who can sign in to this server. Each one sees only their own machines.", "Les personnes qui peuvent se connecter à ce serveur. Chacune ne voit que ses machines.")}
             actions=move || view! {
                 <Button size=Size::Xs icon=Icon::Plus busy=making on:click=move |_| make(None)>
-                    "Invite a member"
+                    {t!("Invite a member", "Inviter un membre")}
                 </Button>
             }
         >
             {move || match state.get() {
-                Load::Loading => view! { <p class="srow-plain" role="status">"Loading members"</p> }.into_any(),
+                Load::Loading => view! { <p class="srow-plain" role="status">{t!("Loading members", "Chargement des membres")}</p> }.into_any(),
                 Load::Failed(message) => view! {
                     <div class="srow-plain">
                         <p class="form-error" role="alert">{message}</p>
-                        <Button on:click=move |_| load()>"Try again"</Button>
+                        <Button on:click=move |_| load()>{common::TRY_AGAIN.get()}</Button>
                     </div>
                 }.into_any(),
                 Load::Ready => view! {
@@ -187,31 +194,34 @@ fn MemberRow(
     let note = move || {
         view! {
             {machines(count)}
-            {move || format!(" · Since {}", full_date(created_at, format.get()))}
+            {move || tf!(" · Since {}", " · Depuis {}", full_date(created_at, format.get()))}
             {match (disabled, last_seen_at) {
-                (true, _) => view! { " · Disabled" }.into_any(),
-                (false, Some(at)) => view! { " · Last used " <AgoLong at/> }.into_any(),
-                (false, None) => " · Not signed in".into_any(),
+                (true, _) => view! { {t!(" · Disabled", " · Désactivé")} }.into_any(),
+                (false, Some(at)) => view! { {t!(" · Last used ", " · Dernière utilisation : ")} <AgoLong at/> }.into_any(),
+                (false, None) => t!(" · Not signed in", " · Pas connecté").into_any(),
             }}
         }
     };
     let controls = match role {
-        Role::Owner => view! { <Badge kind=BadgeKind::Outline small=true>"Owner"</Badge> }.into_any(),
+        Role::Owner => view! { <Badge kind=BadgeKind::Outline small=true>{t!("Owner", "Propriétaire")}</Badge> }.into_any(),
         Role::Member => view! {
             {(!disabled).then(|| {
-                let (id, label) = (id.clone(), format!("Make a link for {name} to choose a new password"));
+                let (id, label) = (id.clone(), tf!("Make a link for {name} to choose a new password", "Créer un lien pour que {name} choisisse un nouveau mot de passe"));
                 view! {
                     <Button size=Size::Xs attr:aria-label=label on:click=move |_| reset(Some(id.clone()))>
-                        "Reset password"
+                        {t!("Reset password", "Nouveau mot de passe")}
                     </Button>
                 }
             })}
             <Button
                 kind=if disabled { Kind::Outline } else { Kind::DestructiveOutline } size=Size::Xs
-                attr:aria-label=format!("{} {name}", if disabled { "Enable" } else { "Disable" })
+                attr:aria-label=t!(
+                    format!("{} {name}", if disabled { "Enable" } else { "Disable" }),
+                    format!("{} {name}", if disabled { "Activer" } else { "Désactiver" })
+                )
                 on:click=move |_| switch(member.clone(), !disabled)
             >
-                {if disabled { "Enable" } else { "Disable" }}
+                {if disabled { t!("Enable", "Activer") } else { t!("Disable", "Désactiver") }}
             </Button>
         }.into_any(),
     };
@@ -230,13 +240,16 @@ fn WaitingRow(
         expires_at,
     } = invitation;
     let title = match &member {
-        Some(name) => format!("New password for {name}"),
-        None => "New member".to_owned(),
+        Some(name) => tf!(
+            "New password for {name}",
+            "Nouveau mot de passe pour {name}"
+        ),
+        None => t!("New member", "Nouveau membre").to_owned(),
     };
-    let label = format!("Cancel the link: {title}");
+    let label = tf!("Cancel the link: {title}", "Annuler le lien : {title}");
     view! {
         <Row words=words(&title, "") note=move || view! { <Expires at=expires_at/> }>
-            <Button size=Size::Xs attr:aria-label=label on:click=move |_| cancel(id)>"Cancel link"</Button>
+            <Button size=Size::Xs attr:aria-label=label on:click=move |_| cancel(id)>{t!("Cancel link", "Annuler le lien")}</Button>
         </Row>
     }
 }
@@ -248,7 +261,7 @@ fn Expires(at: Millis) -> impl IntoView {
     let text = Memo::new(move |_| until(app.clock.now.get(), at));
     let format = app.prefs.memo(|prefs| prefs.time_format);
     view! {
-        "Link not used yet · Expires "
+        {t!("Link not used yet · Expires ", "Lien pas encore utilisé · Expire ")}
         <time class="ago" data-tip=move || full_date(at, format.get())>{text}</time>
     }
 }
@@ -264,12 +277,21 @@ fn LinkDialog(made: Made, #[prop(into)] on_close: Callback<()>) -> impl IntoView
     } = made;
     let (title, description) = match &member {
         Some(_) => (
-            "Link for a new password",
-            "Send it to the member. They choose a new password, and every browser of theirs is signed out then.",
+            t!(
+                "Link for a new password",
+                "Lien pour un nouveau mot de passe"
+            ),
+            t!(
+                "Send it to the member. They choose a new password, and every browser of theirs is signed out then.",
+                "Envoyez-le au membre. Il choisit un nouveau mot de passe, et tous ses navigateurs sont alors déconnectés."
+            ),
         ),
         None => (
-            "Link for a new member",
-            "Send it to the person. They choose a name and a password.",
+            t!("Link for a new member", "Lien pour un nouveau membre"),
+            t!(
+                "Send it to the person. They choose a name and a password.",
+                "Envoyez-le à la personne. Elle choisit un nom et un mot de passe."
+            ),
         ),
     };
     let to_copy = url.clone();
@@ -277,16 +299,16 @@ fn LinkDialog(made: Made, #[prop(into)] on_close: Callback<()>) -> impl IntoView
         <Dialog
             title description on_close
             footer=Box::new(move || view! {
-                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| on_close.run(())>"Done"</Button>
+                <Button kind=Kind::Primary size=Size::Sm on:click=move |_| on_close.run(())>{common::DONE.get()}</Button>
             }.into_any())
         >
             <div class="connect-command">
                 <pre class="command" tabindex="0">{url}</pre>
-                <Button icon=Icon::Copy attr:autofocus=true on:click=move |_| copy(app, to_copy.clone(), "Link")>
-                    "Copy"
+                <Button icon=Icon::Copy attr:autofocus=true on:click=move |_| copy(app, to_copy.clone(), common::LINK.get())>
+                    {common::COPY.get()}
                 </Button>
             </div>
-            <p class="note"><Expires at=expires_at/>". It works once and is not shown again."</p>
+            <p class="note"><Expires at=expires_at/>{t!(". It works once and is not shown again.", ". Il ne sert qu’une fois et ne sera plus affiché.")}</p>
         </Dialog>
     }
 }

@@ -7,6 +7,7 @@ use crate::{
     machines::Record,
     remote::{Net, Opened, Reached},
 };
+use rustycrew_i18n::t;
 use rustycrew_peer::Goal;
 use serde::Serialize;
 use std::{fmt, time::Duration};
@@ -118,7 +119,7 @@ impl Net {
         }
         let mut worst = CoreError::Unreachable {
             address: machine.name.clone(),
-            reason: "no address is known".into(),
+            reason: t!("no address is known", "aucune adresse connue").into(),
         };
         let mut waits_for_connect = ways == Ways::All;
         let head_start = if attempts.is_empty() {

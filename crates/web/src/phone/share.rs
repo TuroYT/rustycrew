@@ -9,6 +9,7 @@ use crate::router::Route;
 use crate::ui::{Overlay, Toast};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{ProjectId, ThreadId};
 use serde::Deserialize;
 use wasm_bindgen::{JsCast, JsValue};
@@ -48,11 +49,23 @@ impl Share {
         let what = match (self.files.as_slice(), line) {
             ([], line) => line.unwrap_or_default().to_owned(),
             ([only], None) => only.name.clone(),
-            ([only], Some(_)) => format!("{} and a text", only.name),
-            (files, None) => format!("{} files", files.len()),
-            (files, Some(_)) => format!("{} files and a text", files.len()),
+            ([only], Some(_)) => {
+                let name = &only.name;
+                tf!("{name} and a text", "{name} et un texte")
+            }
+            (files, None) => {
+                let count = files.len();
+                tf!("{count} files", "{count} fichiers")
+            }
+            (files, Some(_)) => {
+                let count = files.len();
+                tf!("{count} files and a text", "{count} fichiers et un texte")
+            }
         };
-        let then = "Nothing is sent before you press Send.";
+        let then = t!(
+            "Nothing is sent before you press Send.",
+            "Rien n’est envoyé avant que vous appuyiez sur Envoyer."
+        );
         (what, then.to_owned())
     }
 }
@@ -93,8 +106,7 @@ pub fn follow(app: App) {
         } else {
             let machine = untrack(|| phone.machine());
             app.ui.toasts.show(
-                Toast::error("Nothing was added")
-                    .text(format!("This phone may only watch {machine}. Pair it again with full access to send messages.")),
+                Toast::error(t!("Nothing was added", "Rien n’a été ajouté")).text(tf!("This phone may only watch {machine}. Pair it again with full access to send messages.", "Ce téléphone peut seulement suivre {machine}. Associez-le à nouveau avec l’accès complet pour envoyer des messages.")),
             );
             phone.decline();
         }
@@ -156,8 +168,17 @@ async fn read_all(app: App, share: &Share) -> Vec<web_sys::File> {
     }
     if !lost.is_empty() {
         app.ui.toasts.show(
-            Toast::error("Some files could not be read")
-                .text(format!("Share them again: {}.", lost.join(", "))),
+            Toast::error(t!(
+                "Some files could not be read",
+                "Certains fichiers sont illisibles"
+            ))
+            .text({
+                let lost = lost.join(", ");
+                tf!(
+                    "Share them again: {lost}.",
+                    "Partagez-les à nouveau : {lost}."
+                )
+            }),
         );
     }
     files

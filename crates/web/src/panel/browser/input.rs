@@ -7,6 +7,7 @@ use crate::ui::write_clipboard;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{BrowserCopy, BrowserInput};
 use rustycrew_proto::{BrowserMove, ErrorCode, HeldKeys, MouseAction, PageInput};
 use std::cell::RefCell;
@@ -315,8 +316,8 @@ impl Hands {
             return;
         }
         let key = match event.input_type().as_str() {
-            "deleteContentBackward" => "Backspace",
-            "deleteContentForward" => "Delete",
+            "deleteContentBackward" => "Backspace", // not translated
+            "deleteContentForward" => "Delete",     // not translated
             "insertLineBreak" | "insertParagraph" => "Enter",
             _ => return,
         };
@@ -377,7 +378,10 @@ impl Hands {
             }
             spawn_local(async move {
                 if !write_clipboard(&text).await {
-                    app.ui.toasts.error("The browser refused to copy.");
+                    app.ui.toasts.error(t!(
+                        "The browser refused to copy.",
+                        "Le navigateur a refusé la copie."
+                    ));
                 }
                 self.page.focus();
             });

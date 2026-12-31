@@ -9,23 +9,24 @@ use crate::settings::controls::{Block, Row};
 use crate::ui::{Button, Dialog, Kind, Size};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustycrew_connect_api::{ChangePassword, MIN_PASSWORD_CHARS, Me, Role, check_password};
+use rustycrew_connect_api::{ChangePassword, Me, Role, check_password};
+use rustycrew_i18n::{common, t};
 
 #[component]
 pub fn Account(me: Signal<Option<Me>>, #[prop(into)] on_password: Callback<()>) -> impl IntoView {
     let changing = RwSignal::new(false);
     let name = Memo::new(move |_| me.get().map(|me| me.name).unwrap_or_default());
     let role = move || match me.get().map(|me| me.role) {
-        Some(Role::Owner) => "Owner of this server",
-        _ => "Member",
+        Some(Role::Owner) => t!("Owner of this server", "Propriétaire de ce serveur"),
+        _ => t!("Member", "Membre"),
     };
     view! {
-        <Block title="Account">
-            <Row words=words("Name", "")>
+        <Block title={t!("Account", "Compte")}>
+            <Row words=words(common::NAME.get(), "")>
                 <span class="connect-value">{name}<span class="muted">{role}</span></span>
             </Row>
-            <Row words=words("Password", "It gives the list of your machines. Each machine approves its devices itself.")>
-                <Button size=Size::Sm on:click=move |_| changing.set(true)>"Change password"</Button>
+            <Row words=words(common::PASSWORD.get(), t!("It gives the list of your machines. Each machine approves its devices itself.", "Il donne accès à la liste de vos machines. Chaque machine autorise elle-même ses appareils."))>
+                <Button size=Size::Sm on:click=move |_| changing.set(true)>{t!("Change password", "Changer le mot de passe")}</Button>
             </Row>
         </Block>
         <Show when=move || changing.get()>
@@ -58,7 +59,13 @@ fn PasswordDialog(
             new: new.get_untracked(),
         };
         let missing = form.current.is_empty();
-        problem.set(missing.then(|| "Type your current password.".to_owned()));
+        problem.set(missing.then(|| {
+            t!(
+                "Type your current password.",
+                "Saisissez votre mot de passe actuel."
+            )
+            .to_owned()
+        }));
         new_problem.set(check_password(&form.new).err());
         if missing || new_problem.with_untracked(Option::is_some) {
             return;
@@ -67,9 +74,10 @@ fn PasswordDialog(
         spawn_local(async move {
             match api::change_password(&form).await {
                 Ok(()) => {
-                    app.ui
-                        .toasts
-                        .success("Password changed. Other browsers are signed out.");
+                    app.ui.toasts.success(t!(
+                        "Password changed. Other browsers are signed out.",
+                        "Mot de passe changé. Les autres navigateurs sont déconnectés."
+                    ));
                     on_close.run(());
                     on_change.run(());
                 }
@@ -82,14 +90,14 @@ fn PasswordDialog(
     };
     view! {
         <Dialog
-            title="Change password"
-            description="Every other browser signed in to this account is signed out."
+            title={t!("Change password", "Changer le mot de passe")}
+            description={t!("Every other browser signed in to this account is signed out.", "Tous les autres navigateurs connectés à ce compte sont déconnectés.")}
             size="small"
             on_close
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| on_close.run(())>"Cancel"</Button>
+                <Button size=Size::Sm on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
                 <Button kind=Kind::Primary size=Size::Sm busy attr:r#type="submit" attr:form=FORM>
-                    "Change password"
+                    {t!("Change password", "Changer le mot de passe")}
                 </Button>
             }.into_any())
         >
@@ -100,12 +108,12 @@ fn PasswordDialog(
                 // Tells a password manager which entry to change.
                 <input type="text" autocomplete="username" hidden prop:value=name/>
                 <Field
-                    label="Current password" purpose=Purpose::Password value=current autofocus=true
+                    label={t!("Current password", "Mot de passe actuel")} purpose=Purpose::Password value=current autofocus=true
                     disabled=busy error=problem
                 />
                 <Field
-                    label="New password" purpose=Purpose::NewPassword value=new disabled=busy
-                    error=new_problem hint=format!("{MIN_PASSWORD_CHARS} characters or more.")
+                    label={t!("New password", "Nouveau mot de passe")} purpose=Purpose::NewPassword value=new disabled=busy
+                    error=new_problem hint=super::entry::password_rule()
                 />
             </form>
         </Dialog>

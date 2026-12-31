@@ -21,6 +21,7 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::custom::custom_attribute;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::TerminalInput;
 use rustycrew_proto::{RpcError, TerminalId, TerminalInfo};
 use std::cell::RefCell;
@@ -242,7 +243,7 @@ impl View {
 
     fn copy(self) {
         if let Some(text) = self.selected() {
-            copy(self.app, text, "Selection");
+            copy(self.app, text, t!("Selection", "Sélection"));
         }
     }
 
@@ -389,7 +390,7 @@ fn Screen(view: View, name: Signal<String>) -> impl IntoView {
             <textarea
                 class="terminal-keyboard"
                 node_ref=view.keyboard
-                aria-label=move || format!("Terminal: {}", name.get())
+                aria-label=move || tf!("Terminal: {}", "Terminal : {}", name.get())
                 autocomplete="off" autocapitalize="none" spellcheck="false" rows="1"
                 {..custom_attribute("autocorrect", "off")}
                 on:keydown=move |event| view.key_down(&event)
@@ -448,7 +449,11 @@ fn ScrollMark(view: View) -> impl IntoView {
                 on:click=move |_| view.scroll_to_end()
             >
                 <Glyph icon=Icon::ArrowDown/>
-                {move || count(away.get(), "line")}" below"
+                {move || {
+                    let lines = away.get();
+                    let count = count(lines, t!("line", "ligne"), t!("lines", "lignes"));
+                    tf!("{count} below", "{count} plus bas")
+                }}
             </button>
         </Show>
     }
@@ -472,7 +477,7 @@ fn Problem(
     view! {
         <div class="terminal-problem">
             <p class="panel-failure">{error.message}</p>
-            <Button on:click=retry>"Try again"</Button>
+            <Button on:click=retry>{common::TRY_AGAIN.get()}</Button>
         </div>
     }
 }
@@ -480,15 +485,18 @@ fn Problem(
 #[component]
 fn Exit(code: i32, on_restart: Callback<()>, on_close: Callback<()>) -> impl IntoView {
     let text = if code == 0 {
-        "The shell ended.".to_owned()
+        t!("The shell ended.", "Le shell s’est terminé.").to_owned()
     } else {
-        format!("The shell ended with code {code}.")
+        tf!(
+            "The shell ended with code {code}.",
+            "Le shell s’est terminé avec le code {code}."
+        )
     };
     view! {
         <div class="terminal-exit" role="status">
             <p>{text}</p>
-            <Button kind=Kind::Ghost on:click=move |_| on_close.run(())>"Close"</Button>
-            <Button on:click=move |_| on_restart.run(())>"Start again"</Button>
+            <Button kind=Kind::Ghost on:click=move |_| on_close.run(())>{common::CLOSE.get()}</Button>
+            <Button on:click=move |_| on_restart.run(())>{t!("Start again", "Relancer")}</Button>
         </div>
     }
 }
@@ -504,12 +512,12 @@ fn type_plainly(on: bool) {
 #[component]
 fn KeyRow(view: View) -> impl IntoView {
     let keys = [
-        ("Escape", "Esc", "Escape"),
-        ("Tab", "Tab", "Tab"),
-        ("ArrowLeft", "←", "Left"),
-        ("ArrowUp", "↑", "Up"),
-        ("ArrowDown", "↓", "Down"),
-        ("ArrowRight", "→", "Right"),
+        ("Escape", "Esc", t!("Escape", "Échap")),   // not translated
+        ("Tab", "Tab", "Tab"),                      // not translated
+        ("ArrowLeft", "←", t!("Left", "Gauche")),   // not translated
+        ("ArrowUp", "↑", t!("Up", "Haut")),         // not translated
+        ("ArrowDown", "↓", t!("Down", "Bas")),      // not translated
+        ("ArrowRight", "→", t!("Right", "Droite")), // not translated
     ];
     let button = move |(name, text, label): (&'static str, &'static str, &'static str)| {
         let press = move |_| {
@@ -528,14 +536,20 @@ fn KeyRow(view: View) -> impl IntoView {
         spawn_local(async move {
             match read_clipboard().await {
                 Some(text) if text.is_empty() => {
-                    view.app.ui.toasts.info("The clipboard holds no text.");
+                    view.app.ui.toasts.info(t!(
+                        "The clipboard holds no text.",
+                        "Le presse-papiers ne contient pas de texte."
+                    ));
                 }
                 Some(text) => {
                     view.paste(&text);
                     view.focus();
                 }
                 None => {
-                    let refused = "The browser refused to read the clipboard.";
+                    let refused = t!(
+                        "The browser refused to read the clipboard.",
+                        "Le navigateur a refusé de lire le presse-papiers."
+                    );
                     view.app.ui.toasts.error(refused);
                 }
             }
@@ -550,10 +564,10 @@ fn KeyRow(view: View) -> impl IntoView {
                 type="button" class="terminal-key"
                 aria-pressed=move || view.ctrl.get().to_string()
                 on:click=move |_| view.ctrl.update(|on| *on = !*on)
-            >"Ctrl"</button>
+            >"Ctrl"</button> /* not translated */
             {arrows.map(button).collect_view()}
             {can_read_clipboard().then(|| view! {
-                <button type="button" class="terminal-key" on:click=paste>"Paste"</button>
+                <button type="button" class="terminal-key" on:click=paste>{t!("Paste", "Coller")}</button>
             })}
         </div>
     }

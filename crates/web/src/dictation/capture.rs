@@ -2,6 +2,7 @@
 //! dictates.
 
 use js_sys::{ArrayBuffer, Object, Reflect, Uint8Array};
+use rustycrew_i18n::{t, tf};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -27,15 +28,30 @@ pub enum Failure {
 impl Failure {
     pub fn words(&self) -> String {
         match self {
-            Self::Insecure => "Browsers only give the microphone to a page on HTTPS or on this \
-                computer. Open RustyCrew through https or localhost to dictate."
-                .into(),
-            Self::Refused => "The microphone was refused. Allow it for this page in the settings \
-                of the browser or of the system, then try again."
-                .into(),
-            Self::Missing => "No microphone was found.".into(),
-            Self::Busy => "The microphone cannot be used. Another program may hold it.".into(),
-            Self::Other(why) => format!("The microphone cannot be used: {why}"),
+            Self::Insecure => t!(
+                "Browsers only give the microphone to a page on HTTPS or on this \
+                computer. Open RustyCrew through https or localhost to dictate.",
+                "Les navigateurs ne donnent le micro qu’à une page en HTTPS ou sur cet \
+                ordinateur. Ouvrez RustyCrew en https ou via localhost pour dicter."
+            )
+            .into(),
+            Self::Refused => t!(
+                "The microphone was refused. Allow it for this page in the settings \
+                of the browser or of the system, then try again.",
+                "Le micro a été refusé. Autorisez-le pour cette page dans les réglages \
+                du navigateur ou du système, puis réessayez."
+            )
+            .into(),
+            Self::Missing => t!("No microphone was found.", "Aucun micro trouvé.").into(),
+            Self::Busy => t!(
+                "The microphone cannot be used. Another program may hold it.",
+                "Le micro est inutilisable. Un autre programme l’occupe peut-être."
+            )
+            .into(),
+            Self::Other(why) => tf!(
+                "The microphone cannot be used: {why}",
+                "Le micro est inutilisable : {why}"
+            ),
         }
     }
 

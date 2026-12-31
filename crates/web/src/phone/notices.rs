@@ -9,6 +9,7 @@ use crate::settings::controls::{Row, SwitchRow};
 use crate::settings::index;
 use crate::ui::{Button, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -45,10 +46,10 @@ pub enum Watch {
 impl Watch {
     fn label(self) -> &'static str {
         match self {
-            Self::Connecting => "Connecting…",
-            Self::Watching => "Watching",
-            Self::Waiting => "Not reached",
-            Self::Ended => "Not approved",
+            Self::Connecting => t!("Connecting…", "Connexion…"),
+            Self::Watching => t!("Watching", "Surveillée"),
+            Self::Waiting => t!("Not reached", "Injoignable"),
+            Self::Ended => t!("Not approved", "Non autorisée"),
         }
     }
 }
@@ -78,7 +79,7 @@ pub fn NoticeRows(phone: Phone) -> impl IntoView {
         <Show when=blocked>
             <Row words=&index::APP_NOTICES_BLOCKED>
                 <Button size=Size::Sm on:click=move |_| phone.tell(&ToShell::NoticeSettings)>
-                    "Open settings"
+                    {t!("Open settings", "Ouvrir les réglages")}
                 </Button>
             </Row>
         </Show>
@@ -89,15 +90,18 @@ pub fn NoticeRows(phone: Phone) -> impl IntoView {
                 note=move || {
                     let unlimited = now.with(|now| now.unlimited);
                     let text = if unlimited {
-                        "Exempt."
+                        t!("Exempt.", "Exemptée.")
                     } else {
-                        "Not exempt. On some phones, news may come late or only when you open the app."
+                        t!(
+                            "Not exempt. On some phones, news may come late or only when you open the app.",
+                            "Non exemptée. Sur certains téléphones, les nouvelles arrivent tard, ou seulement à l’ouverture de l’appli."
+                        )
                     };
                     view! { <span role="status">{text}</span> }
                 }
             >
                 <Show when=move || !now.with(|now| now.unlimited)>
-                    <Button size=Size::Sm on:click=move |_| phone.tell(&ToShell::Battery)>"Allow"</Button>
+                    <Button size=Size::Sm on:click=move |_| phone.tell(&ToShell::Battery)>{t!("Allow", "Autoriser")}</Button>
                 </Show>
             </Row>
             <Row words=&index::APP_WATCHED wide=true>

@@ -7,6 +7,7 @@ use crate::highlight::{Highlighter, Token};
 use crate::panel::FileIcon;
 use crate::ui::{Glyph, Icon, IconButton, Kind, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use std::sync::Arc;
 
 type Runs = Vec<(Token, String)>;
@@ -196,8 +197,8 @@ fn like(language: &str) -> Option<&'static str> {
         "yaml" | "yml" => "a.yml",
         "toml" | "ini" => "a.toml",
         "sql" => "a.sql",
-        "dockerfile" | "docker" => "Dockerfile",
-        "make" | "makefile" => "Makefile",
+        "dockerfile" | "docker" => "Dockerfile", // not translated
+        "make" | "makefile" => "Makefile",       // not translated
         "graphql" | "gql" => "a.graphql",
         "csv" => "a.csv",
         _ => return None,
@@ -249,7 +250,7 @@ pub fn CodeBlock(
     let title = match (file, icon.is_some()) {
         (Some(file), _) => view! { <span class="truncate">{file}</span> }.into_any(),
         (None, true) => view! { <span class="unseen">{name.clone()}</span> }.into_any(),
-        (None, false) if name.is_empty() => view! { <span>"text"</span> }.into_any(),
+        (None, false) if name.is_empty() => view! { <span>{t!("text", "texte")}</span> }.into_any(),
         (None, false) => view! { <span class="truncate">{name.clone()}</span> }.into_any(),
     };
     let wrap = app.prefs.memo(|prefs| prefs.wrap_code);
@@ -278,7 +279,7 @@ pub fn CodeBlock(
                             kind=quiet size=small
                             icon=Signal::derive(move || if rendered.get() { Icon::CodeXml } else { Icon::Eye })
                             label=Signal::derive(move || {
-                                if rendered.get() { "Show markdown source" } else { "Show rendered markdown" }.to_owned()
+                                if rendered.get() { t!("Show markdown source", "Afficher le source Markdown") } else { t!("Show rendered markdown", "Afficher le rendu Markdown") }.to_owned()
                             })
                             on:click=move |_| rendered.update(|on| *on = !*on)
                         />
@@ -286,17 +287,17 @@ pub fn CodeBlock(
                     <IconButton
                         kind=quiet size=small icon=Icon::TextWrap
                         label=Signal::derive(move || {
-                            if wrap.get() { "Disable line wrap" } else { "Wrap lines" }.to_owned()
+                            if wrap.get() { t!("Disable line wrap", "Sans retour à la ligne") } else { t!("Wrap lines", "Retour à la ligne") }.to_owned()
                         })
                         pressed=wrap
                         on:click=move |_| app.prefs.update(|prefs| prefs.wrap_code = !prefs.wrap_code)
                     />
                     <Show when=move || project.with(Option::is_some)>
                         <IconButton
-                            kind=quiet size=small icon=Icon::Play label="Run in terminal" on:click=run
+                            kind=quiet size=small icon=Icon::Play label=t!("Run in terminal", "Exécuter dans le terminal") on:click=run
                         />
                     </Show>
-                    <CopyButton label="Copy code" text=move || text.get_untracked()/>
+                    <CopyButton label=t!("Copy code", "Copier le code") text=move || text.get_untracked()/>
                 </span>
             </figcaption>
             <Show

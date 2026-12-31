@@ -6,6 +6,7 @@ use crate::ui::motion::{grow_from_press, leave_on_cleanup};
 use crate::ui::{Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::common;
 
 /// A page opened over the screen. Escape, the button and a press beside it go back to the
 /// thread. The page puts its own bar and body in it.
@@ -68,7 +69,7 @@ pub fn RouteModal(
             >
                 <div class="route-modal-close">
                     <IconButton
-                        icon=Icon::X label="Close" command="modal.close" kind=Kind::Ghost size=Size::Sm
+                        icon=Icon::X label={common::CLOSE.get()} command="modal.close" kind=Kind::Ghost size=Size::Sm
                         on:click=move |_| app.router.close_modal()
                     />
                 </div>

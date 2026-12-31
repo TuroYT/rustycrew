@@ -1,5 +1,5 @@
 //! The rate limit resets of subscriptions, below their limits. Nothing is asked of anybody
-//! before a press on "Check for resets", and nothing is used without a yes.
+//! before a press on t!("Check for resets", "Chercher des réinitialisations"), and nothing is used without a yes.
 
 use crate::app::{App, use_app};
 use crate::clock::full_date;
@@ -7,6 +7,7 @@ use crate::settings::save::change_settings;
 use crate::ui::{Button, Choice, Kind, Question, Size, Spinner, Switch};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::{UsageReset, UsageResets};
 use rustycrew_proto::{AgentId, AgentInfo, Driver, ResetOption, ResetOutcome, Resets};
 
@@ -77,31 +78,43 @@ impl Card {
     fn confirm(self, option: ResetOption) {
         let kind = option.label.clone();
         let left = match option.count {
-            1 => "It is the only one of its kind left".to_owned(),
-            count => format!("{count} of them are left"),
+            1 => t!(
+                "It is the only one of its kind left",
+                "C’est la dernière de ce type"
+            )
+            .to_owned(),
+            count => tf!("{count} of them are left", "Il en reste {count}"),
         };
         // Codex does not always say what a reset does.
         let what = match option.description.trim() {
             "" => String::new(),
             text => format!("{text} "),
         };
-        let body = format!(
+        let body = tf!(
             "{}: {what}{left}. This spends it and cannot be undone.",
-            self.name.get_value(),
+            "{} : {what}{left}. Elle sera consommée et l’action est définitive.",
+            self.name.get_value()
         );
         let credit = option.credit;
         self.app.ui.ask(
-            Question::new(format!("Use a {}?", lower_first(&kind)), body),
-            vec![Choice::danger("Use the reset", move || {
-                self.spend(credit.clone())
-            })],
+            Question::new(
+                t!(
+                    format!("Use a {}?", lower_first(&kind)),
+                    format!("Utiliser « {kind} » ?")
+                ),
+                body,
+            ),
+            vec![Choice::danger(
+                t!("Use the reset", "Utiliser la réinitialisation"),
+                move || self.spend(credit.clone()),
+            )],
         );
     }
 }
 
 /// `Weekly reset` in the middle of a sentence. `5-hour reset` and `Fable reset` stay.
 fn lower_first(label: &str) -> String {
-    let proper = label.starts_with("Fable");
+    let proper = label.starts_with("Fable"); // not translated
     let mut chars = label.chars();
     match chars.next() {
         Some(first) if !proper => first.to_lowercase().chain(chars).collect(),
@@ -112,11 +125,23 @@ fn lower_first(label: &str) -> String {
 fn told(outcome: ResetOutcome) -> &'static str {
     match outcome {
         ResetOutcome::Reset => {
-            "The reset was used. The limits above change when the agent reports them again."
+            t!(
+                "The reset was used. The limits above change when the agent reports them again.",
+                "La réinitialisation a été utilisée. Les limites ci-dessus changeront quand l’agent les signalera à nouveau."
+            )
         }
-        ResetOutcome::NothingToReset => "There is no limit to reset right now. Nothing was used.",
-        ResetOutcome::NoCredit => "This account has no reset to use.",
-        ResetOutcome::AlreadyRedeemed => "This reset had already been used.",
+        ResetOutcome::NothingToReset => t!(
+            "There is no limit to reset right now. Nothing was used.",
+            "Aucune limite à réinitialiser pour l’instant. Rien n’a été utilisé."
+        ),
+        ResetOutcome::NoCredit => t!(
+            "This account has no reset to use.",
+            "Ce compte n’a aucune réinitialisation à utiliser."
+        ),
+        ResetOutcome::AlreadyRedeemed => t!(
+            "This reset had already been used.",
+            "Cette réinitialisation avait déjà été utilisée."
+        ),
     }
 }
 
@@ -137,7 +162,7 @@ pub fn Resets() -> impl IntoView {
     view! {
         <Show when=move || app.shell.full_access() && !agents.with(Vec::is_empty)>
             <section class="usage-resets" aria-labelledby="usage-resets-title">
-                <h2 id="usage-resets-title">"Rate limit resets"</h2>
+                <h2 id="usage-resets-title">{t!("Rate limit resets", "Réinitialisations des limites")}</h2>
                 <For each=move || agents.get() key=|agent| agent.clone() let:agent>
                     <Account app agent=agent.0 name=agent.1 claude=agent.2 == Driver::Claude/>
                 </For>
@@ -173,8 +198,8 @@ fn Account(app: App, agent: AgentId, name: String, claude: bool) -> impl IntoVie
             <h3 dir="auto">{name}</h3>
             {claude.then(|| view! {
                 <Switch
-                    label="Look for Claude resets" checked=allowed on_change=allow
-                    hint="Reads the sign-in of Claude Code on the server and asks api.anthropic.com, when you check for resets or use one."
+                    label={t!("Look for Claude resets", "Chercher les réinitialisations Claude")} checked=allowed on_change=allow
+                    hint={t!("Reads the sign-in of Claude Code on the server and asks api.anthropic.com, when you check for resets or use one.", "Lit la connexion de Claude Code sur le serveur et interroge api.anthropic.com quand vous cherchez ou utilisez une réinitialisation.")}
                 />
             })}
             <Show when=move || allowed.get()>
@@ -199,17 +224,17 @@ fn Found(card: Card) -> impl IntoView {
         }
     };
     move || match card.look.get() {
-        Look::Unasked => check("Check for resets").into_any(),
+        Look::Unasked => check(t!("Check for resets", "Chercher des réinitialisations")).into_any(),
         Look::Looking => view! {
             <p class="note usage-reset-wait" role="status">
-                <Spinner label="Looking for resets"/>
-                "Looking for resets"
+                <Spinner label={t!("Looking for resets", "Recherche de réinitialisations")}/>
+                {t!("Looking for resets", "Recherche de réinitialisations")}
             </p>
         }
         .into_any(),
         Look::Failed(message) => view! {
             <p class="note usage-reset-problem" role="alert">{message}</p>
-            {check("Try again")}
+            {check(common::TRY_AGAIN.get())}
         }
         .into_any(),
         Look::Found(found) => {
@@ -219,7 +244,7 @@ fn Found(card: Card) -> impl IntoView {
                 <ul>
                     {found.options.into_iter().map(|option| view! { <Offer card option/> }).collect_view()}
                 </ul>
-                {check("Check again")}
+                {check(t!("Check again", "Chercher à nouveau"))}
             }
             .into_any()
         }
@@ -231,10 +256,14 @@ fn Offer(card: Card, option: ResetOption) -> impl IntoView {
     let format = card.app.prefs.with_untracked(|p| p.time_format);
     let expires = option
         .expires_at
-        .map(|at| format!("Runs out {}", full_date(at, format)));
+        .map(|at| tf!("Runs out {}", "Expire {}", full_date(at, format)));
     let title = match option.count {
         1 => option.label.clone(),
-        count => format!("{} \u{b7} {count} left", option.label),
+        count => tf!(
+            "{} \u{b7} {count} left",
+            "{} \u{b7} {count} restantes",
+            option.label
+        ),
     };
     let described = option.description.clone();
     let chosen = StoredValue::new(option);
@@ -254,7 +283,7 @@ fn Offer(card: Card, option: ResetOption) -> impl IntoView {
                 disabled=Signal::derive(move || card.using.with(Option::is_some))
                 on:click=move |_| card.confirm(chosen.get_value())
             >
-                {move || if busy() { "Using\u{2026}" } else { "Use" }}
+                {move || if busy() { t!("Using\u{2026}", "Utilisation\u{2026}") } else { t!("Use", "Utiliser") }}
             </Button>
         </li>
     }

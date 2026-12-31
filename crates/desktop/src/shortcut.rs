@@ -3,6 +3,7 @@
 
 use crate::{APP_ID, PROGRAM};
 use anyhow::{Context, bail};
+use rustycrew_i18n::{t, tf};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -13,9 +14,15 @@ const ENTRY: &str = include_str!("../linux/io.github.turoyt.RustyCrew.desktop");
 const ICON: &str = include_str!("../../web/public/icon.svg");
 
 pub fn change(add: bool) -> anyhow::Result<()> {
-    let data = data_folder().context("cannot find your home folder")?;
+    let data = data_folder().context(t!(
+        "cannot find your home folder",
+        "dossier personnel introuvable"
+    ))?;
     if add {
-        let program = env::current_exe().context("cannot tell where this program is")?;
+        let program = env::current_exe().context(t!(
+            "cannot tell where this program is",
+            "impossible de savoir où se trouve ce programme"
+        ))?;
         write(&data, &program)?;
         println!("RustyCrew is in your applications menu.");
     } else {
@@ -44,7 +51,10 @@ fn write(data: &Path, program: &Path) -> anyhow::Result<()> {
         .to_str()
         .filter(|path| !path.chars().any(char::is_control));
     let Some(program) = program else {
-        bail!("this program is in a folder whose name a menu cannot hold");
+        bail!(t!(
+            "this program is in a folder whose name a menu cannot hold",
+            "le nom du dossier de ce programme ne peut pas figurer dans un menu"
+        ));
     };
     let entry = ENTRY.replace(
         &format!("Exec={PROGRAM}"),
@@ -55,7 +65,8 @@ fn write(data: &Path, program: &Path) -> anyhow::Result<()> {
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::write(path, content));
-        written.with_context(|| format!("cannot write {}", path.display()))?;
+        written
+            .with_context(|| tf!("cannot write {}", "impossible d’écrire {}", path.display()))?;
     }
     // A desktop trusts the icon cache of a theme for as long as the folder of the theme is not
     // newer than it, and a file written deeper does not change that date.
@@ -70,7 +81,13 @@ fn remove(data: &Path) -> anyhow::Result<()> {
     for path in files(data) {
         match fs::remove_file(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                return Err(error).with_context(|| format!("cannot remove {}", path.display()));
+                return Err(error).with_context(|| {
+                    tf!(
+                        "cannot remove {}",
+                        "impossible de supprimer {}",
+                        path.display()
+                    )
+                });
             }
             _ => {}
         }

@@ -4,6 +4,7 @@ use super::code::runs_view;
 use crate::highlight::{Highlighter, Token};
 use crate::ui::{InlineButton, InlineTone};
 use leptos::prelude::*;
+use rustycrew_i18n::tf;
 use rustycrew_proto::FileChange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +182,7 @@ pub fn Patch(
         </div>
         <Show when=move || !all.get()>
             <InlineButton tone=InlineTone::Muted on:click=move |_| all.set(true)>
-                {format!("Show {more} more lines")}
+                {tf!("Show {more} more lines", "Afficher {more} lignes de plus")}
             </InlineButton>
         </Show>
     }

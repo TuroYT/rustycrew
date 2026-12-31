@@ -1,6 +1,7 @@
 //! Who comes first, who is folded away and what a phase shows. Pure: a crew in, lists out.
 
 use super::words;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::*;
 use std::collections::{HashMap, HashSet};
 
@@ -203,7 +204,12 @@ pub fn columns(run: &CrewRun, members: &[&CrewMember]) -> Vec<Column> {
     let others = of(&|member| !known(member));
     if !others.is_empty() {
         columns.push(Column {
-            title: if columns.is_empty() { "" } else { "Others" }.to_owned(),
+            title: if columns.is_empty() {
+                ""
+            } else {
+                t!("Others", "Autres")
+            }
+            .to_owned(),
             members: others,
             is_now: false,
         });
@@ -229,14 +235,19 @@ fn now(columns: &[Column]) -> Option<usize> {
 pub fn run_words(run: &CrewRun, members: &[&CrewMember]) -> String {
     let state = run_state(run, members);
     if state == CrewState::Waiting {
-        return "Waits for your answer".to_owned();
+        return t!("Waits for your answer", "Attend votre réponse").to_owned();
     }
     let ended = words::ended(members.iter().map(|member| member.state));
     match state {
-        CrewState::Failed => return run.result.clone().unwrap_or_else(|| "Failed".to_owned()),
-        CrewState::Stopped if ended.is_empty() => return "Stopped".to_owned(),
-        CrewState::Stopped => return format!("Stopped, {ended}"),
-        CrewState::Done if ended.is_empty() => return "Finished".to_owned(),
+        CrewState::Failed => {
+            return run
+                .result
+                .clone()
+                .unwrap_or_else(|| common::FAILED.get().to_owned());
+        }
+        CrewState::Stopped if ended.is_empty() => return common::STOPPED.get().to_owned(),
+        CrewState::Stopped => return tf!("Stopped, {ended}", "Arrêté, {ended}"),
+        CrewState::Done if ended.is_empty() => return common::FINISHED.get().to_owned(),
         CrewState::Done => return ended,
         _ => {}
     }
@@ -249,12 +260,12 @@ pub fn run_words(run: &CrewRun, members: &[&CrewMember]) -> String {
     let count = |wanted| members.iter().filter(|m| m.state == wanted).count();
     let counted = match (count(CrewState::Running), count(CrewState::Queued)) {
         (0, 0) => None,
-        (0, waiting) => Some(format!("{waiting} waiting")),
-        (working, _) => Some(format!("{working} at work")),
+        (0, waiting) => Some(tf!("{waiting} waiting", "{waiting} en attente")),
+        (working, _) => Some(tf!("{working} at work", "{working} en cours")),
     };
     let parts: Vec<String> = [phase, counted].into_iter().flatten().collect();
     if parts.is_empty() {
-        "Getting ready".to_owned()
+        t!("Getting ready", "Préparation").to_owned()
     } else {
         parts.join(", ")
     }
@@ -276,7 +287,7 @@ pub fn after(member: &CrewMember, run: &CrewRun, members: &[&CrewMember]) -> Opt
     let last = earlier.iter().map(|(at, _)| *at).max()?;
     let names: Vec<&str> = earlier.iter().map(|(_, name)| *name).collect();
     let what = words::names(&names).unwrap_or_else(|| run.phases[last].title.clone());
-    Some(format!("Starts after {what}"))
+    Some(tf!("Starts after {what}", "Commence après {what}"))
 }
 
 /// A long list of members with what can wait behind a line.

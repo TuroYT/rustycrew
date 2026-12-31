@@ -88,7 +88,7 @@ class Shares(private val root: File) {
             val folder = File(root, id)
             var isWhole = false
             try {
-                if (!folder.mkdirs()) throw IOException("no room for a folder")
+                if (!folder.mkdirs()) throw Trouble(R.string.no_room_for_folder)
                 copy(id, folder, intent, resolver, limits).also { isWhole = true }
             } finally {
                 if (!isWhole) {

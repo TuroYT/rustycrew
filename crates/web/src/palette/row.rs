@@ -14,6 +14,7 @@ use crate::state::sidebar::Label;
 use crate::thread_actions::JUMPS;
 use crate::ui::{AgentLogo, Glyph, Icon, Kbd, Logo};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 
 /// Letters of a branch, whose end often tells it apart.
@@ -108,7 +109,7 @@ pub(super) fn Row(palette: Palette, at: usize, item: Item) -> impl IntoView {
                 {below}
             </span>
             {state}
-            {item.current.then(|| view! { <span class="palette-tag">"Current"</span> })}
+            {item.current.then(|| view! { <span class="palette-tag">{t!("Current", "Actuel")}</span> })}
             {swatches}
             {end}
         </div>
@@ -159,7 +160,7 @@ fn Place(id: ThreadId) -> impl IntoView {
                 <span class="truncate" dir="auto">{name}</span>
                 {branch.map(|branch| view! { <span class="truncate" dir="auto">{branch}</span> })}
                 <AgentLogo agent/>
-                {is_open.then(|| view! { <span>"Current thread"</span> })}
+                {is_open.then(|| view! { <span>{t!("Current thread", "Fil actuel")}</span> })}
             </span>
         }
     })

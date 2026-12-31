@@ -49,8 +49,8 @@ pub fn may_act_on(own: PermissionMode, target: &Thread) -> Result<(), ToolError>
     if rank(target.config.mode) > rank(own) {
         return Err(ToolError::new(format!(
             "This thread works in the mode “{}”, which gives more rights than yours (“{}”), so you cannot steer it.",
-            target.config.mode.label(),
-            own.label()
+            target.config.mode.name().en,
+            own.name().en
         )));
     }
     Ok(())

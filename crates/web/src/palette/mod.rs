@@ -20,6 +20,7 @@ use cursor::Cursor;
 use items::{Group, Item, Run, Sources, count_use};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::ProjectId;
 use rustycrew_proto::rpc::SearchHit;
 
@@ -52,22 +53,46 @@ impl Page {
 
     fn placeholder(&self) -> &'static str {
         match self {
-            Self::Root => "Search commands, projects, and threads...",
-            Self::Name => "Enter project name (e.g. my-app)",
-            Self::Url => "Enter Git clone URL",
-            Self::GitHub => "Enter repository (e.g. owner/name)",
-            Self::Folder(_) => "Enter path (e.g. ~/projects/my-app)",
-            Self::Share => "Search threads and projects...",
-            _ => "Search...",
+            Self::Root => t!(
+                "Search commands, projects, and threads...",
+                "Rechercher commandes, projets et fils…"
+            ),
+            Self::Name => t!(
+                "Enter project name (e.g. my-app)",
+                "Nom du projet (ex. mon-app)"
+            ),
+            Self::Url => t!("Enter Git clone URL", "URL de clonage Git"),
+            Self::GitHub => t!(
+                "Enter repository (e.g. owner/name)",
+                "Dépôt (ex. propriétaire/nom)"
+            ),
+            Self::Folder(_) => t!(
+                "Enter path (e.g. ~/projects/my-app)",
+                "Chemin (ex. ~/projets/mon-app)"
+            ),
+            Self::Share => t!(
+                "Search threads and projects...",
+                "Rechercher fils et projets…"
+            ),
+            _ => t!("Search...", "Rechercher…"),
         }
     }
 
     /// What a form expects.
     fn hint(&self) -> &'static str {
         match self {
-            Self::Name => "Enter a name for the project and press Enter to continue.",
-            Self::Url => "Enter a Git clone URL and press Enter to continue.",
-            _ => "Enter a repository path and press Enter to continue.",
+            Self::Name => t!(
+                "Enter a name for the project and press Enter to continue.",
+                "Saisissez un nom de projet et appuyez sur Entrée pour continuer."
+            ),
+            Self::Url => t!(
+                "Enter a Git clone URL and press Enter to continue.",
+                "Saisissez une URL de clonage Git et appuyez sur Entrée pour continuer."
+            ),
+            _ => t!(
+                "Enter a repository path and press Enter to continue.",
+                "Saisissez le chemin d’un dépôt et appuyez sur Entrée pour continuer."
+            ),
         }
     }
 }
@@ -141,7 +166,7 @@ impl Palette {
                         Vec::new()
                     } else {
                         vec![Group {
-                            name: "Directories",
+                            name: t!("Directories", "Dossiers"),
                             items,
                         }]
                     }
@@ -315,7 +340,9 @@ impl Palette {
             // Pressed again, the shortcut that opened the palette closes it.
             "k" if is_primary(commands, event) => self.close(),
             _ if is_busy => return,
+            // not translated
             "Backspace" if is_empty && !event.repeat() && untrack(|| self.is_deep()) => self.back(),
+            // not translated
             "Tab" if is_folder && !event.shift_key() => {
                 let entered = picked
                     .and_then(|at| self.item(at))
@@ -354,7 +381,8 @@ impl Palette {
 
 /// The position of a key among the digits from 1, wherever the layout puts them.
 fn digit(code: &str) -> Option<usize> {
-    let digit: usize = code.strip_prefix("Digit")?.parse().ok()?;
+    let digit: usize = // not translated
+        code.strip_prefix("Digit")?.parse().ok()?;
     digit.checked_sub(1)
 }
 
@@ -388,8 +416,14 @@ fn do_run(app: App, run: Run) {
         Run::Command(id) => {
             if !app.commands.run(id) {
                 app.ui.toasts.show(
-                    Toast::error("Unable to run command")
-                        .text("It is not available on this screen."),
+                    Toast::error(t!(
+                        "Unable to run command",
+                        "Impossible de lancer la commande"
+                    ))
+                    .text(t!(
+                        "It is not available on this screen.",
+                        "Elle n’est pas disponible sur cet écran."
+                    )),
                 );
             }
         }
@@ -433,12 +467,18 @@ struct Searching(RwSignal<Hits>);
 pub fn CommandPalette(#[prop(optional)] page: Page) -> impl IntoView {
     let palette = Palette::new(use_app(), page);
     let cursor = palette.cursor;
-    let label = move || if palette.is_deep() { "Back" } else { "Close" };
+    let label = move || {
+        if palette.is_deep() {
+            common::BACK.get()
+        } else {
+            common::CLOSE.get()
+        }
+    };
     view! {
-        <Modal label="Command palette" class="dialog floating palette" on_close=move |()| palette.close()>
+        <Modal label={t!("Command palette", "Palette de commandes")} class="dialog floating palette" on_close=move |()| palette.close()>
             <div class="palette-field">
                 {move || if palette.is_deep() {
-                    view! { <IconButton icon=Icon::ArrowLeft label="Back" on:click=move |_| palette.back()/> }.into_any()
+                    view! { <IconButton icon=Icon::ArrowLeft label={common::BACK.get()} on:click=move |_| palette.back()/> }.into_any()
                 } else {
                     view! { <span class="palette-lens"><Glyph icon=Icon::Search/></span> }.into_any()
                 }}
@@ -459,19 +499,19 @@ pub fn CommandPalette(#[prop(optional)] page: Page) -> impl IntoView {
                 <Submit palette/>
             </div>
             <Summary palette/>
-            <div class="palette-list" role="listbox" id=cursor.list_id() aria-label="Results">
+            <div class="palette-list" role="listbox" id=cursor.list_id() aria-label={t!("Results", "Résultats")}>
                 {move || rows(palette, palette.groups.get())}
             </div>
             <Note palette/>
             <footer class="palette-foot">
                 {move || (!palette.page.with(Page::is_form)).then(|| view! {
-                    <span class="kbd-group"><Kbd keys="↑"/><Kbd keys="↓"/><span>"Navigate"</span></span>
+                    <span class="kbd-group"><Kbd keys="↑"/><Kbd keys="↓"/><span>{t!("Navigate", "Parcourir")}</span></span>
                 })}
-                <span class="kbd-group"><Kbd keys="Enter"/><span>{move || enter_label(palette)}</span></span>
+                <span class="kbd-group"><Kbd keys={t!("Enter", "Entrée")}/><span>{move || enter_label(palette)}</span></span>
                 {move || palette.is_deep().then(|| view! {
-                    <span class="kbd-group"><Kbd keys="Backspace"/><span>"Back"</span></span>
+                    <span class="kbd-group"><Kbd keys={t!("Backspace", "Retour")}/><span>{t!("Back", "Revenir")}</span></span>
                 })}
-                <span class="kbd-group"><Kbd keys="Esc"/><span>{label}</span></span>
+                <span class="kbd-group"><Kbd keys={t!("Esc", "Échap")}/><span>{label}</span></span>
             </footer>
         </Modal>
     }
@@ -501,8 +541,8 @@ fn rows(palette: Palette, groups: Vec<Group>) -> impl IntoView {
 fn enter_label(palette: Palette) -> &'static str {
     palette.page.with(|page| match page {
         Page::Folder(goal) if palette.cursor.picked().is_none() => palette.browser.action(goal),
-        page if page.is_form() => "Continue",
-        _ => "Select",
+        page if page.is_form() => common::CONTINUE.get(),
+        _ => t!("Select", "Choisir"),
     })
 }
 
@@ -518,7 +558,7 @@ fn Submit(palette: Palette) -> impl IntoView {
     let label = move || {
         palette.page.with(|page| match page {
             Page::Folder(goal) => browser.action(goal),
-            _ => "Continue",
+            _ => common::CONTINUE.get(),
         })
     };
     let disabled = Signal::derive(move || {
@@ -528,9 +568,9 @@ fn Submit(palette: Palette) -> impl IntoView {
         })
     });
     let keys = move || match palette.cursor.picked() {
-        Some(_) if palette.app.commands.is_mac() => "⌘Enter",
-        Some(_) => "Ctrl+Enter",
-        None => "Enter",
+        Some(_) if palette.app.commands.is_mac() => t!("⌘Enter", "⌘Entrée"),
+        Some(_) => t!("Ctrl+Enter", "Ctrl+Entrée"),
+        None => t!("Enter", "Entrée"),
     };
     view! {
         <Show when=move || is_shown.get()>
@@ -585,13 +625,16 @@ fn Note(palette: Palette) -> impl IntoView {
         if browser.is_busy.get() {
             let label = browser
                 .progress(goal)
-                .unwrap_or_else(|| format!("{}...", busy_label(goal)));
+                .unwrap_or_else(|| tf!("{}...", "{}…", busy_label(goal)));
             return Some((label, Tone::Busy));
         }
         let more = browser.rows.with(|(_, more)| *more);
         if more > 0 {
             return Some((
-                format!("{more} more. Type to narrow the list."),
+                tf!(
+                    "{more} more. Type to narrow the list.",
+                    "{more} de plus. Tapez pour affiner la liste."
+                ),
                 Tone::Quiet,
             ));
         }
@@ -609,19 +652,38 @@ fn Note(palette: Palette) -> impl IntoView {
                     None => quiet(page.hint()),
                 },
                 _ => match hits.get() {
-                    Hits::Asked if is_empty.get() => {
-                        Some(("Searching thread messages…".into(), Tone::Busy))
-                    }
-                    Hits::Asked => Some(("Searching messages…".into(), Tone::Busy)),
-                    Hits::Failed => Some(("Couldn't search thread messages.".into(), Tone::Wrong)),
+                    Hits::Asked if is_empty.get() => Some((
+                        t!(
+                            "Searching thread messages…",
+                            "Recherche dans les messages des fils…"
+                        )
+                        .into(),
+                        Tone::Busy,
+                    )),
+                    Hits::Asked => Some((
+                        t!("Searching messages…", "Recherche dans les messages…").into(),
+                        Tone::Busy,
+                    )),
+                    Hits::Failed => Some((
+                        t!(
+                            "Couldn't search thread messages.",
+                            "Impossible de chercher dans les messages."
+                        )
+                        .into(),
+                        Tone::Wrong,
+                    )),
                     _ if !is_empty.get() => None,
                     _ if palette.text.with(|text| text.trim_start().starts_with('>')) => {
-                        quiet("No matching actions.")
+                        quiet(t!("No matching actions.", "Aucune action trouvée."))
                     }
-                    _ if palette.text.with(|text| text.trim().is_empty()) => {
-                        quiet("There are no projects yet.")
-                    }
-                    _ => quiet("No matching commands, projects, or threads."),
+                    _ if palette.text.with(|text| text.trim().is_empty()) => quiet(t!(
+                        "There are no projects yet.",
+                        "Aucun projet pour l’instant."
+                    )),
+                    _ => quiet(t!(
+                        "No matching commands, projects, or threads.",
+                        "Aucune commande, aucun projet ni fil trouvé."
+                    )),
                 },
             }
         })
@@ -641,9 +703,9 @@ fn Note(palette: Palette) -> impl IntoView {
 
 fn busy_label(goal: &Goal) -> &'static str {
     match goal {
-        Goal::Add => "Adding the project",
-        Goal::Create { .. } => "Creating the project",
-        Goal::Clone { .. } => "Cloning",
+        Goal::Add => t!("Adding the project", "Ajout du projet"),
+        Goal::Create { .. } => t!("Creating the project", "Création du projet"),
+        Goal::Clone { .. } => t!("Cloning", "Clonage"),
     }
 }
 

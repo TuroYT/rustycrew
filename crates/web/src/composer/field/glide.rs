@@ -44,6 +44,7 @@ impl Glide {
 }
 
 fn has_mouse() -> bool {
+    // not translated
     let query = window().match_media("(pointer: fine)");
     query.ok().flatten().is_some_and(|query| query.matches())
 }
@@ -165,6 +166,7 @@ impl Field {
         let _ = caret.class_list().toggle_with_force("gliding", glides);
         let _ = caret.set_attribute("data-beat", if beat { "1" } else { "0" });
         let style = caret.style();
+        // not translated
         let _ = style.set_property("transform", &format!("translate({x}px, {y}px)"));
         let _ = style.set_property("height", &format!("{height}px"));
     }
@@ -180,6 +182,7 @@ fn veil(layer: &web_sys::HtmlDivElement, over: &web_sys::DomRect, frame: &web_sy
     let _ = style.set_property(
         "transform",
         &format!(
+            // not translated
             "translate({}px, {}px)",
             over.left() - frame.left(),
             over.top() - frame.top()

@@ -52,6 +52,7 @@ use input::AppCommand;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use question::{Asked, Quiz};
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::rpc::{
     MessageSend, QueueEdit, QueueResume, RequestRespond, ThreadFork, ThreadPatch, TurnInterrupt,
 };
@@ -158,11 +159,15 @@ pub(crate) fn tune(
                     plan: !current.plan,
                     ..current
                 }),
-                Some(agent) => app
+                Some(agent) => app.ui.toasts.info(tf!(
+                    "{} has no plan mode.",
+                    "{} n’a pas de mode plan.",
+                    agent.name
+                )),
+                None => app
                     .ui
                     .toasts
-                    .info(format!("{} has no plan mode.", agent.name)),
-                None => app.ui.toasts.info("Choose an agent first."),
+                    .info(t!("Choose an agent first.", "Choisissez d’abord un agent.")),
             }
             None
         }
@@ -177,10 +182,10 @@ pub(crate) fn tune(
             });
             match found {
                 Some(next) => on_config.run(next),
-                None => app
-                    .ui
-                    .toasts
-                    .error(format!("No model matches \"{query}\".")),
+                None => app.ui.toasts.error(tf!(
+                    "No model matches \"{query}\".",
+                    "Aucun modèle ne correspond à « {query} »."
+                )),
             }
             None
         }
@@ -246,7 +251,7 @@ fn follow_queue(app: App, draft: &Draft, queue: ArcRwSignal<Vec<QueuedMessage>>)
             .is_some_and(|id| queue.with(|queue| queue.iter().all(|queued| queued.id != id)));
         if gone && !sending && draft.outlive_edit() == Some(EditEnd::Kept) {
             app.ui.toasts.info(
-                "That message left the queue before your change. Your version is still in the field.",
+                t!("That message left the queue before your change. Your version is still in the field.", "Ce message a quitté la file d’attente avant votre modification. Votre version reste dans la zone de saisie."),
             );
         }
     });
@@ -299,9 +304,11 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
             // Once answered, the request leaves the list and the drawer goes with it.
             if let Err(error) = reply.await {
                 let _ = quiz.busy.try_set(false);
-                app.ui
-                    .toasts
-                    .error(format!("The answer was not sent: {}", error.message));
+                app.ui.toasts.error(tf!(
+                    "The answer was not sent: {}",
+                    "La réponse n’a pas été envoyée : {}",
+                    error.message
+                ));
             }
         });
     };
@@ -423,7 +430,10 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
                 }
                 AppCommand::Fork => fork(app, &id, &turns),
                 AppCommand::Clear if turns.with_untracked(Vec::is_empty) => {
-                    app.ui.toasts.info("This thread already starts afresh.");
+                    app.ui.toasts.info(t!(
+                        "This thread already starts afresh.",
+                        "Ce fil repart déjà de zéro."
+                    ));
                 }
                 AppCommand::Clear => start_fresh(&id),
                 AppCommand::Plan | AppCommand::Model(_) | AppCommand::UsageLimits => {}
@@ -432,7 +442,10 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
     });
     let label = Signal::derive(move || {
         let title = thread.with(|thread| thread.as_ref().map(|thread| thread.title.clone()));
-        title.map_or_else(|| "Message".to_owned(), |title| format!("Message {title}"))
+        title.map_or_else(
+            || t!("Message", "Message").to_owned(),
+            |title| tf!("Message {title}", "Écrire à {title}"),
+        )
     });
     let has_strip = Memo::new(move |_| {
         app.prefs.with(|prefs| prefs.composer_context)
@@ -554,11 +567,12 @@ fn send(app: App, id: &ThreadId, draft: Draft, pending: Pending) {
         draft.fail(&pending, &error);
         if !draft.is_shown() {
             let title = app.shell.thread_untracked(&id).map_or_else(
-                || "a thread".to_owned(),
-                |thread| format!("\"{}\"", thread.title),
+                || t!("a thread", "un fil").to_owned(),
+                |thread| tf!("\"{}\"", "« {} »", thread.title),
             );
-            app.ui.toasts.error(format!(
+            app.ui.toasts.error(tf!(
                 "A message to {title} was not sent: {} It is kept in the thread.",
+                "Un message pour {title} n’a pas été envoyé : {} Il est conservé dans le fil.",
                 error.message
             ));
         }
@@ -593,9 +607,10 @@ fn fork(app: App, id: &ThreadId, turns: &ArcRwSignal<Vec<Turn>>) {
             .map(|turn| turn.id.clone())
     });
     let Some(turn_id) = last else {
-        app.ui
-            .toasts
-            .info("Nothing to fork yet: the thread has no finished turn.");
+        app.ui.toasts.info(t!(
+            "Nothing to fork yet: the thread has no finished turn.",
+            "Rien à bifurquer pour l’instant : le fil n’a aucun tour terminé."
+        ));
         return;
     };
     app.run_then(

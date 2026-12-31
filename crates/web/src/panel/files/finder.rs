@@ -10,6 +10,7 @@ use crate::ui::dialog::Modal;
 use crate::ui::{Glyph, Icon, Kbd, Spinner};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::FilesGrep;
 use rustycrew_proto::{ErrorCode, GrepMatch, GrepResult, ProjectId, ThreadId};
 use std::collections::BTreeSet;
@@ -90,12 +91,13 @@ fn Finder(
             {if is_open {
                 children().into_any()
             } else {
-                view! { <p class="palette-note alone">"Open a thread to search its files."</p> }.into_any()
+                view! { <p class="palette-note alone">{t!("Open a thread to search its files.", "Ouvrez un fil pour rechercher dans ses fichiers.")}</p> }.into_any()
             }}
             <footer class="palette-foot">
-                <span class="kbd-group"><Kbd keys="↑"/><Kbd keys="↓"/><span>"Navigate"</span></span>
-                <span class="kbd-group"><Kbd keys="Enter"/><span>"Open file"</span></span>
-                <span class="kbd-group"><Kbd keys="Esc"/><span>"Close"</span></span>
+                <span class="kbd-group"><Kbd keys="↑"/><Kbd keys="↓"/><span>{t!("Navigate", "Naviguer")}</span></span>
+                <span class="kbd-group"><Kbd keys="Enter"/><span>{t!("Open file", "Ouvrir le fichier")}</span></span>
+                // not translated
+                <span class="kbd-group"><Kbd keys="Esc"/><span>{common::CLOSE.get()}</span></span>
             </footer>
         </Modal>
     }
@@ -167,24 +169,24 @@ pub fn FilePicker() -> impl IntoView {
     let note = move || {
         search.found.with(|found| match found {
             None if search.asking.get() => {
-                view! { <p class="palette-note" role="status"><Spinner/>"Searching…"</p> }.into_any()
+                view! { <p class="palette-note" role="status"><Spinner/>{t!("Searching…", "Recherche…")}</p> }.into_any()
             }
             None => view! {
-                <p class="palette-note alone">"Type a few letters of a file name. Add :12 to go to a line."</p>
+                <p class="palette-note alone">{t!("Type a few letters of a file name. Add :12 to go to a line.", "Tapez quelques lettres d’un nom de fichier. Ajoutez :12 pour aller à une ligne.")}</p>
             }
             .into_any(),
             Some(Err(message)) => {
                 view! { <p class="palette-note alone wrong" role="alert">{message.clone()}</p> }.into_any()
             }
             Some(Ok(paths)) if paths.is_empty() => {
-                view! { <p class="palette-note alone" role="status">"No matching files."</p> }.into_any()
+                view! { <p class="palette-note alone" role="status">{t!("No matching files.", "Aucun fichier trouvé.")}</p> }.into_any()
             }
             Some(Ok(_)) => ().into_any(),
         })
     };
     view! {
-        <Finder label="Go to file" placeholder="Search files…" typed=search.typed cursor on_pick=pick>
-            <div class="palette-list" role="listbox" id=cursor.list_id() aria-label="Files">
+        <Finder label={t!("Go to file", "Aller au fichier")} placeholder={t!("Search files…", "Rechercher un fichier…")} typed=search.typed cursor on_pick=pick>
+            <div class="palette-list" role="listbox" id=cursor.list_id() aria-label={common::FILES.get()}>
                 {move || paths.get().into_iter().enumerate().map(row).collect_view()}
             </div>
             {note}
@@ -208,12 +210,20 @@ fn summary(found: &GrepResult) -> String {
         .iter()
         .map(|found| found.path.as_str())
         .collect();
-    let files = count(files.len(), "file");
+    let files = count(files.len(), t!("file", "fichier"), t!("files", "fichiers"));
     let results = found.matches.len();
     if found.truncated {
-        format!("{results}+ results in {files}")
+        tf!(
+            "{results}+ results in {files}",
+            "{results}+ résultats dans {files}"
+        )
     } else {
-        format!("{} in {files}", count(results, "result"))
+        let results = count(
+            results,
+            t!("result", "résultat"),
+            t!("results", "résultats"),
+        );
+        tf!("{results} in {files}", "{results} dans {files}")
     }
 }
 
@@ -312,28 +322,36 @@ pub fn ProjectSearch() -> impl IntoView {
         }
     };
     let options = view! {
-        <span class="finder-options" role="group" aria-label="Search options">
-            {option("Match case", "Aa", case)}
-            {option("Match whole word", "ab", word)}
-            {option("Use regular expression", ".*", regex)}
+        <span class="finder-options" role="group" aria-label={t!("Search options", "Options de recherche")}>
+            {option(t!("Match case", "Respecter la casse"), "Aa", case)} /* not translated */
+            {option(t!("Match whole word", "Mot entier"), "ab", word)} /* not translated */
+            {option(t!("Use regular expression", "Expression régulière"), ".*", regex)}
         </span>
     }
     .into_any();
     let project = place(app).and_then(|(id, _)| untrack(|| app.shell.project(&id)));
     let placeholder = match project {
-        Some(project) => format!("Search in {}", project.name),
-        None => "Search project contents…".to_owned(),
+        Some(project) => tf!("Search in {}", "Rechercher dans {}", project.name),
+        None => t!(
+            "Search project contents…",
+            "Rechercher dans le contenu du projet…"
+        )
+        .to_owned(),
     };
     let status = move || {
         if asking.get() {
-            return Some(view! { <Spinner/>"Searching…" }.into_any());
+            return Some(view! { <Spinner/>{t!("Searching…", "Recherche…")} }.into_any());
         }
         found.with(|found| match found {
             Some(Load::Ready(found)) => Some(summary(found).into_any()),
             Some(Load::Failed(error)) => {
                 let is_pattern = regex.get_untracked() && error.code == ErrorCode::Invalid;
                 let text = if is_pattern {
-                    "Invalid regular expression".to_owned()
+                    t!(
+                        "Invalid regular expression",
+                        "Expression régulière invalide"
+                    )
+                    .to_owned()
                 } else {
                     error.message.clone()
                 };
@@ -345,20 +363,25 @@ pub fn ProjectSearch() -> impl IntoView {
     let nothing = move || {
         let is_empty = matches.with(Vec::is_empty);
         let note = found.with(|found| match found {
-            None if !asking.get() => Some("Type to search across your project."),
-            Some(Load::Ready(_)) if is_empty && !asking.get() => Some("No results found."),
+            None if !asking.get() => Some(t!(
+                "Type to search across your project.",
+                "Saisissez un texte à chercher dans le projet."
+            )),
+            Some(Load::Ready(_)) if is_empty && !asking.get() => {
+                Some(t!("No results found.", "Aucun résultat."))
+            }
             _ => None,
         });
         note.map(|note| view! { <p class="palette-note alone">{note}</p> })
     };
     view! {
         <Finder
-            label="Search project contents" placeholder typed cursor on_pick=pick options
+            label={t!("Search project contents", "Rechercher dans le contenu du projet")} placeholder typed cursor on_pick=pick options
         >
             <div class="finder-status" aria-live="polite" class:shown=move || !typed.with(String::is_empty)>
                 {status}
             </div>
-            <div class="palette-list finder-matches" role="listbox" id=cursor.list_id() aria-label="Results">
+            <div class="palette-list finder-matches" role="listbox" id=cursor.list_id() aria-label={t!("Results", "Résultats")}>
                 {move || matches.with(|matches| {
                     let groups = groups(matches).into_iter();
                     groups.map(|(first, file)| group(first, file, cursor, pick)).collect_view()

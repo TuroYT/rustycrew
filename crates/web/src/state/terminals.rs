@@ -9,6 +9,7 @@ use crate::panel::terminal::groups::Layout;
 use crate::prefs::storage;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::rpc::{TerminalAttach, TerminalDetach, TerminalReplay};
 use rustycrew_proto::*;
 use std::cell::RefCell;
@@ -195,7 +196,13 @@ impl Terminals {
 
     fn replay(&self, id: &TerminalId, replay: TerminalReplay) {
         let Ok(bytes) = STANDARD.decode(&replay.data) else {
-            let error = RpcError::new(ErrorCode::Internal, "The terminal's history is unreadable.");
+            let error = RpcError::new(
+                ErrorCode::Internal,
+                t!(
+                    "The terminal's history is unreadable.",
+                    "L’historique du terminal est illisible."
+                ),
+            );
             return self.send(id, &Feed::Failed(error));
         };
         if let Some(attached) = self.inner().borrow_mut().attached.get_mut(id) {

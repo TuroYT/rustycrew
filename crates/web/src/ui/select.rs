@@ -9,6 +9,7 @@ use crate::fuzzy;
 use leptos::children::ViewFn;
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use wasm_bindgen::JsCast;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,7 +70,7 @@ pub fn Select(
     #[prop(into)]
     label: Signal<String>,
     /// Shown when `value` is not among the options.
-    #[prop(default = "Choose")]
+    #[prop(default = t!("Choose", "Choisir"))]
     placeholder: &'static str,
     #[prop(optional, into)] icon: Option<Icon>,
     /// Drops the line around the button, for toolbars.
@@ -114,12 +115,12 @@ pub fn Combobox(
     /// Classes of the button, from `button_classes`.
     #[prop(into)]
     class: String,
-    #[prop(default = "Search")] search: &'static str,
+    #[prop(default = t!("Search", "Rechercher"))] search: &'static str,
     /// Without it, short lists have no search field.
     #[prop(default = true)]
     always_search: bool,
     /// Said when nothing matches.
-    #[prop(default = "Nothing matches")]
+    #[prop(default = t!("Nothing matches", "Aucun résultat"))]
     empty: &'static str,
     /// A line under the list: what is still loading, or what went wrong.
     #[prop(optional, into)]

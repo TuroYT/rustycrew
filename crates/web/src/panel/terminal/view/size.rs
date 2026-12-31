@@ -24,6 +24,7 @@ impl View {
         let read = |name: &str| {
             let style = web_sys::HtmlElement::style(&probe);
             // Mixed with itself, a colour of any space is computed as sRGB.
+            // not translated
             let colour = format!("color-mix(in srgb, var({name}), var({name}))");
             style.set_property("color", &colour).ok()?;
             let computed = window().get_computed_style(&probe).ok()??;

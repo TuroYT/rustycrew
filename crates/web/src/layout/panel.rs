@@ -8,6 +8,7 @@ use crate::prefs::PrefsData;
 use crate::ui::motion::{Edge, Slide};
 use crate::ui::{Axis, Splitter};
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::ThreadId;
 
 const MIN: f64 = 360.0;
@@ -99,8 +100,11 @@ fn Panel(thread_id: ThreadId, slide: Slide) -> impl IntoView {
             .current
             .with(|panel| panel.as_ref()?.active().cloned());
         tab.map_or_else(
-            || "Workspace panel".to_owned(),
-            |tab| format!("Workspace panel: {}", title(app, &tab.surface)),
+            || t!("Workspace panel", "Panneau de travail").to_owned(),
+            |tab| {
+                let title = title(app, &tab.surface);
+                tf!("Workspace panel: {title}", "Panneau de travail : {title}")
+            },
         )
     };
     view! {
@@ -115,11 +119,12 @@ fn Panel(thread_id: ThreadId, slide: Slide) -> impl IntoView {
             class:sheet-panel=move || sheet.get()
             class:leaving=slide.leaving inert=slide.leaving
             style:--panel-width=move || format!("{}px", width.get())
+            // not translated: names the area in the page
             data-area="Panel" aria-label=label tabindex="-1"
         >
             <Show when=move || !sheet.get() && !maximized.get()>
                 <Splitter
-                    axis=Axis::Horizontal after=true label="Panel width" size=width
+                    axis=Axis::Horizontal after=true label={t!("Panel width", "Largeur du panneau")} size=width
                     min=MIN max=limit default=PrefsData::default().panel_width
                     on_resize=resize on_done
                 />

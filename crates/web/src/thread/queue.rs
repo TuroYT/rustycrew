@@ -8,6 +8,7 @@ use crate::clock::Timestamp;
 use crate::composer::{cancel_queued_edit, edit_queued, queued_edit};
 use crate::ui::{Button, Glyph, Icon, IconButton, InlineButton, Kind, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, one, t, tf};
 use rustycrew_proto::rpc::{QueueMove, QueueRemove, QueueSendNow};
 use rustycrew_proto::{Attachment, QueuedId, QueuedMessage};
 
@@ -16,15 +17,22 @@ const SHOWN: usize = 3;
 
 /// `2 files, 1 comment`: what comes along that its text does not show.
 fn enclosed(message: &QueuedMessage) -> Option<String> {
-    let count = |n: usize, one: &str| match n {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        n => Some(format!("{n} {one}s")),
+    let count = |n: usize, singular: &str, plural: &str| {
+        let noun = if one(n) { singular } else { plural };
+        (n != 0).then(|| format!("{n} {noun}"))
     };
     let files = message.attachments.iter().filter(|file| !file.is_image());
     let parts: Vec<String> = [
-        count(files.count(), "file"),
-        count(message.comments.len(), "comment"),
+        count(
+            files.count(),
+            t!("file", "fichier"),
+            t!("files", "fichiers"),
+        ),
+        count(
+            message.comments.len(),
+            t!("comment", "commentaire"),
+            t!("comments", "commentaires"),
+        ),
     ]
     .into_iter()
     .flatten()
@@ -78,7 +86,7 @@ pub fn Queue() -> impl IntoView {
     });
     view! {
         <Show when=move || count.get() != 0>
-            <section class="queue" aria-label="Queued messages">
+            <section class="queue" aria-label=t!("Queued messages", "Messages en file")>
                 <ol>
                     // An edited message is drawn again.
                     <For each=shown key=|message| (message.id.clone(), message.text.clone()) let:message>
@@ -91,9 +99,9 @@ pub fn Queue() -> impl IntoView {
                         on:click=move |_| all.update(|all| *all = !*all)
                     >
                         {move || if all.get() {
-                            "Show fewer".to_owned()
+                            t!("Show fewer", "Afficher moins").to_owned()
                         } else {
-                            format!("Show all {} queued", count.get())
+                            tf!("Show all {} queued", "Afficher les {} en file", count.get())
                         }}
                     </Button>
                 </Show>
@@ -156,9 +164,15 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
     let alone = Memo::new(move |_| queue.with(|queue| queue.len() < 2));
     let send_label = Signal::derive(move || {
         if chat.status().is_busy() {
-            "Send now into the current turn"
+            t!(
+                "Send now into the current turn",
+                "Envoyer maintenant dans le tour en cours"
+            )
         } else {
-            "Send now to start a turn"
+            t!(
+                "Send now to start a turn",
+                "Envoyer maintenant pour démarrer un tour"
+            )
         }
         .to_owned()
     });
@@ -175,31 +189,31 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
                 when=move || editing.get()
                 fallback=move || view! {
                     <div class="queued-actions">
-                        <span class="queued-word">"Queued"</span>
+                        <span class="queued-word">{t!("Queued", "En file")}</span>
                         <Show when=move || chat.can_act()>
                             <IconButton
                                 icon=Icon::ArrowUp label=send_label kind=Kind::GhostMuted size=Size::Xs
                                 command="queue.steer" on:click=move |_| send_now(chat, id.get_value())
                             />
                             <IconButton
-                                icon=Icon::Pencil label="Edit in the composer" kind=Kind::GhostMuted size=Size::Xs
+                                icon=Icon::Pencil label=t!("Edit in the composer", "Modifier dans la zone de saisie") kind=Kind::GhostMuted size=Size::Xs
                                 command="queue.edit"
                                 on:click=move |_| message.with_value(|message| edit_queued(app, &chat.id(), message))
                             />
                             <IconButton
-                                icon=Icon::X label="Remove from queue" kind=Kind::GhostMuted size=Size::Xs
+                                icon=Icon::X label=t!("Remove from queue", "Retirer de la file") kind=Kind::GhostMuted size=Size::Xs
                                 on:click=remove
                             />
                         </Show>
                         <span class="quiet">
                             <Show when=move || chat.can_act() && !alone.get()>
                                 <IconButton
-                                    icon=Icon::ChevronUp label="Move earlier" kind=Kind::GhostMuted size=Size::Xs
+                                    icon=Icon::ChevronUp label=t!("Move earlier", "Avancer") kind=Kind::GhostMuted size=Size::Xs
                                     disabled=Signal::derive(move || place(false).is_none())
                                     on:click=move |_| go(false)
                                 />
                                 <IconButton
-                                    icon=Icon::ChevronDown label="Move later" kind=Kind::GhostMuted size=Size::Xs
+                                    icon=Icon::ChevronDown label=t!("Move later", "Reculer") kind=Kind::GhostMuted size=Size::Xs
                                     disabled=Signal::derive(move || place(true).is_none())
                                     on:click=move |_| go(true)
                                 />
@@ -210,8 +224,8 @@ fn Queued(message: QueuedMessage, queue: RwSignal<Vec<QueuedMessage>>) -> impl I
                 }
             >
                 <div class="queued-actions">
-                    <span>"Editing in the composer"</span>
-                    <InlineButton on:click=move |_| cancel_queued_edit(&chat.id())>"Cancel"</InlineButton>
+                    <span>{t!("Editing in the composer", "Modification dans la zone de saisie")}</span>
+                    <InlineButton on:click=move |_| cancel_queued_edit(&chat.id())>{common::CANCEL.get()}</InlineButton>
                 </div>
             </Show>
         </li>

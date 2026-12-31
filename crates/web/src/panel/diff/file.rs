@@ -7,6 +7,7 @@ use crate::panel::{Path, Surface, copy_path};
 use crate::thread::editor;
 use crate::ui::{Choice, Glyph, Icon, IconButton, InlineButton, Kind, MenuEntry, Question, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::GitDiscard;
 use rustycrew_proto::{ChangeKind, GitStatus};
 use std::sync::Arc;
@@ -14,10 +15,10 @@ use wasm_bindgen::JsCast;
 
 fn kind_name(kind: ChangeKind) -> &'static str {
     match kind {
-        ChangeKind::Added => "Added",
-        ChangeKind::Modified => "Modified",
-        ChangeKind::Deleted => "Deleted",
-        ChangeKind::Renamed => "Renamed",
+        ChangeKind::Added => t!("Added", "Ajouté"),
+        ChangeKind::Modified => t!("Modified", "Modifié"),
+        ChangeKind::Deleted => t!("Deleted", "Supprimé"),
+        ChangeKind::Renamed => t!("Renamed", "Renommé"),
     }
 }
 
@@ -39,26 +40,52 @@ fn no_lines(file: &FileModel, spaces_hidden: bool) -> Option<&'static str> {
         return None;
     }
     Some(match file.kind {
-        _ if file.binary => "This file is not text.",
-        _ if file.truncated => "This file is too large to show here.",
-        ChangeKind::Renamed => "Renamed, with the same content.",
-        ChangeKind::Added => "The new file is empty.",
-        ChangeKind::Deleted => "The deleted file was empty.",
-        ChangeKind::Modified if spaces_hidden => "Only spaces changed.",
-        ChangeKind::Modified => "Only its permissions changed.",
+        _ if file.binary => t!("This file is not text.", "Ce fichier n’est pas du texte."),
+        _ if file.truncated => t!(
+            "This file is too large to show here.",
+            "Ce fichier est trop grand pour être affiché ici."
+        ),
+        ChangeKind::Renamed => t!(
+            "Renamed, with the same content.",
+            "Renommé, avec le même contenu."
+        ),
+        ChangeKind::Added => t!("The new file is empty.", "Le nouveau fichier est vide."),
+        ChangeKind::Deleted => t!(
+            "The deleted file was empty.",
+            "Le fichier supprimé était vide."
+        ),
+        ChangeKind::Modified if spaces_hidden => {
+            t!("Only spaces changed.", "Seuls les espaces ont changé.")
+        }
+        ChangeKind::Modified => t!(
+            "Only its permissions changed.",
+            "Seuls ses droits ont changé."
+        ),
     })
 }
 
 /// What throwing the change away does to the file.
 fn discard_warning(kind: ChangeKind) -> &'static str {
     match kind {
-        ChangeKind::Added => "The file is deleted. It is in no commit, so it cannot be restored.",
-        ChangeKind::Deleted => "The file comes back as it was in the last commit.",
+        ChangeKind::Added => t!(
+            "The file is deleted. It is in no commit, so it cannot be restored.",
+            "Le fichier sera supprimé. Il n’est dans aucun commit, on ne pourra pas le récupérer."
+        ),
+        ChangeKind::Deleted => t!(
+            "The file comes back as it was in the last commit.",
+            "Le fichier revient tel qu’il était au dernier commit."
+        ),
         ChangeKind::Renamed => {
-            "The file gets its old name and content back. Edits made since the last commit are lost."
+            t!(
+                "The file gets its old name and content back. Edits made since the last commit are lost.",
+                "Le fichier retrouve son ancien nom et son ancien contenu. Les modifications faites depuis le dernier commit sont perdues."
+            )
         }
         ChangeKind::Modified => {
-            "The file goes back to the last commit. Edits made since then are lost."
+            t!(
+                "The file goes back to the last commit. Edits made since then are lost.",
+                "Le fichier revient au dernier commit. Les modifications faites depuis sont perdues."
+            )
         }
     }
 }
@@ -103,7 +130,11 @@ pub fn File(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
     let old_path = file.old_path.clone();
     let truncated = file.truncated;
     let fold_label = move || {
-        let verb = if open.get() { "Collapse" } else { "Expand" };
+        let verb = if open.get() {
+            t!("Collapse", "Replier")
+        } else {
+            t!("Expand", "Déplier")
+        };
         path.with_value(|path| format!("{verb} {path}"))
     };
     let body = move || {
@@ -131,15 +162,15 @@ pub fn File(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
                 </button>
                 <span class="diff-file-copy">
                     <IconButton
-                        icon=Icon::Copy label="Copy path" kind=Kind::GhostMuted size=Size::Micro
-                        on:click=move |_| crate::ui::copy(app, path.get_value(), "Path")
+                        icon=Icon::Copy label={common::COPY_PATH.get()} kind=Kind::GhostMuted size=Size::Micro
+                        on:click=move |_| crate::ui::copy(app, path.get_value(), common::PATH.get())
                     />
                 </span>
                 {truncated.then(|| view! {
                     <span
                         class="diff-file-partial" role="img" tabindex="0"
-                        aria-label="Partial diff preview"
-                        data-tip="This file is too large to show in full. Counts include all changes."
+                        aria-label={t!("Partial diff preview", "Aperçu partiel du diff")}
+                        data-tip={t!("This file is too large to show in full. Counts include all changes.", "Ce fichier est trop grand pour être affiché en entier. Les compteurs incluent tous les changements.")}
                     ><Glyph icon=Icon::Info/></span>
                 })}
                 <Counts additions deletions/>
@@ -161,9 +192,11 @@ pub fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
     if can_open(changes, file) {
         let file = file.clone();
         entries.push(
-            MenuEntry::item("Open file", move || open_file(changes, &file))
-                .icon(Icon::File)
-                .into(),
+            MenuEntry::item(t!("Open file", "Ouvrir le fichier"), move || {
+                open_file(changes, &file)
+            })
+            .icon(Icon::File)
+            .into(),
         );
     }
     entries.push(copy_path(app, &file.path));
@@ -176,7 +209,7 @@ pub fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
     }
     let path = file.path.clone();
     entries.push(
-        MenuEntry::item("Add to chat", move || {
+        MenuEntry::item(t!("Add to chat", "Ajouter à la discussion"), move || {
             let mention = crate::composer::text::mention(&path);
             crate::composer::insert(app, &format!("{mention} "));
         })
@@ -187,10 +220,13 @@ pub fn menu(changes: Changes, file: &Arc<FileModel>) -> Vec<MenuEntry> {
         let file = file.clone();
         entries.push(MenuEntry::Separator);
         entries.push(
-            MenuEntry::item("Discard changes", move || ask_discard(changes, &file))
-                .icon(Icon::Undo2)
-                .danger()
-                .into(),
+            MenuEntry::item(
+                t!("Discard changes", "Annuler les changements"),
+                move || ask_discard(changes, &file),
+            )
+            .icon(Icon::Undo2)
+            .danger()
+            .into(),
         );
     }
     entries
@@ -201,7 +237,10 @@ fn ask_discard(changes: Changes, file: &FileModel) {
     let app = changes.app;
     let path = file.path.clone();
     let question = Question::new(
-        format!("Discard the changes of {path}?"),
+        tf!(
+            "Discard the changes of {path}?",
+            "Annuler les changements de {path} ?"
+        ),
         discard_warning(file.kind),
     );
     let discard = move || {
@@ -211,8 +250,13 @@ fn ask_discard(changes: Changes, file: &FileModel) {
         };
         app.run_then(call, move |_: GitStatus| changes.refresh());
     };
-    app.ui
-        .ask(question, vec![Choice::danger("Discard changes", discard)]);
+    app.ui.ask(
+        question,
+        vec![Choice::danger(
+            t!("Discard changes", "Annuler les changements"),
+            discard,
+        )],
+    );
 }
 
 #[component]
@@ -227,7 +271,7 @@ fn Body(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
                 {reason}
                 {can_open.then(|| view! {
                     " "
-                    <InlineButton on:click=move |_| open_file(changes, &file)>"Open file"</InlineButton>
+                    <InlineButton on:click=move |_| open_file(changes, &file)>{t!("Open file", "Ouvrir le fichier")}</InlineButton>
                 })}
             </p>
         }
@@ -248,7 +292,7 @@ fn Body(changes: Changes, file: Arc<FileModel>) -> impl IntoView {
     view! {
         <Hunks file=shown look/>
         {truncated.then(|| view! {
-            <p class="no-lines">"The rest of this file's changes is too large to show here."</p>
+            <p class="no-lines">{t!("The rest of this file's changes is too large to show here.", "Le reste des changements de ce fichier est trop grand pour être affiché ici.")}</p>
         })}
     }
     .into_any()

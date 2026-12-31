@@ -14,6 +14,7 @@ use crate::panel::notes::{CommentBox, Notes};
 use crate::panel::{once_there, to_center};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::{DiffLine, LineKind, ThreadId};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -236,6 +237,7 @@ impl Source {
                 self.file.save();
                 true
             }
+            // not translated
             "Tab" if plain && editable => self.indent(),
             "Enter" if plain && editable => self.break_line(),
             _ => false,
@@ -362,7 +364,7 @@ pub fn SourceView(
         <div class="source-main" data-keys="find" on:keydown=on_key>
             <Show when=move || find.open.get()>
                 <FindBar
-                    label="Find in file" query=find.query asked=find.asked at=find.at
+                    label={t!("Find in file", "Rechercher dans le fichier")} query=find.query asked=find.asked at=find.at
                     count=Signal::derive(move || find.found.with(Vec::len))
                     on_step=move |forward| source.step(forward)
                     on_close=move |()| find.open.set(false)
@@ -419,11 +421,12 @@ fn Lines(source: Source) -> impl IntoView {
     });
     let width = move || {
         let longest = pieces.with(|pieces| pieces.iter().map(|piece| piece.longest).max());
+        // not translated
         format!("calc({}ch + 6rem)", longest.unwrap_or(0))
     };
     let editable = Memo::new(move |_| file.is_editable());
     let path = move || file.path.get_value();
-    let field_label = move || format!("Text of {}", path());
+    let field_label = move || tf!("Text of {}", "Texte de {}", path());
     view! {
         <div
             class="source-lines hunks-lines" class:wrap=wrap node_ref=source.lines
@@ -451,9 +454,9 @@ fn Lines(source: Source) -> impl IntoView {
             ></textarea>
             <span class="unseen" id="source-help">
                 {move || if editable.get() {
-                    "Edits save on their own. Tab indents, Shift+Tab leaves the text."
+                    t!("Edits save on their own. Tab indents, Shift+Tab leaves the text.", "Les modifications s’enregistrent seules. Tab indente, Maj+Tab sort du texte.")
                 } else {
-                    "Read-only."
+                    t!("Read-only.", "Lecture seule.")
                 }}
             </span>
             <Comment source/>
@@ -509,7 +512,7 @@ fn row(source: Source, at: usize, text: &str, colours: &mut Highlighter) -> impl
         <div class="code-line" class:picked=picked class:aimed=aimed data-line=at>
             <span
                 class="ln" class:noted=noted
-                data-tip=move || noted.get().then_some("A comment on this line waits in your message")
+                data-tip=move || noted.get().then_some(t!("A comment on this line waits in your message", "Un commentaire sur cette ligne attend dans votre message"))
             >{number}</span>
             {move || marks.with(|marks| whole_line(runs.clone(), marks))}
         </div>

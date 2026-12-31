@@ -2,6 +2,7 @@
 //! asked, and the reading of a whole answer.
 
 use super::http::{self, Purpose};
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -95,7 +96,10 @@ pub async fn part_of(file: &Blob, from: u64, to: u64) -> Result<Vec<u8>, RpcErro
     let unreadable = |_| {
         RpcError::new(
             ErrorCode::Invalid,
-            "The file could not be read. Attach it again.",
+            t!(
+                "The file could not be read. Attach it again.",
+                "Impossible de lire le fichier. Joignez-le à nouveau."
+            ),
         )
     };
     let part = file.slice_with_f64_and_f64(from as f64, to as f64);
@@ -115,7 +119,10 @@ pub fn too_large() -> RpcError {
 pub fn too_many() -> RpcError {
     RpcError::new(
         ErrorCode::Conflict,
-        "Too many files are on their way. Try again in a moment.",
+        t!(
+            "Too many files are on their way. Try again in a moment.",
+            "Trop de fichiers sont en cours d’envoi. Réessayez dans un instant."
+        ),
     )
 }
 

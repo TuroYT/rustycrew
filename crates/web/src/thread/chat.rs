@@ -10,6 +10,7 @@ use crate::state::open::Memory;
 use crate::state::put;
 use crate::state::thread::{Row, ThreadState};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 use rustycrew_proto::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -267,7 +268,7 @@ impl Chat {
         self.thread
             .get()
             .and_then(|thread| self.app.shell.agent(&thread.config.agent))
-            .map_or_else(|| "The agent".to_owned(), |agent| agent.name)
+            .map_or_else(|| t!("The agent", "L’agent").to_owned(), |agent| agent.name)
     }
 
     /// Tracked.

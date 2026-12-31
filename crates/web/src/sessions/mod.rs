@@ -11,7 +11,7 @@ mod rows;
 
 pub use bring::bring_in_recent;
 pub use offer::{Offer, Offers, follow, listed};
-pub use pick::{count_of, short_path};
+pub use pick::{Thing, count_of, short_path};
 
 use crate::app::{App, use_app};
 use crate::ui::{Button, Dialog, Glyph, Icon, Kind, Select, SelectOption, Size, Spinner};
@@ -20,6 +20,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use pick::{Key, Scope, import_words, is_gone, is_wanted, key, shown};
 use rows::Folder;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::SessionsList;
 use rustycrew_proto::{PastSession, ProjectId, SessionFolder, SessionList};
 use std::collections::{BTreeSet, HashMap};
@@ -177,7 +178,10 @@ impl Finder {
 
     /// What the list can be limited to. The project that was asked for is always among them.
     fn scopes(&self) -> Vec<SelectOption> {
-        let mut options = vec![SelectOption::new("", "All folders")];
+        let mut options = vec![SelectOption::new(
+            "",
+            t!("All folders", "Tous les dossiers"),
+        )];
         self.list.with(|list| {
             options.extend(list.folders.iter().map(|folder| SelectOption {
                 hint: self.short(&folder.path),
@@ -215,7 +219,7 @@ pub fn PastSessions(project: Option<ProjectId>) -> impl IntoView {
     };
     let footer = move || {
         view! {
-            <Button on:click=move |_| close()>"Cancel"</Button>
+            <Button on:click=move |_| close()>{common::CANCEL.get()}</Button>
             <Button kind=Kind::Primary disabled=nothing on:click=import>
                 {move || {
                     let (new, behind) = count.get();
@@ -227,8 +231,11 @@ pub fn PastSessions(project: Option<ProjectId>) -> impl IntoView {
     };
     view! {
         <Dialog
-            title="Import past sessions" size="large"
-            description="Conversations that Claude Code and Codex keep on this machine. An imported one goes on where it stopped."
+            title=t!("Import past sessions", "Importer des sessions passées") size="large"
+            description=t!(
+                "Conversations that Claude Code and Codex keep on this machine. An imported one goes on where it stopped.",
+                "Les conversations que Claude Code et Codex gardent sur cette machine. Une conversation importée reprend là où elle s’est arrêtée."
+            )
             on_close=move |()| close() footer=Box::new(footer)
         >
             <div class="sessions">
@@ -248,13 +255,13 @@ fn Search(finder: Finder) -> impl IntoView {
     view! {
         <div class="sessions-search">
             <input
-                class="input" type="search" autofocus aria-label="Search past sessions"
-                placeholder="Search by title, branch or folder" autocomplete="off" spellcheck="false"
+                class="input" type="search" autofocus aria-label=t!("Search past sessions", "Rechercher des sessions passées")
+                placeholder=t!("Search by title, branch or folder", "Titre, branche ou dossier") autocomplete="off" spellcheck="false"
                 prop:value=query
                 on:input=move |event| query.set(event_target_value(&event))
             />
             <Select
-                label="Folder" icon=Icon::Folder
+                label=t!("Folder", "Dossier") icon=Icon::Folder
                 options=Signal::derive(move || finder.scopes())
                 value=Signal::derive(move || scope.with(Scope::to_value))
                 on_change=move |value: String| scope.set(Scope::from_value(&value))
@@ -281,24 +288,26 @@ fn Body(finder: Finder) -> impl IntoView {
         }
         look => Ok(look),
     });
-    move || match look.get() {
+    move || {
+        match look.get() {
         Ok(Look::Running) => view! {
             <div class="sessions-none">
-                <Spinner label="Looking for past sessions"/>
-                <p>"Looking for past sessions…"</p>
+                <Spinner label=t!("Looking for past sessions", "Recherche de sessions passées")/>
+                <p>{t!("Looking for past sessions…", "Recherche de sessions passées…")}</p>
             </div>
         }
         .into_any(),
         Ok(Look::Failed(why)) => view! {
             <div class="sessions-none" role="alert">
                 <Glyph icon=Icon::TriangleAlert/>
-                <p>{format!("Could not read the past sessions. {why}")}</p>
-                <Button size=Size::Sm on:click=move |_| finder.find()>"Retry"</Button>
+                <p>{tf!("Could not read the past sessions. {why}", "Impossible de lire les sessions passées. {why}")}</p>
+                <Button size=Size::Sm on:click=move |_| finder.find()>{common::RETRY.get()}</Button>
             </div>
         }
         .into_any(),
         Ok(Look::Done) => view! { <List finder folders/> }.into_any(),
         Err(nowhere) => view! { <Nothing finder nowhere/> }.into_any(),
+    }
     }
 }
 
@@ -307,11 +316,17 @@ fn Body(finder: Finder) -> impl IntoView {
 fn Nothing(finder: Finder, nowhere: bool) -> impl IntoView {
     let words = move || {
         if nowhere {
-            "No past sessions of Claude Code or Codex on this machine."
+            t!(
+                "No past sessions of Claude Code or Codex on this machine.",
+                "Aucune session passée de Claude Code ou Codex sur cette machine."
+            )
         } else if finder.query.with(|query| !query.trim().is_empty()) {
-            "No session matches."
+            t!("No session matches.", "Aucune session ne correspond.")
         } else {
-            "No past sessions in this project."
+            t!(
+                "No past sessions in this project.",
+                "Aucune session passée dans ce projet."
+            )
         }
     };
     let limited = move || !nowhere && finder.scope.with(|scope| *scope != Scope::All);
@@ -321,7 +336,7 @@ fn Nothing(finder: Finder, nowhere: bool) -> impl IntoView {
             <p>{words}</p>
             <Show when=limited>
                 <Button size=Size::Sm on:click=move |_| finder.scope.set(Scope::All)>
-                    "Look in all folders"
+                    {t!("Look in all folders", "Chercher dans tous les dossiers")}
                 </Button>
             </Show>
         </div>
@@ -350,7 +365,7 @@ fn List(finder: Finder, folders: Memo<Vec<SessionFolder>>) -> impl IntoView {
                 />
             </For>
             <Show when=move || finder.list.with(|list| list.truncated)>
-                <p class="sessions-note">"Only the newest 5,000 sessions of each agent are listed."</p>
+                <p class="sessions-note">{t!("Only the newest 5,000 sessions of each agent are listed.", "Seules les 5 000 sessions les plus récentes de chaque agent sont listées.")}</p>
             </Show>
         </div>
     }

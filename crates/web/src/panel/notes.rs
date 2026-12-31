@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::ui::{Button, Glyph, Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{ReviewComment, ThreadId};
 use std::ops::RangeInclusive;
 use wasm_bindgen::JsCast;
@@ -337,19 +338,19 @@ pub fn CommentBox(
     let key = if notes.app.commands.is_mac() {
         "⌘"
     } else {
-        "Ctrl"
+        "Ctrl" // not translated
     };
     view! {
         <div class="comment-box" on:keydown=on_key>
             <textarea
                 class="input" rows="2" dir="auto" node_ref=field
-                aria-label="Comment on the selected lines" placeholder="Add a comment…"
+                aria-label={t!("Comment on the selected lines", "Commenter les lignes sélectionnées")} placeholder={t!("Add a comment…", "Ajouter un commentaire…")}
                 bind:value=notes.text
             ></textarea>
             <div class="comment-actions">
-                <span class="comment-keys">{format!("{key} + Enter to add")}</span>
-                <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| notes.cancel()>"Cancel"</Button>
-                <Button kind=Kind::Primary size=Size::Xs disabled=empty on:click=move |_| add()>"Comment"</Button>
+                <span class="comment-keys">{tf!("{key} + Enter to add", "{key} + Entrée pour ajouter")}</span>
+                <Button kind=Kind::GhostMuted size=Size::Xs on:click=move |_| notes.cancel()>{common::CANCEL.get()}</Button>
+                <Button kind=Kind::Primary size=Size::Xs disabled=empty on:click=move |_| add()>{t!("Comment", "Commenter")}</Button>
             </div>
         </div>
     }
@@ -368,7 +369,7 @@ pub fn Waiting(notes: Notes, at: usize, text: String) -> impl IntoView {
             <Glyph icon=Icon::MessageCircle/>
             <p dir="auto">{text}</p>
             <IconButton
-                icon=Icon::Trash2 label="Delete comment" kind=Kind::GhostMuted size=Size::Xs
+                icon=Icon::Trash2 label={t!("Delete comment", "Supprimer le commentaire")} kind=Kind::GhostMuted size=Size::Xs
                 on:click=remove
             />
         </div>

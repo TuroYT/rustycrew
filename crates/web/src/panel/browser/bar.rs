@@ -5,16 +5,25 @@ use crate::ui::float::on_resize;
 use crate::ui::{Icon, IconButton, Kind, MenuButton, MenuEntry, Size, button_classes, copy};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{Text, common, t, text};
 use rustycrew_proto::rpc::{BrowserHold, BrowserLookSet};
 use rustycrew_proto::{BrowserLook, BrowserMove, BrowserState, Viewport};
 use web_sys::KeyboardEvent;
 
 const ZOOMS: [u16; 9] = [50, 67, 80, 90, 100, 110, 125, 150, 200];
 
-const VIEWPORTS: [(Viewport, &str, Icon); 3] = [
-    (Viewport::Fill, "Fill the panel", Icon::Monitor),
-    (Viewport::Phone, "Phone", Icon::Smartphone),
-    (Viewport::Tablet, "Tablet", Icon::Laptop),
+const VIEWPORTS: [(Viewport, Text, Icon); 3] = [
+    (
+        Viewport::Fill,
+        text!("Fill the panel", "Remplir le panneau"),
+        Icon::Monitor,
+    ),
+    (
+        Viewport::Phone,
+        text!("Phone", "Téléphone"),
+        Icon::Smartphone,
+    ),
+    (Viewport::Tablet, text!("Tablet", "Tablette"), Icon::Laptop),
 ];
 
 #[component]
@@ -32,34 +41,34 @@ pub fn Bar(page: Page) -> impl IntoView {
     };
     let bar = NodeRef::new();
     view! {
-        <div class="browser-bar" role="toolbar" aria-label="Page" node_ref=bar>
+        <div class="browser-bar" role="toolbar" aria-label={t!("Page", "Page")} node_ref=bar>
             <IconButton
-                icon=Icon::ArrowLeft label="Back" size=Size::SmTouch
+                icon=Icon::ArrowLeft label={common::BACK.get()} size=Size::SmTouch
                 disabled=Signal::derive(move || !back.get())
                 on:click=move |_| page.go(BrowserMove::Back)
             />
             <span class="browser-forward">
                 <IconButton
-                    icon=Icon::ArrowRight label="Forward" size=Size::SmTouch
+                    icon=Icon::ArrowRight label={t!("Forward", "Suivant")} size=Size::SmTouch
                     disabled=Signal::derive(move || !forward.get())
                     on:click=move |_| page.go(BrowserMove::Forward)
                 />
             </span>
             <IconButton
                 icon=Signal::derive(move || if loading.get() { Icon::X } else { Icon::RotateCw })
-                label=Signal::derive(move || if loading.get() { "Stop" } else { "Reload" }.to_owned())
+                label=Signal::derive(move || if loading.get() { t!("Stop", "Arrêter") } else { t!("Reload", "Recharger") }.to_owned())
                 size=Size::SmTouch disabled=blank
                 on:click=reload
             />
             <Address page bar/>
             <span class="browser-keys">
                 <IconButton
-                    icon=Icon::Keyboard label="Keyboard" size=Size::SmTouch disabled=blank
+                    icon=Icon::Keyboard label={t!("Keyboard", "Clavier")} size=Size::SmTouch disabled=blank
                     on:click=move |_| page.focus()
                 />
             </span>
             <MenuButton
-                label="Page options"
+                label={t!("Page options", "Options de la page")}
                 class=format!("{} button-icon", button_classes(Kind::Ghost, Size::SmTouch))
                 entries=move || entries(page)
             >
@@ -88,12 +97,12 @@ fn entries(page: Page) -> Vec<MenuEntry> {
     });
     let app = page.app;
     let viewports = move || {
-        let entry = |(viewport, label, icon): (Viewport, &str, Icon)| {
+        let entry = |(viewport, label, icon): (Viewport, Text, Icon)| {
             let look = BrowserLook {
                 viewport: Some(viewport),
                 ..BrowserLook::default()
             };
-            MenuEntry::item(label, move || set_look(page, look))
+            MenuEntry::item(label.get(), move || set_look(page, look))
                 .icon(icon)
                 .chosen(shown == Some(viewport))
                 .into()
@@ -120,37 +129,49 @@ fn entries(page: Page) -> Vec<MenuEntry> {
         .iter()
         .find(|(viewport, ..)| shown == Some(*viewport));
     vec![
-        MenuEntry::item("Add a screenshot to the message", move || {
-            attach::screenshot(page);
-        })
+        MenuEntry::item(
+            t!(
+                "Add a screenshot to the message",
+                "Ajouter une capture au message"
+            ),
+            move || {
+                attach::screenshot(page);
+            },
+        )
         .icon(Icon::Image)
         .disabled(blank)
         .into(),
-        MenuEntry::item("Pick an element for the message", move || {
-            page.picking.set(true)
-        })
+        MenuEntry::item(
+            t!(
+                "Pick an element for the message",
+                "Choisir un élément pour le message"
+            ),
+            move || page.picking.set(true),
+        )
         .icon(Icon::Target)
         .disabled(blank)
         .into(),
         MenuEntry::Separator,
-        MenuEntry::submenu("Page size", viewports)
+        MenuEntry::submenu(t!("Page size", "Taille de la page"), viewports)
             .icon(Icon::Smartphone)
-            .detail(size.map_or("Custom", |(_, label, _)| *label))
+            .detail(size.map_or(t!("Custom", "Personnalisée"), |(_, label, _)| label.get()))
             .into(),
-        MenuEntry::submenu("Zoom", zooms)
+        MenuEntry::submenu(t!("Zoom", "Zoom"), zooms)
             .icon(Icon::Search)
             .detail(format!("{zoom}%"))
             .into(),
-        MenuEntry::item("Dark appearance", move || set_look(page, look))
-            .icon(Icon::Moon)
-            .checked(dark)
-            .into(),
+        MenuEntry::item(t!("Dark appearance", "Apparence sombre"), move || {
+            set_look(page, look)
+        })
+        .icon(Icon::Moon)
+        .checked(dark)
+        .into(),
         MenuEntry::Separator,
         MenuEntry::item(
             if held {
-                "Give control back"
+                t!("Give control back", "Rendre la main")
             } else {
-                "Keep the agent from acting"
+                t!("Keep the agent from acting", "Empêcher l’agent d’agir")
             },
             move || {
                 app.run(BrowserHold {
@@ -161,16 +182,19 @@ fn entries(page: Page) -> Vec<MenuEntry> {
         )
         .icon(Icon::UserCheck)
         .into(),
-        MenuEntry::item("Copy address", move || {
-            copy(app, page.now(|tab| tab.url.clone()), "Address");
+        MenuEntry::item(t!("Copy address", "Copier l’adresse"), move || {
+            copy(app, page.now(|tab| tab.url.clone()), common::ADDRESS.get());
         })
         .icon(Icon::Copy)
         .disabled(blank)
         .into(),
-        MenuEntry::item("Open in your own browser", move || page.open_outside())
-            .icon(Icon::ExternalLink)
-            .disabled(blank)
-            .into(),
+        MenuEntry::item(
+            t!("Open in your own browser", "Ouvrir dans votre navigateur"),
+            move || page.open_outside(),
+        )
+        .icon(Icon::ExternalLink)
+        .disabled(blank)
+        .into(),
     ]
 }
 
@@ -265,8 +289,8 @@ fn Address(page: Page, bar: NodeRef<html::Div>) -> impl IntoView {
     view! {
         <input
             node_ref=field type="text" inputmode="url" enterkeyhint="go"
-            class="input input-sm browser-address" aria-label="Address"
-            placeholder="Address or search" maxlength="8192"
+            class="input input-sm browser-address" aria-label={common::ADDRESS.get()}
+            placeholder={t!("Address or search", "Adresse ou recherche")} maxlength="8192"
             autocomplete="off" autocapitalize="none" spellcheck="false"
             bind:value=text
             on:keydown=on_key

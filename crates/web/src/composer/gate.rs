@@ -1,6 +1,7 @@
 //! Whether the message can go, and why not.
 
 use super::blocker::Link;
+use rustycrew_i18n::{one, t, tf};
 use rustycrew_proto::MAX_MESSAGE_CHARS;
 
 /// Everything that decides whether Send works.
@@ -44,19 +45,29 @@ pub fn gate(state: State, link_note: Option<&str>) -> Gate {
     }
     if state.over > 0 {
         let over = match state.over {
-            1 => "1 character".to_owned(),
-            n => format!("{} characters", group_digits(n)),
+            1 => t!("1 character", "1 caractère").to_owned(),
+            n => tf!("{} characters", "{} caractères", group_digits(n)),
         };
-        return no(Some(format!(
+        return no(Some(tf!(
             "The message is {over} over the limit of {}. Shorten it, or attach the long part as a file.",
-            group_digits(MAX_MESSAGE_CHARS),
+            "Le message dépasse de {over} la limite de {}. Raccourcissez-le, ou joignez la partie longue en fichier.",
+            group_digits(MAX_MESSAGE_CHARS)
         )));
     }
     if state.failed > 0 {
-        let files = plural(state.failed, "file did", "files did");
-        return no(Some(format!(
-            "{files} not upload. Try again, or remove it."
-        )));
+        let failed = state.failed;
+        let words = t!(
+            {
+                let files = plural(failed, "file did", "files did");
+                format!("{files} not upload. Try again, or remove it.")
+            },
+            if one(failed) {
+                format!("{failed} fichier n’a pas été envoyé. Réessayez, ou retirez-le.")
+            } else {
+                format!("{failed} fichiers n’ont pas été envoyés. Réessayez, ou retirez-les.")
+            }
+        );
+        return no(Some(words));
     }
     if state.empty {
         return no(None);
@@ -76,7 +87,7 @@ pub fn group_digits(number: usize) -> String {
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (at, digit) in digits.chars().enumerate() {
         if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
+            out.push(t!(',', '\u{202f}'));
         }
         out.push(digit);
     }

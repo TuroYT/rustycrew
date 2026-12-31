@@ -9,6 +9,7 @@ use crate::panel::FileIcon;
 use crate::ui::{Badge, BadgeKind, Glyph, Icon, PrMark};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::Rpc;
 use rustycrew_proto::{AgentInfo, Driver, PrState, PrSummary, Skill, SkillSource};
 
@@ -143,8 +144,8 @@ pub fn slash_entries(
             AppCommand::UsageLimits => Icon::Gauge,
         };
         let off = (command == AppCommand::Plan && !can_plan).then(|| {
-            let who = agent.map_or("This agent", |agent| agent.name.as_str());
-            format!("{who} has no plan mode")
+            let who = agent.map_or(t!("This agent", "Cet agent"), |agent| agent.name.as_str());
+            tf!("{who} has no plan mode", "{who} n’a pas de mode plan")
         });
         all.push(Entry {
             off,
@@ -152,7 +153,7 @@ pub fn slash_entries(
                 Pick::App(command),
                 Face::Icon(icon),
                 format!("/{name}"),
-                detail.to_owned(),
+                detail.get().to_owned(),
             )
         });
     }
@@ -170,7 +171,10 @@ pub fn slash_entries(
         let detail = [&command.description, &command.argument_hint]
             .into_iter()
             .find(|text| !text.trim().is_empty())
-            .map_or("Run provider command", String::as_str);
+            .map_or(
+                t!("Run provider command", "Lancer la commande du fournisseur"),
+                String::as_str,
+            );
         all.push(Entry::new(
             Pick::Text(format!("/{}", command.name)),
             Face::Icon(Icon::SquareTerminal),
@@ -195,7 +199,7 @@ pub fn skill_entries(
             let mut entry = skill_entry(skill, agent, first);
             entry.name.clone_from(&skill.name);
             if let Some((_, name)) = &mut entry.badge {
-                name.push_str(" Skill");
+                *name = tf!("{name} Skill", "Skill · {name}");
             }
             entry
         })
@@ -205,12 +209,12 @@ pub fn skill_entries(
 
 fn skill_entry(skill: &Skill, agent: Option<&AgentInfo>, first: bool) -> Entry {
     let (icon, source) = match skill.source {
-        SkillSource::App => (Icon::Blocks, "App"),
-        SkillSource::Project => (Icon::Folder, "Project"),
-        SkillSource::Personal => (Icon::UserRound, "Personal"),
-        SkillSource::System => (Icon::Settings, "System"),
-        SkillSource::Provider => (Icon::Package, "Provider"),
-        SkillSource::Unknown => (Icon::Package, "Other"),
+        SkillSource::App => (Icon::Blocks, t!("App", "Application")),
+        SkillSource::Project => (Icon::Folder, common::PROJECT.get()),
+        SkillSource::Personal => (Icon::UserRound, t!("Personal", "Personnel")),
+        SkillSource::System => (Icon::Settings, t!("System", "Système")),
+        SkillSource::Provider => (Icon::Package, t!("Provider", "Fournisseur")),
+        SkillSource::Unknown => (Icon::Package, t!("Other", "Autre")),
     };
     // Claude Code runs a skill as a command, which has to come first.
     let as_command = first && agent.is_some_and(|agent| agent.driver == Driver::Claude);
@@ -361,29 +365,59 @@ impl<T: Send + Sync + 'static> Lookup<T> {
 /// The words of a list with nothing in it.
 pub fn nothing(trigger: Trigger, query: &str, loading: bool, failed: Option<&str>) -> String {
     match (trigger, loading, failed) {
-        (Trigger::At, true, _) => "Searching workspace files...".into(),
-        (Trigger::Hash, true, _) => "Finding pull request...".into(),
-        (Trigger::Dollar, true, _) => "Searching workspace skills...".into(),
-        (Trigger::At, _, Some(why)) => format!("The files could not be searched: {why}"),
-        (Trigger::Hash, _, Some(why)) => format!("The pull requests could not be read: {why}"),
-        (Trigger::Dollar, _, Some(why)) => format!("The skills could not be read: {why}"),
-        (Trigger::At, ..) => "No matching files or folders.".into(),
-        (Trigger::Hash, ..) if query.is_empty() => {
-            "No pull requests found in this repository.".into()
+        (Trigger::At, true, _) => t!(
+            "Searching workspace files...",
+            "Recherche dans les fichiers…"
+        )
+        .into(),
+        (Trigger::Hash, true, _) => {
+            t!("Finding pull request...", "Recherche de la pull request…").into()
         }
-        (Trigger::Hash, ..) => format!("No pull request matches {query}."),
-        (Trigger::Dollar, ..) => "No skills found. Try / to browse provider commands.".into(),
-        (Trigger::Slash, ..) => "No matching command.".into(),
+        (Trigger::Dollar, true, _) => {
+            t!("Searching workspace skills...", "Recherche des skills…").into()
+        }
+        (Trigger::At, _, Some(why)) => tf!(
+            "The files could not be searched: {why}",
+            "Impossible de chercher dans les fichiers : {why}"
+        ),
+        (Trigger::Hash, _, Some(why)) => tf!(
+            "The pull requests could not be read: {why}",
+            "Impossible de lire les pull requests : {why}"
+        ),
+        (Trigger::Dollar, _, Some(why)) => tf!(
+            "The skills could not be read: {why}",
+            "Impossible de lire les skills : {why}"
+        ),
+        (Trigger::At, ..) => t!(
+            "No matching files or folders.",
+            "Aucun fichier ni dossier trouvé."
+        )
+        .into(),
+        (Trigger::Hash, ..) if query.is_empty() => t!(
+            "No pull requests found in this repository.",
+            "Aucune pull request dans ce dépôt."
+        )
+        .into(),
+        (Trigger::Hash, ..) => tf!(
+            "No pull request matches {query}.",
+            "Aucune pull request ne correspond à {query}."
+        ),
+        (Trigger::Dollar, ..) => t!(
+            "No skills found. Try / to browse provider commands.",
+            "Aucun skill trouvé. Tapez / pour voir les commandes du fournisseur."
+        )
+        .into(),
+        (Trigger::Slash, ..) => t!("No matching command.", "Aucune commande trouvée.").into(),
     }
 }
 
 /// The names of the lists, for screen readers.
 pub fn title(trigger: Trigger) -> &'static str {
     match trigger {
-        Trigger::At => "Files and folders",
-        Trigger::Hash => "Pull requests",
-        Trigger::Slash => "Commands",
-        Trigger::Dollar => "Skills",
+        Trigger::At => t!("Files and folders", "Fichiers et dossiers"),
+        Trigger::Hash => t!("Pull requests", "Pull requests"),
+        Trigger::Slash => t!("Commands", "Commandes"),
+        Trigger::Dollar => t!("Skills", "Skills"),
     }
 }
 

@@ -7,9 +7,11 @@ use crate::router::Route;
 use crate::ui::motion::{Edge, Slide};
 use crate::ui::{Axis, Splitter};
 use leptos::prelude::*;
+use rustycrew_i18n::t;
 
 const MIN: f64 = 180.0;
 /// What gives way to it.
+// not translated: a selector
 const OVER: &str = ".conversation-foot, .timeline-column, .main .hero";
 
 #[component]
@@ -48,11 +50,12 @@ pub fn Drawer() -> impl IntoView {
         <Show when=move || slide.drawn.get()>
             <section
                 class="drawer" class:leaving=slide.leaving inert=slide.leaving
-                aria-label="Terminal drawer" data-area="Terminal" tabindex="-1"
+                aria-label={t!("Terminal drawer", "Tiroir du terminal")} // not translated: names the area in the page
+                data-area="Terminal" tabindex="-1"
                 style:--drawer-height=move || format!("{}px", height.get())
             >
                 <Splitter
-                    axis=Axis::Vertical after=true label="Terminal height" size=height
+                    axis=Axis::Vertical after=true label={t!("Terminal height", "Hauteur du terminal")} size=height
                     min=MIN max=limit default=PrefsData::default().drawer_height
                     on_resize=move |size| app.prefs.preview(|p| p.drawer_height = size)
                     on_done=move |()| app.prefs.update(|_| {})

@@ -7,33 +7,35 @@ use crate::app::use_app;
 use crate::paths::file_name;
 use crate::ui::{Align, Glyph, Icon, MenuButton, MenuEntry, Side};
 use leptos::prelude::*;
+use rustycrew_i18n::{Text, common, t, text, tf};
 use rustycrew_proto::rpc::{GitBranches, GitSwitch};
 use rustycrew_proto::{
     AgentInfo, Branch, Project, ProjectId, RunConfig, Thread, ThreadId, Workspace, WorkspaceKind,
 };
 
-const PREVIOUS: &str = "Previous worktree";
+const PREVIOUS: Text = text!("Previous worktree", "Worktree précédent");
 
 /// A kind of workspace that only a newer server knows.
-const UNKNOWN: &str = "Other workspace";
+const UNKNOWN: Text = text!("Other workspace", "Autre espace de travail");
 
 /// The name of a workspace: the folder of a worktree says more than its kind.
 fn workspace_name(workspace: &Workspace) -> String {
     match workspace.kind {
-        WorkspaceKind::Local => "Local checkout".to_owned(),
+        WorkspaceKind::Local => t!("Local checkout", "Dossier local").to_owned(),
         WorkspaceKind::Worktree => match file_name(&workspace.path) {
+            // not translated
             "" => "Worktree".to_owned(),
             name => name.to_owned(),
         },
-        WorkspaceKind::Unknown => UNKNOWN.to_owned(),
+        WorkspaceKind::Unknown => UNKNOWN.get().to_owned(),
     }
 }
 
 fn workspace_label(kind: WorkspaceKind) -> &'static str {
     match kind {
-        WorkspaceKind::Local => "Current checkout",
-        WorkspaceKind::Worktree => "New worktree",
-        WorkspaceKind::Unknown => UNKNOWN,
+        WorkspaceKind::Local => t!("Current checkout", "Dossier actuel"),
+        WorkspaceKind::Worktree => t!("New worktree", "Nouveau worktree"),
+        WorkspaceKind::Unknown => UNKNOWN.get(),
     }
 }
 
@@ -116,7 +118,7 @@ impl Setup {
 
     pub fn workspace_label(self) -> &'static str {
         if self.shared.with(Option::is_some) {
-            return PREVIOUS;
+            return PREVIOUS.get();
         }
         workspace_label(self.workspace.get())
     }
@@ -132,8 +134,14 @@ impl Setup {
     pub fn workspaces(self) -> Vec<MenuEntry> {
         let entry = |kind| {
             let hint = match kind {
-                WorkspaceKind::Local => "Work in the folder of the project",
-                WorkspaceKind::Worktree => "Work on a branch and in a folder of its own",
+                WorkspaceKind::Local => t!(
+                    "Work in the folder of the project",
+                    "Travailler dans le dossier du projet"
+                ),
+                WorkspaceKind::Worktree => t!(
+                    "Work on a branch and in a folder of its own",
+                    "Travailler sur une branche et un dossier à part"
+                ),
                 WorkspaceKind::Unknown => "",
             };
             MenuEntry::item(workspace_label(kind), move || self.on_workspace.run(kind))
@@ -147,7 +155,7 @@ impl Setup {
         let again = |shared: Shared| {
             let branch = shared.branch.clone();
             let thread = shared.thread.clone();
-            MenuEntry::item(PREVIOUS, move || self.on_shared.run(shared.clone()))
+            MenuEntry::item(PREVIOUS.get(), move || self.on_shared.run(shared.clone()))
                 .icon(Icon::History)
                 .hint(branch)
                 .chosen(Signal::derive(move || {
@@ -157,7 +165,7 @@ impl Setup {
                 .into()
         };
         let mut entries = vec![
-            MenuEntry::heading("Workspace"),
+            MenuEntry::heading(common::WORKSPACE.get()),
             entry(WorkspaceKind::Local),
             entry(WorkspaceKind::Worktree),
         ];
@@ -196,7 +204,7 @@ impl Setup {
         Signal::derive(move || {
             let is_local = self.workspace.get() == WorkspaceKind::Local;
             (is_local || self.shared.with(Option::is_some)).then(|| {
-                "Another branch opens in a new worktree: the files of this folder stay as they are."
+                t!("Another branch opens in a new worktree: the files of this folder stay as they are.", "Une autre branche s’ouvre dans un nouveau worktree : les fichiers de ce dossier ne changent pas.")
                     .to_owned()
             })
         })
@@ -262,11 +270,11 @@ pub fn SetupStrip(
             <Show
                 when=move || is_git.get()
                 fallback=move || (!setup.is_scratch()).then(|| view! {
-                    <span class="strip-fixed"><Glyph icon=Icon::Folder/><span class="control-label">"Current checkout"</span></span>
+                    <span class="strip-fixed"><Glyph icon=Icon::Folder/><span class="control-label">{t!("Current checkout", "Dossier actuel")}</span></span>
                 })
             >
                 <MenuButton
-                    label="Workspace" class="control control-xs" side=Side::Above align=Align::Start
+                    label={common::WORKSPACE.get()} class="control control-xs" side=Side::Above align=Align::Start
                     command="composer.workspace" entries=move || setup.workspaces() opener disabled
                 >
                     <Glyph icon=Signal::derive(move || setup.workspace_icon())/>
@@ -309,15 +317,19 @@ pub fn ThreadStrip(
             return;
         };
         if thread.is_at_work() {
-            app.ui
-                .toasts
-                .error("Stop the current turn to switch branches.");
+            app.ui.toasts.error(t!(
+                "Stop the current turn to switch branches.",
+                "Arrêtez le tour en cours pour changer de branche."
+            ));
             return;
         }
         let words = if create {
-            "Failed to create and switch ref"
+            t!(
+                "Failed to create and switch ref",
+                "Impossible de créer la branche et d’y passer"
+            )
         } else {
-            "Failed to switch ref"
+            t!("Failed to switch ref", "Impossible de changer de branche")
         };
         let reply = app.net.call(GitSwitch {
             thread_id: thread.id,
@@ -326,7 +338,9 @@ pub fn ThreadStrip(
         });
         leptos::task::spawn_local(async move {
             if let Err(error) = reply.await {
-                app.ui.toasts.error(format!("{words}: {}", error.message));
+                app.ui
+                    .toasts
+                    .error(tf!("{words}: {}", "{words} : {}", error.message));
             }
         });
     };

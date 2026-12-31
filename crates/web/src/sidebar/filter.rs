@@ -10,6 +10,7 @@ use crate::thread_actions::open_project_settings;
 use crate::ui::float::Align;
 use crate::ui::{Glyph, Icon, Kind, Overlay, Popover, Size, button_classes};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{Project, ProjectId};
 use std::collections::BTreeSet;
 
@@ -55,8 +56,8 @@ pub fn FilterButton() -> impl IntoView {
     let projects = Memo::new(move |_| chosen(app));
     let label = Signal::derive(move || {
         projects.with(|projects| match projects.as_slice() {
-            [] => "Projects".to_owned(),
-            projects => format!("Projects: {}", names(projects)),
+            [] => common::PROJECTS.get().to_owned(),
+            projects => tf!("Projects: {}", "Projets : {}", names(projects)),
         })
     });
     let icons = move || {
@@ -95,8 +96,11 @@ pub fn ScopeChip() -> impl IntoView {
             <div class="scope">
                 <button
                     type="button" class=format!("{} scope-chip", button_classes(Kind::Outline, Size::Xs))
-                    data-tip="Show all projects"
-                    aria-label=move || format!("Show all projects, not only {}", projects.with(|p| names(p)))
+                    data-tip=t!("Show all projects", "Afficher tous les projets")
+                    aria-label=move || {
+                        let chosen = projects.with(|p| names(p));
+                        tf!("Show all projects, not only {chosen}", "Afficher tous les projets, pas seulement {chosen}")
+                    }
                     on:click=move |_| show_all(app)
                 >
                     <Glyph icon=Icon::ListFilter/>
@@ -198,17 +202,17 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
             };
             let content = match entry {
                 Entry::Add => {
-                    view! { <Glyph icon=Icon::FolderPlus/><span>"Add project"</span> }.into_any()
+                    view! { <Glyph icon=Icon::FolderPlus/><span>{common::ADD_PROJECT.get()}</span> }.into_any()
                 }
                 Entry::Import => view! {
-                    <Glyph icon=Icon::History/><span>"Import past sessions…"</span>
+                    <Glyph icon=Icon::History/><span>{t!("Import past sessions…", "Importer d’anciennes sessions…")}</span>
                 }
                 .into_any(),
                 Entry::All => view! {
                     <span class="filter-icon" class:chosen=checked == Some(true)>
                         <Glyph icon=Icon::Folder/><Tick/>
                     </span>
-                    <span>"All projects"</span>
+                    <span>{t!("All projects", "Tous les projets")}</span>
                 }
                 .into_any(),
                 Entry::Project(project, chars, path) => view! {
@@ -235,8 +239,8 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
             <div class="filter-search">
                 <Glyph icon=Icon::Search/>
                 <input
-                    type="text" autofocus=true placeholder="Search projects..."
-                    aria-label="Search projects" autocomplete="off" spellcheck="false"
+                    type="text" autofocus=true placeholder=t!("Search projects...", "Rechercher un projet…")
+                    aria-label=t!("Search projects", "Rechercher un projet") autocomplete="off" spellcheck="false"
                     role="combobox" aria-expanded="true" aria-controls=cursor.list_id()
                     aria-activedescendant=move || cursor.active()
                     bind:value=query
@@ -252,12 +256,12 @@ fn FilterMenu(close: Callback<()>) -> impl IntoView {
             </div>
             <div
                 class="filter-list" role="listbox" id=cursor.list_id()
-                aria-label="Projects" aria-multiselectable="true"
+                aria-label=common::PROJECTS.get() aria-multiselectable="true"
             >
                 {rows}
             </div>
             <Show when=move || shown.with(Vec::is_empty)>
-                <p class="filter-none">"No matching projects."</p>
+                <p class="filter-none">{t!("No matching projects.", "Aucun projet ne correspond.")}</p>
             </Show>
         </div>
     }
@@ -280,9 +284,9 @@ fn ProjectEntry(
     let name = marked(&project.name, &chars);
     let pinned = project.pinned;
     let pin = if pinned {
-        "Unpin project"
+        t!("Unpin project", "Désépingler le projet")
     } else {
-        "Pin project"
+        t!("Pin project", "Épingler le projet")
     };
     let id = project.id.clone();
     let of = StoredValue::new(id.clone());
@@ -323,7 +327,8 @@ fn ProjectEntry(
             <Show when=move || app.shell.full_access()>
                 <button
                     type="button" class="corner-button" tabindex="-1"
-                    aria-label="Import past sessions" data-tip="Import past sessions"
+                    aria-label=t!("Import past sessions", "Importer d’anciennes sessions")
+                    data-tip=t!("Import past sessions", "Importer d’anciennes sessions")
                     on:click=move |event| {
                         event.stop_propagation();
                         close.run(());
@@ -335,7 +340,8 @@ fn ProjectEntry(
             </Show>
             <button
                 type="button" class="corner-button" tabindex="-1"
-                aria-label="Project settings" data-tip="Project settings"
+                aria-label=common::PROJECT_SETTINGS.get()
+                data-tip=common::PROJECT_SETTINGS.get()
                 on:click=move |event| {
                     event.stop_propagation();
                     settings();

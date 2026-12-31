@@ -11,6 +11,7 @@ use crate::ui::{Button, InlineButton, InlineTone};
 use agents::{Agents, is_ready};
 use leptos::prelude::*;
 use projects::{Import, Projects};
+use rustycrew_i18n::{common, plural, t};
 
 /// Set once the welcome was gone through, on this device.
 pub(crate) const DONE: &str = "rustycrew.welcome";
@@ -37,22 +38,41 @@ pub fn starts(app: App) -> bool {
 /// "Import 2 projects and start", or only "Start".
 fn start_words(selected: usize, busy: bool) -> String {
     match (busy, selected) {
-        (true, 0) => "Starting…".into(),
-        (true, _) => "Importing…".into(),
-        (false, 0) => "Start".into(),
-        (false, 1) => "Import 1 project and start".into(),
-        (false, n) => format!("Import {n} projects and start"),
+        (true, 0) => t!("Starting…", "Démarrage…").into(),
+        (true, _) => t!("Importing…", "Importation…").into(),
+        (false, 0) => t!("Start", "Commencer").into(),
+        (false, n) => plural!(
+            n,
+            [
+                "Import {n} project and start",
+                "Import {n} projects and start"
+            ],
+            [
+                "Importer {n} projet et commencer",
+                "Importer {n} projets et commencer"
+            ],
+        ),
     }
 }
 
 fn headline(ready: usize) -> (&'static str, String) {
     match ready {
         0 => (
-            "Set up your agents.",
-            "Install, sign in, check again.".into(),
+            t!("Set up your agents.", "Configurez vos agents."),
+            t!(
+                "Install, sign in, check again.",
+                "Installez, connectez-vous, vérifiez à nouveau."
+            )
+            .into(),
         ),
-        1 => ("You're set.", "1 agent ready.".into()),
-        n => ("You're set.", format!("{n} agents ready.")),
+        n => (
+            t!("You're set.", "C’est prêt."),
+            plural!(
+                n,
+                ["{n} agent ready.", "{n} agents ready."],
+                ["{n} agent prêt.", "{n} agents prêts."]
+            ),
+        ),
     }
 }
 
@@ -93,25 +113,28 @@ pub fn Welcome(on_done: Callback<()>) -> impl IntoView {
     };
     let has_agent = Memo::new(move |_| ready.get() > 0);
     view! {
-        <main class="welcome" aria-label="Welcome">
+        <main class="welcome" aria-label=t!("Welcome", "Bienvenue")>
             <crate::connection::Banner/>
             <div class="welcome-page">
                 <h1 class="cut-xl">{move || headline(ready.get()).0}</h1>
                 <p class="welcome-about-agents">{move || headline(ready.get()).1}</p>
                 <div class="welcome-parts">
                     <crate::t3_import::WelcomeOffer/>
-                    <Part title="Agents"><Agents/></Part>
+                    <Part title=t!("Agents", "Agents")><Agents/></Part>
                     <Show when=move || has_agent.get()>
-                        <Part title="Projects"><Projects import/></Part>
+                        <Part title=common::PROJECTS.get()><Projects import/></Part>
                     </Show>
                 </div>
                 <div class="welcome-foot">
                     <span class="welcome-later">
-                        {move || (!has_agent.get()).then_some("Your projects come after your first agent is ready.")}
+                        {move || (!has_agent.get()).then_some(t!(
+                            "Your projects come after your first agent is ready.",
+                            "Vos projets viendront quand votre premier agent sera prêt."
+                        ))}
                     </span>
                     <Show when=move || !has_agent.get()>
                         <InlineButton tone=InlineTone::Muted on:click=move |_| finish.run(())>
-                            "Start without an agent"
+                            {t!("Start without an agent", "Commencer sans agent")}
                         </InlineButton>
                     </Show>
                     <Button

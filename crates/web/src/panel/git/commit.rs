@@ -9,6 +9,7 @@ use crate::panel::{self, Path, Surface};
 use crate::ui::{Button, Checkbox, Dialog, Kind, Size, Spinner};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::GitDiffGet;
 use rustycrew_proto::{DiffScope, FileStatus};
 use std::collections::{BTreeSet, HashMap};
@@ -103,16 +104,16 @@ pub fn CommitDialog(repo: Repo) -> impl IntoView {
     };
     view! {
         <Dialog
-            title="Commit changes"
-            description="Review and confirm your commit. Leave the message blank to auto-generate one."
+            title={t!("Commit changes", "Commiter les changements")}
+            description={t!("Review and confirm your commit. Leave the message blank to auto-generate one.", "Vérifiez et confirmez votre commit. Laissez le message vide pour qu’il soit généré.")}
             on_close=move |()| app.ui.close_overlay()
             footer=Box::new(move || view! {
-                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>"Cancel"</Button>
+                <Button size=Size::Sm on:click=move |_| app.ui.close_overlay()>{common::CANCEL.get()}</Button>
                 <Button size=Size::Sm disabled=nothing on:click=move |_| commit(true)>
-                    "Commit on new branch"
+                    {t!("Commit on new branch", "Sur une nouvelle branche")}
                 </Button>
                 <Button kind=Kind::Primary size=Size::Sm disabled=nothing on:click=move |_| commit(false)>
-                    "Commit"
+                    "Commit" // not translated
                 </Button>
             }.into_any())
         >
@@ -121,10 +122,10 @@ pub fn CommitDialog(repo: Repo) -> impl IntoView {
                 <Files repo files excluded/>
             </div>
             <label class="commit-message">
-                "Commit message (optional)"
+                {t!("Commit message (optional)", "Message du commit (facultatif)")}
                 <textarea
                     class="input" rows="3" dir="auto" autofocus
-                    placeholder="Leave empty to auto-generate"
+                    placeholder={t!("Leave empty to auto-generate", "Laisser vide pour le générer")}
                     prop:value=message
                     on:input=move |event| write(event_target_value(&event))
                     on:keydown=move |event| {
@@ -151,18 +152,18 @@ fn Where(repo: Repo) -> impl IntoView {
     let branch = move || {
         repo.read(|status| {
             let branch = status.branch.clone();
-            branch.unwrap_or_else(|| "(detached HEAD)".into())
+            branch.unwrap_or_else(|| t!("(detached HEAD)", "(HEAD détachée)").into())
         })
     };
     let is_default = move || repo.read(plan::is_default) == Some(true);
     view! {
         <dl class="commit-where">
-            <dt>"Folder"</dt>
+            <dt>{t!("Folder", "Dossier")}</dt>
             <dd class="truncate" dir="auto">{folder}</dd>
-            <dt>"Branch"</dt>
+            <dt>{t!("Branch", "Branche")}</dt>
             <dd>
                 <span>{branch}</span>
-                <Show when=is_default><em>"Default branch"</em></Show>
+                <Show when=is_default><em>{t!("Default branch", "Branche par défaut")}</em></Show>
             </dd>
         </dl>
     }
@@ -203,31 +204,35 @@ fn Files(
             <header>
                 <Show when=move || { editing.get() && total.get() > 0 }>
                     <Checkbox
-                        label="Include all files" bare=true checked=all
+                        label={t!("Include all files", "Inclure tous les fichiers")} bare=true checked=all
                         partly=Signal::derive(move || picked.get() > 0 && !all.get())
                         on_change=pick_all
                     />
                 </Show>
-                <span>"Files"</span>
+                <span>{common::FILES.get()}</span>
                 <Show when=move || !all.get() && !editing.get()>
-                    <span class="tabular">{move || format!("({} of {})", picked.get(), total.get())}</span>
+                    <span class="tabular">{move || tf!("({} of {})", "({} sur {})", picked.get(), total.get())}</span>
                 </Show>
                 <Show when=move || { total.get() > 0 }>
                     <Button
                         kind=Kind::Ghost size=Size::Xs
                         on:click=move |_| editing.update(|editing| *editing = !*editing)
-                    >{move || if editing.get() { "Done" } else { "Edit" }}</Button>
+                    >{move || if editing.get() {
+                        common::DONE.get()
+                    } else {
+                        t!("Edit", "Modifier")
+                    }}</Button>
                 </Show>
             </header>
             {move || match (repo.error(), is_ready.get(), total.get()) {
                 (Some(error), ..) => view! {
                     <div class="commit-error" role="alert">
                         <span>{error}</span>
-                        <Button size=Size::Xs on:click=move |_| repo.refresh()>"Retry"</Button>
+                        <Button size=Size::Xs on:click=move |_| repo.refresh()>{common::RETRY.get()}</Button>
                     </div>
                 }.into_any(),
-                (None, false, _) => view! { <Spinner label="Reading the changes"/> }.into_any(),
-                (None, true, 0) => view! { <p>"none"</p> }.into_any(),
+                (None, false, _) => view! { <Spinner label={t!("Reading the changes", "Lecture des changements")}/> }.into_any(),
+                (None, true, 0) => view! { <p>{t!("none", "aucun")}</p> }.into_any(),
                 (None, true, _) => view! {
                     <ul>
                         <For each=listed key=|file| (file.path.clone(), file.conflicted) let:file>
@@ -280,7 +285,7 @@ fn File(
         });
         lines.map(|(additions, deletions)| view! { <Counts additions deletions/> })
     };
-    let label = format!("Include {}", file.path);
+    let label = tf!("Include {}", "Inclure {}", file.path);
     view! {
         <li class:commit-excluded=move || !included.get()>
             <Show when=move || editing.get()>
@@ -288,11 +293,11 @@ fn File(
             </Show>
             <button type="button" on:click=open>
                 <Path path=file.path/>
-                {file.conflicted.then(|| view! { <em>"Conflict"</em> })}
+                {file.conflicted.then(|| view! { <em>{t!("Conflict", "Conflit")}</em> })}
                 {move || if included.get() {
                     counts().into_any()
                 } else {
-                    view! { <small>"Excluded"</small> }.into_any()
+                    view! { <small>{t!("Excluded", "Exclu")}</small> }.into_any()
                 }}
             </button>
         </li>

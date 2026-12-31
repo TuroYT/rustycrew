@@ -120,7 +120,7 @@ fn Panel(
     });
     view! {
         <div
-            class=format!("layer popover floating {class}")
+            class=format!("layer popover floating {class}") // not translated
             popover="manual"
             role="dialog"
             tabindex="-1"

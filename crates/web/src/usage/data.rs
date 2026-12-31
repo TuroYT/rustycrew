@@ -3,6 +3,7 @@
 //! Nothing here touches the browser, so all of it is tested on the host.
 
 use crate::prefs::UsagePeriod;
+use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::{Millis, TokenUsage, UsageBucket, UsageRow};
 use std::collections::BTreeMap;
 
@@ -14,10 +15,29 @@ const DAY_MS: i64 = 24 * HOUR;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Day(pub i64);
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+const MONTHS: [Text; 12] = [
+    text!("Jan", "janv."),
+    text!("Feb", "févr."),
+    text!("Mar", "mars"),
+    text!("Apr", "avr."),
+    text!("May", "mai"),
+    text!("Jun", "juin"),
+    text!("Jul", "juil."),
+    text!("Aug", "août"),
+    text!("Sep", "sept."),
+    text!("Oct", "oct."),
+    text!("Nov", "nov."),
+    text!("Dec", "déc."),
 ];
-const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEKDAYS: [Text; 7] = [
+    text!("Mon", "lun."),
+    text!("Tue", "mar."),
+    text!("Wed", "mer."),
+    text!("Thu", "jeu."),
+    text!("Fri", "ven."),
+    text!("Sat", "sam."),
+    text!("Sun", "dim."),
+];
 
 fn is_leap(year: i64) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
@@ -88,7 +108,7 @@ impl Day {
     /// `23 Dec`
     pub fn short(self) -> String {
         let (_, month, day) = civil_from_days(self.0);
-        format!("{day} {}", MONTHS[month as usize - 1])
+        format!("{day} {}", MONTHS[month as usize - 1].get())
     }
 
     /// `Wed 23 Dec 2026`
@@ -96,8 +116,8 @@ impl Day {
         let (year, month, day) = civil_from_days(self.0);
         format!(
             "{} {day} {} {year}",
-            WEEKDAYS[self.weekday()],
-            MONTHS[month as usize - 1]
+            WEEKDAYS[self.weekday()].get(),
+            MONTHS[month as usize - 1].get()
         )
     }
 
@@ -179,7 +199,7 @@ impl Slot {
             Self::Week(monday) => monday.short(),
             Self::Month(first) => {
                 let (year, month, _) = civil_from_days(first.0);
-                format!("{} {:02}", MONTHS[month as usize - 1], year % 100)
+                format!("{} {:02}", MONTHS[month as usize - 1].get(), year % 100)
             }
         }
     }
@@ -188,17 +208,17 @@ impl Slot {
     pub fn long(self) -> String {
         match self {
             Self::Day(day) => day.long(),
-            Self::Week(monday) => format!("Week of {}", monday.long()),
+            Self::Week(monday) => tf!("Week of {}", "Semaine du {}", monday.long()),
             Self::Month(first) => {
                 let (year, month, _) = civil_from_days(first.0);
-                format!("{} {year}", MONTHS[month as usize - 1])
+                format!("{} {year}", MONTHS[month as usize - 1].get())
             }
             Self::Hour(day, hour) => {
                 let (_, month, number) = civil_from_days(day.0);
                 format!(
                     "{} {number} {}, {hour:02}:00",
-                    WEEKDAYS[day.weekday()],
-                    MONTHS[month as usize - 1]
+                    WEEKDAYS[day.weekday()].get(),
+                    MONTHS[month as usize - 1].get()
                 )
             }
         }
@@ -284,11 +304,11 @@ impl Range {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Day => "Past 24h",
-            Self::Week => "7 days",
-            Self::Month => "30 days",
-            Self::Quarter => "90 days",
-            Self::All => "All time",
+            Self::Day => t!("Past 24h", "24 h"),
+            Self::Week => t!("7 days", "7 jours"),
+            Self::Month => t!("30 days", "30 jours"),
+            Self::Quarter => t!("90 days", "90 jours"),
+            Self::All => t!("All time", "Tout"),
         }
     }
 
@@ -365,10 +385,10 @@ impl Range {
 /// `Hourly`, `Daily`, `Weekly` or `Monthly`, to name the chart, and what one bar holds.
 pub fn bar_words(slots: &[Slot]) -> (&'static str, &'static str) {
     match slots.first() {
-        Some(Slot::Hour(..)) => ("Hourly", "Hour"),
-        Some(Slot::Week(_)) => ("Weekly", "Week"),
-        Some(Slot::Month(_)) => ("Monthly", "Month"),
-        _ => ("Daily", "Day"),
+        Some(Slot::Hour(..)) => (t!("Hourly", "par heure"), t!("Hour", "Heure")),
+        Some(Slot::Week(_)) => (t!("Weekly", "par semaine"), t!("Week", "Semaine")),
+        Some(Slot::Month(_)) => (t!("Monthly", "par mois"), t!("Month", "Mois")),
+        _ => (t!("Daily", "par jour"), t!("Day", "Jour")),
     }
 }
 
@@ -465,7 +485,7 @@ pub fn chart(
     let has_other = ranked.len() > MAX_SERIES;
     if has_other {
         series.push(Series {
-            name: "Other".into(),
+            name: t!("Other", "Autres").into(),
             total: rest,
             other: true,
         });

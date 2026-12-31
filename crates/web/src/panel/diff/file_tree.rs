@@ -8,6 +8,7 @@ use crate::panel::tree::{Look, TreeActions, TreeView};
 use crate::ui::{Icon, IconButton, Size};
 use leptos::html;
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t};
 use rustycrew_proto::ChangeKind;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -70,20 +71,20 @@ pub fn FileTree(changes: Changes, row: NodeRef<html::Div>) -> impl IntoView {
     };
     let fold_label = move || {
         if all_open.get() {
-            "Collapse all folders"
+            t!("Collapse all folders", "Replier tous les dossiers")
         } else {
-            "Expand all folders"
+            t!("Expand all folders", "Déplier tous les dossiers")
         }
     };
     view! {
         <Explorer
-            row label="Resize Changes files"
+            row label={t!("Resize Changes files", "Redimensionner la liste des fichiers modifiés")}
             width=prefs.memo(|p| p.diff_tree_width)
             on_resize_to=move |width| prefs.preview(|p| p.diff_tree_width = width)
             on_done=move |()| prefs.update(|_| {})
         >
             <div class="panel-head explorer-head">
-                <span class="explorer-title">"Files"</span>
+                <span class="explorer-title">{common::FILES.get()}</span>
                 <span class="tabular">{move || files.with(Vec::len)}</span>
                 <Show when=move || has_folders.get()>
                     <IconButton
@@ -96,7 +97,7 @@ pub fn FileTree(changes: Changes, row: NodeRef<html::Div>) -> impl IntoView {
                 </Show>
             </div>
             <div class="tree-scroll">
-                <TreeView rows label="Changed files" selected=changes.selected actions/>
+                <TreeView rows label={t!("Changed files", "Fichiers modifiés")} selected=changes.selected actions/>
             </div>
         </Explorer>
     }

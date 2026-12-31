@@ -5,6 +5,7 @@ use super::entry::Gear;
 use crate::thread::approval::Asking;
 use crate::ui::{Button, Size};
 use leptos::prelude::*;
+use rustycrew_i18n::{one, t, tf};
 use rustycrew_proto::*;
 
 /// Shown at once. The next ones come as these are answered.
@@ -31,7 +32,17 @@ pub fn Asks() -> impl IntoView {
     view! {
         <For each=shown key=Clone::clone let:waiting><Ask waiting/></For>
         <Show when=move || { more.get() > 0 }>
-            <p class="crew-more-asks">{move || format!("{} more after this", more.get())}</p>
+            <p class="crew-more-asks">{move || {
+                let more = more.get();
+                t!(
+                    format!("{more} more after this"),
+                    if one(more) {
+                        format!("{more} autre ensuite")
+                    } else {
+                        format!("{more} autres ensuite")
+                    }
+                )
+            }}</p>
         </Show>
     }
 }
@@ -44,7 +55,10 @@ fn Ask(waiting: Waiting) -> impl IntoView {
         let title = crew.member(&id).map(|member| member.title.clone());
         let run = id.index.and_then(|_| crew.run(&id.row));
         let title = title.unwrap_or_default();
-        run.map_or_else(|| title.clone(), |run| format!("{title} of {}", run.name))
+        run.map_or_else(
+            || title.clone(),
+            |run| tf!("{title} of {}", "{title} de {}", run.name),
+        )
     });
     let requests = RwSignal::from(board.chat.state().requests);
     let found = Memo::new(move |_| {
@@ -68,14 +82,23 @@ fn Ask(waiting: Waiting) -> impl IntoView {
             Some(Request {
                 body: RequestBody::Questions { .. },
                 ..
-            }) => ("asks you a question", "Go to the question"),
+            }) => (
+                t!("asks you a question", "vous pose une question"),
+                t!("Go to the question", "Voir la question"),
+            ),
             Some(Request {
                 body: RequestBody::Plan { .. },
                 ..
-            }) => ("shows you a plan", "Go to the plan"),
+            }) => (
+                t!("shows you a plan", "vous montre un plan"),
+                t!("Go to the plan", "Voir le plan"),
+            ),
             _ => (
-                "waits for you in the conversation",
-                "Go to the conversation",
+                t!(
+                    "waits for you in the conversation",
+                    "vous attend dans la conversation"
+                ),
+                t!("Go to the conversation", "Voir la conversation"),
             ),
         };
         view! {

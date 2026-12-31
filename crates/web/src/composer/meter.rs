@@ -1,6 +1,7 @@
 //! How full the context of the conversation is.
 
 use leptos::prelude::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::ContextUsage;
 
 /// From this share on, the meter warns that the agent will soon have to forget.
@@ -36,17 +37,25 @@ pub fn describe(used: u64, window: Option<u64>) -> String {
     match (percent(used, window), window) {
         (Some(share), Some(window)) => {
             let tail = if share >= NEARLY_FULL {
-                " The agent will soon summarise earlier messages to make room."
+                t!(
+                    " The agent will soon summarise earlier messages to make room.",
+                    " L’agent résumera bientôt les anciens messages pour faire de la place."
+                )
             } else {
                 ""
             };
-            format!(
+            tf!(
                 "Context {share}% used: {} / {} tokens.{tail}",
+                "Contexte utilisé à {share} % : {} / {} tokens.{tail}",
                 compact(used),
                 compact(window)
             )
         }
-        _ => format!("Context: {} tokens used.", compact(used)),
+        _ => tf!(
+            "Context: {} tokens used.",
+            "Contexte : {} tokens utilisés.",
+            compact(used)
+        ),
     }
 }
 
@@ -64,7 +73,7 @@ pub fn Meter(#[prop(into)] usage: Signal<Option<ContextUsage>>) -> impl IntoView
         Some(view! {
             <span
                 class="meter" class:meter-full=is_nearly_full role="meter" tabindex="0"
-                aria-label="Context used" aria-valuemin="0" aria-valuemax="100"
+                aria-label={t!("Context used", "Contexte utilisé")} aria-valuemin="0" aria-valuemax="100"
                 aria-valuenow=share.to_string() aria-valuetext=text.clone() data-tip=text
             >
                 <svg viewBox="0 0 16 16" aria-hidden="true">

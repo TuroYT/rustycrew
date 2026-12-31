@@ -38,6 +38,7 @@ const ENDS: [&str; 6] = [
     ".tests",
 ];
 /// Ends of the name of a class, where the case tells `FooTest` from `latest`.
+// not translated
 const CLASS_ENDS: [&str; 3] = ["Test", "Tests", "Spec"];
 const CLASS_EXTENSIONS: [&str; 10] = [
     "java", "kt", "kts", "scala", "groovy", "cs", "php", "swift", "m", "mm",

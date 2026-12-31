@@ -3,6 +3,7 @@
 use gloo_net::http::{Method, Request, RequestBuilder, Response};
 use rustycrew_connect_api::link::{LinkAsk, LinkOffer, MachineList};
 use rustycrew_connect_api::*;
+use rustycrew_i18n::{t, tf};
 use rustycrew_proto::RpcError;
 use serde::{Serialize, de::DeserializeOwned};
 use web_sys::AbortSignal;
@@ -186,7 +187,10 @@ async fn read<T: DeserializeOwned>(method: Method, path: &str) -> Reply<T> {
 async fn understood<T: DeserializeOwned>(answer: Response) -> Reply<T> {
     let value = answer.json().await;
     value.map_err(|_| {
-        Problem::new("The server sent an answer this page does not understand. Reload the page.")
+        Problem::new(t!(
+            "The server sent an answer this page does not understand. Reload the page.",
+            "Le serveur a envoyé une réponse que cette page ne comprend pas. Rechargez la page."
+        ))
     })
 }
 
@@ -200,8 +204,12 @@ async fn answer(method: Method, path: &str, body: Option<&impl Serialize>) -> Re
 }
 
 async fn sent(request: Result<Request, gloo_net::Error>) -> Reply<Response> {
-    let unreachable =
-        |_| Problem::new("The server cannot be reached. Check your connection, then try again.");
+    let unreachable = |_| {
+        Problem::new(t!(
+            "The server cannot be reached. Check your connection, then try again.",
+            "Le serveur est injoignable. Vérifiez votre connexion, puis réessayez."
+        ))
+    };
     let response = request.map_err(unreachable)?.send().await;
     let response = response.map_err(unreachable)?;
     if response.ok() {
@@ -210,7 +218,10 @@ async fn sent(request: Result<Request, gloo_net::Error>) -> Reply<Response> {
     let status = response.status();
     let message = match response.json::<RpcError>().await {
         Ok(error) => error.message,
-        Err(_) => format!("The server answered with error {status}. Try again in a moment."),
+        Err(_) => tf!(
+            "The server answered with error {status}. Try again in a moment.",
+            "Le serveur a répondu avec l’erreur {status}. Réessayez dans un instant."
+        ),
     };
     Err(Problem {
         message,

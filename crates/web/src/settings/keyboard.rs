@@ -15,6 +15,7 @@ use crate::ui::{
     SelectOption, Size, TextField, button_classes,
 };
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::Keybinding;
 use rustycrew_proto::shortcuts::check_chord;
 
@@ -46,13 +47,13 @@ fn entries(lines: &[Line]) -> Vec<Entry> {
         if mine.is_empty() {
             out.push(Entry {
                 command: spec.id.to_owned(),
-                group: spec.group,
+                group: spec.group.get(),
                 line: None,
             });
         }
         out.extend(mine.into_iter().map(|at| Entry {
             command: spec.id.to_owned(),
-            group: spec.group,
+            group: spec.group.get(),
             line: Some(at),
         }));
     }
@@ -60,7 +61,7 @@ fn entries(lines: &[Line]) -> Vec<Entry> {
         if !line.known {
             out.push(Entry {
                 command: line.source.command.clone(),
-                group: "Other",
+                group: t!("Other", "Autre"),
                 line: Some(at),
             });
         }
@@ -69,7 +70,7 @@ fn entries(lines: &[Line]) -> Vec<Entry> {
 }
 
 fn title_of(command: &str) -> String {
-    spec(command).map_or_else(|| command.to_owned(), |spec| spec.title.to_owned())
+    spec(command).map_or_else(|| command.to_owned(), |spec| spec.title.get().to_owned())
 }
 
 /// Whether an entry matches the search box: command, group, id, keys or condition.
@@ -121,10 +122,10 @@ pub fn Keyboard() -> impl IntoView {
     let reset_all = move |_| {
         app.ui.ask(
             Question::new(
-                "Reset all shortcuts?",
-                "Every shortcut goes back to its default, and the ones you added are deleted.",
+                t!("Reset all shortcuts?", "Réinitialiser tous les raccourcis ?"),
+                t!("Every shortcut goes back to its default, and the ones you added are deleted.", "Chaque raccourci reprend sa valeur par défaut, et ceux que vous avez ajoutés sont supprimés."),
             ),
-            vec![Choice::danger("Reset all shortcuts", move || {
+            vec![Choice::danger(t!("Reset all shortcuts", "Réinitialiser tous les raccourcis"), move || {
                 saver.apply(status, |settings| settings.keybinding_rules.clear());
             })],
         );
@@ -140,14 +141,14 @@ pub fn Keyboard() -> impl IntoView {
     };
     view! {
         <p class="note keys-note">
-            "Shortcuts are shared by every device and work when the page has the focus. The browser may claim some of them first, such as Ctrl+T and Ctrl+W."
+            {t!("Shortcuts are shared by every device and work when the page has the focus. The browser may claim some of them first, such as Ctrl+T and Ctrl+W.", "Les raccourcis sont communs à tous les appareils et fonctionnent quand la page a le focus. Le navigateur peut en réserver certains, comme Ctrl+T et Ctrl+W.")}
         </p>
         <div class="keys-toolbar">
             <div class="keys-search">
                 <Glyph icon=Icon::Search/>
                 <input
-                    type="search" class="input input-sm" placeholder="Search keybindings"
-                    aria-label="Search keybindings" autocomplete="off" spellcheck="false"
+                    type="search" class="input input-sm" placeholder={t!("Search keybindings", "Rechercher un raccourci")}
+                    aria-label={t!("Search keybindings", "Rechercher un raccourci")} autocomplete="off" spellcheck="false"
                     prop:value=move || query.get()
                     on:input=move |event| query.set(event_target_value(&event))
                 />
@@ -156,21 +157,21 @@ pub fn Keyboard() -> impl IntoView {
                 size=Size::Sm disabled=locked on:click=move |_| editing.set(Some(Editing::New))
             >
                 <Glyph icon=Icon::Plus/>
-                "Add keybinding"
+                {t!("Add keybinding", "Ajouter un raccourci")}
             </Button>
             <Button
                 size=Size::Sm kind=Kind::Ghost
                 disabled=Signal::derive(move || locked.get() || own.get() == 0)
                 on:click=reset_all
             >
-                "Reset all"
+                {t!("Reset all", "Tout réinitialiser")}
             </Button>
             <crate::settings::save::Note status/>
         </div>
         {move || {
             let shown = groups();
             if shown.is_empty() {
-                return view! { <p class="keys-empty">"No keybindings match your search."</p> }.into_any();
+                return view! { <p class="keys-empty">{t!("No keybindings match your search.", "Aucun raccourci ne correspond à votre recherche.")}</p> }.into_any();
             }
             shown
                 .into_iter()
@@ -228,27 +229,49 @@ fn KeyRow(
         };
         let mut out = Vec::new();
         if !line.known {
-            out.push("RustyCrew has no command with this name.".to_owned());
+            out.push(
+                t!(
+                    "RustyCrew has no command with this name.",
+                    "RustyCrew n’a aucune commande de ce nom."
+                )
+                .to_owned(),
+            );
         }
         if let Err(error) = &line.chord {
-            out.push(format!("The keys cannot be read: {error}."));
+            out.push(tf!(
+                "The keys cannot be read: {error}.",
+                "Les touches sont illisibles : {error}."
+            ));
         }
         if let Err(error) = &line.when {
-            out.push(format!("The condition cannot be read: {error}."));
+            out.push(tf!(
+                "The condition cannot be read: {error}.",
+                "La condition est illisible : {error}."
+            ));
         }
         let (all, at) = lines.with(|all| (all.clone(), entry.line));
         if let Some(at) = at {
             let others = shortcuts::conflicts(&all, at);
             if !others.is_empty() {
                 let names: Vec<String> = others.into_iter().map(title_of).collect();
-                out.push(format!("Conflicts with {}.", names.join(", ")));
+                out.push(tf!(
+                    "Conflicts with {}.",
+                    "En conflit avec {}.",
+                    names.join(", ")
+                ));
             }
         }
         if let Ok(chord) = &line.chord
             && !app.commands.is_desktop()
             && is_reserved(chord, mac)
         {
-            out.push("Browsers keep this shortcut for themselves in a tab.".to_owned());
+            out.push(
+                t!(
+                    "Browsers keep this shortcut for themselves in a tab.",
+                    "Les navigateurs gardent ce raccourci pour eux dans un onglet."
+                )
+                .to_owned(),
+            );
         }
         out
     };
@@ -257,7 +280,7 @@ fn KeyRow(
         let unassigned = line.with(Option::is_none);
         view! {
             {unassigned.then(|| view! {
-                <span>"No keyboard shortcut assigned. Click Unassigned to set one."</span>
+                <span>{t!("No keyboard shortcut assigned. Click Unassigned to set one.", "Aucun raccourci clavier. Cliquez sur Non défini pour en ajouter un.")}</span>
             })}
             {issues
                 .into_iter()
@@ -290,14 +313,16 @@ fn KeyRow(
             Ok(chord) => view! { <Kbd keys=chord.label(mac)/> }.into_any(),
             Err(_) => view! { <code class="key-raw">{line.source.key.clone()}</code> }.into_any(),
         },
-        None => view! { <span class="keys-none">"Unassigned"</span> }.into_any(),
+        None => {
+            view! { <span class="keys-none">{t!("Unassigned", "Non défini")}</span> }.into_any()
+        }
     };
     let when_label = move || {
         line.with(|line| {
             line.as_ref()
                 .map(|line| line.when_text())
                 .filter(|text| !text.is_empty())
-                .map_or_else(|| "Always".to_owned(), str::to_owned)
+                .map_or_else(|| t!("Always", "Toujours").to_owned(), str::to_owned)
         })
     };
     let words = Words::Text {
@@ -310,7 +335,7 @@ fn KeyRow(
             <div class="key-controls">
                 <button
                     type="button" class="key-button" disabled=locked
-                    aria-label=format!("Change the shortcut of {title}")
+                    aria-label={tf!("Change the shortcut of {title}", "Changer le raccourci de {title}")}
                     data-tip=tip
                     on:click=open_edit.clone()
                 >
@@ -319,17 +344,17 @@ fn KeyRow(
                 <Show when=move || line.with(Option::is_some)>
                     <button
                         type="button" class=format!("{} key-when", button_classes(Kind::Ghost, Size::Xs))
-                        disabled=locked aria-label="Change when this shortcut applies"
+                        disabled=locked aria-label={t!("Change when this shortcut applies", "Changer quand ce raccourci s’applique")}
                         on:click=open_edit.clone()
                     >
                         <span class="mono truncate">{when_label}</span>
                         <Glyph icon=Icon::ChevronDown/>
                     </button>
                     <MenuButton
-                        label=format!("More for {title}") disabled=locked
+                        label={tf!("More for {title}", "Plus d’options pour {title}")} disabled=locked
                         entries=move || {
                             let remove = remove;
-                            vec![MenuEntry::item("Remove", remove).icon(Icon::X).danger().into()]
+                            vec![MenuEntry::item(t!("Remove", "Retirer"), remove).icon(Icon::X).danger().into()]
                         }
                     >
                         <Glyph icon=Icon::Ellipsis/>
@@ -449,8 +474,8 @@ fn RuleDialog(
     let commands: Vec<SelectOption> = CATALOG
         .iter()
         .map(|spec| {
-            let mut option = SelectOption::new(spec.id, spec.title);
-            option.group = spec.group.to_owned();
+            let mut option = SelectOption::new(spec.id, spec.title.get());
+            option.group = spec.group.get().to_owned();
             option
         })
         .collect();
@@ -458,30 +483,34 @@ fn RuleDialog(
         let save = save.clone();
         move || {
             view! {
-                <Button on:click=move |_| on_close.run(())>"Cancel"</Button>
+                <Button on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
                 <Button
                     kind=Kind::Primary disabled=Signal::derive(move || !ready.get())
                     busy=Signal::derive(move || status.get() == Status::Saving)
                     on:click=move |_| save()
                 >
-                    "Save"
+                    {t!("Save", "Enregistrer")}
                 </Button>
             }
             .into_any()
         }
     };
     let title = match &what {
-        Editing::New => "New keybinding".to_owned(),
-        Editing::Rule(line) => format!("Shortcut for {}", title_of(&line.source.command)),
+        Editing::New => t!("New keybinding", "Nouveau raccourci").to_owned(),
+        Editing::Rule(line) => tf!(
+            "Shortcut for {}",
+            "Raccourci pour {}",
+            title_of(&line.source.command)
+        ),
     };
     view! {
         <Dialog title on_close=move |()| on_close.run(()) footer=Box::new(footer)>
             {matches!(what, Editing::New).then(|| view! {
                 <div class="field">
-                    <span class="field-label">"Command"</span>
+                    <span class="field-label">{common::COMMAND.get()}</span>
                     <Combobox
                         options=commands value=command on_change=move |id: String| command.set(id)
-                        label="Command" search="Search commands" empty="No results found."
+                        label={common::COMMAND.get()} search={t!("Search commands", "Rechercher une commande")} empty={t!("No results found.", "Aucun résultat.")}
                         class=format!("{} select", button_classes(Kind::Outline, Size::Normal))
                     >
                         <span class="select-value truncate">
@@ -495,24 +524,24 @@ fn RuleDialog(
                 <p class="recorder-keys" aria-live="polite">
                     {move || match chord.get() {
                         Ok(chord) => view! { <kbd>{chord.label(mac)}</kbd> }.into_any(),
-                        Err(_) => view! { <span class="keys-none">"Press shortcut"</span> }.into_any(),
+                        Err(_) => view! { <span class="keys-none">{t!("Press shortcut", "Appuyez sur les touches")}</span> }.into_any(),
                     }}
                 </p>
-                <p class="note">"Click here, then press the keys. Escape closes this window."</p>
+                <p class="note">{t!("Click here, then press the keys. Escape closes this window.", "Cliquez ici, puis appuyez sur les touches. Échap ferme cette fenêtre.")}</p>
             </div>
             <TextField
-                label="Or type it" value=typed mono=true placeholder="mod+shift+k"
-                hint="mod is Cmd on a Mac and Ctrl elsewhere. Example: mod+shift+k, alt+arrowdown, f2."
+                label={t!("Or type it", "Ou saisissez-le")} value=typed mono=true placeholder="mod+shift+k"
+                hint={t!("mod is Cmd on a Mac and Ctrl elsewhere. Example: mod+shift+k, alt+arrowdown, f2.", "mod vaut Cmd sur Mac et Ctrl ailleurs. Exemple : mod+shift+k, alt+arrowdown, f2.")}
                 error=Signal::derive(move || chord.get().err().filter(|_| !typed.with(String::is_empty)))
             />
             <TextField
-                label="When" value=when mono=true placeholder="Always"
-                hint=format!("Leave empty to always apply. Names: {}.", NAMES.join(", "))
+                label={t!("When", "Quand")} value=when mono=true placeholder={t!("Always", "Toujours")}
+                hint={tf!("Leave empty to always apply. Names: {}.", "Laissez vide pour toujours l’appliquer. Noms : {}.", NAMES.join(", "))}
                 error=Signal::derive(move || condition.get().err())
             />
             {move || preview.get().filter(|names| !names.is_empty()).map(|names| view! {
                 <p class="note-error" role="alert">
-                    {format!("Conflicts with {}. Both would answer these keys.", names.join(", "))}
+                    {tf!("Conflicts with {}. Both would answer these keys.", "En conflit avec {}. Les deux répondraient à ces touches.", names.join(", "))}
                 </p>
             })}
         </Dialog>

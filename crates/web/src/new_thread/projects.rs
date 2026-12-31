@@ -6,6 +6,7 @@ use crate::sidebar::toggle_project_pinned;
 use crate::ui::float::{Align, Side};
 use crate::ui::{Glyph, Icon, Overlay, Popover, unique};
 use leptos::prelude::*;
+use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::{Project, ProjectId};
 
 /// The projects in the order the list shows them: the one in use, the pinned ones, then the
@@ -44,7 +45,17 @@ fn extras(query: &str) -> Vec<Extra> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         vec![Extra::NoProject, Extra::Add]
-    } else if "no project".contains(&query) || "without a project".contains(&query) {
+    } else if [
+        // not translated
+        "no project",
+        // not translated
+        "without a project",
+        t!("no project", "aucun projet"),
+        t!("without a project", "sans projet"),
+    ]
+    .iter()
+    .any(|words| words.contains(&query))
+    {
         vec![Extra::NoProject]
     } else {
         Vec::new()
@@ -64,7 +75,7 @@ pub fn ProjectPicker(
     let name = move || {
         project
             .with(|project| project.as_ref().map(|project| project.name.clone()))
-            .unwrap_or_else(|| "Choose a project".to_owned())
+            .unwrap_or_else(|| t!("Choose a project", "Choisir un projet").to_owned())
     };
     // The folder of threads without a project says nothing to anybody.
     let path = move || {
@@ -75,7 +86,7 @@ pub fn ProjectPicker(
     };
     view! {
         <Popover
-            label=Signal::derive(move || format!("Project: {}", name()))
+            label=Signal::derive(move || tf!("Project: {}", "Projet : {}", name()))
             class="hero-project" panel="project-picker" side=Side::Below align=Align::Start
             tip=Signal::derive(path)
             content=move |close| view! { <ProjectList project on_pick on_none close/> }.into_any()
@@ -176,7 +187,7 @@ fn ProjectList(
     view! {
         <input
             class="picker-search" type="text" role="combobox" aria-expanded="true" autofocus
-            aria-label="Search projects" placeholder="Search projects..." autocomplete="off"
+            aria-label={t!("Search projects", "Rechercher un projet")} placeholder={t!("Search projects...", "Rechercher un projet…")} autocomplete="off"
             spellcheck="false" aria-controls=list.clone() aria-activedescendant=active
             prop:value=query
             on:input=move |event| {
@@ -185,7 +196,7 @@ fn ProjectList(
             }
             on:keydown=on_key
         />
-        <div class="project-rows" id=list role="listbox" aria-label="Projects">
+        <div class="project-rows" id=list role="listbox" aria-label={common::PROJECTS.get()}>
             <For
                 each=numbered
                 key=|(row, project)| (*row, project.id.clone(), project.pinned)
@@ -197,15 +208,15 @@ fn ProjectList(
                 />
             </For>
             <Show when=move || shown.with(Vec::is_empty) && extras.with(Vec::is_empty)>
-                <p class="picker-empty" role="status">"No matching projects."</p>
+                <p class="picker-empty" role="status">{t!("No matching projects.", "Aucun projet trouvé.")}</p>
             </Show>
             <For each=more key=|item| *item let:item>
                 {
                     let (row, extra) = item;
                     let is_on = is_scratch && extra == Extra::NoProject;
                     let (icon, words) = match extra {
-                        Extra::NoProject => (Icon::MessageSquareDashed, "No project"),
-                        Extra::Add => (Icon::FolderPlus, "Add project"),
+                        Extra::NoProject => (Icon::MessageSquareDashed, t!("No project", "Aucun projet")),
+                        Extra::Add => (Icon::FolderPlus, common::ADD_PROJECT.get()),
                     };
                     view! {
                         <div
@@ -241,9 +252,9 @@ fn ProjectRow(
     let selected = current.as_ref() == Some(&project.id);
     let pinned = project.pinned;
     let words = if pinned {
-        "Unpin project"
+        t!("Unpin project", "Désépingler le projet")
     } else {
-        "Pin project"
+        t!("Pin project", "Épingler le projet")
     };
     let (name, path, icon) = (
         project.name.clone(),
