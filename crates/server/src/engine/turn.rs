@@ -310,7 +310,7 @@ impl Actor {
             return self
                 .notice(
                     NoticeLevel::Info,
-                    "The setup commands of this project were not run: an agent started this thread, and it does not have full access.",
+                    "The setup commands of this project were not run: an agent started this thread, and it plans or does not have full access.",
                 )
                 .await;
         }
