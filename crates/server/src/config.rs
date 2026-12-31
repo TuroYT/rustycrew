@@ -13,6 +13,8 @@ use std::{
     io::{self, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
@@ -207,6 +209,10 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     files::replace(&partial, path)
 }
 
+/// How long a lock may outlive its server. One that is killed cannot unlock, and a program that
+/// it was starting holds a copy of the file until it runs.
+const LET_GO: Duration = Duration::from_millis(400);
+
 /// Held by the one server using a data folder. The system releases it if the process dies.
 pub struct HomeLock {
     file: File,
@@ -247,12 +253,20 @@ impl HomeLock {
             .write(true)
             .open(home.join("lock"))
             .map_err(failed)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Self { file }),
-            Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning {
-                url: Running::read(home).map(|running| running.url),
-            }),
-            Err(TryLockError::Error(source)) => Err(failed(source)),
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { file }),
+                Err(TryLockError::WouldBlock) if start.elapsed() < LET_GO => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err(LockError::AlreadyRunning {
+                        url: Running::read(home).map(|running| running.url),
+                    });
+                }
+                Err(TryLockError::Error(source)) => return Err(failed(source)),
+            }
         }
     }
 }
@@ -315,6 +329,19 @@ mod tests {
         HomeLock::acquire(&home).unwrap();
         Running::remove(&home);
         assert!(Running::read(&home).is_none());
+    }
+
+    #[test]
+    fn a_lock_that_outlives_its_killed_server_for_a_moment_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = File::create(dir.path().join("lock")).unwrap();
+        left.try_lock().unwrap();
+        let gone = thread::spawn(move || {
+            thread::sleep(LET_GO / 4);
+            drop(left);
+        });
+        HomeLock::acquire(dir.path()).unwrap();
+        gone.join().unwrap();
     }
 
     #[test]
