@@ -204,7 +204,7 @@ impl Actor {
 
     async fn cut_history(&mut self, turn: &TurnId) -> Reply<()> {
         // Or a turn that goes now would be written again later.
-        self.retry().await?;
+        self.retry_everything().await?;
         let store = &self.app.store;
         let turns = store.turns(&self.id).await.map_err(internal)?;
         let Some(first) = turns.iter().find(|known| known.id == *turn) else {

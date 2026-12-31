@@ -4,14 +4,15 @@
 //! like a version that takes the effort only at start and reports only running totals.
 //! `RUSTYCREW_FAKE_MODEL` is the model that the user set in the program.
 //! `RUSTYCREW_FAKE_RESUME` keeps it from resuming a conversation that exists: with `crash` it
-//! ends without a word, with `refuse` it says that something else is wrong.
+//! ends without a word, with `refuse` it says that something else is wrong, and with `lost` it
+//! says that there is no such conversation once a file called `enough` is in its home.
 
 use crate::{
     scenario::{
         Channel, End, Outcome, Policy, Progress, Question, Stage, Step, Stop, Tool, Verdict, play,
         scaled,
     },
-    session::{Session, new_id},
+    session::{self, Session, new_id},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -40,6 +41,12 @@ pub fn run(args: &[String]) -> ExitCode {
     {
         return match how.as_str() {
             "crash" => ExitCode::FAILURE,
+            "lost" => {
+                while !session::home().join("enough").exists() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                refuse_resume(id)
+            }
             _ => refuse_start(id, "config_file_invalid", "The settings are not valid JSON"),
         };
     }

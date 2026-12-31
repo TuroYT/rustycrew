@@ -4,6 +4,7 @@ use super::{Reply, actor::Actor, conflict, message, unsaved::Changes};
 use crate::util::{internal, now};
 use rustycrew_agents::{AgentCommand, capabilities};
 use rustycrew_proto::{rpc::Delivery, *};
+use rustycrew_store::Together;
 
 const GONE: &str = "This message already left the queue.";
 
@@ -44,8 +45,18 @@ impl Actor {
                 tracing::warn!(thread = %self.id, "a message could be taken twice: {error}");
             }
         } else {
-            self.queue.retain(|queued| queued.id != id);
             self.urgent.retain(|urgent| *urgent != id);
+            let waiting = self.queue.len();
+            self.queue.retain(|queued| queued.id != id);
+            if self.queue.len() < waiting {
+                // It may have been written with something else, and would come back later.
+                self.thread.queue_paused &= !self.queue.is_empty();
+                let refused = Changes {
+                    queue: true,
+                    ..Changes::thread()
+                };
+                self.keep(refused).await;
+            }
         }
         taken
     }
@@ -230,21 +241,25 @@ impl Actor {
         self.thread.queue_paused = !self.queue.is_empty();
     }
 
-    /// Saves the queue and the thread, which tells whether it is paused.
+    /// Saves the queue and the thread, which tells whether it is paused: both, or neither.
     pub(super) async fn save_queue(&mut self) -> Reply<()> {
         // Not without the turn and the rows that messages came back from.
         self.retry().await?;
         // A pause is about the messages that were waiting, not about later ones.
         self.thread.queue_paused &= !self.queue.is_empty();
         let mut gate = self.app.hub.gate(&self.id).await;
-        self.app
-            .store
-            .queue_set(&self.id, self.queue.clone())
-            .await
-            .map_err(internal)?;
-        gate.publish(ThreadChange::Queue {
-            queue: self.queue.clone(),
-        });
-        self.save_thread(&gate).await
+        let both = Together {
+            queue: Some(self.queue.clone()),
+            thread: Some(self.thread.clone()),
+            ..Together::default()
+        };
+        let saved = self.app.store.save_together(&self.id, &both).await;
+        saved.map_err(internal)?;
+        let saved = Changes {
+            queue: true,
+            ..Changes::thread()
+        };
+        self.tell(&mut gate, saved);
+        Ok(())
     }
 }
