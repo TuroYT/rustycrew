@@ -43,7 +43,7 @@ T3 Code does more. It has access through its own cloud with no server to set up,
 for iOS, and support of its own for more agents.
 [What is missing here](docs/guide/differences-from-t3-code.md)
 
-**Status: early, version 0.4.1.** Much of the program was written in December 2026, so expect bugs.
+**Status: early, version 0.4.2.** Much of the program was written in December 2026, so expect bugs.
 
 ## What it does
 

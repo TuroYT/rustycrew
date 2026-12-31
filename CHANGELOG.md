@@ -6,6 +6,10 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-31
+
+Not tried yet: the question in the desktop and Android apps, and on Windows and macOS by hand.
+
 ### Security
 
 - RustyCrew asks "Do you trust this folder?" before a folder becomes a project: added by hand, cloned,
