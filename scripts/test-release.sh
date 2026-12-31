@@ -170,7 +170,10 @@ published() { APKSIGNER="$root/apksigner" SIGNED_BY="$ours" sh "$here/check-rele
 publish 0
 expect "app: added" 0 "is in the release" add
 expect "app: the release is whole" 0 "are complete" published
+#   The inner shell expands its own arguments.
+# shellcheck disable=SC2016
 expect "app: the first sums stay as they were" 0 "" sh -c 'head -n 9 "$1" | cmp - "$2"' - "$root/release/SHA256SUMS" "$root/first"
+# shellcheck disable=SC2016
 expect "app: the file goes before its sum" 0 "rustycrew-$tag-android.apk SHA256SUMS" sh -c 'paste -sd " " "$1"' - "$root/log"
 expect "app: added again" 0 "is in the release" add
 expect "app: still whole" 0 "are complete" published
