@@ -26,16 +26,23 @@ pub async fn create(ctx: &Ctx, args: &Args) -> ToolResult {
             }
             ScheduleTarget::Thread { thread_id: id }
         }
-        None => ScheduleTarget::NewThread {
-            project_id: args
-                .text("project_id")?
-                .map_or_else(|| ctx.me.project_id.clone(), ProjectId::new),
-            config: child_config(&ctx.me.config, args)?,
-            workspace: match args.flag("worktree")?.unwrap_or(false) {
-                true => WorkspaceKind::Worktree,
-                false => WorkspaceKind::Local,
-            },
-        },
+        None => {
+            let all = app.store.threads(false).await.map_err(internal)?;
+            rules::may_have_children(&ctx.me, &all)?;
+            let config = child_config(&ctx.me.config, args)?;
+            // Better said now than at the first run.
+            app.engine.check_plan(app, &config).await?;
+            ScheduleTarget::NewThread {
+                project_id: args
+                    .text("project_id")?
+                    .map_or_else(|| ctx.me.project_id.clone(), ProjectId::new),
+                config,
+                workspace: match args.flag("worktree")?.unwrap_or(false) {
+                    true => WorkspaceKind::Worktree,
+                    false => WorkspaceKind::Local,
+                },
+            }
+        }
     };
     if let Some(mode) = args.text("mode")? {
         rules::mode_for(ctx.me.config.mode, Some(parse_mode(&mode)?))?;
@@ -51,6 +58,7 @@ pub async fn create(ctx: &Ctx, args: &Args) -> ToolResult {
     let maker = ScheduleMaker {
         thread_id: ctx.me.id.clone(),
         mode: ctx.me.config.mode,
+        plan: ctx.me.config.plan,
     };
     let saved = crate::scheduler::save_for_agent(app, maker, spec).await?;
     Ok(describe(&saved))

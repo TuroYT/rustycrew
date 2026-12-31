@@ -18,7 +18,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     time::Duration,
 };
-use tokio::sync::Mutex;
 
 const DEFAULT_LIST: u64 = 30;
 const MAX_LIST: u64 = 100;
@@ -28,9 +27,6 @@ const DEFAULT_ITEM_CHARS: u64 = 4_000;
 const MAX_ITEM_CHARS: u64 = 20_000;
 /// Models listed per agent in the overview.
 const OVERVIEW_MODELS: usize = 25;
-
-/// Counting the children of a thread and adding one must not interleave.
-static STARTING: Mutex<()> = Mutex::const_new(());
 
 pub async fn overview(ctx: &Ctx) -> ToolResult {
     let app = &ctx.app;
@@ -156,11 +152,6 @@ pub async fn list(ctx: &Ctx, args: &Args) -> ToolResult {
 }
 
 fn thread_summary(thread: &Thread) -> Value {
-    let parent = thread
-        .origin
-        .as_ref()
-        .filter(|origin| origin.kind == OriginKind::Delegate)
-        .and_then(|origin| origin.thread_id.clone());
     json!({
         "thread_id": thread.id,
         "title": thread.title,
@@ -169,10 +160,11 @@ fn thread_summary(thread: &Thread) -> Value {
         "agent": thread.config.agent,
         "model": thread.config.model,
         "mode": thread.config.mode,
+        "plan": thread.config.plan,
         "branch": thread.workspace.branch,
         "last_activity_at": thread.last_activity_at,
         "archived": thread.archived_at.is_some(),
-        "started_by_thread": parent,
+        "started_by_thread": rules::creator(thread),
         "pull_request": thread.pull_request.as_ref().map(|pr| json!({"number": pr.number, "url": pr.url, "state": pr.state})),
     })
 }
@@ -387,7 +379,7 @@ async fn spawn(
     delegated: bool,
 ) -> Result<Thread, ToolError> {
     let app = &ctx.app;
-    let _alone = STARTING.lock().await;
+    let _alone = rules::STARTING.lock().await;
     let all = app.store.threads(false).await.map_err(internal)?;
     // Its state now, not the one from the start of the call.
     let me = all
@@ -395,7 +387,7 @@ async fn spawn(
         .find(|thread| thread.id == ctx.me.id)
         .unwrap_or(&ctx.me);
     rules::may_start_child(me, &all)?;
-    let config = child_config(&ctx.me.config, args)?;
+    let config = child_config(&me.config, args)?;
     let worktree = match args.text("isolation")?.as_deref() {
         None | Some("shared") => args.flag("worktree")?.unwrap_or(false),
         Some("worktree") => true,
@@ -435,6 +427,7 @@ async fn spawn(
 }
 
 /// The agent, model and effort of a new thread: those of this one unless asked otherwise.
+/// It plans when this one does, whatever was asked.
 pub fn child_config(own: &RunConfig, args: &Args) -> Result<RunConfig, ToolError> {
     let agent = args.text("agent")?.map(AgentId::new);
     let same_agent = agent.as_ref().is_none_or(|agent| *agent == own.agent);
@@ -451,7 +444,7 @@ pub fn child_config(own: &RunConfig, args: &Args) -> Result<RunConfig, ToolError
             .text("effort")?
             .or_else(|| same_agent.then(|| own.effort.clone()).flatten()),
         mode: rules::mode_for(own.mode, wanted)?,
-        plan: args.flag("plan")?.unwrap_or(false),
+        plan: args.flag("plan")?.unwrap_or(false) || own.plan,
         options: if same_agent {
             own.options.clone()
         } else {
@@ -485,6 +478,7 @@ pub async fn start(ctx: &Ctx, args: &Args) -> ToolResult {
         "status": thread.status,
         "project_id": thread.project_id,
         "mode": thread.config.mode,
+        "plan": thread.config.plan,
         "next": "It runs on its own. Use thread_wait to wait for it, or thread_read to see what it did.",
     }))
 }
@@ -586,6 +580,6 @@ pub async fn steerable(app: &Shared, ctx: &Ctx, id: &ThreadId) -> Result<Thread,
     let Some(target) = app.store.thread(id).await.map_err(internal)? else {
         return Err(ToolError::new("This thread does not exist."));
     };
-    rules::may_act_on(ctx.me.config.mode, &target)?;
+    rules::may_act_on(&ctx.me.config, &target)?;
     Ok(target)
 }

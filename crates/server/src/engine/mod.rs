@@ -369,6 +369,10 @@ impl Engine {
     /// `place` is where another thread already works, else it is planned.
     async fn draft(&self, app: &Shared, new: NewThread, place: Option<Workspace>) -> Reply<Draft> {
         let project = existing_project(app, &new.project_id).await?;
+        let by_agent = new.origin.as_ref().filter(|o| o.thread_id.is_some());
+        if by_agent.is_some_and(|origin| origin.kind != OriginKind::Fork) {
+            self.check_plan(app, &new.config).await?;
+        }
         let mut config = self.supported(app, new.config).await?;
         if let Some(limit) = self.parent_mode(app, new.origin.as_ref()).await? {
             config.mode = lower(config.mode, limit);
@@ -386,7 +390,9 @@ impl Engine {
         let workspace = match place {
             Some(place) => place,
             None if project.scratch => {
-                let parent = new.origin.as_ref().and_then(|o| o.thread_id.as_ref());
+                let handed = new.origin.as_ref();
+                let handed = handed.filter(|origin| origin.kind != OriginKind::Schedule);
+                let parent = handed.and_then(|origin| origin.thread_id.as_ref());
                 let words = message.as_ref().map(|message| message.text.as_str());
                 let about = words.filter(|_| new.title.is_none()).unwrap_or(&title);
                 workspace::scratch(app, &project, parent, about, new.workspace).await?
@@ -447,6 +453,18 @@ impl Engine {
     ) -> Reply<String> {
         let project = existing_project(app, project).await?;
         workspace::remote_base(&project, branch).await
+    }
+
+    /// Refuses a plan from an agent that cannot make one, for what another agent starts: it
+    /// would act at once, where a person expects to be asked first.
+    pub async fn check_plan(&self, app: &Shared, config: &RunConfig) -> Reply<()> {
+        if config.plan && !self.supported(app, config.clone()).await?.plan {
+            return conflict(format!(
+                "The agent {} cannot plan, and this work has to be planned first. Choose another agent.",
+                config.agent
+            ));
+        }
+        Ok(())
     }
 
     /// The configuration, limited to what the agent can do.
@@ -756,7 +774,7 @@ fn rank(mode: PermissionMode) -> usize {
 }
 
 /// The more careful of two modes.
-fn lower(a: PermissionMode, b: PermissionMode) -> PermissionMode {
+pub(crate) fn lower(a: PermissionMode, b: PermissionMode) -> PermissionMode {
     if rank(a) <= rank(b) { a } else { b }
 }
 
