@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 /// How long a statement waits for a lock held by another process.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long opening waits. Another process may be creating or updating the same file, which
+/// can take much longer than one statement on a large file or a slow disk.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 /// Pause between two tries when SQLite does not wait for the lock by itself.
 const BUSY_PAUSE: Duration = Duration::from_millis(5);
 /// Most prepared statements kept per connection. The store uses about sixty.
@@ -27,13 +30,14 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
     )?;
     tune(&conn)?;
     schema::migrate(&mut conn, schema::MIGRATIONS)?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
     #[cfg(windows)]
     restrict_siblings(path)?;
     Ok(conn)
 }
 
 fn tune(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.busy_timeout(OPEN_TIMEOUT)?;
     let mode = switch_to_wal(conn)?;
     if !mode.eq_ignore_ascii_case("wal") {
         tracing::warn!("the database cannot use WAL here, it runs in {mode} mode");
@@ -49,7 +53,7 @@ fn tune(conn: &Connection) -> Result<()> {
 /// Asks for WAL and returns the mode in use. When two programs switch the same new file at
 /// once, SQLite answers "busy" to one of them without waiting, so the wait is done here.
 fn switch_to_wal(conn: &Connection) -> Result<String> {
-    let deadline = Instant::now() + BUSY_TIMEOUT;
+    let deadline = Instant::now() + OPEN_TIMEOUT;
     loop {
         match conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0)) {
             Err(err) if is_busy(&err) && Instant::now() < deadline => {
@@ -333,6 +337,38 @@ mod tests {
         assert_eq!(number("busy_timeout"), 5_000);
         assert_eq!(number("temp_store"), 2, "memory");
         assert_eq!(number("journal_size_limit"), WAL_SIZE_LIMIT);
+    }
+
+    /// Opens `path` while another connection keeps it locked for longer than a statement
+    /// would wait.
+    fn open_while_locked(path: &Path, lock: &str) {
+        let other = Connection::open(path).expect("other connection");
+        other.execute_batch(lock).expect("lock");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(BUSY_TIMEOUT + Duration::from_secs(1));
+            other.execute_batch("COMMIT").expect("unlock");
+        });
+        connect(path).expect("opening waits for the other one");
+        holder.join().expect("holder");
+    }
+
+    #[test]
+    fn opening_waits_for_a_new_file_that_is_being_set_up() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // Not in WAL yet: the switch to it is what has to wait.
+        open_while_locked(&dir.path().join("new.sqlite"), "BEGIN EXCLUSIVE");
+    }
+
+    #[test]
+    fn opening_waits_for_a_long_update_of_the_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("old.sqlite");
+        write_v1_file(&path);
+        // Already in WAL: the update to the latest version is what has to wait.
+        let conn = Connection::open(&path).expect("open");
+        switch_to_wal(&conn).expect("wal");
+        drop(conn);
+        open_while_locked(&path, "BEGIN IMMEDIATE");
     }
 
     #[tokio::test]
