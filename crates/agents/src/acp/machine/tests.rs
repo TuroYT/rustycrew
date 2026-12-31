@@ -1346,8 +1346,12 @@ mod opening {
             let call = rig.request("session/load");
             let error = json!({ "code": code, "message": message, "data": data });
             rig.feed(json!({ "jsonrpc": "2.0", "id": call["id"], "error": error }));
-            let told = rig.events().contains(&AgentEvent::ConversationLost);
+            let events = rig.events();
+            let told = events.contains(&AgentEvent::ConversationLost);
             assert_eq!(told, lost, "{message} {data}");
+            // Whoever has to sign in did not hear about the conversation.
+            let refused = events.contains(&AgentEvent::ConversationRefused);
+            assert_eq!(refused, !lost && code != -32000, "{message} {data}");
             let failure = rig.machine.failure().expect("a reason").message.clone();
             if let Some(details) = data["details"].as_str() {
                 assert!(failure.contains(details), "{failure}");

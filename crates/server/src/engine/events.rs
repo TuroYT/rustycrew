@@ -35,6 +35,13 @@ impl Actor {
                 }
                 Ok(())
             }
+            AgentEvent::ConversationRefused => {
+                // Once may be a passing problem. For ever, the thread could not be used any more.
+                if let Some(live) = &mut self.live {
+                    live.lost = self.app.engine.refused_too_often(&self.id);
+                }
+                Ok(())
+            }
             AgentEvent::TurnStarted => match self.open {
                 Some(_) => Ok(()),
                 None => self.begin_agent_turn().await,
@@ -63,6 +70,7 @@ impl Actor {
         if let Some(live) = &mut self.live {
             live.ready = true;
         }
+        self.app.engine.forget_refusals(&self.id);
         let session = NativeSession {
             agent: self.agent(),
             native_id,
@@ -217,8 +225,9 @@ impl Actor {
         self.fail_turn(error).await
     }
 
-    /// The agent says that the conversation it was to continue does not exist any more. After any
-    /// other failure to start, the turn fails and the next one tries the same conversation again.
+    /// The agent says that the conversation it was to continue does not exist any more, or refused
+    /// it several times. After any other failure to start, the turn fails and the next one tries
+    /// the same conversation again.
     fn lost_conversation(&self) -> bool {
         let asked = self
             .open
@@ -242,7 +251,7 @@ impl Actor {
         let _ = self
             .notice(
                 NoticeLevel::Info,
-                "The agent could not find its earlier conversation, so it starts a new one with a copy of the messages.",
+                "The agent could not reopen its earlier conversation, so it starts a new one with a copy of the messages.",
             )
             .await;
         self.connect(true).await

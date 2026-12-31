@@ -56,6 +56,8 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
+/// After this many refusals in a row, a conversation is given up for a new one.
+const REFUSALS: u32 = 2;
 /// Items in the first page of a thread.
 const PAGE: u32 = 200;
 
@@ -81,6 +83,8 @@ pub struct Engine {
     worktrees: Keyed<AsyncMutex<()>>,
     /// Forked threads that may still branch the native conversation of their source.
     forks: Mutex<HashMap<ThreadId, ForkPoint>>,
+    /// How many times in a row an agent refused to continue the conversation of a thread.
+    refusals: Mutex<HashMap<ThreadId, u32>>,
 }
 
 #[derive(Default)]
@@ -193,6 +197,7 @@ impl Engine {
             leftovers: Mutex::default(),
             worktrees: Keyed::default(),
             forks: Mutex::default(),
+            refusals: Mutex::default(),
         }
     }
 
@@ -327,6 +332,18 @@ impl Engine {
 
     fn forget_fork(&self, thread: &ThreadId) {
         lock(&self.forks).remove(thread);
+    }
+
+    /// Whether the conversation of the thread is to be given up after one more refusal.
+    fn refused_too_often(&self, thread: &ThreadId) -> bool {
+        let mut refusals = lock(&self.refusals);
+        let count = refusals.entry(thread.clone()).or_default();
+        *count += 1;
+        *count >= REFUSALS
+    }
+
+    fn forget_refusals(&self, thread: &ThreadId) {
+        lock(&self.refusals).remove(thread);
     }
 }
 

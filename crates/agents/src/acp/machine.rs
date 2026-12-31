@@ -534,9 +534,12 @@ impl Machine {
             Err(error) => {
                 // Gone, or never saved: whoever asked starts a new one that is told what was
                 // said. Anything else may work the next time.
-                if is_missing(&error) {
-                    self.emit(AgentEvent::ConversationLost);
-                }
+                self.emit(if is_missing(&error) {
+                    AgentEvent::ConversationLost
+                } else {
+                    // Every agent has its own words.
+                    AgentEvent::ConversationRefused
+                });
                 let name = self.name();
                 let why = cut(details(&error).unwrap_or(&error.message), MESSAGE_CHARS);
                 self.fail(Failure::from(format!(
