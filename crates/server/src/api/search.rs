@@ -1,7 +1,9 @@
 //! `FilesSearch`: file names for `@` mentions, best match first. `FilesResolve`: the files
 //! that a message names.
 
-use super::{Reply, files as disk, invalid, not_found, workspace};
+use super::{Reply, files as disk, invalid, workspace};
+use crate::api::existing_project;
+use crate::util::lock;
 use crate::{Shared, util::internal};
 use rustycrew_git::Repo;
 use rustycrew_platform::path::with_slashes;
@@ -10,7 +12,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
@@ -135,10 +137,7 @@ pub(super) async fn search_root(
             Ok(located.root)
         }
         None => {
-            let project = app.store.project(project_id).await.map_err(internal)?;
-            let Some(project) = project else {
-                return Err(not_found("This project no longer exists."));
-            };
+            let project = existing_project(app, project_id).await?;
             workspace::canonical_folder(&project.path).await
         }
     }
@@ -166,7 +165,7 @@ async fn listed(root: &Path, oldest: Option<Instant>) -> Reply<(Names, Instant)>
 
 /// One lock per folder, so that parallel searches share a single walk.
 fn slot(root: &Path) -> Arc<AsyncMutex<Cached>> {
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut cache = lock(&CACHE);
     if let Some((_, slot)) = cache.iter().find(|(path, _)| path == root) {
         return slot.clone();
     }

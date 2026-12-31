@@ -201,6 +201,9 @@ fn refused(origin: &str, error: tungstenite::Error) -> DialError {
         tungstenite::Error::Http(answer) => match answer.status().as_u16() {
             401 => DialError::NotAllowed,
             STATUS_DISABLED => DialError::Disabled,
+            429 => DialError::Failed(format!(
+                "The Connect server at {origin} has had too many attempts from this network. Try again in a few seconds."
+            )),
             // What proxies say while the server behind them restarts.
             502..=504 => {
                 DialError::Failed(format!("The Connect server at {origin} is not running."))

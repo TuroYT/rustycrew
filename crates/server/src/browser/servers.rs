@@ -1,7 +1,8 @@
 //! The servers that a thread started and that a person may want to see.
 
 use super::Browser;
-use crate::{Shared, api::not_found, util::internal};
+use crate::api::existing_thread;
+use crate::{Shared, util::internal};
 use rustycrew_platform::ports;
 use rustycrew_proto::*;
 use std::path::PathBuf;
@@ -14,8 +15,7 @@ impl Browser {
         app: &Shared,
         thread: &ThreadId,
     ) -> Result<Vec<DevServer>, RpcError> {
-        let thread = app.store.thread(thread).await.map_err(internal)?;
-        let thread = thread.ok_or_else(|| not_found("This thread no longer exists."))?;
+        let thread = existing_thread(app, thread).await?;
         let own = app.config.bind.port();
         let (app, id) = (app.clone(), thread.id);
         let folder = thread.workspace.path;

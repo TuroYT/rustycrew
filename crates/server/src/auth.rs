@@ -4,6 +4,7 @@
 //! encrypted pairing needs. Looking a hash up leaks nothing useful through timing, because the
 //! caller does not choose the hash.
 
+use crate::util::lock;
 use crate::{
     Shared,
     http::End,
@@ -18,7 +19,7 @@ use rustycrew_store::{Credential, Paired, PairingCode};
 use std::{
     collections::{HashMap, VecDeque},
     net::{IpAddr, Ipv6Addr},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -414,10 +415,6 @@ impl Auth {
             mcp.threads_by_hash.remove(&sha256_hex(token));
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn check_address<'a>(app: &Shared, origin: &'a str) -> Result<&'a str, RpcError> {

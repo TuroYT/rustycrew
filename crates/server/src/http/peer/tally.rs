@@ -1,9 +1,10 @@
 //! Amounts that several connections of one owner add up, against one limit.
 
+use crate::util::lock;
 use std::{
     collections::HashMap,
     hash::Hash,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex},
 };
 
 pub(super) struct Tally<K> {
@@ -69,10 +70,6 @@ impl<K: Eq + Hash> Drop for Share<K> {
             }
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

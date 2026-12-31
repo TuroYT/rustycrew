@@ -1,6 +1,7 @@
 //! Saving schedules and starting their runs.
 
 use super::next::{check, next_run};
+use crate::util::lock;
 use crate::{
     Shared,
     engine::{NewThread, Reply},
@@ -10,7 +11,7 @@ use crate::{
 use jiff::tz::TimeZone;
 use rustycrew_proto::{rpc::Delivery, *};
 use rustycrew_store::{ScheduleMaker, Store};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use tokio::sync::Mutex as AsyncMutex;
 
 const MAX_SCHEDULES: usize = 200;
@@ -62,7 +63,7 @@ struct Claim(ScheduleId);
 
 impl Claim {
     fn take(id: &ScheduleId) -> Option<Self> {
-        let mut firing = FIRING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut firing = lock(&FIRING);
         if firing.contains(id) {
             return None;
         }
@@ -73,7 +74,7 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        let mut firing = FIRING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut firing = lock(&FIRING);
         firing.retain(|id| *id != self.0);
     }
 }
@@ -523,10 +524,7 @@ async fn finish<H: Host>(host: &H, id: &ScheduleId, outcome: &Reply<ThreadId>) -
 /// did. A run being started is left alone. Says whether a run is still working or waiting.
 pub(crate) async fn settle<H: Host>(host: &H) -> Reply<bool> {
     let _writing = WRITES.lock().await;
-    let firing = FIRING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let firing = lock(&FIRING).clone();
     let mut all = host.store().schedules().await.map_err(failure)?;
     let mut changed = false;
     let mut waiting = false;

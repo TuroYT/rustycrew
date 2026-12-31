@@ -6,7 +6,7 @@ use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
 use leptos::prelude::*;
-use rustycrew_i18n::{common, t};
+use rustycrew_i18n::t;
 use rustycrew_proto::{RunConfig, Settings, WorkspaceKind};
 
 /// Beyond ten years the number is a typo.

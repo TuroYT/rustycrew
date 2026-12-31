@@ -2,6 +2,7 @@
 //! every path is resolved link by link and must stay under the root.
 
 use super::paths::explain;
+use crate::util::lock;
 use crate::util::{hex, sha256_hex};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustycrew_platform::{files, path};
@@ -14,7 +15,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, Write},
     path::{Component, Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::UNIX_EPOCH,
 };
 
@@ -455,7 +456,7 @@ pub fn write(
     if at.parts.iter().any(|part| is_git(part.as_ref())) || real.iter().any(is_git) {
         return Err(invalid("Files inside .git cannot be saved from here."));
     }
-    let _alone = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _alone = lock(&SAVING);
     let old = check_version(&at, version)?;
     replace(&at.full, text.as_bytes(), old.as_ref()).map_err(|error| explain(&at.full, &error))?;
     Ok(version_of(text.as_bytes()))

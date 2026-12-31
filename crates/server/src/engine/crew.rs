@@ -5,6 +5,7 @@
 //! are collected and go out together a few times per second; an end goes out at once.
 
 use super::{actor::Actor, *};
+use crate::api::existing_thread;
 use rustycrew_agents::{AgentCommand, CrewChanges, history::Source};
 use rustycrew_proto::crew::doing;
 use std::collections::BTreeSet;
@@ -407,9 +408,7 @@ impl Engine {
             id,
             from,
         } = call;
-        let Some(thread) = store.thread(&thread_id).await.map_err(internal)? else {
-            return not_found(NO_THREAD);
-        };
+        let thread = existing_thread(app, &thread_id).await?;
         let gate = app.hub.gate(&thread_id).await;
         let crew = store.crew(&thread_id).await.map_err(internal)?;
         let Some(member) = crew.member(&id).cloned() else {

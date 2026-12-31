@@ -1,7 +1,8 @@
 //! `SkillsList`: the skills an agent can use in a project, read from the folders where each
 //! agent keeps them. Only the head of each `SKILL.md` is read, and nothing is written.
 
-use super::{Reply, not_found, paths, workspace};
+use super::{Reply, paths, workspace};
+use crate::api::existing_project;
 use crate::{
     Shared,
     util::{first_chars, internal},
@@ -70,14 +71,7 @@ impl Family {
 }
 
 pub async fn list(app: &Shared, call: SkillsList) -> Reply<Vec<Skill>> {
-    let Some(project) = app
-        .store
-        .project(&call.project_id)
-        .await
-        .map_err(internal)?
-    else {
-        return Err(not_found("This project no longer exists."));
-    };
+    let project = existing_project(app, &call.project_id).await?;
     let root = workspace::canonical_folder(&project.path).await?;
     let home = paths::home()?;
     let agents: Vec<(AgentId, Driver)> = app

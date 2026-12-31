@@ -1,6 +1,6 @@
 //! The machine without a process, for the orders of messages that the fake agent never has.
 
-use super::*;
+use super::{asks::asked_command, *};
 
 /// A request that was sent: what an answer needs, and what it asked for.
 type Call = (Tag, &'static str, Value);

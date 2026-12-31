@@ -15,6 +15,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
+use crate::util::lock;
 use crate::{
     Shared,
     api::{Reply, conflict, invalid},
@@ -27,7 +28,7 @@ use key::Key;
 use openrouter::OpenRouter;
 use rustycrew_proto::*;
 use session::{Input, Patience, Session};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use tokio::sync::mpsc;
 
 pub(crate) use models::is_id;
@@ -68,7 +69,7 @@ impl Dictation {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     pub(crate) fn has_key(&self) -> bool {
