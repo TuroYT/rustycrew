@@ -265,7 +265,7 @@ impl Actor {
             Wake::Flush => self.flush().await,
             Wake::Kill => self.kill().await,
             Wake::Review => self.review().await,
-            Wake::Retry => self.retry().await,
+            Wake::Retry => self.retry_everything().await,
             Wake::Idle => Ok(()),
         }
     }
@@ -348,7 +348,7 @@ impl Actor {
             None => {}
         }
         // The queue waits for the store, and goes on by itself once everything is written.
-        if self.thread.archived_at.is_some() || !self.unsaved.is_empty() {
+        if self.thread.archived_at.is_some() || self.unsaved.is_blocking() {
             return false;
         }
         match self.next_message() {

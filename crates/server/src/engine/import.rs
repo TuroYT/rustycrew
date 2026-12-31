@@ -168,7 +168,7 @@ impl Actor {
         self.retire().await;
         self.flush().await?;
         // The turns are read from the store, and some are replaced there.
-        self.retry().await?;
+        self.retry_everything().await?;
         let store = &self.app.store;
         let turns = store.turns(&self.id).await.map_err(internal)?;
         let last = turns.last();

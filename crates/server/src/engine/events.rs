@@ -244,8 +244,19 @@ impl Actor {
     async fn start_over(&mut self) -> Reply<()> {
         self.live = None;
         self.next_event = None;
+        let mut steers = Vec::new();
         if let Some(open) = &mut self.open {
             open.prompted = false;
+            steers = std::mem::take(&mut open.steers);
+        }
+        if !steers.is_empty() {
+            // The new conversation begins with the first message only. These follow it.
+            let unread = Changes {
+                items: self.take_back(steers),
+                queue: true,
+                ..Changes::thread()
+            };
+            self.keep(unread).await;
         }
         // Already logged. The turn goes on without this line too.
         let _ = self

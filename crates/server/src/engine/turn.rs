@@ -447,6 +447,7 @@ impl Actor {
             items.extend(mark(&open.steers, MessageState::Read));
         } else if !open.steers.is_empty() {
             items.extend(self.take_back(open.steers));
+            self.pause_queue();
             queue = true;
         }
         if status == TurnStatus::Failed {
@@ -532,11 +533,10 @@ impl Actor {
 
     /// Puts messages the agent never read back in front of the queue. Their rows stay, and
     /// say that they were cancelled. The caller saves both.
-    fn take_back(&mut self, steers: Vec<Steer>) -> Vec<Item> {
+    pub(super) fn take_back(&mut self, steers: Vec<Steer>) -> Vec<Item> {
         let items = mark(&steers, MessageState::Cancelled);
         let messages = steers.into_iter().map(|steer| steer.message);
         self.queue.splice(0..0, messages);
-        self.pause_queue();
         items
     }
 

@@ -91,6 +91,22 @@ impl Unsaved {
         self.changes.is_empty()
     }
 
+    /// Whether something is missing that the next turn or the queue builds on. Subagents are
+    /// only shown: they are written when it works, and nothing waits for them.
+    pub fn is_blocking(&self) -> bool {
+        let Changes {
+            turns,
+            items,
+            requests,
+            queue,
+            crew: _,
+            files: _,
+            thread,
+        } = &self.changes;
+        let rows = turns.is_empty() && items.is_empty() && requests.is_empty();
+        !rows || *queue || *thread
+    }
+
     /// A newer version of this row was written.
     pub fn forget_item(&mut self, id: &ItemId) {
         self.changes.items.retain(|item| item.id != *id);
@@ -114,8 +130,20 @@ impl Actor {
         self.tell(gate, changes);
     }
 
-    /// Tries again to write what is missing in the store. Fails when something still is.
+    /// Tries again to write what the next step builds on. Fails when some of it is still missing.
     pub(super) async fn retry(&mut self) -> Reply<()> {
+        if !self.unsaved.is_blocking() {
+            return Ok(());
+        }
+        let everything = self.retry_everything().await;
+        if self.unsaved.is_blocking() {
+            return everything;
+        }
+        Ok(())
+    }
+
+    /// The same with the subagents, for a caller that is about to replace rows they belong to.
+    pub(super) async fn retry_everything(&mut self) -> Reply<()> {
         if self.unsaved.is_empty() {
             return Ok(());
         }
@@ -135,7 +163,7 @@ impl Actor {
     /// The server is about to stop.
     pub(super) async fn retry_for_the_last_time(&mut self) {
         for _ in 0..LAST_TRIES {
-            if self.retry().await.is_ok() {
+            if self.retry_everything().await.is_ok() {
                 return;
             }
             tokio::time::sleep(LAST_WAIT).await;

@@ -311,6 +311,126 @@ async fn a_queued_message_is_answered_once_whatever_the_store_refuses() {
     }
 }
 
+/// Whoever was told of a failure sends the message again: the first one must not come back.
+#[tokio::test]
+async fn a_message_refused_by_the_queue_is_there_once_when_it_is_sent_again() {
+    for table in ["queue", "threads"] {
+        let mut world = World::with(quick()).await;
+        let id = world.hanging().await;
+        world.refuse(table, &EVERY);
+        for _ in 0..2 {
+            let sent = world.deliver(&id, "later", Delivery::Queue).await;
+            assert!(is_refused(sent, ErrorCode::Internal), "{table}");
+            assert_eq!(world.app.store.queue(&id).await.unwrap(), [], "{table}");
+        }
+        world.accept();
+        world.send(&id, "later").await;
+        assert_eq!(queued(&world.view(&id).await), ["later"], "{table}");
+        world.restart().await;
+        let texts = world.app.store.queue(&id).await.unwrap();
+        assert_eq!(texts.len(), 1, "{table}: {texts:?}");
+    }
+}
+
+/// The store takes the queue, but not what is written after it.
+#[tokio::test]
+async fn a_refused_message_that_was_written_on_the_way_leaves_the_store() {
+    let world = World::with(quick()).await;
+    let id = world.hanging().await;
+    let refused = QueuedMessage {
+        id: "refused".into(),
+        text: "refused".into(),
+        attachments: Vec::new(),
+        comments: Vec::new(),
+        fresh: false,
+        created_at: 1,
+    };
+    // As after a late write that took it along.
+    let store = &world.app.store;
+    store.queue_set(&id, vec![refused.clone()]).await.unwrap();
+    world.refuse("threads", &EVERY);
+    let sent = world.app.engine.ask(&world.app, &id, move |actor| {
+        Box::pin(actor.send("key", refused, Delivery::Queue, Sender::User))
+    });
+    assert!(is_refused(sent.await, ErrorCode::Internal));
+    world.accept();
+    let deadline = Instant::now() + PATIENCE;
+    while !store.queue(&id).await.unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "it is still there");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The agent never read what was sent while it looked for its conversation.
+#[tokio::test]
+async fn messages_sent_to_an_agent_that_starts_over_follow_the_first_one() {
+    let mut world = World::new().await;
+    let id = world.start("first").await;
+    world.settled(&id).await;
+    world.restart().await;
+    world.set(world.resume_fails(Some("lost"))).await;
+    world.send(&id, "history").await;
+    world
+        .until(&id, |view| view.thread.status == ThreadStatus::Running)
+        .await;
+    for steer in ["status", "hello"] {
+        let sent = world.deliver(&id, steer, Delivery::Steer).await;
+        sent.unwrap();
+    }
+    world.send(&id, "last").await;
+    let steers = |view: &ThreadView, wanted: MessageState| {
+        let state =
+            |item: &Item| matches!(&item.body, ItemBody::User { state, .. } if *state == wanted);
+        view.items.iter().filter(|item| state(item)).count()
+    };
+    assert_eq!(steers(&world.view(&id).await, MessageState::Pending), 2);
+    std::fs::write(world.dir.path().join("fake/enough"), "").unwrap();
+    let view = world.until(&id, |view| view.turns.len() == 5).await;
+    assert!(!view.thread.queue_paused);
+    let view = world.settled(&id).await;
+    assert_eq!(statuses(&view), [TurnStatus::Completed; 5]);
+    assert_eq!(steers(&view, MessageState::Cancelled), 2);
+    let own = |item: &Item| match &item.body {
+        ItemBody::User { text, state, .. } if *state == MessageState::Sent => Some(text.clone()),
+        _ => None,
+    };
+    let answered: Vec<String> = view.items.iter().filter_map(own).collect();
+    assert_eq!(answered, ["first", "history", "status", "hello", "last"]);
+    assert!(view.queue.is_empty());
+}
+
+/// Nothing builds on them, except what removes their rows.
+#[tokio::test]
+async fn subagents_that_cannot_be_written_hold_nothing_up() {
+    let world = World::new().await;
+    // Rows make a place in this table when they are inserted.
+    world.refuse("crew", &["UPDATE"]);
+    let id = world.start("subagent").await;
+    world.settled(&id).await;
+    world.send(&id, "endless").await;
+    world
+        .until(&id, |view| view.thread.status == ThreadStatus::Running)
+        .await;
+    world.send(&id, "history").await;
+    std::fs::write(world.dir.path().join("fake/enough"), "").unwrap();
+    let view = world.until(&id, |view| view.turns.len() == 3).await;
+    assert!(!view.thread.queue_paused);
+    let view = world.settled(&id).await;
+    assert_eq!(statuses(&view), [TurnStatus::Completed; 3]);
+    let refused = world.revert(&id, &view.turns[2], false).await;
+    assert!(is_refused(refused, ErrorCode::Internal));
+    let written = || -> i64 {
+        let sql = "SELECT COUNT(*) FROM crew WHERE data IS NOT NULL";
+        let conn = world.database();
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(written(), 0);
+    world.accept();
+    world.revert(&id, &view.turns[2], false).await.unwrap();
+    assert!(written() > 0);
+    assert_eq!(world.settled(&id).await.turns.len(), 2);
+}
+
 /// Its message has left the queue, and nothing else would wake the thread.
 #[tokio::test]
 async fn a_queued_turn_that_cannot_be_prepared_ends() {
@@ -351,10 +471,18 @@ async fn what_became_of_subagents_is_written_later() {
     world.refuse("crew", &["UPDATE"]);
     let done = world.start("subagent").await;
     world.settled(&done).await;
-    // Its turn ends while the subagent goes on.
+    // Its turn ends while the subagent goes on, for long enough to be stopped.
+    let slow = |settings: &mut Settings| {
+        let agent = settings.agents.get_mut(&"fake".into()).unwrap();
+        agent
+            .env
+            .insert("RUSTYCREW_FAKE_SPEED".into(), "0.1".into());
+    };
+    world.set(slow).await;
     let cut = world.start("bgagent").await;
-    let at_work = |view: &ThreadView| !view.crew.members.is_empty();
-    world.until(&cut, at_work).await;
+    let left_behind =
+        |view: &ThreadView| view.thread.status == ThreadStatus::Idle && view.thread.is_working();
+    world.until(&cut, left_behind).await;
     world.interrupt(&cut).await;
     world.settled(&cut).await;
     // Threads whose subagents are written down, and rows that say one is at work.
