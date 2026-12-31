@@ -1,6 +1,6 @@
 //! Uploads and downloads of message attachments.
 
-use super::{Failure, Paired, Web};
+use super::{Failure, Paired, SANDBOX, Web};
 use crate::util::{first_chars, internal, new_id, now};
 use axum::{
     Json,
@@ -174,7 +174,7 @@ pub(super) async fn download(
         ),
         (
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'none'; sandbox; frame-ancestors 'none'"),
+            HeaderValue::from_static(SANDBOX),
         ),
         (
             header::CACHE_CONTROL,
@@ -199,8 +199,12 @@ fn disposition(attachment: &Attachment) -> String {
     } else {
         "attachment"
     };
-    let name: String = attachment
-        .name
+    content_disposition(kind, &attachment.name)
+}
+
+/// A `Content-Disposition` value that carries any file name, percent-encoded.
+pub(super) fn content_disposition(kind: &str, name: &str) -> String {
+    let name: String = name
         .bytes()
         .map(|b| match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => char::from(b).into(),
