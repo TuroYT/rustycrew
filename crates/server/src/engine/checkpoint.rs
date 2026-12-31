@@ -171,10 +171,7 @@ impl Actor {
             None
         };
         // Its native conversation knows the turns about to go.
-        if let Err(error) = self.retire().await {
-            let _ = revert.reply.send(Err(error));
-            return;
-        }
+        self.retire().await;
         let closing = self.closing.clone();
         let thread = self.id.clone();
         self.run_job(JobKind::Revert, async move {
@@ -206,6 +203,8 @@ impl Actor {
     }
 
     async fn cut_history(&mut self, turn: &TurnId) -> Reply<()> {
+        // Or a turn that goes now would be written again later.
+        self.retry().await?;
         let store = &self.app.store;
         let turns = store.turns(&self.id).await.map_err(internal)?;
         let Some(first) = turns.iter().find(|known| known.id == *turn) else {

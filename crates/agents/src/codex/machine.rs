@@ -573,6 +573,18 @@ impl Machine {
     }
 }
 
+/// Whether Codex has no conversation with the id it was asked for. It has no code for that, and
+/// one that is archived or cannot be read is still there.
+fn is_missing(message: &str) -> bool {
+    let is_unknown = message
+        .strip_prefix("thread ")
+        .and_then(|rest| rest.strip_suffix(" not found"))
+        .is_some_and(|id| !id.contains(' '));
+    is_unknown
+        || message.contains("no rollout found for thread id")
+        || message.starts_with("thread not found: ")
+}
+
 fn input(prompt: &Prompt) -> Vec<Value> {
     let mut input = Vec::new();
     if !prompt.text.is_empty() || prompt.images.is_empty() {
@@ -700,6 +712,9 @@ impl Machine {
         let response = match answer {
             Ok(response) => response,
             Err(error) => {
+                if self.start.resume.is_some() && is_missing(&error.message) {
+                    self.emit(AgentEvent::ConversationLost);
+                }
                 return self.fail(format!(
                     "Codex could not open the conversation: {}",
                     error.message

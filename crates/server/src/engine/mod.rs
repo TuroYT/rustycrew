@@ -20,6 +20,7 @@ mod setup;
 mod timeline;
 mod transcript;
 mod turn;
+mod unsaved;
 mod workspace;
 mod writer;
 

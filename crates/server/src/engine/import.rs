@@ -165,7 +165,7 @@ impl Actor {
             return conflict("The agent is working in this thread. Try again when it is done.");
         }
         // An agent that waits here does not know what was said elsewhere.
-        self.retire().await?;
+        self.retire().await;
         self.flush().await?;
         let store = &self.app.store;
         let turns = store.turns(&self.id).await.map_err(internal)?;

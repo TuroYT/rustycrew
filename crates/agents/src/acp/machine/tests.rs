@@ -1308,11 +1308,58 @@ mod opening {
     }
 
     #[test]
+    fn only_a_missing_session_counts_as_lost() {
+        let details = |text: &str| json!({ "details": text });
+        let cases = [
+            (-32002, "Resource not found", Value::Null, true),
+            // OpenCode 2.6.7 and Gemini CLI 0.74.1.
+            (
+                -32602,
+                "Invalid params: session not found: ses_1",
+                json!({ "sessionId": "ses_1" }),
+                true,
+            ),
+            (
+                -32603,
+                "Internal error",
+                details("Invalid session identifier \"x\".\n  Searched for sessions in /x."),
+                true,
+            ),
+            (
+                -32603,
+                "Internal error",
+                details("No previous sessions found for this project."),
+                true,
+            ),
+            (-32603, "Internal error", Value::Null, false),
+            (
+                -32603,
+                "Internal error",
+                details("ENOSPC: no space left"),
+                false,
+            ),
+            (-32000, "Sign in first", Value::Null, false),
+            (-32602, "Model not found", Value::Null, false),
+        ];
+        for (code, message, data, lost) in cases {
+            let mut rig = resuming(true, false);
+            let call = rig.request("session/load");
+            let error = json!({ "code": code, "message": message, "data": data });
+            rig.feed(json!({ "jsonrpc": "2.0", "id": call["id"], "error": error }));
+            let told = rig.events().contains(&AgentEvent::ConversationLost);
+            assert_eq!(told, lost, "{message} {data}");
+            let failure = rig.machine.failure().expect("a reason").message.clone();
+            if let Some(details) = data["details"].as_str() {
+                assert!(failure.contains(details), "{failure}");
+            }
+        }
+    }
+
+    #[test]
     fn an_agent_that_cannot_reopen_anything_says_so() {
-        gave_up(
-            &mut resuming(false, false),
-            "cannot reopen earlier conversations",
-        );
+        let mut rig = resuming(false, false);
+        assert_eq!(rig.events(), [AgentEvent::ConversationLost]);
+        gave_up(&mut rig, "cannot reopen earlier conversations");
     }
 
     #[test]

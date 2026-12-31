@@ -82,7 +82,8 @@ impl Actor {
     async fn settle_alone(&mut self) -> Reply<()> {
         self.thread.settle(now());
         self.save_alone().await?;
-        self.retire().await
+        self.retire().await;
+        Ok(())
     }
 
     pub(super) async fn settle_if_untouched_since(&mut self, time: Millis) -> Reply<()> {

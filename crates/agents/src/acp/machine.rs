@@ -9,7 +9,7 @@ mod updates;
 
 use crate::{
     acp::{
-        agent::{AUTH_REQUIRED, Agent},
+        agent::{AUTH_REQUIRED, Agent, RESOURCE_NOT_FOUND},
         settings::{Change, Initial, Kind, Settings, Source, Wanted},
         workspace::Root,
     },
@@ -387,6 +387,27 @@ impl Machine {
     }
 }
 
+/// What an agent whose message is only "Internal error" has to say.
+fn details(error: &RpcError) -> Option<&str> {
+    let details = error.data.as_ref()?["details"].as_str()?;
+    (!details.trim().is_empty()).then_some(details)
+}
+
+/// Whether the agent has no session with the id it was asked for. The protocol has a code for a
+/// missing resource, but OpenCode and Gemini CLI only say it in words.
+fn is_missing(error: &RpcError) -> bool {
+    const WORDS: [&str; 3] = [
+        "session not found",
+        "invalid session identifier",
+        "no previous sessions found",
+    ];
+    let says = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        WORDS.iter().any(|words| text.contains(words))
+    };
+    error.code == RESOURCE_NOT_FOUND || says(&error.message) || details(error).is_some_and(says)
+}
+
 /// Opening a session.
 impl Machine {
     fn initialized(&mut self, result: Result<Value, RpcError>) {
@@ -431,6 +452,8 @@ impl Machine {
             }
             Some(_) => {
                 let name = self.name();
+                // Not in a later try either.
+                self.emit(AgentEvent::ConversationLost);
                 self.fail(format!("{name} cannot reopen earlier conversations").into());
             }
             None => self.open(Open::New, None),
@@ -502,10 +525,13 @@ impl Machine {
                 )));
             }
             Err(error) => {
-                // Gone, or never saved. Ending before the session is ready says so: whoever
-                // asked starts a new one that is told what was said.
+                // Gone, or never saved: whoever asked starts a new one that is told what was
+                // said. Anything else may work the next time.
+                if is_missing(&error) {
+                    self.emit(AgentEvent::ConversationLost);
+                }
                 let name = self.name();
-                let why = cut(&error.message, MESSAGE_CHARS);
+                let why = cut(details(&error).unwrap_or(&error.message), MESSAGE_CHARS);
                 self.fail(Failure::from(format!(
                     "{name} could not reopen the earlier conversation: {why}"
                 )));
