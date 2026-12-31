@@ -705,7 +705,7 @@ async fn nothing_starts_in_what_took_the_place_of_a_borrowed_worktree() {
     let world = &sessions.world;
     let project = sessions.project();
     let root = canonicalize(world.dir.path()).unwrap();
-    let tree = root.join("place/tree");
+    let tree = root.join("place").join("tree");
     let place = tree.to_str().unwrap().to_owned();
     fs::create_dir(root.join("place")).unwrap();
     let git = crate::api::harness::git;
