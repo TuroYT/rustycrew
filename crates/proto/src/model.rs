@@ -100,6 +100,8 @@ pub enum FailureClass {
     Auth,
     /// The provider could not be reached or was overloaded.
     Network,
+    /// It was asked to plan and has no planning mode, so nothing was sent to it.
+    NoPlanMode,
     /// Also what a newer peer says that this version does not know.
     #[serde(other)]
     Other,

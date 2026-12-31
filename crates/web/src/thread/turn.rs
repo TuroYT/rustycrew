@@ -455,6 +455,10 @@ fn trouble(turn: &Turn, at: impl Fn(Millis) -> String) -> Trouble {
             "Connection to the provider failed",
             "La connexion au fournisseur a échoué"
         ),
+        Some(FailureClass::NoPlanMode) => t!(
+            "This agent cannot plan here. Turn plan mode off, or choose another agent.",
+            "Cet agent ne peut pas planifier ici. Désactivez le mode plan ou choisissez un autre agent."
+        ),
         Some(FailureClass::Other) | None => t!(
             "The agent stopped on an error",
             "L’agent s’est arrêté sur une erreur"
@@ -589,6 +593,12 @@ mod tests {
         let limit = trouble(&failed(Some(FailureClass::UsageLimit), None, ""), at);
         assert_eq!(limit.title, "Usage limit reached.");
         assert_eq!(limit.text, None);
+        let no_plan = trouble(&failed(Some(FailureClass::NoPlanMode), None, "why"), at);
+        assert!(no_plan.title.contains("cannot plan"), "{}", no_plan.title);
+        assert_eq!(
+            (no_plan.text.as_deref(), no_plan.look),
+            (Some("why"), Look::Error)
+        );
         let other = trouble(&failed(None, None, " "), at);
         assert_eq!(other.look, Look::Error);
         assert_eq!(other.text.as_deref(), Some("It did not say why."));

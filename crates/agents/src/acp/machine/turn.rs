@@ -37,6 +37,9 @@ impl Machine {
         if self.over || self.failure.is_some() || self.turn.is_some() || !self.is_ready() {
             return;
         }
+        if self.wanted.plan && !self.settings.is_planning() {
+            return self.refuse_to_plan();
+        }
         let Some(prompt) = self.held.pop_front() else {
             return;
         };
@@ -56,6 +59,24 @@ impl Machine {
             "session/prompt",
             json!({ "sessionId": session, "prompt": blocks }),
         );
+    }
+
+    /// The agent is not in the planning mode that the user counts on: it is not sent anything,
+    /// as it would act at once.
+    fn refuse_to_plan(&mut self) {
+        let name = self.name();
+        let why = if self.settings.can_plan() {
+            "did not enter its planning mode"
+        } else {
+            "has no planning mode"
+        };
+        for _ in std::mem::take(&mut self.held) {
+            let told = format!(
+                "{name} {why}, so your message was not sent to it. Turn plan mode off, or choose another agent."
+            );
+            let failure = Failure::new(FailureClass::NoPlanMode, told);
+            self.ended(TurnStatus::Failed, Some(failure), None);
+        }
     }
 
     /// The content of a prompt. Images only go to agents that take them.
@@ -133,7 +154,13 @@ impl Machine {
         self.peer
             .respond(&ask.rpc_id, Ok(permission::answer(&ask.offers, answer)));
         match answer {
-            RequestAnswer::ApprovePlan { mode } => self.mode = *mode,
+            RequestAnswer::ApprovePlan { mode } => {
+                self.mode = *mode;
+                self.planning = false;
+                // The next wish to plan is a new one.
+                self.wanted.plan = false;
+                self.tried.clear();
+            }
             RequestAnswer::Allow { .. } => {}
             _ => {
                 if let Some(row) = ask.call.and_then(|call| self.tools.get_mut(&call)) {
@@ -156,7 +183,7 @@ impl Machine {
         let (kind, paths) = row.map_or_else(Default::default, |row| {
             (row.acp_kind.clone(), row.paths.clone())
         });
-        if permission::is_pre_approved(self.mode, &kind, &paths, &self.root)
+        if permission::is_pre_approved(self.mode, self.planning, &kind, &paths, &self.root)
             && let Some(answer) = permission::approve_once(&offers)
         {
             self.peer.respond(rpc_id, Ok(answer));
