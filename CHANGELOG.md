@@ -6,6 +6,8 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
 ### Fixed
 
 - The Code Mode switch of 0.4.0 was locked by mistake: Claude Code does offer it to RustyCrew. It
