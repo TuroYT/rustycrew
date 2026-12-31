@@ -51,6 +51,17 @@ impl Located {
         self.exists.then_some(self.full.as_path())
     }
 
+    /// Refuses a path where there is nothing.
+    fn must_exist(&self) -> Result<(), RpcError> {
+        if self.exists {
+            return Ok(());
+        }
+        Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("{} does not exist.", self.shown()),
+        ))
+    }
+
     fn shown(&self) -> String {
         if self.parts.is_empty() {
             "the workspace folder".into()
@@ -167,12 +178,7 @@ fn normalize(root: &Path, path: &str) -> Result<Vec<String>, RpcError> {
 /// The entries of a folder, folders first.
 pub fn list(root: &Path, path: &str) -> Result<Vec<DirEntry>, RpcError> {
     let at = locate(root, path)?;
-    if !at.exists {
-        return Err(RpcError::new(
-            ErrorCode::NotFound,
-            format!("{} does not exist.", at.shown()),
-        ));
-    }
+    at.must_exist()?;
     let read = fs::read_dir(&at.full).map_err(|error| explain(&at.full, &error))?;
     let mut entries: Vec<DirEntry> = read
         .filter_map(Result::ok)
@@ -321,12 +327,7 @@ fn mp4_type(head: &[u8], sound: bool) -> &'static str {
 
 fn open(root: &Path, path: &str) -> Result<(File, u64, Located), RpcError> {
     let at = locate(root, path)?;
-    if !at.exists {
-        return Err(RpcError::new(
-            ErrorCode::NotFound,
-            format!("{} does not exist.", at.shown()),
-        ));
-    }
+    at.must_exist()?;
     let meta = fs::metadata(&at.full).map_err(|error| explain(&at.full, &error))?;
     // A pipe or a device would never end, and a folder has no content.
     if !meta.is_file() {

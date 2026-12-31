@@ -1,21 +1,13 @@
 //! Schedules as plain data: how to read a recurrence aloud, and how a form becomes a
 //! `ScheduleSpec`. Nothing here touches the browser, so all of it is tested on the host.
 
+pub use crate::usage::data::WEEKDAYS;
 use rustycrew_i18n::{Text, common, t, text, tf};
 use rustycrew_proto::{
     Millis, ProjectId, Recurrence, RunConfig, RunStatus, Schedule, ScheduleSpec, ScheduleTarget,
     Thread, ThreadId, WorkspaceKind,
 };
 
-pub const WEEKDAYS: [Text; 7] = [
-    text!("Mon", "lun."),
-    text!("Tue", "mar."),
-    text!("Wed", "mer."),
-    text!("Thu", "jeu."),
-    text!("Fri", "ven."),
-    text!("Sat", "sam."),
-    text!("Sun", "dim."),
-];
 /// Shorter runs would pile up behind each other.
 pub const MIN_EVERY_MINUTES: u32 = 5;
 /// A year. Beyond that a one-time run is what is meant.

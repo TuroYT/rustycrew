@@ -29,7 +29,7 @@ const MONTHS: [Text; 12] = [
     text!("Nov", "nov."),
     text!("Dec", "déc."),
 ];
-const WEEKDAYS: [Text; 7] = [
+pub const WEEKDAYS: [Text; 7] = [
     text!("Mon", "lun."),
     text!("Tue", "mar."),
     text!("Wed", "mer."),

@@ -143,17 +143,7 @@ fn leave(app: App, gone: &[Thread], cards: &[ThreadId]) {
 fn pin_back(app: App, before: &[Thread], order: &[ThreadId]) {
     for thread in before.iter().filter(|thread| thread.pinned) {
         if thread.pin_order_key.is_none() {
-            let patch = ThreadPatch {
-                pinned: Some(true),
-                ..ThreadPatch::default()
-            };
-            change(
-                app,
-                threads(app, std::slice::from_ref(&thread.id)),
-                patch,
-                t!("Failed to pin thread", "Impossible d’épingler le fil"),
-                |_| {},
-            );
+            pin(app, &thread.id);
             continue;
         }
         let below = order.iter().skip_while(|id| **id != thread.id).skip(1);
