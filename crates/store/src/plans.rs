@@ -160,6 +160,13 @@ fn recovery_finds_its_candidates_through_partial_indexes() {
         "turns_pending",
     );
     assert_indexed(&plan(&conn, recovery::LIVE_ITEMS, []), "items_live");
+    let sign = plan(&conn, recovery::LAST_SIGN, ["t3", "u"]);
+    assert!(
+        sign.contains("items_turn (thread_id=? AND turn_id=?)")
+            && sign.contains("sqlite_autoindex_items_2 (thread_id=?)")
+            && !sign.contains("SCAN items"),
+        "{sign}"
+    );
     let unread = plan(&conn, recovery::UNREAD_MESSAGES, []);
     assert!(
         unread.contains("turns_running") && unread.contains("items_turn"),

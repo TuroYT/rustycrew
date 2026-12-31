@@ -4,8 +4,8 @@ use super::next::{check, next_run};
 use crate::util::lock;
 use crate::{
     Shared,
-    engine::{NewThread, Reply},
-    mcp::rules::rank,
+    engine::{NewThread, Reply, lower},
+    mcp::rules::{self, rank},
     util::{first_chars, new_id},
 };
 use jiff::tz::TimeZone;
@@ -350,6 +350,12 @@ pub(crate) async fn fire<H: Host>(
             Trigger::Manual => Err(still_working()),
         };
     };
+    let maker = host.store().schedule_maker(id).await.map_err(failure)?;
+    // Runs of what an agent made count as its children, from the count until they exist.
+    let _alone = match maker {
+        Some(_) => Some(rules::STARTING.lock().await),
+        None => None,
+    };
     let Some((schedule, due_at)) = begin(host, id, trigger, now, zone).await? else {
         return Ok(());
     };
@@ -388,7 +394,11 @@ async fn begin<H: Host>(
         },
         Trigger::Manual => now,
     };
-    if previous_run_working(host, &schedule).await? {
+    let obstacle = match previous_run_working(host, &schedule).await? {
+        true => Some(still_working()),
+        false => crowded(host, &schedule).await?,
+    };
+    if let Some(obstacle) = obstacle {
         return match trigger {
             Trigger::Due => {
                 // Said once: the run is retried every few seconds.
@@ -398,7 +408,7 @@ async fn begin<H: Host>(
                 }
                 Ok(None)
             }
-            Trigger::Manual => Err(still_working()),
+            Trigger::Manual => Err(obstacle),
         };
     }
     schedule.last_run_at = Some(now);
@@ -441,25 +451,74 @@ async fn previous_run_working<H: Host>(host: &H, schedule: &Schedule) -> Reply<b
     Ok(found.is_some_and(|thread| thread.is_at_work()))
 }
 
-/// The agent that made a schedule could message this thread then. It must not reach it
-/// once the thread may do more than that agent could. Its own thread always stays its own.
-async fn check_rights<H: Host>(host: &H, id: &ScheduleId, target: &ThreadId) -> Reply<()> {
+/// Why the run has to wait: the agent that made the schedule has as many threads at work as
+/// it may have.
+async fn crowded<H: Host>(host: &H, schedule: &Schedule) -> Reply<Option<RpcError>> {
+    if !matches!(schedule.spec.target, ScheduleTarget::NewThread { .. }) {
+        return Ok(None);
+    }
+    let maker = host.store().schedule_maker(&schedule.id).await;
+    let Some(maker) = maker.map_err(failure)? else {
+        return Ok(None);
+    };
+    let all = host.store().threads(false).await.map_err(failure)?;
+    let live = rules::live_children(&all, &maker.thread_id);
+    Ok((live >= rules::MAX_LIVE_CHILDREN).then(|| {
+        RpcError::new(
+            ErrorCode::Conflict,
+            format!(
+                "An agent made this task, and {live} threads that it started are still working. Wait for one of them to end."
+            ),
+        )
+    }))
+}
+
+/// The agent that made a schedule, if one did, with the rights it had then or has now,
+/// whichever are fewer.
+async fn maker_now<H: Host>(host: &H, id: &ScheduleId) -> Reply<Option<ScheduleMaker>> {
     let maker = host.store().schedule_maker(id).await.map_err(failure)?;
+    let Some(mut maker) = maker else {
+        return Ok(None);
+    };
+    let thread = host.store().thread(&maker.thread_id).await;
+    if let Some(thread) = thread.map_err(failure)? {
+        maker.mode = lower(maker.mode, thread.config.mode);
+        maker.plan |= thread.config.plan;
+    }
+    Ok(Some(maker))
+}
+
+/// The agent that made a schedule could message this thread then. It must not reach it
+/// once the thread may do more than that agent may. Its own thread always stays its own.
+async fn check_rights<H: Host>(host: &H, id: &ScheduleId, target: &ThreadId) -> Reply<()> {
+    let maker = maker_now(host, id).await?;
     let Some(maker) = maker.filter(|maker| maker.thread_id != *target) else {
         return Ok(());
     };
-    let thread = host.store().thread(target).await.map_err(failure)?;
-    match thread.map(|thread| thread.config.mode) {
-        Some(mode) if rank(mode) > rank(maker.mode) => Err(RpcError::new(
+    let Some(thread) = host.store().thread(target).await.map_err(failure)? else {
+        return Ok(());
+    };
+    let refuse = |why: String| {
+        let advice = "Read the prompt, then save the task to send it anyway.";
+        Err(RpcError::new(
             ErrorCode::Conflict,
-            format!(
-                "An agent made this task while it worked in the mode “{}”, and this thread now works in “{}”. Read the prompt, then save the task to send it anyway.",
-                maker.mode.name().en,
-                mode.name().en
-            ),
-        )),
-        _ => Ok(()),
+            format!("{why} {advice}"),
+        ))
+    };
+    let mode = thread.config.mode;
+    if rank(mode) > rank(maker.mode) {
+        return refuse(format!(
+            "An agent made this task, with rights up to the mode “{}”, and this thread now works in “{}”.",
+            maker.mode.name().en,
+            mode.name().en
+        ));
     }
+    if maker.plan && !thread.config.plan {
+        return refuse(
+            "An agent made this task while it was planning, and this thread does not plan.".into(),
+        );
+    }
+    Ok(())
 }
 
 async fn start<H: Host>(host: &H, schedule: &Schedule, due_at: Millis) -> Reply<ThreadId> {
@@ -473,15 +532,21 @@ async fn start<H: Host>(host: &H, schedule: &Schedule, due_at: Millis) -> Reply<
             config,
             workspace,
         } => {
+            let mut config = config.clone();
+            let maker = maker_now(host, &schedule.id).await?;
+            if let Some(maker) = &maker {
+                config.mode = lower(config.mode, maker.mode);
+                config.plan |= maker.plan;
+            }
             let new = NewThread {
                 project_id: project_id.clone(),
-                config: config.clone(),
+                config,
                 workspace: *workspace,
                 base_branch: None,
                 title: Some(schedule.spec.name.clone()),
                 origin: Some(ThreadOrigin {
                     kind: OriginKind::Schedule,
-                    thread_id: None,
+                    thread_id: maker.map(|maker| maker.thread_id),
                 }),
                 message: Some(message),
             };

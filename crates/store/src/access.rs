@@ -2,7 +2,7 @@
 //! code is stored as it is, because a handshake needs it, and goes when the code does.
 
 use crate::Result;
-use crate::codec::{tag, untag};
+use crate::codec::{readable, tag, untag};
 use crate::db::begin;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Value};
 use rustycrew_proto::{Access, Device, DeviceId, Millis};
@@ -172,7 +172,7 @@ const DEVICE_COLUMNS: &str = "id, name, access, created_at, last_seen_at, client
 
 /// A device as stored, access not yet decoded.
 pub(crate) struct DeviceRow {
-    id: String,
+    pub(crate) id: String,
     name: String,
     access: String,
     created_at: i64,
@@ -239,9 +239,7 @@ pub(crate) fn device_by(
 pub(crate) fn devices(conn: &Connection) -> Result<Vec<DeviceRow>> {
     let sql = format!("SELECT {DEVICE_COLUMNS} FROM devices ORDER BY created_at, seq");
     let mut stmt = conn.prepare_cached(&sql)?;
-    Ok(stmt
-        .query_map([], DeviceRow::read)?
-        .collect::<rusqlite::Result<_>>()?)
+    readable("devices", stmt.query_map([], DeviceRow::read)?)
 }
 
 /// The pairing codes it made go with it.

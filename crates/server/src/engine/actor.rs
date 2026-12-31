@@ -14,6 +14,7 @@ use super::{
     setup::Progress,
     timeline::Timeline,
     turn::OpenTurn,
+    unsaved::{Changes, Unsaved},
     workspace::{Cleanup, Created, is_missing, shared_worktree},
     writer::MAX_TITLE_CHARS,
 };
@@ -115,6 +116,8 @@ pub(super) struct Actor {
     /// When to look again at what still runs.
     pub review_at: Option<Instant>,
     pub deferred: VecDeque<Deferred>,
+    /// What the store did not take yet.
+    pub unsaved: Unsaved,
     deleting: bool,
     ended: bool,
 }
@@ -129,6 +132,7 @@ enum Wake {
     Flush,
     Kill,
     Review,
+    Retry,
     Idle,
 }
 
@@ -141,11 +145,12 @@ impl Actor {
         };
         let mut idle_at = actor.idle_at();
         while !actor.ended {
+            actor.end_abandoned().await;
             if actor.is_idle() && actor.go_on().await {
                 continue;
             }
             let wake = actor.sleep(&mut mailbox, idle_at).await;
-            if matches!(wake, Wake::Review) {
+            if matches!(wake, Wake::Review | Wake::Retry) {
                 // Nothing happened: looking at a command does not make it live longer.
                 idle_at = idle_at.min(actor.idle_at());
             } else if !matches!(wake, Wake::Idle) {
@@ -181,7 +186,7 @@ impl Actor {
             queue: store.queue(id).await.map_err(internal)?,
             timeline: Timeline::after(store.last_ordinal(id).await.map_err(internal)?),
             crew: Book::default(),
-            last_turn: turns.last().map_or(0, |turn| turn.ordinal),
+            last_turn: store.last_turn_ordinal(id).await.map_err(internal)?,
             app: app.clone(),
             id: id.clone(),
             thread,
@@ -197,6 +202,7 @@ impl Actor {
             hold: None,
             review_at: None,
             deferred: VecDeque::new(),
+            unsaved: Unsaved::default(),
             deleting: false,
             ended: false,
         };
@@ -226,8 +232,9 @@ impl Actor {
             () = at(flush_at) => Wake::Flush,
             () = at(kill_at) => Wake::Kill,
             () = at(self.review_at) => Wake::Review,
+            () = at(self.unsaved.retry_at) => Wake::Retry,
             event = next(&mut self.live), if listening => Wake::Event(event),
-            () = sleep_until(idle_at), if idle => Wake::Idle,
+            () = sleep_until(idle_at), if idle && self.unsaved.is_empty() => Wake::Idle,
         }
     }
 
@@ -245,7 +252,8 @@ impl Actor {
             Wake::Row(event) => self.event(event).await,
             Wake::Done(done) => {
                 while let Ok(event) = self.written.try_recv() {
-                    self.event(event).await?;
+                    // Already logged. The turn waits for the end of the job.
+                    let _ = self.event(event).await;
                 }
                 self.done(done).await
             }
@@ -257,6 +265,7 @@ impl Actor {
             Wake::Flush => self.flush().await,
             Wake::Kill => self.kill().await,
             Wake::Review => self.review().await,
+            Wake::Retry => self.retry().await,
             Wake::Idle => Ok(()),
         }
     }
@@ -338,15 +347,19 @@ impl Actor {
             }
             None => {}
         }
-        if self.thread.archived_at.is_some() {
+        // The queue waits for the store, and goes on by itself once everything is written.
+        if self.thread.archived_at.is_some() || !self.unsaved.is_empty() {
             return false;
         }
         match self.next_message() {
-            // On failure the message is still queued. Trying again at once would not help.
+            // The message is still queued when its turn did not begin. Trying again at once would not help.
             Some(message) => match self.begin_turn(message).await {
                 Ok(()) => true,
+                // The turn has the message, but nobody works on it: the main loop ends it.
+                Err(_) if self.open.is_some() => true,
                 Err(_) => {
                     self.thread.queue_paused = true;
+                    self.keep(Changes::thread()).await;
                     false
                 }
             },
@@ -356,9 +369,9 @@ impl Actor {
 
     /// Ends the agent after a long silence. False when a call came in meanwhile.
     async fn leave(&mut self, mailbox: &mpsc::UnboundedReceiver<Op>) -> bool {
-        let _ = self.retire().await;
+        self.retire().await;
         wait(self.closing.clone()).await;
-        self.app.engine.remove_if_unused(&self.id, mailbox)
+        self.unsaved.is_empty() && self.app.engine.remove_if_unused(&self.id, mailbox)
     }
 
     /// Publishes the thread to every client. The caller holds its gate.
@@ -454,7 +467,7 @@ impl Actor {
         }
         self.save_alone().await?;
         if patch.archived == Some(true) || patch.settled == Some(true) {
-            self.retire().await?;
+            self.retire().await;
         }
         Ok(self.thread.clone())
     }
@@ -580,16 +593,22 @@ impl Actor {
 
     /// Stops the agent and holds the queue.
     pub(super) async fn interrupt(&mut self) -> Reply<()> {
-        self.disarm().await?;
+        if self.is_idle() && self.repair().await? {
+            return Ok(());
+        }
+        let mut changed = self.thread.auto_resume.take().is_some();
         if self.open.is_some() {
             // Kept, should the server be lost before the agent has stopped.
             self.thread.stop_asked = true;
-            self.save_alone().await?;
+            changed = true;
         }
         if !self.queue.is_empty() {
             self.pause_queue();
             self.urgent.clear();
-            self.save_alone().await?;
+            changed = true;
+        }
+        if changed {
+            self.keep(Changes::thread()).await;
         }
         let grace = self.app.engine.timing.stop_grace;
         if self.open.is_none() && self.unfinished_background() > 0 {
@@ -600,11 +619,13 @@ impl Actor {
                 self.thread.last_turn_outcome = Some(TurnOutcome::Interrupted);
                 self.thread.last_turn_ended_at = Some(now);
                 self.thread.see(now);
-                self.retire().await?;
-                return self.save_alone().await;
+                self.retire().await;
+                self.keep(Changes::thread()).await;
+                return Ok(());
             }
             // What the last turn left behind ends with its agent.
-            return self.retire().await;
+            self.retire().await;
+            return Ok(());
         }
         let Some(open) = self.open.as_mut().filter(|open| !open.interrupted) else {
             return Ok(());
@@ -627,14 +648,20 @@ impl Actor {
 
     /// The agent does not react: its process has to go.
     async fn kill(&mut self) -> Reply<()> {
+        if let Some(open) = &mut self.open {
+            // Once: a time that has passed would wake the actor again and again.
+            open.kill_at = None;
+        }
         self.live = None;
         self.next_event = None;
-        self.close_rows().await?;
-        self.notice(
-            NoticeLevel::Warning,
-            "The agent did not stop when asked, so its process was ended. The next message continues the conversation in a new one.",
-        )
-        .await?;
+        self.close_rows().await;
+        // Already logged. The turn ends without this line too.
+        let _ = self
+            .notice(
+                NoticeLevel::Warning,
+                "The agent did not stop when asked, so its process was ended. The next message continues the conversation in a new one.",
+            )
+            .await;
         self.finish_turn(TurnStatus::Interrupted, None).await
     }
 
@@ -644,7 +671,8 @@ impl Actor {
             self.pause_queue();
             self.finish_turn(TurnStatus::Interrupted, None).await?;
         }
-        self.retire().await
+        self.retire().await;
+        Ok(())
     }
 
     /// The server is stopping.
@@ -665,7 +693,7 @@ impl Actor {
             }
             let _ = self.save_alone().await;
         }
-        let _ = self.retire().await;
+        self.retire().await;
         if cut {
             // Not done, although nothing runs any more.
             self.thread.last_turn_outcome = Some(TurnOutcome::Interrupted);
@@ -684,6 +712,7 @@ impl Actor {
         if let Some(done) = done {
             let _ = self.done(done).await;
         }
+        self.retry_for_the_last_time().await;
     }
 
     /// Git finishes a worktree even if nobody waits, so the thread has to know about it.
@@ -757,7 +786,7 @@ impl Actor {
             .then(|| workspace.path.clone());
         let app = &self.app;
         if worktree.is_some()
-            && let Some(other) = app.engine.neighbour(app, &self.thread).await?
+            && let Some(other) = app.engine.worktree_neighbour(app, &self.thread).await?
         {
             return shared_worktree(&other);
         }
@@ -766,7 +795,7 @@ impl Actor {
             self.urgent.clear();
             self.finish_turn(TurnStatus::Interrupted, None).await?;
         }
-        self.retire().await?;
+        self.retire().await;
         Ok(self.job.is_none().then(|| Cleanup {
             project,
             thread: self.thread.clone(),
@@ -790,6 +819,7 @@ impl Actor {
         app.store.thread_delete(&self.id).await.map_err(internal)?;
         app.auth.mcp_revoke(&self.id);
         app.engine.forget_fork(&self.id);
+        app.engine.forget_refusals(&self.id);
         app.engine.remove(&self.id);
         app.hub.shell(ShellChange::ThreadRemoved {
             id: self.id.clone(),

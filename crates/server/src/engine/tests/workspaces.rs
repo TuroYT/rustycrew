@@ -364,6 +364,24 @@ async fn a_delegated_thread_never_has_more_rights_than_its_parent() {
     assert!(is_refused(more, ErrorCode::Conflict));
     world.update(&child.id, patch(AcceptEdits)).await.unwrap();
 
+    // The same for a schedule its agent made, but not for one of the user.
+    for (made_by, runs) in [(Some(parent.clone()), false), (None, true)] {
+        let mut new = world.options(AcceptEdits, Some("hello"));
+        new.workspace = WorkspaceKind::Worktree;
+        new.origin = Some(ThreadOrigin {
+            kind: OriginKind::Schedule,
+            thread_id: made_by,
+        });
+        let run = world.create(new).await.unwrap();
+        let view = world.settled(&run.id).await;
+        let folder = Path::new(&view.thread.workspace.path);
+        assert_eq!(folder.join("setup.txt").exists(), runs);
+        let refused = notices(&view)
+            .iter()
+            .any(|(_, text)| text.contains("were not run"));
+        assert_eq!(refused, !runs);
+    }
+
     // A parent that loses rights takes them from its children too.
     world.update(&parent, patch(Supervised)).await.unwrap();
     let view = world.turn(&child.id, "hello").await;

@@ -1,6 +1,6 @@
 //! Messages waiting for their turn, and those handed to a running one.
 
-use super::{Reply, actor::Actor, conflict, message};
+use super::{Reply, actor::Actor, conflict, message, unsaved::Changes};
 use crate::util::{internal, now};
 use rustycrew_agents::{AgentCommand, capabilities};
 use rustycrew_proto::{rpc::Delivery, *};
@@ -127,13 +127,20 @@ impl Actor {
             item: item.clone(),
             message,
         });
-        self.save_rows(vec![item]).await?;
         if was_queued {
-            self.save_queue().await
-        } else {
-            // Its last message has a new date.
-            self.save_alone().await
+            // Together, or a restart could find the message in both places.
+            self.thread.queue_paused &= !self.queue.is_empty();
+            let moved = Changes {
+                items: vec![item],
+                queue: true,
+                ..Changes::thread()
+            };
+            self.keep(moved).await;
+            return Ok(());
         }
+        self.save_rows(vec![item]).await?;
+        // Its last message has a new date.
+        self.save_alone().await
     }
 
     /// The next message to start a turn with, if any may.
@@ -225,6 +232,8 @@ impl Actor {
 
     /// Saves the queue and the thread, which tells whether it is paused.
     pub(super) async fn save_queue(&mut self) -> Reply<()> {
+        // Not without the turn and the rows that messages came back from.
+        self.retry().await?;
         // A pause is about the messages that were waiting, not about later ones.
         self.thread.queue_paused &= !self.queue.is_empty();
         let mut gate = self.app.hub.gate(&self.id).await;

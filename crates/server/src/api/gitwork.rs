@@ -130,19 +130,8 @@ pub async fn draft_message(app: &Shared, call: GitDraftMessage) -> Reply<String>
     if status.files.is_empty() {
         return Err(invalid("There is nothing to commit."));
     }
-    let diff = repo
-        .diff_text(&Compare::Uncommitted, drafts::DIFF_BYTES)
-        .await
-        .unwrap_or_else(|error| {
-            tracing::warn!("no diff for the commit message: {error}");
-            String::new()
-        });
-    let instructions = app
-        .store
-        .settings()
-        .await
-        .map_err(internal)?
-        .commit_instructions;
+    let diff = draft_diff(&repo, &Compare::Uncommitted, "the commit message").await;
+    let instructions = commit_instructions(app).await?;
     let prompt = drafts::commit_prompt(&instructions, &status.files, &diff);
     let written = write(app, &located, &prompt).await;
     Ok(written
@@ -163,25 +152,30 @@ pub async fn draft_pull_request(app: &Shared, call: PrDraft) -> Reply<PrText> {
     let compare = Compare::Since { base: base.clone() };
     let changes = repo.diff(&compare, false).await.map_err(git_error)?;
     let heuristic = || drafts::heuristic_pull_request(&located.thread.title, &branch, &changes);
-    let diff = repo
-        .diff_text(&compare, drafts::DIFF_BYTES)
-        .await
-        .unwrap_or_else(|error| {
-            tracing::warn!("no diff for the pull request: {error}");
-            String::new()
-        });
-    let instructions = app
-        .store
-        .settings()
-        .await
-        .map_err(internal)?
-        .commit_instructions;
+    let diff = draft_diff(&repo, &compare, "the pull request").await;
+    let instructions = commit_instructions(app).await?;
     let prompt =
         drafts::pull_request_prompt(&instructions, &branch, &base, &located.thread.title, &diff);
     let written = write(app, &located, &prompt).await;
     Ok(written
         .and_then(|answer| drafts::pull_request_text(&answer))
         .unwrap_or_else(heuristic))
+}
+
+/// The diff the writer reads. Without it, the writer still has the rest of the prompt.
+async fn draft_diff(repo: &Repo, compare: &Compare, wanted_for: &str) -> String {
+    repo.diff_text(compare, drafts::DIFF_BYTES)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("no diff for {wanted_for}: {error}");
+            String::new()
+        })
+}
+
+/// What the user asks of commit messages and pull requests.
+async fn commit_instructions(app: &Shared) -> Reply<String> {
+    let settings = app.store.settings().await.map_err(internal)?;
+    Ok(settings.commit_instructions)
 }
 
 /// The writer agent's answer. Its failure is logged and left to the plain text.

@@ -1,7 +1,7 @@
 //! Puts a thread at rest after the task that ran it was lost. `Store::recover` does the
 //! same for all threads when the server starts.
 
-use super::{Reply, actor::Actor};
+use super::{Reply, actor::Actor, unsaved::Changes};
 use crate::{
     App,
     util::{internal, now},
@@ -44,8 +44,42 @@ impl Actor {
             return Ok(());
         }
         self.queue.splice(0..0, messages);
-        self.save_queue().await?;
-        self.save_rows(rows).await
+        self.pause_queue();
+        // Together, or a restart could find a message in both places, or in none.
+        let taken = Changes {
+            items: rows,
+            queue: true,
+            ..Changes::thread()
+        };
+        self.keep(taken).await;
+        Ok(())
+    }
+
+    /// Puts a thread at rest that says it works although no turn is open, here or in the store.
+    /// Returns whether it was one. Only for an actor without a job.
+    pub(super) async fn repair(&mut self) -> Reply<bool> {
+        // What the store has may only be late.
+        let late = self.retry().await.is_err();
+        let turns = self.app.store.turns(&self.id).await.map_err(internal);
+        let running = |turn: &Turn| turn.status == TurnStatus::Running;
+        let left = matches!(&turns, Ok(turns) if !late && turns.iter().any(running));
+        if !left && !self.thread.status.is_busy() {
+            return Ok(false);
+        }
+        self.retire().await;
+        let cleaned = match turns {
+            Ok(turns) => self.clean_up(turns).await,
+            Err(error) => Err(error),
+        };
+        if cleaned.is_err() && self.thread.status.is_busy() {
+            self.thread.status = ThreadStatus::Idle;
+            self.thread.reason = None;
+            self.pause_queue();
+            self.keep(Changes::thread()).await;
+            // At rest for everyone. A turn left in the store is closed by the next stop or start.
+            return Ok(true);
+        }
+        cleaned.map(|()| true)
     }
 
     /// Does nothing after a normal end: an actor only leaves a thread at rest.
@@ -64,7 +98,11 @@ impl Actor {
         self.thread.reason = None;
         self.thread.auto_resume = None;
         for request in self.app.store.requests(&self.id).await.map_err(internal)? {
-            self.drop_request(request.id).await?;
+            let closed = Changes {
+                requests: vec![request.id],
+                ..Changes::default()
+            };
+            self.keep(closed).await;
         }
         if self.thread.status.is_busy() {
             self.thread.status = ThreadStatus::Idle;

@@ -57,7 +57,7 @@ fn start_properties(extra: Value) -> Value {
         "model": {"type": "string", "description": "Model id from crew_overview."},
         "effort": {"type": "string", "description": "Reasoning level the model offers."},
         "mode": {"type": "string", "enum": ["supervised", "accept_edits", "auto", "full_access"], "description": "Permission mode. Defaults to this thread's own and can never be higher."},
-        "plan": {"type": "boolean", "description": "Plan first and change nothing until a person approves the plan."},
+        "plan": {"type": "boolean", "description": "Plan first and change nothing until a person approves the plan. Always so while this thread is planning."},
     });
     if let (Some(base), Some(more)) = (properties.as_object_mut(), extra.as_object()) {
         base.extend(more.clone());

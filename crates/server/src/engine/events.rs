@@ -1,10 +1,7 @@
 //! What the agent says, turned into rows, requests and turn ends.
 
-use super::{Reply, actor::Actor, turn::is_work};
-use crate::{
-    hub::Gate,
-    util::{internal, new_id, now},
-};
+use super::{Reply, actor::Actor, turn::is_work, unsaved::Changes};
+use crate::util::{internal, new_id, now};
 use rustycrew_agents::{AgentEvent, Failure};
 use rustycrew_proto::*;
 use rustycrew_store::NativeSession;
@@ -30,6 +27,19 @@ impl Actor {
             AgentEvent::Limits { limits } => self.limits(limits).await,
             AgentEvent::Crew(changes) => {
                 self.crew_reported(changes);
+                Ok(())
+            }
+            AgentEvent::ConversationLost => {
+                if let Some(live) = &mut self.live {
+                    live.lost = true;
+                }
+                Ok(())
+            }
+            AgentEvent::ConversationRefused => {
+                // Once may be a passing problem. For ever, the thread could not be used any more.
+                if let Some(live) = &mut self.live {
+                    live.lost = self.app.engine.refused_too_often(&self.id);
+                }
                 Ok(())
             }
             AgentEvent::TurnStarted => match self.open {
@@ -60,6 +70,7 @@ impl Actor {
         if let Some(live) = &mut self.live {
             live.ready = true;
         }
+        self.app.engine.forget_refusals(&self.id);
         let session = NativeSession {
             agent: self.agent(),
             native_id,
@@ -127,27 +138,13 @@ impl Actor {
         if let Some(request) = self.requests.remove(native) {
             self.follow_requests();
             self.crew_waits(None);
-            let gate = self.drop_request(request.id).await?;
-            self.save_thread(&gate).await?;
+            let closed = Changes {
+                requests: vec![request.id],
+                ..Changes::thread()
+            };
+            self.keep(closed).await;
         }
         Ok(())
-    }
-
-    pub(super) async fn close_requests(&mut self) -> Reply<()> {
-        for (_, request) in std::mem::take(&mut self.requests) {
-            self.drop_request(request.id).await?;
-        }
-        self.crew_waits(None);
-        Ok(())
-    }
-
-    /// Returns the gate, for what changes along with it.
-    pub(super) async fn drop_request(&self, id: RequestId) -> Reply<Gate> {
-        let mut gate = self.app.hub.gate(&self.id).await;
-        let deleted = self.app.store.request_delete(&id).await.map_err(internal);
-        // It is closed for the agent, whatever the store says.
-        gate.publish(ThreadChange::RequestClosed { id });
-        deleted.map(|()| gate)
     }
 
     async fn context(&mut self, context: ContextUsage) -> Reply<()> {
@@ -188,14 +185,14 @@ impl Actor {
                 .or_else(|| self.open.as_ref().map(|open| open.turn.started_at))
                 .unwrap_or(at);
             let store = &self.app.store;
-            store
-                .usage_add(at, &agent, &model, usage)
-                .await
-                .map_err(internal)?;
-            store
-                .usage_recorded(&self.id, since, at)
-                .await
-                .map_err(internal)?;
+            let recorded = match store.usage_add(at, &agent, &model, usage).await {
+                Ok(()) => store.usage_recorded(&self.id, since, at).await,
+                error => error,
+            };
+            if let Err(error) = recorded {
+                // The turn is over all the same.
+                tracing::error!(thread = %self.id, "the usage of a turn is not recorded: {error}");
+            }
         }
         // Without a prompt, this is the end of something the agent did before.
         let Some(open) = self.open.as_mut().filter(|open| open.prompted) else {
@@ -215,7 +212,7 @@ impl Actor {
         }
         self.live = None;
         self.next_event = None;
-        self.close_rows().await?;
+        self.close_rows().await;
         self.timeline.forget_keys();
         // A turn that is still being prepared gets a new agent.
         let Some(open) = self.open.as_ref().filter(|open| open.prompted) else {
@@ -228,7 +225,9 @@ impl Actor {
         self.fail_turn(error).await
     }
 
-    /// The agent gave up on continuing its earlier conversation, before doing anything.
+    /// The agent says that the conversation it was to continue does not exist any more, or refused
+    /// it several times. After any other failure to start, the turn fails and the next one tries
+    /// the same conversation again.
     fn lost_conversation(&self) -> bool {
         let asked = self
             .open
@@ -238,7 +237,7 @@ impl Actor {
             && self
                 .live
                 .as_ref()
-                .is_some_and(|live| live.resumed && !live.ready)
+                .is_some_and(|live| live.resumed && !live.ready && live.lost)
     }
 
     /// Asks again in a new conversation that is told about the old one.
@@ -248,11 +247,13 @@ impl Actor {
         if let Some(open) = &mut self.open {
             open.prompted = false;
         }
-        self.notice(
-            NoticeLevel::Info,
-            "The agent could not find its earlier conversation, so it starts a new one with a copy of the messages.",
-        )
-        .await?;
+        // Already logged. The turn goes on without this line too.
+        let _ = self
+            .notice(
+                NoticeLevel::Info,
+                "The agent could not reopen its earlier conversation, so it starts a new one with a copy of the messages.",
+            )
+            .await;
         self.connect(true).await
     }
 }

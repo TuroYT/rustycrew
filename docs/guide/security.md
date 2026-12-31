@@ -62,6 +62,24 @@ On plain `http://`, anybody on the way can read the traffic, and the session key
 on a network you trust, through Tailscale, or put HTTPS in front:
 [Pair a phone or another computer](pairing.md).
 
+### Other servers under the same name
+
+A browser keeps the session of RustyCrew in a cookie, and cookies belong to a host name, not to a
+port. So the browser also sends it to every other server that you open under the same name: a
+development server on `localhost:3000`, or another service on the address of the same machine. The
+pages there cannot read it, but the program that answers can, and could then use your session. That
+includes a development server that an agent started, or one from a project that you do not trust.
+
+If you open such servers in the same browser, give RustyCrew a name that nothing else uses:
+
+- On the same computer, open `http://rustycrew.localhost:4577` instead of `localhost` and pair the
+  browser there. Most browsers take every name that ends in `.localhost` for this computer, and
+  RustyCrew accepts them.
+- From elsewhere, put it behind HTTPS with [a name of its own](pairing.md#behind-https).
+
+Then revoke the device that was paired under the old name, which makes its cookie useless. A browser
+profile only for RustyCrew works too.
+
 ## What leaves the computer
 
 RustyCrew has no telemetry, and the project has no server of its own that it could talk to.

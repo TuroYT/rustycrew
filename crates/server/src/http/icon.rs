@@ -5,7 +5,7 @@
 //! content, `nosniff`, and sandboxed by a policy that allows nothing. Only fixed names are
 //! tried, links must stay inside the folder, and a file over [`MAX_BYTES`] is skipped.
 
-use super::{Failure, Paired, Web};
+use super::{Failure, Paired, SANDBOX, Web};
 use crate::{
     api::{files, paths},
     util::internal,
@@ -75,7 +75,7 @@ pub(super) async fn project_icon(
         (header::CONTENT_TYPE, HeaderValue::from_static(found.mime)),
         (
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'none'; sandbox; frame-ancestors 'none'"),
+            HeaderValue::from_static(SANDBOX),
         ),
         (
             header::CACHE_CONTROL,

@@ -445,6 +445,21 @@ impl Engine {
         Ok(threads.into_iter().next())
     }
 
+    /// The same before the folder is removed: a thread that cannot be read may work there too.
+    pub(super) async fn worktree_neighbour(
+        &self,
+        app: &Shared,
+        thread: &Thread,
+    ) -> Reply<Option<Thread>> {
+        if let Err(error) = app.store.threads_strict().await {
+            tracing::error!("not every thread can be read: {error}");
+            return conflict(
+                "A thread could not be read, and it may work in the same worktree. Delete only the thread, or remove the worktree yourself.",
+            );
+        }
+        self.neighbour(app, thread).await
+    }
+
     /// Remembers what a setup command may leave running in its folder.
     pub(super) fn set_up_by(&self, folder: &Path, group: group::Group) {
         let folder = folder.to_string_lossy().into_owned();
@@ -480,7 +495,11 @@ pub(super) fn shared_worktree<T>(other: &Thread) -> Reply<T> {
 impl Cleanup {
     pub async fn run(self, app: &Shared) -> Reply<()> {
         // Asked again: ending the agent and the terminals takes a while.
-        match app.engine.neighbour(app, &self.thread).await? {
+        let other = match self.worktree {
+            Some(_) => app.engine.worktree_neighbour(app, &self.thread).await?,
+            None => app.engine.neighbour(app, &self.thread).await?,
+        };
+        match other {
             Some(other) if self.worktree.is_some() => return shared_worktree(&other),
             Some(_) => {}
             None => app.engine.end_leftovers(&self.thread.workspace.path),
@@ -548,9 +567,9 @@ impl Actor {
     /// Setup commands run code of the branch. An agent that starts a thread chooses the
     /// branch, so without full access they would be a way around the user's approval.
     pub(super) fn may_set_up(&self) -> bool {
-        let delegated =
-            matches!(&self.thread.origin, Some(origin) if origin.kind == OriginKind::Delegate);
-        !delegated || self.thread.config.mode == PermissionMode::FullAccess
+        // At once, or through a schedule it made.
+        let by_agent = crate::mcp::rules::creator(&self.thread).is_some();
+        !by_agent || self.thread.config.mode == PermissionMode::FullAccess
     }
 }
 

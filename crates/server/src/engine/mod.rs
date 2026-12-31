@@ -20,6 +20,7 @@ mod setup;
 mod timeline;
 mod transcript;
 mod turn;
+mod unsaved;
 mod workspace;
 mod writer;
 
@@ -55,6 +56,8 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
+/// After this many refusals in a row, a conversation is given up for a new one.
+const REFUSALS: u32 = 2;
 /// Items in the first page of a thread.
 const PAGE: u32 = 200;
 
@@ -80,6 +83,8 @@ pub struct Engine {
     worktrees: Keyed<AsyncMutex<()>>,
     /// Forked threads that may still branch the native conversation of their source.
     forks: Mutex<HashMap<ThreadId, ForkPoint>>,
+    /// How many times in a row an agent refused to continue the conversation of a thread.
+    refusals: Mutex<HashMap<ThreadId, u32>>,
 }
 
 #[derive(Default)]
@@ -192,6 +197,7 @@ impl Engine {
             leftovers: Mutex::default(),
             worktrees: Keyed::default(),
             forks: Mutex::default(),
+            refusals: Mutex::default(),
         }
     }
 
@@ -327,6 +333,18 @@ impl Engine {
     fn forget_fork(&self, thread: &ThreadId) {
         lock(&self.forks).remove(thread);
     }
+
+    /// Whether the conversation of the thread is to be given up after one more refusal.
+    fn refused_too_often(&self, thread: &ThreadId) -> bool {
+        let mut refusals = lock(&self.refusals);
+        let count = refusals.entry(thread.clone()).or_default();
+        *count += 1;
+        *count >= REFUSALS
+    }
+
+    fn forget_refusals(&self, thread: &ThreadId) {
+        lock(&self.refusals).remove(thread);
+    }
 }
 
 /// Threads.
@@ -369,6 +387,10 @@ impl Engine {
     /// `place` is where another thread already works, else it is planned.
     async fn draft(&self, app: &Shared, new: NewThread, place: Option<Workspace>) -> Reply<Draft> {
         let project = existing_project(app, &new.project_id).await?;
+        let by_agent = new.origin.as_ref().filter(|o| o.thread_id.is_some());
+        if by_agent.is_some_and(|origin| origin.kind != OriginKind::Fork) {
+            self.check_plan(app, &new.config).await?;
+        }
         let mut config = self.supported(app, new.config).await?;
         if let Some(limit) = self.parent_mode(app, new.origin.as_ref()).await? {
             config.mode = lower(config.mode, limit);
@@ -386,7 +408,9 @@ impl Engine {
         let workspace = match place {
             Some(place) => place,
             None if project.scratch => {
-                let parent = new.origin.as_ref().and_then(|o| o.thread_id.as_ref());
+                let handed = new.origin.as_ref();
+                let handed = handed.filter(|origin| origin.kind != OriginKind::Schedule);
+                let parent = handed.and_then(|origin| origin.thread_id.as_ref());
                 let words = message.as_ref().map(|message| message.text.as_str());
                 let about = words.filter(|_| new.title.is_none()).unwrap_or(&title);
                 workspace::scratch(app, &project, parent, about, new.workspace).await?
@@ -449,6 +473,18 @@ impl Engine {
         workspace::remote_base(&project, branch).await
     }
 
+    /// Refuses a plan from an agent that cannot make one, for what another agent starts: it
+    /// would act at once, where a person expects to be asked first.
+    pub async fn check_plan(&self, app: &Shared, config: &RunConfig) -> Reply<()> {
+        if config.plan && !self.supported(app, config.clone()).await?.plan {
+            return conflict(format!(
+                "The agent {} cannot plan, and this work has to be planned first. Choose another agent.",
+                config.agent
+            ));
+        }
+        Ok(())
+    }
+
     /// The configuration, limited to what the agent can do.
     async fn supported(&self, app: &Shared, mut config: RunConfig) -> Reply<RunConfig> {
         let settings = app.store.settings().await.map_err(internal)?;
@@ -482,8 +518,9 @@ impl Engine {
         app: &Shared,
         origin: Option<&ThreadOrigin>,
     ) -> Reply<Option<PermissionMode>> {
+        // Delegated by it, or a run of a task that it scheduled.
         let parent = origin
-            .filter(|origin| origin.kind == OriginKind::Delegate)
+            .filter(|origin| matches!(origin.kind, OriginKind::Delegate | OriginKind::Schedule))
             .and_then(|origin| origin.thread_id.as_ref());
         let Some(parent) = parent else {
             return Ok(None);
@@ -756,7 +793,7 @@ fn rank(mode: PermissionMode) -> usize {
 }
 
 /// The more careful of two modes.
-fn lower(a: PermissionMode, b: PermissionMode) -> PermissionMode {
+pub(crate) fn lower(a: PermissionMode, b: PermissionMode) -> PermissionMode {
     if rank(a) <= rank(b) { a } else { b }
 }
 

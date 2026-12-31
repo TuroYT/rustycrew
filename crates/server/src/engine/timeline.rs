@@ -1,7 +1,7 @@
 //! The rows of a conversation: which agent key is which item, and which text the store
 //! does not have yet.
 
-use super::{Reply, actor::Actor, limits};
+use super::{Reply, actor::Actor, limits, unsaved::Changes};
 use crate::util::{internal, new_id, now};
 use rustycrew_proto::*;
 use std::collections::{HashMap, HashSet};
@@ -270,6 +270,7 @@ impl Actor {
             .items_save(&self.id, vec![item.clone()])
             .await
             .map_err(internal)?;
+        self.unsaved.forget_item(&item.id);
         gate.live_clear(&item.id);
         gate.publish(ThreadChange::Item { item: item.clone() });
         self.crew_saw(&item);
@@ -354,17 +355,24 @@ impl Actor {
             .map_err(internal)
     }
 
-    /// Closes rows whose agent is gone.
-    pub(super) async fn close_rows(&mut self) -> Reply<()> {
-        let rows = self.timeline.close_session();
-        self.save_rows(rows).await?;
+    /// Closes rows whose agent is gone, whatever the store says.
+    pub(super) async fn close_rows(&mut self) {
+        let items = self.timeline.close_session();
+        if !items.is_empty() {
+            let closed = Changes {
+                items,
+                ..Changes::default()
+            };
+            self.keep(closed).await;
+        }
         self.crew.stop_all();
-        self.flush_crew().await?;
+        if self.flush_crew().await.is_err() {
+            self.keep(Changes::thread()).await;
+        }
         self.crew.clear();
         if self.follow_rows(false) {
-            self.save_alone().await?;
+            self.keep(Changes::thread()).await;
         }
-        Ok(())
     }
 
     pub(super) async fn save_rows(&mut self, rows: Vec<Item>) -> Reply<()> {

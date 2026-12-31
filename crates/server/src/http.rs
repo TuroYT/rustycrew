@@ -63,6 +63,8 @@ const ENGINE_SHUTDOWN: Duration = Duration::from_secs(15);
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 /// Agents may pass whole prompts to the tools.
 const MAX_MCP_BYTES: usize = 4 * 1024 * 1024;
+/// The policy of an answer made of a file of the machine: opened as a page, it can do nothing.
+const SANDBOX: &str = "default-src 'none'; sandbox; frame-ancestors 'none'";
 
 /// A bound server, ready to run.
 pub struct Server {

@@ -1,18 +1,21 @@
 //! Server settings and schedules.
 
 use crate::Result;
-use crate::codec::{from_json, to_json};
+use crate::codec::{from_json, readable, to_json};
 use rusqlite::{Connection, OptionalExtension, params};
 use rustycrew_proto::{
     AgentId, Driver, ModelInfo, PermissionMode, Schedule, ScheduleId, Settings, ThreadId,
 };
 use serde::{Deserialize, Serialize};
 
-/// The thread whose agent made a schedule, with the mode it worked in at that time.
+/// The thread whose agent made a schedule, with the rights it had at that time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleMaker {
     pub thread_id: ThreadId,
     pub mode: PermissionMode,
+    /// It was planning. Absent from what older versions stored.
+    #[serde(default)]
+    pub plan: bool,
 }
 
 /// What an agent offered the last time it answered, for the time until it does again.
@@ -66,9 +69,7 @@ pub(crate) fn save<T: Serialize + ?Sized>(conn: &Connection, key: &str, value: &
 /// Schedules in the order they were first saved.
 pub(crate) fn schedules(conn: &Connection) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached("SELECT data FROM schedules ORDER BY seq")?;
-    Ok(stmt
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+    readable("schedules", stmt.query_map([], |row| row.get(0))?)
 }
 
 pub(crate) fn schedule_save(conn: &Connection, schedule: &Schedule) -> Result<()> {
@@ -104,4 +105,15 @@ pub(crate) fn schedule_delete(conn: &Connection, id: &ScheduleId) -> Result<()> 
     conn.prepare_cached("DELETE FROM schedules WHERE id = ?1")?
         .execute([id.as_str()])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_maker_stored_by_an_older_version_was_not_planning() {
+        let maker: ScheduleMaker = from_json(r#"{"thread_id":"t","mode":"auto"}"#).unwrap();
+        assert_eq!((maker.mode, maker.plan), (PermissionMode::Auto, false));
+    }
 }

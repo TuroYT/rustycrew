@@ -40,6 +40,8 @@ pub(super) struct Live {
     pub resumed: bool,
     /// It told its native conversation id.
     pub ready: bool,
+    /// It said that the conversation it was to continue does not exist.
+    pub lost: bool,
     /// Sent along with its first prompt.
     pub earlier: Option<String>,
     /// It works on a copy, because the conversation is open there.
@@ -86,6 +88,7 @@ impl Live {
             offer,
             resumed: spec.resume.is_some(),
             ready: false,
+            lost: false,
             session: rustycrew_agents::start(spec).await?,
             config,
             earlier,
@@ -160,7 +163,7 @@ impl Actor {
         if reusable {
             return self.prompt().await;
         }
-        self.retire().await?;
+        self.retire().await;
         if clears {
             // Now, so that a turn that fails to start does not bring the old one back.
             let forgotten = self.app.store.session_set(&self.id, None).await;
@@ -273,7 +276,7 @@ impl Actor {
 
     /// Ends the agent in the background. The next one waits for it: two processes must
     /// not write the same native conversation.
-    pub(super) async fn retire(&mut self) -> Reply<()> {
+    pub(super) async fn retire(&mut self) {
         if let Some(live) = self.live.take() {
             let earlier = self.closing.take();
             let ended = tokio::spawn(async move {
@@ -284,9 +287,8 @@ impl Actor {
             self.closing = Some(ended.map(drop).boxed().shared());
         }
         self.next_event = None;
-        let closed = self.close_rows().await;
+        self.close_rows().await;
         self.timeline.forget_keys();
-        closed
     }
 }
 

@@ -13,6 +13,7 @@ use super::{
     session::Live,
     setup::{self, Progress},
     timeline::Verdict,
+    unsaved::Changes,
     workspace::{self, Created},
     writer,
 };
@@ -20,6 +21,7 @@ use crate::util::{internal, new_id, now};
 use rustycrew_agents::{AgentCommand, Failure, capabilities, output_file};
 use rustycrew_platform::shell::Shell;
 use rustycrew_proto::*;
+use rustycrew_store::Together;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -56,10 +58,33 @@ pub(super) struct OpenTurn {
     pub cut: Option<bool>,
 }
 
+impl OpenTurn {
+    /// A turn that nothing has happened in yet.
+    fn new(turn: Turn) -> Self {
+        Self {
+            turn,
+            message: None,
+            prompted: false,
+            interrupted: false,
+            kill_at: None,
+            folder: None,
+            baseline: false,
+            steers: Vec::new(),
+            setup: None,
+            tries: 0,
+            held: false,
+            cut: None,
+        }
+    }
+}
+
 impl Actor {
     /// Records the message and its turn, then prepares the agent.
     pub(super) async fn begin_turn(&mut self, message: QueuedMessage) -> Reply<()> {
+        // What is newer must not be written first.
+        self.retry().await?;
         self.catch_up_first().await?;
+        let before = self.thread.clone();
         let parent = self
             .app
             .engine
@@ -87,34 +112,26 @@ impl Actor {
             },
         );
         self.thread.status = ThreadStatus::Starting;
-        self.save_turn(&turn, vec![item]).await?;
-        // Only now: a message in two places after a crash is better than in none.
-        if self.queue.iter().any(|queued| queued.id == message.id) {
-            self.queue.retain(|queued| queued.id != message.id);
-            self.save_queue().await?;
+        let mut waiting = self.queue.clone();
+        waiting.retain(|queued| queued.id != message.id);
+        let queue = (waiting.len() < self.queue.len()).then_some(waiting);
+        if let Err(error) = self.save_start(&turn, vec![item], queue).await {
+            self.thread = before;
+            return Err(error);
         }
         if first {
             self.ask_for_title(&message);
         }
         self.open = Some(OpenTurn {
-            turn,
             message: Some(message),
-            prompted: false,
-            interrupted: false,
-            kill_at: None,
-            folder: None,
-            baseline: false,
-            steers: Vec::new(),
-            setup: None,
-            tries: 0,
-            held: false,
-            cut: None,
+            ..OpenTurn::new(turn)
         });
         self.prepare().await
     }
 
     /// The agent works without having been asked, e.g. because a background task ended.
     pub(super) async fn begin_agent_turn(&mut self) -> Reply<()> {
+        let before = self.thread.clone();
         // The user did not take over: a limit met again still counts the earlier tries.
         let plan = self.thread.auto_resume.as_ref();
         let (tries, held) = plan.map_or((0, false), |plan| (plan.tries, plan.unpause));
@@ -123,20 +140,15 @@ impl Actor {
             turn.config = live.config.clone();
         }
         self.thread.status = ThreadStatus::Running;
-        self.save_turn(&turn, Vec::new()).await?;
+        if let Err(error) = self.save_start(&turn, Vec::new(), None).await {
+            self.thread = before;
+            return Err(error);
+        }
         self.open = Some(OpenTurn {
-            turn,
-            message: None,
             prompted: true,
-            interrupted: false,
-            kill_at: None,
-            folder: None,
-            baseline: false,
-            steers: Vec::new(),
-            setup: None,
             tries,
             held,
-            cut: None,
+            ..OpenTurn::new(turn)
         });
         self.get_ready();
         Ok(())
@@ -169,24 +181,58 @@ impl Actor {
         }
     }
 
-    /// Saves and publishes a turn, rows of it, and the thread.
-    async fn save_turn(&mut self, turn: &Turn, items: Vec<Item>) -> Reply<()> {
-        let store = &self.app.store;
+    /// Saves and publishes a turn that begins, rows of it, the queue its message leaves, and the
+    /// thread. After a failure there is no such turn, and the queue is as it was.
+    async fn save_start(
+        &mut self,
+        turn: &Turn,
+        items: Vec<Item>,
+        queue: Option<Vec<QueuedMessage>>,
+    ) -> Reply<()> {
         let mut gate = self.app.hub.gate(&self.id).await;
-        store.turn_save(turn).await.map_err(internal)?;
-        let saved = match items.is_empty() {
-            true => Ok(()),
-            false => store.items_save(&self.id, items.clone()).await,
+        // Together, or a restart could find the message in both places, or in none. A refused
+        // turn keeps its number, in case that is what the store refuses.
+        let start = Together {
+            turns: vec![turn.clone()],
+            items,
+            queue,
+            ..Together::default()
         };
-        // Together, or a client shows for a moment that work goes on before what was asked.
-        gate.publish(ThreadChange::Turn { turn: turn.clone() });
+        let saved = self.app.store.save_together(&self.id, &start).await;
         saved.map_err(internal)?;
-        for item in items {
-            self.crew_saw(&item);
-            gate.live_clear(&item.id);
-            gate.publish(ThreadChange::Item { item });
+        for item in &start.items {
+            self.crew_saw(item);
         }
-        self.save_thread(&gate).await
+        let mut begun = Changes {
+            turns: start.turns,
+            items: start.items,
+            ..Changes::default()
+        };
+        if let Some(queue) = start.queue {
+            self.queue = queue;
+            self.thread.queue_paused &= !self.queue.is_empty();
+            begun.queue = true;
+        }
+        self.tell(&mut gate, begun);
+        self.keep_with(&mut gate, Changes::thread()).await;
+        Ok(())
+    }
+
+    /// Ends a turn that nobody works on: a step of it failed, and nothing would start the next.
+    pub(super) async fn end_abandoned(&mut self) {
+        let Some(open) = self.open.as_ref().filter(|_| self.job.is_none()) else {
+            return;
+        };
+        if open.prompted && self.live.is_some() {
+            return;
+        }
+        tracing::error!(thread = %self.id, "nobody works on the turn, so it ends");
+        let _ = if open.interrupted {
+            self.finish_turn(TurnStatus::Interrupted, None).await
+        } else {
+            self.fail_turn("Something went wrong on the server. Its log has the details.")
+                .await
+        };
     }
 
     /// Has a better title found meanwhile.
@@ -367,7 +413,8 @@ impl Actor {
     }
 
     /// Closes the turn and everything it left open. The user sees the thread at rest from
-    /// here on; the files are measured after that.
+    /// here on; the files are measured after that. The turn is over whatever the store says:
+    /// see [`super::unsaved`].
     pub(super) async fn finish_turn(
         &mut self,
         status: TurnStatus,
@@ -395,16 +442,19 @@ impl Actor {
         }
         let keep_background = self.live.is_some();
         let mut items = self.timeline.close(keep_background);
+        let mut queue = false;
         if status == TurnStatus::Completed && !open.interrupted {
             items.extend(mark(&open.steers, MessageState::Read));
         } else if !open.steers.is_empty() {
-            items.extend(self.take_back(open.steers).await?);
+            items.extend(self.take_back(open.steers));
+            queue = true;
         }
         if status == TurnStatus::Failed {
             // What comes next was written for a thread where this turn worked.
             self.pause_queue();
         }
-        self.close_requests().await?;
+        let requests = std::mem::take(&mut self.requests);
+        self.crew_waits(None);
         self.thread.status = match status {
             TurnStatus::Failed => ThreadStatus::Failed,
             _ => ThreadStatus::Idle,
@@ -447,7 +497,15 @@ impl Actor {
             let unpause = open.held || unpause;
             self.thread.cut_off(turn.id.clone(), now, unpause);
         }
-        self.save_turn(&turn, items).await?;
+        let ended = Changes {
+            turns: vec![turn.clone()],
+            items,
+            requests: requests.into_values().map(|request| request.id).collect(),
+            queue,
+            thread: true,
+            ..Changes::default()
+        };
+        self.keep(ended).await;
         if self.thread.auto_resume.is_some() {
             self.app.engine.ring_alarm();
         }
@@ -464,21 +522,22 @@ impl Actor {
     }
 
     pub(super) async fn measured(&mut self, turn: Turn) -> Reply<()> {
-        let mut gate = self.app.hub.gate(&self.id).await;
-        self.app.store.turn_save(&turn).await.map_err(internal)?;
-        gate.publish(ThreadChange::Turn { turn });
+        let measured = Changes {
+            turns: vec![turn],
+            ..Changes::default()
+        };
+        self.keep(measured).await;
         Ok(())
     }
 
     /// Puts messages the agent never read back in front of the queue. Their rows stay, and
-    /// say that they were cancelled.
-    async fn take_back(&mut self, steers: Vec<Steer>) -> Reply<Vec<Item>> {
+    /// say that they were cancelled. The caller saves both.
+    fn take_back(&mut self, steers: Vec<Steer>) -> Vec<Item> {
         let items = mark(&steers, MessageState::Cancelled);
         let messages = steers.into_iter().map(|steer| steer.message);
         self.queue.splice(0..0, messages);
         self.pause_queue();
-        self.save_queue().await?;
-        Ok(items)
+        items
     }
 
     /// The agent read the oldest messages sent into the turn.
@@ -488,8 +547,13 @@ impl Actor {
         };
         let count = count.min(open.steers.len());
         let read: Vec<Steer> = open.steers.drain(..count).collect();
-        let read = mark(&read, MessageState::Read);
-        self.save_rows(read).await
+        let read = Changes {
+            items: mark(&read, MessageState::Read),
+            ..Changes::default()
+        };
+        // After an older version of these rows that may still have to be written.
+        self.keep(read).await;
+        Ok(())
     }
 
     /// When it makes sense to try again after a failure of this kind.

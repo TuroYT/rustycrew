@@ -132,6 +132,12 @@ pub enum AgentEvent {
     SessionReady {
         native_id: String,
     },
+    /// The conversation to continue does not exist for the agent, or it can never reopen one.
+    /// `Exited` follows. After any other failure to start, trying again may work.
+    ConversationLost,
+    /// The agent refused to continue the conversation, in words that do not tell whether it still
+    /// exists. `Exited` follows.
+    ConversationRefused,
     Models {
         models: Vec<ModelInfo>,
         current: Option<String>,

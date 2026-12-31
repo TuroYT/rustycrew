@@ -395,6 +395,7 @@ async fn a_schedule_keeps_its_maker_until_somebody_else_saves_it() {
     let maker = ScheduleMaker {
         thread_id: "t".into(),
         mode: PermissionMode::AcceptEdits,
+        plan: true,
     };
     let id = "a".into();
     assert_eq!(s.schedule_maker(&id).await.unwrap(), None);

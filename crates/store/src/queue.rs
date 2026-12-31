@@ -1,7 +1,7 @@
 use crate::Result;
-use crate::codec::{from_json, to_json};
+use crate::codec::{from_json, pass_over, readable, to_json};
 use crate::db::begin;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 use rustycrew_proto::{QueuedMessage, ThreadId};
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ struct DataIn {
 
 /// A queued message as stored, JSON not yet decoded.
 pub(crate) struct QueuedRow {
-    id: String,
+    pub(crate) id: String,
     created_at: i64,
     data: String,
     attachments: Vec<String>,
@@ -66,19 +66,23 @@ pub(crate) fn list(conn: &Connection, thread: &ThreadId) -> Result<Vec<QueuedRow
     let mut stmt = conn.prepare_cached(
         "SELECT id, created_at, data FROM queue WHERE thread_id = ?1 ORDER BY position",
     )?;
-    Ok(stmt
-        .query_map([thread.as_str()], |row| {
-            Ok(QueuedRow {
-                id: row.get(0)?,
-                created_at: row.get(1)?,
-                data: row.get(2)?,
-                attachments: Vec::new(),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+    readable(
+        "queue",
+        stmt.query_map([thread.as_str()], |row| read(row, 0))?,
+    )
 }
 
-/// Replaces the whole queue of a thread.
+/// Reads `id, created_at, data` starting at column `first`.
+fn read(row: &Row<'_>, first: usize) -> rusqlite::Result<QueuedRow> {
+    Ok(QueuedRow {
+        id: row.get(first)?,
+        created_at: row.get(first + 1)?,
+        data: row.get(first + 2)?,
+        attachments: Vec::new(),
+    })
+}
+
+/// Replaces the whole queue of a thread, except for what cannot be read.
 pub(crate) fn set(conn: &mut Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<()> {
     let tx = begin(conn)?;
     replace(&tx, thread, queue)?;
@@ -94,15 +98,42 @@ pub(crate) fn put_first(
 ) -> Result<()> {
     let mut queue = messages;
     for waiting in list(conn, thread)? {
-        queue.push(waiting.decode()?);
+        let id = waiting.id.clone();
+        match waiting.decode() {
+            Ok(message) => queue.push(message),
+            Err(error) => pass_over("queue", &id, &error),
+        }
     }
     let rows = queue.iter().map(QueuedRow::encode);
     replace(conn, thread, &rows.collect::<Result<Vec<_>>>()?)
 }
 
-fn replace(conn: &Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<()> {
-    conn.prepare_cached("DELETE FROM queue WHERE thread_id = ?1")?
-        .execute([thread.as_str()])?;
+/// Removes the messages that can be read. The others are not known to whoever sets the queue:
+/// they make room for it, and are returned.
+fn clear(conn: &Connection, thread: &ThreadId) -> Result<Vec<i64>> {
+    let rows: Vec<(i64, bool)> = conn
+        .prepare_cached("SELECT seq, id, created_at, data FROM queue WHERE thread_id = ?1")?
+        .query_map([thread.as_str()], |row| {
+            let known = read(row, 1).is_ok_and(|row| row.decode().is_ok());
+            Ok((row.get(0)?, known))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut kept = Vec::new();
+    for (seq, known) in rows {
+        if known {
+            conn.prepare_cached("DELETE FROM queue WHERE seq = ?1")?
+                .execute([seq])?;
+        } else {
+            conn.prepare_cached("UPDATE queue SET position = -1 - seq WHERE seq = ?1")?
+                .execute([seq])?;
+            kept.push(seq);
+        }
+    }
+    Ok(kept)
+}
+
+pub(crate) fn replace(conn: &Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<()> {
+    let kept = clear(conn, thread)?;
     {
         let mut insert = conn.prepare_cached(
             "INSERT INTO queue (id, thread_id, position, created_at, data) \
@@ -126,6 +157,10 @@ fn replace(conn: &Connection, thread: &ThreadId, queue: &[QueuedRow]) -> Result<
                 link.execute(params![seq, attachment])?;
             }
         }
+    }
+    for (place, seq) in (queue.len()..).zip(kept) {
+        conn.prepare_cached("UPDATE queue SET position = ?2 WHERE seq = ?1")?
+            .execute(params![seq, place as i64])?;
     }
     Ok(())
 }

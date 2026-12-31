@@ -251,7 +251,8 @@ impl Settings {
                 Kind::Mode => (false, initial.mode.clone()),
             };
             let Some(target) = target else {
-                if explicit {
+                // Without its planning mode the agent gets no prompt, which says why.
+                if explicit && kind != Kind::Mode {
                     note_once(tried, notes, kind, "", || {
                         format!("This agent has no {}.", kind.what())
                     });
@@ -297,6 +298,16 @@ impl Settings {
             });
         }
         None
+    }
+
+    pub fn can_plan(&self) -> bool {
+        self.plan_value().is_some()
+    }
+
+    /// The agent says that it is in its planning mode.
+    pub fn is_planning(&self) -> bool {
+        let current = self.mode.as_ref().map(|mode| &mode.current);
+        current.is_some() && current == self.plan_value().as_ref()
     }
 
     /// The mode that makes the agent plan before it acts.
@@ -617,8 +628,13 @@ mod tests {
             [
                 "This agent does not let RustyCrew choose its model.",
                 "This agent does not let RustyCrew choose its reasoning effort.",
-                "This agent has no planning mode.",
-            ]
+            ],
+            "the missing planning mode is told by the turn that is refused"
         );
+        assert!(!bare.can_plan() && !bare.is_planning());
+        let mut settings = settings;
+        assert!(settings.can_plan() && !settings.is_planning());
+        settings.set_current(Kind::Mode, "Plan");
+        assert!(settings.is_planning());
     }
 }

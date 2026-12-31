@@ -6,11 +6,38 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-31
+
+Not tried yet: these fixes with real agents inside RustyCrew, and on Windows and macOS by hand.
+
+### Security
+
+- Plan mode now holds with OpenCode, Gemini CLI and the other agents of the Agent Client Protocol,
+  also in **Accept edits** and **Full access**. Until you approve the plan, only reading and searching
+  in the folder of the thread go without a question. An agent that has no plan mode, or does not enter
+  it, is not sent your message, and the thread says so.
+- An agent that plans can no longer get work done through other threads: what it starts or schedules
+  plans too, and it cannot message or stop a thread that does not plan.
+- The runs of a task that an agent scheduled now count among the threads it may have, 8 at work and 3
+  levels. They never get more rights than its thread has when they start.
+- With the GitHub CLI signed in, the install scripts check that GitHub built the archive from the tag
+  of the release. `RUSTYCREW_SKIP_ATTESTATION=1` leaves that out.
+- The guide tells that a browser sends the session cookie to every server on the same host name, and
+  how to give RustyCrew a name of its own.
+
 ### Fixed
 
 - Starting RustyCrew while another process is creating or updating the same database now waits for
   it, up to a minute, instead of failing with "database is locked" after 5 seconds.
 - RustyCrew started right after its server was killed no longer says that it is already running.
+- A thread no longer stays "working" when the database fails at the end of a turn. Messages waiting
+  in the queue are kept and leave once it works again.
+- An agent that fails to restart keeps its conversation. A new one starts only when the agent says
+  the old one does not exist, or refuses it twice in a row.
+- One damaged row no longer stops the server from starting. Removing a project or cloning is refused
+  while a row cannot be read.
+- Stopping an agent by force no longer loops while the database fails.
+- A turn cut off by a crash is resumed by itself according to its last sign of life, not its start.
 
 ## [0.4.2] - 2026-12-31
 

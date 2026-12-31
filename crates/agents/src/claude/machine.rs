@@ -858,6 +858,9 @@ impl Machine {
 
     fn result(&mut self, frame: &Value) {
         let errors = result_errors(frame);
+        if is_lost(frame) {
+            self.emit(AgentEvent::ConversationLost);
+        }
         if frame["startup_failure_reason"].is_string() {
             // The process ends by itself right after this.
             self.fatal = Some(errors.unwrap_or_else(|| "Claude Code could not start".into()));
@@ -1024,6 +1027,17 @@ fn api_error(kind: &str, text: &str, model: Option<&str>) -> Failure {
         _ => plain(text),
     };
     Failure::new(class, message)
+}
+
+/// Whether there is no conversation with the id given to `--resume`. Older versions only say so
+/// in words.
+fn is_lost(frame: &Value) -> bool {
+    let errors = frame["errors"].as_array().into_iter().flatten();
+    let mut errors = errors.filter_map(Value::as_str);
+    match frame["startup_failure_reason"].as_str() {
+        Some(reason) => reason == "resume_target_not_found",
+        None => errors.any(|error| error.starts_with("No conversation found with session ID")),
+    }
 }
 
 fn result_errors(frame: &Value) -> Option<String> {

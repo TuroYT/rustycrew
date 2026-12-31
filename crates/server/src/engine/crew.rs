@@ -4,7 +4,7 @@
 //! way for every agent. A run can have hundreds of members that move every second, so changes
 //! are collected and go out together a few times per second; an end goes out at once.
 
-use super::{actor::Actor, *};
+use super::{actor::Actor, unsaved::Changes, *};
 use crate::api::existing_thread;
 use rustycrew_agents::{AgentCommand, CrewChanges, history::Source};
 use rustycrew_proto::crew::doing;
@@ -340,15 +340,15 @@ impl Actor {
         if crew.is_empty() {
             return Ok(());
         }
-        let mut gate = self.app.hub.gate(&self.id).await;
-        let store = &self.app.store;
-        store
-            .crew_save(&self.id, &crew, &files)
-            .await
-            .map_err(internal)?;
-        gate.publish(ThreadChange::Crew { crew });
+        // It is what they do, whatever the store says.
+        let changed = Changes {
+            crew,
+            files,
+            ..Changes::default()
+        };
+        self.keep(changed).await;
         if self.follow_rows(self.live.is_some()) {
-            self.save_thread(&gate).await?;
+            self.save_alone().await?;
         }
         Ok(())
     }

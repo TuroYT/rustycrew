@@ -7,6 +7,7 @@
 //!   and `session/set_mode`
 //! - `no-resume`: sessions reopen with `session/load` only, which replays the history
 //! - `no-load`: sessions cannot be reopened
+//! - `refuse-load`: reopening a session fails without a useful reason
 //! - `no-image`, `no-http`: no images in prompts, no MCP servers over HTTP
 //! - `auth`, `auth-prompt`: `session/new`, respectively `session/prompt`, ask to sign in
 //! - `bad-version`: answers `initialize` with protocol version 2
@@ -298,6 +299,9 @@ impl Fake {
     fn reopen(&mut self, id: &Value, params: &Value, replay: bool) {
         if let Err(error) = self.check_place(params) {
             return fail(id, -32602, &error);
+        }
+        if self.flags.has("refuse-load") {
+            return fail(id, -32603, "Internal error");
         }
         let wanted = params["sessionId"].as_str().unwrap_or_default();
         let Some(session) = Session::load(wanted) else {

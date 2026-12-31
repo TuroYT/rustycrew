@@ -1,11 +1,11 @@
 use crate::Result;
-use crate::codec::{from_json, to_json};
+use crate::codec::{from_json, readable, to_json};
 use rusqlite::{Connection, params};
 use rustycrew_proto::{Request, RequestId, ThreadId};
 
 /// A request as stored, JSON not yet decoded.
 pub(crate) struct RequestRow {
-    id: String,
+    pub(crate) id: String,
     thread_id: String,
     turn_id: String,
     item_id: Option<String>,
@@ -42,18 +42,17 @@ pub(crate) fn list(conn: &Connection, thread: &ThreadId) -> Result<Vec<RequestRo
         "SELECT id, thread_id, turn_id, item_id, created_at, body FROM requests \
          WHERE thread_id = ?1 ORDER BY seq",
     )?;
-    Ok(stmt
-        .query_map([thread.as_str()], |row| {
-            Ok(RequestRow {
-                id: row.get(0)?,
-                thread_id: row.get(1)?,
-                turn_id: row.get(2)?,
-                item_id: row.get(3)?,
-                created_at: row.get(4)?,
-                body: row.get(5)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+    let rows = stmt.query_map([thread.as_str()], |row| {
+        Ok(RequestRow {
+            id: row.get(0)?,
+            thread_id: row.get(1)?,
+            turn_id: row.get(2)?,
+            item_id: row.get(3)?,
+            created_at: row.get(4)?,
+            body: row.get(5)?,
+        })
+    })?;
+    readable("requests", rows)
 }
 
 pub(crate) fn save(conn: &Connection, row: &RequestRow) -> Result<()> {

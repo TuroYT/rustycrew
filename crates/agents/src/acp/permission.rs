@@ -109,9 +109,11 @@ fn selected(offer: &Offer) -> Value {
 }
 
 /// Whether the mode lets the request through without asking. `kind` is the call's
-/// kind as the agent wrote it, `paths` the files it touches.
+/// kind as the agent wrote it, `paths` the files it touches. While `planning`, no mode
+/// lets more through than looking around in the folder.
 pub(super) fn is_pre_approved(
     mode: PermissionMode,
+    planning: bool,
     kind: &str,
     paths: &[String],
     root: &Root,
@@ -120,13 +122,16 @@ pub(super) fn is_pre_approved(
     if kind == "switch_mode" {
         return false;
     }
+    let is_inside = || !paths.is_empty() && paths.iter().all(|path| root.contains(path));
+    let looks = matches!(kind, "read" | "search");
     match mode {
+        PermissionMode::FullAccess | PermissionMode::AcceptEdits if planning => {
+            looks && is_inside()
+        }
         PermissionMode::FullAccess => true,
         // Reading and changing files inside the folder; everything else asks.
         PermissionMode::AcceptEdits => {
-            matches!(kind, "edit" | "delete" | "move" | "read" | "search")
-                && !paths.is_empty()
-                && paths.iter().all(|path| root.contains(path))
+            (looks || matches!(kind, "edit" | "delete" | "move")) && is_inside()
         }
         // The agent has no reviewer of its own to trust: Auto asks like Supervised.
         PermissionMode::Supervised | PermissionMode::Auto | PermissionMode::Unknown => false,
@@ -255,7 +260,8 @@ mod tests {
         let inside = vec![dir.path().join("a.rs").to_string_lossy().into_owned()];
         let outside = vec!["/etc/passwd".to_owned()];
         let mixed = vec![inside[0].clone(), "/etc/passwd".to_owned()];
-        let check = |mode, kind: &str, paths: &[String]| is_pre_approved(mode, kind, paths, &root);
+        let check =
+            |mode, kind: &str, paths: &[String]| is_pre_approved(mode, false, kind, paths, &root);
         use PermissionMode::*;
 
         for kind in ["edit", "delete", "move", "read", "search"] {
@@ -280,12 +286,52 @@ mod tests {
     }
 
     #[test]
+    fn planning_only_lets_looking_around_in_the_folder_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path());
+        let inside = vec![dir.path().join("a.rs").to_string_lossy().into_owned()];
+        let mixed = vec![inside[0].clone(), "/etc/passwd".to_owned()];
+        let check =
+            |mode, kind: &str, paths: &[String]| is_pre_approved(mode, true, kind, paths, &root);
+        use PermissionMode::*;
+
+        for mode in [FullAccess, AcceptEdits] {
+            for kind in ["read", "search"] {
+                assert!(check(mode, kind, &inside), "{mode:?} {kind}");
+                assert!(!check(mode, kind, &mixed), "{mode:?} {kind}");
+                assert!(
+                    !check(mode, kind, &[]),
+                    "no path, no proof: {mode:?} {kind}"
+                );
+            }
+            for kind in [
+                "edit",
+                "delete",
+                "move",
+                "execute",
+                "fetch",
+                "think",
+                "other",
+                "switch_mode",
+                "",
+                "Read",
+            ] {
+                assert!(!check(mode, kind, &inside), "{mode:?} {kind}");
+            }
+        }
+        for mode in [Supervised, Auto, Unknown] {
+            assert!(!check(mode, "read", &inside), "no more than without a plan");
+        }
+    }
+
+    #[test]
     fn dotdot_and_links_do_not_get_edits_out_of_the_folder() {
         let dir = tempfile::tempdir().unwrap();
         let root = Root::new(dir.path());
         let sneaky = vec![format!("{}/../elsewhere.txt", dir.path().display())];
         assert!(!is_pre_approved(
             PermissionMode::AcceptEdits,
+            false,
             "edit",
             &sneaky,
             &root
@@ -293,6 +339,7 @@ mod tests {
         let relative = vec!["../x".to_owned()];
         assert!(!is_pre_approved(
             PermissionMode::AcceptEdits,
+            false,
             "edit",
             &relative,
             &root
@@ -300,6 +347,7 @@ mod tests {
         let root = Root::new(Path::new("/nonexistent-folder-for-test"));
         assert!(!is_pre_approved(
             PermissionMode::AcceptEdits,
+            false,
             "edit",
             &["/etc/x".to_owned()],
             &root

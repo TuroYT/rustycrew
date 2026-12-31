@@ -4,6 +4,7 @@ use super::{
     INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, MODERN, UNSUPPORTED_VERSION, handle,
 };
 use crate::api::harness::World;
+use rustycrew_proto::rpc::ThreadPatch;
 use rustycrew_proto::*;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -631,6 +632,40 @@ async fn threads_can_be_started_in_a_worktree_or_refused_a_wrong_isolation() {
 }
 
 #[tokio::test]
+async fn a_scheduled_run_cannot_be_raised_above_its_maker() {
+    let world = World::new().await;
+    let me = caller(&world, PermissionMode::AcceptEdits).await;
+    let mut run = seeded(
+        &world,
+        "run",
+        Some(me.as_str()),
+        ThreadStatus::Idle,
+        PermissionMode::Supervised,
+    )
+    .await;
+    run.origin.as_mut().unwrap().kind = OriginKind::Schedule;
+    world.app.store.thread_save(&run).await.unwrap();
+    let raise = |mode| ThreadPatch {
+        config: Some(RunConfig {
+            mode,
+            ..run.config.clone()
+        }),
+        ..ThreadPatch::default()
+    };
+    let engine = &world.app.engine;
+    let above = engine
+        .update(&world.app, &run.id, raise(PermissionMode::FullAccess))
+        .await;
+    assert!(above.unwrap_err().message.contains("more rights"));
+    // Up to the mode of the maker stays allowed.
+    let same = engine
+        .update(&world.app, &run.id, raise(PermissionMode::AcceptEdits))
+        .await
+        .unwrap();
+    assert_eq!(same.config.mode, PermissionMode::AcceptEdits);
+}
+
+#[tokio::test]
 async fn delegation_stops_three_levels_down() {
     let world = World::new().await;
     seeded(&world, "l0", None, ThreadStatus::Idle, PermissionMode::Auto).await;
@@ -1074,4 +1109,107 @@ async fn no_tool_opens_a_folder_or_vouches_for_one() {
         assert!(reply.get("error").is_some(), "{reply}");
     }
     assert_eq!(world.app.store.projects().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_planning_thread_gets_nothing_done_through_others() {
+    let world = World::new().await;
+    let me = caller(&world, PermissionMode::FullAccess).await;
+    let mut planning = world.stored(&me).await;
+    planning.config.plan = true;
+    world.app.store.thread_save(&planning).await.unwrap();
+    let plans = async |id: &Value| {
+        let id = ThreadId::new(id.as_str().unwrap());
+        world.stored(&id).await.config.plan
+    };
+
+    // Whatever it asks for, its children plan.
+    let child = tool(&world, &me, "thread_start", json!({ "plan": false })).await;
+    assert_eq!(child["plan"], true);
+    assert!(plans(&child["thread_id"]).await);
+    let task = json!({ "task": "hello", "plan": "false" });
+    let task = tool(&world, &me, "delegate_task", task).await;
+    assert!(plans(&task["thread_id"]).await);
+    let job = json!({ "name": "x", "prompt": "p", "every_minutes": 5, "plan": false });
+    let job = tool(&world, &me, "schedule_create", job).await;
+    assert_eq!(job["target"]["config"]["plan"], true);
+    let id = ScheduleId::new(job["schedule_id"].as_str().unwrap());
+    let maker = world.app.store.schedule_maker(&id).await.unwrap().unwrap();
+    assert!(maker.plan);
+
+    // It leaves a thread alone that acts, even one with fewer rights.
+    let acting = caller(&world, PermissionMode::Supervised).await;
+    for (name, more) in [
+        ("thread_send", json!({ "message": "x" })),
+        (
+            "thread_send",
+            json!({ "message": "x", "delivery": "steer" }),
+        ),
+        ("thread_stop", json!({})),
+        (
+            "schedule_create",
+            json!({ "name": "x", "prompt": "p", "every_minutes": 5 }),
+        ),
+    ] {
+        let mut arguments = more;
+        arguments["thread_id"] = json!(acting);
+        let text = tool_error(&world, &me, name, arguments).await;
+        assert!(text.contains("planning"), "{name}: {text}");
+    }
+    let to_child = json!({ "thread_id": child["thread_id"], "message": "hello" });
+    assert_eq!(
+        tool(&world, &me, "thread_send", to_child).await["sent"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn a_planning_thread_hands_nothing_to_an_agent_that_cannot_plan() {
+    let world = World::new().await;
+    let codex = |settings: &mut Settings| {
+        let mut agent = settings.agents[&"fake".into()].clone();
+        agent.driver = Some(Driver::Codex);
+        settings.agents.insert("noplan".into(), agent);
+    };
+    world.set(codex).await;
+    let me = caller(&world, PermissionMode::FullAccess).await;
+    let set = async |plan| {
+        let mut thread = world.stored(&me).await;
+        thread.config.plan = plan;
+        world.app.store.thread_save(&thread).await.unwrap();
+    };
+    set(true).await;
+    let before = world.app.store.threads(false).await.unwrap().len();
+    for name in ["thread_start", "delegate_task", "schedule_create"] {
+        let arguments = json!({ "agent": "noplan", "task": "x", "prompt": "x", "name": "x", "every_minutes": 5 });
+        let text = tool_error(&world, &me, name, arguments).await;
+        assert!(text.contains("cannot plan"), "{name}: {text}");
+    }
+    assert_eq!(world.app.store.threads(false).await.unwrap().len(), before);
+    assert!(world.app.store.schedules().await.unwrap().is_empty());
+    // Without a plan such an agent may be used.
+    set(false).await;
+    tool(&world, &me, "thread_start", json!({ "agent": "noplan" })).await;
+}
+
+#[tokio::test]
+async fn the_lowest_level_cannot_make_threads_through_a_schedule() {
+    let world = World::new().await;
+    let auto = PermissionMode::Auto;
+    for (id, parent) in [
+        ("l0", None),
+        ("l1", Some("l0")),
+        ("l2", Some("l1")),
+        ("l3", Some("l2")),
+    ] {
+        seeded(&world, id, parent, ThreadStatus::Idle, auto).await;
+    }
+    let job = json!({ "name": "x", "prompt": "p", "every_minutes": 5 });
+    let text = tool_error(&world, &"l3".into(), "schedule_create", job.clone()).await;
+    assert!(text.contains("3 levels"), "{text}");
+    tool(&world, &"l2".into(), "schedule_create", job.clone()).await;
+    // Writing to itself again and again makes no thread.
+    let mut own = job;
+    own["thread_id"] = json!("l3");
+    tool(&world, &"l3".into(), "schedule_create", own).await;
 }

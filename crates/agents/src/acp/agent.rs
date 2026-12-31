@@ -7,6 +7,7 @@ use serde_json::Value;
 pub(super) const PROTOCOL_VERSION: u64 = 1;
 /// Error code of "sign in first".
 pub(super) const AUTH_REQUIRED: i64 = -32000;
+pub(super) const RESOURCE_NOT_FOUND: i64 = -32002;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Agent {

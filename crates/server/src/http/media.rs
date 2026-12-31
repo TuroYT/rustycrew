@@ -4,7 +4,7 @@
 //! The page asks with its cookie, so no address holds a secret. Only files that their first
 //! bytes prove to be media are served, never a page or an SVG, and the answer is sandboxed.
 
-use super::{Failure, Paired, READ_ONLY, Web, attachments};
+use super::{Failure, Paired, READ_ONLY, SANDBOX, Web, attachments};
 use crate::{
     api::{files, workspace},
     util::internal,
@@ -79,12 +79,12 @@ pub(super) async fn media(
     let fixed = [
         (header::CONTENT_TYPE, mime),
         (header::CONTENT_LENGTH, length.to_string()),
-        (header::CONTENT_DISPOSITION, disposition(kind, name)),
-        (header::ACCEPT_RANGES, "bytes".to_owned()),
         (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox; frame-ancestors 'none'".to_owned(),
+            header::CONTENT_DISPOSITION,
+            attachments::content_disposition(kind, name),
         ),
+        (header::ACCEPT_RANGES, "bytes".to_owned()),
+        (header::CONTENT_SECURITY_POLICY, SANDBOX.to_owned()),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
         (header::CACHE_CONTROL, "private, no-cache".to_owned()),
     ];
@@ -95,17 +95,6 @@ pub(super) async fn media(
         response.headers_mut().insert(header::CONTENT_RANGE, part);
     }
     Ok(response)
-}
-
-fn disposition(kind: &str, name: &str) -> String {
-    let name: String = name
-        .bytes()
-        .map(|b| match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => char::from(b).into(),
-            b => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("{kind}; filename*=UTF-8''{name}")
 }
 
 #[derive(Debug, PartialEq, Eq)]

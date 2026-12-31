@@ -1308,11 +1308,62 @@ mod opening {
     }
 
     #[test]
+    fn only_a_missing_session_counts_as_lost() {
+        let details = |text: &str| json!({ "details": text });
+        let cases = [
+            (-32002, "Resource not found", Value::Null, true),
+            // OpenCode 2.6.7 and Gemini CLI 0.74.1.
+            (
+                -32602,
+                "Invalid params: session not found: ses_1",
+                json!({ "sessionId": "ses_1" }),
+                true,
+            ),
+            (
+                -32603,
+                "Internal error",
+                details("Invalid session identifier \"x\".\n  Searched for sessions in /x."),
+                true,
+            ),
+            (
+                -32603,
+                "Internal error",
+                details("No previous sessions found for this project."),
+                true,
+            ),
+            (-32603, "Internal error", Value::Null, false),
+            (
+                -32603,
+                "Internal error",
+                details("ENOSPC: no space left"),
+                false,
+            ),
+            (-32000, "Sign in first", Value::Null, false),
+            (-32602, "Model not found", Value::Null, false),
+        ];
+        for (code, message, data, lost) in cases {
+            let mut rig = resuming(true, false);
+            let call = rig.request("session/load");
+            let error = json!({ "code": code, "message": message, "data": data });
+            rig.feed(json!({ "jsonrpc": "2.0", "id": call["id"], "error": error }));
+            let events = rig.events();
+            let told = events.contains(&AgentEvent::ConversationLost);
+            assert_eq!(told, lost, "{message} {data}");
+            // Whoever has to sign in did not hear about the conversation.
+            let refused = events.contains(&AgentEvent::ConversationRefused);
+            assert_eq!(refused, !lost && code != -32000, "{message} {data}");
+            let failure = rig.machine.failure().expect("a reason").message.clone();
+            if let Some(details) = data["details"].as_str() {
+                assert!(failure.contains(details), "{failure}");
+            }
+        }
+    }
+
+    #[test]
     fn an_agent_that_cannot_reopen_anything_says_so() {
-        gave_up(
-            &mut resuming(false, false),
-            "cannot reopen earlier conversations",
-        );
+        let mut rig = resuming(false, false);
+        assert_eq!(rig.events(), [AgentEvent::ConversationLost]);
+        gave_up(&mut rig, "cannot reopen earlier conversations");
     }
 
     #[test]
@@ -1578,4 +1629,200 @@ fn a_prompt_after_a_failure_is_never_sent() {
             .iter()
             .all(|frame| frame["method"] != "session/prompt")
     );
+}
+
+/// What happens to a wish to plan before anything is written.
+mod planning {
+    use super::*;
+
+    /// A session of an agent with these modes, `build` being the one it starts in.
+    fn planning(mode: PermissionMode, modes: &[&str]) -> Rig {
+        let mut rig = Rig::new(|setup| {
+            setup.mode = mode;
+            setup.wanted.plan = true;
+        });
+        rig.machine.connect();
+        let id = rig.request("initialize")["id"].clone();
+        rig.reply(&id, json!({ "protocolVersion": 1 }));
+        let id = rig.request("session/new")["id"].clone();
+        let modes: Vec<Value> = modes.iter().map(|id| json!({ "id": id })).collect();
+        rig.reply(
+            &id,
+            json!({ "sessionId": "s1", "modes": { "currentModeId": "build", "availableModes": modes } }),
+        );
+        rig.events();
+        rig
+    }
+
+    fn in_plan(mode: PermissionMode) -> Rig {
+        let mut rig = planning(mode, &["build", "plan"]);
+        let set = rig.request("session/set_mode");
+        assert_eq!(set["params"]["modeId"], "plan");
+        rig.reply(&set["id"], json!({}));
+        rig
+    }
+
+    fn say(rig: &mut Rig, text: &str) {
+        rig.machine.command(AgentCommand::Prompt(Prompt {
+            text: text.to_owned(),
+            images: vec![],
+        }));
+    }
+
+    fn configure(rig: &mut Rig, plan: bool) {
+        rig.machine.command(AgentCommand::Configure {
+            model: None,
+            effort: None,
+            tuning: Default::default(),
+            mode: PermissionMode::FullAccess,
+            plan,
+        });
+    }
+
+    fn call(rig: &Rig, kind: &str) -> Value {
+        let path = rig.folder.path().join("a.txt");
+        json!({ "toolCallId": kind, "kind": kind, "title": "x", "locations": [{ "path": path }] })
+    }
+
+    fn options() -> Value {
+        json!([{ "optionId": "yes", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }])
+    }
+
+    fn asked(rig: &mut Rig) -> Vec<String> {
+        let events = rig.events();
+        let ids = events.iter().filter_map(|event| match event {
+            AgentEvent::Request { id, .. } => Some(id.clone()),
+            _ => None,
+        });
+        ids.collect()
+    }
+
+    fn refusal(rig: &mut Rig) -> String {
+        let events = rig.events();
+        let failure = events.iter().find_map(|event| match event {
+            AgentEvent::TurnEnded { status, error, .. } => {
+                assert_eq!(*status, TurnStatus::Failed);
+                error.clone()
+            }
+            _ => None,
+        });
+        let failure = failure.expect("the turn failed");
+        assert_eq!(failure.class, FailureClass::NoPlanMode);
+        let sent = rig.sent();
+        let is_prompt = |frame: &Value| frame["method"] == "session/prompt";
+        assert!(!sent.iter().any(is_prompt), "{sent:?}");
+        failure.message
+    }
+
+    #[test]
+    fn full_access_waits_for_the_approval_of_the_plan() {
+        for mode in [PermissionMode::FullAccess, PermissionMode::AcceptEdits] {
+            let mut rig = in_plan(mode);
+            rig.prompt("go");
+            rig.ask(1, call(&rig, "read"), options());
+            assert!(rig.answer_to(1).is_some(), "looking around is fine");
+            rig.ask(2, call(&rig, "edit"), options());
+            assert!(rig.answer_to(2).is_none(), "{mode:?}");
+            assert_eq!(asked(&mut rig).len(), 1);
+
+            // The agent says it left the planning mode, which nobody approved.
+            rig.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "build" }));
+            rig.ask(3, call(&rig, "delete"), options());
+            assert_eq!(asked(&mut rig).len(), 1, "{mode:?}");
+
+            rig.ask(4, call(&rig, "switch_mode"), options());
+            let request_id = asked(&mut rig).remove(0);
+            let answer = RequestAnswer::ApprovePlan { mode };
+            rig.machine
+                .command(AgentCommand::Respond { request_id, answer });
+            rig.ask(5, call(&rig, "move"), options());
+            assert!(
+                rig.answer_to(5).is_some(),
+                "the plan was approved: {mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rejected_plan_keeps_the_limit() {
+        let mut rig = in_plan(PermissionMode::FullAccess);
+        rig.prompt("go");
+        rig.ask(1, call(&rig, "switch_mode"), options());
+        let request_id = asked(&mut rig).remove(0);
+        let feedback = "no".to_owned();
+        let answer = RequestAnswer::RejectPlan { feedback };
+        rig.machine
+            .command(AgentCommand::Respond { request_id, answer });
+        rig.ask(2, call(&rig, "edit"), options());
+        assert_eq!(asked(&mut rig).len(), 1);
+    }
+
+    #[test]
+    fn a_second_plan_after_an_approved_one_is_a_plan_again() {
+        let mut rig = in_plan(PermissionMode::FullAccess);
+        let turn = rig.prompt("go");
+        rig.ask(1, call(&rig, "switch_mode"), options());
+        let request_id = asked(&mut rig).remove(0);
+        let mode = PermissionMode::FullAccess;
+        let answer = RequestAnswer::ApprovePlan { mode };
+        rig.machine
+            .command(AgentCommand::Respond { request_id, answer });
+        rig.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "build" }));
+        rig.reply(&turn, json!({ "stopReason": "end_turn" }));
+        rig.sent();
+
+        configure(&mut rig, true);
+        let set = rig.request("session/set_mode");
+        assert_eq!(set["params"]["modeId"], "plan");
+        rig.reply(&set["id"], json!({}));
+        rig.prompt("again");
+        rig.events();
+        rig.ask(2, call(&rig, "edit"), options());
+        assert_eq!(asked(&mut rig).len(), 1);
+    }
+
+    #[test]
+    fn an_agent_without_a_planning_mode_gets_nothing() {
+        let mut rig = planning(PermissionMode::FullAccess, &["build"]);
+        say(&mut rig, "go");
+        let told = refusal(&mut rig);
+        assert!(told.contains("has no planning mode"), "{told}");
+        // The same without any mode at all, and for a session that had started without a plan.
+        let mut rig = Rig::default();
+        configure(&mut rig, true);
+        say(&mut rig, "go");
+        assert!(refusal(&mut rig).contains("has no planning mode"));
+        // Without the wish the session goes on.
+        configure(&mut rig, false);
+        rig.prompt("go");
+    }
+
+    #[test]
+    fn an_agent_that_does_not_enter_its_planning_mode_gets_nothing_until_it_does() {
+        let mut rig = planning(PermissionMode::FullAccess, &["build", "plan"]);
+        say(&mut rig, "go");
+        let set = rig.request("session/set_mode");
+        rig.fail(&set["id"], -32603, "Busy");
+        let told = refusal(&mut rig);
+        assert!(told.contains("did not enter its planning mode"), "{told}");
+
+        say(&mut rig, "again");
+        let set = rig.request("session/set_mode");
+        rig.reply(&set["id"], json!({}));
+        rig.request("session/prompt");
+    }
+
+    #[test]
+    fn an_agent_that_left_its_planning_mode_is_put_back_before_the_next_prompt() {
+        let mut rig = in_plan(PermissionMode::FullAccess);
+        let turn = rig.prompt("go");
+        rig.reply(&turn, json!({ "stopReason": "end_turn" }));
+        rig.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "build" }));
+        say(&mut rig, "next");
+        let set = rig.request("session/set_mode");
+        assert_eq!(set["params"]["modeId"], "plan");
+        assert!(rig.sent().is_empty(), "not before it plans");
+        rig.reply(&set["id"], json!({}));
+        rig.request("session/prompt");
+    }
 }
