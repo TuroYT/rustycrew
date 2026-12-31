@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     Shared,
+    api::trust,
     util::{internal, now},
 };
 use rustycrew_git::{Compare, Repo};
@@ -44,6 +45,8 @@ pub(super) async fn baseline(
     if !Path::new(path).is_dir() {
         return Err(format!("The folder {path} no longer exists."));
     }
+    let place = trust::check_place(app, thread).await;
+    place.map_err(|error| error.message)?;
     let (before, _) = Engine::checkpoint_names(turn);
     let saved = async {
         match Repo::discover(Path::new(path)).await? {
@@ -150,6 +153,12 @@ impl Actor {
 
     async fn start_revert(&mut self, revert: Revert) {
         let path = self.thread.workspace.path.clone();
+        if revert.restore_files
+            && let Err(error) = trust::check_place(&self.app, &self.thread).await
+        {
+            let _ = revert.reply.send(Err(error));
+            return;
+        }
         let alone = if revert.restore_files {
             match self.app.engine.folders.get(&path).try_write_owned() {
                 Ok(alone) => Some(alone),

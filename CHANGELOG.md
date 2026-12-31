@@ -6,13 +6,6 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
-## [0.4.1] - 2026-12-31
-
-### Fixed
-
-- The Code Mode switch of 0.4.0 was locked by mistake: Claude Code does offer it to RustyCrew. It
-  works again. Claude in Chrome does not work with it.
-
 ### Security
 
 - RustyCrew asks "Do you trust this folder?" before a folder becomes a project: added by hand, cloned,
@@ -22,7 +15,16 @@ All notable changes to this project are written here. The format follows
   are not asked about.
 - `rustycrew import-t3-code --yes` adds new projects only with `--trust-folders`.
 - RustyCrew no longer clones to the place of a project whose folder is gone: the old project would have
-  taken the new files for its own. Remove the project first.
+  taken the new files for its own. Remove the project first. The same goes for the folder of a thread.
+- A thread that goes on in a worktree RustyCrew did not make starts nothing there once the folder is no
+  longer a worktree of its project.
+
+## [0.4.1] - 2026-12-31
+
+### Fixed
+
+- The Code Mode switch of 0.4.0 was locked by mistake: Claude Code does offer it to RustyCrew. It
+  works again. Claude in Chrome does not work with it.
 
 ## [0.4.0] - 2026-12-31
 

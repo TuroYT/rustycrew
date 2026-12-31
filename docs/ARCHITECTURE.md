@@ -342,7 +342,8 @@ Access to RustyCrew is access to the machine. The version for users is in the
   is compared in full, so a yes to a question that did not show an outside repository does not count.
   `FoldersUntrusted` tells what to ask about several folders at once. Git is not started in the folder
   before that, except by a clone, which reads where its own copy is. A clone is always asked about and
-  never lands on the path of a stored project. No tool of `mcp` adds a folder. Exempt are folders that the server made
+  never lands on the path of a stored project or thread. Before anything starts in a worktree that
+  RustyCrew did not make, `trust::check_borrowed` asks again whether the project still names it. No tool of `mcp` adds a folder. Exempt are folders that the server made
   and worktrees that the repository of a project names itself. Every row of `projects` is trusted:
   add no other way to write one.
 - File calls resolve symlinks and refuse to leave the workspace.

@@ -1,6 +1,6 @@
 //! Where a thread works, and whether anything is working there.
 
-use super::{Reply, conflict, invalid, not_found, paths};
+use super::{Reply, conflict, invalid, not_found, paths, trust};
 use crate::api::existing_thread;
 use crate::{Shared, util::internal};
 use rustycrew_git::Repo;
@@ -73,6 +73,7 @@ pub async fn locate(app: &Shared, id: &ThreadId) -> Reply<Located> {
         return Err(not_found("The project of this thread no longer exists."));
     };
     let root = canonical_folder(&thread.workspace.path).await?;
+    trust::check_borrowed(&thread.workspace, &project)?;
     Ok(Located {
         thread,
         project,

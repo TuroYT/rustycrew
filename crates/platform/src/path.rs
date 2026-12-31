@@ -150,6 +150,14 @@ pub fn with_slashes(path: &str) -> String {
     }
 }
 
+/// Whether this user may look things up in a folder. Windows only tells whether it is there.
+pub fn may_enter(folder: &Path) -> bool {
+    #[cfg(unix)]
+    return rustix::fs::access(folder, rustix::fs::Access::EXEC_OK).is_ok();
+    #[cfg(not(unix))]
+    folder.exists()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

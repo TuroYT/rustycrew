@@ -48,7 +48,9 @@ pub async fn untrusted(
     for path in &call.paths {
         // Adding one that cannot be read says why.
         let asked = match folder(path).await {
-            Ok(folder) if !is_project(&folder, &projects) => trust::question(&folder, &projects)?,
+            Ok(folder) if !is_project(&folder, &projects) => {
+                trust::question(&folder, &projects).ok().flatten()
+            }
             _ => None,
         };
         all.push(asked);
@@ -83,12 +85,24 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     let parent = folder(&call.parent).await?;
     let copy = Repo::clone_target(url, &parent).map_err(git_error)?;
     let projects = app.store.projects().await.map_err(internal)?;
-    if let Some(project) = gone_from(&copy, &projects) {
+    let was_there = |path: &str| was_in(&copy, Path::new(path));
+    if let Some(project) = projects.iter().find(|project| was_there(&project.path)) {
         // It would take the new files for its own, even after a no.
         return Err(conflict(format!(
             "The project {} was at {} and its folder is gone. Remove the project first, or clone into another folder.",
             project.name, project.path
         )));
+    }
+    // Archived ones can come back.
+    for archived in [false, true] {
+        let threads = app.store.threads(archived).await.map_err(internal)?;
+        let mut threads = threads.iter();
+        if let Some(thread) = threads.find(|thread| was_there(&thread.workspace.path)) {
+            return Err(conflict(format!(
+                "The thread “{}” worked in {} and this folder is gone. Delete the thread first, or clone into another folder.",
+                thread.title, thread.workspace.path
+            )));
+        }
     }
     // Clients follow a clone by its address: one that holds a password is never sent back.
     let target = GitTarget::Clone {
@@ -105,21 +119,15 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     )?)?))
 }
 
-/// The project whose folder was at `copy`, or in it, when nothing is there now.
-fn gone_from<'a>(copy: &Path, projects: &'a [Project]) -> Option<&'a Project> {
-    // A folder that is there refuses the clone by itself.
-    if copy.symlink_metadata().is_ok() {
-        return None;
-    }
+/// Whether `folder` was at `copy`, or in it, when nothing is there now.
+fn was_in(copy: &Path, folder: &Path) -> bool {
     // These disks mostly take both spellings for the same folder.
     let same_case = |path: &Path| match path.to_str() {
         Some(path) if cfg!(any(windows, target_os = "macos")) => path.to_lowercase().into(),
         _ => path.to_owned(),
     };
-    let copy = same_case(copy);
-    projects
-        .iter()
-        .find(|project| same_case(Path::new(&project.path)).starts_with(&copy))
+    // A folder that is there refuses the clone by itself.
+    copy.symlink_metadata().is_err() && same_case(folder).starts_with(same_case(copy))
 }
 
 /// The project of the threads that have none. Its folder follows the data folder of the

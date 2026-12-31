@@ -33,7 +33,8 @@ terminal or script in it.
 - The answer holds for that one path. RustyCrew does not notice when you later put other files there.
   A folder inside of it, or around it, is asked about when you
   add it. The question names the real folder when you typed a link.
-- Worktrees of a project need no question.
+- Worktrees of a project need no question. If other files take the place of a worktree that RustyCrew
+  did not make, it starts nothing there.
 - Projects you had before this question existed stay as they are.
 - When you remove a project, RustyCrew forgets the answer. It does not clone to the place of a project
   whose folder is gone: remove that project first.

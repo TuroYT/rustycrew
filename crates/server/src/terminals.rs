@@ -3,7 +3,7 @@
 use crate::util::lock;
 use crate::{
     Shared,
-    api::is_pending,
+    api::{is_pending, trust},
     hub::{ClientId, Hub},
     util::{first_chars, internal, new_id, now},
 };
@@ -512,6 +512,7 @@ async fn folder(
                     "The worktree of this thread is created with its first message.",
                 ));
             }
+            trust::check_borrowed(&thread.workspace, &project)?;
             thread.workspace.path
         }
         None => project.path,
