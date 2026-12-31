@@ -659,6 +659,41 @@ async fn a_project_can_be_made_from_nothing_or_cloned() {
     }
 }
 
+/// What a damaged row says is not known, so nothing that depends on it is done.
+#[tokio::test]
+async fn nothing_is_removed_or_cloned_while_a_thread_or_a_project_cannot_be_read() {
+    let world = World::new().await;
+    let id = world.thread(PermissionMode::FullAccess, None).await.id;
+    let database = || rusqlite::Connection::open(world.app.config.database()).unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let remove = || ProjectRemove {
+        id: world.project.id.clone(),
+    };
+    for (table, archived_at) in [("threads", None), ("threads", Some(1)), ("projects", None)] {
+        let archive = "UPDATE threads SET archived_at = ?1";
+        database().execute(archive, [archived_at]).unwrap();
+        let read = format!("SELECT data FROM {table}");
+        let write = format!("UPDATE {table} SET data = ?1");
+        let data: String = database().query_row(&read, [], |row| row.get(0)).unwrap();
+        database().execute(&write, ["{"]).unwrap();
+        let clone = ProjectClone {
+            url: world.project.path.clone(),
+            parent: target.path().to_str().unwrap().into(),
+        };
+        let cloned = refused(world.call(clone).await);
+        assert_eq!(cloned, ErrorCode::Conflict, "{table} {archived_at:?}");
+        if table == "threads" {
+            let removed = refused(world.call(remove()).await);
+            assert_eq!(removed, ErrorCode::Conflict, "{archived_at:?}");
+            assert_eq!(world.app.store.projects().await.unwrap().len(), 1);
+        }
+        database().execute(&write, [&*data]).unwrap();
+    }
+    assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 0);
+    world.call(remove()).await.unwrap();
+    assert!(world.app.store.thread(&id).await.unwrap().is_none());
+}
+
 #[tokio::test]
 async fn a_project_keeps_its_folder_when_it_is_edited() {
     let world = World::new().await;

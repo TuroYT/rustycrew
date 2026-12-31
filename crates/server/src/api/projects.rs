@@ -13,6 +13,7 @@ use crate::{
 use rustycrew_git::Repo;
 use rustycrew_platform::path::{Identity, is_plain_name, is_same_disk, strip_prefix};
 use rustycrew_proto::{rpc::*, *};
+use rustycrew_store::StoreError;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -97,12 +98,19 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     )?)?))
 }
 
+fn unread(error: &StoreError, why: &str) -> RpcError {
+    tracing::error!("not everything can be read: {error}");
+    conflict(why)
+}
+
 async fn clone_into(app: &Shared, url: &str, parent: &Path) -> Reply<Repo> {
     let copy = Repo::clone_target(url, parent).map_err(git_error)?;
-    let projects = app.store.projects().await.map_err(internal)?;
-    let mut threads = app.store.threads(false).await.map_err(internal)?;
+    const UNREAD: &str = "A project or a thread could not be read, and it may have worked in this folder. The log of the server names it. Clone with git yourself, then add the folder.";
+    let projects = app.store.projects_strict().await;
+    let projects = projects.map_err(|error| unread(&error, UNREAD))?;
     // Archived ones can come back.
-    threads.extend(app.store.threads(true).await.map_err(internal)?);
+    let threads = app.store.threads_strict().await;
+    let threads = threads.map_err(|error| unread(&error, UNREAD))?;
     // They would take the new files for their own, even after a no.
     let gone = projects.into_iter().map(|project| {
         let words = format!(
@@ -434,11 +442,15 @@ pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAct
 pub async fn remove(app: &Shared, call: ProjectRemove) -> Reply<()> {
     let _alone = EDITING.lock().await;
     let project = existing_project(app, &call.id).await?;
-    let threads = app.store.threads(false).await.map_err(internal)?;
-    let archived = app.store.threads(true).await.map_err(internal)?;
+    // One that is left out would go without its agent and its tokens being ended.
+    let threads = app.store.threads_strict().await.map_err(|error| {
+        unread(
+            &error,
+            "A thread could not be read, and it may belong to this project. The log of the server names it.",
+        )
+    })?;
     let ids: Vec<ThreadId> = threads
         .into_iter()
-        .chain(archived)
         .filter(|thread| thread.project_id == project.id)
         .map(|thread| thread.id)
         .collect();
