@@ -314,10 +314,14 @@ async fn a_queued_message_is_answered_once_whatever_the_store_refuses() {
 /// Its message has left the queue, and nothing else would wake the thread.
 #[tokio::test]
 async fn a_queued_turn_that_cannot_be_prepared_ends() {
-    let world = World::new().await;
-    let id = world.start("endless").await;
-    world.until(&id, |view| !said(view).is_empty()).await;
+    let world = World::with(quick()).await;
+    let id = world.hanging().await;
     world.send(&id, "status").await;
+    world.interrupt(&id).await;
+    let view = world.settled(&id).await;
+    assert!(view.thread.queue_paused);
+    // An agent that is still there would wake the thread with its next event.
+    world.meddle(&id, |actor| actor.live = None).await;
     let project = "UPDATE projects SET data = ?1";
     let read = "SELECT data FROM projects";
     let data: String = world
@@ -325,9 +329,12 @@ async fn a_queued_turn_that_cannot_be_prepared_ends() {
         .query_row(read, [], |row| row.get(0))
         .unwrap();
     world.database().execute(project, ["{"]).unwrap();
-    std::fs::write(world.dir.path().join("fake/enough"), "").unwrap();
-    let ended = |view: &ThreadView| view.turns.len() == 2 && !view.thread.status.is_busy();
-    let view = world.until(&id, ended).await;
+    let mut watcher = world.watch(&id).await;
+    let engine = &world.app.engine;
+    engine.queue_resume(&world.app, &id).await.unwrap();
+    // Not by asking for the thread, which would wake it too.
+    while watcher.sees_the_end().await.1.ordinal != 2 {}
+    let view = world.settled(&id).await;
     assert_eq!(view.thread.status, ThreadStatus::Failed);
     assert_eq!(view.turns[1].status, TurnStatus::Failed);
     assert!(view.queue.is_empty());
