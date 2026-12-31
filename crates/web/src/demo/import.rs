@@ -29,6 +29,7 @@ pub(super) fn preview(folder: Option<&str>) -> Answer {
 type Told<'a> = (&'a str, Option<&'a str>, &'a str);
 
 fn line(id: &str, title: &str, state: ImportState, changes: &[Told]) -> ImportLine {
+    let folder = changes.iter().find(|(label, ..)| *label == "Folder");
     ImportLine {
         id: id.into(),
         title: title.into(),
@@ -44,6 +45,9 @@ fn line(id: &str, title: &str, state: ImportState, changes: &[Told]) -> ImportLi
         notes: Vec::new(),
         wanted: state.is_open(),
         pref: None,
+        untrusted: folder
+            .filter(|_| state == ImportState::New)
+            .map(|(_, _, path)| super::untrusted_folder(path)),
     }
 }
 

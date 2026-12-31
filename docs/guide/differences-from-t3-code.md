@@ -47,8 +47,10 @@ Open **Settings > General > Import from T3 Code** and press **Preview**. Untick 
 press **Import**. It takes projects, agents, settings and keyboard shortcuts. The files of T3 Code are
 never changed. Values marked as secret are not read: type them again in **Settings > Providers**.
 
+RustyCrew asks whether you trust the folders that become projects.
+
 In a terminal, `rustycrew import-t3-code` shows the preview and `--yes` imports, except for what belongs
-to the browser. Only the computer that RustyCrew runs on can import.
+to the browser. New projects also need `--trust-folders`. Only the computer that RustyCrew runs on can import.
 
 ## Bugs
 

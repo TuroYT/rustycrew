@@ -27,6 +27,8 @@ pub struct Wanted {
     pub last_active: Millis,
     /// It goes where threads without a project are.
     pub no_project: bool,
+    /// The folder that becomes a project with it.
+    pub new_project: Option<String>,
 }
 
 impl Wanted {
@@ -37,10 +39,12 @@ impl Wanted {
                 agent: session.agent.clone(),
                 id: session.id.clone(),
                 project_id: project,
+                trust: None,
             },
             title: session.title.clone(),
             last_active: session.last_active,
             no_project: false,
+            new_project: None,
         }
     }
 }
@@ -76,22 +80,41 @@ async fn import(app: App, mut wanted: Wanted) -> Result<Thread, RpcError> {
     Ok(thread)
 }
 
-/// Imports one session and opens it.
-pub async fn open_one(app: App, wanted: Wanted) -> Result<(), RpcError> {
+/// Asks about the folders that become projects. After a no, their sessions are left out.
+async fn vouched(app: App, mut all: Vec<Wanted>) -> Vec<Wanted> {
+    let new: BTreeSet<String> = all.iter().filter_map(|w| w.new_project.clone()).collect();
+    let new: Vec<String> = new.into_iter().collect();
+    if let Some(trusted) = crate::trust::ask_about(app, &new).await {
+        for wanted in &mut all {
+            let folder = wanted.new_project.as_ref();
+            wanted.call.trust = folder.and_then(|folder| trusted.get(folder)).cloned();
+        }
+    } else {
+        all.retain(|wanted| wanted.new_project.is_none());
+    }
+    all
+}
+
+/// Imports one session and opens it. Says whether it did: a folder may not be trusted.
+pub async fn open_one(app: App, wanted: Wanted) -> Result<bool, RpcError> {
+    let Some(wanted) = vouched(app, vec![wanted]).await.pop() else {
+        return Ok(false);
+    };
     let thread = import(app, wanted).await?;
     app.router.go(Route::Thread(thread.id));
-    Ok(())
+    Ok(true)
 }
 
 /// Imports several. A toast tells how far it is, then what came of it.
 pub fn bring_in(app: App, all: Vec<Wanted>) {
-    if all.is_empty() {
-        return;
-    }
     let toasts = app.ui.toasts;
-    let total = all.len();
-    let toast = toasts.show(Toast::loading(progress(0, total)));
     spawn_local(async move {
+        let all = vouched(app, all).await;
+        if all.is_empty() {
+            return;
+        }
+        let total = all.len();
+        let toast = toasts.show(Toast::loading(progress(0, total)));
         let mut threads = Vec::new();
         let mut failed = Vec::new();
         for (done, wanted) in all.into_iter().enumerate() {

@@ -27,4 +27,6 @@ mod sessions;
 mod startup;
 mod stream;
 mod terminals;
+#[cfg(unix)]
+mod trust;
 mod ultracode;

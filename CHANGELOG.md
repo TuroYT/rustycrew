@@ -6,6 +6,19 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- RustyCrew asks "Do you trust this folder?" before a folder becomes a project: added by hand, cloned,
+  found on the computer, or brought in with past sessions or from T3 Code. Until you say yes it
+  starts nothing there. A project received as an archive could name a program in its git settings,
+  and git started it when a thread in that project listed the changed files. Projects you already have
+  are not asked about.
+- `rustycrew import-t3-code --yes` adds new projects only with `--trust-folders`.
+- RustyCrew no longer clones to the place of a project whose folder is gone: the old project would have
+  taken the new files for its own. Remove the project first. The same goes for the folder of a thread.
+- A thread that goes on in a worktree RustyCrew did not make starts nothing there once the folder is no
+  longer a worktree of its project.
+
 ## [0.4.1] - 2026-12-31
 
 ### Fixed

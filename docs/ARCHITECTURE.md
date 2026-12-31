@@ -335,6 +335,20 @@ Access to RustyCrew is access to the machine. The version for users is in the
   marked as not to be trusted. Nothing of a page or an agent gets into
   the arguments of the browser.
 - Environment variables of agents are write-only: clients receive a placeholder.
+- A folder becomes a project only once a person vouched for it (`server/api/trust`). Git, agents,
+  terminals, actions and schedules all need a project, so nothing starts in a folder before that.
+  `ProjectAdd`, `ProjectClone`, `SessionImport` and `ImportApply` are refused with
+  `RpcError::untrusted`; the client asks, and calls again with that `UntrustedFolder` as `trust`. It
+  is compared in full, so a yes to a question that did not show an outside repository does not count.
+  That repository is found by reading files, as nothing turns off the settings of a repository for git.
+  A `.git` that is neither plainly a repository nor plainly none is refused: do not teach the reader
+  more of git's corners.
+  `FoldersUntrusted` tells what to ask about several folders at once. Git is not started in the folder
+  before that, except by a clone, which reads where its own copy is. A clone is always asked about and
+  never lands on the path of a stored project or thread. Before anything starts in a worktree that
+  RustyCrew did not make, `trust::check_borrowed` asks again whether the project still names it. No tool of `mcp` adds a folder. Exempt are folders that the server made
+  and worktrees that the repository of a project names itself. Every row of `projects` is trusted:
+  add no other way to write one.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.
 - Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`, `SkillsList`,

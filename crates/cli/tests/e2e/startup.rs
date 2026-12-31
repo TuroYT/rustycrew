@@ -123,7 +123,11 @@ async fn without_git_the_error_names_it() {
     let id = project.id.clone();
     client.call(ProjectRemove { id }).await;
     let path = project.path.clone();
-    let error = client.refused(ProjectAdd { path }).await;
+    let trust = Some(UntrustedFolder {
+        path: path.clone(),
+        repository: None,
+    });
+    let error = client.refused(ProjectAdd { path, trust }).await;
     assert!(error.message.contains("git is not installed"), "{error:?}");
 
     let doctor = run(&world, &["doctor"]).await;

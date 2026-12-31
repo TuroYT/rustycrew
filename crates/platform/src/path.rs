@@ -150,6 +150,40 @@ pub fn with_slashes(path: &str) -> String {
     }
 }
 
+/// What tells a folder or file that exists from every other, however its path is spelled: disks
+/// can take several spellings for one name, and only they know which.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity(#[cfg(unix)] (u64, u64), #[cfg(not(unix))] PathBuf);
+
+impl Identity {
+    /// Links are followed. `None` when nothing is there, an error when that cannot be known.
+    pub fn of(path: &Path) -> std::io::Result<Option<Self>> {
+        #[cfg(unix)]
+        let found = {
+            use std::os::unix::fs::MetadataExt;
+            path.metadata().map(|meta| Self((meta.dev(), meta.ino())))
+        };
+        // The path as the disk has it, never as it was typed.
+        #[cfg(not(unix))]
+        let found = std::fs::canonicalize(path).map(Self);
+        match found {
+            Ok(found) => Ok(Some(found)),
+            Err(error) => match error.kind() {
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Ok(None),
+                _ => Err(error),
+            },
+        }
+    }
+}
+
+/// Whether this user may look things up in a folder. Windows only tells whether it is there.
+pub fn may_enter(folder: &Path) -> bool {
+    #[cfg(unix)]
+    return rustix::fs::access(folder, rustix::fs::Access::EXEC_OK).is_ok();
+    #[cfg(not(unix))]
+    folder.exists()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,7 +10,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_i18n::{Text, t, text, tf};
 use rustycrew_proto::rpc::{FolderListing, FoldersBrowse, ProjectAdd, ProjectClone, ProjectCreate};
-use rustycrew_proto::{DirEntry, GitTarget};
+use rustycrew_proto::{DirEntry, GitTarget, RpcError};
 use std::collections::HashMap;
 
 /// Folders drawn at once. Typing narrows them.
@@ -480,10 +480,33 @@ impl Browser {
             t!("Failed to add project", "Impossible d’ajouter le projet")
         };
         spawn_local(async move {
+            let is_clone = matches!(plan, Plan::Clone { .. });
             let added = match plan {
-                Plan::Add { path } => app.net.call(ProjectAdd { path }).await,
+                Plan::Add { path } => app.net.call(ProjectAdd { path, trust: None }).await,
                 Plan::Create { parent, name } => app.net.call(ProjectCreate { parent, name }).await,
                 Plan::Clone { url, parent } => app.net.call(ProjectClone { url, parent }).await,
+            };
+            let added = match added {
+                Err(RpcError {
+                    untrusted: Some(folder),
+                    ..
+                }) => {
+                    if !crate::trust::ask(app, std::slice::from_ref(&folder)).await {
+                        let _ = self.is_busy.try_set(false);
+                        if is_clone {
+                            app.ui.toasts.info(tf!(
+                                "Not added. The clone is in {}",
+                                "Non ajouté. Le clone est dans {}",
+                                folder.path
+                            ));
+                        }
+                        return;
+                    }
+                    let path = folder.path.clone();
+                    let trust = Some(folder);
+                    app.net.call(ProjectAdd { path, trust }).await
+                }
+                added => added,
             };
             // The palette may have been closed meanwhile; a clone goes on without it.
             let is_open = self.is_busy.try_set(false).is_none();

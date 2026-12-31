@@ -92,8 +92,18 @@ impl Sessions {
             agent: "fake".into(),
             id: id.into(),
             project_id,
+            trust: None,
         };
-        self.world.call(call).await
+        let reply = self.world.call(call.clone()).await;
+        let Err(RpcError {
+            untrusted: Some(folder),
+            ..
+        }) = reply
+        else {
+            return reply;
+        };
+        let trust = Some(folder);
+        self.world.call(SessionImport { trust, ..call }).await
     }
 
     async fn view(&self, id: &ThreadId) -> ThreadView {
@@ -575,6 +585,7 @@ async fn what_this_server_wrote_and_what_is_unknown_is_refused() {
         agent: "nobody".into(),
         id: FIRST.into(),
         project_id: None,
+        trust: None,
     };
     let refused = sessions.world.call(call).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::Invalid);
@@ -620,6 +631,7 @@ async fn agents_with_the_same_files_count_as_one_and_the_installed_one_goes_on()
         agent: "aa-gone".into(),
         id: FIRST.into(),
         project_id: None,
+        trust: None,
     };
     assert_eq!(sessions.world.call(call).await.unwrap().id, thread.id);
 }
@@ -652,6 +664,7 @@ async fn a_session_listed_before_the_agents_answered_is_imported_with_one_that_i
         agent: session.agent,
         id: FIRST.into(),
         project_id: None,
+        trust: None,
     };
     let import = sessions.world.call(call);
     let look = async {
@@ -665,4 +678,121 @@ async fn a_session_listed_before_the_agents_answered_is_imported_with_one_that_i
     assert!(texts(&view).last().unwrap().contains("One"));
     // Known by now, whatever was listed.
     assert_eq!(sessions.only().await.1.agent.as_str(), "fake");
+}
+
+#[tokio::test]
+async fn a_folder_that_only_claims_to_be_a_worktree_is_not_worked_in() {
+    let sessions = Sessions::new().await;
+    let project = sessions.project();
+    let root = canonicalize(sessions.world.dir.path()).unwrap();
+    let tree = root.join("tree");
+    let add = ["worktree", "add", "-q", "-b", "fix", tree.to_str().unwrap()];
+    crate::api::harness::git(&project, &add);
+    let copy = root.join("copy");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(tree.join(".git"), copy.join(".git")).unwrap();
+    let records = [asked(&copy, 1, "Fix it"), answered(&copy, 2, "Fixed")];
+    sessions.write(&copy, FIRST, &records);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    assert_eq!(thread.project_id, sessions.world.project.id);
+    assert_eq!(Path::new(&thread.workspace.path), project);
+    assert!(!thread.workspace.borrowed);
+}
+
+#[tokio::test]
+async fn nothing_starts_in_what_took_the_place_of_a_borrowed_worktree() {
+    let sessions = Sessions::new().await;
+    let world = &sessions.world;
+    let project = sessions.project();
+    let root = canonicalize(world.dir.path()).unwrap();
+    let tree = root.join("place").join("tree");
+    let place = tree.to_str().unwrap().to_owned();
+    fs::create_dir(root.join("place")).unwrap();
+    let git = crate::api::harness::git;
+    git(&project, &["worktree", "add", "-q", "-b", "fix", &place]);
+    let records = [asked(&tree, 1, "Fix it"), answered(&tree, 2, "Fixed")];
+    sessions.write(&tree, FIRST, &records);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    assert!(thread.workspace.borrowed);
+    let id = &thread.id;
+    let status = || GitStatusGet {
+        thread_id: id.clone(),
+    };
+    world.call(status()).await.unwrap();
+    let view = sessions.send(id, "Go on").await;
+    let turn = view.turns.last().unwrap().clone();
+    assert_eq!(turn.status, TurnStatus::Completed, "{turn:?}");
+
+    // Its folder is gone: a clone may not take its place, nor that of a folder around it.
+    let thread_id = id.clone();
+    // Windows keeps a folder that a program works in.
+    world.call(SessionRestart { thread_id }).await.unwrap();
+    rustycrew_platform::files::remove_dir_all(&tree).unwrap();
+    let source = |name: &str| {
+        let source = root.join("sources").join(name);
+        fs::create_dir_all(&source).unwrap();
+        git(&source, &["init", "-q", "-b", "main"]);
+        fs::write(source.join("a.txt"), "a").unwrap();
+        git(&source, &["add", "."]);
+        git(&source, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        source.to_str().unwrap().to_owned()
+    };
+    let clone = |name: &str, parent: &Path| ProjectClone {
+        url: source(name),
+        parent: parent.to_str().unwrap().into(),
+    };
+    let mut stored = world.app.store.thread(id).await.unwrap().unwrap();
+    for archived_at in [None, Some(1)] {
+        stored.archived_at = archived_at;
+        world.app.store.thread_save(&stored).await.unwrap();
+        let refused = world.call(clone("tree", &root.join("place"))).await;
+        let refused = refused.unwrap_err();
+        assert_eq!(
+            (refused.code, &refused.untrusted),
+            (ErrorCode::Conflict, &None)
+        );
+        assert!(refused.message.contains(&place), "{refused:?}");
+        fs::remove_dir(root.join("place")).unwrap();
+        let around = world.call(clone("place", &root)).await.unwrap_err();
+        assert_eq!(
+            (around.code, &around.untrusted),
+            (ErrorCode::Conflict, &None)
+        );
+        fs::create_dir(root.join("place")).expect("nothing was copied");
+    }
+    let beside = world.call(clone("tre", &root.join("place"))).await;
+    assert!(
+        beside.unwrap_err().untrusted.is_some(),
+        "a name that only starts alike"
+    );
+    stored.archived_at = None;
+    world.app.store.thread_save(&stored).await.unwrap();
+
+    // Something else is there, which names a program for git to start.
+    fs::rename(source("other"), &tree).unwrap();
+    let marker = root.join("marker");
+    let bite = format!("touch '{}'; false", marker.display());
+    git(&tree, &["config", "core.fsmonitor", &bite]);
+    let refused = world.call(status()).await.unwrap_err();
+    assert!(refused.message.contains("not a worktree"), "{refused:?}");
+    let open = TerminalOpen {
+        project_id: thread.project_id.clone(),
+        thread_id: Some(id.clone()),
+        cols: 80,
+        rows: 24,
+        command: None,
+    };
+    let refused = world.call(open).await.unwrap_err();
+    assert!(refused.message.contains("not a worktree"), "{refused:?}");
+    let revert = ThreadRevert {
+        thread_id: id.clone(),
+        turn_id: turn.id.clone(),
+        restore_files: true,
+    };
+    let refused = world.call(revert).await.unwrap_err();
+    assert!(refused.message.contains("not a worktree"), "{refused:?}");
+    let view = sessions.send(id, "Go on").await;
+    let turn = view.turns.last().unwrap();
+    assert_eq!(turn.status, TurnStatus::Failed, "{turn:?}");
+    assert!(!marker.exists(), "git started what the folder names");
 }

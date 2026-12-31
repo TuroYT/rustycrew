@@ -823,7 +823,11 @@ async fn a_clone_reports_under_its_address_and_never_with_its_password() {
         url: url.into(),
         parent: parent_path.to_str().unwrap().into(),
     };
-    world.call(call(&local)).await.unwrap();
+    let refused = world.call(call(&local)).await.unwrap_err();
+    let copy = parent_path.join(world.folder().file_name().unwrap());
+    let untrusted = refused.untrusted.unwrap();
+    assert_eq!(Path::new(&untrusted.path), copy);
+    assert!(copy.join(".git").is_dir());
     let seen = progress_of(&mut frames);
     let target = GitTarget::Clone { url: local };
     assert!(seen.iter().all(|(found, _, _)| *found == target));

@@ -21,6 +21,29 @@ machine.
 agent reads can contain instructions meant for it, so think of this before you give full access
 to one that works on the code of strangers.
 
+## Folders you did not make
+
+A project that you got as an archive or a copy can hold a `.git/config` that names a program, which
+git then starts when it only lists changes. Settings of agents in the folder can start programs too.
+So RustyCrew asks **Do you trust this folder?** before a folder becomes a project, wherever you add
+it from. Before you say yes, it reads file names and a few files there, and starts no git, agent,
+terminal or script in it.
+
+- The question also names the repository that git would use, when it is outside of the folder.
+- The answer holds for that one path. RustyCrew does not notice when you later put other files there.
+  A folder inside of it, or around it, is asked about when you
+  add it. The question names the real folder when you typed a link.
+- Worktrees of a project need no question. If other files take the place of a worktree that RustyCrew
+  did not make, it starts nothing there.
+- Projects you had before this question existed stay as they are.
+- When you remove a project, RustyCrew forgets the answer. It does not clone to the place of a project
+  whose folder is gone: remove that project first.
+- Agents cannot add a folder or answer the question through the
+  [tools](agent-tools.md) that RustyCrew gives them.
+
+The question does not make a trusted project safer. What is in it afterwards, a branch of somebody
+else for instance, runs with your rights.
+
 ## Who can reach it
 
 - The server listens on `127.0.0.1` unless you pass `--host`.

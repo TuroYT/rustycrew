@@ -32,6 +32,20 @@ pub enum ErrorCode {
 pub struct RpcError {
     pub code: ErrorCode,
     pub message: String,
+    /// Refused because nobody vouched for this folder. Ask the person, then call again with
+    /// it as `trust`, see [`ProjectAdd`](crate::rpc::ProjectAdd).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<UntrustedFolder>,
+}
+
+/// A folder that could make programs run once it is a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UntrustedFolder {
+    /// Absolute, with every link resolved.
+    pub path: String,
+    /// The repository that git would use there, when it is outside of the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
 }
 
 impl RpcError {
@@ -39,6 +53,7 @@ impl RpcError {
         Self {
             code,
             message: message.into(),
+            untrusted: None,
         }
     }
 }

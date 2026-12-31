@@ -50,6 +50,10 @@ fn import(list: &SessionList) -> SessionImport {
         agent: session.agent.clone(),
         id: session.id.clone(),
         project_id: None,
+        trust: Some(UntrustedFolder {
+            path: list.folders[0].path.clone(),
+            repository: None,
+        }),
     }
 }
 

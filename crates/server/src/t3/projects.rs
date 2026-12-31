@@ -1,7 +1,7 @@
 //! The projects of T3 Code.
 
 use super::{Profile, agents, blocked, change, line, rows, text};
-use crate::api::{paths, projects::clean_actions};
+use crate::api::{paths, projects::clean_actions, trust::describe};
 use rustycrew_proto::*;
 use rustycrew_store::foreign::Row;
 use serde_json::{Map, Value};
@@ -290,6 +290,10 @@ fn wanted(
             changes,
             notes,
             wanted: state.is_open(),
+            untrusted: ours
+                .is_none()
+                .then(|| describe(Path::new(folder)).ok())
+                .flatten(),
             ..line(id, theirs.name())
         },
         folder: state.is_open().then(|| folder.to_owned()),

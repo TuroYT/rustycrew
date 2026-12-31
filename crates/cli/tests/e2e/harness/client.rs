@@ -11,7 +11,7 @@ use futures_util::{
     stream::{SplitSink, SplitStream},
 };
 use rustycrew_proto::{
-    rpc::{Call, Rpc, ThreadSubscribe},
+    rpc::{Call, FoldersUntrusted, ProjectAdd, Rpc, ThreadSubscribe},
     *,
 };
 use serde_json::Value;
@@ -106,6 +106,14 @@ impl Client {
             Outcome::Ok(value) => serde_json::from_value(value).unwrap(),
             Outcome::Err(error) => panic!("{name} failed: {error:?}"),
         }
+    }
+
+    /// Adds a folder as a person does who trusts it.
+    pub async fn trust(&self, path: &str) -> Project {
+        let paths = vec![path.to_owned()];
+        let mut asked = self.call(FoldersUntrusted { paths }).await;
+        let (path, trust) = (path.to_owned(), asked.remove(0));
+        self.call(ProjectAdd { path, trust }).await
     }
 
     /// For calls that must be refused.

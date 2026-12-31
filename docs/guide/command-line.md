@@ -141,6 +141,7 @@ Take over the projects, agents and settings of T3 Code.
 | Option | What it does |
 |---|---|
 | `--yes` | Import. Without it, only shows what would change. |
+| `--trust-folders` | Also add the folders that become projects: their files can then start programs. |
 | `--folder <FOLDER>` | Folder of T3 Code. Default: T3CODE_HOME, then ~/.t3. |
 | `--home <FOLDER>` | Data folder. Default: ~/.local/share/rustycrew. Environment: `RUSTYCREW_HOME`. |
 

@@ -1047,3 +1047,31 @@ async fn schedules_are_made_listed_and_deleted_inside_the_callers_rights() {
         2
     );
 }
+
+#[tokio::test]
+async fn no_tool_opens_a_folder_or_vouches_for_one() {
+    let world = World::new().await;
+    let me = caller(&world, PermissionMode::FullAccess).await;
+    let listed = rpc(&world, &me, request(1, "tools/list", json!({}))).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    for tool in tools {
+        let takes = tool["inputSchema"]["properties"].as_object();
+        for name in takes.into_iter().flat_map(|takes| takes.keys()) {
+            let bad = ["trust", "path", "folder", "cwd", "workspace"].contains(&name.as_str());
+            assert!(!bad, "{} takes {name}", tool["name"]);
+        }
+    }
+    let other = tempfile::tempdir().unwrap();
+    let folder = other.path().to_str().unwrap();
+    for name in ["thread_start", "delegate_task"] {
+        let call = json!({ "project_id": folder, "prompt": "go", "task": "go", "trust": folder });
+        tool_error(&world, &me, name, call).await;
+    }
+    for name in ["project_add", "project_clone", "session_import"] {
+        let call = json!({ "name": name, "arguments": { "path": folder, "trust": folder } });
+        let reply = rpc(&world, &me, request(2, "tools/call", call)).await;
+        assert!(reply.get("error").is_some(), "{reply}");
+    }
+    assert_eq!(world.app.store.projects().await.unwrap().len(), 1);
+}

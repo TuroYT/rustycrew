@@ -5,7 +5,7 @@ use super::{
     actor::{Actor, Done, JobKind},
     transcript,
 };
-use crate::{mcp::Offer, util::internal};
+use crate::{api::trust, mcp::Offer, util::internal};
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
@@ -137,6 +137,9 @@ impl Actor {
         let turn = open.turn.id.clone();
         let clears = open.message.as_ref().is_some_and(|message| message.fresh);
         let fresh = fresh || clears;
+        if let Err(error) = trust::check_place(&self.app, &self.thread).await {
+            return self.fail_turn(error.message).await;
+        }
         let Some(start) = self.how_to_start(&config.agent).await? else {
             let error = format!(
                 "The agent {} is turned off or not set up. Check it in the settings, or choose another one.",

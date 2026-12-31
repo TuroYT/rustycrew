@@ -35,6 +35,16 @@ Open the command palette with `Ctrl+K` (`Cmd+K` on a Mac) and choose **Add proje
 
 A clone runs with your own git, so private repositories work if they work in your terminal.
 
+### Do you trust this folder?
+
+RustyCrew asks this before it adds a folder that is not a project yet, a fresh clone included. The
+settings in a folder can name programs that git and the agents start by themselves, so a folder
+from somebody else could run something just by being opened. Say **Trust and add** if you know
+where it comes from.
+
+With **Do not add**, the folder stays as it is on the disk and RustyCrew starts nothing in it.
+[Security](security.md#folders-you-did-not-make) has the details.
+
 A folder without git can be a project too. Such a project has no diffs, no worktrees, and no
 way to restore files when you go back in a conversation.
 

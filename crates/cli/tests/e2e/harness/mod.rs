@@ -154,7 +154,7 @@ impl World {
 
     pub async fn add_project(&self, client: &Client) -> Project {
         let path = self.project().to_str().unwrap().to_owned();
-        client.call(ProjectAdd { path }).await
+        client.trust(&path).await
     }
 
     /// Lets the agents that answer `endless` finish.

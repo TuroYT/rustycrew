@@ -244,6 +244,10 @@ fn session_folder(path: &Path, pick: impl Fn(&Value) -> Option<&Value>) -> Optio
 }
 
 fn read_head(path: &Path, limit: u64) -> Option<String> {
+    // A pipe would keep the reader waiting.
+    if !path.is_file() {
+        return None;
+    }
     let mut bytes = Vec::new();
     File::open(path)
         .ok()?
@@ -283,6 +287,19 @@ mod tests {
             );
             fs::write(path.join(".git/config"), config).unwrap();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_the_settings_does_not_block() {
+        let home = tempfile::tempdir().unwrap();
+        let home = canonicalize(home.path()).unwrap();
+        repo(&home.join("git/app"), None);
+        let pipe = home.join("git/app/.git/config");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let found = find(&home, &HashSet::new(), &[], &quick());
+        assert_eq!((names(&found), &found[0].git_remote), (vec!["app"], &None));
     }
 
     fn quick() -> Clock {

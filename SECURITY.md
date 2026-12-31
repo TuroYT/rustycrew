@@ -36,6 +36,7 @@ server, so the question is who can reach that power, and what else leaks. These 
   `Origin` or `Host` check, cross-site requests).
 - Reading or writing outside the workspace through the file, upload or icon routes, for example
   with symbolic links or special names on Windows.
+- A folder that starts a program before you said that you trust it.
 - A stored file or a project icon that runs script in the page.
 - Secrets that should be hidden, such as the environment variables of an agent, shown to a client
   or written to the logs.

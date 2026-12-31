@@ -3,7 +3,7 @@
 //! GitHub is asked about a folder at most every two minutes, and only while a client is
 //! connected. Pull requests that are merged or closed are final and never asked again.
 
-use super::{gitwork, workspace};
+use super::{gitwork, trust, workspace};
 use crate::util::lock;
 use crate::{App, Shared, hub::ClientId};
 use rustycrew_git::Repo;
@@ -81,7 +81,8 @@ async fn look(app: &Shared, asked: &mut HashMap<String, Instant>) {
         let watched = !final_state
             && !stale
             && thread.settled_at.is_none()
-            && !workspace::is_pending(&thread.workspace, project);
+            && !workspace::is_pending(&thread.workspace, project)
+            && trust::check_borrowed(&thread.workspace, project).is_ok();
         // One thread that can still change is enough to ask about the folder.
         let entry = folders
             .entry(&thread.workspace.path)

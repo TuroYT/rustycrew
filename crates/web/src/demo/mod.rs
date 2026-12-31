@@ -145,6 +145,21 @@ fn missing(what: &str) -> RpcError {
     )
 }
 
+fn untrusted_folder(path: &str) -> UntrustedFolder {
+    UntrustedFolder {
+        path: path.trim_end_matches('/').replacen('~', "/home/ada", 1),
+        repository: None,
+    }
+}
+
+/// As the server does for a folder that nobody vouched for.
+fn untrusted(path: &str) -> RpcError {
+    RpcError {
+        untrusted: Some(untrusted_folder(path)),
+        ..conflict("Nobody said yet that this folder can be trusted.")
+    }
+}
+
 fn conflict(message: &str) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message)
 }
@@ -295,11 +310,20 @@ impl Demo {
             | Call::SessionRestart(_)
             | Call::EditorOpen(_) => ok(()),
             Call::FoldersBrowse(call) => ok(data::folders(call.path.as_deref())),
+            Call::FoldersUntrusted(call) => {
+                let asked = call.paths.iter().map(|path| Some(untrusted_folder(path)));
+                ok(asked.collect::<Vec<_>>())
+            }
+            Call::ProjectAdd(call) if call.trust.is_none() => Err(untrusted(&call.path)),
             Call::ProjectAdd(call) => self.add_project(&call.path),
             Call::ProjectCreate(call) => {
                 self.add_project(&format!("{}/{}", call.parent, call.name))
             }
-            Call::ProjectClone(call) => self.add_project(&call.url),
+            Call::ProjectClone(call) => {
+                let url = call.url.trim_end_matches('/').trim_end_matches(".git");
+                let name = url.rsplit(['/', ':']).next().unwrap_or(url);
+                Err(untrusted(&format!("{}/{name}", call.parent)))
+            }
             Call::ProjectScratch(_) => {
                 let project = data::scratch();
                 self.shell(ShellChange::Project {
