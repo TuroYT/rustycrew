@@ -2,6 +2,10 @@
 
 use crate::{Result, StoreError};
 use serde::{Serialize, de::DeserializeOwned, de::Error as _};
+use std::{
+    collections::BTreeSet,
+    sync::{Mutex, PoisonError},
+};
 
 pub(crate) fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?)
@@ -34,6 +38,50 @@ pub(crate) fn untag<T: Serialize + DeserializeOwned>(name: &str) -> Result<T> {
 /// A stored value that cannot be turned back into the model.
 pub(crate) fn corrupt(message: impl std::fmt::Display) -> StoreError {
     StoreError::Decode(serde_json::Error::custom(message))
+}
+
+/// The rows that a query found. One with a value of the wrong type, e.g. text that is not
+/// UTF-8, is passed over: it must not hide the others.
+pub(crate) fn readable<T>(
+    table: &str,
+    rows: impl IntoIterator<Item = rusqlite::Result<T>>,
+) -> Result<Vec<T>> {
+    let mut read = Vec::new();
+    for row in rows {
+        match row.map_err(StoreError::from) {
+            Ok(row) => read.push(row),
+            Err(error) if is_unreadable(&error) => pass_over(table, "?", &error),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(read)
+}
+
+/// Whether the error is about what one row holds, not about the database.
+pub(crate) fn is_unreadable(error: &StoreError) -> bool {
+    use rusqlite::Error::{
+        FromSqlConversionFailure, IntegralValueOutOfRange, InvalidColumnType, Utf8Error,
+    };
+    match error {
+        StoreError::Decode(_) => true,
+        StoreError::Sqlite(error) => matches!(
+            error,
+            FromSqlConversionFailure(..)
+                | IntegralValueOutOfRange(..)
+                | InvalidColumnType(..)
+                | Utf8Error(..)
+        ),
+        _ => false,
+    }
+}
+
+/// Logs, once per run, that a row was left out. It stays in the database as it is.
+pub(crate) fn pass_over(table: &str, id: &str, error: &StoreError) {
+    static TOLD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    if told.insert(format!("{table} {id} {error}")) {
+        tracing::error!(table, id, "a stored row is left out: {error}");
+    }
 }
 
 /// SQLite integers are signed 64 bits. Larger values are saturated, not wrapped.

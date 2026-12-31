@@ -60,7 +60,7 @@ impl Actor {
             return conflict("This thread already works in this project.");
         }
         // Agents keep their conversations by folder: the next turn tells them this one again.
-        self.retire().await?;
+        self.retire().await;
         let forgotten = self.app.store.session_set(&self.id, None).await;
         forgotten.map_err(internal)?;
         self.app.engine.forget_fork(&self.id);

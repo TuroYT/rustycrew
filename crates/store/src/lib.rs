@@ -3,6 +3,8 @@
 //! [`Store`] is a cheap handle to one writer thread that owns the connection
 //! (WAL, foreign keys on). Every method is one transaction.
 //!
+//! Lists leave out a row that cannot be read, log it and keep it as it is.
+//!
 //! JSON is encoded before a job is sent to that thread and decoded after its rows come
 //! back, so the thread only runs SQL. Dropping the last handle lets queued jobs finish,
 //! checkpoints the WAL and closes the file.
@@ -99,8 +101,20 @@ impl std::fmt::Debug for Store {
     }
 }
 
-fn decode_all<R, T>(rows: Vec<R>, decode: fn(R) -> Result<T>) -> Result<Vec<T>> {
-    rows.into_iter().map(decode).collect()
+/// Without the rows that cannot be read: one of them must not hide the others.
+fn decode_all<R, T>(
+    table: &str,
+    rows: Vec<R>,
+    id: fn(&R) -> &str,
+    decode: fn(R) -> Result<T>,
+) -> Vec<T> {
+    let read = rows.into_iter().filter_map(|row| {
+        let id = id(&row).to_owned();
+        let read = decode(row);
+        read.inspect_err(|error| codec::pass_over(table, &id, error))
+            .ok()
+    });
+    read.collect()
 }
 
 impl Store {
@@ -124,7 +138,12 @@ impl Store {
     // Projects, ordered by position
     pub async fn projects(&self) -> Result<Vec<Project>> {
         let rows = self.db.run(|c| projects::all(c)).await?;
-        decode_all(rows, projects::ProjectRow::decode)
+        Ok(decode_all(
+            "projects",
+            rows,
+            |row| &row.id,
+            projects::ProjectRow::decode,
+        ))
     }
     pub async fn project(&self, id: &ProjectId) -> Result<Option<Project>> {
         let id = id.clone();
@@ -149,7 +168,18 @@ impl Store {
     // Threads, most recent activity first
     pub async fn threads(&self, archived: bool) -> Result<Vec<Thread>> {
         let rows = self.db.run(move |c| threads::list(c, archived)).await?;
-        decode_all(rows, threads::ThreadRow::decode)
+        Ok(decode_all(
+            "threads",
+            rows,
+            |row| &row.id,
+            threads::ThreadRow::decode,
+        ))
+    }
+    /// Every thread, archived or not. Fails when one cannot be read, which [`Store::threads`]
+    /// leaves out: for a caller that is about to delete something they may use.
+    pub async fn threads_strict(&self) -> Result<Vec<Thread>> {
+        let rows = self.db.run(|c| threads::all(c)).await?;
+        rows.into_iter().map(threads::ThreadRow::decode).collect()
     }
     pub async fn thread(&self, id: &ThreadId) -> Result<Option<Thread>> {
         let id = id.clone();
@@ -214,7 +244,17 @@ impl Store {
     pub async fn turns(&self, thread: &ThreadId) -> Result<Vec<Turn>> {
         let thread = thread.clone();
         let rows = self.db.run(move |c| turns::list(c, &thread)).await?;
-        decode_all(rows, turns::TurnRow::decode)
+        Ok(decode_all(
+            "turns",
+            rows,
+            |row| &row.id,
+            turns::TurnRow::decode,
+        ))
+    }
+    /// Ordinal of the newest turn, also of one that [`Store::turns`] leaves out.
+    pub async fn last_turn_ordinal(&self, thread: &ThreadId) -> Result<u32> {
+        let thread = thread.clone();
+        self.db.run(move |c| turns::last_ordinal(c, &thread)).await
     }
     pub async fn turn_save(&self, turn: &Turn) -> Result<()> {
         let row = turns::TurnRow::encode(turn)?;
@@ -232,13 +272,21 @@ impl Store {
             .db
             .run(move |c| items::before(c, &thread, before, limit))
             .await?;
-        Ok((decode_all(rows, items::StoredItem::decode)?, has_older))
+        Ok((
+            decode_all("items", rows, |row| &row.id, items::StoredItem::decode),
+            has_older,
+        ))
     }
     /// User and assistant items only, oldest first, for transcripts and exports.
     pub async fn messages(&self, thread: &ThreadId) -> Result<Vec<Item>> {
         let thread = thread.clone();
         let rows = self.db.run(move |c| items::messages(c, &thread)).await?;
-        decode_all(rows, items::StoredItem::decode)
+        Ok(decode_all(
+            "items",
+            rows,
+            |row| &row.id,
+            items::StoredItem::decode,
+        ))
     }
     /// Insert or replace, all in one transaction. Keeps the search index current.
     ///
@@ -299,7 +347,8 @@ impl Store {
     // Subagents and workflows
     pub async fn crew(&self, thread: &ThreadId) -> Result<Crew> {
         let thread = thread.clone();
-        crew::decode(self.db.run(move |c| crew::list(c, &thread)).await?)
+        let entries = self.db.run(move |c| crew::list(c, &thread)).await?;
+        Ok(crew::decode(entries))
     }
     /// Saves who changed. `files` tells where an agent writes down what a member does.
     pub async fn crew_save(
@@ -320,7 +369,7 @@ impl Store {
     pub async fn crew_work(&self, thread: &ThreadId, row: &ItemId) -> Result<Vec<Item>> {
         let (thread, row) = (thread.clone(), row.clone());
         let rows = self.db.run(move |c| crew::work(c, &thread, &row)).await?;
-        let mut items = decode_all(rows, items::StoredItem::decode)?;
+        let mut items = decode_all("items", rows, |row| &row.id, items::StoredItem::decode);
         items.sort_by_key(|item| item.ordinal);
         Ok(items)
     }
@@ -329,7 +378,12 @@ impl Store {
     pub async fn requests(&self, thread: &ThreadId) -> Result<Vec<Request>> {
         let thread = thread.clone();
         let rows = self.db.run(move |c| requests::list(c, &thread)).await?;
-        decode_all(rows, requests::RequestRow::decode)
+        Ok(decode_all(
+            "requests",
+            rows,
+            |row| &row.id,
+            requests::RequestRow::decode,
+        ))
     }
     pub async fn request_save(&self, request: &Request) -> Result<()> {
         let row = requests::RequestRow::encode(request)?;
@@ -344,7 +398,12 @@ impl Store {
     pub async fn queue(&self, thread: &ThreadId) -> Result<Vec<QueuedMessage>> {
         let thread = thread.clone();
         let rows = self.db.run(move |c| queue::list(c, &thread)).await?;
-        decode_all(rows, queue::QueuedRow::decode)
+        Ok(decode_all(
+            "queue",
+            rows,
+            |row| &row.id,
+            queue::QueuedRow::decode,
+        ))
     }
     pub async fn queue_set(&self, thread: &ThreadId, queue: Vec<QueuedMessage>) -> Result<()> {
         let thread = thread.clone();
@@ -435,7 +494,12 @@ impl Store {
 
     pub async fn schedules(&self) -> Result<Vec<Schedule>> {
         let rows = self.db.run(|c| settings::schedules(c)).await?;
-        rows.iter().map(|json| codec::from_json(json)).collect()
+        let read = rows.iter().enumerate().filter_map(|(at, json)| {
+            codec::from_json(json)
+                .inspect_err(|error| codec::pass_over("schedules", &at.to_string(), error))
+                .ok()
+        });
+        Ok(read.collect())
     }
     pub async fn schedule_save(&self, schedule: &Schedule) -> Result<()> {
         let schedule = schedule.clone();
@@ -527,7 +591,12 @@ impl Store {
     }
     pub async fn devices(&self) -> Result<Vec<Device>> {
         let rows = self.db.run(|c| access::devices(c)).await?;
-        decode_all(rows, access::DeviceRow::decode)
+        Ok(decode_all(
+            "devices",
+            rows,
+            |row| &row.id,
+            access::DeviceRow::decode,
+        ))
     }
     pub async fn device_delete(&self, id: &DeviceId) -> Result<()> {
         let id = id.clone();

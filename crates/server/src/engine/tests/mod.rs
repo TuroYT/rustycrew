@@ -1,5 +1,6 @@
 //! The real engine, store, git and agent driver, with a scripted agent that is free.
 
+mod broken;
 mod calls;
 mod crew;
 mod history;

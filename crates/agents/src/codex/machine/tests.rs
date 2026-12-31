@@ -352,3 +352,36 @@ fn without_a_choice_codex_runs_the_model_of_its_configuration() {
     // Not known: left as it is.
     assert_eq!(asked_models(None, Some("t"), none.clone())[0], none);
 }
+
+#[test]
+fn only_a_missing_conversation_counts_as_lost() {
+    let id = "11111111-2222-4333-8444-555555555555";
+    let cases = [
+        (format!("no rollout found for thread id {id}"), true),
+        (format!("thread {id} not found"), true),
+        (format!("thread not found: {id}"), true),
+        (format!("thread {id} is archived"), false),
+        ("failed to read thread: permission denied".into(), false),
+        ("thread config: model `x` not found".into(), false),
+        (String::new(), false),
+    ];
+    for (message, lost) in cases {
+        for resume in [Some(id.to_owned()), None] {
+            let resumes = resume.is_some();
+            let start = Start {
+                resume,
+                ..Start::default()
+            };
+            let config = Config::new(None, None, None, PermissionMode::Supervised);
+            let mut machine = Machine::new(Path::new("/work"), config, start);
+            let error = RpcError::new(-32600, message.clone());
+            machine.answered(Tag::Thread, Err(CallError::Rpc(error)));
+            let told = machine
+                .take()
+                .events
+                .contains(&AgentEvent::ConversationLost);
+            assert_eq!(told, lost && resumes, "{message}");
+            assert!(machine.fatal().is_some());
+        }
+    }
+}

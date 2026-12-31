@@ -1762,3 +1762,35 @@ fn a_task_that_ended_before_its_call_returned_does_not_stay() {
     );
     assert!(!tool(&rows(&row)[0].1).is_running());
 }
+
+#[test]
+fn only_a_missing_conversation_counts_as_lost() {
+    let missing = "No conversation found with session ID: x";
+    let cases = [
+        // Claude Code 2.1.358, and versions that do not give the reason.
+        (json!("resume_target_not_found"), missing, true),
+        (Value::Null, missing, true),
+        (
+            json!("config_file_invalid"),
+            "The settings are broken",
+            false,
+        ),
+        (Value::Null, "Overloaded", false),
+    ];
+    for (reason, error, lost) in cases {
+        let mut machine = connected();
+        prompt(&mut machine, "hi");
+        let told = events(
+            &mut machine,
+            result(
+                json!({"is_error": true, "subtype": "error_during_execution",
+                "startup_failure_reason": reason, "errors": [error]}),
+            ),
+        );
+        assert_eq!(
+            told.contains(&AgentEvent::ConversationLost),
+            lost,
+            "{error}"
+        );
+    }
+}

@@ -1,4 +1,4 @@
-use crate::codec::{from_json, tag, to_json, untag};
+use crate::codec::{from_json, readable, tag, to_json, untag};
 use crate::{NativeSession, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use rustycrew_proto::{
@@ -92,7 +92,7 @@ impl Extra {
 
 /// A thread as stored, JSON not yet decoded.
 pub(crate) struct ThreadRow {
-    id: String,
+    pub(crate) id: String,
     project_id: String,
     title: String,
     branch: Option<String>,
@@ -195,9 +195,15 @@ impl ThreadRow {
 
 pub(crate) fn list(conn: &Connection, archived: bool) -> Result<Vec<ThreadRow>> {
     let mut stmt = conn.prepare_cached(LIST)?;
-    Ok(stmt
-        .query_map([archived], ThreadRow::read)?
-        .collect::<rusqlite::Result<_>>()?)
+    readable("threads", stmt.query_map([archived], ThreadRow::read)?)
+}
+
+/// The threads of [`list`], archived or not, or an error when one of them cannot be read.
+pub(crate) fn all(conn: &Connection) -> Result<Vec<ThreadRow>> {
+    let sql = format!("SELECT {COLUMNS} FROM threads ORDER BY last_activity_at DESC, id");
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map([], ThreadRow::read)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn get(conn: &Connection, id: &ThreadId) -> Result<Option<ThreadRow>> {

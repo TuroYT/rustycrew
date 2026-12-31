@@ -342,11 +342,10 @@ impl Actor {
         }
         let mut gate = self.app.hub.gate(&self.id).await;
         let store = &self.app.store;
-        store
-            .crew_save(&self.id, &crew, &files)
-            .await
-            .map_err(internal)?;
+        let saved = store.crew_save(&self.id, &crew, &files).await;
+        // It is what they do, whatever the store says.
         gate.publish(ThreadChange::Crew { crew });
+        saved.map_err(internal)?;
         if self.follow_rows(self.live.is_some()) {
             self.save_thread(&gate).await?;
         }

@@ -132,6 +132,9 @@ pub enum AgentEvent {
     SessionReady {
         native_id: String,
     },
+    /// The conversation to continue does not exist for the agent, or it can never reopen one.
+    /// `Exited` follows. After any other failure to start, trying again may work.
+    ConversationLost,
     Models {
         models: Vec<ModelInfo>,
         current: Option<String>,

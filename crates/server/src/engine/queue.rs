@@ -1,6 +1,6 @@
 //! Messages waiting for their turn, and those handed to a running one.
 
-use super::{Reply, actor::Actor, conflict, message};
+use super::{Reply, actor::Actor, conflict, message, unsaved::Changes};
 use crate::util::{internal, now};
 use rustycrew_agents::{AgentCommand, capabilities};
 use rustycrew_proto::{rpc::Delivery, *};
@@ -221,6 +221,16 @@ impl Actor {
     /// Keeps waiting messages until the user lets them go.
     pub(super) fn pause_queue(&mut self) {
         self.thread.queue_paused = !self.queue.is_empty();
+    }
+
+    /// Like [`Self::save_queue`] where nobody could do anything about a failure.
+    pub(super) async fn keep_queue(&mut self) {
+        self.thread.queue_paused &= !self.queue.is_empty();
+        let changes = Changes {
+            queue: true,
+            ..Changes::thread()
+        };
+        self.keep(changes).await;
     }
 
     /// Saves the queue and the thread, which tells whether it is paused.

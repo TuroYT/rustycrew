@@ -2,7 +2,7 @@
 //! and goes with it.
 
 use crate::Result;
-use crate::codec::{from_json, to_json};
+use crate::codec::{from_json, pass_over, readable, to_json};
 use crate::db::begin;
 use crate::items::StoredItem;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -130,20 +130,28 @@ pub(crate) fn list(conn: &Connection, thread: &ThreadId) -> Result<Vec<StoredEnt
             item: StoredItem::read_from(row, 2)?,
         })
     })?;
-    Ok(entries.collect::<rusqlite::Result<_>>()?)
+    readable("crew", entries)
 }
 
-pub(crate) fn decode(entries: Vec<StoredEntry>) -> Result<Crew> {
+/// Without those that cannot be read.
+pub(crate) fn decode(entries: Vec<StoredEntry>) -> Crew {
     let (mut runs, mut members) = (Vec::new(), Vec::new());
     for StoredEntry { data, run, item } in entries {
-        match (data, run) {
-            (Some(data), true) => runs.push(from_json(&data)?),
-            (Some(data), false) => members.push(from_json(&data)?),
-            (None, true) => runs.extend(CrewRun::of(&item.decode()?)),
-            (None, false) => members.extend(CrewMember::of(&item.decode()?)),
+        let id = item.id.clone();
+        let read = || -> Result<()> {
+            match (data, run) {
+                (Some(data), true) => runs.push(from_json(&data)?),
+                (Some(data), false) => members.push(from_json(&data)?),
+                (None, true) => runs.extend(CrewRun::of(&item.decode()?)),
+                (None, false) => members.extend(CrewMember::of(&item.decode()?)),
+            }
+            Ok(())
+        };
+        if let Err(error) = read() {
+            pass_over("crew", &id, &error);
         }
     }
-    Ok(Crew::new(runs, members))
+    Crew::new(runs, members)
 }
 
 pub(crate) fn file(conn: &Connection, thread: &ThreadId, id: &CrewId) -> Result<Option<String>> {
@@ -161,37 +169,39 @@ pub(crate) fn file(conn: &Connection, thread: &ThreadId, id: &CrewId) -> Result<
 
 pub(crate) fn work(conn: &Connection, thread: &ThreadId, row: &ItemId) -> Result<Vec<StoredItem>> {
     let mut stmt = conn.prepare_cached(WORK)?;
-    let items = stmt.query_map([thread.as_str(), row.as_str()], StoredItem::read)?;
-    Ok(items.collect::<rusqlite::Result<_>>()?)
+    readable(
+        "items",
+        stmt.query_map([thread.as_str(), row.as_str()], StoredItem::read)?,
+    )
 }
 
-/// Nobody is at work after a restart.
+/// Nobody is at work after a restart. What cannot be read stays as it is.
 pub(crate) fn stop_all(conn: &Connection, now: Millis) -> Result<()> {
-    let open: Vec<(String, String, i64, bool, String)> = conn
-        .prepare_cached(OPEN)?
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    for (thread, _, _, run, data) in open {
-        let entry = if run {
-            let mut run: CrewRun = from_json(&data)?;
-            run.stop(now);
-            NewEntry::run(&run)?
-        } else {
-            let mut member: CrewMember = from_json(&data)?;
-            member.stop(now);
-            NewEntry::member(&member, None)?
-        };
-        write(conn, &thread, &entry)?;
+    let open: Vec<(String, String, bool, String)> = readable(
+        "crew",
+        conn.prepare_cached(OPEN)?.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(3)?, row.get(4)?))
+        })?,
+    )?;
+    for (thread, item, run, data) in open {
+        match stopped(run, &data, now) {
+            Ok(entry) => write(conn, &thread, &entry)?,
+            Err(error) => pass_over("crew", &item, &error),
+        }
     }
     Ok(())
+}
+
+fn stopped(run: bool, data: &str, now: Millis) -> Result<NewEntry> {
+    if run {
+        let mut run: CrewRun = from_json(data)?;
+        run.stop(now);
+        NewEntry::run(&run)
+    } else {
+        let mut member: CrewMember = from_json(data)?;
+        member.stop(now);
+        NewEntry::member(&member, None)
+    }
 }
 
 /// Copies who belongs to the copied rows. `ids` leads from an old row to its copy.

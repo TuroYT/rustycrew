@@ -3,6 +3,8 @@
 //! Frames have the shape recorded from Claude Code 2.1. `RUSTYCREW_FAKE_OLD=1` acts
 //! like a version that takes the effort only at start and reports only running totals.
 //! `RUSTYCREW_FAKE_MODEL` is the model that the user set in the program.
+//! `RUSTYCREW_FAKE_RESUME` keeps it from resuming a conversation that exists: with `crash` it
+//! ends without a word, with `refuse` it says that something else is wrong.
 
 use crate::{
     scenario::{
@@ -33,6 +35,14 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         None => None,
     };
+    if let Some(id) = &options.resume
+        && let Ok(how) = std::env::var("RUSTYCREW_FAKE_RESUME")
+    {
+        return match how.as_str() {
+            "crash" => ExitCode::FAILURE,
+            _ => refuse_start(id, "config_file_invalid", "The settings are not valid JSON"),
+        };
+    }
     let session = match &options.resume {
         None => Session::new(),
         Some(id) => match Session::load(id).or_else(|| Session::from_transcript(id)) {
@@ -98,10 +108,14 @@ fn title_of(args: &[String], options: &Options) -> Option<Result<String, &'stati
 
 fn refuse_resume(id: &str) -> ExitCode {
     let error = format!("No conversation found with session ID: {id}");
+    refuse_start(id, "resume_target_not_found", &error)
+}
+
+fn refuse_start(id: &str, reason: &str, error: &str) -> ExitCode {
     let result = json!({
         "type": "result", "subtype": "error_during_execution", "is_error": true, "num_turns": 0,
         "session_id": id, "total_cost_usd": 0, "usage": {}, "modelUsage": {}, "errors": [error],
-        "startup_failure_reason": "resume_target_not_found", "uuid": new_id(),
+        "startup_failure_reason": reason, "uuid": new_id(),
     });
     println!("{result}");
     eprintln!("{error}");
