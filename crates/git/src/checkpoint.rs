@@ -58,7 +58,19 @@ impl Repo {
         finish(async move {
             let lock = tree_lock(&repo.top);
             let _reading = lock.read().await;
-            repo.save(&reference, &BTreeSet::new()).await.map(drop)
+            // Two checkpoints can write the same object at once, which Windows refuses to
+            // the second one. The object is there by then, so trying again succeeds.
+            let mut retries = 2;
+            loop {
+                match repo.save(&reference, &BTreeSet::new()).await {
+                    Err(GitError::Failed { message, .. })
+                        if retries > 0 && message.contains("unable to write") =>
+                    {
+                        retries -= 1;
+                    }
+                    saved => break saved.map(drop),
+                }
+            }
         })
         .await
     }
