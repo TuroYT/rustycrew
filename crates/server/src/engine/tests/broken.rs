@@ -471,10 +471,18 @@ async fn what_became_of_subagents_is_written_later() {
     world.refuse("crew", &["UPDATE"]);
     let done = world.start("subagent").await;
     world.settled(&done).await;
-    // Its turn ends while the subagent goes on.
+    // Its turn ends while the subagent goes on, for long enough to be stopped.
+    let slow = |settings: &mut Settings| {
+        let agent = settings.agents.get_mut(&"fake".into()).unwrap();
+        agent
+            .env
+            .insert("RUSTYCREW_FAKE_SPEED".into(), "0.1".into());
+    };
+    world.set(slow).await;
     let cut = world.start("bgagent").await;
-    let at_work = |view: &ThreadView| !view.crew.members.is_empty();
-    world.until(&cut, at_work).await;
+    let left_behind =
+        |view: &ThreadView| view.thread.status == ThreadStatus::Idle && view.thread.is_working();
+    world.until(&cut, left_behind).await;
     world.interrupt(&cut).await;
     world.settled(&cut).await;
     // Threads whose subagents are written down, and rows that say one is at work.
