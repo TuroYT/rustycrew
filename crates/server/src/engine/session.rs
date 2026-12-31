@@ -292,8 +292,7 @@ fn extras(driver: Driver, agent: Option<&AgentSettings>) -> ClaudeExtras {
     let agent = agent.filter(|_| driver == Driver::Claude);
     agent.map_or_else(ClaudeExtras::default, |agent| ClaudeExtras {
         chrome: agent.chrome,
-        // Claude Code offers Code Mode in a terminal only, so a saved "on" is not passed on.
-        code_mode: false,
+        code_mode: agent.code_mode,
     })
 }
 
@@ -328,11 +327,11 @@ mod tests {
             code_mode: true,
             ..AgentSettings::default()
         };
-        let passed = ClaudeExtras {
+        let both = ClaudeExtras {
             chrome: true,
-            code_mode: false,
+            code_mode: true,
         };
-        assert_eq!(extras(Driver::Claude, Some(&on)), passed);
+        assert_eq!(extras(Driver::Claude, Some(&on)), both);
         for driver in [Driver::Codex, Driver::Acp] {
             assert_eq!(extras(driver, Some(&on)), ClaudeExtras::default());
         }

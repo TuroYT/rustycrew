@@ -6,6 +6,11 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The Code Mode switch of 0.4.0 was locked by mistake: Claude Code does offer it to RustyCrew. It
+  works again. Claude in Chrome does not work with it.
+
 ## [0.4.0] - 2026-12-31
 
 Not tried yet: the French screens of the desktop and Android apps, resuming with a real agent after a
