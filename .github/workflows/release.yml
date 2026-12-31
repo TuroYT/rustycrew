@@ -1,8 +1,13 @@
 name: Release
 
-# A tag v* builds every archive and the Android app, checks them, publishes the release and updates
-# the packages of the AUR. If one build or check fails, nothing is published. A tag with a hyphen, such as
+# A tag v* builds every archive, checks them, publishes the release and updates the packages of the
+# AUR. If one of those builds or checks fails, nothing is published. A tag with a hyphen, such as
 # v1.2.0-rc.1, is a pre-release: it does not become the latest one, nor go to the AUR.
+#
+# The release does not wait for the Android app, which joins it once both are ready. Without the app the
+# run fails, but the release stays: "Re-run failed jobs" adds the app. "Re-run all jobs" cannot, because it
+# makes other files than the published ones, and stops at the release that exists. Immutable releases
+# must stay off in the settings of the repository.
 #
 # A manual run builds the same files but publishes nothing: take them from the run's artifacts. Its
 # Android app is not signed.
@@ -179,7 +184,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # Asked first, because without the key of the app there is no release. docs/ANDROID.md tells
+  # Asked first, to say at once that the release will lack the app. docs/ANDROID.md tells
   # how to make the key and its two secrets. They belong to the environment `release`, which only tags v*
   # may use: a run from a branch, whose workflow anyone who can push may have changed, never sees them.
   android-key:
@@ -201,10 +206,11 @@ jobs:
 
   android:
     name: Build the Android app
-    needs: [web, licenses, android-key]
+    # Not the web client: Gradle builds its own, at the same time.
+    needs: [licenses, android-key]
     # The question about the key is skipped in a manual run, which would skip this job too.
     if: >-
-      !cancelled() && needs.web.result == 'success' && needs.licenses.result == 'success' &&
+      !cancelled() && needs.licenses.result == 'success' &&
       (github.ref_type != 'tag' || needs.android-key.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -248,7 +254,8 @@ jobs:
   # A machine of its own: nothing that took part in the build runs next to the key.
   android-sign:
     name: Sign the Android app
-    needs: android
+    # The job of the web client checks the tag: nothing is signed for a wrong one.
+    needs: [web, android]
     if: github.ref_type == 'tag'
     environment: release
     runs-on: ubuntu-latest
@@ -277,17 +284,14 @@ jobs:
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: archive-android
+          # Not archive-*, which the job of the checksums collects.
+          name: signed-android
           path: dist/*
           if-no-files-found: error
 
   checksums:
     name: Checksums and attestations
-    needs: [build, windows, android-sign]
-    # The app is signed for a tag only, and a skipped job would skip this one by itself.
-    if: >-
-      !cancelled() && needs.build.result == 'success' && needs.windows.result == 'success' &&
-      (github.ref_type != 'tag' || needs.android-sign.result == 'success')
+    needs: [build, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -314,7 +318,7 @@ jobs:
 
   publish:
     name: Publish the release
-    if: "!cancelled() && github.ref_type == 'tag' && needs.checksums.result == 'success'"
+    if: github.ref_type == 'tag'
     needs: checksums
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -328,8 +332,8 @@ jobs:
         with:
           name: release-files
           path: files
-      - name: Every file is there, whole and signed
-        run: sh scripts/check-release.sh "$GITHUB_REF_NAME" files
+      - name: Every file but the Android app is there and whole
+        run: sh scripts/check-release.sh "$GITHUB_REF_NAME" files without-app
       # The release stays a draft until its last file is there: `gh` sees to it.
       - name: Publish
         env:
@@ -344,6 +348,51 @@ jobs:
           esac
           gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "RustyCrew ${TAG#v}" --notes-file notes.md "${kind[@]}"
+
+  android-attest:
+    name: Attest the Android app
+    if: github.ref_type == 'tag'
+    needs: android-sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-android
+          path: files
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: files/rustycrew-*
+
+  android-publish:
+    name: Add the Android app to the release
+    if: github.ref_type == 'tag'
+    needs: [publish, android-attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The published files, from this run: the sums start from them on every try.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-android
+          path: files
+      - name: Check it and add it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/add-android.sh "$GITHUB_REF_NAME" files
 
   # The packages rustycrew-bin and rustycrew-desktop-bin: packaging/aur/README.md. A failure here leaves
   # the release as it is, and the job can run again.

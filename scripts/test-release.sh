@@ -126,6 +126,85 @@ expect "files: a sum is missing" 1 "does not list each file" check
 rm "$files/SHA256SUMS"
 expect "files: no sums" 1 "SHA256SUMS is missing" check
 
+# The release before its Android app, then with it.
+early() { env -u APKSIGNER -u ANDROID_HOME sh "$here/check-release.sh" "$tag" "$files" "${1:-without-app}"; }
+make_release
+expect "early: the app is there already" 1 "android.apk is not a file of a release" early
+rm "$apk"
+expect "early: a sum of the app" 1 "does not list each file" early
+sum_release
+expect "early: complete" 0 "without the Android app" early
+expect "early: another word" 1 "can only be without-app" early apk
+rm "$files/rustycrew-$tag-windows-x86_64-setup.exe"
+sum_release
+expect "early: one is missing" 1 "setup.exe is missing" early
+
+# A made-up gh: the release is a folder. It fails as often as the file `refusals` says, and as --clobber
+# does, once the old file is gone.
+mkdir "$root/bin"
+cat >"$root/bin/gh" <<'GH'
+#!/bin/sh
+[ "$1 $2 $3 $5 $6" = "release upload v1.2.3 --clobber --repo" ] || { echo "unexpected: $*" >&2; exit 2; }
+echo "${4##*/}" >>"$FAKE/log"
+rm -f "$FAKE/release/${4##*/}"
+left=$(cat "$FAKE/refusals")
+[ "$left" = 0 ] || { echo $((left - 1)) >"$FAKE/refusals"; echo "HTTP 502" >&2; exit 1; }
+cp "$4" "$FAKE/release/"
+GH
+chmod 755 "$root/bin/gh"
+# publish REFUSALS: the release as it is before the app, and the files of the job that adds it.
+publish() {
+    make_release
+    grep -v android "$files/SHA256SUMS" >"$root/less" && cp "$root/less" "$files/SHA256SUMS"
+    rm -rf "$root/release" "$root/log"
+    cp -R "$files" "$root/release"
+    rm "$root/release/rustycrew-$tag-android.apk"
+    cp "$files/SHA256SUMS" "$root/first"
+    echo "$1" >"$root/refusals"
+}
+add() {
+    FAKE="$root" PATH="$root/bin:$PATH" GITHUB_REPOSITORY=o/r GH_PAUSE=0 APKSIGNER="$root/apksigner" \
+        SIGNED_BY="${signed_by:-$ours}" sh "$here/add-android.sh" "$tag" "$files"
+}
+published() { APKSIGNER="$root/apksigner" SIGNED_BY="$ours" sh "$here/check-release.sh" "$tag" "$root/release"; }
+publish 0
+expect "app: added" 0 "is in the release" add
+expect "app: the release is whole" 0 "are complete" published
+expect "app: the first sums stay as they were" 0 "" sh -c 'head -n 9 "$1" | cmp - "$2"' - "$root/release/SHA256SUMS" "$root/first"
+expect "app: the file goes before its sum" 0 "rustycrew-$tag-android.apk SHA256SUMS" sh -c 'paste -sd " " "$1"' - "$root/log"
+expect "app: added again" 0 "is in the release" add
+expect "app: still whole" 0 "are complete" published
+echo rebuilt >"$apk"
+expect "app: another build of it" 0 "is in the release" add
+expect "app: whole with the other build" 0 "are complete" published
+publish 2
+expect "app: GitHub refuses twice" 0 "is in the release" add
+expect "app: whole after refusals" 0 "are complete" published
+publish 3
+expect "app: GitHub refuses always" 1 "after 3 attempts" add
+expect "app: the first sums are still published" 0 "" cmp "$root/release/SHA256SUMS" "$root/first"
+expect "app: the next run adds it" 0 "is in the release" add
+expect "app: whole after the next run" 0 "are complete" published
+# The app went through and its sum did not: the release has no sums until the next run.
+publish 0
+cp "$apk" "$root/release/"
+rm "$root/release/SHA256SUMS"
+expect "app: run again without published sums" 0 "is in the release" add
+expect "app: the sums are back" 0 "are complete" published
+for case in "nobody:is not signed" "abcd:another key"; do
+    publish 0
+    signed_by="${case%%:*}"
+    expect "app: signed by $signed_by" 1 "${case#*:}" add
+    signed_by=""
+    expect "app: nothing was sent" 1 "" test -e "$root/log"
+done
+publish 0
+: >"$apk"
+expect "app: empty" 1 "android.apk is missing or empty" add
+rm "$apk"
+expect "app: missing" 1 "android.apk is missing or empty" add
+expect "app: nothing was sent without a file" 1 "" test -e "$root/log"
+
 # The packages.
 make_release
 sums="$files/SHA256SUMS"
