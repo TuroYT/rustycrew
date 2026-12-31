@@ -16,6 +16,14 @@ fn refused<T: std::fmt::Debug>(reply: Result<T, RpcError>) -> ErrorCode {
     reply.expect_err("the call was refused").code
 }
 
+/// Adds a folder as a person does who trusts it.
+fn trusted(path: &str, folder: &Path) -> ProjectAdd {
+    ProjectAdd {
+        path: path.into(),
+        trust: Some(folder.to_str().unwrap().into()),
+    }
+}
+
 fn put(folder: &Path, name: &str, text: &str) {
     let path = folder.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -521,7 +529,10 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
     );
 
     let crooked = format!("{}/alpha/../alpha", root.display());
-    let added = world.call(ProjectAdd { path: crooked }).await.unwrap();
+    let added = world
+        .call(trusted(&crooked, &root.join("alpha")))
+        .await
+        .unwrap();
     assert_eq!(added.path, root.join("alpha").to_str().unwrap());
     assert_eq!(
         (added.name.as_str(), added.is_git, added.missing),
@@ -530,6 +541,7 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
     let again = world
         .call(ProjectAdd {
             path: added.path.clone(),
+            trust: None,
         })
         .await
         .unwrap();
@@ -539,7 +551,8 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
         refused(
             world
                 .call(ProjectAdd {
-                    path: file.to_str().unwrap().into()
+                    path: file.to_str().unwrap().into(),
+                    trust: None,
                 })
                 .await
         ),
@@ -549,7 +562,8 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
         refused(
             world
                 .call(ProjectAdd {
-                    path: "~nobody/x".into()
+                    path: "~nobody/x".into(),
+                    trust: None,
                 })
                 .await
         ),
@@ -559,7 +573,8 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
         refused(
             world
                 .call(ProjectAdd {
-                    path: "relative".into()
+                    path: "relative".into(),
+                    trust: None,
                 })
                 .await
         ),
@@ -569,7 +584,8 @@ async fn folders_are_browsed_and_projects_added_by_their_real_path() {
         refused(
             world
                 .call(ProjectAdd {
-                    path: root.join("none").to_str().unwrap().into()
+                    path: root.join("none").to_str().unwrap().into(),
+                    trust: None,
                 })
                 .await
         ),
@@ -608,13 +624,16 @@ async fn a_project_can_be_made_from_nothing_or_cloned() {
         );
     }
 
-    let cloned = world
+    let refused_copy = world
         .call(ProjectClone {
             url: created.path.clone(),
             parent: world.dir.path().to_str().unwrap().into(),
         })
         .await
-        .unwrap();
+        .unwrap_err();
+    let path = refused_copy.untrusted.unwrap().path;
+    let trust = Some(path.clone());
+    let cloned = world.call(ProjectAdd { path, trust }).await.unwrap();
     assert!(cloned.is_git);
     assert_eq!(
         cloned.path,
@@ -749,7 +768,16 @@ async fn projects_are_ordered_as_asked() {
     for name in ["a", "b", "c"] {
         fs::create_dir(dir.path().join(name)).unwrap();
         let path = dir.path().join(name).to_str().unwrap().to_owned();
-        ids.push(world.call(ProjectAdd { path }).await.unwrap().id);
+        ids.push(
+            world
+                .call(ProjectAdd {
+                    trust: Some(path.clone()),
+                    path,
+                })
+                .await
+                .unwrap()
+                .id,
+        );
     }
     let order = |projects: Vec<Project>| projects.into_iter().map(|p| p.id).collect::<Vec<_>>();
     assert_eq!(order(world.app.store.projects().await.unwrap()), ids);
@@ -1310,9 +1338,7 @@ async fn a_folder_that_is_not_a_repository_has_no_git_state() {
     let plain = tempfile::tempdir().unwrap();
     let path = canonicalize(plain.path()).unwrap();
     let project = world
-        .call(ProjectAdd {
-            path: path.to_str().unwrap().into(),
-        })
+        .call(trusted(path.to_str().unwrap(), &path))
         .await
         .unwrap();
     let new = crate::engine::NewThread {

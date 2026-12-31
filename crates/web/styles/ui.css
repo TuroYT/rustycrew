@@ -955,6 +955,17 @@ body:has(.dialog-alert[open]) .dialog:not(.dialog-alert) {
 .dialog-alert .dialog-head {
   padding-bottom: 0.5rem;
 }
+.question-paths {
+  margin: 0 0 0.75rem;
+  padding: 0;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  list-style: none;
+}
+.question-paths > li + li {
+  margin-top: 0.375rem;
+}
 
 .sheet {
   width: calc(100% - 3rem);

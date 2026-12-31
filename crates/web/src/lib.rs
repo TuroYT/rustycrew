@@ -40,6 +40,7 @@ mod t3_import;
 pub mod thread;
 pub mod thread_actions;
 mod tone;
+mod trust;
 pub mod ui;
 mod usage;
 mod welcome;

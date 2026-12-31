@@ -89,9 +89,16 @@ rpcs! {
     /// Lists folders of the server to pick a project. `None` starts at the home folder.
     private FoldersBrowse { path: Option<String> } -> FolderListing;
     /// Registers an existing folder. Adding a known path returns the existing project.
-    write ProjectAdd { path: String } -> Project;
+    /// A new one is refused with [`RpcError::untrusted`] until a person vouched for it.
+    write ProjectAdd {
+        path: String,
+        /// The folder that the person said yes to, as the refusal named it.
+        #[serde(default)]
+        trust: Option<String>,
+    } -> Project;
     /// Creates a folder with `git init` and a first commit.
     write ProjectCreate { parent: String, name: String } -> Project;
+    /// Refused with [`RpcError::untrusted`] once the copy is there: [`ProjectAdd`] opens it.
     write ProjectClone { url: String, parent: String } -> Project;
     /// The project of threads that have none, made when it is first asked for.
     write ProjectScratch {} -> Project;
@@ -285,6 +292,9 @@ rpcs! {
         /// Where the thread goes. `None` takes the project of the folder the session ran in,
         /// which becomes one if needed.
         project_id: Option<ProjectId>,
+        /// As in [`ProjectAdd`], for a folder that becomes a project.
+        #[serde(default)]
+        trust: Option<String>,
     } -> Thread;
 
     // Terminals
@@ -349,7 +359,13 @@ rpcs! {
     private ImportPreview { folder: Option<String> } -> ImportPlan;
     /// Takes over the lines of the preview that are named, read again. Those with a
     /// [`ImportPref`] are for the client to write.
-    write ImportApply { folder: Option<String>, lines: Vec<String> } -> ImportResult;
+    write ImportApply {
+        folder: Option<String>,
+        lines: Vec<String>,
+        /// Each [`ImportLine::untrusted`] that the person said yes to. The others fail.
+        #[serde(default)]
+        trust: Vec<String>,
+    } -> ImportResult;
     /// `utc_offset_minutes` is east-positive and sets where days begin.
     read UsageGet {
         since: Millis,

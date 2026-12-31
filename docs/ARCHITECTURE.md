@@ -335,6 +335,13 @@ Access to RustyCrew is access to the machine. The version for users is in the
   marked as not to be trusted. Nothing of a page or an agent gets into
   the arguments of the browser.
 - Environment variables of agents are write-only: clients receive a placeholder.
+- A folder becomes a project only once a person vouched for it (`server/api/trust`). Git, agents,
+  terminals, actions and schedules all need a project, so nothing starts in a folder before that.
+  `ProjectAdd`, `ProjectClone`, `SessionImport` and `ImportApply` are refused with
+  `RpcError::untrusted`, before git is asked anything; the client asks, and calls again with the
+  canonical path as `trust`. No tool of `mcp` adds a folder. Exempt are folders that the server made
+  and worktrees that the repository of a project names itself. Every row of `projects` is trusted:
+  add no other way to write one.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.
 - Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`, `SkillsList`,

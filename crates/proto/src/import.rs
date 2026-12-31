@@ -97,6 +97,9 @@ pub struct ImportLine {
     pub wanted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pref: Option<ImportPref>,
+    /// The folder that becomes a project, which a person has to vouch for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -186,6 +186,7 @@ pub mod tests {
             notes: Vec::new(),
             wanted,
             pref: None,
+            untrusted: None,
         }
     }
 

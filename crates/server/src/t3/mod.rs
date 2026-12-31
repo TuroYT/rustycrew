@@ -131,6 +131,7 @@ fn line(id: String, title: impl Into<String>) -> ImportLine {
         notes: Vec::new(),
         wanted: false,
         pref: None,
+        untrusted: None,
     }
 }
 

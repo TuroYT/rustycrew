@@ -502,7 +502,23 @@ async fn importing_does_what_the_preview_says_and_nothing_the_second_time() {
     let apply = ImportApply {
         folder: folder.clone(),
         lines: lines.clone(),
+        trust: first
+            .lines()
+            .filter_map(|line| line.untrusted.clone())
+            .collect(),
     };
+    let unasked = ImportApply {
+        lines: lines
+            .iter()
+            .filter(|id| id.starts_with("project:"))
+            .cloned()
+            .collect(),
+        trust: Vec::new(),
+        ..apply.clone()
+    };
+    let refused = call(&world, unasked).await.unwrap();
+    assert_eq!((refused.done.len(), refused.failed.len()), (0, 2));
+    assert_eq!(world.app.store.projects().await.unwrap().len(), 1);
     let result = call(&world, apply.clone()).await.unwrap();
     assert!(result.failed.is_empty(), "{:#?}", result.failed);
     assert_eq!(result.done.len(), lines.len());
@@ -547,6 +563,7 @@ async fn only_the_chosen_lines_are_taken_and_a_missing_agent_says_so() {
     let choose = |lines: &[&str]| ImportApply {
         folder: Some(theirs.path().to_str().unwrap().to_owned()),
         lines: lines.iter().map(|id| (*id).to_owned()).collect(),
+        trust: Vec::new(),
     };
     let nothing = call(&world, choose(&[])).await.unwrap();
     assert_eq!(nothing, ImportResult::default());
@@ -578,6 +595,7 @@ async fn only_this_machine_may_import() {
     let apply = ImportApply {
         folder,
         lines: vec!["setting:workspace".into()],
+        trust: Vec::new(),
     };
     let (client, _frames) = world.app.hub.connect();
     for access in [Access::Full, Access::ReadOnly] {

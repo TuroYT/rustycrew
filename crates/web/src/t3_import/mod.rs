@@ -97,6 +97,15 @@ impl Importer {
         self.failed.set(None);
         let (own, others) = self.chosen();
         spawn_local(async move {
+            let trust: Vec<String> = others
+                .iter()
+                .filter_map(|line| line.untrusted.clone())
+                .collect();
+            let folders: Vec<_> = trust.iter().map(crate::trust::at).collect();
+            if !crate::trust::ask(self.app, &folders).await {
+                let _ = self.busy.try_set(false);
+                return;
+            }
             // Browsers only listen to this right after a click.
             let turns_on = own.iter().any(is_notifications);
             let allowed = !turns_on || crate::notify::ask_permission().await;
@@ -105,7 +114,12 @@ impl Importer {
             } else {
                 let lines = others.into_iter().map(|line| line.id).collect();
                 let folder = self.folder.get_value();
-                self.app.net.call(ImportApply { folder, lines }).await
+                let call = ImportApply {
+                    folder,
+                    lines,
+                    trust,
+                };
+                self.app.net.call(call).await
             };
             let _ = self.busy.try_set(false);
             match result {

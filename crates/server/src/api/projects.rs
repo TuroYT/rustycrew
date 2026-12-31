@@ -1,6 +1,9 @@
 //! Adding, editing and removing projects.
 
-use super::{Reply, conflict, git_error, invalid, paths};
+use super::{
+    Reply, conflict, git_error, invalid, paths,
+    trust::{self, Word},
+};
 use crate::api::{existing_project, existing_thread};
 use crate::{
     Shared,
@@ -28,7 +31,7 @@ static EDITING: Mutex<()> = Mutex::const_new(());
 pub async fn add(app: &Shared, call: ProjectAdd) -> Reply<Project> {
     let folder = folder(&call.path).await?;
     let _alone = EDITING.lock().await;
-    register(app, &folder).await
+    register(app, &folder, Word::Person(call.trust.as_deref())).await
 }
 
 pub async fn create(app: &Shared, call: ProjectCreate) -> Reply<Project> {
@@ -36,9 +39,10 @@ pub async fn create(app: &Shared, call: ProjectCreate) -> Reply<Project> {
     let parent = folder(&call.parent).await?;
     let _alone = EDITING.lock().await;
     let repo = Repo::create(&parent.join(name)).await.map_err(git_error)?;
-    register(app, repo.root()).await
+    register(app, repo.root(), Word::Ours).await
 }
 
+/// The copy holds the files of somebody else: the person is asked about it once it is there.
 pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     let url = call.url.trim();
     if url.is_empty() {
@@ -59,7 +63,7 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     let cloned = Repo::clone_watched(url, &parent, running.watch()).await;
     let repo = running.end(cloned).map_err(git_error)?;
     let _alone = EDITING.lock().await;
-    register(app, repo.root()).await
+    register(app, repo.root(), Word::Person(None)).await
 }
 
 /// The project of the threads that have none. Its folder follows the data folder of the
@@ -103,7 +107,7 @@ pub async fn from_thread(app: &Shared, id: &ThreadId) -> Reply<Project> {
         .await
         .map_err(internal)?
         .is_none();
-    let mut project = register(app, folder).await?;
+    let mut project = register(app, folder, Word::Ours).await?;
     if is_new && let Ok(name) = clean_name(&thread.title) {
         project.name = name;
         project = save(app, project).await?;
@@ -150,11 +154,17 @@ pub(crate) fn has_repository(folder: &Path) -> bool {
         .any(|folder| folder.join(".git").exists())
 }
 
-/// The project of this folder, made if it does not exist. The caller holds [`EDITING`].
-async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
+/// The project of this folder, made if it does not exist and somebody vouches for it. The caller
+/// holds [`EDITING`].
+async fn register(app: &Shared, folder: &Path, word: Word<'_>) -> Reply<Project> {
     let canonical = paths::canonical(folder)?;
     let path = paths::text(&canonical)?;
     let known = app.store.project_by_path(&path).await.map_err(internal)?;
+    let projects = app.store.projects().await.map_err(internal)?;
+    if known.is_none() {
+        // Before git: what the folder holds decides what git runs.
+        trust::check(&canonical, word, &projects)?;
+    }
     let repo = match Repo::discover(&canonical).await {
         Ok(repo) => repo,
         // Taken for a plain folder, it would stay one: say what is wrong instead.
@@ -179,7 +189,7 @@ async fn register(app: &Shared, folder: &Path) -> Reply<Project> {
         known.default_branch = default_branch;
         return save(app, known).await;
     }
-    let position = next_position(&app.store.projects().await.map_err(internal)?);
+    let position = next_position(&projects);
     let name = canonical
         .file_name()
         .and_then(|name| name.to_str())

@@ -92,8 +92,18 @@ impl Sessions {
             agent: "fake".into(),
             id: id.into(),
             project_id,
+            trust: None,
         };
-        self.world.call(call).await
+        let reply = self.world.call(call.clone()).await;
+        let Err(RpcError {
+            untrusted: Some(folder),
+            ..
+        }) = reply
+        else {
+            return reply;
+        };
+        let trust = Some(folder.path);
+        self.world.call(SessionImport { trust, ..call }).await
     }
 
     async fn view(&self, id: &ThreadId) -> ThreadView {
@@ -575,6 +585,7 @@ async fn what_this_server_wrote_and_what_is_unknown_is_refused() {
         agent: "nobody".into(),
         id: FIRST.into(),
         project_id: None,
+        trust: None,
     };
     let refused = sessions.world.call(call).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::Invalid);
@@ -620,6 +631,7 @@ async fn agents_with_the_same_files_count_as_one_and_the_installed_one_goes_on()
         agent: "aa-gone".into(),
         id: FIRST.into(),
         project_id: None,
+        trust: None,
     };
     assert_eq!(sessions.world.call(call).await.unwrap().id, thread.id);
 }
@@ -652,6 +664,7 @@ async fn a_session_listed_before_the_agents_answered_is_imported_with_one_that_i
         agent: session.agent,
         id: FIRST.into(),
         project_id: None,
+        trust: None,
     };
     let import = sessions.world.call(call);
     let look = async {
@@ -665,4 +678,23 @@ async fn a_session_listed_before_the_agents_answered_is_imported_with_one_that_i
     assert!(texts(&view).last().unwrap().contains("One"));
     // Known by now, whatever was listed.
     assert_eq!(sessions.only().await.1.agent.as_str(), "fake");
+}
+
+#[tokio::test]
+async fn a_folder_that_only_claims_to_be_a_worktree_is_not_worked_in() {
+    let sessions = Sessions::new().await;
+    let project = sessions.project();
+    let root = canonicalize(sessions.world.dir.path()).unwrap();
+    let tree = root.join("tree");
+    let add = ["worktree", "add", "-q", "-b", "fix", tree.to_str().unwrap()];
+    crate::api::harness::git(&project, &add);
+    let copy = root.join("copy");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(tree.join(".git"), copy.join(".git")).unwrap();
+    let records = [asked(&copy, 1, "Fix it"), answered(&copy, 2, "Fixed")];
+    sessions.write(&copy, FIRST, &records);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    assert_eq!(thread.project_id, sessions.world.project.id);
+    assert_eq!(Path::new(&thread.workspace.path), project);
+    assert!(!thread.workspace.borrowed);
 }

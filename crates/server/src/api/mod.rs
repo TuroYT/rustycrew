@@ -18,6 +18,7 @@ mod sessions;
 pub(crate) mod settings;
 mod skills;
 mod threads;
+mod trust;
 mod watch;
 pub(crate) mod workspace;
 mod workspace_files;

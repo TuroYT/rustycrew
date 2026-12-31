@@ -14,6 +14,9 @@ pub struct ImportArgs {
     /// Import. Without it, only shows what would change
     #[arg(long)]
     pub yes: bool,
+    /// Also add the folders that become projects: their files can then start programs
+    #[arg(long, requires = "yes")]
+    pub trust_folders: bool,
     /// Folder of T3 Code [default: T3CODE_HOME, then ~/.t3]
     #[arg(long, value_name = "FOLDER")]
     pub folder: Option<std::path::PathBuf>,
@@ -31,17 +34,35 @@ pub async fn run(args: ImportArgs) -> anyhow::Result<ExitCode> {
             folder: folder.clone(),
         })
         .await?;
-    let lines = wanted(&plan);
+    let mut lines = wanted(&plan);
+    let mut trust = untrusted(&plan, &lines);
     if !args.yes {
         print!("{}", preview(&plan));
         println!("{}", next_step(lines.len()));
+        if !trust.is_empty() {
+            print!("{}", trust_step(&trust));
+        }
         return Ok(ExitCode::SUCCESS);
+    }
+    if !args.trust_folders && !trust.is_empty() {
+        print!("{}", trust_step(&trust));
+        trust.clear();
+        lines.retain(|id| {
+            let mut all = plan.lines();
+            !all.any(|line| line.id == *id && line.untrusted.is_some())
+        });
     }
     if lines.is_empty() {
         println!("There is nothing to import.");
         return Ok(ExitCode::SUCCESS);
     }
-    let result = server.call(ImportApply { folder, lines }).await?;
+    let result = server
+        .call(ImportApply {
+            folder,
+            lines,
+            trust,
+        })
+        .await?;
     print!("{}", outcome(&result));
     Ok(if result.failed.is_empty() {
         ExitCode::SUCCESS
@@ -89,6 +110,22 @@ fn wanted(plan: &ImportPlan) -> Vec<String> {
         .lines()
         .filter(|line| line.wanted && line.pref.is_none());
     lines.map(|line| line.id.clone()).collect()
+}
+
+/// The folders among `lines` that become projects.
+fn untrusted(plan: &ImportPlan, lines: &[String]) -> Vec<String> {
+    let chosen = plan.lines().filter(|line| lines.contains(&line.id));
+    chosen.filter_map(|line| line.untrusted.clone()).collect()
+}
+
+fn trust_step(folders: &[String]) -> String {
+    let mut text = String::from(
+        "These folders are only added with --yes --trust-folders. Files in them can then start programs, so check where they come from:\n",
+    );
+    for folder in folders {
+        let _ = writeln!(text, "  {}", plain(folder));
+    }
+    text
 }
 
 fn next_step(count: usize) -> String {
@@ -205,6 +242,7 @@ mod tests {
             notes: Vec::new(),
             wanted,
             pref: None,
+            untrusted: None,
         }
     }
 
@@ -262,6 +300,7 @@ mod tests {
         let apply = ImportApply {
             folder: folder.clone(),
             lines,
+            trust: Vec::new(),
         };
         let result = server.call(apply).await.unwrap();
         assert_eq!((result.done.len(), result.failed.len()), (1, 0));

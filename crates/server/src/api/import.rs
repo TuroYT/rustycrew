@@ -87,7 +87,7 @@ pub async fn apply(
     let chosen: HashSet<String> = call.lines.into_iter().collect();
     let mut result = ImportResult::default();
     save_settings(app, device, &profile, &chosen, &mut result).await?;
-    save_projects(app, &profile, &chosen, &mut result).await?;
+    save_projects(app, &profile, &chosen, &call.trust, &mut result).await?;
     Ok(result)
 }
 
@@ -126,6 +126,7 @@ async fn save_projects(
     app: &Shared,
     profile: &Profile,
     chosen: &HashSet<String>,
+    trust: &[String],
     result: &mut ImportResult,
 ) -> Reply<()> {
     // As they are now: an agent that was not taken cannot be the default of a project.
@@ -134,7 +135,7 @@ async fn save_projects(
     let wanted = t3::projects(&settings, &known, profile).into_iter();
     for wanted in wanted.filter(|wanted| chosen.contains(&wanted.line.id)) {
         let done = match &wanted.folder {
-            Some(folder) => save_project(app, folder, &wanted).await,
+            Some(folder) => save_project(app, folder, trust, &wanted).await,
             None if wanted.line.state == ImportState::Same => continue,
             None => {
                 result.failed.push(wanted.line);
@@ -153,10 +154,11 @@ async fn save_projects(
     Ok(())
 }
 
-async fn save_project(app: &Shared, folder: &str, wanted: &Wanted) -> Reply<()> {
+async fn save_project(app: &Shared, folder: &str, trust: &[String], wanted: &Wanted) -> Reply<()> {
     // Checks the path again, like one that a person typed.
     let path = folder.to_owned();
-    let registered = projects::add(app, ProjectAdd { path }).await?;
+    let trust = trust.iter().find(|trusted| **trusted == path).cloned();
+    let registered = projects::add(app, ProjectAdd { path, trust }).await?;
     let project = wanted.over(&registered);
     if project != registered {
         projects::update(app, ProjectUpdate { project }).await?;

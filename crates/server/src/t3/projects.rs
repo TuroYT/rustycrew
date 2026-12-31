@@ -290,6 +290,7 @@ fn wanted(
             changes,
             notes,
             wanted: state.is_open(),
+            untrusted: ours.is_none().then(|| folder.to_owned()),
             ..line(id, theirs.name())
         },
         folder: state.is_open().then(|| folder.to_owned()),

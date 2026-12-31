@@ -10,11 +10,11 @@ async fn a_folder_that_became_a_repository_is_one_once_added_again() {
     let folder = world.path("plain é");
     std::fs::create_dir(&folder).unwrap();
     let path = folder.to_str().unwrap().to_owned();
-    let plain = client.call(ProjectAdd { path: path.clone() }).await;
+    let plain = client.trust(&path).await;
     assert!(!plain.is_git);
 
     git(&folder, &world.path("user"), &["init", "-q"]);
-    let again = client.call(ProjectAdd { path: path.clone() }).await;
+    let again = client.trust(&path).await;
     assert!(again.is_git);
     assert_eq!(again.id, plain.id);
     client
@@ -26,6 +26,7 @@ async fn a_folder_that_became_a_repository_is_one_once_added_again() {
     let error = client
         .refused(ProjectAdd {
             path: format!("{path}/nowhere"),
+            trust: None,
         })
         .await;
     assert!(error.message.contains("nowhere"), "{error:?}");

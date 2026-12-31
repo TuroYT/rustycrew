@@ -21,6 +21,10 @@ pub struct Question {
     pub title: String,
     /// What will happen, and what will not.
     pub body: String,
+    /// Paths it is about, shown in full above the text.
+    paths: Vec<String>,
+    /// The button that changes nothing. `None` says Cancel.
+    refuse: Option<String>,
 }
 
 impl Question {
@@ -28,7 +32,21 @@ impl Question {
         Self {
             title: title.into(),
             body: body.into(),
+            paths: Vec::new(),
+            refuse: None,
         }
+    }
+
+    #[must_use]
+    pub fn about(mut self, paths: impl IntoIterator<Item = String>) -> Self {
+        self.paths = paths.into_iter().collect();
+        self
+    }
+
+    #[must_use]
+    pub fn refuse(mut self, label: impl Into<String>) -> Self {
+        self.refuse = Some(label.into());
+        self
     }
 }
 
@@ -110,6 +128,13 @@ fn question(
     asked: RwSignal<Option<Asked>>,
 ) -> impl IntoView {
     let close = move || asked.set(None);
+    let Question {
+        title,
+        body,
+        paths,
+        refuse,
+    } = question;
+    let refuse = refuse.unwrap_or_else(|| common::CANCEL.get().to_owned());
     let footer = move || {
         let choices = choices
             .into_iter()
@@ -123,14 +148,19 @@ fn question(
             .collect_view();
         view! {
             // First in line for the focus: Enter alone must not destroy anything.
-            <Button attr:autofocus=true on:click=move |_| close()>{common::CANCEL.get()}</Button>
+            <Button attr:autofocus=true on:click=move |_| close()>{refuse}</Button>
             {choices}
         }
         .into_any()
     };
     view! {
-        <AlertDialog title=question.title on_close=move |()| close() footer=Box::new(footer)>
-            {question.body}
+        <AlertDialog title on_close=move |()| close() footer=Box::new(footer)>
+            {(!paths.is_empty()).then(|| view! {
+                <ul class="question-paths" dir="ltr">
+                    {paths.into_iter().map(|path| view! { <li>{path}</li> }).collect_view()}
+                </ul>
+            })}
+            {body}
         </AlertDialog>
     }
 }

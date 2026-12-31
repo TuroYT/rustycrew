@@ -111,6 +111,7 @@ impl Finder {
             .filter(|_| is_gone(folder) && !goes_on);
         Wanted {
             no_project: is_gone(folder) && !goes_on && into.is_none(),
+            new_project: becomes_project(folder, goes_on).then(|| folder.path.clone()),
             ..Wanted::new(session, into)
         }
     }
@@ -170,7 +171,8 @@ impl Finder {
             }
             self.opening.set(None);
             match done {
-                Ok(()) => self.app.ui.close_overlay(),
+                Ok(true) => self.app.ui.close_overlay(),
+                Ok(false) => {}
                 Err(error) => self.failed.set(Some(error.message)),
             }
         });
@@ -200,6 +202,11 @@ impl Finder {
         }
         options
     }
+}
+
+/// Whether importing a session of this folder makes a project of it.
+fn becomes_project(folder: &SessionFolder, goes_on: bool) -> bool {
+    folder.project_id.is_none() && !is_gone(folder) && !goes_on
 }
 
 /// Lists past sessions, those of one project first when it is given.

@@ -7,7 +7,7 @@
 
 mod places;
 
-use super::{Reply, conflict, drafts, invalid, not_found, paths, projects};
+use super::{Reply, conflict, drafts, invalid, not_found, paths, projects, trust::is_worktree_of};
 use crate::api::NO_PROJECT;
 use crate::util::lock;
 use crate::{
@@ -525,7 +525,8 @@ pub async fn import(app: &Shared, call: SessionImport) -> Reply<Thread> {
         return Err(invalid("Nothing was said in this session."));
     }
     let agent = able(app, &settings, &keeper, call.agent).await;
-    let (project, workspace) = destination(app, call.project_id, &glance, &title).await?;
+    let (project, workspace) =
+        destination(app, call.project_id, call.trust, &glance, &title).await?;
     let default = project.default_config.clone();
     let default = default.unwrap_or_else(|| settings.default_config.clone());
     let model = history.model.or(glance.model.clone());
@@ -551,6 +552,7 @@ pub async fn import(app: &Shared, call: SessionImport) -> Reply<Thread> {
 async fn destination(
     app: &Shared,
     chosen: Option<ProjectId>,
+    trust: Option<String>,
     glance: &Glance,
     title: &str,
 ) -> Reply<(Project, Workspace)> {
@@ -582,7 +584,7 @@ async fn destination(
         }
         (None, Some(place)) if !place.missing => {
             let path = paths::text(&place.folder)?;
-            projects::add(app, ProjectAdd { path }).await?
+            projects::add(app, ProjectAdd { path, trust }).await?
         }
         _ => {
             return Err(conflict(format!(
@@ -598,7 +600,8 @@ async fn destination(
     let worktree = place
         .filter(|place| place.project.as_ref().is_none_or(|id| *id == project.id))
         .filter(|place| Path::new(&project.path) == place.folder)
-        .and_then(|place| place.worktree);
+        .and_then(|place| place.worktree)
+        .filter(|folder| is_worktree_of(folder, Path::new(&project.path)));
     let workspace = match worktree {
         Some(folder) => Workspace {
             kind: WorkspaceKind::Worktree,

@@ -13,6 +13,14 @@ All notable changes to this project are written here. The format follows
 - The Code Mode switch of 0.4.0 was locked by mistake: Claude Code does offer it to RustyCrew. It
   works again. Claude in Chrome does not work with it.
 
+### Security
+
+- RustyCrew asks "Do you trust this folder?" before a folder becomes a project: added by hand, cloned,
+  found on the computer, or brought in with past sessions or from T3 Code. Until you say yes it
+  starts nothing there. A project received as an archive could run a program through its git settings
+  as soon as it was opened. Projects you already have are not asked about.
+- `rustycrew import-t3-code --yes` adds new projects only with `--trust-folders`.
+
 ## [0.4.0] - 2026-12-31
 
 Not tried yet: the French screens of the desktop and Android apps, resuming with a real agent after a
