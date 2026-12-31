@@ -153,6 +153,11 @@ impl Repo {
         exec::finish(async move { history::create(&path).await }).await
     }
 
+    /// Where [`Repo::clone`] puts the copy.
+    pub fn clone_target(url: &str, parent: &Path) -> Result<PathBuf> {
+        Ok(parent.join(remote::folder_name(url.trim())?))
+    }
+
     /// Clones into `parent/<name from url>`.
     pub async fn clone(url: &str, parent: &Path) -> Result<Self> {
         Self::clone_watched(url, parent, Watch::default()).await

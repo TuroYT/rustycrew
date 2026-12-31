@@ -126,7 +126,7 @@ async fn save_projects(
     app: &Shared,
     profile: &Profile,
     chosen: &HashSet<String>,
-    trust: &[String],
+    trust: &[UntrustedFolder],
     result: &mut ImportResult,
 ) -> Reply<()> {
     // As they are now: an agent that was not taken cannot be the default of a project.
@@ -154,10 +154,15 @@ async fn save_projects(
     Ok(())
 }
 
-async fn save_project(app: &Shared, folder: &str, trust: &[String], wanted: &Wanted) -> Reply<()> {
+async fn save_project(
+    app: &Shared,
+    folder: &str,
+    trust: &[UntrustedFolder],
+    wanted: &Wanted,
+) -> Reply<()> {
     // Checks the path again, like one that a person typed.
     let path = folder.to_owned();
-    let trust = trust.iter().find(|trusted| **trusted == path).cloned();
+    let trust = trust.iter().find(|trusted| trusted.path == path).cloned();
     let registered = projects::add(app, ProjectAdd { path, trust }).await?;
     let project = wanted.over(&registered);
     if project != registered {

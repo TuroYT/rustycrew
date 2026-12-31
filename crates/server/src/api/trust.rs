@@ -22,32 +22,42 @@ const MAX_GIT_FILE: u64 = 64 * 1024;
 pub enum Word<'a> {
     /// RustyCrew made the folder itself.
     Ours,
-    /// The folder that a person was asked about and said yes to.
-    Person(Option<&'a str>),
+    /// What a person was asked about and said yes to.
+    Person(Option<&'a UntrustedFolder>),
 }
 
 /// Refuses a folder that nobody vouched for. `folder` is canonical.
 pub fn check(folder: &Path, word: Word<'_>, projects: &[Project]) -> Reply<()> {
-    let path = paths::text(folder)?;
-    let vouched = match word {
-        Word::Ours => true,
-        // Compared in full: a link that leads elsewhere since the question is another folder.
-        Word::Person(said) => said == Some(path.as_str()),
-    };
-    if vouched
-        || projects
-            .iter()
-            .any(|project| is_worktree_of(folder, Path::new(&project.path)))
-    {
+    let Word::Person(said) = word else {
         return Ok(());
+    };
+    match question(folder, projects)? {
+        // Compared in full: a link or a `.git` file that leads elsewhere since the question
+        // makes it another one.
+        Some(asked) if said != Some(&asked) => Err(refusal(asked)),
+        _ => Ok(()),
     }
-    Err(refusal(UntrustedFolder {
-        repository: outside(folder),
-        path,
-    }))
 }
 
-fn refusal(folder: UntrustedFolder) -> RpcError {
+/// What to ask a person about a folder that is not a project. `None` for the worktrees of
+/// `projects`. `folder` is canonical.
+pub fn question(folder: &Path, projects: &[Project]) -> Reply<Option<UntrustedFolder>> {
+    let known = |project: &Project| is_worktree_of(folder, Path::new(&project.path));
+    if projects.iter().any(known) {
+        return Ok(None);
+    }
+    describe(folder).map(Some)
+}
+
+/// A canonical folder as a person has to see it.
+pub fn describe(folder: &Path) -> Reply<UntrustedFolder> {
+    Ok(UntrustedFolder {
+        path: paths::text(folder)?,
+        repository: outside(folder),
+    })
+}
+
+pub fn refusal(folder: UntrustedFolder) -> RpcError {
     let message = format!(
         "Nobody said yet that {} can be trusted, so it was not opened. If this page did not ask you, update the app and try again.",
         folder.path
@@ -134,7 +144,11 @@ mod tests {
     }
 
     fn asked(folder: &Path, said: Option<&str>) -> Option<UntrustedFolder> {
-        let refused = check(folder, Word::Person(said), &[]).err()?;
+        let said = said.map(|path| UntrustedFolder {
+            path: path.into(),
+            repository: None,
+        });
+        let refused = check(folder, Word::Person(said.as_ref()), &[]).err()?;
         assert_eq!(refused.code, ErrorCode::Conflict);
         Some(refused.untrusted.unwrap())
     }
@@ -154,6 +168,23 @@ mod tests {
         assert!(asked(&folder.join("sub"), Some(path)).is_some());
         assert!(asked(&root, Some(path)).is_some());
         assert!(check(&folder, Word::Ours, &[]).is_ok());
+    }
+
+    #[test]
+    fn a_yes_must_name_the_repository_outside() {
+        let (_dir, root) = world();
+        let folder = root.join("zip/sub");
+        let path = folder.to_str().unwrap();
+        // A question that did not show it was not about this.
+        let told = asked(&folder, Some(path)).unwrap();
+        assert_eq!(told.repository.as_deref(), root.join("zip").to_str());
+        assert!(check(&folder, Word::Person(Some(&told)), &[]).is_ok());
+        // It leads elsewhere since.
+        let git = format!("gitdir: {}\n", root.join("app/.git").display());
+        fs::write(folder.join(".git"), git).unwrap();
+        let now = check(&folder, Word::Person(Some(&told)), &[]).unwrap_err();
+        let now = now.untrusted.unwrap().repository;
+        assert_eq!(now.as_deref(), root.join("app").to_str());
     }
 
     #[test]
@@ -179,7 +210,9 @@ mod tests {
         let text = |path: &str| Some(root.join(path).to_str().unwrap().to_owned());
         assert_eq!(outside(&root.join("zip")), None);
         assert_eq!(outside(&root.join("zip/sub/deep")), text("zip"));
-        assert_eq!(outside(&root.join("copy")), text("app/.git/worktrees/fix"));
+        let entry = canonicalize(root.join("app/.git/worktrees/fix")).unwrap();
+        let entry = entry.to_str().map(str::to_owned);
+        assert_eq!(outside(&root.join("copy")), entry);
         fs::write(root.join("plain/.git"), "gitdir: ../zip/.git").unwrap();
         assert_eq!(outside(&root.join("plain")), text("zip"));
         fs::write(root.join("plain/.git"), "").unwrap();

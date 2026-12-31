@@ -47,7 +47,7 @@ fn line(id: &str, title: &str, state: ImportState, changes: &[Told]) -> ImportLi
         pref: None,
         untrusted: folder
             .filter(|_| state == ImportState::New)
-            .map(|(_, _, path)| (*path).to_owned()),
+            .map(|(_, _, path)| super::untrusted_folder(path)),
     }
 }
 

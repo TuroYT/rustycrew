@@ -112,17 +112,16 @@ impl Import {
             })
         });
         spawn_local(async move {
-            let folders: Vec<_> = paths.iter().map(crate::trust::at).collect();
-            if !crate::trust::ask(this.app, &folders).await {
+            let Some(mut trusted) = crate::trust::ask_about(this.app, &paths).await else {
                 let _ = this.busy.try_set(false);
                 return;
-            }
+            };
             let mut first = None;
             let mut added = BTreeSet::new();
             for path in paths {
                 let reply = this.app.net.call(ProjectAdd {
                     path: path.clone(),
-                    trust: Some(path.clone()),
+                    trust: trusted.remove(&path),
                 });
                 match reply.await {
                     Ok(project) => {

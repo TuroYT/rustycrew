@@ -145,14 +145,17 @@ fn missing(what: &str) -> RpcError {
     )
 }
 
+fn untrusted_folder(path: &str) -> UntrustedFolder {
+    UntrustedFolder {
+        path: path.trim_end_matches('/').replacen('~', "/home/ada", 1),
+        repository: None,
+    }
+}
+
 /// As the server does for a folder that nobody vouched for.
 fn untrusted(path: &str) -> RpcError {
-    let path = path.trim_end_matches('/').replacen('~', "/home/ada", 1);
     RpcError {
-        untrusted: Some(UntrustedFolder {
-            path,
-            repository: None,
-        }),
+        untrusted: Some(untrusted_folder(path)),
         ..conflict("Nobody said yet that this folder can be trusted.")
     }
 }
@@ -307,6 +310,10 @@ impl Demo {
             | Call::SessionRestart(_)
             | Call::EditorOpen(_) => ok(()),
             Call::FoldersBrowse(call) => ok(data::folders(call.path.as_deref())),
+            Call::FoldersUntrusted(call) => {
+                let asked = call.paths.iter().map(|path| Some(untrusted_folder(path)));
+                ok(asked.collect::<Vec<_>>())
+            }
             Call::ProjectAdd(call) if call.trust.is_none() => Err(untrusted(&call.path)),
             Call::ProjectAdd(call) => self.add_project(&call.path),
             Call::ProjectCreate(call) => {

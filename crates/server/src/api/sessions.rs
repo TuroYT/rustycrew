@@ -552,7 +552,7 @@ pub async fn import(app: &Shared, call: SessionImport) -> Reply<Thread> {
 async fn destination(
     app: &Shared,
     chosen: Option<ProjectId>,
-    trust: Option<String>,
+    trust: Option<UntrustedFolder>,
     glance: &Glance,
     title: &str,
 ) -> Reply<(Project, Workspace)> {

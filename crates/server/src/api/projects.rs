@@ -31,7 +31,35 @@ static EDITING: Mutex<()> = Mutex::const_new(());
 pub async fn add(app: &Shared, call: ProjectAdd) -> Reply<Project> {
     let folder = folder(&call.path).await?;
     let _alone = EDITING.lock().await;
-    register(app, &folder, Word::Person(call.trust.as_deref())).await
+    register(app, &folder, Word::Person(call.trust.as_ref())).await
+}
+
+pub async fn untrusted(
+    app: &Shared,
+    call: FoldersUntrusted,
+) -> Reply<Vec<Option<UntrustedFolder>>> {
+    if call.paths.len() > TRUST_LIMIT {
+        return Err(invalid(format!(
+            "At most {TRUST_LIMIT} folders can be looked up at once."
+        )));
+    }
+    let projects = app.store.projects().await.map_err(internal)?;
+    let mut all = Vec::with_capacity(call.paths.len());
+    for path in &call.paths {
+        // Adding one that cannot be read says why.
+        let asked = match folder(path).await {
+            Ok(folder) if !is_project(&folder, &projects) => trust::question(&folder, &projects)?,
+            _ => None,
+        };
+        all.push(asked);
+    }
+    Ok(all)
+}
+
+fn is_project(folder: &Path, projects: &[Project]) -> bool {
+    projects
+        .iter()
+        .any(|project| Path::new(&project.path) == folder)
 }
 
 pub async fn create(app: &Shared, call: ProjectCreate) -> Reply<Project> {
@@ -42,7 +70,8 @@ pub async fn create(app: &Shared, call: ProjectCreate) -> Reply<Project> {
     register(app, repo.root(), Word::Ours).await
 }
 
-/// The copy holds the files of somebody else: the person is asked about it once it is there.
+/// The copy holds the files of somebody else: the person is asked about it once it is there,
+/// whatever was at its place before.
 pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     let url = call.url.trim();
     if url.is_empty() {
@@ -52,6 +81,15 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
         return Err(invalid("This is not the address of a repository."));
     }
     let parent = folder(&call.parent).await?;
+    let copy = Repo::clone_target(url, &parent).map_err(git_error)?;
+    let projects = app.store.projects().await.map_err(internal)?;
+    if let Some(project) = gone_from(&copy, &projects) {
+        // It would take the new files for its own, even after a no.
+        return Err(conflict(format!(
+            "The project {} was at {} and its folder is gone. Remove the project first, or clone into another folder.",
+            project.name, project.path
+        )));
+    }
     // Clients follow a clone by its address: one that holds a password is never sent back.
     let target = GitTarget::Clone {
         url: rustycrew_git::redact_url(url),
@@ -62,8 +100,26 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
         .begin(&app.hub, target, GitOperation::Clone)?;
     let cloned = Repo::clone_watched(url, &parent, running.watch()).await;
     let repo = running.end(cloned).map_err(git_error)?;
-    let _alone = EDITING.lock().await;
-    register(app, repo.root(), Word::Person(None)).await
+    Err(trust::refusal(trust::describe(&paths::canonical(
+        repo.root(),
+    )?)?))
+}
+
+/// The project whose folder was at `copy`, or in it, when nothing is there now.
+fn gone_from<'a>(copy: &Path, projects: &'a [Project]) -> Option<&'a Project> {
+    // A folder that is there refuses the clone by itself.
+    if copy.symlink_metadata().is_ok() {
+        return None;
+    }
+    // These disks mostly take both spellings for the same folder.
+    let same_case = |path: &Path| match path.to_str() {
+        Some(path) if cfg!(any(windows, target_os = "macos")) => path.to_lowercase().into(),
+        _ => path.to_owned(),
+    };
+    let copy = same_case(copy);
+    projects
+        .iter()
+        .find(|project| same_case(Path::new(&project.path)).starts_with(&copy))
 }
 
 /// The project of the threads that have none. Its folder follows the data folder of the
@@ -107,7 +163,13 @@ pub async fn from_thread(app: &Shared, id: &ThreadId) -> Reply<Project> {
         .await
         .map_err(internal)?
         .is_none();
-    let mut project = register(app, folder, Word::Ours).await?;
+    // RustyCrew made the folder of the thread, not one that a link in its place leads to.
+    let word = if path == thread.workspace.path {
+        Word::Ours
+    } else {
+        Word::Person(None)
+    };
+    let mut project = register(app, folder, word).await?;
     if is_new && let Ok(name) = clean_name(&thread.title) {
         project.name = name;
         project = save(app, project).await?;

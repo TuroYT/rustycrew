@@ -20,7 +20,10 @@ fn refused<T: std::fmt::Debug>(reply: Result<T, RpcError>) -> ErrorCode {
 fn trusted(path: &str, folder: &Path) -> ProjectAdd {
     ProjectAdd {
         path: path.into(),
-        trust: Some(folder.to_str().unwrap().into()),
+        trust: Some(UntrustedFolder {
+            path: folder.to_str().unwrap().into(),
+            repository: None,
+        }),
     }
 }
 
@@ -631,8 +634,8 @@ async fn a_project_can_be_made_from_nothing_or_cloned() {
         })
         .await
         .unwrap_err();
-    let path = refused_copy.untrusted.unwrap().path;
-    let trust = Some(path.clone());
+    let trust = refused_copy.untrusted;
+    let path = trust.clone().unwrap().path;
     let cloned = world.call(ProjectAdd { path, trust }).await.unwrap();
     assert!(cloned.is_git);
     assert_eq!(
@@ -767,17 +770,9 @@ async fn projects_are_ordered_as_asked() {
     let mut ids = vec![world.project.id.clone()];
     for name in ["a", "b", "c"] {
         fs::create_dir(dir.path().join(name)).unwrap();
-        let path = dir.path().join(name).to_str().unwrap().to_owned();
-        ids.push(
-            world
-                .call(ProjectAdd {
-                    trust: Some(path.clone()),
-                    path,
-                })
-                .await
-                .unwrap()
-                .id,
-        );
+        let path = canonicalize(dir.path().join(name)).unwrap();
+        let call = trusted(path.to_str().unwrap(), &path);
+        ids.push(world.call(call).await.unwrap().id);
     }
     let order = |projects: Vec<Project>| projects.into_iter().map(|p| p.id).collect::<Vec<_>>();
     assert_eq!(order(world.app.store.projects().await.unwrap()), ids);

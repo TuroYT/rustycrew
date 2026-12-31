@@ -69,6 +69,8 @@ macro_rules! rpcs {
 
 /// Paths that one [`FilesResolve`] can ask for.
 pub const RESOLVE_LIMIT: usize = 500;
+/// Folders that one [`FoldersUntrusted`] can ask for.
+pub const TRUST_LIMIT: usize = 1_000;
 
 fn snake(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 4);
@@ -88,17 +90,22 @@ rpcs! {
     // Projects
     /// Lists folders of the server to pick a project. `None` starts at the home folder.
     private FoldersBrowse { path: Option<String> } -> FolderListing;
+    /// What to ask a person before these folders become projects. One answer for each path: `None`
+    /// needs no question, or cannot be read. At most [`TRUST_LIMIT`].
+    private FoldersUntrusted { paths: Vec<String> } -> Vec<Option<UntrustedFolder>>;
     /// Registers an existing folder. Adding a known path returns the existing project.
     /// A new one is refused with [`RpcError::untrusted`] until a person vouched for it.
     write ProjectAdd {
         path: String,
-        /// The folder that the person said yes to, as the refusal named it.
+        /// What the person said yes to, as the server told it. Anything else is refused, a yes
+        /// that leaves out the repository too.
         #[serde(default)]
-        trust: Option<String>,
+        trust: Option<UntrustedFolder>,
     } -> Project;
     /// Creates a folder with `git init` and a first commit.
     write ProjectCreate { parent: String, name: String } -> Project;
-    /// Refused with [`RpcError::untrusted`] once the copy is there: [`ProjectAdd`] opens it.
+    /// Always refused with [`RpcError::untrusted`] once the copy is there: [`ProjectAdd`] opens it.
+    /// Clones nothing where a project already is.
     write ProjectClone { url: String, parent: String } -> Project;
     /// The project of threads that have none, made when it is first asked for.
     write ProjectScratch {} -> Project;
@@ -294,7 +301,7 @@ rpcs! {
         project_id: Option<ProjectId>,
         /// As in [`ProjectAdd`], for a folder that becomes a project.
         #[serde(default)]
-        trust: Option<String>,
+        trust: Option<UntrustedFolder>,
     } -> Thread;
 
     // Terminals
@@ -364,7 +371,7 @@ rpcs! {
         lines: Vec<String>,
         /// Each [`ImportLine::untrusted`] that the person said yes to. The others fail.
         #[serde(default)]
-        trust: Vec<String>,
+        trust: Vec<UntrustedFolder>,
     } -> ImportResult;
     /// `utc_offset_minutes` is east-positive and sets where days begin.
     read UsageGet {

@@ -3,7 +3,7 @@
 use crate::{HomeArgs, client::Client, devices::open_data};
 use clap::Args;
 use rustycrew_proto::{
-    ImportChange, ImportLine, ImportPlan, ImportResult, ImportState,
+    ImportChange, ImportLine, ImportPlan, ImportResult, ImportState, UntrustedFolder,
     rpc::{ImportApply, ImportPreview, Rpc},
 };
 use rustycrew_server::{App, Config, Shared, api, auth, config::HomeLock, hub::ClientId};
@@ -113,17 +113,24 @@ fn wanted(plan: &ImportPlan) -> Vec<String> {
 }
 
 /// The folders among `lines` that become projects.
-fn untrusted(plan: &ImportPlan, lines: &[String]) -> Vec<String> {
+fn untrusted(plan: &ImportPlan, lines: &[String]) -> Vec<UntrustedFolder> {
     let chosen = plan.lines().filter(|line| lines.contains(&line.id));
     chosen.filter_map(|line| line.untrusted.clone()).collect()
 }
 
-fn trust_step(folders: &[String]) -> String {
+fn trust_step(folders: &[UntrustedFolder]) -> String {
     let mut text = String::from(
         "These folders are only added with --yes --trust-folders. Files in them can then start programs, so check where they come from:\n",
     );
     for folder in folders {
-        let _ = writeln!(text, "  {}", plain(folder));
+        let _ = writeln!(text, "  {}", plain(&folder.path));
+        if let Some(repository) = &folder.repository {
+            let repository = plain(repository);
+            let _ = writeln!(
+                text,
+                "    git uses a repository outside of it: {repository}"
+            );
+        }
     }
     text
 }
@@ -244,6 +251,17 @@ mod tests {
             pref: None,
             untrusted: None,
         }
+    }
+
+    #[test]
+    fn the_folders_to_trust_come_with_the_repository_outside() {
+        let folder = |path: &str, repository: Option<&str>| UntrustedFolder {
+            path: path.into(),
+            repository: repository.map(str::to_owned),
+        };
+        let text = trust_step(&[folder("/a", None), folder("/b/c", Some("/b"))]);
+        let told = "  /a\n  /b/c\n    git uses a repository outside of it: /b\n";
+        assert!(text.ends_with(told), "{text}");
     }
 
     #[test]

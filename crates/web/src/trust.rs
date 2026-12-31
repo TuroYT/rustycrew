@@ -6,7 +6,33 @@ use crate::ui::{Choice, Question};
 use futures_channel::oneshot;
 use rustycrew_i18n::{t, tf};
 use rustycrew_proto::UntrustedFolder;
+use rustycrew_proto::rpc::{FoldersUntrusted, TRUST_LIMIT};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+
+/// What the person said yes to, by the path it was asked with.
+pub type Trusted = HashMap<String, UntrustedFolder>;
+
+/// Asks the server which of these folders need a question, and puts it. `None` is a no.
+pub async fn ask_about(app: App, paths: &[String]) -> Option<Trusted> {
+    let mut trusted = Trusted::new();
+    let mut folders = Vec::new();
+    for some in paths.chunks(TRUST_LIMIT) {
+        let call = FoldersUntrusted {
+            paths: some.to_vec(),
+        };
+        let told = app.net.call(call).await;
+        // An older server cannot tell. A newer one refuses a yes that misses something.
+        let told = told.unwrap_or_else(|_| some.iter().map(|path| Some(at(path))).collect());
+        for (path, folder) in some.iter().zip(told) {
+            if let Some(folder) = folder {
+                folders.push(folder.clone());
+                trusted.insert(path.clone(), folder);
+            }
+        }
+    }
+    ask(app, &folders).await.then_some(trusted)
+}
 
 /// Whether the person trusts all of these folders. Closing the question is a no.
 pub async fn ask(app: App, folders: &[UntrustedFolder]) -> bool {
@@ -51,15 +77,23 @@ fn question(folders: &[UntrustedFolder]) -> Question {
         )
     }
     .to_owned();
-    for repository in folders
-        .iter()
-        .filter_map(|folder| folder.repository.as_ref())
-    {
+    for folder in folders {
+        let Some(repository) = &folder.repository else {
+            continue;
+        };
         body.push_str("\n\n");
-        body.push_str(&tf!(
-            "Git will use a repository outside of it: {repository}",
-            "Git utilisera un dépôt situé ailleurs : {repository}"
-        ));
+        body.push_str(&if one {
+            tf!(
+                "Git will use a repository outside of it: {repository}",
+                "Git utilisera un dépôt situé ailleurs : {repository}"
+            )
+        } else {
+            let path = &folder.path;
+            tf!(
+                "For {path}, git will use a repository outside of it: {repository}",
+                "Pour {path}, Git utilisera un dépôt situé ailleurs : {repository}"
+            )
+        });
     }
     Question::new(title, body)
         .about(folders.iter().map(|folder| folder.path.clone()))
@@ -67,9 +101,33 @@ fn question(folders: &[UntrustedFolder]) -> Question {
 }
 
 /// A folder without anything more known of it.
-pub fn at(path: impl Into<String>) -> UntrustedFolder {
+fn at(path: impl Into<String>) -> UntrustedFolder {
     UntrustedFolder {
         path: path.into(),
         repository: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_question_shows_a_repository_outside() {
+        let inside = at("/a");
+        let outside = UntrustedFolder {
+            repository: Some("/elsewhere".into()),
+            ..at("/b")
+        };
+        let body = |folders: &[UntrustedFolder]| question(folders).body;
+        assert!(!body(std::slice::from_ref(&inside)).contains("outside of it"));
+        let one = body(std::slice::from_ref(&outside));
+        assert!(one.ends_with("outside of it: /elsewhere"), "{one}");
+        let two = body(&[inside, outside]);
+        assert!(
+            two.contains("For /b,") && two.ends_with(": /elsewhere"),
+            "{two}"
+        );
+        assert!(!two.contains("For /a,"), "{two}");
     }
 }

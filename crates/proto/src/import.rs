@@ -4,6 +4,7 @@
 //! only its name. What a browser keeps for itself is not known to the server: those lines carry
 //! an [`ImportPref`], which the client compares and writes by itself.
 
+use crate::UntrustedFolder;
 use rustycrew_i18n::{Text, common, t, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -99,7 +100,7 @@ pub struct ImportLine {
     pub pref: Option<ImportPref>,
     /// The folder that becomes a project, which a person has to vouch for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub untrusted: Option<String>,
+    pub untrusted: Option<UntrustedFolder>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

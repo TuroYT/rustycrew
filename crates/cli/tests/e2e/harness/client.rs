@@ -10,9 +10,8 @@ use futures_util::{
     SinkExt, StreamExt,
     stream::{SplitSink, SplitStream},
 };
-use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::{
-    rpc::{Call, ProjectAdd, Rpc, ThreadSubscribe},
+    rpc::{Call, FoldersUntrusted, ProjectAdd, Rpc, ThreadSubscribe},
     *,
 };
 use serde_json::Value;
@@ -111,9 +110,9 @@ impl Client {
 
     /// Adds a folder as a person does who trusts it.
     pub async fn trust(&self, path: &str) -> Project {
-        let folder = canonicalize(path).unwrap();
-        let trust = Some(folder.to_str().unwrap().to_owned());
-        let path = path.to_owned();
+        let paths = vec![path.to_owned()];
+        let mut asked = self.call(FoldersUntrusted { paths }).await;
+        let (path, trust) = (path.to_owned(), asked.remove(0));
         self.call(ProjectAdd { path, trust }).await
     }
 

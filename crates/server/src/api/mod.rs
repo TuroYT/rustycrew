@@ -18,7 +18,7 @@ mod sessions;
 pub(crate) mod settings;
 mod skills;
 mod threads;
-mod trust;
+pub(crate) mod trust;
 mod watch;
 pub(crate) mod workspace;
 mod workspace_files;
@@ -92,6 +92,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::Ping(_) => done(Ok(())),
 
         Call::FoldersBrowse(call) => done(browse::folders(call).await),
+        Call::FoldersUntrusted(call) => done(projects::untrusted(app, call).await),
         Call::ProjectAdd(call) => done(projects::add(app, call).await),
         Call::ProjectCreate(call) => done(projects::create(app, call).await),
         Call::ProjectClone(call) => done(projects::clone(app, call).await),

@@ -32,8 +32,8 @@ pub enum ErrorCode {
 pub struct RpcError {
     pub code: ErrorCode,
     pub message: String,
-    /// Refused because nobody vouched for this folder. Ask the person, then call again with its
-    /// path as `trust`, see [`ProjectAdd`](crate::rpc::ProjectAdd).
+    /// Refused because nobody vouched for this folder. Ask the person, then call again with
+    /// it as `trust`, see [`ProjectAdd`](crate::rpc::ProjectAdd).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untrusted: Option<UntrustedFolder>,
 }

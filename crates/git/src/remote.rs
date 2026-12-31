@@ -67,7 +67,7 @@ async fn remove_partial(target: &Path) {
 }
 
 /// The last part of the path. Never the host: the password in front of it would come along.
-fn folder_name(url: &str) -> Result<String> {
+pub(crate) fn folder_name(url: &str) -> Result<String> {
     let clean = redact_url(url);
     let (path, ends): (_, &[char]) = match clean.split_once("://") {
         Some((_, rest)) => (

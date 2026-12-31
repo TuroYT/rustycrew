@@ -502,8 +502,8 @@ impl Browser {
                         }
                         return;
                     }
-                    let trust = Some(folder.path.clone());
-                    let path = folder.path;
+                    let path = folder.path.clone();
+                    let trust = Some(folder);
                     app.net.call(ProjectAdd { path, trust }).await
                 }
                 added => added,

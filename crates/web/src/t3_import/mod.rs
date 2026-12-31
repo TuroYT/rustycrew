@@ -97,12 +97,11 @@ impl Importer {
         self.failed.set(None);
         let (own, others) = self.chosen();
         spawn_local(async move {
-            let trust: Vec<String> = others
+            let trust: Vec<_> = others
                 .iter()
                 .filter_map(|line| line.untrusted.clone())
                 .collect();
-            let folders: Vec<_> = trust.iter().map(crate::trust::at).collect();
-            if !crate::trust::ask(self.app, &folders).await {
+            if !crate::trust::ask(self.app, &trust).await {
                 let _ = self.busy.try_set(false);
                 return;
             }

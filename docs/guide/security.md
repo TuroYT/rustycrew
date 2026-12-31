@@ -29,11 +29,14 @@ So RustyCrew asks **Do you trust this folder?** before a folder becomes a projec
 it from. Before you say yes, it reads file names and a few files there, and starts no git, agent,
 terminal or script in it.
 
-- The answer holds for that one folder. A folder inside of it, or around it, is asked about when you
+- The question also names the repository that git would use, when it is outside of the folder.
+- The answer holds for that one path. RustyCrew does not notice when you later put other files there.
+  A folder inside of it, or around it, is asked about when you
   add it. The question names the real folder when you typed a link.
 - Worktrees of a project need no question.
 - Projects you had before this question existed stay as they are.
-- When you remove a project, RustyCrew forgets the answer.
+- When you remove a project, RustyCrew forgets the answer. It does not clone to the place of a project
+  whose folder is gone: remove that project first.
 - Agents cannot add a folder or answer the question through the
   [tools](agent-tools.md) that RustyCrew gives them.
 

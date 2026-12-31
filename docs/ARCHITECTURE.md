@@ -338,8 +338,11 @@ Access to RustyCrew is access to the machine. The version for users is in the
 - A folder becomes a project only once a person vouched for it (`server/api/trust`). Git, agents,
   terminals, actions and schedules all need a project, so nothing starts in a folder before that.
   `ProjectAdd`, `ProjectClone`, `SessionImport` and `ImportApply` are refused with
-  `RpcError::untrusted`, before git is asked anything; the client asks, and calls again with the
-  canonical path as `trust`. No tool of `mcp` adds a folder. Exempt are folders that the server made
+  `RpcError::untrusted`; the client asks, and calls again with that `UntrustedFolder` as `trust`. It
+  is compared in full, so a yes to a question that did not show an outside repository does not count.
+  `FoldersUntrusted` tells what to ask about several folders at once. Git is not started in the folder
+  before that, except by a clone, which reads where its own copy is. A clone is always asked about and
+  never lands on the path of a stored project. No tool of `mcp` adds a folder. Exempt are folders that the server made
   and worktrees that the repository of a project names itself. Every row of `projects` is trusted:
   add no other way to write one.
 - File calls resolve symlinks and refuse to leave the workspace.

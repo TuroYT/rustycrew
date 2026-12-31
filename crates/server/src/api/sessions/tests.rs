@@ -102,7 +102,7 @@ impl Sessions {
         else {
             return reply;
         };
-        let trust = Some(folder.path);
+        let trust = Some(folder);
         self.world.call(SessionImport { trust, ..call }).await
     }
 

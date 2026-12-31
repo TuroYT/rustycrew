@@ -94,7 +94,10 @@ impl Trap {
 fn add(path: impl Into<String>, trust: Option<&str>) -> ProjectAdd {
     ProjectAdd {
         path: path.into(),
-        trust: trust.map(str::to_owned),
+        trust: trust.map(|path| UntrustedFolder {
+            path: path.into(),
+            repository: None,
+        }),
     }
 }
 
@@ -131,9 +134,17 @@ async fn nothing_runs_in_a_folder_before_it_is_trusted() {
     }
     for deep in ["deep", "deep/er"] {
         let deep = format!("{path}/{deep}");
-        let folder = asked(&client, add(&deep, Some(&path))).await;
-        assert_eq!(folder.path, deep);
-        assert_eq!(folder.repository.as_ref(), Some(&path));
+        // Neither a yes to the folder around it, nor one that says nothing of the repository.
+        for said in [&path, &deep] {
+            let folder = asked(&client, add(&deep, Some(said))).await;
+            assert_eq!(folder.path, deep);
+            assert_eq!(folder.repository.as_ref(), Some(&path));
+        }
+        let paths = vec!["/no/such".into(), deep.clone()];
+        let told = client.call(FoldersUntrusted { paths }).await;
+        assert_eq!(told[0], None);
+        let told = told[1].as_ref().unwrap();
+        assert_eq!((&told.path, told.repository.as_ref()), (&deep, Some(&path)));
     }
     trap.assert_untouched("adding it");
 
@@ -190,7 +201,10 @@ async fn nothing_runs_in_a_folder_before_it_is_trusted() {
     };
     let plan = client.call(preview).await;
     let line = plan.lines().find(|line| line.title == "trap").unwrap();
-    assert_eq!(line.untrusted.as_ref(), Some(&path));
+    assert_eq!(
+        line.untrusted.as_ref().map(|asked| &asked.path),
+        Some(&path)
+    );
     let apply = ImportApply {
         folder,
         lines: vec![line.id.clone()],
@@ -211,7 +225,7 @@ async fn nothing_runs_in_a_folder_before_it_is_trusted() {
     // The trap is a real one: it goes off once a person says yes.
     let thread = client
         .call(SessionImport {
-            trust: Some(path.clone()),
+            trust: add(&path, Some(&path)).trust,
             ..import
         })
         .await;
@@ -249,6 +263,52 @@ async fn a_clone_is_asked_about_and_a_folder_around_a_new_project_starts_nothing
     };
     client.refused(ssh).await;
     assert!(!trap.marker().exists(), "the settings around it were used");
+}
+
+#[tokio::test]
+async fn a_clone_gets_nothing_from_the_project_that_was_at_its_place() {
+    let world = World::new();
+    let (_server, client) = world.start().await;
+    let parent = canonicalize(world.path("user")).unwrap();
+    let clone = || ProjectClone {
+        url: world.project().to_str().unwrap().into(),
+        parent: parent.to_str().unwrap().into(),
+    };
+    let old = parent.join("shop");
+    for inside in [old.clone(), old.join("web")] {
+        fs::create_dir_all(&inside).unwrap();
+        let project = client.trust(inside.to_str().unwrap()).await;
+        fs::remove_dir_all(&old).unwrap();
+        let refused = client.refused(clone()).await;
+        assert_eq!(
+            (refused.code, refused.untrusted),
+            (ErrorCode::Conflict, None)
+        );
+        assert!(!old.exists(), "nothing was copied");
+        let id = project.id;
+        client.call(ProjectRemove { id }).await;
+    }
+    let folder = asked(&client, clone()).await;
+    assert_eq!(Path::new(&folder.path), old);
+    assert!(client.read(|state| state.hello.projects.is_empty()));
+}
+
+#[tokio::test]
+async fn a_link_in_place_of_the_folder_of_a_thread_is_asked_about() {
+    let trap = Trap::new();
+    let (_server, client) = trap.world.start().await;
+    let scratch = client.call(ProjectScratch {}).await;
+    let thread = client
+        .call(thread_in(&scratch, ACP, PermissionMode::Supervised))
+        .await;
+    let place = PathBuf::from(&thread.workspace.path);
+    fs::remove_dir_all(&place).unwrap();
+    symlink(&trap.folder, &place).unwrap();
+    let call = ProjectFromThread {
+        thread_id: thread.id,
+    };
+    assert_eq!(asked(&client, call).await.path, trap.text());
+    trap.assert_untouched("making a project of the thread");
 }
 
 #[tokio::test]

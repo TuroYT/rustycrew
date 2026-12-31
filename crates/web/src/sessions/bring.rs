@@ -82,11 +82,12 @@ async fn import(app: App, mut wanted: Wanted) -> Result<Thread, RpcError> {
 
 /// Asks about the folders that become projects. After a no, their sessions are left out.
 async fn vouched(app: App, mut all: Vec<Wanted>) -> Vec<Wanted> {
-    let new: BTreeSet<&String> = all.iter().filter_map(|w| w.new_project.as_ref()).collect();
-    let folders: Vec<_> = new.into_iter().map(crate::trust::at).collect();
-    if crate::trust::ask(app, &folders).await {
+    let new: BTreeSet<String> = all.iter().filter_map(|w| w.new_project.clone()).collect();
+    let new: Vec<String> = new.into_iter().collect();
+    if let Some(trusted) = crate::trust::ask_about(app, &new).await {
         for wanted in &mut all {
-            wanted.call.trust = wanted.new_project.clone();
+            let folder = wanted.new_project.as_ref();
+            wanted.call.trust = folder.and_then(|folder| trusted.get(folder)).cloned();
         }
     } else {
         all.retain(|wanted| wanted.new_project.is_none());
