@@ -156,17 +156,23 @@ pub fn with_slashes(path: &str) -> String {
 pub struct Identity(#[cfg(unix)] (u64, u64), #[cfg(not(unix))] PathBuf);
 
 impl Identity {
-    /// Links are followed. `None` when nothing is there.
-    pub fn of(path: &Path) -> Option<Self> {
+    /// Links are followed. `None` when nothing is there, an error when that cannot be known.
+    pub fn of(path: &Path) -> std::io::Result<Option<Self>> {
         #[cfg(unix)]
-        {
+        let found = {
             use std::os::unix::fs::MetadataExt;
-            let meta = path.metadata().ok()?;
-            Some(Self((meta.dev(), meta.ino())))
-        }
-        // The path as the disk has it.
+            path.metadata().map(|meta| Self((meta.dev(), meta.ino())))
+        };
+        // The path as the disk has it, never as it was typed.
         #[cfg(not(unix))]
-        canonicalize(path).ok().map(Self)
+        let found = std::fs::canonicalize(path).map(Self);
+        match found {
+            Ok(found) => Ok(Some(found)),
+            Err(error) => match error.kind() {
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Ok(None),
+                _ => Err(error),
+            },
+        }
     }
 }
 

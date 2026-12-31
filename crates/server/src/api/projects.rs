@@ -11,10 +11,10 @@ use crate::{
     util::{first_chars, internal, new_id, now},
 };
 use rustycrew_git::Repo;
-use rustycrew_platform::path::{Identity, is_plain_name};
+use rustycrew_platform::path::{Identity, is_plain_name, is_same_disk, strip_prefix};
 use rustycrew_proto::{rpc::*, *};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
 };
 use tokio::sync::Mutex;
@@ -27,6 +27,8 @@ const MAX_URL_CHARS: usize = 2_000;
 
 /// Registering, editing and ordering read the list and write it back: one at a time.
 static EDITING: Mutex<()> = Mutex::const_new(());
+/// Held from the look at the place of a clone until the clone has ended.
+static CLONING: Mutex<()> = Mutex::const_new(());
 
 pub async fn add(app: &Shared, call: ProjectAdd) -> Reply<Project> {
     let folder = folder(&call.path).await?;
@@ -83,7 +85,20 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
         return Err(invalid("This is not the address of a repository."));
     }
     let parent = folder(&call.parent).await?;
-    let copy = Repo::clone_target(url, &parent).map_err(git_error)?;
+    let (app, url) = (app.clone(), url.to_owned());
+    // A clone goes on when the caller goes away, and has to keep the others waiting.
+    let cloned = tokio::spawn(async move {
+        let _alone = CLONING.lock().await;
+        clone_into(&app, &url, &parent).await
+    });
+    let repo = cloned.await.map_err(internal)??;
+    Err(trust::refusal(trust::describe(&paths::canonical(
+        repo.root(),
+    )?)?))
+}
+
+async fn clone_into(app: &Shared, url: &str, parent: &Path) -> Reply<Repo> {
+    let copy = Repo::clone_target(url, parent).map_err(git_error)?;
     let projects = app.store.projects().await.map_err(internal)?;
     let mut threads = app.store.threads(false).await.map_err(internal)?;
     // Archived ones can come back.
@@ -104,10 +119,8 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
         (thread.workspace.path, words)
     }));
     let gone: Vec<_> = gone.collect();
-    let taken = tokio::task::spawn_blocking(move || whose_place(&copy, gone));
-    if let Some(words) = taken.await.map_err(internal)?? {
-        return Err(conflict(words));
-    }
+    let looked = tokio::task::spawn_blocking(move || check_place(&copy, &gone));
+    looked.await.map_err(internal)??;
     // Clients follow a clone by its address: one that holds a password is never sent back.
     let target = GitTarget::Clone {
         url: rustycrew_git::redact_url(url),
@@ -116,39 +129,46 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
         .hub
         .operations
         .begin(&app.hub, target, GitOperation::Clone)?;
-    let cloned = Repo::clone_watched(url, &parent, running.watch()).await;
-    let repo = running.end(cloned).map_err(git_error)?;
-    Err(trust::refusal(trust::describe(&paths::canonical(
-        repo.root(),
-    )?)?))
+    let cloned = Repo::clone_watched(url, parent, running.watch()).await;
+    running.end(cloned).map_err(git_error)
 }
 
-/// What was said of the first path in `gone` that leads to `copy` or into it. Nothing is at `copy`
-/// now, so a folder is made there for a moment: the disk then tells which of the paths it takes
-/// for the same, whatever their case, accents or links.
-fn whose_place(copy: &Path, gone: Vec<(String, String)>) -> Reply<Option<String>> {
-    if std::fs::create_dir(copy).is_err() {
-        // Something is there, or nothing can be: the clone fails and says why.
-        return Ok(None);
+/// Refuses a clone to `copy` when one of the paths in `gone` leads there or into it, with what is
+/// said of that path. An empty folder is made there for a moment: the disk then tells which of the
+/// paths it takes for the same, whatever their case, accents or links.
+fn check_place(copy: &Path, gone: &[(String, String)]) -> Reply<()> {
+    std::fs::create_dir(copy).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AlreadyExists => invalid(format!("{} already exists.", copy.display())),
+        _ => paths::explain(copy, &error),
+    })?;
+    let checked = refuse_same(copy, gone);
+    let removed = std::fs::remove_dir(copy).map_err(|error| paths::explain(copy, &error));
+    checked.and(removed)
+}
+
+fn refuse_same(copy: &Path, gone: &[(String, String)]) -> Reply<()> {
+    let made = Identity::of(copy).map_err(|error| paths::explain(copy, &error))?;
+    let made = made.ok_or_else(|| conflict(format!("{} was removed.", copy.display())))?;
+    let mut seen = HashSet::new();
+    for (path, words) in gone {
+        let path = Path::new(path);
+        // By its text too: Windows can spell the path of one folder in two ways.
+        if strip_prefix(path, copy).is_some() {
+            return Err(conflict(words.as_str()));
+        }
+        for folder in path.ancestors().take_while(|folder| seen.insert(*folder)) {
+            match Identity::of(folder) {
+                Ok(found) if found.as_ref() == Some(&made) => {
+                    return Err(conflict(words.as_str()));
+                }
+                Ok(_) => {}
+                // A disk that is not plugged in does not hold the new folder.
+                Err(_) if !is_same_disk(folder, copy) => {}
+                Err(error) => return Err(paths::explain(folder, &error)),
+            }
+        }
     }
-    let made = Identity::of(copy);
-    let mut seen: HashMap<&Path, bool> = HashMap::new();
-    let found = gone.iter().find(|(path, _)| {
-        Path::new(path).ancestors().any(|folder| {
-            *seen
-                .entry(folder)
-                .or_insert_with(|| Identity::of(folder) == made)
-        })
-    });
-    let words = found.map(|(_, words)| words.clone());
-    std::fs::remove_dir(copy).map_err(|error| paths::explain(copy, &error))?;
-    if made.is_none() {
-        return Err(conflict(format!(
-            "The folder {} cannot be read.",
-            copy.display()
-        )));
-    }
-    Ok(words)
+    Ok(())
 }
 
 /// The project of the threads that have none. Its folder follows the data folder of the
@@ -528,9 +548,9 @@ mod tests {
         let whose = |copy: &str, gone: &str| {
             let copy = root.join(copy);
             let gone = root.join(gone).to_str().unwrap().to_owned();
-            let found = whose_place(&copy, vec![(gone, "it".into())]).unwrap();
+            let checked = check_place(&copy, &[(gone, "it".into())]);
             assert!(!copy.exists(), "nothing stays behind");
-            found.is_some()
+            checked.is_err_and(|error| error.message == "it")
         };
         assert!(whose("code/shop", "code/shop"));
         assert!(whose("code/shop", "code/shop/web/api"));
@@ -556,13 +576,42 @@ mod tests {
     }
 
     #[test]
-    fn what_is_there_already_is_left_alone() {
+    fn a_place_that_cannot_be_looked_at_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join("shop");
         fs::create_dir(&copy).unwrap();
-        let gone = || vec![(copy.to_str().unwrap().to_owned(), "it".to_owned())];
-        assert_eq!(whose_place(&copy, gone()).unwrap(), None);
-        assert!(copy.is_dir());
-        assert_eq!(whose_place(&copy.join("no/parent"), gone()).unwrap(), None);
+        let there = check_place(&copy, &[]).unwrap_err();
+        assert!(there.message.ends_with("already exists."), "{there:?}");
+        assert!(copy.is_dir(), "it is left alone");
+        assert!(check_place(&copy.join("no/parent"), &[]).is_err());
+        // A path that leads in circles could lead anywhere.
+        #[cfg(unix)]
+        {
+            let circle = dir.path().join("circle");
+            std::os::unix::fs::symlink(&circle, &circle).unwrap();
+            let gone = [(circle.to_str().unwrap().to_owned(), "it".to_owned())];
+            let new = dir.path().join("new");
+            assert!(check_place(&new, &gone).is_err() && !new.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn clones_wait_for_each_other_even_when_the_caller_is_gone() {
+        let world = crate::api::harness::World::new().await;
+        let parent = tempfile::tempdir().unwrap();
+        let call = || ProjectClone {
+            url: world.project.path.clone(),
+            parent: parent.path().to_str().unwrap().into(),
+        };
+        let copy = parent.path().join("project");
+        let running = CLONING.lock().await;
+        let wait = std::time::Duration::from_millis(300);
+        let dropped = tokio::time::timeout(wait, clone(&world.app, call())).await;
+        assert!(dropped.is_err() && !copy.exists(), "it did not wait");
+        drop(running);
+        // The first one goes on, and this one comes after it.
+        let second = clone(&world.app, call()).await.unwrap_err();
+        assert!(second.message.ends_with("already exists."), "{second:?}");
+        assert!(copy.join(".git").is_dir());
     }
 }
