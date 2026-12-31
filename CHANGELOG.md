@@ -6,6 +6,11 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Starting RustyCrew while another process is creating or updating the same database now waits for
+  it, up to a minute, instead of failing with "database is locked" after 5 seconds.
+
 ## [0.4.2] - 2026-12-31
 
 Not tried yet: the question in the desktop and Android apps, and on Windows and macOS by hand.
