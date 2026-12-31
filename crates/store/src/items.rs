@@ -1,4 +1,4 @@
-use crate::codec::{from_json, to_json};
+use crate::codec::{from_json, readable, to_json};
 use crate::db::begin;
 use crate::{Result, crew};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -115,7 +115,7 @@ fn attachments(body: &ItemBody) -> Vec<String> {
 
 /// An item as stored, JSON not yet decoded.
 pub(crate) struct StoredItem {
-    id: String,
+    pub(crate) id: String,
     turn_id: Option<String>,
     parent_id: Option<String>,
     ordinal: i64,
@@ -244,11 +244,11 @@ pub(crate) fn before(
             ],
             StoredItem::read,
         )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     let has_older = rows.len() > wanted;
     rows.truncate(wanted);
     rows.reverse();
-    Ok((rows, has_older))
+    Ok((readable("items", rows)?, has_older))
 }
 
 pub(crate) fn one(conn: &Connection, thread: &ThreadId, id: &ItemId) -> Result<Option<StoredItem>> {
@@ -262,9 +262,10 @@ pub(crate) fn one(conn: &Connection, thread: &ThreadId, id: &ItemId) -> Result<O
 
 pub(crate) fn messages(conn: &Connection, thread: &ThreadId) -> Result<Vec<StoredItem>> {
     let mut stmt = conn.prepare_cached(MESSAGES)?;
-    Ok(stmt
-        .query_map([thread.as_str()], StoredItem::read)?
-        .collect::<rusqlite::Result<_>>()?)
+    readable(
+        "items",
+        stmt.query_map([thread.as_str()], StoredItem::read)?,
+    )
 }
 
 pub(crate) fn last_ordinal(conn: &Connection, thread: &ThreadId) -> Result<i64> {

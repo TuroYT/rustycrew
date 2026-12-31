@@ -1,7 +1,7 @@
 //! Server settings and schedules.
 
 use crate::Result;
-use crate::codec::{from_json, to_json};
+use crate::codec::{from_json, readable, to_json};
 use rusqlite::{Connection, OptionalExtension, params};
 use rustycrew_proto::{
     AgentId, Driver, ModelInfo, PermissionMode, Schedule, ScheduleId, Settings, ThreadId,
@@ -66,9 +66,7 @@ pub(crate) fn save<T: Serialize + ?Sized>(conn: &Connection, key: &str, value: &
 /// Schedules in the order they were first saved.
 pub(crate) fn schedules(conn: &Connection) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached("SELECT data FROM schedules ORDER BY seq")?;
-    Ok(stmt
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+    readable("schedules", stmt.query_map([], |row| row.get(0))?)
 }
 
 pub(crate) fn schedule_save(conn: &Connection, schedule: &Schedule) -> Result<()> {

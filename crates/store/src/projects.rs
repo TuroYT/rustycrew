@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::codec::{from_json, to_json};
+use crate::codec::{from_json, readable, to_json};
 use crate::db::begin;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use rustycrew_proto::{
@@ -35,7 +35,7 @@ struct DataIn {
 
 /// A project as stored, JSON not yet decoded.
 pub(crate) struct ProjectRow {
-    id: String,
+    pub(crate) id: String,
     name: String,
     path: String,
     is_git: bool,
@@ -115,9 +115,7 @@ impl ProjectRow {
 pub(crate) fn all(conn: &Connection) -> Result<Vec<ProjectRow>> {
     let sql = format!("SELECT {COLUMNS} FROM projects ORDER BY position, created_at, id");
     let mut stmt = conn.prepare_cached(&sql)?;
-    Ok(stmt
-        .query_map([], ProjectRow::read)?
-        .collect::<rusqlite::Result<_>>()?)
+    readable("projects", stmt.query_map([], ProjectRow::read)?)
 }
 
 pub(crate) fn by_id(conn: &Connection, id: &ProjectId) -> Result<Option<ProjectRow>> {

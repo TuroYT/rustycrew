@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::codec::{corrupt, from_json, tag, to_json, untag};
+use crate::codec::{corrupt, from_json, readable, tag, to_json, untag};
 use rusqlite::{Connection, Row, params};
 use rustycrew_proto::{Checkpoint, RunConfig, ThreadId, TokenUsage, Turn, TurnFailure};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ struct DataIn {
 
 /// A turn as stored, JSON not yet decoded.
 pub(crate) struct TurnRow {
-    id: String,
+    pub(crate) id: String,
     thread_id: String,
     ordinal: i64,
     status: String,
@@ -129,9 +129,15 @@ pub(crate) const COLUMNS: &str = "id, thread_id, ordinal, status, error, started
 pub(crate) fn list(conn: &Connection, thread: &ThreadId) -> Result<Vec<TurnRow>> {
     let sql = format!("SELECT {COLUMNS} FROM turns WHERE thread_id = ?1 ORDER BY ordinal");
     let mut stmt = conn.prepare_cached(&sql)?;
-    Ok(stmt
-        .query_map([thread.as_str()], TurnRow::read)?
-        .collect::<rusqlite::Result<_>>()?)
+    readable("turns", stmt.query_map([thread.as_str()], TurnRow::read)?)
+}
+
+/// Ordinal of the newest turn, also of one that cannot be read. 0 without any.
+pub(crate) fn last_ordinal(conn: &Connection, thread: &ThreadId) -> Result<u32> {
+    let last: i64 = conn
+        .prepare_cached("SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?1")?
+        .query_row([thread.as_str()], |row| row.get(0))?;
+    u32::try_from(last).map_err(|_| corrupt(format!("turn ordinal out of range: {last}")))
 }
 
 pub(crate) fn save(conn: &Connection, row: &TurnRow) -> Result<()> {
