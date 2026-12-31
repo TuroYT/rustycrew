@@ -6,21 +6,39 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
+Not tried yet: the French screens of the desktop and Android apps, resuming with a real agent after a
+restart, and video playback in the desktop window.
+
+### Added
+
+- The interface is in French and in English. It follows the language of the system, and a setting
+  changes it.
+- Threads that a restart cut off resume by themselves at the next start. Each can be cancelled, and a
+  setting turns this off.
+
 ### Changed
 
 - Snapshots leave out files over 1 MB that git does not follow, instead of 50 MB. They filled `.git`
   with a second copy of renders and photos. Going back leaves these files as they are.
+- The Code Mode switch is locked: Claude Code only offers Code Mode in a terminal.
 
 ### Fixed
 
 - A thread stays "Working" while a command it left in the background runs for more than 10 minutes.
   Only a command that answers on a port is taken for a server. On Windows, this holds for the commands
   that Claude Code watches with Monitor.
+- Opening a thread, or coming back to the window, lands at its very end.
 
 ### Security
 
 - Connect limits the sockets that one network opens to add machines, closes a socket that floods it
   with pings, and drops connections that send their headers or body too slowly.
+- Connect counts sign-ins per network, so a stranger can no longer block everyone else.
+- A cloned repository can no longer make RustyCrew run a program through a folder dressed up as a git
+  repository. This needs git 2.38 or later.
+- A Codex approval now always says when it asks to write anywhere in a folder.
 
 ## [0.3.2] - 2026-12-29
 
