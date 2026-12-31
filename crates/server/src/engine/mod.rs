@@ -501,8 +501,9 @@ impl Engine {
         app: &Shared,
         origin: Option<&ThreadOrigin>,
     ) -> Reply<Option<PermissionMode>> {
+        // Delegated by it, or a run of a task that it scheduled.
         let parent = origin
-            .filter(|origin| origin.kind == OriginKind::Delegate)
+            .filter(|origin| matches!(origin.kind, OriginKind::Delegate | OriginKind::Schedule))
             .and_then(|origin| origin.thread_id.as_ref());
         let Some(parent) = parent else {
             return Ok(None);

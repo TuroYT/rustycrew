@@ -4,6 +4,7 @@ use super::{
     INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, MODERN, UNSUPPORTED_VERSION, handle,
 };
 use crate::api::harness::World;
+use rustycrew_proto::rpc::ThreadPatch;
 use rustycrew_proto::*;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -628,6 +629,40 @@ async fn threads_can_be_started_in_a_worktree_or_refused_a_wrong_isolation() {
     )
     .await;
     assert!(!text.is_empty());
+}
+
+#[tokio::test]
+async fn a_scheduled_run_cannot_be_raised_above_its_maker() {
+    let world = World::new().await;
+    let me = caller(&world, PermissionMode::AcceptEdits).await;
+    let mut run = seeded(
+        &world,
+        "run",
+        Some(me.as_str()),
+        ThreadStatus::Idle,
+        PermissionMode::Supervised,
+    )
+    .await;
+    run.origin.as_mut().unwrap().kind = OriginKind::Schedule;
+    world.app.store.thread_save(&run).await.unwrap();
+    let raise = |mode| ThreadPatch {
+        config: Some(RunConfig {
+            mode,
+            ..run.config.clone()
+        }),
+        ..ThreadPatch::default()
+    };
+    let engine = &world.app.engine;
+    let above = engine
+        .update(&world.app, &run.id, raise(PermissionMode::FullAccess))
+        .await;
+    assert!(above.unwrap_err().message.contains("more rights"));
+    // Up to the mode of the maker stays allowed.
+    let same = engine
+        .update(&world.app, &run.id, raise(PermissionMode::AcceptEdits))
+        .await
+        .unwrap();
+    assert_eq!(same.config.mode, PermissionMode::AcceptEdits);
 }
 
 #[tokio::test]
