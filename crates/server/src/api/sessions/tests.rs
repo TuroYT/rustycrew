@@ -468,6 +468,36 @@ async fn what_was_said_elsewhere_comes_in_before_the_next_message() {
     assert_eq!(view.turns.len(), 4);
 }
 
+/// The end of a turn that is not written yet must not be read as a turn that still runs.
+#[tokio::test]
+async fn nothing_comes_in_from_elsewhere_before_the_last_turn_is_written() {
+    let sessions = Sessions::new().await;
+    let folder = sessions.project();
+    let first = [asked(&folder, 1, "One"), answered(&folder, 2, "Done")];
+    sessions.write(&folder, FIRST, &first);
+    let thread = sessions.import(FIRST, None).await.unwrap();
+    let database = || rusqlite::Connection::open(sessions.world.app.config.database()).unwrap();
+    database()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON turns \
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+        )
+        .unwrap();
+    sessions.send(&thread.id, "Here").await;
+    let mut later = asked(&folder, 8, "There");
+    later["timestamp"] = json!("2999-01-01T00:00:00Z");
+    sessions.write(&folder, FIRST, &[later]);
+    let refused = sessions.import(FIRST, None).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Internal);
+    assert!(!texts(&sessions.view(&thread.id).await).contains(&"> There".to_owned()));
+    database().execute_batch("DROP TRIGGER refuse").unwrap();
+    sessions.import(FIRST, None).await.unwrap();
+    let view = sessions.view(&thread.id).await;
+    assert_eq!(texts(&view).last().unwrap(), "> There");
+    let ended = |turn: &Turn| turn.status == TurnStatus::Completed || turn.ordinal == 3;
+    assert!(view.turns.iter().all(ended), "{:#?}", view.turns);
+}
+
 #[tokio::test]
 async fn a_long_day_elsewhere_removes_nothing() {
     let sessions = Sessions::new().await;
