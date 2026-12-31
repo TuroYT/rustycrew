@@ -6,6 +6,16 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-31
+
+### Fixed
+
+- A message that was refused no longer comes back and gets answered twice after a restart.
+- A message sent while an agent was starting a new conversation is no longer marked as read without
+  having reached it. It goes back to the front of the queue.
+- A sub-agent that cannot be saved no longer holds back the next turn of its thread.
+- On Windows, two checkpoints taken at the same moment no longer make one of them fail.
+
 ## [0.4.3] - 2026-12-31
 
 Not tried yet: these fixes with real agents inside RustyCrew, and on Windows and macOS by hand.
