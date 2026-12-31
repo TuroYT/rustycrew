@@ -92,7 +92,8 @@ connection on any network. It needs Android 12 or later and an up-to-date Androi
 tried on Android emulators, not on a real phone.
 
 1. On the phone, open the [latest release](https://github.com/TuroYT/rustycrew/releases/latest) and download the file that
-   ends in `-android.apk`.
+   ends in `-android.apk`. In a new release it can arrive a few minutes after the other files. Until then, take
+   it from the [release before](https://github.com/TuroYT/rustycrew/releases).
 2. Open it. Android asks once whether your browser may install apps.
 
 The app talks to your machines and your Connect server only. It asks GitHub for a new version when you
