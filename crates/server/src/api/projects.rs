@@ -11,10 +11,10 @@ use crate::{
     util::{first_chars, internal, new_id, now},
 };
 use rustycrew_git::Repo;
-use rustycrew_platform::path::is_plain_name;
+use rustycrew_platform::path::{Identity, is_plain_name};
 use rustycrew_proto::{rpc::*, *};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 use tokio::sync::Mutex;
@@ -85,24 +85,28 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     let parent = folder(&call.parent).await?;
     let copy = Repo::clone_target(url, &parent).map_err(git_error)?;
     let projects = app.store.projects().await.map_err(internal)?;
-    let was_there = |path: &str| was_in(&copy, Path::new(path));
-    if let Some(project) = projects.iter().find(|project| was_there(&project.path)) {
-        // It would take the new files for its own, even after a no.
-        return Err(conflict(format!(
+    let mut threads = app.store.threads(false).await.map_err(internal)?;
+    // Archived ones can come back.
+    threads.extend(app.store.threads(true).await.map_err(internal)?);
+    // They would take the new files for their own, even after a no.
+    let gone = projects.into_iter().map(|project| {
+        let words = format!(
             "The project {} was at {} and its folder is gone. Remove the project first, or clone into another folder.",
             project.name, project.path
-        )));
-    }
-    // Archived ones can come back.
-    for archived in [false, true] {
-        let threads = app.store.threads(archived).await.map_err(internal)?;
-        let mut threads = threads.iter();
-        if let Some(thread) = threads.find(|thread| was_there(&thread.workspace.path)) {
-            return Err(conflict(format!(
-                "The thread “{}” worked in {} and this folder is gone. Delete the thread first, or clone into another folder.",
-                thread.title, thread.workspace.path
-            )));
-        }
+        );
+        (project.path, words)
+    });
+    let gone = gone.chain(threads.into_iter().map(|thread| {
+        let words = format!(
+            "The thread “{}” worked in {} and this folder is gone. Delete the thread first, or clone into another folder.",
+            thread.title, thread.workspace.path
+        );
+        (thread.workspace.path, words)
+    }));
+    let gone: Vec<_> = gone.collect();
+    let taken = tokio::task::spawn_blocking(move || whose_place(&copy, gone));
+    if let Some(words) = taken.await.map_err(internal)?? {
+        return Err(conflict(words));
     }
     // Clients follow a clone by its address: one that holds a password is never sent back.
     let target = GitTarget::Clone {
@@ -119,15 +123,32 @@ pub async fn clone(app: &Shared, call: ProjectClone) -> Reply<Project> {
     )?)?))
 }
 
-/// Whether `folder` was at `copy`, or in it, when nothing is there now.
-fn was_in(copy: &Path, folder: &Path) -> bool {
-    // These disks mostly take both spellings for the same folder.
-    let same_case = |path: &Path| match path.to_str() {
-        Some(path) if cfg!(any(windows, target_os = "macos")) => path.to_lowercase().into(),
-        _ => path.to_owned(),
-    };
-    // A folder that is there refuses the clone by itself.
-    copy.symlink_metadata().is_err() && same_case(folder).starts_with(same_case(copy))
+/// What was said of the first path in `gone` that leads to `copy` or into it. Nothing is at `copy`
+/// now, so a folder is made there for a moment: the disk then tells which of the paths it takes
+/// for the same, whatever their case, accents or links.
+fn whose_place(copy: &Path, gone: Vec<(String, String)>) -> Reply<Option<String>> {
+    if std::fs::create_dir(copy).is_err() {
+        // Something is there, or nothing can be: the clone fails and says why.
+        return Ok(None);
+    }
+    let made = Identity::of(copy);
+    let mut seen: HashMap<&Path, bool> = HashMap::new();
+    let found = gone.iter().find(|(path, _)| {
+        Path::new(path).ancestors().any(|folder| {
+            *seen
+                .entry(folder)
+                .or_insert_with(|| Identity::of(folder) == made)
+        })
+    });
+    let words = found.map(|(_, words)| words.clone());
+    std::fs::remove_dir(copy).map_err(|error| paths::explain(copy, &error))?;
+    if made.is_none() {
+        return Err(conflict(format!(
+            "The folder {} cannot be read.",
+            copy.display()
+        )));
+    }
+    Ok(words)
 }
 
 /// The project of the threads that have none. Its folder follows the data folder of the
@@ -449,6 +470,8 @@ pub async fn reorder(app: &Shared, call: ProjectReorder) -> Reply<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustycrew_platform::testing::link_folder;
+    use std::fs;
 
     #[test]
     fn folder_names_are_one_component() {
@@ -494,5 +517,52 @@ mod tests {
             .collect();
         assert!(clean_actions(many).is_err());
         assert!(clean_actions(Vec::new()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_place_is_known_however_its_path_is_spelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("code/other")).unwrap();
+        link_folder(&root.join("code"), &root.join("link"));
+        let whose = |copy: &str, gone: &str| {
+            let copy = root.join(copy);
+            let gone = root.join(gone).to_str().unwrap().to_owned();
+            let found = whose_place(&copy, vec![(gone, "it".into())]).unwrap();
+            assert!(!copy.exists(), "nothing stays behind");
+            found.is_some()
+        };
+        assert!(whose("code/shop", "code/shop"));
+        assert!(whose("code/shop", "code/shop/web/api"));
+        assert!(whose("code/shop", "link/shop"));
+        assert!(whose("link/shop", "code/shop/web"));
+        for other in ["code", "code/other", "code/sho", "code/shop2", "shop"] {
+            assert!(!whose("code/shop", other), "{other}");
+        }
+        // The disk decides, and not all of them agree.
+        for (copy, gone) in [
+            ("code/shop", "code/SHOP"),
+            ("code/caf\u{e9}", "code/cafe\u{301}"),
+            ("code/stra\u{df}e", "code/STRASSE"),
+        ] {
+            fs::create_dir(root.join(copy)).unwrap();
+            let same = root.join(gone).exists();
+            fs::remove_dir(root.join(copy)).unwrap();
+            assert_eq!(whose(copy, gone), same, "{copy} {gone}");
+            // Else the line above would prove nothing there.
+            let is_sure = cfg!(target_os = "macos") && !gone.contains("STRASSE");
+            assert!(same || !is_sure, "{copy} {gone}");
+        }
+    }
+
+    #[test]
+    fn what_is_there_already_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("shop");
+        fs::create_dir(&copy).unwrap();
+        let gone = || vec![(copy.to_str().unwrap().to_owned(), "it".to_owned())];
+        assert_eq!(whose_place(&copy, gone()).unwrap(), None);
+        assert!(copy.is_dir());
+        assert_eq!(whose_place(&copy.join("no/parent"), gone()).unwrap(), None);
     }
 }

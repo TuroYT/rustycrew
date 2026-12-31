@@ -340,6 +340,9 @@ Access to RustyCrew is access to the machine. The version for users is in the
   `ProjectAdd`, `ProjectClone`, `SessionImport` and `ImportApply` are refused with
   `RpcError::untrusted`; the client asks, and calls again with that `UntrustedFolder` as `trust`. It
   is compared in full, so a yes to a question that did not show an outside repository does not count.
+  That repository is found by reading files, as nothing turns off the settings of a repository for git.
+  A `.git` that is neither plainly a repository nor plainly none is refused: do not teach the reader
+  more of git's corners.
   `FoldersUntrusted` tells what to ask about several folders at once. Git is not started in the folder
   before that, except by a clone, which reads where its own copy is. A clone is always asked about and
   never lands on the path of a stored project or thread. Before anything starts in a worktree that

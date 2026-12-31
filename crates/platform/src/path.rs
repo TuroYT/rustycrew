@@ -150,6 +150,26 @@ pub fn with_slashes(path: &str) -> String {
     }
 }
 
+/// What tells a folder or file that exists from every other, however its path is spelled: disks
+/// can take several spellings for one name, and only they know which.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity(#[cfg(unix)] (u64, u64), #[cfg(not(unix))] PathBuf);
+
+impl Identity {
+    /// Links are followed. `None` when nothing is there.
+    pub fn of(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = path.metadata().ok()?;
+            Some(Self((meta.dev(), meta.ino())))
+        }
+        // The path as the disk has it.
+        #[cfg(not(unix))]
+        canonicalize(path).ok().map(Self)
+    }
+}
+
 /// Whether this user may look things up in a folder. Windows only tells whether it is there.
 pub fn may_enter(folder: &Path) -> bool {
     #[cfg(unix)]

@@ -54,7 +54,7 @@ pub fn question(folder: &Path, projects: &[Project]) -> Reply<Option<UntrustedFo
 pub fn describe(folder: &Path) -> Reply<UntrustedFolder> {
     let repository = outside(folder).map_err(|git| {
         invalid(format!(
-            "{} leads to no repository that can be read, so it is unknown what git would use here. Repair or remove it, then try again.",
+            "{} is not a repository in its usual form, so it is unknown what git would use here. Repair or remove it, then try again.",
             git.display()
         ))
     })?;
@@ -138,9 +138,7 @@ fn common_dir(git: &Path) -> Option<PathBuf> {
 /// What git takes for a `HEAD`: a link or a line that names a reference, or a commit.
 fn is_head(head: &Path) -> bool {
     if let Ok(target) = head.read_link() {
-        return target
-            .to_str()
-            .is_some_and(|name| name.starts_with("refs/"));
+        return target.as_os_str().as_encoded_bytes().starts_with(b"refs/");
     }
     let Some(line) = read(head, 255) else {
         return false;
@@ -153,37 +151,56 @@ fn is_head(head: &Path) -> bool {
     line.len() >= 40 && line[..40].iter().all(u8::is_ascii_hexdigit)
 }
 
-/// Whether git takes this folder for a repository. It walks past those that are not one.
-fn is_git_dir(git: &Path) -> bool {
-    is_head(&git.join("HEAD"))
-        && common_dir(git).is_some_and(|common| {
-            ["objects", "refs"]
-                .iter()
-                .all(|name| may_enter(&common.join(name)))
-        })
+/// Something that git may read in another way than this file does.
+struct Unusual;
+
+/// Whether git takes `dir` for a repository. Its rules have many corners, and what is taken for
+/// no repository here must be none for git: only what is plainly one, or plainly none, is
+/// answered.
+fn is_git_dir(dir: &Path) -> Result<bool, Unusual> {
+    if !is_there(&dir.join("HEAD"))? {
+        return Ok(false);
+    }
+    let common = common_dir(dir).ok_or(Unusual)?;
+    let whole = ["objects", "refs"]
+        .iter()
+        .all(|name| may_enter(&common.join(name)));
+    if whole && is_head(&dir.join("HEAD")) {
+        return Ok(true);
+    }
+    Err(Unusual)
 }
 
-/// The git folder that git finds from `folder`, searched for like git does. An error is a `.git`
-/// that git stops at without a repository. Limits that git has, such as another disk, are left
-/// out: they could only make it find less.
+/// The same for a folder that is not called `.git`, where a file called `HEAD` alone means nothing.
+fn is_bare(dir: &Path) -> Result<bool, Unusual> {
+    let there = |name: &str| is_there(&dir.join(name));
+    Ok((there("commondir")? || (there("objects")? && there("refs")?)) && is_git_dir(dir)?)
+}
+
+fn is_there(path: &Path) -> Result<bool, Unusual> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(Unusual),
+    }
+}
+
+/// The git folder that git finds from `folder`. An error names what keeps this from being known.
+/// Git itself is not asked: nothing turns off the settings of a repository. Limits that git has,
+/// such as another disk, are left out: they could only make it find less.
 fn find_git_dir(folder: &Path) -> Result<Option<PathBuf>, PathBuf> {
     for folder in folder.ancestors() {
         let git = folder.join(".git");
+        let unusual = |_| git.clone();
         if git.is_dir() {
-            // Named and unreadable, it is nothing that git would walk past.
-            if is_head(&git.join("HEAD")) && common_dir(&git).is_none() {
-                return Err(git);
-            }
-            if is_git_dir(&git) {
+            if is_git_dir(&git).map_err(unusual)? {
                 return Ok(Some(git));
             }
-        } else if git.symlink_metadata().is_ok() {
-            return match git_file(&git).filter(|target| is_git_dir(target)) {
-                Some(target) => Ok(Some(target)),
-                None => Err(git),
-            };
+        } else if is_there(&git).map_err(unusual)? {
+            let target = git_file(&git).filter(|target| matches!(is_git_dir(target), Ok(true)));
+            return target.map(Some).ok_or(git);
         }
-        if is_git_dir(folder) {
+        if is_bare(folder).map_err(|_| folder.to_owned())? {
             return Ok(Some(folder.to_owned()));
         }
     }
@@ -208,7 +225,9 @@ fn outside(folder: &Path) -> Result<Option<String>, PathBuf> {
         Some(parent) if place.ends_with(".git") => parent,
         _ => place,
     };
-    Ok(Some(shown.to_string_lossy().into_owned()))
+    // Shown as it is or not at all.
+    let shown = shown.to_str().ok_or_else(|| git.clone())?;
+    Ok(Some(shown.to_owned()))
 }
 
 /// Refuses to start anything in a worktree that somebody else made and that is not one of its
@@ -360,6 +379,17 @@ mod tests {
         Some(shown.unwrap_or(place).to_owned())
     }
 
+    #[cfg(unix)]
+    fn git_dir_of(folder: &Path) -> Option<PathBuf> {
+        let output = Command::new("git")
+            .args(["-c", "safe.directory=*", "rev-parse", "--absolute-git-dir"])
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        output.status.success().then(|| text.trim_end().into())
+    }
+
     #[test]
     fn a_repository_somewhere_else_is_the_one_git_uses() {
         let (_dir, root) = world();
@@ -378,13 +408,16 @@ mod tests {
             "a worktree uses the settings of its repository",
         );
 
-        // Folders that git walks past.
+        // What git may walk past or not is refused.
+        let refused = |folder: &str, why: &str| {
+            assert!(outside(&root.join(folder)).is_err(), "{why}");
+        };
         let git = root.join("zip/sub/.git");
         fs::create_dir(&git).unwrap();
         is("zip/sub", Some("zip"), "an empty .git");
         fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         fs::create_dir(git.join("objects")).unwrap();
-        is("zip/sub", Some("zip"), "a .git without refs");
+        refused("zip/sub", "a .git without refs");
         fs::create_dir(git.join("refs")).unwrap();
         is("zip/sub", None, "a whole one");
         for (head, whole) in [
@@ -398,11 +431,13 @@ mod tests {
             ("", false),
         ] {
             fs::write(git.join("HEAD"), head).unwrap();
-            is(
-                "zip/sub",
-                (!whole).then_some("zip"),
-                &format!("HEAD {head:?}"),
-            );
+            let why = format!("HEAD {head:?}");
+            if whole {
+                is("zip/sub", None, &why);
+            } else {
+                refused("zip/sub", &why);
+                refused("zip/sub/deep", &why);
+            }
         }
 
         // A whole one whose settings are elsewhere.
@@ -416,7 +451,7 @@ mod tests {
             is("zip/sub", Some("app"), &format!("commondir {common:?}"));
         }
         fs::write(git.join("commondir"), "../../../plain").unwrap();
-        is("zip/sub", Some("zip"), "a commondir without a repository");
+        refused("zip/sub", "a commondir without a repository");
 
         for link in [
             "gitdir: ../app/.git",
@@ -435,6 +470,10 @@ mod tests {
         assert_eq!(outside(&root.join("bare")), Ok(None));
         let bare = outside(&root.join("bare/hooks")).unwrap().unwrap();
         assert_eq!(Path::new(&bare), root.join("bare"));
+        fs::write(root.join("bare/HEAD"), "x").unwrap();
+        refused("bare/hooks", "a broken one");
+        fs::remove_dir(root.join("bare/refs")).unwrap();
+        is("bare/hooks", None, "a folder with a file called HEAD");
     }
 
     #[test]
@@ -480,7 +519,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn links_and_closed_folders_are_taken_as_git_does() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::{
+            ffi::OsStrExt,
+            fs::{PermissionsExt, symlink},
+        };
         let (_dir, root) = world();
         symlink(root.join("app/.git"), root.join("plain/.git")).unwrap();
         let app = Some(root.join("app"));
@@ -498,26 +540,39 @@ mod tests {
         for folder in ["objects", "refs"] {
             fs::create_dir_all(git.join(folder)).unwrap();
         }
-        let zip = Some(root.join("zip"));
-        for (target, whole) in [("refs/heads/main", true), ("nowhere", false)] {
+        let sub = root.join("zip/sub");
+        let mut names = vec![
+            (&b"refs/heads/main"[..], true),
+            (b"nowhere", false),
+            (b"refs", false),
+        ];
+        if cfg!(target_os = "linux") {
+            names.extend([(&b"refs/heads/\xff"[..], true), (b"\xff/refs/", false)]);
+        }
+        for (target, whole) in names {
             let _ = fs::remove_file(git.join("HEAD"));
-            symlink(target, git.join("HEAD")).unwrap();
-            let expected = if whole { None } else { zip.clone() };
-            let sub = root.join("zip/sub");
-            assert_eq!(
-                (found("zip/sub"), git_says(&sub)),
-                (expected.clone(), expected)
-            );
+            symlink(std::ffi::OsStr::from_bytes(target), git.join("HEAD")).unwrap();
+            if whole {
+                assert_eq!(
+                    (outside(&sub), git_says(&sub)),
+                    (Ok(None), None),
+                    "{target:?}"
+                );
+                // Not walked past: git itself names this one.
+                assert_eq!(git_dir_of(&sub), Some(git.clone()), "{target:?}");
+            } else {
+                assert!(outside(&sub).is_err(), "{target:?}");
+            }
         }
         fs::remove_file(git.join("HEAD")).unwrap();
         fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         // Closed to its owner alone. Nothing is closed to root.
         let refs = |mode| fs::set_permissions(git.join("refs"), fs::Permissions::from_mode(mode));
         refs(0o011).unwrap();
-        let both = (found("zip/sub"), git_says(&root.join("zip/sub")));
+        let both = (outside(&sub).is_err(), git_says(&sub));
         // Else the test folder cannot be removed.
         refs(0o755).unwrap();
-        assert_eq!(both.0, both.1);
+        assert_eq!(both.0, both.1.is_some());
     }
 
     #[cfg(unix)]
