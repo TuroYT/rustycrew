@@ -6,6 +6,10 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-31
+
+Not tried yet: these fixes with real agents inside RustyCrew, and on Windows and macOS by hand.
+
 ### Security
 
 - Plan mode now holds with OpenCode, Gemini CLI and the other agents of the Agent Client Protocol,
@@ -26,6 +30,14 @@ All notable changes to this project are written here. The format follows
 - Starting RustyCrew while another process is creating or updating the same database now waits for
   it, up to a minute, instead of failing with "database is locked" after 5 seconds.
 - RustyCrew started right after its server was killed no longer says that it is already running.
+- A thread no longer stays "working" when the database fails at the end of a turn. Messages waiting
+  in the queue are kept and leave once it works again.
+- An agent that fails to restart keeps its conversation. A new one starts only when the agent says
+  the old one does not exist, or refuses it twice in a row.
+- One damaged row no longer stops the server from starting. Removing a project or cloning is refused
+  while a row cannot be read.
+- Stopping an agent by force no longer loops while the database fails.
+- A turn cut off by a crash is resumed by itself according to its last sign of life, not its start.
 
 ## [0.4.2] - 2026-12-31
 
