@@ -147,6 +147,56 @@ run
 expect "archive missing from SHA256SUMS" 1 "does not list"
 cp "$root/sums" "$root/site/dl/$tag/SHA256SUMS"
 
+# The attestation, asked for through a fake gh. The variables say how its commands end.
+fake_gh() { # HELP AUTH VERIFY
+    rm -f "$tools/gh" "$root/gh-args"
+    cat >"$tools/gh" <<GH
+#!/bin/sh
+case "\$1 \$2 \$3" in
+    "attestation verify --help") echo "$1" ;;
+    "auth status "*) exit $2 ;;
+    "attestation verify "*) printf '%s\\n' "\$@" >"$root/gh-args"; echo "HTTP 404: Not Found" >&2; exit $3 ;;
+    *) exit 9 ;;
+esac
+GH
+    chmod 755 "$tools/gh"
+}
+not_asked() {
+    if [ ! -e "$root/gh-args" ]; then pass "$1"; else fail "$1"; fi
+}
+fresh
+fake_gh "--source-ref" 0 0
+run
+expect "an attested archive" 0 "GitHub confirms that it built this archive from v1.2.3"
+if grep -qx "refs/tags/v1.2.3" "$root/gh-args" && grep -qx "TuroYT/rustycrew/.github/workflows/release.yml" "$root/gh-args"; then
+    pass "the tag and the workflow are checked"
+else
+    fail "the tag and the workflow are checked"
+fi
+fresh
+fake_gh "--source-ref" 0 1
+run
+expect "an archive nobody attested" 1 "GitHub does not confirm"
+expect "and what gh said" 1 "gh: HTTP 404"
+if [ ! -e "$dest/rustycrew" ]; then pass "nothing installed without the attestation"; else fail "installed without the attestation"; fi
+status=0
+env -i PATH="$tools" HOME="$root/home" RUSTYCREW_SKIP_ATTESTATION=1 \
+    RUSTYCREW_API_URL="$base/api/latest" RUSTYCREW_DOWNLOAD_URL="$base/dl" \
+    "$tools/sh" "$install_sh" >"$root/out" 2>&1 || status=$?
+expect "the check left out" 0 "Installed RustyCrew v1.2.3"
+fresh
+fake_gh "--source-ref" 1 1
+run
+expect "gh not signed in" 0 "is not signed in"
+expect "still installs" 0 "Installed RustyCrew v1.2.3"
+not_asked "nothing is asked without an account"
+fresh
+fake_gh "--repo" 0 1
+run
+expect "an old gh" 0 "too old"
+not_asked "an old gh is not asked"
+rm "$tools/gh"
+
 # An older program is replaced.
 mkdir -p "$dest"
 printf '#!/bin/sh\necho "rustycrew 0.0.1"\n' >"$dest/rustycrew"

@@ -6,6 +6,21 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Plan mode now holds with OpenCode, Gemini CLI and the other agents of the Agent Client Protocol,
+  also in **Accept edits** and **Full access**. Until you approve the plan, only reading and searching
+  in the folder of the thread go without a question. An agent that has no plan mode, or does not enter
+  it, is not sent your message, and the thread says so.
+- An agent that plans can no longer get work done through other threads: what it starts or schedules
+  plans too, and it cannot message or stop a thread that does not plan.
+- The runs of a task that an agent scheduled now count among the threads it may have, 8 at work and 3
+  levels. They never get more rights than its thread has when they start.
+- With the GitHub CLI signed in, the install scripts check that GitHub built the archive from the tag
+  of the release. `RUSTYCREW_SKIP_ATTESTATION=1` leaves that out.
+- The guide tells that a browser sends the session cookie to every server on the same host name, and
+  how to give RustyCrew a name of its own.
+
 ### Fixed
 
 - Starting RustyCrew while another process is creating or updating the same database now waits for

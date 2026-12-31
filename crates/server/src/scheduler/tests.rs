@@ -45,6 +45,7 @@ impl Host for Arc<Fake> {
         let n = self.started.lock().unwrap().len();
         let mut made = thread(&format!("made{n}"), &new.project_id);
         made.status = *self.status.lock().unwrap();
+        made.origin = new.origin.clone();
         self.store.thread_save(&made).await.unwrap();
         self.started.lock().unwrap().push(new);
         Ok(made)
@@ -634,6 +635,7 @@ async fn an_agents_schedule_never_reaches_a_thread_with_more_rights() {
         Some(ScheduleMaker {
             thread_id: thread.into(),
             mode: PermissionMode::AcceptEdits,
+            plan: false,
         })
     };
     let zone = TimeZone::UTC;
@@ -884,4 +886,178 @@ async fn a_bad_zone_name_is_refused_with_advice() {
             "a long name is cut in the message"
         );
     }
+}
+
+/// A schedule made by the agent of the thread `t`, with these rights.
+async fn made_by_t(
+    host: &Arc<Fake>,
+    spec: ScheduleSpec,
+    mode: PermissionMode,
+    plan: bool,
+) -> Schedule {
+    let maker = ScheduleMaker {
+        thread_id: "t".into(),
+        mode,
+        plan,
+    };
+    run::save_by(host, None, spec, Some(maker), NOW, &TimeZone::UTC)
+        .await
+        .unwrap()
+}
+
+fn with_config(mode: PermissionMode, plan: bool) -> ScheduleSpec {
+    let mut spec = spec(every(5));
+    spec.target = ScheduleTarget::NewThread {
+        project_id: "p".into(),
+        config: RunConfig {
+            mode,
+            plan,
+            ..config()
+        },
+        workspace: WorkspaceKind::Local,
+    };
+    spec
+}
+
+async fn set_plan(host: &Arc<Fake>, id: &str, plan: bool) {
+    let mut thread = host.store.thread(&id.into()).await.unwrap().unwrap();
+    thread.config.plan = plan;
+    host.store.thread_save(&thread).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_run_gets_the_rights_its_maker_has_now_and_names_it() {
+    use PermissionMode::*;
+    let host = fake().await;
+    let made = made_by_t(&host, with_config(FullAccess, false), FullAccess, false).await;
+    let person = save(&host, with_config(FullAccess, false)).await.unwrap();
+    let last = || {
+        let new = host.started.lock().unwrap().last().unwrap().clone();
+        (new.config.mode, new.config.plan, new.origin.unwrap())
+    };
+    let t = ThreadId::new("t");
+
+    // Its thread, then what it became: supervised, planning, and free again.
+    for (at, mode, plan) in [
+        (1, FullAccess, false),
+        (2, Supervised, false),
+        (3, FullAccess, true),
+        (4, FullAccess, false),
+    ] {
+        set_mode(&host, "t", mode).await;
+        set_plan(&host, "t", plan).await;
+        fire(&host, &made.id, Trigger::Manual, NOW + at)
+            .await
+            .unwrap();
+        let origin = ThreadOrigin {
+            kind: OriginKind::Schedule,
+            thread_id: Some(t.clone()),
+        };
+        assert_eq!(last(), (mode, plan, origin));
+    }
+    // What a person saved follows nobody.
+    set_mode(&host, "t", Supervised).await;
+    fire(&host, &person.id, Trigger::Manual, NOW + 5)
+        .await
+        .unwrap();
+    let (mode, plan, origin) = last();
+    assert_eq!((mode, plan, origin.thread_id), (FullAccess, false, None));
+
+    // Without the thread, what was noted holds. More rights now give no more to the run.
+    let planned = made_by_t(&host, with_config(AcceptEdits, false), AcceptEdits, true).await;
+    set_mode(&host, "t", FullAccess).await;
+    fire(&host, &planned.id, Trigger::Manual, NOW + 6)
+        .await
+        .unwrap();
+    assert_eq!((last().0, last().1), (AcceptEdits, true));
+    host.store.thread_delete(&t).await.unwrap();
+    fire(&host, &planned.id, Trigger::Manual, NOW + 7)
+        .await
+        .unwrap();
+    assert_eq!((last().0, last().1), (AcceptEdits, true));
+}
+
+#[tokio::test]
+async fn a_plan_of_the_maker_holds_for_the_threads_it_writes_to() {
+    use PermissionMode::*;
+    let host = fake().await;
+    host.store
+        .thread_save(&thread("other", &"p".into()))
+        .await
+        .unwrap();
+    let mut target = spec(every(5));
+    target.target = ScheduleTarget::Thread {
+        thread_id: "other".into(),
+    };
+    let sent = || host.sent.lock().unwrap().len();
+    let planned = made_by_t(&host, target.clone(), FullAccess, true).await;
+    set_plan(&host, "other", true).await;
+    fire(&host, &planned.id, Trigger::Manual, NOW + 1)
+        .await
+        .unwrap();
+    assert_eq!(sent(), 1);
+    set_plan(&host, "other", false).await;
+    let error = fire(&host, &planned.id, Trigger::Manual, NOW + 2)
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("planning"), "{}", error.message);
+    // Also when the maker began to plan, or lost rights, after it made the task.
+    let acting = made_by_t(&host, target, FullAccess, false).await;
+    set_plan(&host, "t", true).await;
+    fire(&host, &acting.id, Trigger::Manual, NOW + 3)
+        .await
+        .unwrap_err();
+    set_plan(&host, "t", false).await;
+    set_mode(&host, "other", Auto).await;
+    fire(&host, &acting.id, Trigger::Manual, NOW + 4)
+        .await
+        .unwrap_err();
+    assert_eq!(sent(), 1);
+    set_mode(&host, "t", Auto).await;
+    fire(&host, &acting.id, Trigger::Manual, NOW + 5)
+        .await
+        .unwrap();
+    assert_eq!(sent(), 2);
+}
+
+#[tokio::test]
+async fn runs_of_one_maker_wait_for_a_place_among_its_children() {
+    let host = fake().await;
+    *host.status.lock().unwrap() = ThreadStatus::Running;
+    host.slow.store(true, Ordering::SeqCst);
+    let at = NOW + 5 * MINUTE;
+    let mut made = Vec::new();
+    for _ in 0..9 {
+        let once = ScheduleSpec {
+            recurrence: Recurrence::Once { at },
+            ..with_config(PermissionMode::Supervised, false)
+        };
+        made.push(made_by_t(&host, once, PermissionMode::Supervised, false).await);
+    }
+    // All at the same instant: the ninth waits, and its only run is not lost.
+    let runs = made.iter().map(|one| {
+        let (host, id) = (host.clone(), one.id.clone());
+        tokio::spawn(async move { fire(&host, &id, Trigger::Due, at).await })
+    });
+    for run in runs.collect::<Vec<_>>() {
+        run.await.unwrap().unwrap();
+    }
+    assert_eq!(started(&host), 8);
+    let all = host.store.schedules().await.unwrap();
+    let mut waiting = all
+        .iter()
+        .filter(|one| one.last_status == RunStatus::Queued);
+    let ninth = waiting.next().unwrap().id.clone();
+    assert!(waiting.next().is_none());
+    let error = fire(&host, &ninth, Trigger::Manual, at).await.unwrap_err();
+    assert!(error.message.contains("8 threads"), "{}", error.message);
+
+    // A person's own task does not wait for them.
+    let person = save(&host, spec(every(5))).await.unwrap();
+    fire(&host, &person.id, Trigger::Manual, at).await.unwrap();
+    assert_eq!(started(&host), 9);
+
+    set_thread_status(&host, "made0", ThreadStatus::Idle).await;
+    fire(&host, &ninth, Trigger::Due, at + 1).await.unwrap();
+    assert_eq!(started(&host), 10);
 }

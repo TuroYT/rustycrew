@@ -84,6 +84,8 @@ pub(super) struct Machine {
     mcp: Option<McpEndpoint>,
     wanted: Wanted,
     mode: PermissionMode,
+    /// Nothing may change until a person approved a plan, whatever the mode.
+    planning: bool,
     /// Values asked for already, which are not asked for again.
     tried: Vec<(Kind, String)>,
     agent: Option<Agent>,
@@ -127,6 +129,7 @@ impl Machine {
             resume: setup.resume,
             fork: setup.fork,
             mcp: setup.mcp,
+            planning: setup.wanted.plan,
             wanted: setup.wanted,
             mode: setup.mode,
             tried: Vec::new(),
@@ -231,7 +234,11 @@ impl Machine {
         match command {
             AgentCommand::Prompt(prompt) => {
                 self.held.push_back(prompt);
-                self.release_prompts();
+                if self.wanted.plan && !self.config_busy() {
+                    // The agent may have refused its planning mode, or left it, since.
+                    self.tried.retain(|(kind, _)| *kind != Kind::Mode);
+                }
+                self.settle_settings();
             }
             AgentCommand::Interrupt => self.interrupt(),
             AgentCommand::Respond { request_id, answer } => self.respond(&request_id, &answer),
@@ -530,6 +537,7 @@ impl Machine {
 impl Machine {
     fn configure(&mut self, wanted: Wanted, mode: PermissionMode) {
         self.mode = mode;
+        self.planning = wanted.plan;
         if wanted != self.wanted {
             self.wanted = wanted;
             self.tried.clear();

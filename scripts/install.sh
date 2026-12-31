@@ -10,6 +10,7 @@
 #
 # Environment:
 #   RUSTYCREW_INSTALL_DIR   where to put the program (default: ~/.local/bin)
+#   RUSTYCREW_SKIP_ATTESTATION=1  do not ask GitHub who built the archive
 #   RUSTYCREW_API_URL       where the latest release is looked up
 #   RUSTYCREW_DOWNLOAD_URL  where the release files are downloaded from
 # The last two exist for the tests, which use a local server.
@@ -39,6 +40,8 @@ Installs the latest RustyCrew release into ~/.local/bin.
   --help             show this text
 
 Environment: RUSTYCREW_INSTALL_DIR chooses the folder.
+With the GitHub CLI signed in, the archive also has to be one that GitHub built from the
+source of this release. RUSTYCREW_SKIP_ATTESTATION=1 leaves that out.
 TEXT
 }
 
@@ -133,6 +136,29 @@ download() {
     esac
 }
 
+# SHA256SUMS comes from the same place as the archive: who can change one can change both.
+# The attestation says that GitHub built the archive from this tag. Asking for it takes a
+# GitHub CLI that is signed in, which few have: without one the checksum has to do.
+check_attestation() {
+    [ "${RUSTYCREW_SKIP_ATTESTATION:-}" != 1 ] || return 0
+    command -v gh >/dev/null 2>&1 || return 0
+    if ! gh attestation verify --help 2>/dev/null </dev/null | grep -q -- '--source-ref'; then
+        say "This GitHub CLI is too old to check who built the archive. Going on with its checksum."
+        return 0
+    fi
+    if ! gh auth status --hostname github.com >/dev/null 2>&1 </dev/null; then
+        say "The GitHub CLI is not signed in, so who built the archive is not checked. Going on with its checksum."
+        return 0
+    fi
+    if ! gh attestation verify "$work/$1" --hostname github.com --repo "$REPO" \
+        --signer-workflow "$REPO/.github/workflows/release.yml" \
+        --source-ref "refs/tags/$tag" >"$work/gh.txt" 2>&1 </dev/null; then
+        sed 's/^/  gh: /' "$work/gh.txt" >&2
+        die "GitHub does not confirm that it built $1 from $tag. Nothing was installed. If only the connection to GitHub failed, run this again, or set RUSTYCREW_SKIP_ATTESTATION=1 to go by the checksum alone."
+    fi
+    say "GitHub confirms that it built this archive from $tag"
+}
+
 main() {
     version=""
     force=0
@@ -200,6 +226,7 @@ main() {
     if [ "$expected" != "$actual" ]; then
         die "checksum mismatch for $archive: expected $expected, got $actual. Nothing was installed."
     fi
+    check_attestation "$archive"
 
     tar -xzf "$work/$archive" -C "$work" || die "cannot unpack $archive."
     program="$work/rustycrew-$tag-$triple/rustycrew"

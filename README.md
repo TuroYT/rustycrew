@@ -86,6 +86,7 @@ for iOS, and support of its own for more agents.
 The Linux programs need glibc 2.35 or newer. The Windows programs are not signed, so SmartScreen may
 warn: choose **More info**, then **Run anyway**. Each release has a `SHA256SUMS` file, and
 `gh attestation verify FILE --repo TuroYT/rustycrew` tells whether GitHub built a file from this source.
+The install scripts ask it themselves when the GitHub CLI is there and signed in.
 
 You also need at least one agent, installed and signed in, such as Claude Code.
 

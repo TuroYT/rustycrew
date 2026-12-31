@@ -37,4 +37,5 @@ approval until you come back.
 An interval is at least 5 minutes. There can be 200 tasks.
 
 Agents can make tasks too, with the [tools they get from RustyCrew](agent-tools.md). Such a task
-never has more rights than the thread that made it.
+never has more rights than the thread that made it has when the task runs, and it plans while that
+thread does. If you edit the task and save it, it becomes yours and these limits end.

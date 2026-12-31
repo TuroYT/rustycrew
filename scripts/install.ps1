@@ -10,6 +10,7 @@
 #
 # Environment:
 #   RUSTYCREW_INSTALL_DIR   where to put the program (default: %LOCALAPPDATA%\Programs\RustyCrew)
+#   RUSTYCREW_SKIP_ATTESTATION=1  do not ask GitHub who built the archive
 #   RUSTYCREW_API_URL       where the latest release is looked up
 #   RUSTYCREW_DOWNLOAD_URL  where the release files are downloaded from
 # The last two exist for the tests, which use a local server.
@@ -98,6 +99,34 @@ function Install-RustyCrew([string]$Version, [bool]$Force) {
         }
     }
 
+    # SHA256SUMS comes from the same place as the archive: who can change one can change both.
+    # The attestation says that GitHub built the archive from this tag. Asking for it takes a
+    # GitHub CLI that is signed in, which few have: without one the checksum has to do.
+    function Test-Attestation([string]$Name) {
+        # What a program writes to its error output must not end the script.
+        $ErrorActionPreference = 'Continue'
+        if ($env:RUSTYCREW_SKIP_ATTESTATION -eq '1') { return }
+        $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $gh) { return }
+        $help = & $gh.Source attestation verify --help 2>&1 | Out-String
+        if (-not $help.Contains('--source-ref')) {
+            Write-Host 'This GitHub CLI is too old to check who built the archive. Going on with its checksum.'
+            return
+        }
+        & $gh.Source auth status --hostname github.com 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host 'The GitHub CLI is not signed in, so who built the archive is not checked. Going on with its checksum.'
+            return
+        }
+        $said = & $gh.Source attestation verify (Join-Path $work $Name) --hostname github.com --repo $repo `
+            --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host $said.Trim()
+            throw "GitHub does not confirm that it built $Name from $tag. Nothing was installed. If only the connection to GitHub failed, run this again, or set RUSTYCREW_SKIP_ATTESTATION=1 to go by the checksum alone."
+        }
+        Write-Host "GitHub confirms that it built $Name from $tag"
+    }
+
     # Programs that an update put aside. The folder may hold files of others.
     function Get-Replaced {
         Get-ChildItem -LiteralPath $folder -File |
@@ -174,6 +203,7 @@ function Install-RustyCrew([string]$Version, [bool]$Force) {
             $archive = "$name-$tag-$target.zip"
             Save-File $archive
             Test-Checksum $archive
+            Test-Attestation $archive
             Expand-Archive -LiteralPath (Join-Path $work $archive) $work
             if (-not (Test-Path -LiteralPath (Join-Path $work "$name-$tag-$target\$name.exe"))) {
                 throw "$archive does not contain $name.exe."

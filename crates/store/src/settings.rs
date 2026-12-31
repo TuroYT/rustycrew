@@ -8,11 +8,14 @@ use rustycrew_proto::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The thread whose agent made a schedule, with the mode it worked in at that time.
+/// The thread whose agent made a schedule, with the rights it had at that time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleMaker {
     pub thread_id: ThreadId,
     pub mode: PermissionMode,
+    /// It was planning. Absent from what older versions stored.
+    #[serde(default)]
+    pub plan: bool,
 }
 
 /// What an agent offered the last time it answered, for the time until it does again.
@@ -104,4 +107,15 @@ pub(crate) fn schedule_delete(conn: &Connection, id: &ScheduleId) -> Result<()> 
     conn.prepare_cached("DELETE FROM schedules WHERE id = ?1")?
         .execute([id.as_str()])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_maker_stored_by_an_older_version_was_not_planning() {
+        let maker: ScheduleMaker = from_json(r#"{"thread_id":"t","mode":"auto"}"#).unwrap();
+        assert_eq!((maker.mode, maker.plan), (PermissionMode::Auto, false));
+    }
 }

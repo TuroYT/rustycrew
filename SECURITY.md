@@ -51,6 +51,10 @@ server, so the question is who can reach that power, and what else leaks. These 
 - Starting the server with `--host 0.0.0.0` (or another address) on a network you do not
   trust, or putting it on the internet without a reverse proxy and a name allowed with
   `--allow-host`. Say it in the report if you can reach it despite that setup.
+- The session cookie reaching another server on the same host name. Browsers send cookies to every
+  port of a name, so a program that you open at `localhost:3000` is sent the cookie of
+  `localhost:4577`. This is known: give RustyCrew
+  [a name of its own](docs/guide/security.md#other-servers-under-the-same-name).
 - A prompt injection in a repository, a web page or an issue that makes an agent do
   something. Report that to the agent's vendor. Report to us when RustyCrew's own
   checks are bypassed.
