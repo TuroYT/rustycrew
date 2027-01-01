@@ -193,23 +193,145 @@ async fn a_checkout_wants_a_clean_folder() {
     assert_eq!(branch.as_deref(), Some("theirs"));
 }
 
-#[tokio::test]
-async fn a_branch_cannot_run_its_own_hooks_while_it_is_checked_out() {
-    let sandbox = Sandbox::new();
+/// Hooks in `folder` that leave their name in the file `bitten`.
+fn biting_hooks(sandbox: &Sandbox, folder: &Path) -> PathBuf {
     let mark = sandbox.outside("bitten");
-    sandbox.git(["config", "core.hooksPath", "hooks"]);
-    sandbox.git(["switch", "-q", "-c", "theirs"]);
-    fs::create_dir(sandbox.path.join("hooks")).unwrap();
+    fs::create_dir_all(folder).unwrap();
     for hook in [
         "post-checkout",
+        "post-merge",
         "reference-transaction",
         "post-index-change",
     ] {
         script(
-            &sandbox.path.join("hooks").join(hook),
+            &folder.join(hook),
             &format!("echo {hook} >> '{}'", mark.display()),
         );
     }
+    mark
+}
+
+/// What ran since the last call.
+fn bites(mark: &Path) -> String {
+    let bites = fs::read_to_string(mark).unwrap_or_default();
+    let _ = fs::remove_file(mark);
+    bites
+}
+
+/// On the branch `theirs`, which brings its own hooks.
+fn on_their_branch(hooks_path: &str) -> (Sandbox, PathBuf) {
+    let sandbox = Sandbox::new();
+    sandbox.git(["switch", "-q", "-c", "theirs"]);
+    let mark = biting_hooks(&sandbox, &sandbox.path.join("hooks"));
+    sandbox.commit_all("hooks");
+    sandbox.git(["config", "core.hooksPath", hooks_path]);
+    (sandbox, mark)
+}
+
+#[tokio::test]
+async fn the_hooks_of_a_pull_request_stay_off_after_its_checkout() {
+    for is_absolute in [false, true] {
+        let (sandbox, mark) = on_their_branch("hooks");
+        if is_absolute {
+            let path = sandbox.path.join("hooks");
+            sandbox.git(["config", "core.hooksPath", path.to_str().unwrap()]);
+        }
+        let repo = with_gh(&sandbox, "git switch -q --detach theirs").await;
+        // The trap works: git alone runs them.
+        sandbox.git(["switch", "-q", "main"]);
+        sandbox.git(["switch", "-q", "theirs"]);
+        assert!(bites(&mark).contains("post-checkout"));
+
+        repo.switch("main", false).await.unwrap();
+        assert_eq!(bites(&mark), "", "away");
+        repo.switch("theirs", false).await.unwrap();
+        assert_eq!(bites(&mark), "", "back");
+        repo.switch("mine", true).await.unwrap();
+        assert_eq!(bites(&mark), "", "new branch");
+
+        let second = sandbox.outside("pr-8");
+        repo.pull_request_worktree(&second, 8).await.unwrap();
+        assert_eq!(bites(&mark), "", "second worktree");
+        assert!(second.join("hooks/post-checkout").exists());
+
+        // From a folder without them, on a branch that has them.
+        repo.switch("main", false).await.unwrap();
+        let third = sandbox.outside("third");
+        repo.worktree_add(&third, "third", "theirs").await.unwrap();
+        assert_eq!(bites(&mark), "", "worktree on their branch");
+        assert!(third.join("hooks/post-checkout").exists());
+        // And the other way round.
+        let fourth = sandbox.outside("fourth");
+        let inside = open(&third).await;
+        inside
+            .worktree_add(&fourth, "fourth", "main")
+            .await
+            .unwrap();
+        assert_eq!(bites(&mark), "", "worktree made from their branch");
+        assert!(!fourth.join("hooks").exists());
+        // The branch of a failed worktree is removed from there too.
+        fs::write(fourth.join("a.txt"), "mine").unwrap();
+        assert!(inside.worktree_add(&fourth, "fifth", "main").await.is_err());
+        assert_eq!(bites(&mark), "", "failed worktree");
+        assert!(!inside.has_branch("fifth").await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn pulling_the_branch_of_a_pull_request_runs_none_of_its_hooks() {
+    let (sandbox, mark) = on_their_branch("hooks");
+    let remote = sandbox.outside("remote.git");
+    let remote = remote.to_str().unwrap();
+    sandbox.git(["commit", "-q", "--allow-empty", "-m", "newer"]);
+    sandbox.git(["clone", "-q", "--bare", ".", remote]);
+    sandbox.git(["remote", "add", "origin", remote]);
+    sandbox.git(["reset", "-q", "--hard", "HEAD~1"]);
+    sandbox.git(["config", "branch.theirs.remote", "origin"]);
+    sandbox.git(["config", "branch.theirs.merge", "refs/heads/theirs"]);
+    assert_ne!(bites(&mark), "");
+    let repo = sandbox.repo().await;
+    repo.fetch_remote_branch("main").await.unwrap();
+    assert_eq!(bites(&mark), "", "fetch");
+    repo.pull().await.unwrap();
+    assert_eq!(bites(&mark), "", "pull");
+    assert_eq!(sandbox.git(["log", "-1", "--format=%s"]), "newer");
+}
+
+#[tokio::test]
+async fn the_hooks_of_the_user_still_run() {
+    for outside in [false, true] {
+        let sandbox = Sandbox::new();
+        sandbox.git(["branch", "other"]);
+        let folder = if outside {
+            sandbox.outside("my hooks é")
+        } else {
+            sandbox.path.join(".git/hooks")
+        };
+        let mark = biting_hooks(&sandbox, &folder);
+        if outside {
+            sandbox.git(["config", "core.hooksPath", folder.to_str().unwrap()]);
+        }
+        let repo = with_gh(&sandbox, "git switch -q --detach other").await;
+        repo.switch("other", false).await.unwrap();
+        assert!(bites(&mark).contains("post-checkout"), "switch {outside}");
+        let path = sandbox.outside("w");
+        let worktree = repo.worktree_add(&path, "w", "main").await.unwrap();
+        assert!(bites(&mark).contains("post-checkout"), "add {outside}");
+        worktree.switch("main", false).await.unwrap();
+        assert!(bites(&mark).contains("post-checkout"), "linked {outside}");
+        // Except for the work of somebody else.
+        let theirs = sandbox.outside("pr-7");
+        repo.pull_request_worktree(&theirs, 7).await.unwrap();
+        assert_eq!(bites(&mark), "");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_cannot_run_its_own_hooks_while_it_is_checked_out() {
+    let sandbox = Sandbox::new();
+    sandbox.git(["config", "core.hooksPath", "hooks"]);
+    sandbox.git(["switch", "-q", "-c", "theirs"]);
+    let mark = biting_hooks(&sandbox, &sandbox.path.join("hooks"));
     sandbox.commit_all("hooks");
     sandbox.git(["switch", "-q", "main"]);
     // The trap works: git alone runs the hook of the branch it switches to.

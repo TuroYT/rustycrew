@@ -14,6 +14,7 @@ mod files;
 mod github;
 mod grep;
 mod history;
+mod hooks;
 mod lines;
 mod patch;
 mod pulls;

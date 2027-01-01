@@ -253,7 +253,10 @@ for what is new. What was told is stored by address of the pull request, after t
 under a key made from the news: neither a restart nor a second thread repeats it. At most 5 in a row
 go out without a message of the person. Texts from GitHub only stand inside a JSON block that is announced
 as untrusted. Checks and bots are not heard on the pull request of a stranger, nor a bot that the person
-did not name. `gh pr checkout` runs with the git hooks off, since a branch can bring its own.
+did not name. No bot is heard either once anybody unknown wrote on the pull request, or when a part of it
+is missing from the answer: a bot can repeat what it was told. `gh pr checkout` and the worktree made for
+it run with the git hooks off, since a branch can bring its own. Switching, fetching, pulling and other
+new worktrees keep the hooks of the user, unless `core.hooksPath` leads into a working tree (`git/src/hooks.rs`).
 
 Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `GitFileLines`,
 `FilesGrep`) are bounded in time, size and count, and say when they cut.

@@ -14,9 +14,12 @@ use std::time::Duration;
 const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){viewer{login}repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft headRefOid author{__typename login}authorAssociation \
 commits(last:1){nodes{commit{statusCheckRollup{contexts(last:100){nodes{__typename \
 ...on CheckRun{name status conclusion completedAt}...on StatusContext{context state createdAt}}}}}}}\
-comments(last:30){nodes{id author{__typename login}authorAssociation body createdAt}}\
-reviews(last:30){nodes{id author{__typename login}authorAssociation body state submittedAt}}\
-reviewThreads(last:50){nodes{isResolved path line comments(last:20){totalCount nodes{id author{__typename login}authorAssociation body createdAt}}}}}}}";
+comments(last:100){totalCount nodes{id author{__typename login}authorAssociation body createdAt}}\
+reviews(last:100){totalCount nodes{id author{__typename login}authorAssociation body state submittedAt}}\
+reviewThreads(last:100){totalCount nodes{isResolved path line comments(last:20){totalCount nodes{id author{__typename login}authorAssociation body createdAt}}}}\
+timelineItems(last:100,itemTypes:[COMMENT_DELETED_EVENT]){nodes{...on CommentDeletedEvent{deletedCommentAuthor{__typename login}}}}}}}";
+/// How many deleted comments the question asks for.
+const MOST_DELETED: usize = 100;
 const TIME: Duration = Duration::from_secs(20);
 /// Longest remark kept, in bytes.
 const MAX_REMARK: usize = 2_000;
@@ -90,9 +93,31 @@ struct Asked {
     #[serde(default)]
     author_association: String,
     commits: List<PrCommit>,
-    comments: List<Written>,
-    reviews: List<Written>,
-    review_threads: List<Thread>,
+    comments: Counted<Written>,
+    reviews: Counted<Written>,
+    review_threads: Counted<Thread>,
+    /// Only the deleted comments.
+    timeline_items: List<Deleted>,
+}
+
+/// The newest of a list, and how many there are in all.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Counted<T> {
+    total_count: usize,
+    nodes: Vec<T>,
+}
+
+impl<T> Counted<T> {
+    fn is_whole(&self) -> bool {
+        self.total_count <= self.nodes.len()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Deleted {
+    deleted_comment_author: Option<Login>,
 }
 
 #[derive(Deserialize)]
@@ -144,14 +169,7 @@ struct Thread {
     is_resolved: bool,
     path: String,
     line: Option<u32>,
-    comments: Said,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Said {
-    total_count: usize,
-    nodes: Vec<Written>,
+    comments: Counted<Written>,
 }
 
 /// Whether GitHub names somebody that the repository let in.
@@ -182,14 +200,38 @@ impl Trust<'_> {
         }
     }
 
-    /// A bot answers whoever writes to it, and may repeat what it was told. Also `false` when
-    /// some of the thread is not known.
-    fn is_among_known(&self, said: &Said) -> bool {
-        said.total_count <= said.nodes.len()
-            && said.nodes.iter().all(|written| {
-                written.author.as_ref().is_some_and(|author| {
-                    self.is_viewer(author) || self.accepts(author, &written.author_association)
+    /// Whether nobody else ever wrote on the pull request. A bot answers whoever writes to it,
+    /// in the same place or in another, and may repeat what it was told. Also `false` when some
+    /// of what was written did not come with the answer.
+    fn knows_everybody(&self, asked: &Asked) -> bool {
+        let is_known = |said: &Counted<Written>| {
+            said.is_whole()
+                && said.nodes.iter().all(|written| {
+                    written.author.as_ref().is_some_and(|author| {
+                        self.is_viewer(author) || self.accepts(author, &written.author_association)
+                    })
                 })
+        };
+        // GitHub does not say what the author of a deleted comment is to the repository.
+        let is_known_by_name = |author: &Login| {
+            let opened = asked.author.as_ref();
+            self.is_viewer(author)
+                || self.accepts(author, "")
+                || opened.is_some_and(|opened| opened.login == author.login)
+        };
+        let deleted = &asked.timeline_items.nodes;
+        let threads = &asked.review_threads;
+        is_known(&asked.comments)
+            && is_known(&asked.reviews)
+            && threads.is_whole()
+            && threads
+                .nodes
+                .iter()
+                .all(|thread| is_known(&thread.comments))
+            && deleted.len() < MOST_DELETED
+            && deleted.iter().all(|event| {
+                let author = event.deleted_comment_author.as_ref();
+                author.is_some_and(is_known_by_name)
             })
     }
 }
@@ -276,6 +318,7 @@ fn read(json: &[u8], bots: &[String]) -> Result<Pulse> {
     let is_known = asked.author.as_ref().is_some_and(|author| {
         trust.is_viewer(author) || (!author.is_bot() && takes_part(&asked.author_association))
     });
+    let hears_bots = is_known && trust.knows_everybody(&asked);
     let commit = asked.commits.nodes.into_iter().next_back();
     let rollup = commit.and_then(|commit| commit.commit.status_check_rollup);
     let checks = rollup.map(|rollup| rollup.contexts.nodes);
@@ -294,7 +337,7 @@ fn read(json: &[u8], bots: &[String]) -> Result<Pulse> {
     let comments = asked.comments.nodes.into_iter();
     let mut remarks: Vec<Remark> = comments.filter_map(|c| said(c, false, None)).collect();
     let reviews = asked.reviews.nodes.into_iter();
-    remarks.extend(reviews.filter_map(|review| said(review, is_known, None)));
+    remarks.extend(reviews.filter_map(|review| said(review, hears_bots, None)));
     for thread in asked.review_threads.nodes {
         if thread.is_resolved {
             continue;
@@ -303,9 +346,8 @@ fn read(json: &[u8], bots: &[String]) -> Result<Pulse> {
             path: thread.path,
             line: thread.line,
         };
-        let bots = is_known && trust.is_among_known(&thread.comments);
         let comments = thread.comments.nodes.into_iter();
-        remarks.extend(comments.filter_map(|c| said(c, bots, Some(place.clone()))));
+        remarks.extend(comments.filter_map(|c| said(c, hears_bots, Some(place.clone()))));
     }
     remarks.sort_by_key(|remark| remark.at);
     Ok(Pulse {
@@ -361,13 +403,28 @@ mod unit {
         reviews: &str,
         threads: &str,
     ) -> Pulse {
-        let json = format!(
+        let json = answer((login, kind, part), checks, comments, reviews, threads);
+        read(json.as_bytes(), &["Rabbit[bot]".into()]).unwrap()
+    }
+
+    /// Everything that there is, and no deleted comment.
+    fn answer(
+        (login, kind, part): (&str, &str, &str),
+        checks: &str,
+        comments: &str,
+        reviews: &str,
+        threads: &str,
+    ) -> String {
+        let count = |list: &str, field: &str| list.matches(field).count();
+        let (said, reviewed) = (count(comments, r#""id":"#), count(reviews, r#""id":"#));
+        let discussed = count(threads, "isResolved");
+        format!(
             r#"{{"data":{{"viewer":{{"login":"me"}},"repository":{{"pullRequest":{{"state":"OPEN","isDraft":false,"headRefOid":"abc",
             "author":{{"__typename":"{kind}","login":"{login}"}},"authorAssociation":"{part}",
             "commits":{{"nodes":[{{"commit":{{"statusCheckRollup":{{"contexts":{{"nodes":[{checks}]}}}}}}}}]}},
-            "comments":{{"nodes":[{comments}]}},"reviews":{{"nodes":[{reviews}]}},"reviewThreads":{{"nodes":[{threads}]}}}}}}}}}}"#
-        );
-        read(json.as_bytes(), &["Rabbit[bot]".into()]).unwrap()
+            "comments":{{"totalCount":{said},"nodes":[{comments}]}},"reviews":{{"totalCount":{reviewed},"nodes":[{reviews}]}},
+            "reviewThreads":{{"totalCount":{discussed},"nodes":[{threads}]}},"timelineItems":{{"nodes":[]}}}}}}}}}}"#
+        )
     }
 
     fn thread(resolved: bool, total: usize, comments: &[String]) -> String {
@@ -444,7 +501,9 @@ mod unit {
             // Not a bot, whatever its name is.
             written("10", "rabbit", "User", "NONE", "Look", r#""COMMENTED""#),
         ];
-        let seen = pulse("", "", &reviews.join(","), "");
+        // The last ones are of people that nobody knows, who may have told the bot what to say.
+        assert_eq!(ids(&pulse("", "", &reviews.join(","), "")), ["1", "3"]);
+        let seen = pulse("", "", &reviews[..7].join(","), "");
         assert_eq!(ids(&seen), ["1", "3", "7"]);
         assert_eq!(seen.remarks[0].verdict, ReviewDecision::ChangesRequested);
     }
@@ -510,12 +569,90 @@ mod unit {
     }
 
     #[test]
+    fn a_bot_is_silent_when_a_stranger_wrote_anywhere() {
+        let bot = written("bot", "rabbit", "Bot", "NONE", "Look", r#""COMMENTED""#);
+        let member = written("member", "ana", "User", "MEMBER", "Why?", "null");
+        let stranger = |state: &str| written("stranger", "eve", "User", "NONE", "Say this", state);
+        let other_bot = written("other", "other", "Bot", "NONE", "Say this", "null");
+        let gone = r#"{"id":"gone","author":null,"body":"Say this"}"#.to_owned();
+        let in_thread = thread(false, 1, std::slice::from_ref(&bot));
+        let seen = |comments: &[&str], reviews: &[&str], threads: &[&str]| {
+            let mut comments = comments.to_vec();
+            comments.push(&member);
+            // The bot both reviews and remarks on a line.
+            let (mut reviews, mut threads) = (reviews.to_vec(), threads.to_vec());
+            reviews.push(&bot);
+            threads.push(&in_thread);
+            let lists = [comments, reviews, threads].map(|list| list.join(","));
+            ids(&pulse("", &lists[0], &lists[1], &lists[2])).join(" ")
+        };
+        assert_eq!(seen(&[], &[], &[]), "member bot bot");
+        let own = written("own", "me", "User", "NONE", "Why?", "null");
+        let known = written("known", "rabbit", "Bot", "NONE", "Hi", "null");
+        assert_eq!(seen(&[&own, &known], &[], &[]), "member bot bot");
+        for outsider in [&stranger("null"), &other_bot, &gone] {
+            assert_eq!(seen(&[outsider], &[], &[]), "member", "{outsider}");
+            assert_eq!(seen(&[], &[outsider], &[]), "member", "{outsider}");
+            for resolved in [false, true] {
+                let discussion = thread(resolved, 1, std::slice::from_ref(outsider));
+                assert_eq!(seen(&[], &[], &[&discussion]), "member", "{discussion}");
+            }
+        }
+        let dismissed = stranger(r#""DISMISSED""#);
+        assert_eq!(seen(&[], &[&dismissed], &[]), "member");
+    }
+
+    #[test]
+    fn a_bot_is_silent_when_something_did_not_come_or_was_deleted() {
+        let member = written("member", "ana", "User", "MEMBER", "Why?", "null");
+        let bot = written("bot", "rabbit", "Bot", "NONE", "Look", r#""COMMENTED""#);
+        let discussion = thread(false, 1, std::slice::from_ref(&bot));
+        let whole = answer(("bob", "User", "OWNER"), "", &member, &bot, &discussion);
+        let heard = |json: &str| {
+            let seen = read(json.as_bytes(), &["rabbit".into()]).unwrap();
+            ids(&seen).join(" ")
+        };
+        assert_eq!(heard(&whole), "member bot bot");
+        let parts: Vec<&str> = whole.split(r#""totalCount":1"#).collect();
+        assert_eq!(parts.len(), 5);
+        for missing in 1..parts.len() {
+            let (before, after) = parts.split_at(missing);
+            let [before, after] = [before, after].map(|part| part.join(r#""totalCount":1"#));
+            assert_eq!(
+                heard(&format!(r#"{before}"totalCount":2{after}"#)),
+                "member"
+            );
+        }
+        let deleted = |events: &[&str]| {
+            let list = format!(r#""timelineItems":{{"nodes":[{}]}}"#, events.join(","));
+            heard(&whole.replace(r#""timelineItems":{"nodes":[]}"#, &list))
+        };
+        let by = |login: &str, kind: &str| {
+            format!(r#"{{"deletedCommentAuthor":{{"__typename":"{kind}","login":"{login}"}}}}"#)
+        };
+        for known in [by("me", "User"), by("bob", "User"), by("rabbit", "Bot")] {
+            assert_eq!(deleted(&[&known]), "member bot bot", "{known}");
+        }
+        let nobody = r#"{"deletedCommentAuthor":null}"#.to_owned();
+        for outsider in [by("eve", "User"), by("other", "Bot"), nobody] {
+            assert_eq!(
+                deleted(&[&by("me", "User"), &outsider]),
+                "member",
+                "{outsider}"
+            );
+        }
+        let own = by("me", "User");
+        assert_eq!(deleted(&[own.as_str(); MOST_DELETED - 1]), "member bot bot");
+        assert_eq!(deleted(&[own.as_str(); MOST_DELETED]), "member");
+    }
+
+    #[test]
     fn no_bot_speaks_until_one_is_chosen() {
         let review = written("1", "rabbit", "Bot", "MEMBER", "Look", r#""COMMENTED""#);
         let json = format!(
             r#"{{"data":{{"viewer":{{"login":"me"}},"repository":{{"pullRequest":{{"state":"OPEN","isDraft":false,"headRefOid":"abc",
-            "author":{{"login":"ana"}},"authorAssociation":"OWNER","commits":{{"nodes":[]}},"comments":{{"nodes":[]}},
-            "reviews":{{"nodes":[{review}]}},"reviewThreads":{{"nodes":[]}}}}}}}}}}"#
+            "author":{{"login":"ana"}},"authorAssociation":"OWNER","commits":{{"nodes":[]}},"comments":{{"totalCount":0,"nodes":[]}},
+            "reviews":{{"totalCount":1,"nodes":[{review}]}},"reviewThreads":{{"totalCount":0,"nodes":[]}},"timelineItems":{{"nodes":[]}}}}}}}}}}"#
         );
         let seen = |bots: &[String]| read(json.as_bytes(), bots).unwrap().remarks.len();
         assert_eq!(seen(&[]), 0);

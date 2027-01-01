@@ -96,7 +96,9 @@ server. Each action needs a click, and read-only devices do not see them.
 the end of a line opens the thread of that pull request, or starts one in a new worktree on its
 branch. The commands that prepare a worktree do not run there, since they would run code of its author
 that you have not read. Run them yourself once you have. Git hooks do not run either while the branch is
-checked out.
+checked out. Hooks that are files of the project (`core.hooksPath` in the folder, as with husky) also stay
+off when RustyCrew switches branch, fetches, pulls or makes a worktree: a pull request could have changed
+them. Your other hooks run there as usual.
 
 To merge later by itself, mark a draft as ready, delete the branch, or answer and resolve one remark on
 a line, go to GitHub with **Open in browser**.
@@ -119,7 +121,10 @@ counts: failed checks, reviews and comments, or both.
   at once.
 - Comments count when they come from an owner, a member or a collaborator of the repository. Bots are
   ignored until you name them in **Settings > Source control > Bots that may wake an agent**. Then
-  their reviews count, except in a discussion where somebody else from outside wrote.
+  their reviews count, as long as only people of the repository and the bots you named wrote on the
+  pull request. A bot can repeat what somebody from outside told it, so one comment from outside, or from
+  a bot you did not name, silences all bots there, also once it is deleted. So does a pull request too
+  long to be read whole: more than 100 comments, reviews or discussions, or 20 remarks in one discussion.
 - On the pull request of somebody from outside, neither failed checks nor bots wake the agent: its
   author decides what they say. What the account of the server writes does not count, so you cannot
   wake the agent by commenting with that same account.

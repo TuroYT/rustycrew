@@ -254,7 +254,7 @@ entries! {
         ("From owners, members and collaborators of the repository, and from the bots you name below. What the GitHub account of the server writes does not count.", "Ceux des propriétaires, membres et collaborateurs du dépôt, et des robots que vous nommez ci-dessous. Ce qu’écrit le compte GitHub du serveur ne compte pas.");
     WAKE_BOTS = SourceControl, "wake-bots",
         ("Bots that may wake an agent", "Robots qui peuvent réveiller un agent"),
-        ("Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on the pull requests of outsiders. Empty ignores all bots.", "Noms de leurs comptes GitHub, séparés par des virgules. Vos agents lisent alors leurs relectures, sauf sur les pull requests de personnes extérieures. Vide : tous les robots sont ignorés.");
+        ("Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on pull requests where an outsider or another bot wrote. Empty ignores all bots.", "Noms de leurs comptes GitHub, séparés par des virgules. Vos agents lisent alors leurs relectures, sauf sur les pull requests où une personne extérieure ou un autre robot a écrit. Vide : tous les robots sont ignorés.");
     GIT_BRANCH_PREFIX = Worktrees, "branch-prefix",
         ("Branch prefix", "Préfixe des branches"),
         ("Put before the name of the branches that threads create.", "Placé devant le nom des branches créées par les fils.");

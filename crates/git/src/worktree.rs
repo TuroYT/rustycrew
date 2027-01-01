@@ -43,8 +43,10 @@ impl Repo {
         let start = self.base_commit(base).await?;
         let lock = self.worktrees_lock().await;
         let _alone = lock.write().await;
+        let was_listed = self.is_listed(path).await;
         let added = self
-            .git()
+            .git_without_foreign_hooks(Some(path))
+            .await?
             .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
             .arg("--")
             .arg(path)
@@ -54,7 +56,7 @@ impl Repo {
             .await;
         if let Err(error) = added {
             // A failing post-checkout hook comes after a complete checkout.
-            if !self.is_listed(path).await {
+            if was_listed || !self.is_listed(path).await {
                 self.remove_new_branch(branch, &start).await;
                 return Err(error);
             }
@@ -63,7 +65,8 @@ impl Repo {
         self.open_worktree(path).await
     }
 
-    /// A new worktree at the current commit, on no branch.
+    /// A new worktree at the current commit, on no branch, for the work of somebody else. No hook
+    /// runs: the current branch may already be such work.
     pub(crate) async fn worktree_add_detached(&self, path: &Path) -> Result<Self> {
         let Some(start) = self.head().await? else {
             return invalid(
@@ -77,16 +80,11 @@ impl Repo {
             .args(["worktree", "add", "--quiet", "--detach", "--"])
             .arg(path)
             .arg(start)
+            .without_hooks(&self.git_dir)
             .timeout(SLOW)
             .stdout()
             .await;
-        if let Err(error) = added {
-            // A failing post-checkout hook comes after a complete checkout.
-            if !self.is_listed(path).await {
-                return Err(error);
-            }
-            tracing::warn!(%error, "the worktree was created but a hook failed");
-        }
+        added?;
         self.open_worktree(path).await
     }
 
@@ -102,13 +100,18 @@ impl Repo {
     /// Whoever adds or removes a worktree works alone in the repository: git reads the files of
     /// all the others meanwhile, and fails when one of them is only half there.
     pub(crate) async fn worktrees_lock(&self) -> Arc<RwLock<()>> {
+        crate::checkpoint::tree_lock(&self.common_dir().await)
+    }
+
+    /// The git folder that all worktrees share, resolved.
+    pub(crate) async fn common_dir(&self) -> PathBuf {
         // Only a linked worktree has this file. Its path is relative to the folder it is in.
         let common = tokio::fs::read_to_string(self.git_dir.join("commondir")).await;
         let shared = match common {
             Ok(common) => self.git_dir.join(common.trim_end_matches(['\r', '\n'])),
             Err(_) => self.git_dir.clone(),
         };
-        crate::checkpoint::tree_lock(&resolve(&shared))
+        resolve(&shared)
     }
 
     /// Resolves a branch name, local first, or any other revision.
@@ -136,6 +139,7 @@ impl Repo {
     async fn remove_new_branch(&self, branch: &str, start: &str) {
         let removed = self
             .git()
+            .without_hooks(&self.git_dir)
             .args(["update-ref", "-d"])
             .arg(format!("refs/heads/{branch}"))
             .arg(start)
@@ -218,20 +222,30 @@ impl Repo {
         Ok(())
     }
 
-    /// The main folder, and the worktree at `path`, whose folder may be gone.
-    async fn find_worktree(&self, path: &Path) -> Result<(PathBuf, Option<Listed>)> {
+    /// The main folder first.
+    async fn list_worktrees(&self) -> Result<Vec<Listed>> {
         let list = |options: &'static [&'static str]| {
             self.git()
                 .args(["worktree", "list", "--porcelain"])
                 .args(options.iter().copied())
         };
         let output = list(&["-z"]).output().await?;
-        let listed = if output.ok() {
+        Ok(if output.ok() {
             parse(&output.stdout, 0)
         } else {
             // Git before 2.36. A path with a newline is then not found, and so refused.
             parse(&list(&[]).stdout().await?, b'\n')
-        };
+        })
+    }
+
+    pub(crate) async fn worktree_paths(&self) -> Result<Vec<PathBuf>> {
+        let listed = self.list_worktrees().await?;
+        Ok(listed.into_iter().map(|worktree| worktree.path).collect())
+    }
+
+    /// The main folder, and the worktree at `path`, whose folder may be gone.
+    async fn find_worktree(&self, path: &Path) -> Result<(PathBuf, Option<Listed>)> {
+        let listed = self.list_worktrees().await?;
         let main = listed
             .first()
             .map_or_else(|| self.top.clone(), |main| main.path.clone());
@@ -317,7 +331,7 @@ async fn remove_rest(path: &Path) -> Result<()> {
 }
 
 /// Follows symlinks in the part of the path that exists.
-fn resolve(path: &Path) -> PathBuf {
+pub(crate) fn resolve(path: &Path) -> PathBuf {
     if let Ok(real) = canonicalize(path) {
         return real;
     }

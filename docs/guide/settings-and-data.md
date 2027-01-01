@@ -124,7 +124,7 @@ This list is made from the program.
 | Wake agents for their pull request | The agent of a thread gets a message when its pull request needs work. Each such turn uses your agent's limits. A thread can choose otherwise in its Pull request tab, and threads started by an agent are left out. |
 | Wake on failed checks | Applies to the threads that are woken for their pull request. Pull requests of outsiders are left out. |
 | Wake on reviews and comments | From owners, members and collaborators of the repository, and from the bots you name below. What the GitHub account of the server writes does not count. |
-| Bots that may wake an agent | Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on the pull requests of outsiders. Empty ignores all bots. |
+| Bots that may wake an agent | Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on pull requests where an outsider or another bot wrote. Empty ignores all bots. |
 
 ### Worktrees
 
