@@ -39,7 +39,9 @@ iPad on a real device, with a real machine, a camera or Face ID.
 - You are told when a newer RustyCrew is out. The server asks GitHub when it starts, then
   once a day, and sends nothing about you. Turn it off with "Look for new versions" in Settings > About.
 - PDF files of the folder open page by page, with zoom.
-- Pictures of the folder that a reply inserts show in the reply. Those of websites stay links.
+- Answers show the pictures, videos and sounds of the project folder that they name, as a
+  Markdown image or as a path on its own line. A picture opens large when clicked. Those
+  of websites stay links. Agents are told so.
 - A file written in a terminal, such as `src/main.rs:12`, opens with Ctrl+click or from the menu.
 - **All machines**, in the sidebar and on the page of a Connect account, lists the threads of every machine that
   approved this browser. Those that wait for you come first. The search of the sidebar and the command

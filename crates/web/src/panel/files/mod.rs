@@ -22,6 +22,7 @@ use crate::app::use_app;
 use crate::prefs::storage;
 use leptos::html;
 use leptos::prelude::*;
+pub use media::load_media;
 use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 

@@ -176,6 +176,42 @@ fn Actions(
     }
 }
 
+/// Gives a media element its `source`, or says why there is none. `held` gets the bytes
+/// when the page has to hold them. To be called where the element lives: the request stops
+/// and the address is freed with it.
+pub fn load_media(
+    app: App,
+    content: Content,
+    length: u64,
+    source: RwSignal<Option<String>>,
+    problem: RwSignal<Option<String>>,
+    unsupported: RwSignal<bool>,
+    held: impl FnOnce(Blob) + 'static,
+) {
+    let link = app.net.link();
+    if let Some(address) = link.address(&content) {
+        source.set(Some(address));
+    } else if length > MAX_ATTACHMENT_BYTES as u64 {
+        problem.set(Some(tf!("This file ({}) is too large to show through this connection, which carries up to {} MB.", "Ce fichier ({}) est trop grand pour être affiché par cette connexion, limitée à {} Mo.", size(length), MAX_ATTACHMENT_BYTES / 1024 / 1024)));
+    } else {
+        let object = StoredValue::new_local(None::<ObjectUrl>);
+        let loading = Running::start(async move {
+            match link.fetch(&content).await {
+                Ok(blob) => match ObjectUrl::media(&blob) {
+                    Some(url) => {
+                        source.set(Some(url.address().to_owned()));
+                        object.set_value(Some(url));
+                        held(blob);
+                    }
+                    None => unsupported.set(true),
+                },
+                Err(error) => problem.set(Some(error.message)),
+            }
+        });
+        StoredValue::new_local(loading);
+    }
+}
+
 #[component]
 fn Player(
     app: App,
@@ -190,30 +226,16 @@ fn Player(
     let source = RwSignal::new(None::<String>);
     let problem = RwSignal::new(None::<String>);
     let unsupported = RwSignal::new(false);
-    let link = app.net.link();
     held.set(None);
-    if let Some(address) = link.address(&content) {
-        source.set(Some(address));
-    } else if info.size > MAX_ATTACHMENT_BYTES as u64 {
-        problem.set(Some(tf!("This file ({}) is too large to show through this connection, which carries up to {} MB.", "Ce fichier ({}) est trop grand pour être affiché par cette connexion, limitée à {} Mo.", size(info.size), MAX_ATTACHMENT_BYTES / 1024 / 1024)));
-    } else {
-        // Both live as long as the player: the request stops, and the address is freed.
-        let object = StoredValue::new_local(None::<ObjectUrl>);
-        let loading = Running::start(async move {
-            match link.fetch(&content).await {
-                Ok(blob) => match ObjectUrl::media(&blob) {
-                    Some(url) => {
-                        source.set(Some(url.address().to_owned()));
-                        object.set_value(Some(url));
-                        held.set(Some(blob));
-                    }
-                    None => unsupported.set(true),
-                },
-                Err(error) => problem.set(Some(error.message)),
-            }
-        });
-        StoredValue::new_local(loading);
-    }
+    load_media(
+        app,
+        content,
+        info.size,
+        source,
+        problem,
+        unsupported,
+        move |blob| held.set(Some(blob)),
+    );
     let shown = name(&path.get_value());
     let failed = move || unsupported.set(true);
     let element = move |source: String| match kind {

@@ -67,19 +67,9 @@ fn split_line(text: &str) -> (&str, Option<u32>) {
 /// Reads a whole text, such as inline code or the target of a link, as a file of the
 /// workspace at `root`. Folders and files elsewhere are not.
 pub fn file_ref(text: &str, root: &str) -> Option<FileRef> {
-    let text = text.trim();
-    if text.is_empty() || text.len() > LONGEST_PATH || text.contains("://") {
-        return None;
-    }
-    // `/C:/folder` is how an address writes a drive.
-    let text = match text.strip_prefix('/') {
-        Some(drive) if is_windows(root) && is_windows(drive) => drive,
-        _ => text,
-    };
-    let has_backslashes = is_windows(root) && text.contains('\\');
-    let slashed = has_backslashes.then(|| text.replace('\\', "/"));
-    // The colon of a drive is no line number: the root goes first.
-    let (path, line) = split_line(inside(slashed.as_deref().unwrap_or(text), root)?);
+    let relative = relative(text, root)?;
+    // The colon of a drive is no line number: the root went first.
+    let (path, line) = split_line(&relative);
     let allowed = |c: char| c.is_alphanumeric() || "_-./@+[]()$~, ".contains(c);
     if !path.chars().all(allowed) || path.split('/').any(|part| part.is_empty() || part == "..") {
         return None;
@@ -93,6 +83,31 @@ pub fn file_ref(text: &str, root: &str) -> Option<FileRef> {
         path: path.to_owned(),
         line: line.filter(|line| *line > 0),
     })
+}
+
+/// Where a file that was pointed at on purpose is in the workspace, whatever its name:
+/// screenshots have spaces and apostrophes in theirs. The server has the last word.
+pub fn shown_path(text: &str, root: &str) -> Option<String> {
+    let path = relative(text, root)?;
+    let odd = |c: char| c.is_control() || c == ':';
+    let leaves = |part: &str| part.is_empty() || part == "..";
+    (!path.contains(odd) && !path.split('/').any(leaves)).then_some(path)
+}
+
+/// A written path made relative to the workspace, with plain slashes.
+fn relative(text: &str, root: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > LONGEST_PATH || text.contains("://") {
+        return None;
+    }
+    // `/C:/folder` is how an address writes a drive.
+    let text = match text.strip_prefix('/') {
+        Some(drive) if is_windows(root) && is_windows(drive) => drive,
+        _ => text,
+    };
+    let has_backslashes = is_windows(root) && text.contains('\\');
+    let slashed = has_backslashes.then(|| text.replace('\\', "/"));
+    inside(slashed.as_deref().unwrap_or(text), root).map(str::to_owned)
 }
 
 /// The path relative to the workspace, or `None` when it is elsewhere.
